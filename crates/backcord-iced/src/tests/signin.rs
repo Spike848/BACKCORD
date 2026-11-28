@@ -41,6 +41,10 @@ fn without_an_account_the_sign_in_screen_shows_and_the_preview_leaves_it() {
     } else {
         "Local preview"
     };
+    // With the token's field open the page scrolls, the preview's link
+    // under a 760 px window: a taller one has it in view.
+    app.shell.frame = iced::Size::new(1120.0, 1000.0);
+    crate::window_bar::fit_window(&mut app);
     interact(&mut app, |ui| {
         ui.click(preview).expect("the preview");
     });
