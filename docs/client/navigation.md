@@ -206,7 +206,8 @@ end (both 8 px in); the dock's lines are whole pixels, so its top edge is
 as crisp as its foot. One card on the raised ground in a faint
 edge, 8 px round, the call's dock at its top while this account is in a
 call (a line between), then the account's 56 px row: the 32 px avatar with
-its decoration and presence, in a green ring while the microphone carries
+its decoration and presence (a moving avatar and the decoration playing
+under the pointer, as Discord's), in a green ring while the microphone carries
 voice in a call (without a Discord presence, in the preview or a Matrix
 build, a dot instead: the accent in the preview, green online, grey
 offline), the name and status (the username under the

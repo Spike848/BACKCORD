@@ -479,7 +479,8 @@ pub struct Face<'a> {
     pub size: f32,
     pub opacity: f32,
     pub decoration: Option<&'a str>,
-    /// Whether the decoration plays: its row or card is pointed at.
+    /// Whether its moving avatar and decoration play: its row or card is
+    /// pointed at, as Discord's play them.
     pub play: bool,
     /// The presence dot, the ring's colour, and where the dot goes.
     pub dot: Option<(Presence, u32, Point)>,
@@ -888,8 +889,9 @@ impl<'a> crate::ctx::Ctx<'a> {
     }
 
     /// An avatar of `size` with the decoration round it (a fifth larger,
-    /// centred over its edge, as Discord draws it), playing while `play`,
-    /// and a presence dot ringed in `ring` at `dot`.
+    /// centred over its edge, as Discord draws it), both playing while
+    /// `play` (a moving avatar once its moving picture has come), and a
+    /// presence dot ringed in `ring` at `dot`.
     pub fn face(self, face: Face<'_>) -> Element<'a, Message> {
         let Face {
             url,
@@ -909,9 +911,29 @@ impl<'a> crate::ctx::Ctx<'a> {
         } else {
             size / 2.0
         };
-        let mut layers =
-            stack![self.avatar_tinted(url, name, key.unwrap_or(name), size, radius, opacity)];
         let square = Size::new(size, size);
+        // A moving avatar plays while pointed at, its still showing until
+        // its first frame.
+        let moving = play
+            .then(|| url.and_then(backcord_core::chat::moving_banner))
+            .flatten()
+            .and_then(|moving| self.moving(&moving, square, Rectangle::with_size(square), true));
+        let mut layers = match moving {
+            Some(moving) => {
+                let pixels = size as u32;
+                let still = url.and_then(|url| self.picture(url, pixels, pixels, true));
+                stack![
+                    moving
+                        .forever()
+                        .radius(radius)
+                        .opacity(opacity)
+                        .still(still)
+                ]
+            }
+            None => {
+                stack![self.avatar_tinted(url, name, key.unwrap_or(name), size, radius, opacity)]
+            }
+        };
         if let Some(decoration) = decoration {
             let side = (size * 1.2).round();
             let inset = -(side - size) / 2.0;

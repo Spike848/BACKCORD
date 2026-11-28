@@ -63,7 +63,9 @@ member list, the DMs, and the lists still to come build on it.
   each time the core's view of it changes (its theme's inks, the status's
   bubble, activities, the bio laid out, the mutual line, the tabs). The
   card (`body.rs`) shows the banner (moving
-  ones play; with a theme and no banner picture, the theme's first colour,
+  ones play round and round, as a moving avatar does, in the popout, the
+  DM's profile panel and the account's popover alike, each asked for as an
+  animated WebP by `chat::moving_banner`; with a theme and no banner picture, the theme's first colour,
   whatever banner colour was kept; with no banner, accent or theme, the
   avatar's dominant colour, as the core's `dominant_colour` works it out),
   the avatar on its ring with its decoration and presence, the

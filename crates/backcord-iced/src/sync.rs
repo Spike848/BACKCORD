@@ -924,8 +924,8 @@ impl App {
         for saved in &state.saved_accounts {
             want(saved.avatar.as_deref());
         }
-        // The account card's decoration and nameplate, moving under the
-        // pointer.
+        // The account card's avatar, decoration and nameplate, moving under
+        // the pointer.
         let decoration = cosmetics.decoration(state.account_decoration.as_deref());
         let plate = state
             .account_nameplate
@@ -937,6 +937,14 @@ impl App {
         if self.account_pointed {
             want(decoration.map(looks::animated_url).as_deref());
             want(plate.map(looks::animated_url).as_deref());
+            // Its moving avatar, which plays under the pointer.
+            want(
+                self.account
+                    .avatar
+                    .as_deref()
+                    .and_then(backcord_core::chat::moving_banner)
+                    .as_deref(),
+            );
         }
         // The open server's banner, over its channels.
         if self.sidebar.header.server.is_some() {

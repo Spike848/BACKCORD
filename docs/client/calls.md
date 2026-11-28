@@ -13,7 +13,9 @@ The call's views and what they do are in `call/`.
   it; a click on a tile makes it large, and a click beside it the grid
   again. The tiles scroll when there are more than fit. Each tile is a
   `tile::Tile`: a camera, a stream or the avatar (a camera keeps its last
-  frame if frames stop), a green ring while the
+  frame if frames stop; like a stream it shows whole, black bars beside it
+  where its shape isn't the tile's, upright or wide alike, and only the
+  mouse wheel zooms it in), a green ring while the
   person speaks, their name and marks, LIVE and how many watch. Someone's
   stream is always a tile of its own beside theirs, as Discord's. One not
   watched shows Discord's preview of it, stretched from a small picture and

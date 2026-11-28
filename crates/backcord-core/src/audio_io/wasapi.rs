@@ -940,7 +940,7 @@ mod others {
                     let mut heard = heard
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    (*heard)(event)
+                    (*heard)(event);
                 };
                 tell(Heard::Started {
                     source,

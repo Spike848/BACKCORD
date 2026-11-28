@@ -611,9 +611,6 @@ pub struct Video {
     /// The window's pixels to the app's units (the display's scale times
     /// the zoom), which frames are made in.
     scale: f32,
-    /// Fills its tile, cut to its shape, as Discord's client shows
-    /// cameras; else fits inside whole, with bars beside.
-    cover: bool,
     /// A camera's placeholder's ground, which its first picture fades in
     /// over.
     fade: Option<Color>,
@@ -628,7 +625,6 @@ impl Video {
             ground,
             corners: None,
             scale: 1.0,
-            cover: false,
             fade: None,
         }
     }
@@ -637,14 +633,6 @@ impl Video {
     /// its placeholder (`tile_motion::VIDEO_FADE`).
     pub fn fade_from(mut self, ground: Color) -> Self {
         self.fade = Some(ground);
-        self
-    }
-
-    /// Fills the tile rather than fitting inside it: what passes the tile
-    /// is cut, and no bars show. Its feed is made covering to match
-    /// (`Feed::show_covering`).
-    pub fn cover(mut self, cover: bool) -> Self {
-        self.cover = cover;
         self
     }
 
@@ -888,11 +876,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         let pixels = self.scale;
         let (tile_width, tile_height) = (tile.width * pixels, tile.height * pixels);
         let (width, height) = (size.0.max(1) as f32, size.1.max(1) as f32);
-        let mut scale = if self.cover {
-            (tile_width / width).max(tile_height / height)
-        } else {
-            (tile_width / width).min(tile_height / height)
-        };
+        let mut scale = (tile_width / width).min(tile_height / height);
         // The core makes a camera's frame at the tile's size, rounded down
         // to even sides: up to two pixels short, it's drawn one to one, in
         // the middle, not stretched by a fraction.
@@ -910,7 +894,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         );
         // Zoomed by the wheel: the picture grows round the tile's middle,
         // shifted by the drag, and never leaves the tile bare inside it.
-        let cut = self.cover || zoom.level > 1.0;
+        let cut = zoom.level > 1.0;
         let mut clip = picture.intersection(&shown).unwrap_or_default();
         let picture = if zoom.level > 1.0 {
             clip = shown;
@@ -970,7 +954,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 );
             }
         }
-        // Covering or zoomed, the picture is cut at its tile.
+        // Zoomed, the picture is cut at its tile.
         if cut {
             renderer.start_layer(shown);
         }
@@ -1050,10 +1034,10 @@ mod frame_tests {
         }
     }
 
-    /// A camera filling its tile, wider than it, has its corners cut round
-    /// on what's behind the tile, over the picture, not under it.
+    /// A camera wider than its tile shows whole, bars over and under it,
+    /// and has its corners cut round on what's behind the tile.
     #[test]
-    fn a_covering_camera_is_cut_round_at_its_tiles_corners() {
+    fn a_wide_camera_is_cut_round_at_its_tiles_corners() {
         crate::tests::install_fonts();
         let shared = Arc::new(Shared::default());
         // White, so the window's byte order doesn't matter.
@@ -1065,9 +1049,7 @@ mod frame_tests {
             size: (wide, tall),
             time: None,
         }]);
-        let video = Video::new(&shared, "bob", Color::BLACK)
-            .cover(true)
-            .corners(12, 0x00_ff_00);
+        let video = Video::new(&shared, "bob", Color::BLACK).corners(12, 0x00_ff_00);
         let tile: Element<'_, crate::app::Message> = Element::from(video);
         let mut ui = iced_test::Simulator::with_size(
             iced::Settings::default(),

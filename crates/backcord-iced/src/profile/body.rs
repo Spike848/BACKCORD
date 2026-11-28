@@ -520,7 +520,7 @@ fn profile_top<'a>(
             .style(move |_| rounded(banner_ground, corners(top_corners)))
     ];
     if let Some(moving) = moving {
-        banner = banner.push(moving.radius_each(top_corners).still(still));
+        banner = banner.push(moving.forever().radius_each(top_corners).still(still));
     } else if let Some(still) = still {
         banner = banner.push(Pic::new(still, banner_size).radius_each(top_corners));
     }
@@ -629,7 +629,7 @@ pub(super) fn profile_avatar<'a>(
         .and_then(chat::moving_banner)
         .and_then(|url| ctx.moving(&url, ring_size, face_at, true));
     let face: Element<'a, Message> = match (moving, still) {
-        (Some(moving), still) => moving.radius(face_radius).still(still).into(),
+        (Some(moving), still) => moving.forever().radius(face_radius).still(still).into(),
         (None, Some(picture)) => Pic::new(picture, ring_size)
             .at(face_at)
             .radius(face_radius)
