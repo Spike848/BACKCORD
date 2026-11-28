@@ -1507,7 +1507,7 @@ impl<'a> Page<'a> {
                 Some(pref(Pref::Island(!on))),
             )
             .description(backcord_iced_kit::i18n::tr(
-                "A pill at the top of the window with Spotify's player and the call's buttons. It shows only with a Spotify linked to Discord, while it plays something or you're in a call.",
+                "A pill at the top of the window with the call's buttons and Spotify's player. It shows while you're in a call, and while a Spotify linked to Discord plays something.",
             ))
             .view(self.cx.look),
         ]

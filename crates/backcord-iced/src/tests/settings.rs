@@ -1324,8 +1324,8 @@ fn the_high_pass_and_the_voice_gate_start_off_and_are_kept() {
     assert!(!backcord_core::volume::voice_high_pass());
 }
 
-/// The Dynamic Island: off unless turned on, and then only with a Spotify
-/// linked and something to show; Spotify's song in its player.
+/// The Dynamic Island: off unless turned on, and then while something
+/// shows: a call's tabs with no Spotify linked too, the player only with one.
 #[test]
 fn the_dynamic_island_shows_spotify_only_when_on_and_linked() {
     let (mut app, _folder) = preview();
@@ -1357,7 +1357,28 @@ fn the_dynamic_island_shows_spotify_only_when_on_and_linked() {
     assert!(shows(&app, "Gxnrc, DJ Yamazora"));
     assert_eq!(crate::island::tabs(&app), [crate::island::Tab::Player]);
     change(&mut app, |state| state.spotify_linked = false);
-    assert!(!crate::island::shown(&app), "only with a Spotify linked");
+    assert!(
+        !crate::island::shown(&app),
+        "the player only with a Spotify linked"
+    );
+    change(&mut app, |state| {
+        state.voice.room = Some("lounge".into());
+        state.voice.phase = backcord_core::voice::Phase::Connected;
+    });
+    assert!(
+        crate::island::shown(&app),
+        "a call shows it with no Spotify linked"
+    );
+    assert_eq!(
+        crate::island::tabs(&app),
+        [crate::island::Tab::Controls, crate::island::Tab::Status]
+    );
+    change(&mut app, |state| state.spotify_linked = true);
+    assert_eq!(crate::island::tabs(&app).len(), 3, "Spotify's player stays");
+    change(&mut app, |state| {
+        state.voice.room = None;
+        state.voice.phase = backcord_core::voice::Phase::Disconnected;
+    });
     change(&mut app, |state| {
         state.spotify_linked = true;
         state.spotify = None;

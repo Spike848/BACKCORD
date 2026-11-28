@@ -1,7 +1,7 @@
 //! The Dynamic Island: a pill at the top of the window, off unless
-//! Appearance turns it on, and only for an account whose Discord has a
-//! Spotify linked. It shows while Spotify plays something (paused too) or
-//! this account is in a call, and nothing otherwise. Its tabs, which a
+//! Appearance turns it on. It shows while this account is in a call, or
+//! while a Spotify linked to its Discord plays something (paused too), and
+//! nothing otherwise. Its tabs, which a
 //! click on its dots or the mouse wheel over it moves between: Spotify's
 //! player (the cover, the song and its artists, like, back, play or pause,
 //! on), the call's buttons (mute, deafen, hang up) and where the call is.
@@ -124,12 +124,12 @@ impl Look {
     }
 }
 
-/// The tabs that have something to show: the player while Spotify plays
-/// something, the call's two while in one.
+/// The tabs that have something to show: the player while a linked
+/// Spotify plays something, the call's two while in one.
 pub fn tabs(app: &App) -> Vec<Tab> {
     let state = app.client.state();
     let mut tabs = Vec::new();
-    if state.spotify.is_some() {
+    if state.spotify_linked && state.spotify.is_some() {
         tabs.push(Tab::Player);
     }
     if state.voice.active() && state.voice.room.is_some() {
@@ -138,11 +138,10 @@ pub fn tabs(app: &App) -> Vec<Tab> {
     tabs
 }
 
-/// Whether it shows: turned on, a Spotify linked, and a tab to show.
+/// Whether it shows: turned on, and a tab to show, a call's without a
+/// Spotify linked too.
 pub fn shown(app: &App) -> bool {
-    app.layout.prefs.island == Some(true)
-        && app.client.state().spotify_linked
-        && !tabs(app).is_empty()
+    app.layout.prefs.island == Some(true) && !tabs(app).is_empty()
 }
 
 /// The tab shown: the one chosen while it has something, else the first.

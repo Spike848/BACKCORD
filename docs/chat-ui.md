@@ -223,11 +223,11 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   message, Escape, a right click on a message not picked or any of the
   menu's rows lets go of them; another channel's no longer count.
 - The Dynamic Island (`island.rs`), off unless Appearance's "Dynamic
-  Island" turns it on, and only for an account whose Discord has a Spotify
-  linked with "Display Spotify as your status": a pill at the top of the
-  window, over the call's layers and under popups and Settings, while
-  Spotify plays something (paused too) or this account is in a call, and
-  nothing otherwise. Its tabs, which the dots under it or the mouse wheel
+  Island" turns it on: a pill at the top of the window, over the call's
+  layers and under popups and Settings, while this account is in a call
+  (with no Spotify linked too) or while a Spotify linked with "Display
+  Spotify as your status" plays something (paused too), and nothing
+  otherwise. The player's tab is there only for a linked Spotify. Its tabs, which the dots under it or the mouse wheel
   over it move between: Spotify's player (the cover, the song and its
   artists, like, back, play or pause, on), the call's buttons (its channel,
   mute, deafen, a red hang up) and where the call is (its signal, server,
