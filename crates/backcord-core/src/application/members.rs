@@ -360,14 +360,15 @@ impl Application {
                 None => {}
             }
         }
-        // In a voice channel they're in: muting them or their soundboard
-        // for this account, or its own mute and deafen in the call it's in
+        // In a voice channel they're in: muting them or their soundboard,
+        // or not showing their camera, for this account, or its own mute and deafen in the call it's in
         // there.
         let in_voice = self.voice_person(place, user).is_some();
         if in_voice && !me {
             choices.extend([
                 MenuChoice::LocalMute,
                 MenuChoice::SoundboardMute,
+                MenuChoice::DisableVideo,
                 MenuChoice::BypassEffects,
             ]);
         } else if in_voice && state.voice.active() && state.voice.room.as_deref() == Some(place) {

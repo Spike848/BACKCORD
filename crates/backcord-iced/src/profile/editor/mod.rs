@@ -21,6 +21,7 @@ use iced::{
 };
 
 use crate::profile::{Event as ProfileEvent, Mode, Shown, look::Tab};
+use crate::widgets::scroll_view;
 use crate::{
     app::Message,
     controls::{lights, placed},
@@ -53,6 +54,26 @@ const THEME_COLOUR: &str = "profile-edit-theme";
 const TAG_SEARCH: &str = "profile-edit-tag";
 /// The styles column beside the main profile, and the avatar's size.
 const SIDE: f32 = 241.0;
+/// The main profile's preview, as wide as Discord's, and the least it
+/// narrows to before the card scrolls across instead.
+const PREVIEW: f32 = 400.0;
+const PREVIEW_LEAST: f32 = 300.0;
+/// The least the tabs beside the preview take; with less room they go.
+const TABS_LEAST: f32 = 340.0;
+/// The main profile's card at most, as Discord's editor, and the room it
+/// leaves round it in the window.
+const CARD_MOST: (f32, f32) = (1200.0, 800.0);
+const WINDOW_ROOM: f32 = 48.0;
+/// What the close at the card's top right keeps free above the preview
+/// once the tabs, which it's over, went: its 32 px and 12 px either side.
+const CLOSE_ROOM: f32 = 56.0;
+/// The least card that keeps Nitro's offer pinned under the styles; a
+/// shorter one leaves the styles all its height.
+const OFFER_LEAST: f32 = 560.0;
+/// The card's corners, as Appearance's corner roundness draws them.
+const RADIUS: f32 = 12.0;
+/// The card's id, which the window's tests measure what it holds by.
+pub(crate) const CARD: &str = "profile-editor-card";
 /// A tile's width, two to a row of the styles column.
 const TILE: f32 = (SIDE - 32.0 - 8.0) / 2.0;
 const AVATAR: f32 = 120.0;
@@ -737,9 +758,33 @@ pub fn follow(slot: &mut Slot<Editor>, cx: &mut Cx<'_>) {
     }
 }
 
-/// Whether the card has room for the tabs beside the middle.
-fn editor_tabs_shown(card_width: f32, main: bool) -> bool {
-    main && card_width >= 880.0
+/// Whether what the styles column leaves of the card has room for the
+/// tabs beside the preview.
+fn editor_tabs_shown(rest: f32, main: bool) -> bool {
+    main && rest >= PREVIEW + 2.0 * CARD_MARGIN + TABS_LEAST
+}
+
+/// The card's close: a rounded square of the raised colour at its top
+/// right, as Discord's.
+fn close_button<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let face = button(ctx.look.glyph(Icon::X, 18, theme.text).boxed(32))
+        .padding(0)
+        .width(32)
+        .height(32)
+        .on_press(message(Event::Close))
+        .style(crate::controls::lit_style(
+            Some(theme.raised),
+            theme.hover,
+            8.0,
+        ));
+    iced::widget::tooltip(
+        face,
+        crate::controls::tip(theme, backcord_iced_kit::i18n::tr("Close")),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .gap(6)
+    .into()
 }
 
 /// A section's heading on the card: the main profile's in its card's
@@ -758,15 +803,6 @@ fn heading<'a>(
             .color(inks.ink3)
             .into()
     }
-}
-
-/// Words that do something when clicked.
-fn link_text<'a>(words: &'a str, ink: Color, pressed: Message) -> Element<'a, Message> {
-    button(text(words).size(14).font(MEDIUM).color(ink))
-        .padding(0)
-        .on_press(pressed)
-        .style(|_, _| button::Style::default())
-        .into()
 }
 
 /// What says a text can be changed: an outline around it while pointed at,
@@ -859,61 +895,92 @@ pub(super) fn editor_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
     urls
 }
 
-/// The editor over the window dimmed by 60%; a click outside the card
-/// closes it.
 /// The editor's card's width: the main profile's with the styles
-/// column or without, a server profile's.
+/// column or without, a server profile's; what the window leaves round it.
 fn editor_card_width(ctx: crate::ctx::Ctx<'_>, editor: &Editor, main: bool) -> f32 {
     let width = ctx.look.window.width;
     if main {
         if editor.side {
-            (width - 8.0).min(1199.0)
+            (width - WINDOW_ROOM).min(CARD_MOST.0)
         } else {
-            (width - 96.0).min(958.0)
+            (width - 2.0 * WINDOW_ROOM).min(958.0)
         }
     } else {
-        (width - 48.0).min(600.0)
+        (width - WINDOW_ROOM).min(600.0)
     }
 }
 
-/// The middle column's width: what the styles column (and its line)
-/// leave of the card, halved with the tabs, which fill as it does.
-fn editor_middle_width(ctx: crate::ctx::Ctx<'_>, editor: &Editor, main: bool) -> f32 {
+/// Whether the profiles' switch is above the card's top left corner: it
+/// heads the styles column, and is above where that isn't.
+fn switch_above(editor: &Editor, main: bool) -> bool {
+    !(main && editor.side)
+}
+
+/// The card's height: what the window leaves, with room above it for the
+/// profiles' switch where that is.
+fn editor_card_height(ctx: crate::ctx::Ctx<'_>, editor: &Editor, main: bool) -> f32 {
+    let room = ctx.look.window.height
+        - WINDOW_ROOM
+        - if switch_above(editor, main) {
+            SWITCH
+        } else {
+            0.0
+        };
+    room.min(if main { CARD_MOST.1 } else { 620.0 })
+}
+
+/// What the styles column takes of the main profile's card, with its line.
+fn side_width(editor: &Editor, main: bool) -> f32 {
+    if main && editor.side { SIDE + 1.0 } else { 0.0 }
+}
+
+/// What the card holds across: its own width, or on a window too narrow
+/// for the styles and the least preview, that much, which scrolls across.
+fn editor_content_width(ctx: crate::ctx::Ctx<'_>, editor: &Editor, main: bool) -> f32 {
     let card = editor_card_width(ctx, editor, main);
-    let rest = card - if main && editor.side { SIDE + 1.0 } else { 0.0 };
-    // Beside the tabs, its margins come out of theirs; alone, out of its own.
-    if editor_tabs_shown(card, main) {
-        rest / 2.0
-    } else if main {
-        rest - 2.0 * CARD_MARGIN
+    if main {
+        card.max(side_width(editor, main) + PREVIEW_LEAST + 2.0 * CARD_MARGIN)
     } else {
-        rest
+        card
     }
 }
 
+/// The middle's width: on the main profile its preview's, Discord's 400
+/// beside the tabs, as wide as the rest allows (up to 480) once they
+/// went; a server's the card's.
+fn editor_middle_width(ctx: crate::ctx::Ctx<'_>, editor: &Editor, main: bool) -> f32 {
+    let content = editor_content_width(ctx, editor, main);
+    let rest = content - side_width(editor, main);
+    if !main {
+        rest
+    } else if editor_tabs_shown(rest, main) {
+        PREVIEW
+    } else {
+        (rest - 2.0 * CARD_MARGIN).clamp(PREVIEW_LEAST, PREVIEW + 80.0)
+    }
+}
+
+/// The editor over the window dimmed by 60%; a click outside the card
+/// closes it. The main profile's card is Discord's three columns: what it
+/// wears, its preview and its tabs; a narrower window loses the tabs
+/// first, then scrolls the card across.
 pub fn profile_editor_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let editor = ctx.profiles.editor.get()?;
     let core = ctx.state.profile_editor.as_ref()?;
     let theme = ctx.look.theme;
     let main = core.main();
-    let height = ctx.look.window.height;
     let inks = crate::profile::inks(ctx, &editor.shown.look, Mode::Side);
     let card_width = editor_card_width(ctx, editor, main);
-    // Room above it for the profiles' switch.
-    let card_height = (height - 48.0 - SWITCH).min(if main { 798.0 } else { 620.0 });
+    let content_width = editor_content_width(ctx, editor, main);
+    let switch_above = switch_above(editor, main);
+    let card_height = editor_card_height(ctx, editor, main);
     let middle = crate::profile::editor::card::editor_middle(ctx, editor, core, &inks);
     let mut parts = row![];
     if main && editor.side {
-        let line = theme.line;
-        parts = parts
-            .push(crate::profile::editor::styles::customize(ctx, editor, core))
-            .push(
-                container(Space::new())
-                    .width(1)
-                    .height(Length::Fill)
-                    .style(move |_| rounded(line, 0)),
-            );
+        parts = parts.push(crate::profile::editor::styles::customize(ctx, editor, core));
     }
+    let rest = content_width - side_width(editor, main);
+    let tabs = editor_tabs_shown(rest, main);
     if main {
         // The preview is a card of its own, its frame round it.
         let width = editor_middle_width(ctx, editor, main);
@@ -921,7 +988,7 @@ pub fn profile_editor_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, M
             .width(width)
             .height(Length::Fill)
             .clip(true)
-            .style(crate::profile::frame_style(inks, theme.edge, 12.0, true));
+            .style(crate::profile::frame_style(inks, theme.edge, RADIUS, true));
         let dressed = crate::profile::cosmetic::dressed(
             ctx,
             &editor.shown,
@@ -932,43 +999,53 @@ pub fn profile_editor_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, M
         // Room above for its frame's top, which reaches past the card.
         let above =
             crate::profile::cosmetic::frame_room_above(ctx, &editor.shown, Mode::Side, width);
-        parts = parts.push(
-            container(dressed)
-                .padding(Padding {
-                    top: CARD_MARGIN.max(above.ceil() + 8.0),
-                    ..Padding::new(CARD_MARGIN)
-                })
-                .width(width + 2.0 * CARD_MARGIN)
-                .height(Length::Fill),
-        );
+        let preview = container(dressed)
+            .padding(Padding {
+                top: if tabs { CARD_MARGIN } else { CLOSE_ROOM }.max(above.ceil() + 8.0),
+                ..Padding::new(CARD_MARGIN)
+            })
+            .width(width + 2.0 * CARD_MARGIN)
+            .height(Length::Fill);
+        // Alone, it's in the middle of what the styles leave.
+        parts = if tabs {
+            parts.push(preview)
+        } else {
+            parts.push(
+                container(preview)
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center),
+            )
+        };
     } else {
         parts = parts.push(container(middle).width(Length::Fill).height(Length::Fill));
     }
-    if editor_tabs_shown(card_width, main) {
+    if tabs {
         parts = parts.push(editor_tabs(ctx, editor, &inks));
     }
+    let parts: Element<'a, Message> = if content_width > card_width {
+        scroll_view(parts.width(content_width).height(Length::Fill))
+            .across()
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(crate::style::scrollbar(theme))
+            .into()
+    } else {
+        parts.into()
+    };
     let mut card = stack![
         container(parts)
+            .id(Id::new(CARD))
             .width(card_width)
             .height(card_height)
             .clip(true)
-            .style(crate::profile::frame_style(inks, theme.edge, 12.0, true))
+            .style(crate::profile::frame_style(inks, theme.edge, RADIUS, true))
     ];
     if main {
         card = card.push(
-            container(
-                ctx.look
-                    .icon_button(
-                        Icon::X,
-                        backcord_iced_kit::i18n::tr("Close"),
-                        message(Event::Close),
-                    )
-                    .size(36.0, 18)
-                    .below(),
-            )
-            .width(card_width)
-            .align_x(Alignment::End)
-            .padding(12),
+            container(close_button(ctx))
+                .width(card_width)
+                .align_x(Alignment::End)
+                .padding(12),
         );
         if !editor.side {
             card = card.push(placed(
@@ -978,10 +1055,14 @@ pub fn profile_editor_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, M
             ));
         }
     }
-    // The profiles' switch above its top left corner, outside it.
-    let card = column![menus::profile_switch(ctx, editor, core), card]
-        .spacing(SWITCH - 32.0)
-        .width(card_width);
+    let card: Element<'a, Message> = if switch_above {
+        column![menus::profile_switch(ctx, editor, core), card]
+            .spacing(SWITCH - 32.0)
+            .width(card_width)
+            .into()
+    } else {
+        card.into()
+    };
     // Over the window dimmed as under a dialog.
     let mut layers = stack![
         crate::controls::dimmed(message(Event::Close), crate::controls::DIM),

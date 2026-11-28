@@ -13,7 +13,7 @@ use backcord_core::{
 };
 use iced::{Point, Rectangle, Size};
 
-use super::{interact, last, preview, shows};
+use super::{centred_in_button, interact, last, preview, shows};
 use crate::{
     app::App,
     call::{Event, Popup},
@@ -293,6 +293,9 @@ fn the_share_menu_fits_a_short_window_and_keeps_its_button() {
         ui.click("Window 1").expect("a window to pick");
     });
     assert_eq!(app.call.share.as_ref().map(|share| share.pick), Some(2));
+    // The foot's buttons hold their faces in their middles.
+    centred_in_button(&app, "Sound on", false);
+    centred_in_button(&app, "Go Live", false);
 }
 
 #[test]
@@ -491,7 +494,7 @@ fn cameras_are_made_at_the_windows_pixels_on_a_scaled_display() {
 }
 
 #[test]
-fn a_camera_without_a_frame_yet_shows_their_picture_and_name() {
+fn a_camera_without_a_frame_yet_shows_a_placeholder_and_their_name() {
     let (mut app, _folder, _) = in_call();
     // Bob's camera is on, but no frame has come.
     super::change(&mut app, |state| {
@@ -504,9 +507,55 @@ fn a_camera_without_a_frame_yet_shows_their_picture_and_name() {
         state.voice.participants.push(bob);
     });
     assert!(crate::call::stage::voice_panel(&app), "the call's view");
-    // His tile has his name at its foot, over his picture, until the
-    // first frame.
+    // His tile has his name at its foot, over a placeholder with the
+    // cubes going round, until the first frame.
     assert!(shows(&app, "Bob"), "his tile's name");
+    assert!(loading(&app), "the placeholder");
+    app.video.put("preview-bob", (64, 36));
+    assert!(!loading(&app), "his camera, from its first frame");
+    assert!(shows(&app, "Bob"));
+}
+
+/// Whether a camera's placeholder shows on the stage.
+fn loading(app: &App) -> bool {
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    ui.find(iced::widget::Id::new(crate::call::stage::CAMERA_LOADING))
+        .is_ok()
+}
+
+/// With Phoenix's animations, the tiles slide to their new places when
+/// someone joins, from where they were; a window resized moves them at
+/// once, frame by frame.
+#[test]
+fn tiles_slide_when_people_come_but_not_when_the_window_resizes() {
+    backcord_iced_kit::widgets::motion::set_phoenix(true);
+    let (mut app, _folder, _) = in_call();
+    let _ = app.view();
+    let you = app.client.state().voice.participants[0].id.clone();
+    let offset = |app: &App| {
+        let glides = app.call.glides.borrow();
+        glides.at.get(&you).map(|&(_, from, _)| from)
+    };
+    assert_eq!(
+        offset(&app),
+        Some(iced::Vector::ZERO),
+        "first shown in place"
+    );
+    super::change(&mut app, |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.local = false;
+        state.voice.participants.push(bob);
+    });
+    let _ = app.view();
+    let slid = offset(&app).expect("still there");
+    assert_ne!(slid, iced::Vector::ZERO, "slides from its old place");
+    app.window = Size::new(app.window.width - 120.0, app.window.height);
+    let _ = app.view();
+    assert_eq!(offset(&app), Some(iced::Vector::ZERO), "resized: at once");
+    backcord_iced_kit::widgets::motion::set_phoenix(false);
 }
 
 #[test]
@@ -656,7 +705,7 @@ fn switching_with_only_the_systems_dialog_opens_it_with_no_menu() {
 }
 
 #[test]
-fn someones_voice_menu_keeps_the_cores_order_with_an_icon_on_each_row() {
+fn someones_voice_menu_offers_the_cores_rows_with_an_icon_on_each() {
     use backcord_core::application::{MenuChoice, member_server};
     let (mut app, _folder) = preview();
     app.client.app = member_server(&["30"]);
@@ -669,18 +718,29 @@ fn someones_voice_menu_keeps_the_cores_order_with_an_icon_on_each_row() {
         &mut app,
         Event::Person(lounge.into(), "4".into(), Point::new(400.0, 300.0)),
     );
+    crate::menu_folds::unfold_all(&mut app);
     let menu = app.win.menu.as_ref().expect("Dave's voice menu");
-    let shown: Vec<_> = menu
+    let mut shown: Vec<_> = menu
         .rows
         .iter()
+        .filter(|row| row.act != crate::menus::MenuAct::Fold)
         .map(|row| row.label.as_ref())
         .filter(|label| *label != "Follow")
         .collect();
-    let listed: Vec<_> = choices
+    let mut listed: Vec<_> = choices
         .iter()
         .map(|&choice| crate::place_menus::label(choice))
         .collect();
-    assert_eq!(shown, listed, "the core's order");
+    // Its voice rows on top, the rest in their sections: every row the
+    // core offers, nothing dropped.
+    assert_eq!(
+        shown.first().copied(),
+        listed.first().copied(),
+        "Profile first"
+    );
+    shown.sort_unstable();
+    listed.sort_unstable();
+    assert_eq!(shown, listed, "the core's rows");
     for row in &menu.rows {
         assert!(row.icon.is_some(), "{} has its icon", row.label);
     }
@@ -739,6 +799,52 @@ fn a_voice_channels_call_goes_full_screen_with_its_chat_beside_it() {
     let _ = app.update(Message::Nothing);
     assert!(!app.call.theatre, "left with the call's view");
     assert_eq!(app.call.screen, None);
+}
+
+/// Disable Video in someone's voice menu stops showing their camera and
+/// asking the call for it, says Enable Video until it's chosen again, and
+/// is kept for when the window opens again.
+#[test]
+fn someones_video_turns_off_from_their_menu_and_stays_off() {
+    use crate::app::Message;
+    let (mut app, folder, room) = in_call();
+    let feed = backcord_core::picture::Feed::new();
+    let camera = feed.clone();
+    super::change(&mut app, move |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.video = Some(camera);
+        state.voice.participants.push(bob);
+    });
+    assert!(feed.shown_at().is_some(), "his camera is asked for");
+    let choose = |app: &mut App, label: &str| {
+        let _ = crate::call::update(
+            app,
+            Event::Person(room.clone(), "bob".into(), Point::new(400.0, 300.0)),
+        );
+        crate::menu_folds::unfold_all(app);
+        let menu = app.win.menu.as_ref().expect("Bob's voice menu");
+        let at = menu
+            .rows
+            .iter()
+            .position(|row| row.label == label)
+            .unwrap_or_else(|| panic!("{label} offered"));
+        let _ = app.update(Message::Menu(crate::menus::Event::Choose(at)));
+    };
+    choose(&mut app, "Disable Video");
+    assert!(app.layout.voice.video_off_people.contains("bob"));
+    assert_eq!(feed.shown_at(), None, "no longer asked for");
+    assert!(!app.video.has("preview-bob"), "nor drawn");
+    assert!(shows(&app, "Bob"), "his tile stays, with his picture");
+    // Kept: a window opened again has it off.
+    let again = super::start(&folder, true);
+    assert!(again.layout.voice.video_off_people.contains("bob"));
+    choose(&mut app, "Enable Video");
+    assert!(!app.layout.voice.video_off_people.contains("bob"));
+    assert!(feed.shown_at().is_some(), "asked for again");
 }
 
 /// Follow is in someone's voice menu too, ticked while following them.
@@ -949,4 +1055,354 @@ fn a_stage_shows_its_topic_speakers_and_audience() {
     });
     assert!(shows(&app, "You're invited to speak."));
     assert!(shows(&app, "Accept") && shows(&app, "Decline"));
+}
+
+/// In a call, the account's card holds the call's dock over the account's
+/// row, as Discord Phoenix's: one card in one edge, its microphone still
+/// muting and its phone still hanging up.
+#[test]
+fn the_call_and_the_account_share_one_card_whose_buttons_still_work() {
+    use crate::app::Message;
+    let (mut app, _folder, _) = in_call();
+    const WIDTH: f32 = 300.0;
+    const ROOM: f32 = 320.0;
+    fn card(app: &App) -> iced_test::Simulator<'_, Message> {
+        iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            Size::new(WIDTH, ROOM),
+            iced::widget::container(crate::account::view(app.ctx()))
+                .height(iced::Length::Fill)
+                .align_y(iced::Alignment::End),
+        )
+    }
+    let (width, room) = (WIDTH, ROOM);
+    let (wide, _, rgba) = super::drawn(&mut card(&app));
+    let scale = wide as f32 / width;
+    let pixel = |x: f32, y: f32| {
+        let at = (((y * scale) as usize) * wide as usize + (x * scale) as usize) * 4;
+        rgba[at..at + 3].to_vec()
+    };
+    // The card's top, the first line down its middle that isn't the
+    // window's ground; the dock's buttons are 12 px under its edge, the
+    // account's row ends over the card's edge and its inset.
+    let top = (0..(room * scale) as usize)
+        .map(|y| y as f32 / scale)
+        .find(|&y| pixel(150.0, y) != pixel(150.0, 0.0))
+        .expect("the card");
+    let dock = top + 1.0 + 12.0 + 16.0;
+    let row = room - crate::account::INSET - 1.0 - crate::account::ROW / 2.0;
+    assert!(row - dock > 40.0, "the dock over the row: {dock} {row}");
+    let theme = app.look().theme;
+    let near = |drawn: Vec<u8>, want: iced::Color| {
+        let close = |drawn: u8, want: f32| (drawn as f32 / 255.0 - want).abs() < 0.03;
+        close(drawn[0], want.r) && close(drawn[1], want.g) && close(drawn[2], want.b)
+    };
+    // One edge round both, the raised ground inside it beside each.
+    let edge = crate::account::seam(theme);
+    for y in [dock, row] {
+        assert!(
+            near(pixel(8.0, y), edge),
+            "the edge at {y}: {:?}",
+            pixel(8.0, y)
+        );
+        assert!(near(pixel(12.0, y), theme.raised), "the ground at {y}");
+    }
+    let click = |app: &App, at: Point| -> Vec<Message> {
+        let mut ui = card(app);
+        ui.point_at(at);
+        ui.simulate(iced_test::simulator::click());
+        ui.into_messages().collect()
+    };
+    // The microphone, 148 px in, mutes and unmutes.
+    let muted = app.client.state().voice.muted;
+    for want in [!muted, muted] {
+        for message in click(&app, Point::new(148.0, row)) {
+            let _ = app.update(message);
+        }
+        let _ = app.sync();
+        assert_eq!(app.client.state().voice.muted, want);
+    }
+    // The phone, the dock's last button, 12 px in from the card's end.
+    let leave = click(&app, Point::new(width - 8.0 - 12.0 - 16.0, dock));
+    assert!(
+        leave
+            .iter()
+            .any(|message| matches!(message, Message::Call(Event::Leave))),
+        "hangs up"
+    );
+    for message in leave {
+        let _ = app.update(message);
+    }
+    let _ = app.sync();
+    assert!(!app.client.state().voice.active(), "left");
+}
+
+/// Small tiles under a focused one: long and decorated names, the marks,
+/// a stream's LIVE and its Watch Stream with the eye beside it all stay
+/// inside their tiles, at any window size: a name too long is cut with "…"
+/// and LIVE follows it whole.
+#[test]
+fn small_tiles_keep_names_and_badges_inside_them() {
+    use iced_test::selector::Candidate;
+    let (mut app, _folder, _) = in_call();
+    let names = [
+        "! masochista, whose name goes on and on",
+        "\u{a9c1}\u{22b9} \u{1d4e8}\u{1d4d0}\u{1d4e2} \u{22b9}\u{a9c2} with a long tail",
+        "\u{1f3a7} \u{1f3b8} BKDR RADIO and all its friends",
+    ];
+    super::change(&mut app, |state| {
+        for (index, name) in names.iter().enumerate() {
+            let mut other = state.voice.participants[0].clone();
+            other.id = format!("preview-tile-{index}");
+            other.person = format!("tile-{index}");
+            other.user = (*name).into();
+            other.local = false;
+            other.muted = index == 2;
+            other.deafened = index == 2;
+            other.streaming = index == 0;
+            state.voice.participants.push(other);
+        }
+    });
+    let _ = crate::call::update(&mut app, Event::Focus(Some(0)));
+    let tile_id = iced::widget::Id::new(backcord_iced_kit::tile::TILE);
+    for (width, height) in [(1120.0, 760.0), (900.0, 600.0), (760.0, 560.0)] {
+        app.shell.frame = Size::new(width, height);
+        crate::window_bar::fit_window(&mut app);
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let (mut tiles, mut texts) = (Vec::new(), Vec::new());
+        let _ = ui.find(|candidate: Candidate<'_>| {
+            match candidate {
+                Candidate::Container {
+                    id: Some(id),
+                    bounds,
+                    ..
+                } if *id == tile_id => tiles.push(bounds),
+                Candidate::Text {
+                    content,
+                    bounds,
+                    visible_bounds: Some(_),
+                    ..
+                } => texts.push((content.to_owned(), bounds)),
+                _ => {}
+            }
+            None::<()>
+        });
+        let small = tiles.iter().filter(|tile| tile.height < 160.0).count();
+        assert!(
+            small >= 3,
+            "small tiles under the focused one at {width}: {tiles:?}"
+        );
+        let tile_of = |bounds: &Rectangle| {
+            tiles
+                .iter()
+                .find(|tile| tile.contains(bounds.center()))
+                .copied()
+        };
+        let mut cut = 0;
+        for (words, bounds) in &texts {
+            let Some(tile) = tile_of(bounds) else {
+                continue;
+            };
+            assert!(
+                bounds.x >= tile.x - 0.5
+                    && bounds.y >= tile.y - 0.5
+                    && bounds.x + bounds.width <= tile.x + tile.width + 0.5
+                    && bounds.y + bounds.height <= tile.y + tile.height + 0.5,
+                "{words:?} inside its tile at {width}: {bounds:?} in {tile:?}"
+            );
+            cut += usize::from(words.ends_with('\u{2026}'));
+            if words.starts_with("Watch") {
+                // The eye, a glass button 10 px after it, fits too.
+                assert!(
+                    bounds.x + bounds.width + 10.0 + backcord_iced_kit::tile::BUTTON
+                        <= tile.x + tile.width,
+                    "Watch Stream leaves its eye room at {width}: {bounds:?} in {tile:?}"
+                );
+                // And it stays above the name's chip at the tile's foot.
+                let chip = texts
+                    .iter()
+                    .filter(|(words, other)| words == "LIVE" && tile.contains(other.center()))
+                    .map(|(_, other)| *other)
+                    .next()
+                    .expect("the stream's LIVE");
+                assert!(
+                    bounds.y + bounds.height <= chip.y,
+                    "Watch Stream above the chip at {width}: {bounds:?} {chip:?}"
+                );
+            }
+        }
+        assert!(cut > 0, "the long names cut at {width}");
+        // LIVE is whole, after its streamer's name and not over it.
+        let live: Vec<_> = texts.iter().filter(|(words, _)| words == "LIVE").collect();
+        assert!(!live.is_empty(), "the stream's LIVE at {width}");
+        for (_, badge) in live {
+            let tile = tile_of(badge).expect("in a tile");
+            let name = texts
+                .iter()
+                .filter(|(words, bounds)| {
+                    words.starts_with("! masochista")
+                        && tile.contains(bounds.center())
+                        && (bounds.center_y() - badge.center_y()).abs() < 8.0
+                })
+                .map(|(_, bounds)| *bounds)
+                .next()
+                .expect("its streamer's name beside it");
+            assert!(
+                badge.x >= name.x + name.width - 0.5,
+                "LIVE after the name at {width}: {badge:?} {name:?}"
+            );
+        }
+    }
+}
+
+/// In the preview's call, its soundboard open on a server's sounds and
+/// Discord's own.
+fn soundboard_open() -> (App, tempfile::TempDir) {
+    let (mut app, folder, _) = in_call();
+    let sound = |id: &str, name: &str, emoji: &str, guild: Option<&str>| voice::SoundChoice {
+        id: id.into(),
+        name: name.into(),
+        emoji: emoji.into(),
+        picture: None,
+        favorite: false,
+        guild: guild.map(Into::into),
+    };
+    let groups = vec![
+        voice::SoundGroup {
+            name: "Cafe Crew".into(),
+            sounds: vec![
+                sound("1", "Crème Brûlée", "", Some("10")),
+                sound("2", "Quack", "🦆", Some("10")),
+            ],
+            server: Some("10".into()),
+        },
+        voice::SoundGroup {
+            name: "Default".into(),
+            sounds: vec![
+                sound("3", "Airhorn", "📯", None),
+                sound("4", "Toot", "🎺", None),
+            ],
+            server: None,
+        },
+    ];
+    app.client.app.state.voice.soundboard = Some(std::sync::Arc::from(groups));
+    let _ = crate::call::update(&mut app, Event::Open(Popup::Soundboard));
+    assert_eq!(app.call.popup, Some(Popup::Soundboard));
+    (app, folder)
+}
+
+/// Clicks the soundboard's search and types `typed` into it.
+fn type_in_soundboard(app: &mut App, typed: &str) {
+    use crate::call::popups::soundboard::BOARD_FIELD;
+    interact(app, |ui| {
+        ui.click(iced::widget::Id::new(BOARD_FIELD))
+            .expect("the soundboard's search");
+        ui.typewrite(typed);
+    });
+}
+
+/// As Discord's soundboard: typing lists the sounds whose name, or whose
+/// emoji's name, holds what's typed, whatever the case or accents, in
+/// every group; a group with none goes, and its button on the rail with
+/// it; with no match, the board says so.
+#[test]
+fn typing_in_the_soundboards_search_lists_the_sounds_that_match() {
+    let (mut app, _folder) = soundboard_open();
+    assert!(shows(&app, "Quack") && shows(&app, "Airhorn"));
+    type_in_soundboard(&mut app, "CREME");
+    assert_eq!(app.call.board_query.text(), "CREME");
+    assert!(shows(&app, "Crème Brûlée"));
+    for gone in ["Quack", "Airhorn", "Toot", "DEFAULT"] {
+        assert!(!shows(&app, gone), "{gone} isn't listed");
+    }
+    // By the emoji's name, in another group.
+    app.call.board_query.reset("trumpet");
+    assert!(shows(&app, "Toot") && shows(&app, "DEFAULT"));
+    assert!(!shows(&app, "CAFE CREW") && !shows(&app, "Crème Brûlée"));
+    // The rail's group alone, while it matches.
+    let _ = crate::call::update(&mut app, Event::BoardGroup(Some("Cafe Crew".into())));
+    assert!(shows(&app, "Toot"), "Cafe Crew matches nothing: all show");
+    app.call.board_query.reset("qu");
+    assert!(shows(&app, "Quack") && !shows(&app, "Toot"));
+    app.call.board_query.reset("zzz");
+    assert!(shows(&app, "No sounds match \"zzz\"."));
+    assert!(!shows(&app, "Quack") && !shows(&app, "Airhorn"));
+    // Clear empties it.
+    let _ = crate::call::update(&mut app, Event::BoardClear);
+    assert!(app.call.board_query.is_empty());
+    assert!(shows(&app, "Quack"));
+}
+
+/// Escape in the soundboard's search empties it first, then closes the
+/// soundboard; so does an Escape it didn't take. It opens empty again.
+#[test]
+fn escape_in_the_soundboard_clears_its_search_then_closes_it() {
+    use iced::keyboard::{self, key};
+    let (mut app, _folder) = soundboard_open();
+    type_in_soundboard(&mut app, "quack");
+    interact(&mut app, |ui| {
+        ui.click(iced::widget::Id::new(
+            crate::call::popups::soundboard::BOARD_FIELD,
+        ))
+        .expect("the search");
+        ui.tap_key(keyboard::Key::Named(key::Named::Escape));
+    });
+    assert!(app.call.board_query.is_empty(), "the first Escape clears");
+    assert_eq!(app.call.popup, Some(Popup::Soundboard), "and keeps it open");
+    let _ = crate::call::update(&mut app, Event::BoardField(crate::field::Event::Escape));
+    assert_eq!(app.call.popup, None, "the next closes it");
+    // An Escape no field took, the same.
+    let _ = crate::call::update(&mut app, Event::Open(Popup::Soundboard));
+    app.call.board_query.reset("air");
+    let escape = || {
+        crate::app::Message::Key(
+            keyboard::Key::Named(key::Named::Escape),
+            keyboard::Modifiers::default(),
+        )
+    };
+    let _ = app.update(escape());
+    assert!(app.call.board_query.is_empty());
+    assert_eq!(app.call.popup, Some(Popup::Soundboard));
+    let _ = app.update(escape());
+    assert_eq!(app.call.popup, None);
+    // Reopened, its search is empty.
+    app.call.board_query.reset("air");
+    let _ = crate::call::update(&mut app, Event::Open(Popup::Soundboard));
+    assert!(app.call.board_query.is_empty());
+}
+
+/// Enter in the soundboard's search plays the first sound it lists, and
+/// the soundboard stays open; with nothing typed, or deafened, none.
+#[test]
+fn enter_in_the_soundboards_search_plays_the_first_match() {
+    use crate::call::popups::soundboard::first_match;
+    use iced::keyboard::{self, key};
+    let (mut app, _folder) = soundboard_open();
+    assert_eq!(first_match(app.ctx()), None, "nothing typed");
+    let sent = {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        ui.click(iced::widget::Id::new(
+            crate::call::popups::soundboard::BOARD_FIELD,
+        ))
+        .expect("the search");
+        ui.typewrite("a");
+        ui.tap_key(keyboard::Key::Named(key::Named::Enter));
+        ui.into_messages().collect::<Vec<_>>()
+    };
+    assert!(sent.iter().any(|message| matches!(
+        message,
+        crate::app::Message::Call(Event::BoardField(crate::field::Event::Send))
+    )));
+    // Quack and Airhorn hold an "a"; Cafe Crew lists first.
+    assert_eq!(first_match(app.ctx()).as_deref(), Some("2"), "Quack");
+    for message in sent {
+        let _ = app.update(message);
+    }
+    assert_eq!(app.call.popup, Some(Popup::Soundboard), "it stays open");
+    app.call.board_query.reset("toot");
+    assert_eq!(first_match(app.ctx()).as_deref(), Some("4"));
+    app.client.app.state.voice.deafened = true;
+    assert_eq!(first_match(app.ctx()), None, "deafened, none plays");
 }

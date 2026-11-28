@@ -124,7 +124,9 @@ pub fn tabs<'a>(theme: &Theme, chosen: Tab) -> Element<'a, Message> {
         let on = tab == chosen;
         let (rest, lit) = (theme.secondary, theme.text);
         let (active, hover) = (theme.active, theme.hover);
-        button(text(label).size(14).font(SEMIBOLD))
+        // A button lays its content at its top: the name sits in a box as
+        // tall as the tab, centred both ways.
+        button(container(text(label).size(14).font(SEMIBOLD)).center(Length::Fill))
             .padding([0, 12])
             .height(30)
             .on_press(Message::Picker(Event::Tab(tab)))
@@ -168,11 +170,26 @@ pub fn search_field<'a>(
     placeholder: &str,
     theme: &Theme,
 ) -> Element<'a, Message> {
+    search_input(draft, FIELD, placeholder, theme, |event| {
+        Message::Picker(Event::Field(event))
+    })
+    .into()
+}
+
+/// A picker's search field, `id` and telling `on` what's done in it: the
+/// expression picker's, and the soundboard's.
+pub fn search_input<'a>(
+    draft: &'a Draft,
+    id: &'static str,
+    placeholder: &str,
+    theme: &Theme,
+    on: fn(field::Event) -> Message,
+) -> Field<'a, Message> {
     Field::new(
         draft,
-        Id::new(FIELD),
+        Id::new(id),
         placeholder.into(),
-        |event| Message::Picker(Event::Field(event)),
+        on,
         field::Colors {
             ground: theme.sunken,
             text: theme.text,
@@ -185,7 +202,6 @@ pub fn search_field<'a>(
     .single()
     .size(15.0)
     .padding(Padding::from([5, 10]))
-    .into()
 }
 
 /// The rail: a button per section, its mark in it, the one the grid's top

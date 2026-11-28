@@ -1,8 +1,12 @@
-//! My Account's account security and the Devices page.
+//! The Discord account's settings: Account Info, Password & Security with
+//! its devices, and Account Status.
 
 use super::*;
 use crate::application::{AccountDialog, AccountField, AccountStep, LogOut, SecurityInput};
-use crate::chat::{AccountAnswer, AccountChange, BackupCode, Device};
+use crate::chat::{
+    AccountAnswer, AccountChange, AccountInfo, Appeal, BackupCode, Device, Standing, StandingState,
+    Violation,
+};
 
 /// `discord_server` with Alice's account, its email verified or not, and
 /// this device's session "this".
@@ -358,4 +362,169 @@ fn the_apps_address_names_the_account() {
         crate::application::totp_address("ABC", "alice b"),
         "otpauth://totp/Discord:alice%20b?secret=ABC&issuer=Discord"
     );
+}
+
+/// What Discord says of the account is read as its pages show, once at a
+/// time, and kept; a failure says why.
+#[test]
+fn the_account_and_its_standing_are_read_as_their_pages_show() {
+    let mut app = linked(true);
+    assert!(matches!(
+        sent(input(&mut app, SecurityInput::LoadAccount)),
+        Some(DiscordCommand::AccountInfo)
+    ));
+    assert!(
+        input(&mut app, SecurityInput::LoadAccount).is_empty(),
+        "one read at a time"
+    );
+    let info = AccountInfo {
+        email: Some("alice@example.org".into()),
+        ..AccountInfo::default()
+    };
+    app.apply(Event::AccountInfo(Ok(info.clone())));
+    assert_eq!(app.state.security.info.value, Some(info));
+    assert!(matches!(
+        sent(input(&mut app, SecurityInput::LoadStanding)),
+        Some(DiscordCommand::Standing)
+    ));
+    app.apply(Event::Standing(Err(
+        "Couldn't read your account status: no".into(),
+    )));
+    let standing = &app.state.security.standing;
+    assert!(standing.value.is_none() && !standing.loading);
+    assert!(standing.error.is_some());
+}
+
+/// A phone number goes on in three steps: the number, the code texted to
+/// it, then the password; done, the account is read again.
+#[test]
+fn a_phone_number_is_added_with_the_code_texted_then_the_password() {
+    let mut app = linked(true);
+    input(&mut app, SecurityInput::Edit(Some(AccountDialog::Phone)));
+    write(&mut app, AccountField::Name, "333 123");
+    assert!(
+        app.state
+            .security
+            .editor
+            .as_ref()
+            .unwrap()
+            .problem()
+            .is_some(),
+        "no country code"
+    );
+    write(&mut app, AccountField::Name, "+39 333 123 4567");
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::Submit)),
+        Some(AccountChange::SendPhoneCode(phone)) if phone == "+393331234567"
+    ));
+    app.apply(Event::AccountChanged(Ok(AccountAnswer::Done)));
+    assert_eq!(
+        app.state.security.editor.as_ref().unwrap().step,
+        Some(AccountStep::Code)
+    );
+    write(&mut app, AccountField::Code, "123456");
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::Submit)),
+        Some(AccountChange::VerifyPhone { phone, code }) if phone == "+393331234567" && code == "123456"
+    ));
+    app.apply(Event::AccountChanged(Ok(AccountAnswer::PhoneToken(
+        "t".into(),
+    ))));
+    write(&mut app, AccountField::Password, "password");
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::Submit)),
+        Some(AccountChange::AddPhone { token, password }) if token == "t" && password == "password"
+    ));
+    let effects = app.apply(Event::AccountChanged(Ok(AccountAnswer::Done)));
+    assert!(app.state.security.editor.is_none());
+    assert_eq!(
+        app.state.security.notice.as_deref(),
+        Some("Your phone number was added.")
+    );
+    assert!(matches!(sent(effects), Some(DiscordCommand::AccountInfo)));
+}
+
+/// Disabling or deleting the account takes the password, and once Discord
+/// did it, this account signs out (which this account, signed in to no
+/// homeserver, has nothing to do for).
+#[test]
+fn deleting_the_account_takes_the_password_and_signs_out() {
+    let mut app = linked(true);
+    input(
+        &mut app,
+        SecurityInput::Edit(Some(AccountDialog::DeleteAccount)),
+    );
+    assert!(
+        input(&mut app, SecurityInput::Submit).is_empty(),
+        "no password"
+    );
+    write(&mut app, AccountField::Password, "password");
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::Submit)),
+        Some(AccountChange::RemoveAccount { delete: true, password }) if password == "password"
+    ));
+    app.apply(Event::AccountChanged(Ok(AccountAnswer::Done)));
+    assert!(app.state.security.editor.is_none());
+    assert!(
+        app.state.security.notice.is_none(),
+        "it signs out instead of saying so"
+    );
+}
+
+/// A review is asked for a violation with a reason, and the standing is
+/// read again; confirming the age opens Discord's page in the browser.
+#[test]
+fn a_review_takes_a_reason_and_the_age_check_opens_its_page() {
+    let mut app = linked(true);
+    app.apply(Event::Standing(Ok(Standing {
+        state: StandingState::Limited,
+        violations: vec![Violation {
+            id: "7".into(),
+            description: "Spam".into(),
+            server: None,
+            explainer: None,
+            actions: vec![],
+            at: None,
+            expires: None,
+            appeal: Appeal::InApp,
+        }],
+    })));
+    input(
+        &mut app,
+        SecurityInput::EditFor(AccountDialog::Review, "7".into()),
+    );
+    assert!(
+        input(&mut app, SecurityInput::Submit).is_empty(),
+        "no reason"
+    );
+    input(&mut app, SecurityInput::Signal(2));
+    write(
+        &mut app,
+        AccountField::Name,
+        "It was a joke between friends.",
+    );
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::Submit)),
+        Some(AccountChange::RequestReview { violation, signal: 2, note })
+            if violation == "7" && note == "It was a joke between friends."
+    ));
+    let effects = app.apply(Event::AccountChanged(Ok(AccountAnswer::Done)));
+    assert!(matches!(sent(effects), Some(DiscordCommand::Standing)));
+
+    input(
+        &mut app,
+        SecurityInput::Edit(Some(AccountDialog::VerifyAge)),
+    );
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::Submit)),
+        Some(AccountChange::VerifyAge)
+    ));
+    let effects = app.apply(Event::AccountChanged(Ok(AccountAnswer::Page(
+        "https://example.org/age".into(),
+    ))));
+    assert!(matches!(
+        &effects[..],
+        [Effect::OpenPage(page)] if page == "https://example.org/age"
+    ));
+    assert!(app.state.security.editor.is_none());
 }

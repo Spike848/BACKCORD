@@ -33,6 +33,7 @@ use crate::{
 };
 
 mod auto_delete;
+mod client_state;
 mod keep_nick;
 mod live;
 mod marks;
@@ -47,6 +48,7 @@ mod voice_join;
 
 pub(crate) use auto_delete::Waiting as AutoDeleteWaiting;
 pub use auto_delete::set_auto_delete;
+pub use client_state::ClientState;
 pub use keep_nick::set_keep_nickname;
 
 use member_lists::MemberLists;
@@ -1135,6 +1137,7 @@ impl Discord {
             snapshot: cached,
             names,
             lists,
+            state: kept,
         } = cache::load(&token, key);
         let presence = settings::presence(
             if cached.presence.is_empty() {
@@ -1165,7 +1168,10 @@ impl Discord {
             spotify.subscribe(),
         ));
         let music = crate::spotify::start(api.clone(), accounts, player);
-        tokio::spawn(cache::keep(watcher.clone(), names.clone()));
+        // The cache asks the session for what it keeps for the next
+        // IDENTIFY as it saves.
+        let (asks, asked) = mpsc::unbounded_channel();
+        tokio::spawn(cache::keep(watcher.clone(), names.clone(), asks));
         tokio::spawn(session::run(
             token,
             receiver,
@@ -1189,6 +1195,8 @@ impl Discord {
                 inactive: None,
                 viewing: None,
                 beside: None,
+                kept,
+                asked,
             },
         ));
         let kept_commands = commands::Kept::watching(live.subscribe());
@@ -2205,8 +2213,14 @@ impl Discord {
         Ok(())
     }
 
-    pub async fn edit(&self, channel: &str, id: &str, content: &str) -> Result<Message> {
-        let value = self.api.edit(channel, id, content).await?;
+    pub async fn edit(
+        &self,
+        channel: &str,
+        id: &str,
+        content: &str,
+        keep: Option<&[String]>,
+    ) -> Result<Message> {
+        let value = self.api.edit(channel, id, content, keep).await?;
         message::parse(&value).ok_or_else(|| anyhow!("could not understand Discord's answer"))
     }
 
@@ -3318,6 +3332,136 @@ impl Discord {
     ) -> Result<Vec<crate::security::BackupCode>> {
         let answer = self.api.backup_codes(key, nonce).await?;
         Ok(crate::security::backup_codes(&answer))
+    }
+
+    /// What Discord's account settings read of the account, with its
+    /// security keys; keys Discord won't list are none.
+    pub async fn account_info(
+        &self,
+    ) -> Result<(
+        crate::security::AccountInfo,
+        Vec<crate::security::SecurityKey>,
+    )> {
+        let (user, keys) = tokio::join!(self.api.current_user(), self.api.webauthn_credentials());
+        let keys = keys.map_or_else(
+            |error| {
+                tracing::debug!(%error, "Discord didn't list the security keys");
+                vec![]
+            },
+            |keys| crate::security::security_keys(&keys),
+        );
+        Ok((crate::security::account_info(&user?), keys))
+    }
+
+    /// Removes a security key. Discord may hold it back for two-factor
+    /// authentication: see [`Self::stepping_up`].
+    pub async fn remove_security_key(&self, id: &str) -> Result<()> {
+        self.api.delete_webauthn_credential(id).await
+    }
+
+    /// Has Discord text a code to `phone`, the first step of adding it.
+    pub async fn send_phone_code(&self, phone: &str) -> Result<()> {
+        let body = json!({"phone": phone, "change_phone_reason": "user_settings_update"});
+        self.api.add_phone(&body).await
+    }
+
+    /// Trades the code texted to `phone` for the token that adds it.
+    pub async fn verify_phone(&self, phone: &str, code: &str) -> Result<String> {
+        self.api.verify_phone(phone, code).await
+    }
+
+    /// Adds the phone number the token stands for, confirmed by the
+    /// password.
+    pub async fn add_phone(&self, token: &str, password: &str) -> Result<()> {
+        let body = json!({
+            "phone_token": token,
+            "password": password,
+            "change_phone_reason": "user_settings_update",
+        });
+        self.api.add_phone(&body).await
+    }
+
+    /// Removes the account's phone number. Discord may hold it back for
+    /// two-factor authentication.
+    pub async fn remove_phone(&self, password: &str) -> Result<()> {
+        self.api.remove_phone(password).await
+    }
+
+    /// Turns codes texted to the phone on or off for two-factor
+    /// authentication. Discord may hold it back for it.
+    pub async fn set_sms_mfa(&self, on: bool, password: &str) -> Result<()> {
+        self.api.sms_mfa(on, password).await
+    }
+
+    /// Disables the account, or with `delete` deletes it; Discord ends
+    /// every login. It may hold it back for two-factor authentication.
+    pub async fn remove_account(&self, delete: bool, password: &str) -> Result<()> {
+        self.api.remove_account(delete, password).await
+    }
+
+    /// Has Discord send the link that verifies the email again.
+    pub async fn resend_verification(&self) -> Result<()> {
+        self.api.resend_verification().await
+    }
+
+    /// The account's connections to other services.
+    pub async fn connections(&self) -> Result<Vec<crate::connections::Connection>> {
+        Ok(crate::connections::connections(
+            &self.api.connections().await?,
+        ))
+    }
+
+    /// Turns one of a connection's choices on or off; the connection as
+    /// Discord changed it comes back.
+    pub async fn change_connection(
+        &self,
+        kind: &str,
+        id: &str,
+        setting: crate::connections::Setting,
+        on: bool,
+    ) -> Result<crate::connections::Connection> {
+        let answer = self
+            .api
+            .change_connection(kind, id, &setting.body(on))
+            .await?;
+        crate::connections::connection(&answer).context("Discord's answer had no connection")
+    }
+
+    /// Unlinks a connection.
+    pub async fn disconnect(&self, kind: &str, id: &str) -> Result<()> {
+        self.api.delete_connection(kind, id).await
+    }
+
+    /// The page on a service that links an account of it to this one.
+    pub async fn connect_page(&self, kind: &str) -> Result<String> {
+        self.api.authorize_connection(kind).await
+    }
+
+    /// The applications this account authorized.
+    pub async fn authorized_apps(&self) -> Result<Vec<crate::connections::Authorization>> {
+        Ok(crate::connections::authorizations(
+            &self.api.oauth_tokens().await?,
+        ))
+    }
+
+    /// Revokes an application's authorization.
+    pub async fn deauthorize(&self, id: &str) -> Result<()> {
+        self.api.delete_oauth_token(id).await
+    }
+
+    /// The account's standing and violations.
+    pub async fn safety_hub(&self) -> Result<crate::safety_hub::SafetyHub> {
+        Ok(crate::safety_hub::safety_hub(&self.api.safety_hub().await?))
+    }
+
+    /// Asks Discord to review a violation.
+    pub async fn request_review(&self, violation: &str, signal: u8, note: &str) -> Result<()> {
+        self.api.request_review(violation, signal, note).await
+    }
+
+    /// The page that confirms the account's age with Discord's partner.
+    pub async fn verify_age(&self) -> Result<String> {
+        self.api.verify_age().await
     }
 
     /// Keeps the login an answer carries, if it carries one, in place of

@@ -1,10 +1,14 @@
-//! This account's security, as Discord's "My Account" and "Devices" settings
-//! show it: the devices signed in to it, from `GET /auth/sessions`, which
-//! `POST /auth/sessions/logout` signs out; an authenticator app's secret for
-//! turning two-factor authentication on, which the person scans or types
-//! into their app; and the backup codes Discord gives with it. See
+//! This account's security, as Discord's "Account Info" and "Password &
+//! Security" settings show it: what `GET /users/@me` says of the account
+//! (its email, phone, age group and the two-factor methods on), its security
+//! keys from `GET /users/@me/mfa/webauthn/credentials`, the devices signed
+//! in to it, from `GET /auth/sessions`, which `POST /auth/sessions/logout`
+//! signs out; an authenticator app's secret for turning two-factor
+//! authentication on, which the person scans or types into their app; and
+//! the backup codes Discord gives with it. See
+//! https://docs.discord.food/resources/user,
 //! https://docs.discord.food/authentication#auth-session-object and
-//! https://docs.discord.food/resources/user#enable-totp-mfa.
+//! https://docs.discord.food/topics/phone-verification.
 
 use serde_json::Value;
 
@@ -47,6 +51,80 @@ pub fn devices(answer: &Value) -> Vec<Device> {
                 platform: text(&info["platform"]),
                 location: text(&info["location"]),
                 last_used: text(&session["approx_last_used_time"]),
+            })
+        })
+        .collect()
+}
+
+/// What `GET /users/@me` says of the account, for Account Info and Password
+/// & Security.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountInfo {
+    pub email: Option<String>,
+    /// Its phone number, in E.164.
+    pub phone: Option<String>,
+    /// Its email address is verified.
+    pub verified: bool,
+    /// Discord couldn't deliver to its email address.
+    pub bounced: bool,
+    /// Two-factor authentication is on, and with codes texted among its
+    /// methods.
+    pub mfa: bool,
+    pub sms: bool,
+    /// Its `age_verification_status`: 1 unverified, 2 a verified teen, 3 a
+    /// verified adult, 4 an adult by Discord's own signals; 0 unknown.
+    pub age: u8,
+}
+
+/// Discord's authenticator type for codes it texts.
+const SMS_AUTHENTICATOR: u64 = 3;
+
+/// The account as `GET /users/@me` answers.
+pub fn account_info(user: &Value) -> AccountInfo {
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    AccountInfo {
+        email: text(&user["email"]),
+        phone: text(&user["phone"]),
+        verified: user["verified"].as_bool().unwrap_or(false),
+        bounced: user["has_bounced_email"].as_bool().unwrap_or(false),
+        mfa: user["mfa_enabled"].as_bool().unwrap_or(false),
+        sms: user["authenticator_types"].as_array().is_some_and(|types| {
+            types
+                .iter()
+                .any(|kind| kind.as_u64() == Some(SMS_AUTHENTICATOR))
+        }),
+        age: user["age_verification_status"]
+            .as_u64()
+            .and_then(|age| u8::try_from(age).ok())
+            .unwrap_or(0),
+    }
+}
+
+/// A security key or passkey of the account's: a WebAuthn authenticator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecurityKey {
+    pub id: String,
+    pub name: String,
+    /// When it was last used, as Discord's ISO 8601 timestamp.
+    pub last_used: Option<String>,
+}
+
+/// The keys in `GET /users/@me/mfa/webauthn/credentials`'s answer.
+pub fn security_keys(answer: &Value) -> Vec<SecurityKey> {
+    answer
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|key| {
+            Some(SecurityKey {
+                id: key["id"].as_str()?.to_owned(),
+                name: key["name"].as_str().unwrap_or_default().to_owned(),
+                last_used: key["last_used"].as_str().map(str::to_owned),
             })
         })
         .collect()
@@ -121,6 +199,27 @@ mod tests {
         assert_eq!(found[0].location.as_deref(), Some("Rome, Italy"));
         assert!(found[0].last_used.is_some());
         assert_eq!(found[1].platform, None, "blank is none");
+    }
+
+    #[test]
+    fn account_info_reads_email_phone_sms_and_age() {
+        let user = json!({"email": "a@b.c", "phone": "+15555550100", "verified": true,
+            "mfa_enabled": true, "authenticator_types": [2, 3], "age_verification_status": 4});
+        let info = account_info(&user);
+        assert_eq!(info.email.as_deref(), Some("a@b.c"));
+        assert_eq!(info.phone.as_deref(), Some("+15555550100"));
+        assert!(info.verified && info.mfa && info.sms && !info.bounced);
+        assert_eq!(info.age, 4);
+        let bare = account_info(&json!({"email": null, "phone": null}));
+        assert_eq!(
+            bare,
+            AccountInfo::default(),
+            "unclaimed: no email, no phone"
+        );
+        let keys =
+            security_keys(&json!([{"id": "1", "type": 1, "name": "AlienKey", "last_used": null}]));
+        assert_eq!(keys[0].name, "AlienKey");
+        assert_eq!(keys[0].last_used, None);
     }
 
     #[test]

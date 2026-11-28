@@ -259,6 +259,8 @@ pub enum Event {
     Device(Drop, usize),
     Refresh,
     TestCamera,
+    /// Go Live's "Show cursor", on or off.
+    StreamCursor(bool),
     MicTest,
     Volume(bool, u32, bool),
     /// The echo reduction chosen: off, normal or strong.
@@ -437,6 +439,14 @@ impl Settings {
                 } else {
                     self.start_mic_test(cx);
                 }
+            }
+            Event::StreamCursor(on) => {
+                let quality = backcord_core::voice::StreamQuality {
+                    cursor: on,
+                    ..cx.state().voice.quality
+                };
+                cx.dispatch(Action::Voice(Command::StreamQuality(quality)));
+                return;
             }
             Event::TestCamera => {
                 let testing = self.voice.camera.is_some();
@@ -891,6 +901,26 @@ impl<'a> Page<'a> {
                 .into()]),
             ]),
         ));
+        // What Go Live shares with: the same choice as its gear's.
+        let cursor = state.quality.cursor;
+        parts.push(form::group([
+            form::heading(theme, backcord_iced_kit::i18n::tr("SCREEN SHARE")),
+            form::switch(
+                backcord_iced_kit::i18n::tr("Show cursor"),
+                cursor,
+                Some(voice_message(Event::StreamCursor(!cursor))),
+            )
+            .description(if backcord_core::stream_worker::portal_picks() {
+                backcord_iced_kit::i18n::tr(
+                    "Your pointer shows in the screen or window you stream. A change while streaming applies the next time you go live.",
+                )
+            } else {
+                backcord_iced_kit::i18n::tr(
+                    "Your pointer shows in the screen or window you stream. A change while streaming applies at once.",
+                )
+            })
+            .view(self.cx.look),
+        ]));
         parts.push(form::buttons([action(
             theme,
             backcord_iced_kit::i18n::tr("Refresh devices"),
@@ -1224,14 +1254,19 @@ impl<'a> Page<'a> {
         // choosing it.
         let board = (nitro && open == Some(Drop::Start)).then(|| {
             let groups = catalog.map_or(&[][..], |groups| &groups[..]);
-            let board = crate::call::popups::soundboard::sound_board(
+            use crate::call::popups::soundboard::{Board, matching, sound_board};
+            let board = sound_board(
                 self.cx,
-                backcord_iced_kit::i18n::tr("Choose an entrance sound"),
-                groups,
-                None,
-                false,
+                Board {
+                    title: backcord_iced_kit::i18n::tr("Choose an entrance sound"),
+                    groups: matching(groups, ""),
+                    loading: groups.is_empty(),
+                    note: None,
+                    extras: false,
+                    search: None,
+                    corner: None,
+                },
                 |sound| voice_message(Event::Entrance(Some(sound.id.clone()))),
-                None,
             );
             container(board)
                 .style(crate::controls::menu_panel(theme))

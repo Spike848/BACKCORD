@@ -1,8 +1,9 @@
 //! Settings: a theme chosen in Appearance shows at once and is kept, a
 //! custom theme made, edited and deleted there, preferences kept across a
 //! restart, a device chosen in Voice & video, and push to talk's key
-//! recorded and kept; Devices signing out, and My Account's password
-//! dialog.
+//! recorded and kept; Account folding its pages, Account Info, Password &
+//! Security's devices signing out and its password dialog, Account
+//! Status, and Activities & Authorizations.
 
 use backcord_core::voice;
 use iced::keyboard::{Key, Location, key};
@@ -77,7 +78,7 @@ fn settings_opened_again_as_they_close_open_anew() {
 fn a_theme_chosen_in_appearance_shows_at_once_and_is_kept() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Account);
-    assert!(shows(&app, "My account"));
+    assert!(shows(&app, "Account Info"));
     interact(&mut app, |ui| {
         ui.click("Themes").expect("the section");
     });
@@ -99,6 +100,78 @@ fn a_theme_chosen_in_appearance_shows_at_once_and_is_kept() {
         start(&folder, true).theme.id,
         "backdoor",
         "the next start too"
+    );
+}
+
+/// Back on a built-in theme, the rest of Themes goes back to how it first
+/// was, so the theme looks as it was made.
+/// Discord Phoenix draws its text in Figtree; another theme takes DM Sans
+/// back. Every theme draws Phoenix's icons (`icons.rs`).
+#[test]
+fn the_discord_theme_takes_phoenixs_face() {
+    use backcord_iced_kit::fonts::UiFace;
+    let (mut app, _folder) = preview();
+    let face = || crate::app::CHOSEN_FACE.get();
+    assert!(app.choose_theme("backdoor"));
+    assert_eq!(face(), UiFace::DmSans);
+    assert!(app.choose_theme("discord"));
+    assert_eq!(face(), UiFace::Figtree);
+    assert!(app.choose_theme("frost-blue"));
+    assert_eq!(face(), UiFace::DmSans);
+}
+
+#[test]
+fn a_built_in_theme_brings_the_rest_of_themes_back() {
+    let _corners = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Appearance);
+    app.themes.custom.push(light());
+    assert!(app.choose_theme("custom:1"));
+    let pref = |pref| Message::Settings(Event::Pref(pref));
+    let _ = app.update(pref(crate::settings::Pref::Corners(150, true)));
+    let _ = app.update(pref(crate::settings::Pref::IslandGlow(90, true)));
+    app.layout.prefs.menu_opacity = Some(30);
+    let _ = app.update(crate::settings::appearance_event(
+        crate::settings::ThemeEvent::Choose("backdoor".into()),
+    ));
+    assert_eq!(app.theme.id, "backdoor");
+    assert_eq!(app.layout.prefs.corners, None);
+    assert_eq!(app.layout.prefs.island_glow, None);
+    assert_eq!(stored(&folder)["corners"], serde_json::Value::Null);
+    // The background's part comes as its own message.
+    let _ = app.update(crate::backdrop::reset_look());
+    assert_eq!(app.layout.prefs.menu_opacity, None);
+    assert_eq!(stored(&folder)["menu_opacity"], serde_json::Value::Null);
+    assert_eq!(app.theme.id, "backdoor", "the theme stays");
+    // A theme with a look of its own sets it: Inferno Red's neon, with
+    // round corners and avatars as every built-in theme has them.
+    let _ = app.update(crate::settings::appearance_event(
+        crate::settings::ThemeEvent::Choose("inferno-red".into()),
+    ));
+    assert_eq!(app.theme.id, "inferno-red");
+    let prefs = &app.layout.prefs;
+    assert_eq!(
+        (prefs.corners, prefs.round, prefs.neon_glow),
+        (None, None, Some(65))
+    );
+    assert_eq!(backcord_iced_kit::renderer::corner(8.0, 100.0), 8.0);
+    assert_eq!(backcord_iced_kit::renderer::rounds(), 100);
+    let layout = stored(&folder);
+    assert_eq!(
+        (&layout["corners"], &layout["round"]),
+        (&serde_json::Value::Null, &serde_json::Value::Null)
+    );
+    assert_eq!(layout["neon_glow"], 65);
+    // Back on one with BACKCORD's look, the sliders go back to theirs.
+    let _ = app.update(crate::settings::appearance_event(
+        crate::settings::ThemeEvent::Choose("discord".into()),
+    ));
+    let prefs = &app.layout.prefs;
+    assert_eq!(
+        (prefs.corners, prefs.round, prefs.neon_glow),
+        (None, None, None)
     );
 }
 
@@ -182,7 +255,7 @@ fn a_custom_theme_is_made_edited_and_deleted_in_appearance() {
     interact(&mut app, |ui| {
         ui.click("Delete it for good").expect("Delete it for good");
     });
-    assert_eq!(app.theme.id, "backdoor");
+    assert_eq!(app.theme.id, "backdoor", "the default");
     assert_eq!(stored(&folder)["custom_themes"], serde_json::json!([]));
 }
 
@@ -549,6 +622,93 @@ fn closing_settings_lets_go_of_an_edited_theme() {
     let _ = app.update(Message::Settings(Event::Close));
     assert!(!app.win.settings.is_open());
     assert_eq!(app.theme.id, "backdoor", "the theme from before");
+}
+
+/// Themes' Phoenix animations, just above the neon rings: on as they
+/// start, every kind of animation on Phoenix's timings; off, each on
+/// BACKCORD's own, kept across a restart; on again, Phoenix's back. A
+/// search for them finds Themes, and Performance no longer has them.
+#[test]
+fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
+    use std::time::Duration;
+
+    use backcord_iced_kit::widgets::{
+        flick,
+        motion::{self, Kind},
+    };
+    let ms = Duration::from_millis;
+    let timings = || [Kind::Popup, Kind::Screen, Kind::Pill, Kind::Wheel].map(Kind::timing);
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Performance);
+    assert!(
+        !shows(&app, "Phoenix animations"),
+        "no longer in Performance"
+    );
+    open(&mut app, Section::Appearance);
+    assert!(shows(&app, "Phoenix animations"));
+    let top = |label: &str| {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let found = ui.find(label).unwrap_or_else(|_| panic!("{label:?}"));
+        found.bounds().y
+    };
+    let (switch, neon) = (top("Phoenix animations"), top("Neon ring intensity"));
+    assert!(switch < neon, "just above the neon rings: {switch} {neon}");
+    assert_eq!(app.layout.prefs.phoenix_animations, None);
+    assert!(motion::phoenix(), "on unless turned off");
+    let phoenix = timings();
+    let [popup, screen, pill, wheel] = phoenix;
+    assert_eq!(
+        (popup.open, popup.close, popup.from, popup.dim_close),
+        (ms(190), ms(135), 0.94, ms(135))
+    );
+    assert_eq!(
+        (screen.open, screen.close, screen.dim_open, screen.dim_close),
+        (ms(140), ms(110), ms(100), ms(90))
+    );
+    assert_eq!((pill.open, pill.close), (ms(175), ms(75)));
+    assert_eq!(wheel.open, ms(150));
+    let hover = Kind::Hover.timing();
+    assert_eq!((hover.open, hover.close), (ms(130), ms(100)));
+    interact(&mut app, |ui| {
+        ui.click("Phoenix animations").expect("the switch");
+    });
+    assert_eq!(app.layout.prefs.phoenix_animations, Some(false));
+    assert_eq!(stored(&folder)["phoenix_animations"], false);
+    let [popup, screen, pill, wheel] = timings();
+    assert_eq!(
+        (popup.open, popup.close, popup.from, popup.dim_open),
+        (
+            motion::DURATION,
+            motion::DURATION,
+            motion::FROM,
+            motion::DURATION
+        )
+    );
+    assert_eq!(screen, popup);
+    assert_eq!(
+        (pill.open, pill.close),
+        (Duration::ZERO, Duration::ZERO),
+        "at once"
+    );
+    assert_eq!(wheel.open, flick::WHEEL_DURATION);
+    let hover = Kind::Hover.timing();
+    assert_eq!((hover.open, hover.close), (Duration::ZERO, Duration::ZERO));
+    // Each window test has its own: as the restart reads the layout anew.
+    motion::set_phoenix(true);
+    let mut again = start(&folder, true);
+    assert!(!motion::phoenix(), "kept across a restart");
+    open(&mut again, Section::Appearance);
+    interact(&mut again, |ui| {
+        ui.click("Phoenix animations").expect("the switch");
+    });
+    assert!(motion::phoenix());
+    assert_eq!(timings(), phoenix, "Phoenix's again");
+    assert_eq!(stored(&folder)["phoenix_animations"], true);
+    open(&mut again, Section::Account);
+    let _ = again.update(Message::Settings(Event::Search("phoenix".into())));
+    assert!(present(&again, "Themes"));
+    assert!(!present(&again, "Performance"));
 }
 
 /// Every key the core tags has its tag in Settings' pages.
@@ -1205,12 +1365,13 @@ fn the_dynamic_island_shows_spotify_only_when_on_and_linked() {
     assert!(!crate::island::shown(&app), "nothing playing and no call");
 }
 
-/// Devices, in the preview: listed as the page shows, this one apart, and
-/// every other one signed out once it's confirmed.
+/// Password & Security's devices, in the preview: listed as the page
+/// shows, this one apart, and every other one signed out once it's
+/// confirmed.
 #[test]
 fn devices_show_this_one_apart_and_sign_out_once_confirmed() {
     let (mut app, _folder) = preview();
-    open(&mut app, Section::Devices);
+    open(&mut app, Section::PasswordSecurity);
     assert!(shows(&app, "CURRENT DEVICE"));
     assert!(shows(&app, "LINUX · BACKCORD"));
     assert!(shows(&app, "ANDROID · DISCORD ANDROID"));
@@ -1228,16 +1389,16 @@ fn devices_show_this_one_apart_and_sign_out_once_confirmed() {
     assert!(shows(&app, "LINUX · BACKCORD"), "this one stays");
 }
 
-/// My Account's password dialog: it opens from Change Password, says what
-/// doesn't fit as it's typed, and Escape closes it, forgetting what was
-/// typed.
+/// Password & Security's password dialog: it opens from Change Password,
+/// says what doesn't fit as it's typed, and Escape closes it, forgetting
+/// what was typed.
 #[test]
 fn the_password_dialog_checks_what_is_typed_and_escape_forgets_it() {
     use crate::settings::SecurityEvent;
     use backcord_core::application::AccountField;
     let (mut app, _folder) = preview();
-    open(&mut app, Section::Account);
-    assert!(shows(&app, "PASSWORD AND AUTHENTICATION"));
+    open(&mut app, Section::PasswordSecurity);
+    assert!(shows(&app, "MULTI-FACTOR AUTHENTICATION"));
     assert!(shows(&app, "Enable Authenticator App"));
     interact(&mut app, |ui| {
         ui.click("Change Password").expect("the button");
@@ -1262,4 +1423,274 @@ fn the_password_dialog_checks_what_is_typed_and_escape_forgets_it() {
     assert!(!present(&app, "Update your password"));
     assert!(app.win.settings.is_open(), "Escape closed the dialog first");
     assert!(app.client.app.state.security.editor.is_none(), "forgotten");
+}
+
+/// Account folds its three pages under it in the column, unfolds showing
+/// Account Info, and a search finds a page by its name.
+#[test]
+fn account_folds_its_pages_and_a_search_finds_them() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Account);
+    assert!(shows(&app, "Password & Security"));
+    assert!(shows(&app, "Account Status"));
+    let _ = app.update(Message::Settings(Event::FoldAccount));
+    assert!(!present(&app, "Password & Security"), "folded away");
+    let _ = app.update(Message::Settings(Event::FoldAccount));
+    assert!(shows(&app, "Password & Security"), "unfolded");
+    interact(&mut app, |ui| {
+        ui.click("Password & Security").expect("its row");
+    });
+    assert_eq!(
+        app.win
+            .settings
+            .get()
+            .map(crate::settings::Settings::section),
+        Some(Section::PasswordSecurity)
+    );
+    assert!(shows(&app, "YubiKey"), "the preview's security key");
+    assert!(shows(&app, "CURRENT DEVICE"), "devices nested here");
+    let _ = app.update(Message::Settings(Event::Search("status".into())));
+    assert!(shows(&app, "Account Status"));
+    assert!(!present(&app, "Themes"));
+}
+
+/// Account Info masks the email until it's revealed, shows the age group
+/// Discord assigned, and asks for the password before deleting the account.
+#[test]
+fn account_info_masks_the_email_and_asks_before_deleting() {
+    use crate::settings::SecurityEvent;
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Account);
+    assert!(shows(&app, "*******@example.org"));
+    assert!(shows(&app, "Assigned by Discord."));
+    let _ = app.update(Message::Settings(Event::Security(SecurityEvent::Reveal {
+        email: true,
+    })));
+    assert!(shows(&app, "preview@example.org"));
+    interact(&mut app, |ui| {
+        ui.click("Delete Account").expect("the button");
+    });
+    assert!(shows(&app, "Delete account"));
+    assert!(shows(&app, "Current Password"));
+}
+
+/// Account Status shows the standing and the violations, active apart from
+/// expired, and a review asked for one says the preview can't send it.
+#[test]
+fn account_status_lists_violations_and_asks_for_a_review() {
+    use crate::settings::SecurityEvent;
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::AccountStatus);
+    assert!(shows(&app, "Your account is limited"));
+    assert!(shows(&app, "ACTIVE VIOLATIONS — 1"));
+    assert!(shows(&app, "EXPIRED VIOLATIONS — 1"));
+    assert!(shows(&app, "You broke Discord's rules for Spam"));
+    interact(&mut app, |ui| {
+        ui.click("Let us know").expect("the review's button");
+    });
+    assert!(shows(&app, "Request a review"));
+    let _ = app.update(Message::Settings(Event::Security(SecurityEvent::Signal(0))));
+    let _ = app.update(Message::Settings(Event::Security(SecurityEvent::Submit)));
+    assert!(shows(&app, "The preview can't change a Discord account."));
+}
+
+/// Activities & Authorizations, the column's last group: a search finds it
+/// by its name; Connections lists the preview's accounts with their
+/// choices, a revoked one offering Reconnect, and asks before unlinking;
+/// Authorized Apps shows what an app may do and asks before deauthorizing.
+#[test]
+fn activities_and_authorizations_list_connections_and_apps() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Extras);
+    assert!(shows(&app, "Activities & Authorizations"));
+    let _ = app.update(Message::Settings(Event::Search("authoriz".into())));
+    assert!(shows(&app, "Connections"));
+    assert!(shows(&app, "Authorized Apps"));
+    assert!(!present(&app, "Themes"));
+    let _ = app.update(Message::Settings(Event::Search(String::new())));
+    open(&mut app, Section::Connections);
+    assert!(shows(&app, "alice"));
+    assert!(shows(&app, "Display Steam as your status"));
+    assert!(shows(&app, "Display details on profile"));
+    assert!(shows(&app, "This account has been revoked."));
+    assert!(shows(&app, "Reconnect"));
+    assert!(shows(&app, "ADD CONNECTION"));
+    interact(&mut app, |ui| {
+        ui.click("Display on profile")
+            .expect("Steam's first choice");
+    });
+    let steam = |app: &App| {
+        app.client
+            .app
+            .state
+            .linked
+            .connections
+            .value
+            .clone()
+            .unwrap()[0]
+            .clone()
+    };
+    assert!(!steam(&app).visible, "off at once");
+    let _ = app.update(Message::Settings(Event::Linked(
+        backcord_core::application::LinkedInput::Ask(Some(
+            backcord_core::application::Unlink::Connection {
+                kind: "steam".into(),
+                id: steam(&app).id,
+                name: "alice".into(),
+            },
+        )),
+    )));
+    assert!(shows(&app, "Unlink alice"));
+    let _ = app.update(Message::Key(
+        Key::Named(key::Named::Escape),
+        Default::default(),
+    ));
+    assert!(!present(&app, "Unlink alice"), "Escape closed the question");
+    assert!(app.win.settings.is_open());
+    open(&mut app, Section::AuthorizedApps);
+    assert!(shows(&app, "Statbot"));
+    assert!(shows(&app, "Access your username, avatar, and banner"));
+    assert!(shows(&app, "Know what servers you're in"));
+    interact(&mut app, |ui| {
+        ui.click("Deauthorize").expect("the app's button");
+    });
+    assert!(shows(&app, "Deauthorize Application"));
+    assert!(shows(
+        &app,
+        "This action will remove the link between your Discord account and Statbot"
+    ));
+}
+
+/// Voice & video's Show cursor is Go Live's own choice: on until turned
+/// off, and it changes the quality the next stream, or the one live, uses.
+#[test]
+fn show_cursor_hides_the_pointer_from_the_stream_and_shows_it_again() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Voice);
+    assert!(shows(&app, "SCREEN SHARE"));
+    assert!(
+        app.client.state().voice.quality.cursor,
+        "on unless turned off"
+    );
+    interact(&mut app, |ui| {
+        ui.click("Show cursor").expect("the switch");
+    });
+    assert!(!app.client.state().voice.quality.cursor);
+    interact(&mut app, |ui| {
+        ui.click("Show cursor").expect("the switch");
+    });
+    assert!(app.client.state().voice.quality.cursor);
+}
+
+/// Advanced shows what the pictures kept on disk take, the sizes they may
+/// take, and Clear, which has nothing to clear in the preview.
+#[test]
+fn advanced_shows_the_picture_cache_and_its_sizes() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Advanced);
+    for words in [
+        "PICTURE CACHE",
+        "256 MB",
+        "512 MB",
+        "4 GB",
+        "0 MB in 0 files",
+        "Clear cache",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+}
+
+/// Each theme made after BACKCORD Spark's presets shows its own logo on the
+/// DM home and wherever BACKCORD's shows; Discord Phoenix has its own on the
+/// DM home only, BACKDOOR BACKCORD's. A DM icon of the person's own wins.
+#[test]
+fn each_spark_theme_shows_its_own_logo() {
+    use crate::rail::{app_logo, home_face, home_logo, theme_logo};
+    let id = |handle: Option<iced::advanced::image::Handle>| handle.expect("a logo").id();
+    let backcord = id(home_logo(40));
+    let spark = [
+        "inferno-red",
+        "cyberpunk-purple",
+        "premium-gold",
+        "frost-blue",
+    ];
+    let mut seen = std::collections::HashSet::from([backcord]);
+    for theme in spark {
+        let own = id(theme_logo(theme, 40));
+        assert!(seen.insert(own), "{theme} has a logo of its own");
+        assert_eq!(
+            id(app_logo(theme, 40)),
+            own,
+            "{theme} shows it as BACKCORD's"
+        );
+    }
+    assert_ne!(id(theme_logo("discord", 40)), backcord);
+    assert_eq!(id(app_logo("discord", 40)), backcord);
+    assert_eq!(id(theme_logo("backdoor", 40)), backcord);
+    assert_eq!(id(app_logo("custom:1", 40)), backcord);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("home-icon.png");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255]))
+        .save(&file)
+        .unwrap();
+    let prefs = crate::layout::Prefs {
+        home_icon: Some(file.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let mine = id(home_face(&prefs, "inferno-red", 40));
+    assert_ne!(
+        mine,
+        id(theme_logo("inferno-red", 40)),
+        "the person's own wins"
+    );
+}
+
+/// Every built-in theme's line about it, in English and in Italian, fits
+/// the lines its card has room for in the narrowest card, so none is cut
+/// or spills past the card's border.
+#[test]
+fn each_built_in_themes_description_fits_its_card() {
+    use crate::settings::appearance::{DESCRIPTION_LINE, DESCRIPTION_LINES, DESCRIPTION_WIDTH};
+    let italian: std::collections::HashMap<&str, &str> =
+        include_str!("../../../backcord-iced-kit/src/i18n.tsv")
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .collect();
+    for built_in in backcord_core::theme::BUILT_IN {
+        let translated = italian
+            .get(built_in.description)
+            .unwrap_or_else(|| panic!("{:?} has an Italian line", built_in.name));
+        for words in [built_in.description, translated] {
+            let view: iced::Element<'_, ()> = iced::widget::container(
+                iced::widget::text(words)
+                    .size(11)
+                    .line_height(iced::Pixels(DESCRIPTION_LINE))
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            )
+            .width(DESCRIPTION_WIDTH)
+            .into();
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                iced::Size::new(400.0, 400.0),
+                view,
+            );
+            let mut height = None;
+            let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+                if let iced_test::selector::Candidate::Text {
+                    content, bounds, ..
+                } = candidate
+                    && content == words
+                {
+                    height = Some(bounds.height);
+                }
+                None::<()>
+            });
+            let height = height.expect("the words are laid out");
+            assert!(
+                height <= DESCRIPTION_LINE * DESCRIPTION_LINES + 0.5,
+                "{words:?} takes {height} px, more than its card's {} lines",
+                DESCRIPTION_LINES
+            );
+        }
+    }
 }

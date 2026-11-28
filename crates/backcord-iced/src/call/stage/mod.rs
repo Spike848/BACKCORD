@@ -147,7 +147,7 @@ pub fn stage_size(app: &App) -> Size {
 /// they are together.
 pub fn stage(app: &App) -> (Vec<Slot>, Option<usize>, Vec<Rectangle>, f32) {
     let voice = &app.client.state().voice;
-    let stage = Stage::of(voice);
+    let stage = Stage::of(voice).video_off(&app.layout.voice.video_off_people);
     let slots = stage.slots();
     let focused = app.call.focus.as_ref().and_then(|focus| stage.slot(focus));
     let (tiles, content) = tiles(slots.len(), focused, stage_size(app), full_shown(app));
@@ -164,7 +164,9 @@ pub fn corner(app: &App) -> Pip {
     {
         return Pip::None;
     }
-    Stage::of(voice).pip(app.call.focus.as_ref(), corner_watched(app))
+    Stage::of(voice)
+        .video_off(&app.layout.voice.video_off_people)
+        .pip(app.call.focus.as_ref(), corner_watched(app))
 }
 
 /// Which of the streams watched the corner shows: the one shown large,
@@ -185,14 +187,16 @@ pub fn corner_watched(app: &App) -> Option<&str> {
 /// The corner's tile, by its place on the stage.
 pub fn corner_place(app: &App) -> Option<usize> {
     let voice = &app.client.state().voice;
-    Stage::of(voice).pip_slot(corner(app), corner_watched(app))
+    Stage::of(voice)
+        .video_off(&app.layout.voice.video_off_people)
+        .pip_slot(corner(app), corner_watched(app))
 }
 
 /// A tile shown large that's gone (its stream ended, they left) shows
 /// none.
 pub fn keep_focus(app: &mut App) {
     let voice = &app.client.state().voice;
-    let stage = Stage::of(voice);
+    let stage = Stage::of(voice).video_off(&app.layout.voice.video_off_people);
     if app
         .call
         .focus
@@ -238,6 +242,12 @@ pub fn place_videos(app: &mut App) {
         let Some(feed) = &person.video else {
             continue;
         };
+        // Turned off here: not made, so the call isn't asked for it.
+        if app.layout.voice.video_off_people.contains(&person.person) {
+            feed.show_at(None);
+            feed.show_large(false);
+            continue;
+        }
         let in_corner = corner == Pip::Camera(index);
         let at = if in_corner {
             Some(corner_pixels)
@@ -309,7 +319,11 @@ pub fn frames_found(app: &mut App, clip_time: Option<u64>) {
 /// tiles, and none is.
 pub fn focus_tile(app: &mut App, place: Option<usize>) {
     let voice = &app.client.state().voice;
-    app.call.focus = place.and_then(|place| Stage::of(voice).focus_at(place));
+    app.call.focus = place.and_then(|place| {
+        Stage::of(voice)
+            .video_off(&app.layout.voice.video_off_people)
+            .focus_at(place)
+    });
     if app.call.focus.is_none() {
         app.call.full = false;
     }
@@ -327,9 +341,13 @@ pub fn frame<'a>(
         // Cameras fill their tiles, as in Discord's client; a screen shows
         // whole, nothing of it cut.
         let camera = key != OWN_SCREEN && !key.starts_with("stream:") && !key.starts_with("clip:");
-        let video = Video::new(&app.video, key, Color::BLACK)
+        let mut video = Video::new(&app.video, key, Color::BLACK)
             .scale(app.device_scale())
             .cover(camera);
+        // A camera's first picture fades in over its placeholder.
+        if camera {
+            video = video.fade_from(app.theme.raised);
+        }
         let video = match corners {
             // As Appearance's corner roundness says, as the tile's own are.
             Some((radius, behind)) => video.corners(
@@ -667,13 +685,37 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
     };
     let mut layers =
         stack![mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(beside)];
+    let mut glides = app.call.glides.borrow_mut();
+    // People came or went, or another tile is large: the tiles slide to
+    // their new places. A window resized moves them at once, frame by
+    // frame, as Discord's does.
+    let reflowed = glides.count != 0 && (glides.count != slots.len() || glides.focused != focused);
+    glides.count = slots.len();
+    glides.focused = focused;
+    let now = std::time::Instant::now();
+    let mut kept = std::collections::HashMap::new();
     for (place, (slot, bounds)) in slots.iter().zip(&tiles).enumerate() {
         if bounds.width <= 0.0 || (full && focused != Some(place)) {
             continue;
         }
         let tile = stage_tile(app, place, *slot, *bounds, focused == Some(place), full);
+        let key = slot_key(&app.client.state().voice, *slot);
+        let to = bounds.position();
+        let (from, since) = match glides.at.get(&key) {
+            Some(&(old, from, since)) if old == to => (from, since),
+            Some(&(old, from, since)) if reflowed => {
+                // From where it's drawn now, however far it had got.
+                let drawn = old + backcord_iced_kit::widgets::tile_motion::glided(from, since, now);
+                (drawn - to, now)
+            }
+            _ => (iced::Vector::ZERO, now),
+        };
+        kept.insert(key, (to, from, since));
+        let tile = backcord_iced_kit::widgets::tile_motion::glide(tile, from, since);
         layers = layers.push(pin(tile).x(bounds.x).y(bounds.y));
     }
+    glides.at = kept;
+    drop(glides);
     let grid = layers.width(size.width).height(content);
     if content <= size.height + 0.5 {
         return container(grid)
@@ -687,6 +729,18 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
         .height(size.height)
         .on_scroll(|viewport| Message::Call(Event::Scrolled(viewport.absolute_offset().y)))
         .into()
+}
+
+/// The id of a camera's placeholder until its first picture.
+pub const CAMERA_LOADING: &str = "camera-loading";
+
+/// What a tile shows, the same wherever it moves to on the stage.
+fn slot_key(voice: &voice::State, slot: Slot) -> String {
+    match slot {
+        Slot::OwnScreen => OWN_SCREEN.to_owned(),
+        Slot::Stream(index) => format!("stream:{}", voice.participants[index].id),
+        Slot::Person(index) => voice.participants[index].id.clone(),
+    }
 }
 
 /// One tile on the stage.
@@ -769,13 +823,28 @@ fn stage_tile(
             let person = &voice.participants[index];
             right = Some(person.id.clone());
             // Their camera, or their picture: their stream has a tile of
-            // its own.
+            // its own. A camera turned off here shows their picture, its
+            // mark at their name.
+            let video_off = person.video.is_some()
+                && app.layout.voice.video_off_people.contains(&person.person);
             let filmed = person
                 .video
                 .as_ref()
+                .filter(|_| !video_off)
                 .and_then(|_| frame(app, &person.id, corners));
             let (content, ground) = if let Some(filmed) = filmed {
-                (filmed, Color::BLACK)
+                (filmed, Some(Color::BLACK))
+            } else if person.video.is_some() && !video_off {
+                // Their camera's on and its first picture hasn't come: a
+                // dark placeholder with Discord's cubes going round,
+                // fading in over the stage.
+                let radius = if full { 0.0 } else { tile::RADIUS };
+                let loading = backcord_iced_kit::widgets::tile_motion::placeholder(
+                    theme.raised,
+                    theme.accent,
+                    radius,
+                );
+                (container(loading).id(CAMERA_LOADING).into(), None)
             } else {
                 // Their picture until their camera's first frame, as
                 // without one; a camera whose frames stop keeps its
@@ -806,7 +875,7 @@ fn stage_tile(
                     bottom: below,
                     ..Padding::ZERO
                 });
-                (content.into(), theme.raised)
+                (content.into(), Some(theme.raised))
             };
             let mut marks = Vec::new();
             // Each mark as Discord's voice state says, so muted, deafened
@@ -816,6 +885,9 @@ fn stage_tile(
             }
             if person.deafened {
                 marks.push((Icon::HeadphoneOff, theme.danger));
+            }
+            if video_off {
+                marks.push((Icon::VideoOff, Color::WHITE));
             }
             let said = status(person);
             let note = (![
@@ -831,7 +903,7 @@ fn stage_tile(
             let live = person.streaming && person.local;
             // While the wheel has the picture zoomed, no ring or name over it.
             let zoomed = app.video.zoomed(&person.id);
-            let mut tile = Tile::new(size, content, Some(ground))
+            let mut tile = Tile::new(size, content, ground)
                 .ring((speaking(person) && !zoomed).then_some(theme.live));
             if !zoomed {
                 tile = tile.chip(tile::chip(app.look(), marks, &person.user, live, note));
@@ -1035,9 +1107,11 @@ pub fn full_screen_buttons<'a>(app: &'a App, exit: Element<'a, Message>) -> Elem
     }
     let leaving = voice.phase == voice::Phase::Leaving;
     let leave = button(
-        app.look()
-            .glyph(Icon::PhoneOff, ROUND_GLYPH, theme.on_danger)
-            .boxed(Length::Fill),
+        container(
+            app.look()
+                .lively(Icon::PhoneOff, ROUND_GLYPH, theme.on_danger),
+        )
+        .center(Length::Fill),
     )
     .width(64)
     .height(ROUND)
@@ -1103,7 +1177,7 @@ fn call_controls(app: &App) -> Element<'_, Message> {
     let ready = voice_ready(voice);
     let when = |message: Message| ready.then_some(message);
     let alert = faded(theme.danger, 0.18);
-    let face = |icon| app.look().glyph(icon, ROUND_GLYPH, theme.text);
+    let face = |icon| app.look().lively(icon, ROUND_GLYPH, theme.text);
     let mut controls = row![
         controls::round_button(
             face(if voice.muted { Icon::MicOff } else { Icon::Mic }),
@@ -1238,9 +1312,11 @@ fn call_controls(app: &App) -> Element<'_, Message> {
         );
     }
     let leave = button(
-        app.look()
-            .glyph(Icon::PhoneOff, ROUND_GLYPH, theme.on_danger)
-            .boxed(Length::Fill),
+        container(
+            app.look()
+                .lively(Icon::PhoneOff, ROUND_GLYPH, theme.on_danger),
+        )
+        .center(Length::Fill),
     )
     .width(wide)
     .height(ROUND)
@@ -1388,13 +1464,22 @@ fn stream_invite<'a>(app: &'a App, user: &str, size: iced::Size) -> Element<'a, 
         .and_then(|url| app.ctx().picture(url, 48, 27, true))
         .map(|picture| Element::from(crate::widgets::Pic::new(picture, size)));
     let lit = crate::theme::mix(GLASS, theme.overlay, 0.9);
+    // A small tile's button is smaller, and its words cut with "…" to the
+    // room the eye beside it leaves, so both stay whole inside the tile.
+    let small = size.width < 260.0;
+    let (words, across) = if small { (13.0, 10.0) } else { (15.0, 18.0) };
+    let room = (size.width - 2.0 * 12.0 - tile::BUTTON - 10.0).max(0.0);
     let watch = button(
-        text(backcord_iced_kit::i18n::tr("Watch Stream"))
-            .size(15)
-            .font(crate::fonts::BOLD)
-            .color(Color::WHITE),
+        container(
+            backcord_iced_kit::elide::elide(backcord_iced_kit::i18n::tr("Watch Stream"))
+                .size(words)
+                .font(crate::fonts::BOLD)
+                .color(Color::WHITE),
+        )
+        .center_y(Length::Fill),
     )
-    .padding([10, 18])
+    .padding([0.0, across])
+    .height(if small { 32 } else { 40 })
     .on_press(Message::Call(Event::WatchOnly(user.to_owned())))
     .style(move |_, status| iced::widget::button::Style {
         background: Some(
@@ -1418,9 +1503,17 @@ fn stream_invite<'a>(app: &'a App, user: &str, size: iced::Size) -> Element<'a, 
         backcord_iced_kit::i18n::tr("Start watching multiple streams"),
         Message::Call(Event::Watch(user.to_owned())),
     );
-    let buttons = row![watch, more].spacing(10).align_y(Alignment::Center);
+    let buttons = row![container(watch).max_width(room), more]
+        .spacing(10)
+        .align_y(Alignment::Center);
+    // A short tile keeps them above the name's chip at its foot.
+    let above_chip = if size.height < 160.0 { 36.0 } else { 0.0 };
     let veil = container(buttons)
         .center(Length::Fill)
+        .padding(Padding {
+            bottom: above_chip,
+            ..Padding::ZERO
+        })
         .style(|_| iced::widget::container::Style {
             background: Some(
                 Color {

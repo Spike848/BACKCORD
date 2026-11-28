@@ -186,8 +186,74 @@ pub fn inline_edit<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         link(backcord_iced_kit::i18n::tr("save"), Event::SaveEdit),
     ]
     .spacing(3);
-    column![container(frame).width(Length::Fill), hint]
-        .spacing(5)
-        .padding(Padding::ZERO.bottom(4))
-        .into()
+    let mut body = column![container(frame).width(Length::Fill)].spacing(5);
+    if let Some(files) = edit_files(ctx) {
+        body = body.push(files);
+    }
+    body.push(hint).padding(Padding::ZERO.bottom(4)).into()
+}
+
+/// The edited message's own files, one chip each: an X takes it off as
+/// Discord's does, and a file taken off shows struck through with a button
+/// to put it back. None for a message without files of its own.
+fn edit_files<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    let theme = ctx.look.theme;
+    let edit = ctx.state.edit()?;
+    let message = ctx.state.message(&edit.item)?;
+    if message.own_files == 0 {
+        return None;
+    }
+    let chips = message
+        .attachments
+        .iter()
+        .take(message.own_files)
+        .enumerate()
+        .map(|(at, file)| {
+            let taken = edit.removed.contains(&at);
+            let name = text(file.name.as_str())
+                .size(12)
+                .font(MEDIUM)
+                .color(if taken { theme.muted } else { theme.text })
+                .wrapping(text::Wrapping::None);
+            let (icon, tip, tint) = if taken {
+                (
+                    Icon::Restore,
+                    backcord_iced_kit::i18n::tr("Keep attachment"),
+                    theme.text,
+                )
+            } else {
+                (
+                    Icon::X,
+                    backcord_iced_kit::i18n::tr("Remove attachment"),
+                    theme.danger_text,
+                )
+            };
+            let toggle = iced::widget::tooltip(
+                button(ctx.look.glyph(icon, 14, tint))
+                    .padding(2)
+                    .on_press(Message::Write(Event::EditFile(at)))
+                    .style(crate::controls::lit_style(None, theme.wash(0.1), 4.0)),
+                crate::controls::tip(theme, tip),
+                iced::widget::tooltip::Position::Top,
+            )
+            .gap(6);
+            container(
+                row![
+                    ctx.look.glyph(Icon::File, 14, theme.secondary),
+                    name,
+                    toggle
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([2, 8]))
+            .style(move |_| crate::style::outlined(theme.composer, theme.outline_field, 6.0))
+            .into()
+        });
+    Some(
+        iced::widget::Row::with_children(chips)
+            .spacing(6)
+            .wrap()
+            .into(),
+    )
 }

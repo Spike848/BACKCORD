@@ -553,24 +553,45 @@ pub(crate) fn home_logo(side: u32) -> Option<iced::advanced::image::Handle> {
     .clone()
 }
 
+/// A built-in theme's own logo, as a PNG, and whether it stands for
+/// BACKCORD's wherever that shows (the sign-in, Messages' sample), not
+/// only on the DM home: those of the themes made after BACKCORD Spark's
+/// presets do.
+fn own_logo(theme: &str) -> Option<(&'static str, &'static [u8], bool)> {
+    macro_rules! logo {
+        ($id:literal, $app:literal) => {
+            Some((
+                $id,
+                include_bytes!(concat!("../../../packaging/themes/", $id, ".png")),
+                $app,
+            ))
+        };
+    }
+    match theme {
+        "discord" => logo!("discord", false),
+        "inferno-red" => logo!("inferno-red", true),
+        "cyberpunk-purple" => logo!("cyberpunk-purple", true),
+        "premium-gold" => logo!("premium-gold", true),
+        "frost-blue" => logo!("frost-blue", true),
+        _ => None,
+    }
+}
+
+/// BACKCORD's logo as the theme `theme` shows it, `side` pixels square:
+/// the theme's own where it has one that stands for it, else BACKCORD's.
+pub(crate) fn app_logo(theme: &str, side: u32) -> Option<iced::advanced::image::Handle> {
+    match own_logo(theme) {
+        Some((_, _, true)) => theme_logo(theme, side),
+        _ => home_logo(side),
+    }
+}
+
 /// The DM home's face for the theme `theme`: a built-in theme's own
 /// picture, or BACKCORD's logo; `side` pixels square, made once.
 pub(crate) fn theme_logo(theme: &str, side: u32) -> Option<iced::advanced::image::Handle> {
     use std::{cell::RefCell, collections::HashMap};
-    let (key, bytes): (&'static str, &'static [u8]) = match theme {
-        "discord" => (
-            "discord",
-            include_bytes!("../../../packaging/themes/discord.png"),
-        ),
-        "vencord" => (
-            "vencord",
-            include_bytes!("../../../packaging/themes/vencord.png"),
-        ),
-        "testcord" => (
-            "testcord",
-            include_bytes!("../../../packaging/themes/testcord.png"),
-        ),
-        _ => return home_logo(side),
+    let Some((key, bytes, _)) = own_logo(theme) else {
+        return home_logo(side);
     };
     thread_local! {
         static LOGOS: RefCell<HashMap<(&'static str, u32), Option<iced::advanced::image::Handle>>> =
@@ -594,24 +615,6 @@ pub(crate) fn theme_logo(theme: &str, side: u32) -> Option<iced::advanced::image
             })
             .clone()
     })
-}
-
-/// BACKCORD's logo at a larger size (the sign-in screen's), cached.
-pub(crate) fn logo_large(side: u32) -> Option<iced::advanced::image::Handle> {
-    use std::sync::OnceLock;
-    static LOGO: OnceLock<Option<iced::advanced::image::Handle>> = OnceLock::new();
-    LOGO.get_or_init(|| {
-        let picture =
-            image::load_from_memory(include_bytes!("../../../packaging/backcord-logo.png"))
-                .ok()?
-                .to_rgba8();
-        let fitted =
-            image::imageops::resize(&picture, side, side, image::imageops::FilterType::Lanczos3);
-        let mut pixels = fitted.into_raw();
-        crate::paint::to_native(&mut pixels);
-        Some(iced::advanced::image::Handle::from_rgba(side, side, pixels))
-    })
-    .clone()
 }
 
 /// The DM home's marks, from the core's state: selected, any DM unread, and
@@ -1225,53 +1228,59 @@ impl<'a> View<'a> {
         } else {
             (theme.raised, theme.accent)
         };
-        self.cx
-            .look
-            .glyph(icon, 24, ink)
-            .boxed(TILE)
-            .style(move |_| rounded(ground, RADIUS))
-            .into()
+        crate::widgets::motion::ground(
+            self.cx.look.glyph(icon, 24, ink).boxed(TILE),
+            ground,
+            RADIUS,
+        )
     }
 
     /// The add-a-server tile: the raised ground, a step toward the rail's
     /// while at rest, with a disc of the text's colour and the rail's plus
-    /// cut from it.
+    /// cut from it; lit, the accent, its plus cut through to it, as
+    /// Phoenix's.
     fn add_face(self, lit: bool) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let ground = if lit {
-            theme.raised
+            theme.accent
         } else {
             crate::theme::mix(theme.raised, theme.rail, 0.83)
         };
-        let (disc, plus) = (theme.text, theme.rail);
+        let (disc, plus) = (theme.text, if lit { theme.accent } else { theme.rail });
         let glyph = self
             .cx
             .look
             .glyph(Icon::Plus, ADD_PLUS, plus)
             .boxed(ADD_DISC);
-        container(
-            container(glyph)
-                .center(ADD_DISC)
-                .style(move |_| rounded(disc, ADD_DISC / 2.0)),
+        crate::widgets::motion::ground(
+            container(
+                container(glyph)
+                    .center(ADD_DISC)
+                    .style(move |_| rounded(disc, ADD_DISC / 2.0)),
+            )
+            .center(TILE),
+            ground,
+            RADIUS,
         )
-        .center(TILE)
-        .style(move |_| rounded(ground, RADIUS))
-        .into()
     }
 
-    /// Explore servers' tile: as Add a server's, with a compass's globe.
+    /// Explore servers' tile: as Add a server's, with Phoenix's disc and
+    /// its compass needle cut from it, lit in the accent.
     fn explore_face(self, lit: bool) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let ground = if lit {
-            theme.raised
+        let (ground, ink) = if lit {
+            (theme.accent, theme.on_accent)
         } else {
-            crate::theme::mix(theme.raised, theme.rail, 0.83)
+            (
+                crate::theme::mix(theme.raised, theme.rail, 0.83),
+                theme.text,
+            )
         };
-        let ink = if lit { theme.accent } else { theme.text };
-        container(self.cx.look.glyph(Icon::Globe, 22, ink))
-            .center(TILE)
-            .style(move |_| rounded(ground, RADIUS))
-            .into()
+        crate::widgets::motion::ground(
+            container(self.cx.look.glyph(Icon::Explore, 22, ink)).center(TILE),
+            ground,
+            RADIUS,
+        )
     }
 
     /// A server's or a DM's face: its picture, else its initials on the
@@ -1299,10 +1308,11 @@ impl<'a> View<'a> {
             crate::style::faded(ground, opacity),
             crate::style::faded(ink, opacity),
         );
-        container(text(tile_initials(item)).size(16).font(MEDIUM).color(ink))
-            .center(TILE)
-            .style(move |_| rounded(ground, RADIUS))
-            .into()
+        crate::widgets::motion::ground(
+            container(text(tile_initials(item)).size(16).font(MEDIUM).color(ink)).center(TILE),
+            ground,
+            RADIUS,
+        )
     }
 
     /// A closed folder's face: its colour, with its first four servers'
@@ -1520,7 +1530,14 @@ impl<'a> View<'a> {
         };
         let ink = theme.text;
         let mut layers = stack![];
-        if pill > 0.0 {
+        if crate::widgets::motion::phoenix() {
+            // Always there, so it grows from nothing and shrinks to it.
+            layers = layers.push(controls::placed(
+                crate::widgets::motion::pill(4.0, side, pill, ink),
+                0.0,
+                above,
+            ));
+        } else if pill > 0.0 {
             layers = layers.push(controls::placed(
                 container(Space::new())
                     .width(4)

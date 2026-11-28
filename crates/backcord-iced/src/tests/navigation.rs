@@ -392,21 +392,34 @@ fn this_account_in_a_call_on_another_client_says_so_under_its_channel() {
     assert!(tip_above(&mut app), "Connected on another client");
 }
 
-/// The account card drawn alone, 300 px wide.
+/// How tall the account card's test window is: room for the call's dock
+/// over the account's row.
+const CARD_ROOM: f32 = 240.0;
+
+/// The account card drawn alone at the foot of a window 300 px wide, as
+/// at the window's.
 fn account_card(app: &App) -> iced_test::Simulator<'_, Message> {
     iced_test::Simulator::with_size(
         iced::Settings::default(),
-        iced::Size::new(300.0, crate::account::HEIGHT + crate::account::INSET),
-        crate::account::view(app.ctx()),
+        iced::Size::new(300.0, CARD_ROOM),
+        iced::widget::container(crate::account::view(app.ctx()))
+            .height(iced::Length::Fill)
+            .align_y(iced::Alignment::End),
     )
 }
 
+/// The middle of the account's row, down the card's test window: over
+/// the card's inset and its 1 px edge.
+fn row_middle() -> f32 {
+    CARD_ROOM - crate::account::INSET - 1.0 - crate::account::ROW / 2.0
+}
+
 /// What a click on the account card's microphone sends: the card is 284
-/// px from 8 px in, its controls 14 px from its end, the cog, both
-/// devices' toggles with their carets 5 px apart.
+/// px from 8 px in, its controls 12 px from its end: the cog, then each
+/// device's 32 px toggle and 16 px caret, 8 px apart.
 fn account_mic_click(app: &App) -> Vec<Message> {
     let mut ui = account_card(app);
-    ui.point_at(iced::Point::new(148.0, crate::account::HEIGHT / 2.0));
+    ui.point_at(iced::Point::new(148.0, row_middle()));
     ui.simulate(iced_test::simulator::click());
     ui.into_messages().collect()
 }
@@ -480,12 +493,12 @@ fn the_account_cards_avatar_rings_while_its_microphone_carries_voice() {
         }];
     });
     let speaking = super::drawn(&mut account_card(&app));
-    // The ring is drawn 3 px round the avatar, from 13 px in.
+    // The ring is drawn 3 px round the avatar, which is 20 px in.
     let (width, _, _) = quiet;
     let scale = 2;
     let ring = |pixels: &[u8]| {
-        let y = (crate::account::HEIGHT as usize / 2) * scale;
-        let x = 13 * scale + 1;
+        let y = row_middle() as usize * scale;
+        let x = 17 * scale + 1;
         let at = (y * width as usize + x) * 4;
         pixels[at..at + 4].to_vec()
     };
@@ -503,7 +516,7 @@ fn the_account_cards_avatar_opens_the_status_popover_only_with_discord_linked() 
     let (mut app, _folder) = preview();
     let click_avatar = |app: &App| -> Vec<Message> {
         let mut ui = account_card(app);
-        ui.point_at(iced::Point::new(36.0, crate::account::HEIGHT / 2.0));
+        ui.point_at(iced::Point::new(36.0, row_middle()));
         ui.simulate(iced_test::simulator::click());
         ui.into_messages().collect()
     };
@@ -528,7 +541,7 @@ fn the_account_cards_cog_opens_settings_where_they_were_last() {
     let click_cog = |app: &mut App| {
         let messages: Vec<Message> = {
             let mut ui = account_card(app);
-            ui.point_at(iced::Point::new(262.0, crate::account::HEIGHT / 2.0));
+            ui.point_at(iced::Point::new(262.0, row_middle()));
             ui.simulate(iced_test::simulator::click());
             ui.into_messages().collect()
         };
@@ -555,13 +568,10 @@ fn the_account_cards_cog_opens_settings_where_they_were_last() {
 fn the_account_card_without_a_discord_presence_shows_the_previews_dot() {
     let (app, _folder) = preview();
     let (width, _, pixels) = super::drawn(&mut account_card(&app));
-    // The dot's middle: 7 px into its 14 px, which sits 27 px into the
-    // avatar 16 px in, the avatar centred down the card.
+    // The dot's middle: 8 px into its 16 px, which sits 19 px into the
+    // 32 px avatar 20 px in, the avatar centred down the row.
     let scale = 2.0;
-    let (x, y) = (
-        16.0 + 27.0 + 7.0,
-        (crate::account::HEIGHT - 40.0) / 2.0 + 27.0 + 7.0,
-    );
+    let (x, y) = (20.0 + 19.0 + 8.0, row_middle() - 16.0 + 19.0 + 8.0);
     let at = (((y * scale) as usize) * width as usize + (x * scale) as usize) * 4;
     let accent = app.look().theme.accent;
     let drawn = &pixels[at..at + 3];
@@ -615,15 +625,162 @@ fn a_dms_nameplate_fills_its_row_to_the_edges() {
     assert_eq!(red(right + 2.0), 0.0, "and no further");
 }
 
+/// The account's nameplate covers its card's row to the inside of the
+/// card's 1 px edge, cut round as the card's corners at every Corner
+/// roundness: nothing of it past the card's round corners or on its edge,
+/// none of the card's ground between it and the edge. Out of a call the
+/// row is the whole card, four round corners; in one, its top is square
+/// under the call's line.
+#[test]
+fn the_account_cards_nameplate_fills_the_card_to_its_round_corners() {
+    use crate::account::{HEIGHT, INSET, RADIUS, ROW};
+    use backcord_core::chat::{Nameplate, Picture, Pixels};
+    let _corners = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut app, _folder) = preview();
+    // A plate far wider than tall, and narrower than the card, as
+    // Discord's: covering the row, it's cut from its middle.
+    let (wide, tall) = (60u32, 12u32);
+    // Magenta, so the window's byte order doesn't matter.
+    let magenta: Vec<u8> = (0..wide * tall).flat_map(|_| [255, 0, 255, 255]).collect();
+    change(&mut app, |state| {
+        state.pictures.insert(
+            "plate:magenta".into(),
+            Arc::new(Picture {
+                width: wide,
+                height: tall,
+                rgba: Pixels::new(wide, tall, magenta),
+                animation: None,
+            }),
+        );
+        state.account_nameplate = Some(Nameplate {
+            picture: "plate:magenta".into(),
+            colors: None,
+        });
+    });
+    let across = crate::conversation::navigation(&app.layout);
+    let (left, right, bottom) = (INSET, across - INSET, CARD_ROOM - INSET);
+    let check = |app: &App, docked: bool, percent: u32| {
+        backcord_iced_kit::renderer::set_corners(percent);
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(across, CARD_ROOM),
+            iced::widget::container(crate::account::view(app.ctx()))
+                .height(iced::Length::Fill)
+                .align_y(iced::Alignment::End),
+        );
+        let (width, height, rgba) = super::drawn(&mut ui);
+        let scale = width as f32 / across;
+        // The pixel whose middle is nearest (x, y), in the window's units.
+        let pixel = |x: f32, y: f32| {
+            let (x, y) = ((x * scale) as usize, (y * scale) as usize);
+            assert!(
+                x < width as usize && y < height as usize,
+                "{x}, {y} in the window"
+            );
+            let at = (y * width as usize + x) * 4;
+            [rgba[at], rgba[at + 1], rgba[at + 2]]
+        };
+        let plate = |[r, g, b]: [u8; 3]| r.min(b) > g.saturating_add(40);
+        let half = 0.5 / scale;
+        let behind = pixel(1.0, 1.0);
+        let at = format!(
+            "{percent}% corners{}",
+            if docked { ", in a call" } else { "" }
+        );
+        let top = bottom - if docked { ROW + 1.0 } else { HEIGHT };
+        let middle = (top + bottom) / 2.0;
+        // Edge to edge: the plate in the pixel just inside the edge, the
+        // edge's own pixel not the plate's, and nothing past it.
+        for (x, inward) in [(left, 1.0), (right, -1.0)] {
+            let edge = x + inward * half;
+            assert!(
+                plate(pixel(edge + inward * 1.0, middle)),
+                "{at}: to the side at {x}"
+            );
+            assert!(
+                !plate(pixel(edge, middle)),
+                "{at}: the edge at {x} is the card's"
+            );
+            assert_eq!(pixel(edge - inward * 1.0, middle), behind, "{at}: past {x}");
+        }
+        let centre = (left + right) / 2.0;
+        assert!(
+            plate(pixel(centre, bottom - 1.0 - half)),
+            "{at}: to the foot"
+        );
+        assert!(
+            !plate(pixel(centre, bottom - half)),
+            "{at}: the foot's edge is the card's"
+        );
+        // Each corner, as round as the card's: outside its arc what's behind
+        // the card, inside the edge's arc the plate. `d` is along the
+        // diagonal from the corner.
+        let drawn = backcord_iced_kit::renderer::corner(RADIUS, f32::INFINITY);
+        let inside = drawn - (drawn - 2.0) / std::f32::consts::SQRT_2 + 0.5;
+        let inside = inside.max(1.0 + half);
+        let corners = [(left, bottom, 1.0, -1.0), (right, bottom, -1.0, -1.0)];
+        let tops = [(left, top, 1.0, 1.0), (right, top, -1.0, 1.0)];
+        for (x, y, sx, sy) in corners
+            .into_iter()
+            .chain(tops.into_iter().filter(|_| !docked))
+        {
+            let along = |d: f32| pixel(x + sx * d, y + sy * d);
+            assert!(
+                plate(along(inside)),
+                "{at}: the plate into the corner at {x}, {y}"
+            );
+            // Outside the arc by more than a pixel's blending, where it's
+            // round enough to have an outside.
+            if drawn >= 3.0 {
+                assert_eq!(
+                    along(half),
+                    behind,
+                    "{at}: nothing past the corner at {x}, {y}"
+                );
+            } else {
+                assert!(
+                    !plate(along(half)),
+                    "{at}: the square corner at {x}, {y} is the edge's"
+                );
+            }
+        }
+        if docked {
+            // Square under the call's line, right into the row's top corners.
+            for (x, inward) in [(left, 1.0), (right, -1.0)] {
+                let inner = x + inward * (1.0 + half);
+                assert!(
+                    plate(pixel(inner, top + half)),
+                    "{at}: the row's top at {x}"
+                );
+                assert!(
+                    !plate(pixel(inner, top - half)),
+                    "{at}: the call's line at {x}"
+                );
+            }
+        }
+    };
+    let most = 200;
+    for percent in [0, u32::from(crate::layout::CORNERS), most] {
+        check(&app, false, percent);
+    }
+    phase(&mut app, backcord_core::voice::Phase::Connected);
+    for percent in [0, u32::from(crate::layout::CORNERS), most] {
+        check(&app, true, percent);
+    }
+    backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
+}
+
 #[test]
 fn the_account_cards_carets_sit_at_the_middle_of_their_toggles() {
     use crate::call::{Event, Popup};
     let (app, _folder) = preview();
-    // The microphone's caret is the 20 px after its 32 px toggle, and a
-    // press 8 px above or below the card's middle is on it.
+    // The microphone's caret is the 16 px after its 32 px toggle, and a
+    // press 8 px above or below the row's middle is on it.
     for off in [-8.0, 8.0] {
         let mut ui = account_card(&app);
-        ui.point_at(iced::Point::new(174.0, crate::account::HEIGHT / 2.0 + off));
+        ui.point_at(iced::Point::new(174.0, row_middle() + off));
         ui.simulate(iced_test::simulator::click());
         assert!(
             ui.into_messages()
@@ -868,4 +1025,145 @@ fn a_busy_servers_tooltip_lists_its_voice_channels_under_the_pointer() {
             "Lounge, with Ann's and Ben's faces"
         );
     });
+}
+
+/// The sidebar's header ends where the conversation's does, so the lines
+/// under them run on as one across the window, in every theme.
+#[test]
+fn the_sidebars_header_ends_level_with_the_conversations() {
+    let (mut app, _folder) = preview();
+    for theme in &backcord_core::theme::BUILT_IN {
+        assert!(app.choose_theme(theme.id), "{}", theme.id);
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let (width, height, rgba) = super::drawn(&mut ui);
+        let scale = width as f32 / app.shell.frame.width;
+        // The first pixel down a column, from 40 px under the headers'
+        // words, that isn't the header's ground: the line under it.
+        let line = |x: f32| {
+            let x = (x * scale) as usize;
+            let pixel = |y: usize| {
+                let at = (y * width as usize + x) * 4;
+                &rgba[at..at + 4]
+            };
+            let from = (40.0 * scale) as usize;
+            (from..height as usize)
+                .find(|&y| pixel(y) != pixel(from))
+                .map(|y| y as f32 / scale)
+        };
+        let side = line(crate::rail::WIDTH + 100.0);
+        let chat = line(crate::conversation::navigation(&app.layout) + 100.0);
+        assert_eq!(side, chat, "{}", theme.id);
+        assert_eq!(side, Some(crate::header::HEIGHT), "{}", theme.id);
+    }
+}
+
+/// The account's card at the window's foot lines up with the sidebar
+/// over it, as one column, at any sidebar width, in a call and out of
+/// one: as far in from the rail's left edge as from the sidebar's right,
+/// its right edge where the channel rows end, on the sidebar's ground
+/// on its right (not a strip of the rail's under the sidebar), and the
+/// call's dock exactly as wide as the account's row.
+#[test]
+fn the_account_card_lines_up_with_the_sidebar_over_it() {
+    use crate::account::{INSET, ROW};
+    use backcord_core::voice::Phase;
+    let _corners = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    backcord_iced_kit::renderer::set_corners(100);
+    let (mut app, _folder) = preview();
+    let selected = {
+        let state = app.client.state();
+        let id = state.selected.clone().expect("a channel open");
+        state
+            .rooms
+            .iter()
+            .find(|room| room.id == id)
+            .expect("the open channel")
+            .name
+            .clone()
+    };
+    for docked in [false, true] {
+        if docked {
+            phase(&mut app, Phase::Connected);
+        }
+        for width in [180.0, 304.0, 380.0] {
+            app.layout.sidebar_width = Some(width);
+            let _ = app.sync();
+            let at = format!("{width} px wide{}", if docked { ", in a call" } else { "" });
+            let across = crate::conversation::navigation(&app.layout);
+            let frame = app.shell.frame;
+            let mut ui =
+                iced_test::Simulator::with_size(iced::Settings::default(), frame, app.view());
+            let row_y = ui
+                .find(selected.as_str())
+                .unwrap_or_else(|_| panic!("{at}: {selected:?} in the sidebar"))
+                .visible_bounds()
+                .expect("in view")
+                .center_y();
+            let (width_px, height_px, rgba) = super::drawn(&mut ui);
+            let scale = width_px as f32 / frame.width;
+            let pixel = |x: f32, y: f32| {
+                let (x, y) = ((x * scale) as usize, (y * scale) as usize);
+                assert!(
+                    x < width_px as usize && y < height_px as usize,
+                    "{x}, {y} in the window"
+                );
+                let at = (y * width_px as usize + x) * 4;
+                [rgba[at], rgba[at + 1], rgba[at + 2]]
+            };
+            let step = 1.0 / scale;
+            // From `from` toward `to`, the first pixel unlike `from`'s.
+            let edge = |from: f32, to: f32, y: f32| {
+                let ground = pixel(from, y);
+                let sign = (to - from).signum();
+                let mut x = from;
+                while (to - x) * sign > 0.0 {
+                    if pixel(x, y) != ground {
+                        return x;
+                    }
+                    x += sign * step;
+                }
+                panic!("{at}: no edge from {from} to {to} at {y}");
+            };
+            let half = step / 2.0;
+            let bottom = frame.height - INSET;
+            let account = bottom - 1.0 - ROW / 2.0;
+            // The sidebar's ground beside the open channel's row.
+            let side = across - half;
+            let ground = pixel(side, row_y);
+            let mut rows = vec![("the account's row", account)];
+            if docked {
+                // In the dock's foot, under its buttons, over the line
+                // between it and the account's row.
+                rows.push(("the call's dock", bottom - 1.0 - ROW - 1.0 - 4.0));
+            }
+            for (what, y) in rows {
+                let left = edge(half, across / 2.0, y);
+                let right = edge(side, across / 2.0, y) + step;
+                assert!(
+                    (left - INSET).abs() <= step,
+                    "{at}: {what} starts {left} px in"
+                );
+                assert!(
+                    (across - right - INSET).abs() <= step,
+                    "{at}: {what} ends {} px from the sidebar's edge",
+                    across - right
+                );
+                assert_eq!(
+                    pixel(side, y),
+                    ground,
+                    "{at}: the sidebar's ground beside {what}"
+                );
+            }
+            // The open channel's row ends where the card does.
+            let row_end = edge(side, across / 2.0, row_y) + step;
+            let card_end = edge(side, across / 2.0, account) + step;
+            assert!(
+                (row_end - card_end).abs() <= step,
+                "{at}: the channel rows end at {row_end}, the card at {card_end}"
+            );
+        }
+    }
 }

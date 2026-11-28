@@ -270,7 +270,8 @@ scripts/ui-session do 'record start tour' 'glide 400 600' 'click 170 264 glide' 
 
 `testing/record_host.rs` takes the frames through Weston's capture protocol
 and ffmpeg encodes them to `.local/ui-session/videos/tour.mp4`, which later
-starts keep. `--zoom` opens BACKCORD at that zoom level, `--cursor` shows the
+starts keep. `--zoom` opens BACKCORD at that zoom level, `--corners` at
+that corner roundness (0 to 200, as Appearance's), `--cursor` shows the
 pointer, `glide` and `click … glide` move it as a hand would, `scroll
 PIXELS SECONDS` scrolls smoothly as a touchpad whose fingers stay down,
 `fling PIXELS SECONDS` as one at a steady speed whose fingers then lift,

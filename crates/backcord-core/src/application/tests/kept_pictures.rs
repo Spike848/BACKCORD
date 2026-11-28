@@ -313,7 +313,7 @@ fn profile_effects_are_kept_a_few_at_a_time_and_their_pictures_go_with_the_card(
 #[test]
 fn the_open_servers_moving_banner_stays_while_it_shows() {
     let mut app = connected();
-    let banner = "https://cdn.discordapp.com/banners/10/a_77.png?size=600";
+    let banner = "https://cdn.discordapp.com/banners/10/a_77.webp?size=600";
     let moving = "https://cdn.discordapp.com/banners/10/a_77.webp?size=600&animated=true";
     app.state.servers = vec![Arc::new(ChatServer {
         id: "discord:10".into(),
@@ -351,7 +351,7 @@ fn the_open_servers_moving_banner_stays_while_it_shows() {
 fn a_cards_frame_and_moving_banner_go_with_it() {
     let mut app = connected();
     let layer = "https://cdn.discordapp.com/media/v1/collectibles-shop/9/a/static";
-    let banner = "https://cdn.discordapp.com/banners/1/a_77.png?size=600";
+    let banner = "https://cdn.discordapp.com/banners/1/a_77.webp?size=600";
     let moving = "https://cdn.discordapp.com/banners/1/a_77.webp?size=600&animated=true";
     app.state.profile = Some(Arc::new(ProfileView {
         profile: Profile {

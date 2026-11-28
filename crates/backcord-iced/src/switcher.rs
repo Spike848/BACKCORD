@@ -498,7 +498,7 @@ impl<'a> View<'a> {
             ));
         }
         let (active, hover) = (theme.active, theme.hover);
-        button(line)
+        button(line.height(Length::Fill))
             .padding([0, 8])
             .height(PITCH)
             .width(Length::Fill)
@@ -634,7 +634,8 @@ impl<'a> View<'a> {
             .small(),
         ]
         .spacing(12)
-        .align_y(Alignment::Center);
+        .align_y(Alignment::Center)
+        .height(Length::Fill);
         let hover = theme.hover;
         button(line)
             .padding([0, 8])

@@ -11,6 +11,20 @@ are preserved in [LICENSE-OFL-DMSans.txt](LICENSE-OFL-DMSans.txt), the SIL Open
 Font License 1.1. Binary packages include the license and this provenance note
 in `licenses/fonts/`.
 
+## Figtree
+
+The Discord Phoenix theme draws the window's text in Figtree, by Erik Kennedy,
+instead: nearer gg sans in width at the window's sizes (see
+`docs/themes.md`). The unmodified variable TTF files `Figtree[wght].ttf` and
+`Figtree-Italic[wght].ttf` come from
+[Google Fonts](https://github.com/google/fonts/tree/a60a77e14f28abd4ef243a1b5dfc48df0cec5205/ofl/figtree)
+at commit `a60a77e14f28abd4ef243a1b5dfc48df0cec5205` (SHA-256
+`26ad3db9b31ff7dde67a91ff515d022d2f495cd506590699cf264f0bfe6fb714` and
+`94dec1f18b9275d69e8b4a91b6514bdc18199048347e1c36e1285b11b0b87653`), and
+`src/fonts.rs` embeds them in the binary. Their copyright and licence,
+"Copyright 2022 The Figtree Project Authors", the SIL Open Font License 1.1,
+are preserved in [LICENSE-OFL-Figtree.txt](LICENSE-OFL-Figtree.txt).
+
 No proprietary font files are bundled: Discord's gg sans and Windows' fonts aren't
 here, and the display name fonts below are Discord's copies of fonts under the SIL
 Open Font License.

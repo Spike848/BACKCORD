@@ -3,20 +3,21 @@
 //!
 //! - `discord-account.json`: who the account is, its servers and their
 //!   channels, its DMs, friends and status; the names BACKCORD learned, which
-//!   messages and member lists show people by; and the member lists shown
-//!   lately. Calls and who is in voice are left out, since they're over by
+//!   messages and member lists show people by; the member lists shown
+//!   lately; and the unread state with the versions the next IDENTIFY tells
+//!   Discord, saved with the servers whose versions go with it (see
+//!   [`crate::service::ClientState`]). Calls and who is in voice are left out, since they're over by
 //!   then. Written at most every [`SAVE_DELAY`] while connected.
 //! - `discord-messages/`: each channel shown lately, its newest
 //!   [`CHANNEL_MESSAGES`] messages, for the [`CHANNELS`] used last.
 //! - `discord-profiles/`: each profile shown lately, outside servers or in
 //!   one, as Discord last gave it, for the [`PROFILES`] shown last. A card
 //!   shows it at once while Discord's answer comes.
-//! - `discord-pictures/`: avatars, banners, server icons, emoji and
-//!   stickers. Discord gives each version of a picture its own address, so
-//!   a kept one never goes stale. The least lately shown go past
-//!   [`PICTURES_SIZE`].
-//! - `discord-previews/`: the media proxy's previews of attachments and
-//!   links. The least lately shown go past [`PREVIEWS_SIZE`].
+//! - `discord-media/`: avatars, banners, server icons, emoji and stickers,
+//!   and the media proxy's previews of attachments and links, each kept once
+//!   for the sizes it serves, in a small and a large tier with budgets of
+//!   their own; see [`media`]. Settings › Advanced shows what they take,
+//!   sets how much they may and clears them.
 //! - `discord-videos/`: the video playing, while it does; see [`videos`].
 //! - `discord-build-number`: the web client's build number as its page last
 //!   gave it, so a start connects with it at once; see
@@ -53,7 +54,12 @@
 //! read without it shows none of them. The pictures, public on Discord's
 //! CDN, aren't, nor the video playing, gone once it stops.
 
+mod media;
 mod sealed;
+
+pub use media::{
+    BUDGETS as MEDIA_BUDGETS, DEFAULT_BUDGET as DEFAULT_MEDIA_BUDGET, Usage as MediaUsage,
+};
 
 use std::{
     fmt::Write as _,
@@ -71,7 +77,7 @@ use crate::{
     member_list::MemberList,
     message::{Message, Names, SavedNames},
     profile::Profile,
-    service::{Snapshot, Status},
+    service::{ClientState, Snapshot, Status},
 };
 
 /// Changes within this long go to disk together.
@@ -90,10 +96,6 @@ const PICTURE_PATHS: [&str; 11] = [
     "/emojis/",
     "/stickers/",
 ];
-/// The most the kept pictures take; the least lately shown go first.
-const PICTURES_SIZE: u64 = 256 * 1024 * 1024;
-/// The most the kept previews take; the least lately shown go first.
-const PREVIEWS_SIZE: u64 = 192 * 1024 * 1024;
 /// The most the favourite GIFs' thumbnails take; the least lately shown go
 /// first. A start fetches ahead no further than [`prune`] brings them down to,
 /// so it doesn't fetch again what pruning just let go.
@@ -111,6 +113,8 @@ pub(crate) use sealed::Key;
 pub(crate) use sealed::{new_key, read_key, write_key};
 
 static FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// The pictures kept, once [`keep_in`] says where.
+static MEDIA: Mutex<Option<Arc<media::Media>>> = Mutex::new(None);
 /// The login whose files are read and written: a hash of its token.
 static LOGIN: Mutex<Option<String>> = Mutex::new(None);
 /// The key they're encrypted with, while the credential store gives one.
@@ -125,6 +129,10 @@ struct Saved {
     names: SavedNames,
     #[serde(default)]
     lists: Vec<MemberList>,
+    /// What the next IDENTIFY tells Discord BACKCORD has, saved with the
+    /// servers whose versions it goes with; none in a cache from before.
+    #[serde(default)]
+    state: Option<ClientState>,
 }
 
 /// [`Saved`] as it's written, from what the service holds rather than
@@ -134,6 +142,7 @@ struct Saving<'a> {
     snapshot: &'a Snapshot,
     names: LockedNames<'a>,
     lists: &'a [MemberList],
+    state: Option<&'a ClientState>,
 }
 
 /// The names, read only while they're written, so learning names waits
@@ -156,6 +165,7 @@ pub(crate) struct Loaded {
     pub snapshot: Snapshot,
     pub names: Names,
     pub lists: Vec<MemberList>,
+    pub state: Option<ClientState>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -166,32 +176,22 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Keeps the account in `file` from now on, and the rest beside it.
 pub fn keep_in(file: PathBuf) {
+    let media = media::Media::open(
+        file.with_file_name("discord-media"),
+        [
+            file.with_file_name("discord-pictures"),
+            file.with_file_name("discord-previews"),
+        ],
+    );
+    *lock(&MEDIA) = Some(media.clone());
     *lock(&FILE) = Some(file);
-    if let (Some(pictures), Some(gifs), Some(messages), Some(profiles), Some(videos)) = (
-        pictures(),
-        gifs(),
-        messages_directory(),
-        profiles_directory(),
-        videos(),
-    ) {
+    if let (Some(gifs), Some(messages), Some(profiles), Some(videos)) =
+        (gifs(), messages_directory(), profiles_directory(), videos())
+    {
         let text = [self::file(), favorite_gifs_file()];
-        let previews = previews();
-        // Pictures kept before the previews were apart, and encrypted,
-        // have them among them: they go, out of the way first.
-        let earlier = pictures.with_extension("earlier");
-        if let Some(previews) = &previews
-            && !previews.exists()
-        {
-            let _ = std::fs::rename(&pictures, &earlier);
-            let _ = std::fs::create_dir_all(previews);
-        }
         std::thread::spawn(move || {
-            let _ = std::fs::remove_dir_all(&earlier);
             unsealed(text.into_iter().flatten(), [&messages, &profiles]);
-            if let Some(previews) = &previews {
-                prune(previews, PREVIEWS_SIZE, usize::MAX);
-            }
-            prune(&pictures, PICTURES_SIZE, usize::MAX);
+            media.scan();
             // Downloads BACKCORD didn't finish before it last closed.
             for_each_file(&gifs, |file| {
                 if is_gif_download(file) {
@@ -262,12 +262,46 @@ fn build_number_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-build-number"))
 }
 
+/// Where BACKCORD kept the public pictures before [`media`].
 fn pictures() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-pictures"))
 }
 
+/// Where BACKCORD kept the media proxy's previews before [`media`].
 fn previews() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-previews"))
+}
+
+fn media() -> Option<Arc<media::Media>> {
+    lock(&MEDIA).clone()
+}
+
+/// What the kept pictures and previews take on disk; the files kept by
+/// BACKCORD before, not moved yet, apart.
+pub fn media_usage() -> MediaUsage {
+    media().map(|media| media.usage()).unwrap_or_default()
+}
+
+/// The bytes the kept pictures and previews may take together.
+pub fn media_budget() -> u64 {
+    media().map_or(DEFAULT_MEDIA_BUDGET, |media| media.budget())
+}
+
+/// Lets the kept pictures and previews take `bytes` from now on, pruning
+/// them on a thread of their own if they take more; the next start keeps
+/// it. It writes to disk.
+pub fn set_media_budget(bytes: u64) {
+    if let Some(media) = media() {
+        media.set_budget(bytes);
+    }
+}
+
+/// Deletes every picture and preview kept, at once from the index and on a
+/// thread of its own from the disk. They download again as they show.
+pub fn clear_media() {
+    if let Some(media) = media() {
+        media.clear();
+    }
 }
 
 fn auto_delete_file() -> Option<PathBuf> {
@@ -310,9 +344,20 @@ pub fn favorite_gifs() -> Option<Vec<crate::gifs::Favorite>> {
 }
 
 /// How many pictures this login has kept, for telling a start that has never
-/// shown one from one whose cache was filled before.
+/// shown one from one whose cache was filled before. Until the index is
+/// read, the files in the small tier and those kept before.
 pub fn pictures_kept() -> usize {
-    pictures().map(|folder| kept_in(&folder)).unwrap_or(0)
+    match media() {
+        Some(media) if media.ready() => media.usage().files as usize,
+        _ => [
+            file().map(|file| file.with_file_name("discord-media").join("small")),
+            pictures(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|folder| kept_in(&folder))
+        .sum(),
+    }
 }
 
 /// The files `folder` holds, which is none that isn't there.
@@ -763,7 +808,11 @@ fn current_key() -> Option<Key> {
 /// the files are this login's, encrypted with `key`; without one, nothing is
 /// read or kept.
 pub(crate) fn load(token: &str, key: Option<Key>) -> Loaded {
-    *lock(&LOGIN) = Some(hash(token));
+    let login = hash(token);
+    if let Some(media) = media() {
+        media.set_login(&login);
+    }
+    *lock(&LOGIN) = Some(login);
     *lock(&KEY) = key;
     let Some(saved) =
         file().and_then(|file| read_sealed::<Saved>(&file, "the saved Discord account"))
@@ -779,6 +828,7 @@ pub(crate) fn load(token: &str, key: Option<Key>) -> Loaded {
         snapshot,
         names: Names::restore(saved.names),
         lists: saved.lists,
+        state: saved.state,
     }
 }
 
@@ -791,9 +841,16 @@ pub(crate) fn relogin(token: &str) {
     let Some(earlier) = lock(&LOGIN).replace(login.clone()) else {
         return;
     };
-    let kept = [messages_directory(), profiles_directory(), previews()]
+    let previews = media()
+        .map(|media| {
+            media.rename_login(&login);
+            media.sealed_folders()
+        })
+        .unwrap_or_default();
+    let kept = [messages_directory(), profiles_directory()]
         .into_iter()
         .flatten()
+        .chain(previews)
         .filter_map(|directory| std::fs::read_dir(directory).ok())
         .flatten()
         .filter_map(|entry| Some(entry.ok()?.path()));
@@ -876,9 +933,19 @@ pub(crate) fn keep_lists(lists: Vec<MemberList>) {
     *lock(&LISTS) = lists;
 }
 
+/// How long saving waits for the session's [`ClientState`].
+const STATE_WAIT: Duration = Duration::from_secs(5);
+
 /// Saves the account while connected, a while after it changes, until the
-/// service ends.
-pub(crate) async fn keep(mut snapshots: watch::Receiver<Arc<Snapshot>>, names: Arc<RwLock<Names>>) {
+/// service ends. Each save asks the session through `asks` for its
+/// [`ClientState`], a copy made only to be written and dropped after;
+/// without an answer the account is saved without one, which only makes the
+/// next READY whole.
+pub(crate) async fn keep(
+    mut snapshots: watch::Receiver<Arc<Snapshot>>,
+    names: Arc<RwLock<Names>>,
+    asks: tokio::sync::mpsc::UnboundedSender<tokio::sync::oneshot::Sender<ClientState>>,
+) {
     let mut ended = false;
     while !ended {
         ended = snapshots.changed().await.is_err();
@@ -892,9 +959,20 @@ pub(crate) async fn keep(mut snapshots: watch::Receiver<Arc<Snapshot>>, names: A
         let Some(file) = file() else {
             continue;
         };
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let state = if asks.send(reply).is_ok() {
+            tokio::time::timeout(STATE_WAIT, answer)
+                .await
+                .ok()
+                .and_then(Result::ok)
+        } else {
+            None
+        };
         let (names, lists) = (names.clone(), lock(&LISTS).clone());
-        let written =
-            tokio::task::spawn_blocking(move || save(&file, &snapshot, &names, &lists)).await;
+        let written = tokio::task::spawn_blocking(move || {
+            save(&file, &snapshot, &names, &lists, state.as_ref())
+        })
+        .await;
         if let Ok(Err(error)) = written {
             tracing::warn!(%error, "could not save the Discord account");
         }
@@ -972,11 +1050,11 @@ pub(crate) fn save_profile(guild: &str, user: &str, profile: &Profile) {
     }
 }
 
-/// Where the picture at `url` is kept, if it's one BACKCORD keeps: plain
-/// when it's public on Discord's CDN, else encrypted. The media proxy signs
-/// its addresses for a while; the signature isn't part of the key, so a
-/// picture signed again is found.
-fn picture_file(url: &str) -> Option<KeptPicture> {
+/// Where the picture at `url` goes, if it's one BACKCORD keeps: plain when
+/// it's public on Discord's CDN, else encrypted; and where BACKCORD kept it
+/// before [`media`]. The media proxy signs its addresses for a while; the
+/// signature isn't part of the key, so a picture signed again is found.
+fn picture_address(url: &str) -> Option<(media::Address, Option<PathBuf>)> {
     let (host, path) = url.split_once("://")?.1.split_once('/')?;
     let path = format!("/{path}");
     // The test server stands in for the media proxy.
@@ -984,20 +1062,27 @@ fn picture_file(url: &str) -> Option<KeptPicture> {
         || host.starts_with("images-ext-") && host.ends_with(".discordapp.net")
         || crate::client::test_server().is_some_and(|server| url.starts_with(server));
     let public = PICTURE_PATHS.iter().any(|kept| path.starts_with(kept));
-    let name = hash(&unsigned(url));
-    if public {
-        Some(KeptPicture::Plain(pictures()?.join(name)))
-    } else if proxied {
-        Some(KeptPicture::Sealed(previews()?.join(name)))
-    } else {
-        None
+    if !public && !proxied {
+        return None;
     }
+    let unsigned = unsigned(url);
+    let legacy = if public { pictures() } else { previews() };
+    let legacy = legacy.map(|folder| folder.join(hash(&unsigned)));
+    Some((media::Address::of(&unsigned, !public), legacy))
+}
+
+/// The file kept for the picture at `url`, or one that serves it.
+fn find(url: &str) -> Option<(Arc<media::Media>, media::Found)> {
+    let (address, legacy) = picture_address(url)?;
+    let media = media()?;
+    let found = media.find(address, legacy.as_deref())?;
+    Some((media, found))
 }
 
 /// Whether the picture at `url` is kept on disk, without reading it: what a
 /// prefetch checks before asking for one again.
 pub fn picture_is_kept(url: &str) -> bool {
-    picture_file(url).is_some_and(|kept| kept.file().is_file())
+    find(url).is_some()
 }
 
 /// A picture kept on disk: plain, or encrypted.
@@ -1109,11 +1194,11 @@ fn unsigned(url: &str) -> String {
 
 /// The picture at `url`, if it was kept.
 pub(crate) async fn picture(url: &str) -> Option<Vec<u8>> {
-    let kept = kept_picture(url)?;
+    let (media, found) = find(url).or_else(|| find(&as_png(url)?))?;
     tokio::task::spawn_blocking(move || {
-        let data = kept.read().ok()?;
+        let data = KeptPicture::from(&found).read().ok()?;
         // Shown lately, so pruning keeps it longer.
-        touch(kept.file());
+        media.shown(&found);
         Some(data)
     })
     .await
@@ -1124,8 +1209,18 @@ pub(crate) async fn picture(url: &str) -> Option<Vec<u8>> {
 /// banner asked for as WebP, the PNG kept before BACKCORD asked for WebP
 /// will do, so updating doesn't download every picture again.
 pub fn kept_picture(url: &str) -> Option<KeptPicture> {
-    let kept = |url: &str| picture_file(url).filter(|kept| kept.file().is_file());
-    kept(url).or_else(|| kept(&as_png(url)?))
+    let (_, found) = find(url).or_else(|| find(&as_png(url)?))?;
+    Some(KeptPicture::from(&found))
+}
+
+impl From<&media::Found> for KeptPicture {
+    fn from(found: &media::Found) -> Self {
+        if found.sealed {
+            Self::Sealed(found.file.clone())
+        } else {
+            Self::Plain(found.file.clone())
+        }
+    }
 }
 
 /// A WebP avatar's, icon's or banner's address as the PNG BACKCORD asked
@@ -1148,12 +1243,27 @@ fn as_png(url: &str) -> Option<String> {
 /// Keeps the picture downloaded from `url`, if it's one BACKCORD keeps, and
 /// gives it back; none only when keeping it panicked.
 pub(crate) async fn keep_picture(url: &str, data: Vec<u8>) -> Option<Vec<u8>> {
-    let kept = picture_file(url).filter(|_| data.len() <= LARGEST_PICTURE);
-    let Some(kept) = kept else {
+    let address = picture_address(url)
+        .filter(|_| data.len() <= LARGEST_PICTURE)
+        .map(|(address, _)| address);
+    let (Some(address), Some(media)) = (address, media()) else {
         return Some(data);
     };
     let (data, written) = tokio::task::spawn_blocking(move || {
+        let bytes = data.len() as u64;
+        let Some(file) = media.place(address, bytes) else {
+            // An encrypted one, before there's a login.
+            return (data, Ok(()));
+        };
+        let kept = if address.sealed() {
+            KeptPicture::Sealed(file)
+        } else {
+            KeptPicture::Plain(file)
+        };
         let written = kept.write(&data);
+        if written.is_ok() {
+            media.kept(address, bytes);
+        }
         (data, written)
     })
     .await
@@ -1221,6 +1331,9 @@ pub fn forget() {
             Err(error) => tracing::warn!(%error, "could not delete the saved Discord account"),
         }
     }
+    if let Some(media) = media() {
+        media.forget_all();
+    }
     for directory in [
         pictures(),
         previews(),
@@ -1251,11 +1364,13 @@ fn save(
     snapshot: &Snapshot,
     names: &RwLock<Names>,
     lists: &[MemberList],
+    state: Option<&ClientState>,
 ) -> anyhow::Result<()> {
     let saving = Saving {
         snapshot,
         names: LockedNames(names),
         lists,
+        state,
     };
     write_sealed(file, &saving)
 }
@@ -1389,7 +1504,7 @@ mod tests {
             "10",
             &json!({"user": {"id": "2", "global_name": "Bob"}, "nick": "Bobby", "roles": ["30"]}),
         );
-        save(&file().unwrap(), &snapshot, &RwLock::new(names), &[]).unwrap();
+        save(&file().unwrap(), &snapshot, &RwLock::new(names), &[], None).unwrap();
         let shown = load("token", Some(KEY));
         assert_eq!(shown.snapshot.status, Status::Connecting);
         assert_eq!(shown.snapshot.account.unwrap().name, "Alice");
@@ -1539,6 +1654,8 @@ mod tests {
         assert!(messages("40").is_empty());
         assert_eq!(favorite_gifs(), None);
         assert!(!pictures().unwrap().exists() && !previews().unwrap().exists());
+        assert_eq!(media_usage(), MediaUsage::default());
+        assert!(!directory.join("discord-media").join("small").exists());
         assert!(!profiles_directory().unwrap().exists());
         assert_eq!(kept_gif(gif), None);
         assert!(!gif_home().unwrap().exists());

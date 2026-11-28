@@ -9,7 +9,8 @@
 | [Channels and messages](messages.md) | History, live updates, sending, replies, edits, reactions, files, embeds, custom emoji, stickers, spoilers, unread state and [marking a message unread](messages.md#mark-unread-and-message-links), notifications and their settings, member lists, pinning messages, pins and search, a channel's topic and header, server, category and [channel menus](servers.md#a-channels-menu), [Permissions Viewer](servers.md#permissions-viewer), [forwarding](messages.md#forwarding), [Cancella tutto](messages.md#cancella-tutto), [Export Chat](messages.md#export-chat), pinning channels to the top, [following channels](servers.md#following-channels), invites, [joining by invite](servers.md#joining-by-invite) and [invite cards in messages](servers.md#invite-cards), [message link cards](messages.md#message-link-cards), [Fake Nitro](messages.md#fake-nitro), [scheduled events from their links](servers.md#event-links) and [a server's Events dialog](servers.md#scheduled-events), with making, changing, starting, ending and deleting them, [making a server](servers.md#making-a-server), from nothing or a template, Discord's own channel, message and profile links, making and changing channels, [server settings](server-settings.md)' Server Profile, Engagement, Boost Perks, [Emoji](server-settings.md#emoji), [Stickers](server-settings.md#stickers), [Members](server-settings.md#members), [Roles](server-settings.md#roles), [Invites](server-settings.md#invites), [Safety Setup](server-settings.md#safety-setup), [AutoMod](server-settings.md#automod), [Audit Log](server-settings.md#audit-log), [Bans](server-settings.md#bans) and [Delete Server](server-settings.md#delete-server-and-transfer-ownership), [channel settings](server-settings.md#channel-settings) and their permissions, [two-factor authentication](server-settings.md#two-factor-authentication), threads, a channel's list of them and starting them, [forums](servers.md#forums), leaving servers, [bots' buttons, dropdown menus and forms](messages.md#bots-buttons-menus-and-forms), their radio groups, checkboxes and file uploads included, [apps' slash commands](messages.md#apps-commands), [context-menu commands](messages.md#apps) and [who used one](messages.md#who-used-an-apps-command) | The rest of a server's settings and its privacy, membership forms when joining |
 | [DMs](people.md#dms) | DMs, group DMs, message requests and spam, starting a DM, [a DM's menu](people.md#a-dms-menu): pinning, muting, closing and leaving a group | |
 | [Friends](people.md#friends-and-requests) and [profiles](people.md#profiles) | Friends list, friend requests, adding by username, profile cards with their badges, others' server tags and their servers' cards, the DM panel, custom status, [editing one's profile](people.md#editing-ones-main-profile), with its theme, name style and server tag, and [server profiles](people.md#editing-ones-server-profile), notes, friend nicknames, removing friends, ignoring, blocking and unblocking, also [from a profile](people.md#profiles), [the blocked list](people.md#friends-and-requests), [alerts when someone removes this account](people.md#relationship-alerts), [Badge Spoofer](people.md#badge-spoofer) on one's own profile, here alone | A list of the ignored |
-| [Account security](#account-security) | [Devices](#account-security) signed in, and signing them out; changing the username, email and password; turning two-factor authentication with an authenticator app on and off, and its backup codes | SMS and passkeys as a second factor; disabling or deleting the account |
+| [Account security](#account-security) | Account Info, Password & Security and Account Status: the email, phone and age group; claiming the account; [devices](#account-security) signed in, and signing them out; changing the username, email, phone and password; two-factor authentication with an authenticator app on and off, texted codes on and off, removing security keys, the backup codes; the standing, violations and asking for a review; confirming the age in the browser; disabling or deleting the account | Adding passkeys and security keys; removing an assigned age group; regenerating backup codes |
+| [Connections and authorized apps](#connections-and-authorized-apps) | Settings' Activities & Authorizations: the connected accounts, each one's choices, unlinking it, linking a new one or a revoked one again in the browser; the authorized apps with what they may do, deauthorizing them | Domain and Mastodon connections, which ask for a domain or a server first; Contact Sync; an app's other authorizations |
 | [Mirroring](#mirroring-into-matrix) | | Planned and not started |
 
 Each area has a doc of its own: [voice](voice.md) and calls, [Go
@@ -129,8 +130,9 @@ it only works in servers that install the bot, and bots can't join DM calls.
 
 ## Account security
 
-Settings' My Account and Devices pages change the account as Discord's own
-do (`backcord_discord::security`, the core's `discord_text/security.rs` and
+Settings' Account Info, Password & Security and Account Status pages read
+and change the account as Discord's own do (`backcord_discord::security`
+and `safety_hub`, the core's `discord_text/security.rs` and
 `application/security.rs`). Each change Discord protects goes with the
 password, and Discord may hold any of them back for two-factor
 authentication, which asks as [server
@@ -140,6 +142,24 @@ alone: the commands carrying them name only themselves in logs, and a dialog
 forgets what was typed in it as it closes, as Settings close, or as their
 page changes.
 
+- **The account.** `GET /users/@me` is read each time one of the pages
+  shows: its `email` (none on an account made without one: unclaimed,
+  with no `phone` either), `verified`, `has_bounced_email`, `phone`,
+  `age_verification_status` (1 unconfirmed, 2 teen, 3 adult, 4 an adult by
+  Discord's own signals) and `authenticator_types` (3 for texted codes),
+  with the security keys from `GET /users/@me/mfa/webauthn/credentials`
+  (none when Discord won't list them). Each change below reads it again.
+- **Claiming the account.** `PATCH /users/@me` with `email` and a new
+  `password`; `POST /auth/verify/resend` sends the verifying email again.
+- **Phone.** As
+  [docs.discord.food](https://docs.discord.food/topics/phone-verification)
+  has it: `POST /users/@me/phone` with `phone` (E.164, written with its
+  country code; spaces, dashes, dots and brackets go) and
+  `change_phone_reason` `user_settings_update` has Discord text a code,
+  which `POST /phone-verifications/verify` trades for a token, then `POST
+  /users/@me/phone` with `phone_token` and `password` adds it. `DELETE
+  /users/@me/phone` with the password removes it, after Discord's 2FA
+  prompt when it asks.
 - **Devices.** `GET /auth/sessions` lists them each time the page shows,
   with their system, client, rough place and when they were last used;
   READY's `auth_session_id_hash` marks this one, which shows apart and
@@ -181,10 +201,64 @@ page changes.
   prompt, with a new token too. The backup codes show again with the
   password (`POST /auth/verify/view-backup-codes-challenge`, which emails a
   key) and that key (`POST /users/@me/mfa/codes-verification`).
-  Regenerating them, SMS and passkeys aren't offered: Discord's app does
-  those. USER_UPDATE's `mfa_enabled` says which buttons show.
-- **Disabling or deleting the account** isn't offered: it's rarely wanted,
-  can't be undone from here, and Discord's own page asks for it.
+  Regenerating them isn't offered. USER_UPDATE's `mfa_enabled` says which
+  buttons show. `POST /users/@me/mfa/sms/enable` and `/disable` with the
+  password turn texted codes on and off (Discord takes them only with 2FA
+  on, an email and a phone). A security key is removed with `DELETE
+  /users/@me/mfa/webauthn/credentials/{id}`; adding one takes WebAuthn,
+  which only Discord's own apps do, so Open Discord opens its web app.
+- **Account Status.** `GET /safety-hub/@me`'s `account_standing.state`
+  (100 all good, 200 limited, 300 very limited, 400 at risk, 500
+  suspended) and its `classifications` and `guild_classifications`, each
+  with its `description`, `actions`' descriptions,
+  `max_expiration_time` (still counting until then, or for ever without
+  one), its snowflake's day, `explainer_link` and `appeal_status`. A
+  review is asked here (`PUT /safety-hub/request-review/{id}` with an
+  appeal `signal`, 0 to 3, and `user_input` of at most 1000 characters)
+  when `is_appeal_eligible` and `appeal_ingestion_type` 2 say so and it's
+  neither spam nor COPPA; type 0 opens Discord's web form, type 1 the age
+  check. Done, the standing is read again.
+- **Age group.** Confirm Age or Update Age asks `POST
+  /age-verification/verify` for its partner's page
+  (`verification_webview_url`), which opens in the browser
+  (`Effect::OpenPage`). Removing an age Discord assigned has no
+  documented endpoint, so it isn't offered.
+- **Disabling or deleting the account.** `POST /users/@me/disable` or
+  `/users/@me/delete` with the password, after Discord's 2FA prompt when
+  it asks; Discord ends every login, and BACKCORD signs out. An account
+  that owns servers is refused with code 40011, said as Discord's client
+  says it.
+
+## Connections and authorized apps
+
+Settings' last group, Activities & Authorizations, holds what Discord's
+client has as Connections and Authorized Apps
+(`backcord-discord/src/connections.rs`, `discord_text/linked.rs`,
+`application/linked.rs`). Each list is read as its page shows (or with
+Refresh or Retry), only for a Discord account.
+
+- **Connections.** `GET /users/@me/connections`, Contact Sync left out.
+  Each shows its service's logo and name, its account's name and whether
+  it's verified. Display on profile (`visibility`), Display details on
+  profile (`metadata_visibility`, for one with `metadata`), Display
+  {service} as your status (`show_activity`, for the services whose
+  activity Discord shows) and Sync friends to Discord (`friend_sync`, for
+  Battle.net and Steam, or any while it's on) each go with `PATCH
+  /users/@me/connections/{type}/{id}`: shown changed at once and put back
+  if Discord refuses. Disconnect asks, as Discord's Unlink does, then
+  `DELETE`s it. A `revoked` one offers Reconnect instead of its choices.
+- **Adding one.** Add Connection lists the services Discord adds through
+  their own page; `GET /connections/{type}/authorize` gives its `url`,
+  which opens in the browser (`Effect::OpenPage`), as Discord's desktop
+  app does; the browser finishes it on discord.com, signed in there. The
+  list is read again as the window has the focus back
+  (`Action::WindowFocused`). Domains (a DNS record checked) and Mastodon
+  (a server asked first) aren't offered.
+- **Authorized Apps.** `GET /oauth2/tokens`: each application's icon
+  (`/app-icons/{id}/{icon}.png`), name and description, the day its
+  authorization's snowflake was made, and its `scopes` in the words of
+  Discord's authorization page (`oauth::scope_wants`, the scope itself
+  for one without). Deauthorize asks, then `DELETE /oauth2/tokens/{id}`.
 
 ## Account linking
 
@@ -254,6 +328,64 @@ Unlinking a device, from Settings or by signing out of a build without Matrix,
 leaves any Discord call, ends the session with `POST /auth/logout`, and deletes
 its token.
 
+## A smaller READY
+
+IDENTIFY tells Discord what BACKCORD already has, in `client_state`
+([client state](https://docs.discord.food/gateway/gateway-events#client-state-structure)),
+and READY sends only what changed since:
+
+- `guild_versions`: each server's `version`, as the READY or GUILD_CREATE it
+  was built from gave it, kept with the server in the saved snapshot
+  (`Server::version`). Discord sends a server whose version matched with
+  `data_mode: "partial"`: no channels, roles, emoji, stickers, stage instances
+  or events, but `partial_updates` with those changed or deleted since, and
+  `channel_updates` with its channels' newest messages. `Server::merge_partial`
+  puts them into the saved server; what Discord leaves out stays as saved, and a
+  list it does send replaces the saved one. Events applied after that version
+  only bring the saved copy closer to now, and Discord's changes since apply
+  to it again as they did.
+- `highest_last_message_id`: the newest message known in those servers'
+  channels, less ten minutes, so a message a passive update told BACKCORD of
+  late is still listed. A channel with newer messages comes in
+  `channel_updates`.
+- `read_state_version` and `user_guild_settings_version`: READY's read states
+  and notification settings come `partial`, with only those that changed,
+  and go over the saved ones.
+- `api_code_version`, as READY last gave it.
+
+The unread state those versions describe (each channel's newest message, its
+read state and the notification settings, `unread::Unreads`) is saved in
+`discord-account.json` beside the snapshot, in the same write, so a version
+is never saved without what it describes (`service::ClientState`). The saver
+asks the session for a copy as it writes, and drops it after. A reconnect
+within one run uses what the session that ended had, without a copy. A cache
+from before, or none, identifies with an empty `client_state` and gets
+everything. This account's roles in a partial server come from its member in
+`merged_members`, or else stay as saved.
+
+A partial server with `unable_to_sync_deletes` doesn't say what was deleted.
+BACKCORD waits up to two seconds, as Discord asks, and sends op 30 with the
+Murmur3 hash of each list's ids. Discord answers with DELETED_ENTITY_IDS,
+listing the ids that exist for each list whose hash didn't match, and the rest
+go. If READY sends a partial server that BACKCORD doesn't have, which only a
+cache that doesn't match its versions would cause, the session ends and the
+next IDENTIFY asks for everything.
+
+BACKCORD doesn't send `private_channels_version`. With it Discord moves the
+DMs it didn't change from READY to READY_SUPPLEMENTAL's
+`lazy_private_channels`, so the total is the same. It doesn't send
+`user_settings_version` either, since the settings protobuf it leaves out
+isn't saved, or `initial_guild_id`, since BACKCORD shows the saved account
+before READY anyway. The capabilities it sends already include
+`CLIENT_STATE_V2`, the versioned read states and settings, and
+`PRIORITIZED_READY_PAYLOAD`.
+
+Each connect logs one line, the first from the process's start and later ones
+from when that connect began:
+`startup: window … ms | cached snapshot shown … | gateway connect … | hello … |
+READY … ms (… KB wire, … KB json, N of M servers partial) | first snapshot
+published …` (`startup.rs`).
+
 ## Later
 
 In rough order. The browser covers these until then.
@@ -276,15 +408,6 @@ In rough order. The browser covers these until then.
 - A custom status's end while BACKCORD is closed, or set from a device whose
   clock is off: BACKCORD trusts the time Discord gives.
 - Opening embed pictures from a card in the viewer with their neighbours.
-- A smaller READY. BACKCORD identifies with an empty
-  `client_state.guild_versions`, so every connect brings every server in full.
-  Discord's web client, when it has a local cache, sends each server's
-  version from its last READY, with `highest_last_message_id`,
-  `read_state_version`, `user_guild_settings_version`,
-  `user_settings_version`, `private_channels_version` and `api_code_version`,
-  and Discord leaves out what hasn't changed. BACKCORD would keep those versions
-  beside its saved snapshot, fill in what READY leaves out from it, and the
-  fake would answer the same way.
 
 ## Mirroring into Matrix
 

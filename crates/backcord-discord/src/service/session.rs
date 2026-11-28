@@ -9,14 +9,15 @@ use std::{
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 use tokio::{
-    sync::{broadcast, mpsc, watch},
+    sync::{broadcast, mpsc, oneshot, watch},
     time::{Duration, Instant, Sleep},
 };
 
 use super::{
-    Live, Request, Snapshot, Status, live::live_events, member_lists::MemberLists,
-    member_search::MemberSearches, now_ms, publisher::Publisher, read_acks::ReadAcks, server,
-    stream_openings::StreamOpenings, tracker::Tracker, voice_join::VoiceJoin,
+    ClientState, Live, Request, Snapshot, Status, client_state, live::live_events,
+    member_lists::MemberLists, member_search::MemberSearches, now_ms, publisher::Publisher,
+    read_acks::ReadAcks, server, stream_openings::StreamOpenings, tracker::Tracker,
+    voice_join::VoiceJoin,
 };
 use crate::{
     api::Api,
@@ -57,6 +58,12 @@ pub(super) struct Shared {
     /// kept through reconnecting.
     pub(super) viewing: Option<(String, String)>,
     pub(super) beside: Option<(String, String)>,
+    /// What the next IDENTIFY tells Discord BACKCORD has, beside the
+    /// snapshot's servers: from the cache at first, then from the session
+    /// that ended. A session takes it at READY.
+    pub(super) kept: Option<ClientState>,
+    /// The cache's asks for the connected session's, as it saves.
+    pub(super) asked: mpsc::UnboundedReceiver<oneshot::Sender<ClientState>>,
 }
 
 pub(super) async fn run(
@@ -85,6 +92,7 @@ pub(super) async fn run(
             token = current;
         }
         snapshots.send_modify(|snapshot| Arc::make_mut(snapshot).status = Status::Connecting);
+        let state = client_state::identify(&snapshots.borrow(), shared.kept.as_ref());
         let connect = async {
             // Without one kept, the page goes first, so the first identify
             // says the current build.
@@ -99,7 +107,7 @@ pub(super) async fn run(
                 shared.activity.borrow().as_deref().filter(|_| playing),
                 music.as_deref(),
             );
-            Gateway::connect(&token, shared.presence.clone(), &mut reconnects).await
+            Gateway::connect(&token, shared.presence.clone(), state, &mut reconnects).await
         };
         let connected = tokio::select! {
             connected = connect => connected,
@@ -249,7 +257,22 @@ async fn connected_session(
     let Some(me) = ready::user_id(&ready).map(str::to_owned) else {
         return Ended::Failed(anyhow!("Discord's READY had no user"));
     };
-    let mut tracker = Tracker::from_ready(me, &ready, shared.names.clone());
+    // The servers as BACKCORD had them, which partial ones in READY change.
+    let earlier = shared.snapshots.borrow().servers.clone();
+    let built = Tracker::from_ready_kept(
+        me,
+        &ready,
+        shared.names.clone(),
+        &earlier,
+        shared.kept.take(),
+    );
+    drop(earlier);
+    let (mut tracker, merged) = match built {
+        Ok(built) => built,
+        // The next IDENTIFY asks for everything.
+        Err(error) => return Ended::Failed(error),
+    };
+    crate::startup::servers(merged.partial, merged.servers);
     shared
         .spotify
         .send_if_modified(|accounts| accounts.keep(&tracker.me, &ready["connected_accounts"]));
@@ -277,6 +300,7 @@ async fn connected_session(
     let mut snapshot = tracker.snapshot();
     snapshot.keep_spotify(&shared.snapshots.borrow());
     shared.snapshots.send_replace(Arc::new(snapshot));
+    crate::startup::published();
     // Discord's client counts every command index out of date in a new
     // session.
     let _ = shared
@@ -301,8 +325,14 @@ async fn connected_session(
         searches: MemberSearches::default(),
         previews: mpsc::unbounded_channel(),
         asked_in_call: std::collections::HashSet::new(),
+        // Discord asks for a wait of up to two seconds first.
+        deletes_due: Box::pin(tokio::time::sleep(Duration::from_millis(
+            rand::random_range(1..=2000),
+        ))),
+        unsynced: merged.unsynced,
     };
     if let Err(error) = session.connect().await {
+        session.shared.kept = Some(session.tracker.take_kept());
         return Ended::Failed(error);
     }
     session.run(requests).await
@@ -351,9 +381,30 @@ struct Session<'a> {
     /// Those in this account's call whose server profile it asked for, by
     /// server and user, to tell bots: each asked once a session.
     asked_in_call: std::collections::HashSet<(String, String)>,
+    /// READY's partial servers whose deletes Discord couldn't say, and the
+    /// wait before asking with op 30.
+    unsynced: Vec<String>,
+    deletes_due: Pin<Box<Sleep>>,
 }
 
 impl Session<'_> {
+    /// Asks which of each unsynced server's channels, roles, emoji and
+    /// stickers exist; DELETED_ENTITY_IDS answers.
+    async fn sync_deletes(&mut self) -> Result<()> {
+        for guild in std::mem::take(&mut self.unsynced) {
+            let hashes = self
+                .tracker
+                .servers
+                .iter()
+                .find(|server| server.id == guild)
+                .map(|server| server.entity_hashes());
+            if let Some(hashes) = hashes {
+                self.gateway.request_deleted_entities(hashes).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn connect(&mut self) -> Result<()> {
         // This session shows the status the settings hold, as Discord's own apps do.
         self.show_presence().await?;
@@ -381,6 +432,7 @@ impl Session<'_> {
                 request = requests.recv() => match request {
                     Some(request) => self.request(request).await,
                     None => {
+                        self.shared.kept = Some(self.tracker.take_kept());
                         self.gateway.close().await;
                         return Ended::Dropped;
                     }
@@ -417,6 +469,13 @@ impl Session<'_> {
                     Ok(())
                 }
                 () = self.acks.send_when_due(), if self.acks.waiting() => Ok(()),
+                Some(reply) = self.shared.asked.recv() => {
+                    let _ = reply.send(self.tracker.kept_state());
+                    Ok(())
+                }
+                () = self.deletes_due.as_mut(), if !self.unsynced.is_empty() => {
+                    self.sync_deletes().await
+                }
                 () = self.streams.timed_out(), if self.streams.waiting() => Ok(()),
                 () = self.join.timed_out(), if self.join.waiting() => Ok(()),
                 event = self.gateway.next() => match event {
@@ -429,6 +488,8 @@ impl Session<'_> {
                 },
             };
             if let Err(error) = done {
+                // What the next IDENTIFY tells Discord.
+                self.shared.kept = Some(self.tracker.take_kept());
                 return Ended::Failed(error);
             }
         }
@@ -1129,6 +1190,8 @@ mod tests {
             inactive: None,
             viewing: None,
             beside: None,
+            kept: None,
+            asked: mpsc::unbounded_channel().1,
         };
         let (requests, mut received) = mpsc::unbounded_channel();
         let session = tokio::spawn(async move {

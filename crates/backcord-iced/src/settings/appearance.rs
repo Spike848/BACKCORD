@@ -27,7 +27,18 @@ use crate::{
 
 /// A theme's tile: at least this wide, this tall, this far apart.
 const TILE: f32 = 150.0;
-const TILE_HEIGHT: f32 = 124.0;
+/// A theme card: 8 px in, its 78 px window, 6 px, its 24 px name, its
+/// description's lines, 8 px in.
+const TILE_HEIGHT: f32 = 8.0 + 78.0 + 6.0 + 24.0 + DESCRIPTION_LINE * DESCRIPTION_LINES + 8.0;
+/// A line of a theme card's description, and how many it has room for:
+/// enough for the longest built-in one, in English or Italian, in the
+/// narrowest card ([`DESCRIPTION_WIDTH`]).
+pub(crate) const DESCRIPTION_LINE: f32 = 14.0;
+pub(crate) const DESCRIPTION_LINES: f32 = 4.0;
+/// The room a description has in the narrowest card: the card less its
+/// 8 px each side and the words' 2 px.
+#[cfg(test)]
+pub(crate) const DESCRIPTION_WIDTH: f32 = TILE - 2.0 * 8.0 - 2.0 * 2.0;
 const TILE_GAP: f32 = 12.0;
 /// The editor's colours: two columns from this width, each row this tall.
 const TWO_COLUMNS: f32 = 520.0;
@@ -256,6 +267,17 @@ pub enum Cosmetic {
     Frames,
 }
 
+/// A theme's tile in Themes: the theme, and what the tile shows of it.
+struct Card {
+    id: String,
+    name: String,
+    /// A built-in theme's line about it.
+    description: Option<&'static str>,
+    /// The person's own, with its pencil.
+    custom: bool,
+    palette: palette::Theme,
+}
+
 fn theme_message(event: Event) -> Message {
     Message::Settings(SettingsEvent::Theme(event))
 }
@@ -266,6 +288,18 @@ impl Settings {
             Event::Import => return import_theme(),
             Event::Export => return export_theme(cx),
             Event::Imported(text) => return self.imported_theme(text, cx),
+            // A built-in theme looks as it was made: the rest of Themes
+            // goes back to how it first was, or to the theme's own look.
+            Event::Choose(id) if palette::find(&id).is_some() => {
+                choose(cx, &id);
+                reset_look(
+                    cx,
+                    palette::find(&id)
+                        .map(|built| built.look)
+                        .unwrap_or_default(),
+                );
+                return iced::Task::done(crate::backdrop::reset_look());
+            }
             Event::Exported(note) => {
                 if note.is_some() {
                     self.theme_note = note;
@@ -702,6 +736,61 @@ fn choose(cx: &mut Cx<'_>, id: &str) {
     cx.request(Request::Changed(Shown::Theme));
 }
 
+/// Themes' sliders and the Dynamic Island's look back to how they first
+/// were, or to how `look`, a built-in theme's, sets them; whether the
+/// island shows stays. The background's part is
+/// [`crate::backdrop::reset_look`].
+fn reset_look(cx: &mut Cx<'_>, look: palette::Look) {
+    let prefs = &mut cx.layout.prefs;
+    prefs.neon_glow = None;
+    prefs.corners = None;
+    prefs.round = None;
+    backcord_iced_kit::style::set_glow(backcord_iced_kit::style::DEFAULT_GLOW);
+    backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
+    backcord_iced_kit::renderer::set_rounds(100);
+    prefs.island_style = None;
+    prefs.island_opacity = None;
+    prefs.island_glow = None;
+    prefs.island_speed = None;
+    prefs.island_radius = None;
+    prefs.island_border = None;
+    prefs.island_color = None;
+    prefs.island_ink = None;
+    for key in [
+        "neon_glow",
+        "corners",
+        "round",
+        "island_style",
+        "island_opacity",
+        "island_glow",
+        "island_speed",
+        "island_radius",
+        "island_border",
+        "island_color",
+        "island_ink",
+    ] {
+        cx.keep(key, serde_json::Value::Null);
+    }
+    let prefs = &mut cx.layout.prefs;
+    if let Some(percent) = look.neon_glow {
+        prefs.neon_glow = Some(percent);
+        backcord_iced_kit::style::set_glow(percent);
+        cx.keep("neon_glow", percent);
+    }
+    let prefs = &mut cx.layout.prefs;
+    if let Some(percent) = look.corners {
+        prefs.corners = Some(percent);
+        backcord_iced_kit::renderer::set_corners(u32::from(percent));
+        cx.keep("corners", percent);
+    }
+    let prefs = &mut cx.layout.prefs;
+    if let Some(percent) = look.round {
+        prefs.round = Some(percent);
+        backcord_iced_kit::renderer::set_rounds(u32::from(percent));
+        cx.keep("round", percent);
+    }
+}
+
 /// A profile switch: kept, and the core told what may now show.
 fn cosmetic(cx: &mut Cx<'_>, cosmetic: Cosmetic, on: bool) {
     let prefs = &mut cx.layout.prefs;
@@ -792,6 +881,7 @@ impl<'a> Page<'a> {
                     ),
                     tiles,
                 ]),
+                self.phoenix_switch(),
                 self.neon_glow_slider(),
                 self.corners_slider(),
                 self.round_slider(),
@@ -862,29 +952,29 @@ impl<'a> Page<'a> {
                 .floor()
                 .max(1.0) as usize;
             let width = (size.width - (columns - 1) as f32 * TILE_GAP) / columns as f32;
-            let cards: Vec<(String, String, bool, palette::Theme)> =
-                palette::BUILT_IN
-                    .iter()
-                    .map(|built_in| {
-                        (
-                            built_in.id.to_owned(),
-                            built_in.name.to_owned(),
-                            false,
-                            built_in.theme,
-                        )
-                    })
-                    // The person's own after them, each with its pencil.
-                    .chain(
-                        self.cx.themes.custom.iter().map(|custom| {
-                            (custom.id.clone(), custom.name.clone(), true, custom.theme)
-                        }),
-                    )
-                    .collect();
+            let cards: Vec<Card> = palette::BUILT_IN
+                .iter()
+                .map(|built_in| Card {
+                    id: built_in.id.to_owned(),
+                    name: built_in.name.to_owned(),
+                    description: Some(built_in.description),
+                    custom: false,
+                    palette: built_in.theme,
+                })
+                // The person's own after them, each with its pencil.
+                .chain(self.cx.themes.custom.iter().map(|custom| Card {
+                    id: custom.id.clone(),
+                    name: custom.name.clone(),
+                    description: None,
+                    custom: true,
+                    palette: custom.theme,
+                }))
+                .collect();
             let mut rows = column![].spacing(TILE_GAP);
             for chunk in cards.chunks(columns) {
                 let mut line = row![].spacing(TILE_GAP);
-                for (id, name, custom, palette) in chunk {
-                    line = line.push(self.theme_tile(id, name, *custom, palette, width));
+                for card in chunk {
+                    line = line.push(self.theme_tile(card, width));
                 }
                 rows = rows.push(line);
             }
@@ -894,17 +984,18 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// A theme to choose: a small window in its colours, its name under it,
-    /// an accent ring and a tick on the one shown, and a pencil on the
-    /// person's own.
-    fn theme_tile(
-        self,
-        id: &str,
-        name: &str,
-        custom: bool,
-        palette: &palette::Theme,
-        width: f32,
-    ) -> Element<'a, Message> {
+    /// A theme to choose: a small window in its colours, its name under it
+    /// (a built-in one's line about it under that), an accent ring and a
+    /// tick on the one shown, and a pencil on the person's own.
+    fn theme_tile(self, card: &Card, width: f32) -> Element<'a, Message> {
+        let Card {
+            id,
+            name,
+            description,
+            custom,
+            palette,
+        } = card;
+        let (id, custom) = (id.as_str(), *custom);
         let theme = self.cx.look.theme;
         let current = self.cx.themes.chosen_id() == id;
         let preview = preview(palette, width - 16.0);
@@ -923,10 +1014,32 @@ impl<'a> Page<'a> {
             label = label.push(self.cx.look.glyph(Icon::Check, 16, theme.accent));
         }
         let (accent, faint, line, hover) = (theme.accent, theme.faint, theme.line, theme.hover);
+        let mut words = column![label];
+        if let Some(description) = description {
+            // Within the card's own room, [`DESCRIPTION_LINES`] lines; a
+            // longer one (another language's) is cut at the card's bottom
+            // rather than spilling past its border.
+            words = words.push(
+                container(
+                    text(backcord_iced_kit::i18n::tr(description))
+                        .size(11)
+                        .line_height(iced::Pixels(DESCRIPTION_LINE))
+                        .color(theme.muted)
+                        .wrapping(text::Wrapping::WordOrGlyph)
+                        .width(Length::Fill),
+                )
+                .width(Length::Fill)
+                .height(DESCRIPTION_LINE * DESCRIPTION_LINES)
+                .clip(true),
+            );
+        }
         let face = button(
-            column![preview, container(label).padding([0, 2])]
-                .spacing(6)
-                .padding(8),
+            column![
+                preview,
+                container(words).padding([0, 2]).width(Length::Fill)
+            ]
+            .spacing(6)
+            .padding(8),
         )
         .padding(0)
         .width(width)
@@ -1482,6 +1595,21 @@ impl<'a> Page<'a> {
 
     /// Appearance's "Use the system title bar", where BACKCORD can draw its
     /// own: the desktop's way until it's chosen.
+    /// Themes' "Phoenix animations", above the neon rings: the window's animations on
+    /// the timings of Discord's Phoenix client (`widgets::motion::Kind`).
+    fn phoenix_switch(self) -> Element<'a, Message> {
+        let on = self.cx.layout.prefs.phoenix_animations.unwrap_or(true);
+        switch(
+            backcord_iced_kit::i18n::tr("Phoenix animations"),
+            on,
+            Some(Message::Settings(SettingsEvent::Pref(
+                super::pages::Pref::PhoenixAnimations(!on),
+            ))),
+        )
+        .description(backcord_iced_kit::i18n::tr("Popups, Settings and the server list's pill move as in Discord's Phoenix client: dialogs and profiles grow in over 190 ms, Settings over 140 ms, the pill over 175 ms. Off, BACKCORD's own."))
+        .view(self.cx.look)
+    }
+
     pub(super) fn title_bar_switch(self) -> Element<'a, Message> {
         if !crate::window_bar::offered() {
             return Space::new().into();

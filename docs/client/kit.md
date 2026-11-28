@@ -59,6 +59,30 @@ and the app uses them with its one `Message`, so nothing is mapped:
   least its own width, measured once as it first shows. `Place::beside`
   lays the submenu out next to a row found by its path in the menu's
   layout, so the menu never moves.
+- Folded sections (`menu_folds.rs`): a menu built with `Menu::folding`
+  (a server's, a channel's, category's, thread's or DM's row menu,
+  someone's menu and their voice menu in a call, a message's, a picture's
+  in the viewer) keeps its rows as they are up to seven; longer, its most
+  used rows stay on top (Mark as read and Invite, Profile and Message,
+  Add reaction, Reply, Edit, Copy text and Forward, someone's voice rows in
+  a call), its destructive one at its foot in red (Leave, Close, Delete),
+  and the rest go under headers in this order: Notifications, Manage (a
+  server's own: Server), Friends, Voice, Message, Media, Link, Apps,
+  Moderation (Time out, Kick, Ban, the server's mute and deafen,
+  Disconnect), Copy and More (Permissions Viewer, Cancella tutto, Export
+  Chat, View Icons, Copy link and ID). A row's section follows from its
+  act (`fold_of`), so rows a menu gains while open (a link's, a
+  picture's, the apps' commands) go into theirs (`refold`). A section of
+  one row shows that row; one of none isn't there. A header (`Check::Fold`,
+  a chevron right while folded and down while open) unfolds its rows
+  indented under it with a click, Enter, Space or Right, and folds them
+  with a click, Enter, Space, or Left on it or on a row in it; the menu
+  stays open, the header lit, and keeps the width its folded rows need
+  too. Rows inside work as anywhere: their submenus, ticks and keys. The
+  sections left open are kept for the session per kind of menu
+  (`Window::menu_open`), and open so again. The server header's dropdown,
+  the menus of several picked together and the short ones (the composer's,
+  the bell's, search's Sort) stay flat.
 - `controls::outside`: the full-window layer under an overlay that takes
   a click outside it, clear, or dimmed under a dialog.
 - `widgets::Below`: its child laid out, drawn and pointed at in the room
@@ -115,7 +139,12 @@ and the app uses them with its one `Message`, so nothing is mapped:
   text only wraps or clips): as wide as its text
   up to the room its row leaves, so what follows it follows the text, or
   `centred` across the room. Names in the lists, channel rows and table
-  cells use it.
+  cells use it. Its text sits on its font's own baseline: cosmic-text
+  centres a line on its tallest glyph, so a glyph from a fallback font
+  with a taller or deeper box (a decorated name's ꧁ or ⊹) would move the
+  whole line; `Elide` draws it back by the difference from a plain line's.
+  `shade` draws a dark copy a pixel down and right under it, as the call
+  tiles' names have.
 - `controls::tip` and `tip_style`: the tooltip.
 - `info_cards::frame`: a card over the window at what was clicked (the
   role's, a mutual server's), on its ground with the edge and the raised

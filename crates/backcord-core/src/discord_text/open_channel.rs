@@ -941,18 +941,35 @@ impl OpenChannel {
         done: &UnboundedSender<Done>,
         item: String,
         body: String,
+        removed: &[usize],
     ) -> Result<(), &'static str> {
-        if body.trim().is_empty() || body.chars().count() > MAX_CHARS {
-            return Err("Discord messages must contain text and be at most 2,000 characters.");
-        }
         let id = sent_id(&item)
             .ok_or("Only sent messages can be edited.")?
             .to_owned();
+        // The files that stay: all of them unless some are taken off, when
+        // Discord is told the ids of those to keep.
+        let ids = self
+            .message(id.parse().unwrap_or_default())
+            .map(|message| message.attachment_ids.clone())
+            .unwrap_or_default();
+        let keep: Option<Vec<String>> = (!removed.is_empty()).then(|| {
+            ids.iter()
+                .enumerate()
+                .filter(|(at, id)| !removed.contains(at) && !id.is_empty())
+                .map(|(_, id)| id.clone())
+                .collect()
+        });
+        let files_stay = keep
+            .as_ref()
+            .map_or(!ids.is_empty(), |keep| !keep.is_empty());
+        if (body.trim().is_empty() && !files_stay) || body.chars().count() > MAX_CHARS {
+            return Err("Discord messages must contain text and be at most 2,000 characters.");
+        }
         let (discord, done) = (discord.clone(), done.clone());
         let (room, channel) = (self.room.clone(), self.channel.clone());
         tokio::spawn(async move {
             let result = discord
-                .edit(&channel, &id, &body)
+                .edit(&channel, &id, &body, keep.as_deref())
                 .await
                 .map_err(|error| error.to_string());
             let _ = done.send(Done::Edited { room, item, result });
@@ -2016,6 +2033,7 @@ impl OpenChannel {
                         .is_some_and(|joined| now.saturating_sub(joined) < NEW_MEMBER_MS)
             },
             forwarded: message.forwarded,
+            own_files: message.attachment_ids.len(),
             forwarded_from: message.forward_source.as_ref().map(|source| {
                 let place = match &source.guild {
                     Some(guild) => snapshot

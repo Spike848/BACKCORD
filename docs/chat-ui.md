@@ -395,7 +395,12 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   which stay as they were; one message is edited at a time. Saving text that
   is empty asks whether to delete the message, as Delete does, unless the
   message has files, and saving text that changed nothing just closes the
-  field. The thread beside the channel edits its messages the same way.
+  field. On Discord, the message's own files show under the field as chips,
+  each with an X that takes it off (the edit names the files to keep, as
+  Discord's client sends it) and, once taken, a button that puts it back;
+  with no text, the last file can't be taken off. Linked pictures and
+  previews aren't files and stay. The thread beside the channel edits its
+  messages the same way.
   Starting an edit, from the message's Edit button, its menu, E, or Up in an empty
   composer, gives the field the keys and scrolls the row into view, and keeps
   it there as the field grows.
@@ -660,7 +665,9 @@ The window follows Discord's arrangement:
   Removing a friend and blocking ask first. Matrix links go through
   matrix.to. Arrow keys, Home and End move through the menu, Tab steps
   down and Shift+Tab up, Right opens a submenu and Left leaves it, Enter
-  chooses, and Escape closes it.
+  chooses, and Escape closes it. A long menu folds its rarer rows into
+  sections whose headers unfold in place (Right or Enter) and fold again
+  (Left), as [the kit](client/kit.md) says.
 - Inviting opens a dialog with a link Discord made at once, lasting 7 days
   and working any number of times, a button that copies it, and a line on
   how long it lasts. Choices for how long a link lasts (30 minutes to 7
@@ -756,7 +763,8 @@ The window follows Discord's arrangement:
 
 DM Sans (SIL Open Font License, embedded in the binary; see
 `crates/backcord-iced-kit/fonts/README.md`) sets all text in four weights and
-an italic. The palette is layered graphite with one
+an italic; the Discord Phoenix theme sets it in Figtree, nearer Discord's gg
+sans (see `docs/themes.md`). The palette is layered graphite with one
 marigold accent for selection and primary actions, red only for mentions and
 destructive actions, and green only for live voice. Avatars get one of eight
 tints from the person's name.
@@ -792,8 +800,9 @@ Every emoji is Twemoji's, on every platform, as Discord's client draws them:
 the font `crates/backcord-iced/build.rs` makes of Twemoji's pictures, each a
 PNG in a CBDT table, is loaded as "BACKCORD Twemoji" into a font system of the
 client's own (`fonts::install` in `crates/backcord-iced-kit/src/fonts.rs`),
-which holds DM Sans, that font and the system's monospace face for code, and
-none of the system's emoji fonts. DM Sans then Twemoji are the fallbacks
+which holds DM Sans, Figtree, that font and the system's monospace face for
+code, and none of the system's emoji fonts. The window's face (DM Sans, or
+Figtree in Discord Phoenix), DM Sans, then Twemoji are the fallbacks
 every text tries. So an emoji in any text, a name, a status, a reaction or
 the composer's draft, draws Twemoji's picture, a flag, a keycap or a skin
 tone joined into its one picture by the font's ligatures; symbols the UI

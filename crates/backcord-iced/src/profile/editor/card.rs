@@ -27,7 +27,7 @@ use crate::{
 
 use super::{
     AVATAR, BIO, CONNECTIONS, Editor, Event, NAME, PRONOUNS, Pop, SHOP, Text, heading, hover_edit,
-    item, link_text, message,
+    item, message,
 };
 
 /// The card's middle: the banner and avatar, then each text, then the
@@ -75,11 +75,7 @@ pub(super) fn editor_middle<'a>(
         body = body.push(
             column![
                 heading(main, backcord_iced_kit::i18n::tr("Connections"), inks),
-                link_text(
-                    "+  Add Connection",
-                    inks.ink2,
-                    Message::Link(CONNECTIONS.into(), Point::ORIGIN)
-                ),
+                add_connection(inks.ink2),
             ]
             .spacing(6),
         );
@@ -124,19 +120,20 @@ pub(super) fn editor_middle<'a>(
     if core.change().is_some() || core.saving {
         let may_save =
             ready && core.reading.is_none() && core.too_long().is_none() && core.accent().is_ok();
-        middle = middle.push(
-            form::Unsaved {
-                pad,
-                radius: 0.0,
-                saving: core.saving,
-                may_reset: ready,
-                may_save,
-                shake: form::Shake::default(),
-                undo: message(Event::Undo),
-                save: message(Event::Save),
-            }
-            .view(theme),
-        );
+        // On the main profile a bar of its own inside the preview's round
+        // foot, its corners as round as Appearance makes the card's.
+        let bar = form::Unsaved {
+            pad: if main { 12.0 } else { pad },
+            radius: if main { 8.0 } else { 0.0 },
+            saving: core.saving,
+            may_reset: ready,
+            may_save,
+            shake: form::Shake::default(),
+            undo: message(Event::Undo),
+            save: message(Event::Save),
+        }
+        .view(theme);
+        middle = middle.push(container(bar).padding(if main { 8 } else { 0 }));
     }
     middle.into()
 }
@@ -457,7 +454,19 @@ pub(super) fn editor_names<'a>(
                 .color(inks.ink)
                 .into()
         } else {
-            crate::profile::body::profile_name(ctx, shown, if main { 24.0 } else { 26.0 }, inks.ink)
+            // Cut short with an ellipsis, with room for its pencil and
+            // outline, as Discord's preview has a long name.
+            let room = crate::profile::editor::editor_middle_width(ctx, editor, main)
+                - if main { 32.0 + 8.0 } else { 48.0 }
+                - 27.0
+                - 14.0;
+            crate::profile::body::profile_name_cut(
+                ctx,
+                shown,
+                if main { 24.0 } else { 26.0 },
+                inks.ink,
+                room,
+            )
         };
         let pencil = ctx.look.glyph(Icon::Pen, 15, inks.ink3);
         let enabled = ready && core.may_write(ProfileText::Name);
@@ -469,11 +478,14 @@ pub(super) fn editor_names<'a>(
             message(Event::Edit(Some(Text::Name))),
         ));
     }
+    // The username, a dot and the pronouns, as Discord's; what doesn't
+    // fit goes to the next line rather than past the card.
     let mut line = row![
-        text(format!("{} \u{b7}", profile.handle))
+        text(profile.handle.as_str())
             .size(14)
             .font(MEDIUM)
-            .color(inks.ink2)
+            .color(inks.ink2),
+        text("\u{2022}").size(10).color(inks.ink3),
     ]
     .spacing(6)
     .align_y(Alignment::Center);
@@ -496,6 +508,7 @@ pub(super) fn editor_names<'a>(
                 .on_submit(message(Event::Edit(None))),
         );
     } else {
+        let words_set = !core.pronouns.is_empty() || !fallback.is_empty();
         let (words, ink) = if !core.pronouns.is_empty() {
             (core.pronouns.as_str(), inks.ink2)
         } else if !fallback.is_empty() {
@@ -503,20 +516,33 @@ pub(super) fn editor_names<'a>(
         } else {
             (backcord_iced_kit::i18n::tr("Add pronouns"), inks.ink3)
         };
+        // The placeholder in italics, as Discord's.
+        let font = if words_set {
+            MEDIUM
+        } else {
+            iced::Font {
+                style: iced::font::Style::Italic,
+                ..MEDIUM
+            }
+        };
         line = line.push(hover_edit(
-            text(words).size(14).font(MEDIUM).color(ink),
+            text(words).size(14).font(font).color(ink),
             ready,
             message(Event::Edit(Some(Text::Pronouns))),
         ));
-        if main {
-            line = line.push(crate::profile::editor::menus::tag_picker(ctx, editor, inks));
-        }
     }
-    names = names.push(line);
-    if main && editor.editing != Some(Text::Pronouns) && !profile.badges.is_empty() {
+    names = names.push(line.wrap().vertical_spacing(4));
+    // The server tag worn, then the badges, on their own line.
+    if main {
+        let mut marks = row![crate::profile::editor::menus::tag_picker(ctx, editor, inks)]
+            .spacing(8)
+            .align_y(Alignment::Center);
+        if !profile.badges.is_empty() {
+            marks = marks.push(crate::profile::body::badge_rows(ctx, shown));
+        }
         names = names.push(
-            container(crate::profile::body::badge_rows(ctx, shown)).padding(Padding {
-                top: 10.0,
+            container(marks.wrap().vertical_spacing(6)).padding(Padding {
+                top: 8.0,
                 ..Padding::ZERO
             }),
         );
@@ -755,4 +781,23 @@ pub(super) fn editor_bio<'a>(
         }
     }
     bio.into()
+}
+
+/// Add Connection, which opens Discord's connections, a plus before it.
+fn add_connection<'a>(ink: Color) -> Element<'a, Message> {
+    button(
+        row![
+            text("+").size(16).color(ink),
+            text(backcord_iced_kit::i18n::tr("Add Connection"))
+                .size(14)
+                .font(MEDIUM)
+                .color(ink),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .on_press(Message::Link(CONNECTIONS.into(), Point::ORIGIN))
+    .style(|_, _| button::Style::default())
+    .into()
 }

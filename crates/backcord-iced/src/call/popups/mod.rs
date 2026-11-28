@@ -69,6 +69,10 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
                     .dispatch(backcord_core::application::Action::LoadPictures(pictures));
             }
             app.call.popup = Some(popup);
+            // It opens with its search empty and taking the keys, as
+            // Discord's, so typing finds a sound at once.
+            app.call.board_query.reset("");
+            return Task::batch([app.sync(), operation::focus(soundboard::BOARD_FIELD)]);
         }
         // Shown once its sources are listed, so it opens at its height;
         // meanwhile it's as good as open (Escape or a click elsewhere

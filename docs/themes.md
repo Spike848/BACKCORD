@@ -9,10 +9,61 @@ themes and hex colours; `crates/backcord-iced/src/themes.rs` makes the chosen
 one the kit's `Theme` (`crates/backcord-iced-kit/src/theme.rs`), which every
 widget paints with; see [the client's theme](client/window.md#theme). The
 choice is kept in `layout.json` as `theme`, the theme's id, and applied
-before the window's first frame, and again to a window made anew. With none
-kept, an id BACKCORD doesn't know, or a deleted theme's, the window shows
-BACKDOOR. The window-control command `theme ID` chooses and keeps
-one as Appearance does.
+before the window's first frame, and again to a window made anew. Discord
+Phoenix (id `discord`, kept from when it was called Discord) has the greys,
+blurple, green, red and link blue measured from Discord's native Phoenix
+client, and draws its text in a face of its own (see
+[Discord Phoenix's icons and text](#discord-phoenixs-icons-and-text)). With none
+kept (a fresh install), an id BACKCORD doesn't know, or a deleted theme's, the
+window shows BACKDOOR. Vencord and Testcord are no longer built in: a
+layout that kept either shows BACKDOOR, as if it had chosen it
+(`theme::current_id`), and a custom theme copied from one keeps their colours
+for any it doesn't name, its base now `backdoor`. The window-control command
+`theme ID` chooses and keeps one as Appearance does.
+
+## Built-in themes
+
+| Theme | Id | Accent | Rings (`live`), meter's loud part (`loud`) | Neon |
+| --- | --- | --- | --- | --- |
+| BACKDOOR | `backdoor` | red | green `#23a55a` | default (50) |
+| Discord Phoenix | `discord` | blurple | green `#45a366` | default (50) |
+| Inferno Red | `inferno-red` | red | ember red `#ff3d1f`, ember orange `#ff8a1f` | 65 |
+| Cyberpunk Purple | `cyberpunk-purple` | violet | magenta `#ff2d91`, green `#31d18b` | 75 |
+| Premium Gold | `premium-gold` | satin gold | gold `#f2c14e`, amber `#e8902a` | 30 |
+| Frost Blue | `frost-blue` | ice blue | icy cyan `#4fd8ff`, pale ice `#9ee8ff` | 45 |
+
+All are dark, in this order on Themes, BACKDOOR first, each card with its
+name and a line about it (`BuiltIn::description`, translated). The card
+has room for four lines of it at its narrowest, enough for every
+built-in one in English and Italian; a longer one is cut at the card's
+bottom, never past its border. `live` is
+the colour of the rings and tiles of those speaking and their neon glow,
+the connected call, the online dot and other marks of success; `loud`
+the voice meter's loud part. The last four are BACKCORD Spark's presets:
+their colours and settings are those of
+`testing/fixtures/backcord_spark_4_themes.json`, which a test checks the
+constants against, but for `live` and `loud`, which the file gives in
+another theme's hue (Inferno Red `#ff0000` and green `#23a55a`, Premium
+Gold red `#e23b32` and green `#36a66b`, Frost Blue red `#ff4057` and green
+`#35c98a`): BACKCORD draws them in the theme's own, as the table has them,
+so the rings match the theme. The destructive red (`danger`: hanging up,
+deleting, the LIVE tag) stays red in every theme. Each built-in theme
+carries a `Look` for the rest of Themes, set as its card is chosen:
+`neonIntensity` is the neon rings' intensity. Every built-in theme has
+Corner roundness and Roundness of avatars and icons at 100, BACKCORD's
+default, where the file's `cornerRadius` and `avatarIconRadius` are 0:
+the round look was asked for over the presets' square one. Their opaque
+menus with no blur, no background and no DMs icon are what choosing a
+built-in card puts back anyway; their `density`, `balanced`, has no
+BACKCORD setting. BACKDOOR and Discord Phoenix leave every slider at
+BACKCORD's default.
+
+Each of the four also has its own logo (`packaging/themes/<id>.png`, 256 px
+with transparency), shown while it's the theme: as the DMs' face at the top
+of the rail, beside BACKCORD's name in the sign-in and as the picture of
+Messages' sample (`rail::app_logo`). Discord Phoenix has a picture of its
+own on the DMs' face only, and BACKDOOR and custom themes BACKCORD's logo;
+a DMs icon the person chose wins over any of them.
 
 ## Custom themes
 
@@ -57,10 +108,6 @@ whose id isn't of that form or repeats another's. The editor's fields exist
 only while it's open; otherwise a custom theme costs its parsed colours and a
 card.
 
-| Theme | Id | Dark | Accent |
-| --- | --- | --- | --- |
-| BACKDOOR | `backdoor` | yes | red |
-
 A custom theme whose base this version doesn't have takes BACKDOOR's colours
 for any it doesn't name.
 
@@ -92,9 +139,86 @@ background).
 **Colours**, last, lists the window's parts by plain names (server list,
 chat background, text, main colour…), each with its palette: a change shows
 at once and is kept, a built-in theme copied first as the person's own.
+Choosing a built-in theme's card puts the rest of Themes back as it first
+was, or as the theme's own look sets it (see [Built-in themes](#built-in-themes)),
+so the theme looks as it was made: the neon rings, both roundness
+sliders, the custom background and its sliders, the DMs icon, Menus and
+dialogs, and the Dynamic Island's style, sliders and colours (whether the
+island shows stays). The account card's avatar, its speaking ring and its
+dot stay round whatever Roundness of avatars and icons says, so they don't
+cut across its decoration.
 Camera and stream tiles and videos in messages cut their corners as the
-corner roundness says. **Performance** holds the title bar and the profile
-switches.
+corner roundness says, and so does the account card's nameplate, inside
+the card's edge. **Phoenix animations** sit on Themes, just above the neon rings'
+intensity; **Performance** holds the title bar and the profile switches.
+
+**Phoenix animations** (on unless turned off, in every theme, kept as
+`phoenix_animations` in `layout.json`) moves the window as Discord's
+Phoenix client does. Off,
+every popup opens and closes over 100 ms, growing from 80% of its size as
+the dim under it fades in, the rail's pill changes height at once and a
+wheel's notch scrolls over 180 ms. On:
+
+- Dialogs, cards, popovers and profiles open over 190 ms from 94% of their
+  size, the dim with them, and close over 135 ms.
+- Settings, a server's and a channel's open over 140 ms from 94%, the dim
+  in by 100 ms, and close over 110 ms, the dim gone by 90 ms.
+- The rail's pill grows over 175 ms (opened or pointed at) and shrinks over
+  75 ms.
+- A wheel's notch scrolls over 150 ms.
+
+All of them ease out. Either way right-click menus and their submenus,
+tooltips, hovers and a channel switch show at once, and a card grows
+without fading, as the renderers draw no layer see-through as a whole.
+
+## Discord Phoenix's icons and text
+
+Every theme, custom ones too, draws Phoenix's icons and its touches on the
+rail and the channel list; Discord Phoenix alone also draws its text in
+another face. Both were measured from
+screen recordings of Discord's Phoenix client. None of Discord's drawings, pictures
+or fonts are copied: the icons are drawn for BACKCORD in Phoenix's manner
+(filled shapes on a 24-unit square, round ends, a slash or badge cut out of
+the shape under it) and the face is a free one.
+
+- **Icons**, in every theme (`Icon::drawing` in
+  `crates/backcord-iced-kit/src/icons.rs`, drawings in `icons/phoenix/`): a slanted `#` for text channels (also with
+  their lock and warning badges), a person in front of a broadcast's waves
+  for stage channels, two people one behind the other for the member list,
+  a monitor with a curved arrow for sharing the screen, a horn with three rays
+  for the soundboard, a dot and its signal's waves for the call's connection
+  (three, two or one wave by its quality), and a disc with a compass needle
+  cut from it for Explore servers. The rest are BACKCORD's own, which are
+  already filled in Discord's manner. Choosing a theme lets go of the icons
+  drawn in the old one's colours.
+- **The rail**, in every theme: Add a server and Explore servers light on
+  the accent, their plus and needle cut through to it, as Phoenix's do.
+- **The channel list**, in every theme: the voice channel this account is
+  in has its speaker in `live` (green in Discord Phoenix and BACKDOOR, the
+  theme's own hue in the others).
+- **Text**, Discord Phoenix alone: Figtree (SIL Open Font License, `crates/backcord-iced-kit/fonts/`)
+  in place of DM Sans. Discord's gg sans is proprietary; Figtree is as narrow
+  as it at the window's sizes (a line of 15 px Figtree is as wide as one of
+  Phoenix's 16 px gg sans, DM Sans about 5% wider) with the same x-height and
+  cap height, so the window's sizes, weights and line heights stay as they
+  are, already matched to Phoenix's: its 16 px message text has 11 px capitals
+  and an 8 px x-height, as the window's message text in Figtree does within a
+  pixel, and messages stand 26 px apart in both. The window's text asks for the family `BACKCORD Sans`
+  (`fonts::UI`), which `fonts::choose_face` gives to DM Sans's or Figtree's
+  faces; DM Sans stays the fallback for what Figtree lacks.
+- **Emoji** are Twemoji in every theme, as in Discord (see
+  `vendor/twemoji/README.backcord.md`).
+
+With **Phoenix animations** on, in any theme, some icons move as the pointer
+comes onto them, as Phoenix's call buttons do: hanging up rocks from side to
+side (450 ms), the noise suppression bars flatten and stand again (500 ms),
+the soundboard's horn tips back (400 ms) and the screen share swells a little
+(300 ms). The renderers copy pictures one to one and can't turn them, so each
+icon's move is twelve pictures drawn once from its drawing, turned or scaled
+(`Play` in `icons.rs`, `motion::play`). The rail's tiles fade to their lit
+ground over 130 ms and back over 100 ms (`Kind::Hover`), where they light at
+once without Phoenix animations. Phoenix's activities shapes and its
+soundboard rays move each part on its own; BACKCORD moves the whole icon.
 
 ## Export and import
 

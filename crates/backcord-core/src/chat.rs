@@ -962,12 +962,18 @@ pub fn is_frame_layer(url: &str) -> bool {
 /// The address of a banner's or avatar's moving version: Discord's moving
 /// pictures have hashes that start with `a_`. Asked for as an animated
 /// WebP, as Discord's client asks, which is a fraction of the GIF's bytes
-/// and so comes sooner.
+/// and so comes sooner. The still is the same address without
+/// `animated=true`, a WebP as BACKCORD asks for it, or a PNG kept from
+/// before; a moving address has no moving version of its own.
 pub fn moving_banner(url: &str) -> Option<String> {
-    let (start, end) = url.split_once(".png?")?;
+    let (start, end) = url
+        .split_once(".webp?")
+        .or_else(|| url.split_once(".png?"))?;
     let hash = start.rsplit('/').next()?;
-    hash.starts_with("a_")
-        .then(|| format!("{start}.webp?{end}&animated=true"))
+    let (query, fragment) = end.split_at(end.find('#').unwrap_or(end.len()));
+    let still = !query.split('&').any(|pair| pair.starts_with("animated="));
+    (hash.starts_with("a_") && still)
+        .then(|| format!("{start}.webp?{query}&animated=true{fragment}"))
 }
 
 /// Marks the address of a profile effect's picture, which decodes at the
@@ -2422,6 +2428,9 @@ pub struct ChatMessage {
     pub forwarded: bool,
     /// Where a forward came from, as far as BACKCORD knows.
     pub forwarded_from: Option<ForwardedFrom>,
+    /// How many of `attachments`, from the first, are the message's own
+    /// files, which its author's edit may take off; none on Matrix.
+    pub own_files: usize,
     /// The author joined the server in the last week, which Discord marks
     /// by their name as a new member.
     pub new_member: bool,
@@ -2667,10 +2676,13 @@ pub enum Command {
         options: SendOptions,
         files: Vec<OutgoingFile>,
     },
+    /// Edit an item's text; `removed` takes those of its own files off, by
+    /// their place among its attachments.
     Edit {
         room: String,
         item: String,
         body: String,
+        removed: Vec<usize>,
     },
     /// Forward an item of the open room to `target`, then send `note` there
     /// as a message of its own, if any. On Discord, `silent` notifies
@@ -4083,6 +4095,14 @@ pub enum DiscordCommand {
     /// Change the account itself, from My Account; [`Event::AccountChanged`]
     /// follows.
     ChangeAccount(AccountChange),
+    /// Read the account as its settings show it; [`Event::AccountInfo`]
+    /// follows.
+    AccountInfo,
+    /// Read the account's standing; [`Event::Standing`] follows.
+    Standing,
+    /// Something on Connections or Authorized Apps; [`Event::Linked`]
+    /// follows.
+    Linked(LinkedAsk),
     /// A page of a Discord server's settings, by its server id, as it
     /// opens; [`Event::ServerSettingsLoaded`] follows.
     ServerSettings {
@@ -4342,6 +4362,249 @@ pub struct Device {
     pub current: bool,
 }
 
+/// What Discord's account settings read of the Discord account, as Account
+/// Info and Password & Security show it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountInfo {
+    pub email: Option<String>,
+    /// Its phone number, in E.164.
+    pub phone: Option<String>,
+    /// Its email address is verified.
+    pub verified: bool,
+    /// Discord couldn't deliver to its email address.
+    pub bounced: bool,
+    /// Codes texted to the phone confirm two-factor authentication.
+    pub sms: bool,
+    pub age: AgeGroup,
+    /// Its security keys and passkeys.
+    pub keys: Vec<SecurityKey>,
+}
+
+impl AccountInfo {
+    /// Whether the account has an email or a phone to sign in with: an
+    /// unclaimed one, made without, is lost when its login ends.
+    pub fn claimed(&self) -> bool {
+        self.email.is_some() || self.phone.is_some()
+    }
+}
+
+/// The account's age group, as Discord keeps it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AgeGroup {
+    /// Discord didn't say.
+    #[default]
+    Unknown,
+    Unconfirmed,
+    Teen,
+    Adult,
+    /// An adult by Discord's own signals, not confirmed by the person.
+    AssignedAdult,
+}
+
+/// A security key or passkey of the Discord account's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecurityKey {
+    pub id: String,
+    pub name: String,
+    /// When it was last used, in Unix milliseconds.
+    pub last_used: Option<u64>,
+}
+
+/// An account on another service linked to the Discord account, as
+/// Connections shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkedAccount {
+    /// The service, as Discord names it: `steam`, `twitch`, `github`.
+    pub kind: String,
+    /// The account's id on that service.
+    pub id: String,
+    pub name: String,
+    pub verified: bool,
+    /// The service took back Discord's access: it needs connecting again.
+    pub revoked: bool,
+    /// The profile shows it.
+    pub visible: bool,
+    /// The profile shows its details, for one that has any.
+    pub metadata_visible: Option<bool>,
+    /// Its activity shows as the account's status, and its friends are
+    /// synced: none where the service has no such choice.
+    pub show_activity: Option<bool>,
+    pub friend_sync: Option<bool>,
+}
+
+impl LinkedAccount {
+    /// Whether `setting` is on.
+    pub fn on(&self, setting: ConnectionSetting) -> bool {
+        match setting {
+            ConnectionSetting::Visible => self.visible,
+            ConnectionSetting::MetadataVisible => self.metadata_visible == Some(true),
+            ConnectionSetting::ShowActivity => self.show_activity == Some(true),
+            ConnectionSetting::FriendSync => self.friend_sync == Some(true),
+        }
+    }
+
+    /// Turns `setting` on or off, where the connection has it.
+    pub fn set(&mut self, setting: ConnectionSetting, on: bool) {
+        match setting {
+            ConnectionSetting::Visible => self.visible = on,
+            ConnectionSetting::MetadataVisible => {
+                if let Some(shown) = self.metadata_visible.as_mut() {
+                    *shown = on;
+                }
+            }
+            ConnectionSetting::ShowActivity => {
+                if let Some(shown) = self.show_activity.as_mut() {
+                    *shown = on;
+                }
+            }
+            ConnectionSetting::FriendSync => {
+                if let Some(synced) = self.friend_sync.as_mut() {
+                    *synced = on;
+                }
+            }
+        }
+    }
+}
+
+/// One of a connection's choices on Connections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionSetting {
+    /// Display on profile.
+    Visible,
+    /// Display details on profile.
+    MetadataVisible,
+    /// Display it as your status.
+    ShowActivity,
+    /// Sync friends to Discord.
+    FriendSync,
+}
+
+/// An application the Discord account authorized, as Authorized Apps
+/// shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorizedApp {
+    /// The authorization's id, which deauthorizing takes.
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    /// The address of its icon; see [`DiscordCommand::Pictures`].
+    pub icon: Option<String>,
+    /// The scopes granted, such as `identify`.
+    pub scopes: Vec<String>,
+    /// When it was authorized, in Unix milliseconds.
+    pub authorized: Option<u64>,
+}
+
+/// What Connections and Authorized Apps ask of Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkedAsk {
+    Connections,
+    /// Turn one of the connection `id` of `kind`'s choices on or off.
+    Set {
+        kind: String,
+        id: String,
+        setting: ConnectionSetting,
+        on: bool,
+    },
+    Disconnect {
+        kind: String,
+        id: String,
+    },
+    /// The page on `kind`'s service that links an account of it.
+    Connect(String),
+    Apps,
+    /// Revoke an authorization by its id.
+    Deauthorize(String),
+}
+
+/// What Discord answered a [`LinkedAsk`] with, by the same names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkedAnswer {
+    Connections(Result<Vec<LinkedAccount>, String>),
+    Set {
+        kind: String,
+        id: String,
+        setting: ConnectionSetting,
+        on: bool,
+        result: Result<LinkedAccount, String>,
+    },
+    Disconnected {
+        kind: String,
+        id: String,
+        result: Result<(), String>,
+    },
+    Connect {
+        kind: String,
+        result: Result<String, String>,
+    },
+    Apps(Result<Vec<AuthorizedApp>, String>),
+    Deauthorized {
+        id: String,
+        result: Result<(), String>,
+    },
+}
+
+/// The Discord account's standing, as Account Status shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    pub state: StandingState,
+    pub violations: Vec<Violation>,
+}
+
+/// How much Discord lets the account do, from all good to suspended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StandingState {
+    #[default]
+    AllGood,
+    Limited,
+    VeryLimited,
+    AtRisk,
+    Suspended,
+}
+
+/// A violation Discord found on the account, or a server's it's in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Violation {
+    pub id: String,
+    /// The rule broken, as Discord words it.
+    pub description: String,
+    /// The server that broke it, for a server's.
+    pub server: Option<String>,
+    /// Discord's page explaining the rule.
+    pub explainer: Option<String>,
+    /// What Discord did.
+    pub actions: Vec<String>,
+    /// When it was found, and when it stops counting, in Unix
+    /// milliseconds; none for never.
+    pub at: Option<u64>,
+    pub expires: Option<u64>,
+    pub appeal: Appeal,
+}
+
+impl Violation {
+    /// Whether it still counts against the account at `now`.
+    pub fn active(&self, now: u64) -> bool {
+        self.expires.is_none_or(|expires| expires > now)
+    }
+}
+
+/// Whether a review of a violation can be asked for, and how it went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Appeal {
+    /// Here, with a reason.
+    InApp,
+    /// On Discord's web form.
+    Web,
+    /// By confirming the account's age.
+    AgeCheck,
+    Pending,
+    /// Reviewed: kept, or removed.
+    Upheld,
+    Removed,
+    /// Not any more, or never for this kind.
+    No,
+}
+
 /// One of the account's backup codes for two-factor authentication.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupCode {
@@ -4388,6 +4651,47 @@ pub enum AccountChange {
         key: String,
         nonce: String,
     },
+    /// Claim an account made without an email: its email and a password.
+    Claim {
+        email: String,
+        password: String,
+    },
+    /// Have Discord send the link that verifies the email again.
+    ResendVerification,
+    /// Have Discord text a code to a phone number, to add it.
+    SendPhoneCode(String),
+    /// Trade the code texted for the token that adds the number.
+    VerifyPhone {
+        phone: String,
+        code: String,
+    },
+    AddPhone {
+        token: String,
+        password: String,
+    },
+    RemovePhone(String),
+    /// Turn codes texted to the phone on or off for two-factor
+    /// authentication.
+    Sms {
+        on: bool,
+        password: String,
+    },
+    /// Remove a security key, by its id.
+    RemoveKey(String),
+    /// Disable the account, or delete it.
+    RemoveAccount {
+        delete: bool,
+        password: String,
+    },
+    /// Ask Discord to review a violation, by its id, with why (Discord's
+    /// appeal signal) and a note.
+    RequestReview {
+        violation: String,
+        signal: u8,
+        note: String,
+    },
+    /// Start confirming the account's age.
+    VerifyAge,
 }
 
 impl std::fmt::Debug for AccountChange {
@@ -4403,6 +4707,17 @@ impl std::fmt::Debug for AccountChange {
             Self::DisableTotp => "DisableTotp",
             Self::BackupCodesChallenge(_) => "BackupCodesChallenge",
             Self::BackupCodes { .. } => "BackupCodes",
+            Self::Claim { .. } => "Claim",
+            Self::ResendVerification => "ResendVerification",
+            Self::SendPhoneCode(_) => "SendPhoneCode",
+            Self::VerifyPhone { .. } => "VerifyPhone",
+            Self::AddPhone { .. } => "AddPhone",
+            Self::RemovePhone(_) => "RemovePhone",
+            Self::Sms { .. } => "Sms",
+            Self::RemoveKey(_) => "RemoveKey",
+            Self::RemoveAccount { .. } => "RemoveAccount",
+            Self::RequestReview { .. } => "RequestReview",
+            Self::VerifyAge => "VerifyAge",
         })
     }
 }
@@ -4421,6 +4736,10 @@ pub enum AccountAnswer {
     BackupCodes(Vec<BackupCode>),
     /// The nonce that shows the backup codes with the key emailed.
     BackupNonce(String),
+    /// The token that adds the phone number texted.
+    PhoneToken(String),
+    /// A page to open in the browser, which goes on there.
+    Page(String),
 }
 
 impl std::fmt::Debug for AccountAnswer {
@@ -4431,6 +4750,8 @@ impl std::fmt::Debug for AccountAnswer {
             Self::PasswordChecked { .. } => "PasswordChecked",
             Self::BackupCodes(_) => "BackupCodes",
             Self::BackupNonce(_) => "BackupNonce",
+            Self::PhoneToken(_) => "PhoneToken",
+            Self::Page(_) => "Page",
         })
     }
 }
@@ -5532,6 +5853,12 @@ pub enum Event {
     },
     /// What Discord answered [`DiscordCommand::ChangeAccount`] with.
     AccountChanged(Result<AccountAnswer, String>),
+    /// The account as [`DiscordCommand::AccountInfo`] read it.
+    AccountInfo(Result<AccountInfo, String>),
+    /// The account's standing, as [`DiscordCommand::Standing`] read it.
+    Standing(Result<Standing, String>),
+    /// What Discord answered a [`DiscordCommand::Linked`] with.
+    Linked(LinkedAnswer),
     /// A page of a Discord server's settings, by its server id, as
     /// [`DiscordCommand::ServerSettings`] asked, or why Discord didn't give
     /// it.
@@ -6792,6 +7119,36 @@ fn unlink_discord(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The avatars and banners as the Discord service makes their addresses,
+    /// WebP since it asks for WebP, have moving versions when their hashes
+    /// start with `a_`: before, only a PNG's did, so none moved.
+    #[cfg(feature = "discord")]
+    #[test]
+    fn moving_avatars_and_banners_have_moving_versions() {
+        use backcord_discord::ready;
+        let avatar = ready::avatar("1", Some("a_abc"));
+        let moving = moving_banner(&avatar).expect("a moving avatar moves");
+        assert!(
+            moving.contains("/avatars/1/a_abc.webp?") && moving.ends_with("&animated=true"),
+            "{moving}"
+        );
+        let banner = moving_banner(&ready::banner("1", "a_abc")).expect("a moving banner moves");
+        assert!(
+            banner.ends_with("/banners/1/a_abc.webp?size=600&animated=true"),
+            "{banner}"
+        );
+        assert_eq!(moving_banner(&ready::avatar("1", Some("abc"))), None);
+        assert_eq!(moving_banner(&ready::banner("1", "abc")), None);
+        // A moving address is already the moving version.
+        assert_eq!(moving_banner(&moving), None);
+        // A PNG kept from before, and a marked address, keep working.
+        assert_eq!(
+            moving_banner("https://cdn.discordapp.com/banners/1/a_abc.png?size=600#view")
+                .as_deref(),
+            Some("https://cdn.discordapp.com/banners/1/a_abc.webp?size=600&animated=true#view")
+        );
+    }
 
     /// An animated GIF of `count` frames of one colour each, 50 ms apiece.
     fn gif(side: u32, count: u8) -> Vec<u8> {

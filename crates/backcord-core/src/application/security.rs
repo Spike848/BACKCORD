@@ -1,16 +1,26 @@
-//! My Account's account security and the Devices page, as Discord's
-//! settings have them: the devices signed in to the account, each signed
-//! out after asking, or all but this one; and dialogs that change the
-//! username, the password or the email address, and turn two-factor
-//! authentication with an authenticator app on or off or show its backup
-//! codes. Passwords and codes typed live here only while their dialog is
-//! open. See "Account security" in docs/discord/README.md.
+//! The Discord account's settings, as Discord's Account Info, Password &
+//! Security and Account Status pages have them: what Discord says of the
+//! account (its email, phone, age group, security keys) and of its standing
+//! and violations, each read as its page shows; the devices signed in to
+//! the account, each signed out after asking, or all but this one; and
+//! dialogs that claim the account, change the username, the password, the
+//! email address or the phone number, turn two-factor authentication with
+//! an authenticator app or texted codes on or off, remove a security key,
+//! show the backup codes, ask for a violation's review, start confirming
+//! the age, and disable or delete the account. Passwords and codes typed
+//! live here only while their dialog is open. See "Account security" in
+//! docs/discord/README.md.
 
 use super::*;
-use crate::chat::{AccountAnswer, AccountChange, BackupCode, Device};
+use crate::chat::{
+    AccountAnswer, AccountChange, AccountInfo, AgeGroup, Appeal, BackupCode, Device, SecurityKey,
+    Standing, StandingState, Violation,
+};
 
 /// The shortest and longest password Discord takes.
 pub const PASSWORD_LENGTH: std::ops::RangeInclusive<usize> = 8..=72;
+/// The longest note a review request takes.
+pub const REVIEW_NOTE_LENGTH: usize = 1000;
 /// The shortest and longest username Discord takes.
 pub const USERNAME_LENGTH: std::ops::RangeInclusive<usize> = 2..=32;
 
@@ -44,6 +54,36 @@ pub enum Dialog {
     EnableTwoFactor,
     DisableTwoFactor,
     BackupCodes,
+    /// An account made without an email gets one, and a password.
+    Claim,
+    /// Sends the link that verifies the email again.
+    VerifyEmail,
+    /// Adds or changes the phone number: the number, the code texted to
+    /// it, then the password.
+    Phone,
+    RemovePhone,
+    EnableSms,
+    DisableSms,
+    /// Removes the security key [`AccountEditor::target`] names.
+    RemoveKey,
+    /// Asks Discord to review the violation [`AccountEditor::target`]
+    /// names.
+    Review,
+    /// Opens confirming the age group in the browser.
+    VerifyAge,
+    DisableAccount,
+    DeleteAccount,
+}
+
+impl Dialog {
+    /// Whether what it changes shows in what Discord says of the account,
+    /// which is read again once it's done.
+    fn changes_info(self) -> bool {
+        !matches!(
+            self,
+            Self::Review | Self::VerifyAge | Self::DisableAccount | Self::DeleteAccount
+        )
+    }
 }
 
 /// Where a dialog is: asking the password first, a code (emailed, or the
@@ -87,6 +127,10 @@ pub struct AccountEditor {
     /// Whether another account has the username written, once Discord
     /// said, and for which.
     pub taken: Option<(String, bool)>,
+    /// The security key or violation the dialog is about, by its id.
+    pub target: String,
+    /// Why a review is asked for: Discord's appeal signal, once chosen.
+    pub signal: Option<u8>,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -147,6 +191,32 @@ impl AccountEditor {
                     .is_some_and(|(user, host)| !user.is_empty() && host.contains('.'));
                 (!email.is_empty() && !well_formed).then_some("Not a well formed email address.")
             }
+            (Dialog::Claim, Step::Details) => {
+                let email = self.name.trim();
+                let well_formed = email
+                    .split_once('@')
+                    .is_some_and(|(user, host)| !user.is_empty() && host.contains('.'));
+                if !email.is_empty() && !well_formed {
+                    Some("Not a well formed email address.")
+                } else if !self.new_password.is_empty()
+                    && !PASSWORD_LENGTH.contains(&self.new_password.chars().count())
+                {
+                    Some("Must be between 8 and 72 in length.")
+                } else {
+                    None
+                }
+            }
+            (Dialog::Phone, Step::Details) => {
+                let number = phone_number(&self.name);
+                let digits = number.len().saturating_sub(1);
+                (!self.name.trim().is_empty()
+                    && !(number.starts_with('+')
+                        && (8..=15).contains(&digits)
+                        && number[1..].bytes().all(|byte| byte.is_ascii_digit())))
+                .then_some("Enter the number with its country code, such as +39 333 123 4567.")
+            }
+            (Dialog::Review, Step::Details) => (self.name.chars().count() > REVIEW_NOTE_LENGTH)
+                .then_some("Must be 1000 or fewer in length."),
             _ => None,
         }
     }
@@ -180,6 +250,13 @@ impl AccountEditor {
             (Dialog::EnableTwoFactor, Step::Code) => digits(&self.code),
             (Dialog::BackupCodes, Step::Code) => !self.code.trim().is_empty(),
             (Dialog::DisableTwoFactor, Step::Details) => true,
+            (Dialog::Claim, Step::Details) => {
+                !self.name.trim().is_empty() && !self.new_password.is_empty()
+            }
+            (Dialog::Phone, Step::Details) => !self.name.trim().is_empty(),
+            (Dialog::Phone, Step::Code) => !self.code.trim().is_empty(),
+            (Dialog::Review, Step::Details) => self.signal.is_some(),
+            (Dialog::RemoveKey | Dialog::VerifyAge | Dialog::VerifyEmail, Step::Details) => true,
             _ => false,
         }
     }
@@ -217,14 +294,103 @@ impl AccountEditor {
                 key: self.code.clone(),
                 nonce: self.token.clone()?,
             },
+            (Dialog::Claim, Step::Details) => AccountChange::Claim {
+                email: self.name.trim().to_owned(),
+                password: self.new_password.clone(),
+            },
+            (Dialog::VerifyEmail, Step::Details) => AccountChange::ResendVerification,
+            (Dialog::Phone, Step::Details) => {
+                AccountChange::SendPhoneCode(phone_number(&self.name))
+            }
+            (Dialog::Phone, Step::Code) => AccountChange::VerifyPhone {
+                phone: phone_number(&self.name),
+                code: self.code.clone(),
+            },
+            (Dialog::Phone, Step::Password) => AccountChange::AddPhone {
+                token: self.token.clone()?,
+                password: self.password.clone(),
+            },
+            (Dialog::RemovePhone, Step::Password) => {
+                AccountChange::RemovePhone(self.password.clone())
+            }
+            (Dialog::EnableSms | Dialog::DisableSms, Step::Password) => AccountChange::Sms {
+                on: self.editing? == Dialog::EnableSms,
+                password: self.password.clone(),
+            },
+            (Dialog::RemoveKey, Step::Details) => AccountChange::RemoveKey(self.target.clone()),
+            (Dialog::DisableAccount | Dialog::DeleteAccount, Step::Password) => {
+                AccountChange::RemoveAccount {
+                    delete: self.editing? == Dialog::DeleteAccount,
+                    password: self.password.clone(),
+                }
+            }
+            (Dialog::Review, Step::Details) => AccountChange::RequestReview {
+                violation: self.target.clone(),
+                signal: self.signal?,
+                note: self.name.clone(),
+            },
+            (Dialog::VerifyAge, Step::Details) => AccountChange::VerifyAge,
             _ => return None,
         })
     }
 }
 
-/// The account's security as My Account and Devices show it.
+/// A phone number as Discord takes it: what was written without its
+/// spaces, dashes, dots and brackets.
+fn phone_number(written: &str) -> String {
+    written
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '.' | '(' | ')'))
+        .collect()
+}
+
+/// What a page reads from Discord as it shows: none until read, and why
+/// the last read failed.
+#[derive(Clone, Debug)]
+pub struct Loaded<T> {
+    pub value: Option<T>,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+impl<T> Default for Loaded<T> {
+    fn default() -> Self {
+        Self {
+            value: None,
+            loading: false,
+            error: None,
+        }
+    }
+}
+
+impl<T> Loaded<T> {
+    /// Whether a read should be asked for: none is under way.
+    pub(super) fn start(&mut self) -> bool {
+        self.error = None;
+        !std::mem::replace(&mut self.loading, true)
+    }
+
+    pub(super) fn finish(&mut self, result: Result<T, String>) {
+        self.loading = false;
+        match result {
+            Ok(value) => {
+                self.value = Some(value);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+}
+
+/// The account's settings as Account Info, Password & Security and Account
+/// Status show them.
 #[derive(Clone, Debug, Default)]
 pub struct Security {
+    /// What Discord says of the account: its email, phone, age group and
+    /// security keys.
+    pub info: Loaded<AccountInfo>,
+    /// Its standing and violations.
+    pub standing: Loaded<Standing>,
     pub devices: Devices,
     /// The dialog open, if one is.
     pub editor: Option<AccountEditor>,
@@ -248,6 +414,15 @@ pub enum SecurityInput {
     CheckUsername,
     /// Sends the dialog's step.
     Submit,
+    /// Account Info or Password & Security showed: what Discord says of
+    /// the account is read again.
+    LoadAccount,
+    /// Account Status showed: the standing is read again.
+    LoadStanding,
+    /// Opens a dialog about a security key or a violation, by its id.
+    EditFor(Dialog, String),
+    /// Chooses why a review is asked for: Discord's appeal signal.
+    Signal(u8),
 }
 
 /// The address an authenticator app's QR code carries for `secret`, named
@@ -287,6 +462,58 @@ fn preview_devices() -> Vec<Device> {
         ),
         device("browser", "Windows", "Chrome", None, false),
     ]
+}
+
+/// What the preview says of its Discord account.
+fn preview_info() -> AccountInfo {
+    AccountInfo {
+        email: Some("preview@example.org".into()),
+        phone: Some("+390612345678".into()),
+        verified: true,
+        bounced: false,
+        sms: false,
+        age: AgeGroup::AssignedAdult,
+        keys: vec![SecurityKey {
+            id: "key".into(),
+            name: "YubiKey".into(),
+            // 2026-11-20 at 08:30 UTC.
+            last_used: Some(1_795_163_400_000),
+        }],
+    }
+}
+
+/// The preview's standing: limited by a warning still counting, with an
+/// older one expired.
+fn preview_standing() -> Standing {
+    let violation = |id: &str, description: &str, at: u64, expires: u64, appeal| Violation {
+        id: id.to_owned(),
+        description: description.to_owned(),
+        server: None,
+        explainer: Some("https://discord.com/safety/360043709612-our-policies".into()),
+        actions: vec!["You can't send messages for a day.".into()],
+        at: Some(at),
+        expires: Some(expires),
+        appeal,
+    };
+    Standing {
+        state: StandingState::Limited,
+        violations: vec![
+            violation(
+                "active",
+                "Spam",
+                1_795_163_400_000,
+                4_102_444_800_000,
+                Appeal::InApp,
+            ),
+            violation(
+                "expired",
+                "Harassment",
+                1_700_000_000_000,
+                1_710_000_000_000,
+                Appeal::No,
+            ),
+        ],
+    }
 }
 
 impl Application {
@@ -394,7 +621,62 @@ impl Application {
                 ))]
             }
             SecurityInput::Submit => self.submit_account(),
+            SecurityInput::LoadAccount => self.load_account(),
+            SecurityInput::LoadStanding => self.load_standing(),
+            SecurityInput::EditFor(dialog, target) => {
+                let effects = self.edit_account(Some(dialog));
+                if let Some(editor) = self.state.security.editor.as_mut()
+                    && editor.editing == Some(dialog)
+                {
+                    editor.target = target;
+                }
+                effects
+            }
+            SecurityInput::Signal(signal) => {
+                if let Some(editor) = self.state.security.editor.as_mut().filter(|e| !e.busy) {
+                    editor.signal = Some(signal);
+                    editor.error = None;
+                }
+                vec![]
+            }
         }
+    }
+
+    /// Reads what Discord says of the account again; the preview has its
+    /// own.
+    fn load_account(&mut self) -> Vec<Effect> {
+        let info = &mut self.state.security.info;
+        if self.state.preview {
+            info.value.get_or_insert_with(preview_info);
+            return vec![];
+        }
+        if !info.start() {
+            return vec![];
+        }
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::AccountInfo,
+        ))]
+    }
+
+    /// Reads the account's standing again; the preview has its own.
+    fn load_standing(&mut self) -> Vec<Effect> {
+        let standing = &mut self.state.security.standing;
+        if self.state.preview {
+            standing.value.get_or_insert_with(preview_standing);
+            return vec![];
+        }
+        if !standing.start() {
+            return vec![];
+        }
+        vec![Effect::Backend(Command::Discord(DiscordCommand::Standing))]
+    }
+
+    pub(super) fn account_read(&mut self, result: Result<AccountInfo, String>) {
+        self.state.security.info.finish(result);
+    }
+
+    pub(super) fn standing_read(&mut self, result: Result<Standing, String>) {
+        self.state.security.standing.finish(result);
     }
 
     /// Asks Discord for the devices again, as the page shows; the preview
@@ -496,10 +778,24 @@ impl Application {
         }
         let verified = self.email_verified();
         let step = match editing {
-            Dialog::Username | Dialog::Password | Dialog::DisableTwoFactor => Step::Details,
+            Dialog::Username
+            | Dialog::Password
+            | Dialog::DisableTwoFactor
+            | Dialog::Claim
+            | Dialog::VerifyEmail
+            | Dialog::Phone
+            | Dialog::RemoveKey
+            | Dialog::Review
+            | Dialog::VerifyAge => Step::Details,
             Dialog::Email if verified => Step::Code,
             Dialog::Email => Step::Details,
-            Dialog::EnableTwoFactor | Dialog::BackupCodes => Step::Password,
+            Dialog::EnableTwoFactor
+            | Dialog::BackupCodes
+            | Dialog::RemovePhone
+            | Dialog::EnableSms
+            | Dialog::DisableSms
+            | Dialog::DisableAccount
+            | Dialog::DeleteAccount => Step::Password,
         };
         let mut editor = AccountEditor {
             editing: Some(editing),
@@ -554,18 +850,20 @@ impl Application {
     }
 
     /// What Discord answered a dialog's step with: the next step, or the
-    /// dialog closes with what changed said under the card.
-    pub(super) fn account_changed(&mut self, result: Result<AccountAnswer, String>) {
+    /// dialog closes with what changed said under the account's card, and
+    /// what Discord says of the account is read again. A disabled or
+    /// deleted account signs out; a page to go on in opens in the browser.
+    pub(super) fn account_changed(&mut self, result: Result<AccountAnswer, String>) -> Vec<Effect> {
         let security = &mut self.state.security;
         let Some(editor) = security.editor.as_mut() else {
-            return;
+            return vec![];
         };
         editor.busy = false;
         let answer = match result {
             Ok(answer) => answer,
             Err(error) => {
                 editor.error = Some(error);
-                return;
+                return vec![];
             }
         };
         let (editing, step) = (editor.editing, editor.step);
@@ -576,6 +874,15 @@ impl Application {
                 editor.token = Some(token);
                 editor.code.clear();
                 editor.step = Some(Step::Details);
+            }
+            // The code went to the phone.
+            (Some(Dialog::Phone), Some(Step::Details), AccountAnswer::Done) => {
+                editor.code.clear();
+                editor.step = Some(Step::Code);
+            }
+            (Some(Dialog::Phone), Some(Step::Code), AccountAnswer::PhoneToken(token)) => {
+                editor.token = Some(token);
+                editor.step = Some(Step::Password);
             }
             (Some(Dialog::EnableTwoFactor), _, AccountAnswer::PasswordChecked { secret }) => {
                 editor.secret = secret;
@@ -595,30 +902,61 @@ impl Application {
                 editor.step = Some(Step::Codes);
                 if editing == Dialog::EnableTwoFactor {
                     security.notice = Some("Two-factor authentication is on.".into());
+                    security.info.value = None;
+                    return self.load_account();
                 }
+            }
+            (Some(_), _, AccountAnswer::Page(page)) => {
+                security.editor = None;
+                security.notice = Some(
+                    "Discord's age check opened in your browser. Your age group changes once it's done."
+                        .into(),
+                );
+                return vec![Effect::OpenPage(page)];
+            }
+            (Some(Dialog::DisableAccount | Dialog::DeleteAccount), _, AccountAnswer::Done) => {
+                security.editor = None;
+                return self.logout();
             }
             (Some(editing), _, AccountAnswer::Done) => {
                 security.editor = None;
-                security.notice = Some(
-                    match editing {
-                        Dialog::Username => "Your username changed.",
-                        Dialog::Password => {
-                            "Your password changed. Your other devices were signed out."
-                        }
-                        Dialog::Email => {
-                            "Your email changed. Discord sends a link to verify the new address."
-                        }
-                        Dialog::DisableTwoFactor => "Two-factor authentication is off.",
-                        Dialog::EnableTwoFactor | Dialog::BackupCodes => return,
-                    }
-                    .into(),
-                );
+                security.notice = done_notice(editing).map(str::to_owned);
                 // A new password signed every other device out.
                 if editing == Dialog::Password {
                     security.devices.list = None;
                 }
+                if editing == Dialog::Review {
+                    return self.load_standing();
+                }
+                if editing.changes_info() {
+                    return self.load_account();
+                }
             }
             _ => {}
         }
+        vec![]
     }
+}
+
+/// What the account's card says once a dialog's change is done.
+fn done_notice(editing: Dialog) -> Option<&'static str> {
+    Some(match editing {
+        Dialog::Username => "Your username changed.",
+        Dialog::Password => "Your password changed. Your other devices were signed out.",
+        Dialog::Email => "Your email changed. Discord sends a link to verify the new address.",
+        Dialog::DisableTwoFactor => "Two-factor authentication is off.",
+        Dialog::Claim => "Your account is claimed. Discord sends a link to verify your email.",
+        Dialog::VerifyEmail => "Discord sent the verification link again. Check your email.",
+        Dialog::Phone => "Your phone number was added.",
+        Dialog::RemovePhone => "Your phone number was removed.",
+        Dialog::EnableSms => "SMS authentication is on.",
+        Dialog::DisableSms => "SMS authentication is off.",
+        Dialog::RemoveKey => "The security key was removed.",
+        Dialog::Review => "Your review request was sent.",
+        Dialog::EnableTwoFactor
+        | Dialog::BackupCodes
+        | Dialog::VerifyAge
+        | Dialog::DisableAccount
+        | Dialog::DeleteAccount => return None,
+    })
 }

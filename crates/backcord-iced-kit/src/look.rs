@@ -1,7 +1,7 @@
 //! What the kit's pieces draw with: the theme, the icons and the window's
 //! room. Views hand it to the kit instead of the whole window's state.
 
-use iced::{Color, Size, advanced::image::Handle};
+use iced::{Color, Element, Size, advanced::image::Handle};
 
 use crate::{
     icons::{Icon, Icons},
@@ -33,6 +33,22 @@ impl<'a> Look<'a> {
             glyph.opacity(color.a)
         } else {
             glyph
+        }
+    }
+
+    /// One of the kit's icons as [`glyph`](Self::glyph) draws it, which
+    /// plays its move ([`Icon::play`]) as the pointer comes onto it while
+    /// Phoenix animations are on.
+    pub fn lively<M: 'a>(self, icon: Icon, size: u32, color: Color) -> Element<'a, M> {
+        let glyph = self.glyph(icon, size, color);
+        if !crate::widgets::motion::phoenix() || color.a < 1.0 {
+            return glyph.into();
+        }
+        match self.icons.frames(icon, size, crate::theme::rgb(color)) {
+            Some((frames, length)) => {
+                crate::widgets::motion::play(glyph, frames, length, size as f32)
+            }
+            None => glyph.into(),
         }
     }
 

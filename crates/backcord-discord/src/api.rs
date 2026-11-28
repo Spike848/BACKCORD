@@ -727,6 +727,125 @@ impl Api {
         .await
     }
 
+    /// The account as Discord's account settings read it: with its email,
+    /// phone, age group and two-factor methods.
+    pub async fn current_user(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me")).await
+    }
+
+    /// The account's security keys and passkeys.
+    pub async fn webauthn_credentials(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/mfa/webauthn/credentials"))
+            .await
+    }
+
+    /// Removes a security key; Discord may hold it back for two-factor
+    /// authentication.
+    pub async fn delete_webauthn_credential(&self, id: &str) -> Result<()> {
+        let path = format!("/users/@me/mfa/webauthn/credentials/{}", encode(id));
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
+    /// `POST /users/@me/phone`: with `phone` Discord texts it a code; with
+    /// the `phone_token` that code gave and the password it adds the number.
+    pub async fn add_phone(&self, body: &Value) -> Result<()> {
+        self.empty(with_json(
+            self.request(Method::POST, "/users/@me/phone"),
+            body,
+        ))
+        .await
+    }
+
+    /// Trades the code Discord texted `phone` for the token that adds it.
+    pub async fn verify_phone(&self, phone: &str, code: &str) -> Result<String> {
+        let body = json!({"phone": phone, "code": code});
+        let answer = self
+            .json(with_json(
+                self.request(Method::POST, "/phone-verifications/verify"),
+                &body,
+            ))
+            .await?;
+        answer["token"]
+            .as_str()
+            .map(str::to_owned)
+            .context("Discord gave no token for the code")
+    }
+
+    /// Removes the account's phone number, confirmed by the password.
+    pub async fn remove_phone(&self, password: &str) -> Result<()> {
+        let body = json!({"password": password, "change_phone_reason": "user_settings_update"});
+        self.empty(with_json(
+            self.request(Method::DELETE, "/users/@me/phone"),
+            &body,
+        ))
+        .await
+    }
+
+    /// Turns codes texted to the phone on or off as a way to confirm
+    /// two-factor authentication.
+    pub async fn sms_mfa(&self, on: bool, password: &str) -> Result<()> {
+        let path = if on {
+            "/users/@me/mfa/sms/enable"
+        } else {
+            "/users/@me/mfa/sms/disable"
+        };
+        let body = json!({"password": password});
+        self.empty(with_json(self.request(Method::POST, path), &body))
+            .await
+    }
+
+    /// Disables the account, or with `delete` marks it for deletion; either
+    /// ends every login.
+    pub async fn remove_account(&self, delete: bool, password: &str) -> Result<()> {
+        let path = if delete {
+            "/users/@me/delete"
+        } else {
+            "/users/@me/disable"
+        };
+        let body = json!({"password": password});
+        self.empty(with_json(self.request(Method::POST, path), &body))
+            .await
+    }
+
+    /// Has Discord send the link that verifies the account's email again.
+    pub async fn resend_verification(&self) -> Result<()> {
+        self.empty(with_json(
+            self.request(Method::POST, "/auth/verify/resend"),
+            &json!({}),
+        ))
+        .await
+    }
+
+    /// The account's standing and violations.
+    pub async fn safety_hub(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/safety-hub/@me"))
+            .await
+    }
+
+    /// Asks Discord to review a violation, saying why (its appeal signal)
+    /// and, if written, a note.
+    pub async fn request_review(&self, violation: &str, signal: u8, note: &str) -> Result<()> {
+        let path = format!("/safety-hub/request-review/{}", encode(violation));
+        let body = json!({"signal": signal, "user_input": note});
+        self.empty(with_json(self.request(Method::PUT, &path), &body))
+            .await
+    }
+
+    /// Starts confirming the account's age with Discord's partner; the page
+    /// that does it comes back.
+    pub async fn verify_age(&self) -> Result<String> {
+        let answer = self
+            .json(with_json(
+                self.request(Method::POST, "/age-verification/verify"),
+                &json!({}),
+            ))
+            .await?;
+        answer["verification_webview_url"]
+            .as_str()
+            .map(str::to_owned)
+            .context("Discord gave no page to confirm the age on")
+    }
+
     /// The account the token belongs to.
     pub async fn me(&self) -> Result<User> {
         let body = self.json(self.request(Method::GET, "/users/@me")).await?;
@@ -1229,9 +1348,20 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
-    pub async fn edit(&self, channel: &str, message: &str, content: &str) -> Result<Value> {
+    /// Edits a message's text; with `keep`, its files become only those
+    /// named, by id, as Discord's client sends an edit that took some off.
+    pub async fn edit(
+        &self,
+        channel: &str,
+        message: &str,
+        content: &str,
+        keep: Option<&[String]>,
+    ) -> Result<Value> {
         let path = format!("/channels/{channel}/messages/{message}");
-        let body = json!({"content": content});
+        let mut body = json!({"content": content});
+        if let Some(keep) = keep {
+            body["attachments"] = keep.iter().map(|id| json!({"id": id})).collect();
+        }
         self.json(with_json(self.request(Method::PATCH, &path), &body))
             .await
     }
@@ -1732,6 +1862,46 @@ impl Api {
     pub(crate) async fn connections(&self) -> Result<Value> {
         self.json(self.request(Method::GET, "/users/@me/connections"))
             .await
+    }
+
+    /// Shows the connection `id` of `kind` on the profile or not, or another
+    /// of its choices, as `body` says; the connection as changed comes back.
+    pub(crate) async fn change_connection(
+        &self,
+        kind: &str,
+        id: &str,
+        body: &Value,
+    ) -> Result<Value> {
+        let path = format!("/users/@me/connections/{}/{}", encode(kind), encode(id));
+        self.json(with_json(self.request(Method::PATCH, &path), body))
+            .await
+    }
+
+    /// Unlinks the connection `id` of `kind`.
+    pub(crate) async fn delete_connection(&self, kind: &str, id: &str) -> Result<()> {
+        let path = format!("/users/@me/connections/{}/{}", encode(kind), encode(id));
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
+    /// The page on `kind`'s service that links an account of it.
+    pub(crate) async fn authorize_connection(&self, kind: &str) -> Result<String> {
+        let path = format!("/connections/{}/authorize", encode(kind));
+        let answer = self.json(self.request(Method::GET, &path)).await?;
+        answer["url"]
+            .as_str()
+            .map(str::to_owned)
+            .context("Discord's answer had no page")
+    }
+
+    /// The applications this account authorized.
+    pub(crate) async fn oauth_tokens(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/oauth2/tokens")).await
+    }
+
+    /// Revokes the authorization `id`.
+    pub(crate) async fn delete_oauth_token(&self, id: &str) -> Result<()> {
+        let path = format!("/oauth2/tokens/{}", encode(id));
+        self.empty(self.request(Method::DELETE, &path)).await
     }
 
     /// A token for the linked Spotify account `id`, which Discord renews.
@@ -3053,6 +3223,9 @@ fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
             anyhow!("Discord rejected the QR sign-in ticket. Try again with a new code.")
         }
         (_, Some(BANNED)) => anyhow!("You're banned from this server."),
+        (_, Some(OWNS_SERVERS)) => anyhow!(
+            "In order to delete or disable your account you must first transfer ownership of all servers that you own."
+        ),
         (_, Some(TOO_MANY_SERVERS)) => {
             anyhow!("You're in as many servers as Discord allows. Leave one to join another.")
         }
@@ -3167,6 +3340,8 @@ const UNKNOWN_INVITE: u64 = 10006;
 const INVALID_INVITE: u64 = 50020;
 const INVALID_REMOTE_AUTH_TICKET: u64 = 20042;
 const BANNED: u64 = 40007;
+/// Discord's code for disabling or deleting an account that owns servers.
+const OWNS_SERVERS: u64 = 40011;
 const TOO_MANY_SERVERS: u64 = 30001;
 const SERVER_FULL: u64 = 30019;
 const UNKNOWN_GIFT: u64 = 10038;

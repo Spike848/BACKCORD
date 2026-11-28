@@ -7,7 +7,7 @@ use iced::{
     widget::Id,
 };
 
-use super::{a_picture_shown, change, interact, local, preview, shows, start};
+use super::{a_picture_shown, change, interact, local, present, preview, shows, start};
 #[cfg(not(feature = "matrix"))]
 use crate::app::Message;
 use crate::{mfa, signin};
@@ -17,17 +17,20 @@ fn without_an_account_the_sign_in_screen_shows_and_the_preview_leaves_it() {
     let folder = tempfile::tempdir_in(local()).expect("test folder");
     let mut app = start(&folder, false);
     assert!(!crate::signin::workspace(&app));
-    assert!(shows(&app, "Entra nel tuo account"));
+    assert!(shows(&app, "Welcome back!"));
     if signin::MATRIX {
         assert!(shows(&app, "Use your existing Matrix account."));
     } else {
-        assert!(shows(&app, "QR CODE"));
+        assert!(shows(&app, "Log in with QR Code"));
+        interact(&mut app, |ui| {
+            ui.click("Log in with token").expect("the token's button");
+        });
         interact(&mut app, |ui| {
             ui.click(Id::new(signin::TOKEN)).expect("the token's field");
             ui.typewrite("a-token");
         });
         assert_eq!(app.sign_in.token, "a-token");
-        assert!(shows(&app, "Accedi"));
+        assert!(shows(&app, "Log In"));
         // Neither a log line of what's typed nor of the screen tells it.
         let typed = signin::Event::Token("a-token".into());
         assert!(!format!("{typed:?}").contains("a-token"));
@@ -36,13 +39,153 @@ fn without_an_account_the_sign_in_screen_shows_and_the_preview_leaves_it() {
     let preview = if signin::MATRIX {
         "Explore local preview"
     } else {
-        "Anteprima locale"
+        "Local preview"
     };
     interact(&mut app, |ui| {
         ui.click(preview).expect("the preview");
     });
     assert!(crate::signin::workspace(&app));
     assert!(shows(&app, "general"));
+}
+
+/// The card in a window `width` by `height` (`fit_window` as a resize
+/// does): its bounds, and every text in view with its own.
+#[cfg(not(feature = "matrix"))]
+fn sign_in_card(
+    app: &mut crate::app::App,
+    width: f32,
+    height: f32,
+) -> (iced::Rectangle, Vec<(String, iced::Rectangle)>) {
+    use iced_test::selector::Candidate;
+    app.shell.frame = iced::Size::new(width, height);
+    crate::window_bar::fit_window(app);
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let card_id = Id::new(signin::CARD);
+    let (mut card, mut texts) = (None, Vec::new());
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        match candidate {
+            Candidate::Container {
+                id: Some(id),
+                bounds,
+                ..
+            } if *id == card_id => card = Some(bounds),
+            Candidate::Text {
+                content,
+                bounds,
+                visible_bounds: Some(_),
+                ..
+            } => texts.push((content.to_owned(), bounds)),
+            _ => {}
+        }
+        None::<()>
+    });
+    (card.expect("the card"), texts)
+}
+
+/// Discord's card: its welcome, the email or phone number and password with
+/// the way back to it, Log In and Register, then under "or" the token's
+/// button; the QR code's side beside them in a window 830 px wide or more,
+/// gone in a narrower one. From a wide window to a phone's, and at twice
+/// the zoom (half the room), every text of the card stays inside it.
+#[test]
+#[cfg(not(feature = "matrix"))]
+fn the_sign_in_card_is_laid_out_as_discords_and_fits_any_window() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    for (width, height, qr) in [
+        (1120.0, 760.0, true),
+        (signin::QR_FROM, 600.0, true),
+        (signin::QR_FROM - 1.0, 700.0, false),
+        (560.0, 380.0, false),
+        (360.0, 640.0, false),
+    ] {
+        let (card, texts) = sign_in_card(&mut app, width, height);
+        assert_eq!(shows(&app, "Log in with QR Code"), qr, "{width} px wide");
+        for words in [
+            "Welcome back!",
+            "We're so excited to see you again!",
+            "Email or phone number",
+            "Password",
+            "Forgot your password?",
+            "Log In",
+            "Need an account?",
+            "Register",
+            "or",
+            "Log in with token",
+        ] {
+            assert!(present(&app, words), "{words:?} at {width} px");
+        }
+        assert!(
+            card.x >= 0.0 && card.x + card.width <= width + 0.5,
+            "the card fits {width} px: {card:?}"
+        );
+        for (words, bounds) in texts.iter().filter(|(_, bounds)| bounds.intersects(&card)) {
+            assert!(
+                bounds.x >= card.x - 0.5
+                    && bounds.y >= card.y - 0.5
+                    && bounds.x + bounds.width <= card.x + card.width + 0.5
+                    && bounds.y + bounds.height <= card.y + card.height + 0.5,
+                "{words:?} stays in the card at {width} px: {bounds:?} in {card:?}"
+            );
+        }
+    }
+    // Wide, the QR code's side is right of the form, the line between.
+    let (_, texts) = sign_in_card(&mut app, 1120.0, 760.0);
+    let at = |words: &str| {
+        texts
+            .iter()
+            .find(|(content, _)| content == words)
+            .map(|(_, bounds)| *bounds)
+            .unwrap_or_else(|| panic!("{words:?}"))
+    };
+    assert!(at("Log in with QR Code").x > at("Log In").x + at("Log In").width);
+    assert!(at("Welcome back!").y < at("Email or phone number").y);
+    assert!(at("Log In").y < at("or").y && at("or").y < at("Log in with token").y);
+}
+
+/// "Log in with token", under "or": it opens its field, and with a token
+/// in it, the button sends it; the core links with that token, and the
+/// check takes the card over until Discord answers.
+#[test]
+#[cfg(not(feature = "matrix"))]
+fn log_in_with_token_opens_its_field_and_links_with_the_token() {
+    use backcord_core::application::{Action, DiscordLink, Effect};
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    assert!(!present(&app, "Discord token"), "closed at first");
+    interact(&mut app, |ui| {
+        ui.click("Log in with token").expect("the token's button");
+    });
+    assert!(app.sign_in.token_open);
+    interact(&mut app, |ui| {
+        ui.click(Id::new(signin::TOKEN)).expect("the token's field");
+        ui.typewrite("a-token");
+    });
+    // Its click, not run here: it would reach Discord.
+    let sent: Vec<Message> = {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        ui.click("Log in with token").expect("the token's button");
+        ui.into_messages().collect()
+    };
+    assert!(
+        sent.iter()
+            .any(|message| matches!(message, Message::SignIn(signin::Event::LinkToken))),
+        "the token's button sends it"
+    );
+    let token = app.sign_in.token.clone();
+    let effects = app.client.app.dispatch(Action::LinkDiscordToken(token));
+    assert!(
+        matches!(&effects[..], [Effect::LinkDiscordToken(token)] if token == "a-token"),
+        "linking with the token"
+    );
+    assert!(matches!(
+        app.client.state().discord_link,
+        Some(DiscordLink::Checking)
+    ));
+    assert!(!shows(&app, "Welcome back!"), "the check takes the card");
+    assert!(shows(&app, "Back"));
 }
 
 #[test]
@@ -76,14 +219,18 @@ fn linking_shows_the_code_then_who_scanned_it() {
         "https://discord.com/ra/a-code".into(),
     )));
     assert!(app.sign_in.code.is_some(), "the QR code drawn");
-    assert!(shows(&app, "Scan it with the Discord app"));
+    assert!(shows(&app, "Log in with QR Code"));
+    assert!(shows(
+        &app,
+        "Scan this with the Discord mobile app to log in instantly."
+    ));
     let _ = app.update(Message::Linking(Progress::Scanned("riley".into())));
     assert!(app.sign_in.code.is_none(), "the code let go");
     assert!(shows(&app, "Scanned"));
     assert!(shows(&app, "Confirm on your phone"));
     let _ = app.update(Message::Linking(Progress::Failed("It broke.".into())));
     assert!(shows(&app, "It broke."));
-    assert!(shows(&app, "QR CODE"), "to try again");
+    assert!(shows(&app, "Show the code"), "to try again");
 }
 
 #[test]
@@ -147,13 +294,13 @@ fn a_saved_account_restoring_at_start_shows_only_the_notice_until_it_fails() {
     app.sign_in.starting = true;
     let _ = app.sync();
     assert!(shows(&app, "Connecting to Discord..."));
-    assert!(!shows(&app, "Entra nel tuo account"));
+    assert!(!shows(&app, "Welcome back!"));
     let state = &mut app.client.app.state;
     state.busy = false;
     state.notice = Some("Discord said no.".into());
     let _ = app.sync();
     assert!(!app.sign_in.starting);
-    assert!(shows(&app, "Entra nel tuo account"));
+    assert!(shows(&app, "Welcome back!"));
 }
 
 #[test]
@@ -173,7 +320,7 @@ fn the_sign_in_screen_says_the_gpu_failed_until_dismissed() {
     assert!(!shows(&app, crate::graphics::NOTICE));
     app.shell.gpu_notice = true;
     assert!(shows(&app, crate::graphics::NOTICE));
-    assert!(shows(&app, "Entra nel tuo account"), "over the card");
+    assert!(shows(&app, "Welcome back!"), "over the card");
     interact(&mut app, |ui| {
         ui.click("Dismiss").expect("Dismiss");
     });

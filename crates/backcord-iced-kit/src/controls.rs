@@ -607,6 +607,9 @@ pub enum Check {
     Box(bool),
     /// It opens a submenu: a chevron at its end.
     Submenu,
+    /// A folded section's header: a chevron at its end, pointing right
+    /// while it's folded and down while it's open.
+    Fold(bool),
 }
 
 /// Which light a menu row shows: under the pointer, or only while the menu
@@ -675,7 +678,7 @@ impl crate::look::Look<'_> {
             51.0
         } else if iconic {
             36.0
-        } else if item.check == Check::Submenu {
+        } else if matches!(item.check, Check::Submenu | Check::Fold(_)) {
             34.0
         } else {
             ITEM
@@ -750,6 +753,14 @@ impl crate::look::Look<'_> {
         if item.check == Check::Submenu {
             face = face.push(self.glyph(Icon::ChevronRight, SUBMENU_ARROW, theme.text));
         }
+        if let Check::Fold(open) = item.check {
+            let chevron = if open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            };
+            face = face.push(self.glyph(chevron, SUBMENU_ARROW, theme.text));
+        }
         let height = if tall { height.max(44.0) } else { height };
         let face = container(face)
             .height(Length::Fill)
@@ -793,7 +804,7 @@ impl crate::look::Look<'_> {
         let theme = self.theme;
         let (accent, edge) = (theme.accent, if lit { theme.text } else { theme.muted });
         let tick: Element<'a, M> = if ticked {
-            self.glyph(Icon::Check, 12, theme.on_accent).into()
+            self.glyph(Icon::Tick, 12, theme.on_accent).into()
         } else {
             Space::new().into()
         };
@@ -1325,7 +1336,7 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
 /// A round control of the call's: 52 px across on `fill`, its glyph 22 px
 /// in `ink`, lifted under the pointer; its label in a tooltip over it.
 pub fn round_button<'a, M: Clone + 'a>(
-    face: crate::widgets::Pic,
+    face: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
     fill: Color,
     theme: &Theme,
@@ -1333,7 +1344,7 @@ pub fn round_button<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let lit = crate::theme::mix(fill, theme.overlay, 0.9);
     let enabled = message.is_some();
-    let face = button(face.boxed(ROUND))
+    let face = button(iced::widget::container(face).center(ROUND))
         .padding(0)
         .width(ROUND)
         .height(ROUND)
@@ -1390,26 +1401,26 @@ pub fn call_button<'a, M: Clone + 'a>(
     .into()
 }
 
-/// One of the dock's wide buttons: 32 px tall, its icon in the middle, on
-/// the raised ground, the live colour's wash while what it starts is on;
-/// its label in a tooltip.
+/// One of the dock's wide buttons, as Discord Phoenix's: 32 px tall, its
+/// icon in the middle, a step lighter than the raised ground, lighter
+/// again while what it starts is on; its label in a tooltip.
 pub fn dock_button<'a, M: Clone + 'a>(
-    face: crate::widgets::Pic,
+    face: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
     on: bool,
     theme: &Theme,
     message: Option<M>,
 ) -> Element<'a, M> {
+    // A step lighter than the card under it in every theme, as Phoenix's
+    // default button is on its card, and lighter again while on.
+    let lighter = |by: f32| crate::theme::mix(theme.raised, theme.overlay, 1.0 - by);
     let (rest, lit) = if on {
-        (
-            crate::style::faded(theme.live, 0.22),
-            crate::style::faded(theme.live, 0.32),
-        )
+        (lighter(0.1), lighter(0.14))
     } else {
-        (theme.raised, theme.hover)
+        (lighter(0.04), lighter(0.08))
     };
     let enabled = message.is_some();
-    let face = button(face.boxed(Length::Fill))
+    let face = button(iced::widget::container(face).center(Length::Fill))
         .padding(0)
         .width(Length::Fill)
         .height(32)

@@ -137,6 +137,10 @@ pub struct Message {
     pub reply: Option<Reply>,
     /// Its files, then its embeds' pictures.
     pub attachments: Vec<Attachment>,
+    /// Its own files' ids, in order: the first of `attachments`, which an
+    /// edit keeps by naming them.
+    #[serde(default)]
+    pub attachment_ids: Vec<String>,
     pub embeds: Vec<Embed>,
     /// Its buttons and menus, or for a message of components alone, all it
     /// shows; their pictures and files are among `attachments`.
@@ -806,6 +810,13 @@ pub fn parse(value: &Value) -> Option<Message> {
                 .into(),
         },
     });
+    let attachment_ids: Vec<String> = shown["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|attachment| attachment["url"].is_string() && attachment["filename"].is_string())
+        .map(|attachment| attachment["id"].as_str().unwrap_or_default().to_owned())
+        .collect();
     let attachments = shown["attachments"]
         .as_array()
         .into_iter()
@@ -939,6 +950,7 @@ pub fn parse(value: &Value) -> Option<Message> {
         edited: value["edited_timestamp"].is_string(),
         reply,
         attachments,
+        attachment_ids,
         embeds: embeds.embeds,
         components: components.cards,
         reactions,
@@ -2237,6 +2249,9 @@ impl Names {
                 let name = server.and_then(|server| server.role_names.get(id));
                 format!("@{}", name.map_or("role", String::as_str))
             })
+        } else if let Some(game) = tag.strip_prefix("@$") {
+            // A game's profile.
+            digits(game).then(|| "@game".to_owned())
         } else if let Some(id) = tag.strip_prefix("@!").or_else(|| tag.strip_prefix('@')) {
             digits(id).then(|| format!("@{}", self.name(guild, id).unwrap_or("Discord user")))
         } else if let Some(id) = tag.strip_prefix('#') {
@@ -2252,6 +2267,22 @@ impl Names {
             (digits(id) && !name.is_empty()).then(|| format!(":{name}:"))
         } else if let Some(time) = tag.strip_prefix("t:") {
             timestamp_tag(time)
+        } else if let Some(command) = tag.strip_prefix('/') {
+            // A slash command, with its subcommand and group, as
+            // `</name sub:id>`: written as it's typed to run it.
+            let (name, id) = command.rsplit_once(':')?;
+            (digits(id) && !name.trim().is_empty()).then(|| format!("/{}", name.trim()))
+        } else if let Some(page) = tag.strip_prefix("id:") {
+            // The server's own pages, as Discord's client names them.
+            let page = page.split(':').next().unwrap_or_default();
+            match page {
+                "customize" => Some("Channels & Roles"),
+                "browse" => Some("Browse Channels"),
+                "guide" => Some("Server Guide"),
+                "linked-roles" => Some("Linked Roles"),
+                _ => None,
+            }
+            .map(str::to_owned)
         } else {
             None
         }
@@ -3261,6 +3292,15 @@ mod tests {
                 "@Annie @me @Mods in #general :pog: :dance: {} @Discord user a < b",
                 local(1_791_295_500).format("%H:%M")
             )
+        );
+        // Commands, the server's pages and a game's profile, as Discord's
+        // reference writes them; anything else stays as typed.
+        assert_eq!(
+            names.render(
+                Some(&server),
+                "</airhorn:816437322781949972> </foo group bar:12> <id:customize> <id:browse> <id:guide> <id:linked-roles:5> <@$14> <id:nope> </x:y>"
+            ),
+            "/airhorn /foo group bar Channels & Roles Browse Channels Server Guide Linked Roles @game <id:nope> </x:y>"
         );
         assert_eq!(
             custom_emoji("<:pog:5> <a:dance:6> <:pog:5> <@2> <:bad:x> `<:x:>`"),

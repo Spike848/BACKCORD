@@ -85,6 +85,7 @@ mod looks;
 mod markdown;
 mod media;
 mod members;
+mod menu_folds;
 mod menus;
 mod message;
 mod mfa;

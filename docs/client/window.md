@@ -160,7 +160,7 @@ own, which a stream hands to the event loop as messages; nothing polls.
   display and is told no change; elsewhere the window's own.
 - Scrolling (`widgets::scroll_view`, every list that scrolls): a wheel's
   notch moves 60
-  px over 180 ms, fast at first and slowing on Flutter's power curve; a
+  px over 180 ms (150 with Phoenix animations), fast at first and slowing on Flutter's power curve; a
   notch while one moves adds what was left of it; a wheel spun past 12
   notches a second scrolls each notch farther, in proportion, at most six
   times, its recent notches weighing less by e every 200 ms. A touchpad

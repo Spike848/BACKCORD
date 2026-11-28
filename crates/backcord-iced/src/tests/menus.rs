@@ -59,6 +59,12 @@ fn submenu(app: &App, label: &str) -> Vec<(String, Check)> {
         .collect()
 }
 
+/// The place's menu, every section unfolded.
+fn open_place(app: &mut App, id: &str, at: Point, header: bool) {
+    let _ = crate::place_menus::open_place_menu(app, id, at, header);
+    crate::menu_folds::unfold_all(app);
+}
+
 fn index(app: &App, label: &str) -> usize {
     labels(app)
         .iter()
@@ -120,23 +126,37 @@ fn a_right_click_on_a_servers_tile_opens_its_menu() {
 fn a_servers_menu_shows_and_changes_its_notifications() {
     let (mut app, _folder) = discord_server(0, |_, _| {});
     let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    // Its sections folded at first; Edit server profile, alone in its
+    // section, shows itself.
     assert_eq!(
         labels(&app),
         [
             "Mark as read",
+            "Notifications",
+            "Edit server profile",
+            "More",
+            "Leave server",
+        ]
+    );
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(1)));
+    assert!(app.win.menu.is_some(), "a header keeps the menu open");
+    assert_eq!(
+        labels(&app),
+        [
+            "Mark as read",
+            "Notifications",
             "Mute server",
             "Notification settings",
             "Hide muted channels",
             "Edit server profile",
+            "More",
             "Leave server",
-            "Delete all",
-            "My Permissions",
-            "Copy link",
         ]
     );
     let shown = rows(&app);
-    assert_eq!(shown[2].1, "Only @mentions", "the server's default");
-    assert_eq!(shown[3].2, Check::Box(true));
+    assert_eq!(shown[1].2, Check::Fold(true));
+    assert_eq!(shown[3].1, "Only @mentions", "the server's default");
+    assert_eq!(shown[4].2, Check::Box(true));
     assert_eq!(submenu(&app, "Mute server").len(), MUTE_TIMES.len());
     assert_eq!(
         submenu(&app, "Notification settings"),
@@ -150,16 +170,18 @@ fn a_servers_menu_shows_and_changes_its_notifications() {
     );
 
     // Clicked itself, Mute server mutes until it's turned back on.
-    let _ = app.update(Message::Menu(crate::menus::Event::Choose(1)));
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(2)));
     assert!(app.win.menu.is_none());
     assert_eq!(
         changes(&mut app),
         [(SERVER.into(), NotificationChange::Mute(Muting::Always))]
     );
 
-    // Its times are its submenu's, which the pointer opens.
+    // Opened again, Notifications is open as it was left. Its times are
+    // its submenu's, which the pointer opens.
     let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 100.0), false);
-    let _ = app.update(Message::Menu(crate::menus::Event::Light(1)));
+    assert_eq!(index(&app, "Mute server"), 2, "still unfolded");
+    let _ = app.update(Message::Menu(crate::menus::Event::Light(2)));
     interact(&mut app, |ui| {
         ui.click("For 1 hour").expect("the time");
     });
@@ -171,16 +193,16 @@ fn a_servers_menu_shows_and_changes_its_notifications() {
     // A level, then a switch, which turns over and keeps the menu open, as
     // Hide muted channels does in the menu itself.
     let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 100.0), false);
-    let _ = app.update(Message::Menu(crate::menus::Event::Choose(2)));
-    assert_eq!(app.win.menu.as_ref().and_then(|menu| menu.sub), Some(2));
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(3)));
+    assert_eq!(app.win.menu.as_ref().and_then(|menu| menu.sub), Some(3));
     let _ = app.update(Message::Menu(crate::menus::Event::SubChoose(4)));
     assert_eq!(
         submenu(&app, "Notification settings")[4].1,
         Check::Box(false)
     );
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(4)));
+    assert_eq!(rows(&app)[4].2, Check::Box(false));
     let _ = app.update(Message::Menu(crate::menus::Event::Choose(3)));
-    assert_eq!(rows(&app)[3].2, Check::Box(false));
-    let _ = app.update(Message::Menu(crate::menus::Event::Choose(2)));
     let _ = app.update(Message::Menu(crate::menus::Event::SubChoose(2)));
     assert!(app.win.menu.is_none());
     assert_eq!(
@@ -264,8 +286,8 @@ fn the_bell_and_a_channels_menu_offer_the_same_notification_choices() {
 #[test]
 fn a_submenu_opens_beside_its_row_and_follows_the_keys() {
     let (mut app, _folder) = discord_server(0, |_, _| {});
-    let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 100.0), false);
-    let _ = app.update(Message::Menu(crate::menus::Event::Light(2)));
+    open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    let _ = app.update(Message::Menu(crate::menus::Event::Light(3)));
     let row = bounds(&app, "Notification settings");
     let first = bounds(&app, "All messages");
     assert!(first.x > row.x + row.width, "to the right of the menu");
@@ -274,14 +296,14 @@ fn a_submenu_opens_beside_its_row_and_follows_the_keys() {
         "its first row level with the row: {first:?} {row:?}"
     );
     // The pointer onto another row closes it.
-    let _ = app.update(Message::Menu(crate::menus::Event::Light(4)));
+    let _ = app.update(Message::Menu(crate::menus::Event::Light(5)));
     assert_eq!(app.win.menu.as_ref().and_then(|menu| menu.sub), None);
 
     // In a window too short for it the menu scrolls, and says how far...
     let frame = app.shell.frame;
     app.shell.frame = iced::Size::new(frame.width, 200.0);
     app.window = app.shell.frame;
-    let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 20.0), false);
+    open_place(&mut app, SERVER, Point::new(100.0, 20.0), false);
     let mut ui = Simulator::with_size(Settings::default(), app.shell.frame, app.view());
     ui.point_at(Point::new(150.0, 100.0));
     ui.simulate(crate::widgets::swipe(-40.0));
@@ -297,8 +319,8 @@ fn a_submenu_opens_beside_its_row_and_follows_the_keys() {
     app.window = frame;
     // ...and a submenu opens beside its row where the row shows, that
     // far up from its unscrolled place.
-    let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 100.0), false);
-    let _ = app.update(Message::Menu(crate::menus::Event::Light(2)));
+    open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    let _ = app.update(Message::Menu(crate::menus::Event::Light(3)));
     let unscrolled = bounds(&app, "All messages");
     let _ = app.update(Message::Menu(crate::menus::Event::Scrolled(40.0)));
     let first = bounds(&app, "All messages");
@@ -306,25 +328,27 @@ fn a_submenu_opens_beside_its_row_and_follows_the_keys() {
 
     // Without room on the right, it opens on the left.
     let right = app.window.width - 10.0;
-    let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(right, 100.0), false);
-    let _ = app.update(Message::Menu(crate::menus::Event::Light(2)));
+    open_place(&mut app, SERVER, Point::new(right, 100.0), false);
+    let _ = app.update(Message::Menu(crate::menus::Event::Light(3)));
     let row = bounds(&app, "Notification settings");
     let first = bounds(&app, "All messages");
     assert!(first.x + first.width < row.x, "{first:?} {row:?}");
 
     // Right opens the lit row's, its first row lit; the arrows move in it,
     // Left leaves it and Escape closes the menu.
-    let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 100.0), false);
-    key(&mut app, key::Named::ArrowDown);
-    key(&mut app, key::Named::ArrowDown);
+    open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    // Past Mark as read and the Notifications header, Mute server.
+    for _ in 0..3 {
+        key(&mut app, key::Named::ArrowDown);
+    }
     key(&mut app, key::Named::ArrowRight);
     let menu = app.win.menu.as_ref().expect("open");
-    assert_eq!((menu.sub, menu.sub_lit), (Some(1), Some(0)));
+    assert_eq!((menu.sub, menu.sub_lit), (Some(2), Some(0)));
     key(&mut app, key::Named::ArrowDown);
     assert_eq!(app.win.menu.as_ref().and_then(|menu| menu.sub_lit), Some(1));
     key(&mut app, key::Named::ArrowLeft);
     let menu = app.win.menu.as_ref().expect("open");
-    assert_eq!((menu.sub, menu.lit), (None, Some(1)));
+    assert_eq!((menu.sub, menu.lit), (None, Some(2)));
     key(&mut app, key::Named::ArrowRight);
     key(&mut app, key::Named::Enter);
     assert!(app.win.menu.is_none());
@@ -347,6 +371,7 @@ fn a_members_roles_tick_in_place_and_invite_to_server_lists_the_servers() {
         Point::new(300.0, 200.0),
         crate::person_menu::CONTEXT_MENU,
     );
+    crate::menu_folds::unfold_all(&mut app);
     // Roles: those this account may give or take, ticked where held.
     assert_eq!(
         submenu(&app, "Roles"),
@@ -377,25 +402,25 @@ fn a_channels_management_choices_ask_first() {
             | backcord_core::backcord_discord::ready::permission::CREATE_INSTANT_INVITE,
         |_, _| {},
     );
-    let _ = crate::place_menus::open_place_menu(&mut app, GENERAL, Point::new(100.0, 100.0), false);
+    open_place(&mut app, GENERAL, Point::new(100.0, 100.0), false);
     let delete = index(&app, "Delete channel");
     let _ = app.update(Message::Menu(crate::menus::Event::Choose(delete)));
     assert!(app.client.state().channel_dialog.is_some(), "it asks");
     app.client.app.state.channel_dialog = None;
 
-    let _ = crate::place_menus::open_place_menu(&mut app, GENERAL, Point::new(100.0, 100.0), false);
+    open_place(&mut app, GENERAL, Point::new(100.0, 100.0), false);
     let invite = index(&app, "Invite to channel");
     let _ = app.update(Message::Menu(crate::menus::Event::Choose(invite)));
     assert!(app.client.state().invite.is_some(), "the invite's dialog");
 
-    let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
     let leave = index(&app, "Leave server");
     let _ = app.update(Message::Menu(crate::menus::Event::Choose(leave)));
     assert!(app.client.state().leave.is_some(), "Leave server asks");
     app.client.app.state.leave = None;
 
     // Cancella tutto asks too; while it goes on, the menu stops it.
-    let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
     let delete_all = index(&app, "Delete all");
     let _ = app.update(Message::Menu(crate::menus::Event::Choose(delete_all)));
     assert!(app.client.state().delete_all.is_some(), "Delete all asks");
@@ -404,7 +429,7 @@ fn a_channels_management_choices_ask_first() {
     ));
     assert!(app.client.state().delete_all.is_none());
     assert!(app.client.state().deleting_all(SERVER).is_some());
-    let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
     assert!(labels(&app).contains(&"Stop deleting".to_owned()));
     assert!(!labels(&app).contains(&"Delete all".to_owned()));
 }
@@ -609,6 +634,7 @@ fn a_right_click_on_a_mention_opens_the_persons_menu() {
         "any".into(),
         Point::new(300.0, 200.0),
     )));
+    crate::menu_folds::unfold_all(&mut app);
     let menu = app.win.menu.as_ref().expect("a menu");
     assert_eq!(menu.place.as_deref(), Some("6"));
     let shown = rows(&app);
@@ -686,6 +712,7 @@ fn lounge_member_menu(user: &str) -> (App, tempfile::TempDir) {
         Point::new(300.0, 200.0),
         crate::person_menu::CONTEXT_MENU,
     );
+    crate::menu_folds::unfold_all(&mut app);
     (app, folder)
 }
 
@@ -902,6 +929,7 @@ fn follow_in_a_members_menu_ticks_while_following_them() {
             Point::new(300.0, 200.0),
             crate::person_menu::CONTEXT_MENU,
         );
+        crate::menu_folds::unfold_all(app);
     };
     reopen(&mut app);
     assert_eq!(follow(&app), Some(Check::Box(true)));
@@ -975,4 +1003,176 @@ fn a_folders_menu_names_and_colours_it_in_discords_settings() {
         })
         .collect();
     assert_eq!(sent, [("7".into(), Some("Games".into()), Some(0x1abc9c))]);
+}
+
+/// A folded section unfolds and folds with the keys: Right or Enter on
+/// its header unfolds it, Left on a row in it folds it again with the
+/// header lit; a row inside does what it does.
+#[test]
+fn a_menus_sections_unfold_and_fold_with_the_keys() {
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    assert!(!labels(&app).contains(&"Mute server".to_owned()), "folded");
+    key(&mut app, key::Named::ArrowDown);
+    key(&mut app, key::Named::ArrowDown);
+    key(&mut app, key::Named::ArrowRight);
+    assert_eq!(index(&app, "Mute server"), 2, "Right unfolds it");
+    key(&mut app, key::Named::ArrowDown);
+    key(&mut app, key::Named::ArrowDown);
+    key(&mut app, key::Named::ArrowLeft);
+    let menu = app.win.menu.as_ref().expect("open");
+    assert_eq!(menu.lit, Some(1), "the header lit");
+    assert!(
+        !labels(&app).contains(&"Mute server".to_owned()),
+        "Left folds it"
+    );
+    key(&mut app, key::Named::Enter);
+    assert_eq!(index(&app, "Hide muted channels"), 4, "Enter unfolds it");
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(4)));
+    assert_eq!(
+        changes(&mut app),
+        [(SERVER.into(), NotificationChange::HideMuted(false))]
+    );
+    key(&mut app, key::Named::Escape);
+    // More's rows choose as they did.
+    open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    let delete_all = index(&app, "Delete all");
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(delete_all)));
+    assert!(app.client.state().delete_all.is_some(), "Delete all asks");
+}
+
+/// A message's menu stays flat while short; with a picture's and a link's
+/// rows it folds them under Media and Link and its rarer rows under
+/// Message, Copy text staying on top; View Reactions, inside Message,
+/// opens the reactions once it's unfolded, and Media's Copy Link does what
+/// it did.
+#[test]
+fn a_messages_menu_folds_its_rarer_rows_and_its_pictures() {
+    use backcord_core::chat::{Attachment, ChatMessage, Reaction};
+    use std::sync::Arc;
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    app.layout.developer_mode = true;
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    app.client.dispatch(Action::SelectRoom(GENERAL.into()));
+    super::change(&mut app, |state| {
+        state.messages = Arc::new(vec![Arc::new(ChatMessage {
+            item: "m0".into(),
+            author: "Sam".into(),
+            body: "look".into(),
+            timestamp: 1,
+            can_react: true,
+            can_reply: true,
+            can_pin: true,
+            can_delete: true,
+            reactions: vec![Reaction {
+                key: "👍".into(),
+                count: 1,
+                mine: false,
+            }],
+            attachments: vec![Attachment {
+                name: "a.png".into(),
+                size: None,
+                image: true,
+                dimensions: Some((40, 30)),
+                preview: None,
+                preview_failed: false,
+                placement: backcord_core::chat::Placement::Message,
+                gif: None,
+                spoiler: false,
+                video: false,
+                url: Some("https://cdn.example.org/a.png".into()),
+                description: None,
+            }],
+            ..Default::default()
+        })]);
+    });
+    // A short menu stays as it is: the message's rows and its picture's.
+    let _ = crate::image_viewer::media_menu(&mut app, "m0".into(), 0, false);
+    assert!(
+        labels(&app).contains(&"Save Image".to_owned()),
+        "{:?}",
+        labels(&app)
+    );
+    // A link's rows make it long: Copy text stays on top, the rest folds
+    // under Message, Media and Link.
+    crate::menus::add_link_rows(&mut app, "https://example.org/");
+    let shown = labels(&app);
+    assert_eq!(
+        shown.first().map(String::as_str),
+        Some("Copy text"),
+        "{shown:?}"
+    );
+    for header in ["Message", "Media", "Link"] {
+        assert!(shown.contains(&header.to_owned()), "{header}: {shown:?}");
+    }
+    assert!(!shown.contains(&"View Reactions".to_owned()), "folded");
+    assert!(!shown.contains(&"Save Image".to_owned()), "folded");
+    let header = index(&app, "Message");
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(header)));
+    let view = index(&app, "View Reactions");
+    assert_eq!(view, header + 1);
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(view)));
+    assert!(app.win.menu.is_none());
+    assert!(
+        app.client.state().reactions.is_some(),
+        "the reactions' window"
+    );
+
+    // Opened again, Message is open as it was left; Media's Copy Link does
+    // what it did.
+    let _ = crate::image_viewer::media_menu(&mut app, "m0".into(), 0, false);
+    crate::menus::add_link_rows(&mut app, "https://example.org/");
+    assert_eq!(index(&app, "View Reactions"), index(&app, "Message") + 1);
+    let media = index(&app, "Media");
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(media)));
+    let copy = labels(&app)
+        .iter()
+        .enumerate()
+        .skip(media)
+        .find(|(_, label)| *label == "Copy Link")
+        .map(|(at, _)| at)
+        .expect("Media's Copy Link");
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(copy)));
+    assert!(app.win.menu.is_none(), "copied, and closed");
+}
+
+/// Someone's menu keeps Profile and Message on top and folds the rest:
+/// Moderation holds kicking and banning, which asks first once chosen
+/// from inside it.
+#[test]
+fn someones_menu_folds_moderation_and_its_rows_still_ask() {
+    let (mut app, _folder) = super::preview();
+    app.client.app = member_server(&["30"]);
+    app.client.app.state.selected = Some("discord:10:12".into());
+    let _ = app.sync();
+    let _ = crate::person_menu::open_person_menu(
+        &mut app,
+        "4",
+        Point::new(300.0, 200.0),
+        crate::person_menu::CONTEXT_MENU,
+    );
+    let shown = labels(&app);
+    assert_eq!(
+        shown.first().map(String::as_str),
+        Some("Profile"),
+        "{shown:?}"
+    );
+    assert!(shown.contains(&"Moderation".to_owned()), "{shown:?}");
+    assert!(
+        !shown.iter().any(|label| label.starts_with("Kick")),
+        "folded"
+    );
+    let header = index(&app, "Moderation");
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(header)));
+    let kick = labels(&app)
+        .iter()
+        .position(|label| label.starts_with("Kick"))
+        .expect("Kick inside");
+    assert!(app.win.menu.as_ref().expect("open").rows[kick].inside);
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(kick)));
+    assert!(
+        app.client.state().person_dialog.is_some(),
+        "Kick asks first"
+    );
 }

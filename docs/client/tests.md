@@ -29,6 +29,12 @@ What to know when writing one:
   not under a dimmed layer (`controls::DIMMED`). `present` counts any in the
   tree. A tooltip, which iced's operations don't reach, is told by what
   hovering draws (`hover_draws`).
+- iced's buttons lay their content at their top: a label in a button
+  taller than it sits in a box that centres it (`container(..).center_y`,
+  or a row as tall as the button). `centred_in_button` checks a label is
+  in the middle of its button's height, and of its width when asked; the
+  picker's tabs, the Go Live picker's buttons, Jump to present and the profile
+  editor's chips use it.
 - The tasks `update` returns (focus, the clipboard, timers) don't run, and
   the core's meters open no microphone (its `test-fixtures`).
 - Each test starts as the window opens. The simulator keeps widget state

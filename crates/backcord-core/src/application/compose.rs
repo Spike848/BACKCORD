@@ -131,7 +131,33 @@ impl Application {
             item,
             original: text.clone(),
             text,
+            removed: Vec::new(),
         });
+        vec![]
+    }
+
+    /// Takes a file off the edited message, or puts it back: only its own
+    /// files, and never the last of them while the text is empty, which
+    /// would leave nothing to show.
+    pub(super) fn toggle_edit_file(&mut self, at: usize) -> Vec<Effect> {
+        let Some(edit) = &self.state.edit else {
+            return vec![];
+        };
+        let own = self
+            .state
+            .message(&edit.item)
+            .map_or(0, |message| message.own_files);
+        if at >= own {
+            return vec![];
+        }
+        let Some(edit) = &mut self.state.edit else {
+            return vec![];
+        };
+        if let Some(found) = edit.removed.iter().position(|taken| *taken == at) {
+            edit.removed.remove(found);
+        } else if edit.removed.len() + 1 < own || !edit.text.trim().is_empty() {
+            edit.removed.push(at);
+        }
         vec![]
     }
 
@@ -163,7 +189,7 @@ impl Application {
         if self.state.sending.is_some() || !self.state.can_write_in(&edit.room) {
             return vec![];
         }
-        if edit.text.trim() == edit.original.trim() {
+        if edit.text.trim() == edit.original.trim() && edit.removed.is_empty() {
             self.state.edit = None;
             return vec![];
         }
@@ -171,7 +197,7 @@ impl Application {
             && !self
                 .state
                 .message(&edit.item)
-                .is_some_and(|message| !message.attachments.is_empty())
+                .is_some_and(|message| message.attachments.len() > edit.removed.len())
         {
             return self.request_delete(edit.item);
         }
@@ -185,6 +211,13 @@ impl Application {
                 message.body.clone_from(&body);
                 message.formatted = has_markdown(&body);
                 message.edited = true;
+                let own = message.own_files;
+                let mut at = 0;
+                message.attachments.retain(|_| {
+                    at += 1;
+                    !edit.removed.contains(&(at - 1))
+                });
+                message.own_files = own.saturating_sub(edit.removed.len());
             });
             self.state.edit = None;
             return vec![];
@@ -196,6 +229,7 @@ impl Application {
             room: edit.room,
             item: edit.item,
             body,
+            removed: edit.removed,
         })]
     }
 

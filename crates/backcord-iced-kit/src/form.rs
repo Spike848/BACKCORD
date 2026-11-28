@@ -873,7 +873,10 @@ impl<M: Clone> Unsaved<M> {
         let red = shake.red;
         let (raised, edge, danger) = (theme.raised, theme.edge, theme.danger);
         let offset = shake.offset();
+        // At least 60 px tall, and taller where its words take more lines
+        // than two, as in a narrow editor.
         let bar = row![
+            iced::widget::Space::new().height(36),
             text(crate::i18n::tr("Careful — you have unsaved changes!"))
                 .size(14)
                 .font(SEMIBOLD)
@@ -902,11 +905,11 @@ impl<M: Clone> Unsaved<M> {
             top: 12.0,
             right: 12.0 - offset,
             bottom: 12.0,
-            left: pad + offset,
+            // The strut's gap comes out of the left's.
+            left: (pad - TIGHT).max(0.0) + offset,
         });
         container(bar)
             .width(Length::Fill)
-            .height(60)
             .align_y(Alignment::Center)
             .style(move |_| container::Style {
                 background: Some(if red { danger } else { raised }.into()),

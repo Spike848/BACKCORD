@@ -406,8 +406,44 @@ async fn sends_edits_and_deletes_messages() {
         _ => None,
     })
     .await;
-    let edited = discord.edit(&general, &sent.id, "edited").await.unwrap();
+    let edited = discord
+        .edit(&general, &sent.id, "edited", None)
+        .await
+        .unwrap();
     assert!(edited.edited);
+    // An edit takes a file off by naming those to keep, as Discord's
+    // client does, and refuses to leave nothing at all.
+    let files = discord
+        .send(
+            &guild,
+            &general,
+            "",
+            sending(&backcord_discord::message::nonce(), None),
+            vec![
+                ("a.txt".into(), b"a".to_vec()),
+                ("b.txt".into(), b"b".to_vec()),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(files.attachment_ids.len(), 2);
+    let kept = discord
+        .edit(&general, &files.id, "", Some(&files.attachment_ids[1..]))
+        .await
+        .unwrap();
+    let names: Vec<&str> = kept
+        .attachments
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(names, ["b.txt"]);
+    assert_eq!(kept.attachment_ids, files.attachment_ids[1..]);
+    assert!(
+        discord
+            .edit(&general, &files.id, "", Some(&[]))
+            .await
+            .is_err()
+    );
     discord.delete(&general, &sent.id).await.unwrap();
     live_where(&mut live, |event| match event {
         Live::Deleted { id, .. } if id == sent.id => Some(()),

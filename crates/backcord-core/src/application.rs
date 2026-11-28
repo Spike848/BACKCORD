@@ -40,6 +40,7 @@ mod interactions;
 mod join;
 mod link_cards;
 mod link_prompts;
+mod linked;
 mod members;
 mod membership;
 mod messages;
@@ -92,6 +93,7 @@ pub use interactions::{InteractionModal, Interactions, ModalField, SelectChoice,
 pub use join::{InviteCard, JoinDialog};
 pub use link_cards::MessageCard;
 pub use link_prompts::{EventPrompt, GiftPrompt, OAuthPrompt, permission_names};
+pub use linked::{Linked, LinkedInput, Unlink};
 pub use members::{BAN_HISTORY, LONGEST_TIMEOUT, RoleChoice, TIMEOUT_TIMES, timeout_length};
 #[cfg(all(feature = "discord", any(test, feature = "test-fixtures")))]
 pub use members::{member_server, with_clubs};
@@ -121,8 +123,9 @@ pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};
 pub use rooms::{MUTE_TIMES, MenuChoice, network_id, network_link};
 pub use scheduled_event::EventDialog;
 pub use security::{
-    AccountEditor, Devices, Dialog as AccountDialog, Field as AccountField, LogOut,
-    PASSWORD_LENGTH, Security, SecurityInput, Step as AccountStep, totp_address,
+    AccountEditor, Devices, Dialog as AccountDialog, Field as AccountField, Loaded, LogOut,
+    PASSWORD_LENGTH, REVIEW_NOTE_LENGTH, Security, SecurityInput, Step as AccountStep,
+    totp_address,
 };
 pub use server_events::{
     EVENT_DESCRIPTION_LIMIT, EVENT_EXTERNAL, EVENT_LOCATION_LIMIT, EVENT_NAME_LIMIT, EVENT_STAGE,
@@ -523,6 +526,9 @@ pub struct Editing {
     pub text: String,
     /// The text the field started with, to tell an edit that changed nothing.
     pub original: String,
+    /// The message's own files taken off, by their place among its
+    /// attachments, in the order taken.
+    pub removed: Vec<usize>,
 }
 
 /// The inbox's messages: those of its Mentions tab, or of its Unreads.
@@ -657,6 +663,8 @@ pub struct AppState {
     /// The Discord account's devices and the dialogs that change it, from
     /// Settings.
     pub security: Security,
+    /// Connections and Authorized Apps, from Settings.
+    pub linked: Linked,
     /// The stage the call is on: its topic's dialog, and why the last
     /// change didn't happen.
     pub stage: StageState,
@@ -1916,6 +1924,9 @@ pub enum Action {
     Edit(String),
     /// The text of the open edit's field changed.
     SetEditText(String),
+    /// Takes one of the edited message's own files off, by its place among
+    /// its attachments, or puts it back if taken.
+    ToggleEditFile(usize),
     /// Save the open edit; an empty one asks whether to delete the message.
     SaveEdit,
     /// Close the open edit, dropping what was typed in it.
@@ -2591,6 +2602,8 @@ pub enum Action {
     CancelMfa,
     /// Something done on My Account's security or on Devices.
     Security(SecurityInput),
+    /// Something done on Connections or Authorized Apps.
+    Linked(LinkedInput),
     /// Something done on the Discord stage the call is on.
     StageChannel(StageInput),
     /// Change how the Discord account stands with someone, from `location`
@@ -4254,6 +4267,7 @@ impl Application {
             Action::Reply(item) => self.reply(item),
             Action::Edit(item) => self.begin_edit(item),
             Action::SetEditText(text) => self.set_edit_text(text),
+            Action::ToggleEditFile(at) => self.toggle_edit_file(at),
             Action::SaveEdit => self.save_edit(),
             Action::CancelEdit => self.cancel_edit(),
             Action::CancelCompose => {
@@ -4797,6 +4811,7 @@ impl Application {
             Action::ConfirmMfa => self.confirm_mfa(),
             Action::CancelMfa => self.cancel_mfa(),
             Action::Security(input) => self.security_input(input),
+            Action::Linked(input) => self.linked_input(input),
             Action::StageChannel(input) => self.stage_input(input),
             Action::ChangeRelationship {
                 user,
@@ -5118,7 +5133,11 @@ impl Application {
                 self.state.cosmetics = cosmetics;
                 vec![]
             }
-            Action::WindowFocused(focused) => self.window_focused(focused),
+            Action::WindowFocused(focused) => {
+                let mut effects = self.window_focused(focused);
+                effects.extend(self.linked_refocused(focused));
+                effects
+            }
             Action::ActivityCardsHidden(hidden) => self.set_activity_cards_hidden(hidden),
             Action::SkipCallPrompt(skip) => {
                 self.state.skip_call_prompt = skip;
@@ -5660,7 +5679,10 @@ impl Application {
             Event::Devices(result) => self.devices_listed(result),
             Event::DevicesLoggedOut { hashes, result } => self.devices_logged_out(hashes, result),
             Event::UsernameChecked { username, taken } => self.username_checked(username, taken),
-            Event::AccountChanged(result) => self.account_changed(result),
+            Event::AccountChanged(result) => return self.account_changed(result),
+            Event::AccountInfo(result) => self.account_read(result),
+            Event::Standing(result) => self.standing_read(result),
+            Event::Linked(answer) => return self.linked_answered(answer),
             Event::StageChanged { change, result } => self.stage_changed(change, result),
             Event::ServerSettingsLoaded {
                 server,

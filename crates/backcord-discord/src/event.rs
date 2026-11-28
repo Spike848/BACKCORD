@@ -157,6 +157,9 @@ events! {
     /// Large servers' voice states, channels and members until subscribed.
     PassiveUpdateV1 = "PASSIVE_UPDATE_V1",
     PassiveUpdateV2 = "PASSIVE_UPDATE_V2",
+    /// The answer to op 30: the ids a server's channels, roles, emoji and
+    /// stickers have, for those whose hash didn't match.
+    DeletedEntityIds = "DELETED_ENTITY_IDS",
     UserUpdate = "USER_UPDATE",
     /// The account's settings, in protobuf.
     UserSettingsProtoUpdate = "USER_SETTINGS_PROTO_UPDATE",
@@ -302,6 +305,7 @@ mod tests {
             ("PRESENCE_UPDATE", Event::PresenceUpdate),
             ("PASSIVE_UPDATE_V1", Event::PassiveUpdateV1),
             ("PASSIVE_UPDATE_V2", Event::PassiveUpdateV2),
+            ("DELETED_ENTITY_IDS", Event::DeletedEntityIds),
             ("USER_UPDATE", Event::UserUpdate),
             ("USER_SETTINGS_PROTO_UPDATE", Event::UserSettingsProtoUpdate),
             ("USER_GUILD_SETTINGS_UPDATE", Event::UserGuildSettingsUpdate),

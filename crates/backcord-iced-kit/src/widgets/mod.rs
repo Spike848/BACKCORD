@@ -56,7 +56,7 @@ pub fn draw_picture(
 pub fn gradient_quad(
     renderer: &mut Renderer,
     bounds: Rectangle,
-    radius: f32,
+    radius: impl Into<iced::border::Radius>,
     angle: f32,
     stops: &[(f32, Color)],
 ) {
@@ -102,6 +102,7 @@ mod rows;
 mod select;
 mod settle;
 mod smooth;
+pub mod tile_motion;
 
 pub use self::{
     autoscroll::*, colour::*, cosmetic::*, drag::*, fold::*, layers::*, live::*, picture::*,

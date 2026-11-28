@@ -287,8 +287,9 @@ fn room(app: &App, width: f32) -> f32 {
     let most = app.window.width - crate::rail::WIDTH - crate::thread::CHAT_KEPT - beside;
     width.clamp(LEAST, most.clamp(LEAST, MOST))
 }
-/// Its header, the line under it included.
-pub const HEADER: f32 = 50.0;
+/// Its header, the line under it included: the conversation's header
+/// and its line, so the two lines run on as one across the window.
+pub const HEADER: f32 = crate::header::HEIGHT + 1.0;
 /// A channel's row, a DM's, a category's heading, someone in a voice
 /// channel, and the gap after each row.
 pub const ROW: f32 = 32.0;

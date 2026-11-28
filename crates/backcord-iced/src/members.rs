@@ -502,11 +502,7 @@ pub fn account_plate<'a>(
     hot: bool,
     play: bool,
 ) -> Option<(Element<'a, Message>, Option<Color>)> {
-    let state = ctx.state;
-    let plate = state
-        .account_nameplate
-        .as_ref()
-        .filter(|_| !state.hide_nameplates)?;
+    let plate = account_nameplate(ctx)?;
     let picture = plate_picture(
         ctx,
         &plate.picture,
@@ -515,10 +511,68 @@ pub fn account_plate<'a>(
         if hot { 0.6 } else { 0.4 },
         play,
     )?;
-    let palette = plate
+    Some((picture, plate_palette(ctx, plate)))
+}
+
+/// The account's own nameplate covering its card's row, `size`, cut from
+/// the middle of its picture, its corners `radius` (top left, top right,
+/// bottom right, bottom left): .4 strong, .6 when `hot`, playing when
+/// `play`, its still showing until the first frame. None without one, or
+/// with Show nameplates off.
+pub fn account_plate_covering<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    size: Size,
+    radius: [f32; 4],
+    hot: bool,
+    play: bool,
+) -> Option<(Element<'a, Message>, Option<Color>)> {
+    let plate = account_nameplate(ctx)?;
+    let url = &*plate.picture;
+    let picture = ctx.state.pictures.get(url)?;
+    let size = Size::new(size.width.round().max(1.0), size.height.round().max(1.0));
+    let strength = if hot { 0.6 } else { 0.4 };
+    let still = ctx.fit(picture, size.width as u32, size.height as u32, true);
+    let moving = play
+        .then(|| {
+            ctx.moving(
+                &looks::animated_url(url),
+                size,
+                Rectangle::with_size(size),
+                true,
+            )
+        })
+        .flatten();
+    let picture: Element<'a, Message> = match moving {
+        Some(moving) => moving
+            .still(still)
+            .radius_each(radius)
+            .opacity(strength)
+            .into(),
+        None => Pic::new(still?, size)
+            .radius_each(radius)
+            .opacity(strength)
+            .into(),
+    };
+    Some((picture, plate_palette(ctx, plate)))
+}
+
+/// The account's nameplate, unless Show nameplates is off.
+fn account_nameplate(ctx: crate::ctx::Ctx<'_>) -> Option<&backcord_core::chat::Nameplate> {
+    let state = ctx.state;
+    state
+        .account_nameplate
+        .as_ref()
+        .filter(|_| !state.hide_nameplates)
+}
+
+/// A nameplate's palette colour on the theme shown.
+fn plate_palette(
+    ctx: crate::ctx::Ctx<'_>,
+    plate: &backcord_core::chat::Nameplate,
+) -> Option<Color> {
+    plate
         .colors
-        .map(|[dark, light]| hex(if ctx.look.theme.dark { dark } else { light }));
-    Some((picture, palette))
+        .map(|[dark, light]| hex(if ctx.look.theme.dark { dark } else { light }))
 }
 
 /// A nameplate's picture at a row's right end, `height` tall with the

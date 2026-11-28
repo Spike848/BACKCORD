@@ -486,6 +486,7 @@ impl App {
         if self.shell.window != Some(id) {
             return Task::none();
         }
+        backcord_core::backcord_discord::startup::window_opened();
         self.focus_changed(true);
         let tell = self.shell.tell.clone();
         let decorate = window::run(id, move |window| {
@@ -627,6 +628,8 @@ impl App {
             // Let go of last, once what Settings' close asked is done.
             pictures: _,
             icons: _,
+            // Kept, so menus open with the same sections open.
+            menu_open: _,
         } = &mut self.win;
         *menu = None;
         picker.close(&mut cx, Why::Window);

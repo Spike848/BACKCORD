@@ -68,7 +68,11 @@ what costs is kept out of the view:
   while the window has the focus; held still, each shows its first frame.
 - Popups open with a motion: over 100 ms,
   eased out, the card grows from 80% of its size about its centre and the
-  dim under it fades in. The root keeps which popups are open and when
+  dim under it fades in. How long each animation takes is said in one
+  place, `widgets::motion::Kind::timing`, by its kind (a popup, a
+  screen such as Settings, the rail's pill, a wheel's notch), so
+  Themes' Phoenix animations (`motion::set_phoenix`) change them
+  all at once; see "Themes and Performance" in `docs/themes.md`. The root keeps which popups are open and when
   each was first drawn (`app::layers::Opening`, compared as a mask of the
   layers, so a message that opens or closes nothing costs nothing more);
   `App::popup` wraps a layer that opens so in a `widgets::motion::Motion`,
@@ -91,10 +95,12 @@ what costs is kept out of the view:
   activity's time, an invite's countdown) `LiveText`s that read their
   text so, each drawn again on a timer of its own while it shows; neither
   sends a message, so no view is built for them.
-- Fonts (`fonts.rs`): DM Sans and its italic, the packed Twemoji (the
-  app's `build.rs` makes it), the system's monospace face for
-  code, and the display-name fonts on first use. DM Sans then Twemoji are
-  the fallbacks every text tries. A script DM Sans lacks loads the system's
+- Fonts (`fonts.rs`): DM Sans and Figtree with their italics, the packed
+  Twemoji (the app's `build.rs` makes it), the system's monospace face for
+  code, and the display-name fonts on first use. The window's text asks for
+  `BACKCORD Sans` (`fonts::UI`), DM Sans's faces or, in the Discord Phoenix
+  theme, Figtree's (`choose_face`, from `App::take_look`). That face, DM
+  Sans, then Twemoji are the fallbacks every text tries. A script DM Sans lacks loads the system's
   font for its language (fontconfig's `:lang=`, on Windows a table of the
   fonts it ships) the first time a script is shaped. A character none of
   those has, whatever its script (𝔟, ⓒ, ⠃, ᐊ, z̷), is handed over by the

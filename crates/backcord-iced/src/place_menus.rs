@@ -31,6 +31,11 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
     } else {
         core.menu_choices(id)
     };
+    // A right click on a server in the list leaves Channels & Roles to its
+    // header's dropdown and the row over its channels.
+    if !header {
+        choices.retain(|choice| *choice != MenuChoice::ChannelsRoles);
+    }
     // View Icons: a server's menu, and its header's, show its icon and
     // its banner large.
     if app.layout.prefs.view_icons.unwrap_or(true)
@@ -276,11 +281,19 @@ fn place_menu(
     if rows.is_empty() {
         return Task::none();
     }
+    let menu = Menu::new(at, rows).width(crate::menus::FIELD_WIDTH);
+    // The header's dropdown stays whole; a row's menu folds its sections.
+    let menu = match (header, server) {
+        (true, _) => menu,
+        (false, true) => menu.folding("server"),
+        (false, false) => menu.folding("place"),
+    };
     app.win.menu = Some(Menu {
         place: Some(id.to_owned()),
         header,
-        ..Menu::new(at, rows).width(crate::menus::FIELD_WIDTH)
+        ..menu
     });
+    crate::menu_folds::refold(app);
     operation::focus(NOBODY)
 }
 
@@ -782,6 +795,7 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         MenuChoice::Apps => 10,
         MenuChoice::LocalMute
         | MenuChoice::SoundboardMute
+        | MenuChoice::DisableVideo
         | MenuChoice::BypassEffects
         | MenuChoice::SelfMute
         | MenuChoice::SelfDeafen => 8,
@@ -863,6 +877,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::RemoveFromGroup => Icon::UserX,
         C::LocalMute | C::SelfMute | C::ServerMute => Icon::MicOff,
         C::SoundboardMute => Icon::Soundboard,
+        C::DisableVideo => Icon::VideoOff,
         C::BypassEffects => Icon::Volume,
         C::SelfDeafen | C::ServerDeafen => Icon::HeadphoneOff,
         C::MoveTo => Icon::Forward,
@@ -934,6 +949,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::MakeGroupOwner => backcord_iced_kit::i18n::tr("Make Group Owner"),
         MenuChoice::LocalMute | MenuChoice::SelfMute => backcord_iced_kit::i18n::tr("Mute"),
         MenuChoice::SoundboardMute => backcord_iced_kit::i18n::tr("Mute Soundboard"),
+        MenuChoice::DisableVideo => backcord_iced_kit::i18n::tr("Disable Video"),
         MenuChoice::BypassEffects => backcord_iced_kit::i18n::tr("Bypass Effects"),
         MenuChoice::SelfDeafen => backcord_iced_kit::i18n::tr("Deafen"),
         MenuChoice::MoveTo => backcord_iced_kit::i18n::tr("Move to"),

@@ -11,6 +11,7 @@ use iced::{
 use crate::{
     app::Message,
     controls::{self, Check, Item, Light},
+    elide::elide,
     form,
     pictures::Icon,
     popover::{Popover, Side, Width},
@@ -164,7 +165,9 @@ pub(super) fn tag_picker<'a>(
     };
     face = face.push(ctx.look.glyph(Icon::ChevronDown, 14, ink2));
     let ink = inks.ink;
-    let chip = button(face)
+    // A button lays its content at its top: the row as tall as the chip
+    // centres it.
+    let chip = button(face.height(Length::Fill))
         .padding(Padding {
             left: 7.0,
             right: 10.0,
@@ -262,30 +265,29 @@ pub(super) fn tag_list<'a>(ctx: crate::ctx::Ctx<'a>, editor: &'a Editor) -> Elem
     ))
 }
 
-/// Above the editor's top left corner: an arrow and the profile edited,
-/// which opens the others, the main profile and each server's.
+/// Above the editor's top left corner, where the styles column isn't: an
+/// arrow and the profile edited, which opens the others.
 pub(super) fn profile_switch<'a>(
     ctx: crate::ctx::Ctx<'a>,
     editor: &'a Editor,
     core: &'a ProfileEditor,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let label = match &core.server {
-        Some(_) => core.server_name.clone(),
-        None => backcord_iced_kit::i18n::tr("Main Profile").to_owned(),
-    };
     let face = row![
         ctx.look.glyph(Icon::ArrowLeft, 16, theme.text),
-        text(label)
-            .size(14)
-            .font(crate::fonts::SEMIBOLD)
-            .color(theme.text)
-            .wrapping(text::Wrapping::None),
+        container(
+            elide(profile_label(core))
+                .size(14)
+                .font(crate::fonts::SEMIBOLD)
+                .color(theme.text)
+        )
+        .width(Length::Shrink)
+        .max_width(240),
         ctx.look.glyph(Icon::ChevronDown, 14, theme.secondary),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    let chip = button(face)
+    let chip = button(face.height(Length::Fill))
         .padding([0, 12])
         .height(32)
         .on_press(message(Event::Pop(Some(Pop::Profiles))))
@@ -294,6 +296,58 @@ pub(super) fn profile_switch<'a>(
             faded(theme.text, 0.12),
             8.0,
         ));
+    container(profiles_popover(ctx, editor, core, chip.into()))
+        .width(Length::Fill)
+        .align_x(Alignment::Start)
+        .into()
+}
+
+/// The styles column's head, as Discord's: the profile edited and its
+/// chevron, which opens the others; cut short with an ellipsis rather
+/// than reaching under the column's collapse.
+pub(super) fn side_switch<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    editor: &'a Editor,
+    core: &'a ProfileEditor,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let face = row![
+        container(
+            elide(profile_label(core))
+                .size(16)
+                .font(crate::fonts::SEMIBOLD)
+                .color(theme.text)
+        )
+        .width(Length::Shrink)
+        .max_width(170),
+        ctx.look.glyph(Icon::ChevronDown, 16, theme.text),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    let chip = button(face)
+        .padding([4, 6])
+        .on_press(message(Event::Pop(Some(Pop::Profiles))))
+        .style(controls::lit_style(None, faded(theme.text, 0.08), 6.0));
+    profiles_popover(ctx, editor, core, chip.into())
+}
+
+/// The profile edited, by name.
+fn profile_label(core: &ProfileEditor) -> String {
+    match &core.server {
+        Some(_) => core.server_name.clone(),
+        None => backcord_iced_kit::i18n::tr("Main Profile").to_owned(),
+    }
+}
+
+/// `face` opening the profiles to edit under it: the main one and each
+/// server's, the one edited checked.
+fn profiles_popover<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    editor: &'a Editor,
+    core: &'a ProfileEditor,
+    face: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
     let list = (editor.pop == Some(Pop::Profiles)).then(|| {
         let shown = core.server.as_deref();
         let mut entry = item(
@@ -341,13 +395,9 @@ pub(super) fn profile_switch<'a>(
             .style(controls::menu_panel(theme)),
         ))
     });
-    container(
-        Popover::new(chip, list, Side::Below)
-            .width(Width::Own(280.0))
-            .gap(4.0)
-            .outside(message(Event::Pop(None))),
-    )
-    .width(Length::Fill)
-    .align_x(Alignment::Start)
-    .into()
+    Popover::new(face, list, Side::Below)
+        .width(Width::Own(280.0))
+        .gap(4.0)
+        .outside(message(Event::Pop(None)))
+        .into()
 }

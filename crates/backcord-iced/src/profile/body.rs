@@ -820,6 +820,28 @@ pub(crate) fn profile_name<'a>(
     })
 }
 
+/// The name on one line of at most `room`: in its style where that fits,
+/// else plainly, cut short with an ellipsis.
+pub(crate) fn profile_name_cut<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    shown: &Shown,
+    size: f32,
+    ink: Color,
+    room: f32,
+) -> Element<'a, Message> {
+    styled_name(ctx, shown, size, room).unwrap_or_else(|| {
+        container(
+            crate::elide::elide(shown.look.profile().name.clone())
+                .size(size)
+                .font(BOLD)
+                .color(ink),
+        )
+        .width(Length::Shrink)
+        .max_width(room.max(0.0))
+        .into()
+    })
+}
+
 /// The name in its style, if it has one and it fits in `room`; a longer
 /// one is written plainly, to wrap.
 fn styled_name<'a>(

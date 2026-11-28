@@ -1,6 +1,7 @@
-//! My Account: this account's card with its profile and status, reconnect
-//! and sign out; and what the account's buttons do, the blocked list's
-//! Show more among them.
+//! Account Info: this account's card with its profile and status,
+//! reconnect and sign out, then for a Discord account its username, email,
+//! phone, age group and removal (`account_security.rs`); and what the
+//! account's buttons do, the blocked list's Show more among them.
 
 use backcord_core::{application::Action, chat::RelationshipChange};
 use iced::{
@@ -85,7 +86,7 @@ impl<'a> Page<'a> {
             .align_y(Alignment::Center),
         );
         let mut parts = vec![
-            form::title(theme, backcord_iced_kit::i18n::tr("My account")),
+            form::title(theme, backcord_iced_kit::i18n::tr("Account Info")),
             card,
         ];
         if let Some(storage) = state.storage {
@@ -156,7 +157,7 @@ impl<'a> Page<'a> {
         buttons.push(sign_out.into());
         parts.push(form::buttons(buttons));
         if linked || state.preview {
-            parts.extend(self.account_security());
+            parts.extend(self.account_info());
         }
         form::page(parts)
     }

@@ -1,17 +1,14 @@
 <p align="center">
-  <img src="docs/images/backcord-readme.png" width="320" alt="BACKCORD">
+  <img src="docs/images/readme-banner.jpg" width="100%" alt="BACKCORD: il client Discord senza limiti">
 </p>
 
-<h1 align="center">BACKCORD</h1>
+<p align="center">
+  <a href="https://github.com/Spike848/BACKCORD/releases/latest"><img src="docs/images/download-button.png" width="440" alt="Scarica BACKCORD"></a>
+</p>
 
 <p align="center">
   <b>Un client Discord nativo, scritto in Rust, senza browser dentro.</b><br>
-  Leggero, veloce, con voce, video, dirette e funzioni aggiuntive integrate.
-</p>
-
-<p align="center">
-  <a href="https://github.com/Spike848/BACKCORD/releases/latest"><b>⬇ Scarica per Windows</b></a>
-  &nbsp;·&nbsp;
+  Leggero, veloce, con voce, video, dirette e funzioni aggiuntive integrate.<br>
   <a href="https://discord.gg/backdoor666"><b>💬 Server Discord di BACKCORD</b></a>
 </p>
 
@@ -34,34 +31,42 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.6.4
+## Novità della 1.6.5
 
-- **Trova una conversazione**: il nuovo tasto sopra Amici (e Ctrl+K) cerca le
-  persone anche nei server in comune, come Discord, con foto profilo, nome e
-  tag del server; trova anche chi ha un nome con lettere decorate (es. 𝖊𝖒𝖆) o
-  si cerca per username. La barra in alto ora si chiama "Trova dm".
-- **Ctrl+R riavvia BACKCORD** quando la finestra è attiva.
-- **Effetti sul tuo microfono**, in Voce e video e nel menu rapido del
-  microfono: allargamento stereo con intensità, panning sinistra/destra,
-  profondità in bit e frequenza di campionamento (per le voci "da vecchio
-  videogioco") e intonazione in semitoni. Lo stereo lo sente chi usa BACKCORD
-  o l'app desktop di Discord; da browser e telefono Discord lo riduce a mono.
-- **Test microfono nel menu rapido**, sulla riga del livello di ingresso: ti
-  senti come ti sentono gli altri, effetti compresi.
-- **Soppressione del rumore Estrema**: va oltre Massima nelle stanze rumorose,
-  con DeepFilterNet e con RNNoise.
-- **Stream**: col tasto destro su chi è in diretta puoi silenziare la sua
-  stream; quando vai in diretta puoi scegliere di non condividere l'audio,
-  anche a diretta in corso.
-- **Silenzia e rendi sordo sul server da chat e lista membri**: col tasto
-  destro su una menzione o su un membro, se hai il permesso. Se la persona non
-  è in vocale, il comando parte appena entra.
-- **Telecamere**: riempiono il riquadro senza bande nere, e una telecamera che
-  non arriva rientrando in vocale viene richiesta di nuovo da sola.
-- **Più veloce e leggero**: risposte di Discord compresse, gateway in zstd come
-  l'app desktop, avatar e icone in WebP, connessione tenuta aperta, meno
-  latenza sul gateway, immagini rimpicciolite più nitide e colori del video più
-  puliti. Su Windows l'errore 10055 non interrompe più chiamate e stream.
+- **Un look nuovo, ispirato a Discord Phoenix**: icone ridisegnate in tutti i
+  temi e le animazioni di Phoenix (finestre, impostazioni, barra dei server,
+  pulsanti della chiamata), attive di base e da spegnere in Temi. Il pannello
+  in basso a sinistra è un'unica scheda con chiamata e account, la targhetta
+  arriva fino agli angoli, e i menu del tasto destro sono divisi in sezioni
+  che si chiudono.
+- **Quattro temi nuovi**: Inferno Red, Cyberpunk Purple, Premium Gold e Frost
+  Blue, ognuno col suo logo e i suoi colori anche nei cerchi di chi parla.
+  "Discord" diventa **Discord Phoenix**, coi colori presi dall'app; Vencord e
+  Testcord vanno in pensione. Scegliendo un tema predefinito tutta la sezione
+  Temi torna com'era.
+- **Editor del profilo** a tre colonne come su Discord, e **schermata di
+  accesso** nuova con l'accesso col codice QR e, sotto "oppure", **Accedi con
+  token**.
+- **Videochiamate**: mentre una telecamera arriva si vede l'animazione di
+  caricamento, poi il video compare in dissolvenza; i riquadri scivolano
+  quando qualcuno entra o esce; il bordo di chi parla segue gli angoli del
+  video. Col tasto destro su una persona c'è **Disattiva video**: smetti di
+  vederla e di riceverla, e la scelta resta.
+- **Stream**: nuova opzione **Mostra cursore**, anche a diretta in corso.
+- **Soundboard**: casella di ricerca per nome ed emoji.
+- **Account**: le sezioni Informazioni sull'account, Password e sicurezza e
+  Stato dell'account come su Discord, più **Collegamenti** e **App
+  autorizzate**.
+- **Inoltro dei messaggi**, regole **AutoMod**, **eventi programmati**,
+  **creare un server** da zero o da un modello, thread e forum più completi.
+- **Cornici del profilo** anche nel profilo a destra dei messaggi diretti, e
+  **avatar e banner animati** di nuovo in movimento.
+- **Cache delle immagini più leggera**, a due livelli come Phoenix: le
+  miniature non vengono più cancellate dalle immagini grandi, lo spazio usato
+  ha un tetto (da 256 MB a 4 GB) e in Avanzate c'è **Svuota cache**.
+- Correzioni: testi centrati nei pulsanti, intestazioni allineate, nomi e
+  bollini LIVE che restano dentro i riquadri, spunte bianche visibili, il file
+  di log che non si ferma più dopo 4 MB.
 
 ## Cosa fa
 
@@ -83,7 +88,7 @@ cifrata.
   in testo (TXT), pagina web (HTML) o JSON; tutta la chat, gli ultimi N messaggi o da
   una data, con gli allegati come link o senza. Mostra quanti messaggi ha scaricato,
   si può fermare e salva il file in Download (o dove scegli)
-- Temi **BACKDOOR** (nero e rosso), **Discord**, **Vencord** e **Testcord**, con editor per creare i tuoi temi
+- Temi **BACKDOOR** (predefinito, nero e rosso), **Discord Phoenix**, **Inferno Red**, **Cyberpunk Purple**, **Premium Gold** e **Frost Blue**, con editor per creare i tuoi temi
 
 ### Funzioni aggiuntive
 

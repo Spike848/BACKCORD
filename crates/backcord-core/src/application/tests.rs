@@ -333,6 +333,8 @@ mod expressions;
 mod forwarding;
 mod kept_pictures;
 #[cfg(feature = "discord")]
+mod linked;
+#[cfg(feature = "discord")]
 mod links;
 mod media;
 mod mentions;

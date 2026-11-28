@@ -24,6 +24,7 @@ const GENERAL: &str = "discord:10:11";
 /// channel chosen from it.
 fn open(app: &mut App) {
     let _ = crate::place_menus::open_place_menu(app, GENERAL, Point::new(120.0, 100.0), false);
+    crate::menu_folds::unfold_all(app);
     interact(app, |ui| {
         ui.click("Edit channel").expect("Edit channel");
     });

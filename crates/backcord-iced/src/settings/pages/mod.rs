@@ -18,6 +18,7 @@ mod account;
 pub(super) use account::BLOCKED_STEP;
 pub mod account_security;
 pub use account_security::SecurityEvent;
+mod account_status;
 mod advanced;
 mod devices;
 mod discord;
@@ -25,6 +26,8 @@ pub use discord::blocked_pictures;
 mod extras;
 pub use extras::{Extra, auto_delete, emulate_platform, fake_nitro, relationship_notifier};
 mod games;
+mod linked;
+pub use linked::app_pictures;
 mod messages;
 mod notifications;
 mod security;
@@ -66,6 +69,11 @@ pub enum Pref {
     CloseToTray(bool),
     MultipleWindows(bool),
     DeveloperMode(bool),
+    /// The bytes the pictures kept on disk may take, from
+    /// `backcord_core::media_cache::BUDGETS`.
+    MediaBudget(u64),
+    /// Delete the pictures kept on disk.
+    ClearMedia,
     ShowHiddenChannels(bool),
     SyncReads(bool),
     HideBlocked(bool),
@@ -73,6 +81,7 @@ pub enum Pref {
     Nightlies(bool),
     StartOnSignIn(bool),
     SystemTitleBar(bool),
+    PhoenixAnimations(bool),
     /// The neon glow's slider, 0 to 100, and whether it's let go of.
     NeonGlow(u32, bool),
     /// The corners' roundness slider, 0 to 200, and whether let go of.
@@ -336,6 +345,10 @@ impl Settings {
                 cx.layout.developer_mode = on;
                 cx.keep("developer_mode", on);
             }
+            // The cache keeps its size beside its files, which it reads as
+            // it opens, before the window's settings.
+            Pref::MediaBudget(bytes) => backcord_core::media_cache::set_budget(bytes),
+            Pref::ClearMedia => backcord_core::media_cache::clear(),
             Pref::ShowHiddenChannels(on) => {
                 prefs.show_hidden_channels = on;
                 cx.keep("show_hidden_channels", on);
@@ -373,6 +386,11 @@ impl Settings {
                 cx.layout.system_title_bar = Some(on);
                 cx.keep("system_title_bar", on);
                 cx.request(Request::TitleBar(on));
+            }
+            Pref::PhoenixAnimations(on) => {
+                prefs.phoenix_animations = Some(on);
+                backcord_iced_kit::widgets::motion::set_phoenix(on);
+                cx.keep("phoenix_animations", on);
             }
             Pref::NeonGlow(value, done) => {
                 let percent = value.min(100) as u8;

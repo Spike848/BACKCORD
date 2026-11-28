@@ -101,7 +101,13 @@ channel's name, a close button, its messages and its composer, the stage
 narrower beside it. The header's chat button opens and closes it, lit
 while it shows. A right click on
 a row opens its menu (`place_menus.rs`), built from the core's
-`menu_choices`, at the pointer, each row with its icon. A server's
+`menu_choices`, at the pointer, each row with its icon, folded into
+sections as [the kit](kit.md) says: a server's keeps Mark as read and
+Invite to server on top and Leave server at its foot, with Notifications
+(mute, notification settings, Show all and Hide muted channels), Server
+(Server settings, Edit server profile, Create channel and category) and
+More (Permissions Viewer, Cancella tutto, Export Chat, View Icon and
+Banner, Copy link and ID) folded between. A server's
 menu mutes it (for a time, in a submenu, or until it's turned back on
 with a click on the row itself) or unmutes it, saying until when; its
 Notification settings' submenu picks the level and ticks Suppress
@@ -177,7 +183,9 @@ asked for only while the server is open; Invite people beside the name for
 those who may invite; under it, while the server shows its Boost progress
 bar, the Boost Goal pill (its boosts of 33, filled in pink). The banner
 stays behind the header and the list's top, and the list scrolls over it
-as it fades out, as Discord's; once it's gone the header has its line.
+as it fades out, as Discord's; once it's gone the header has its line,
+level with the line under the conversation's header: both headers are
+`header::HEIGHT` tall over it.
 The list's first rows, which scroll with the channels: room for the
 banner, then, on a server with events or one where this account may
 create them, the "N Events" row, Channels & Roles where the server has
@@ -190,26 +198,40 @@ server's name has Discord's green badge before it
 Community badge, and another at Boost level 1 to 3 has the level, its
 number in a scallop, before the name.
 
-The account's card (`account.rs`) spans the foot of both: the avatar with
+The account's card (`account.rs`) spans the foot of both, 8 px in from
+their edges and 8 px below the list, as Discord Phoenix's: the sidebar's
+ground goes on down behind it (`App::view`), so beside its right is the
+sidebar's, as over it, and its right edge is where the channel rows'
+end (both 8 px in); the dock's lines are whole pixels, so its top edge is
+as crisp as its foot. One card on the raised ground in a faint
+edge, 8 px round, the call's dock at its top while this account is in a
+call (a line between), then the account's 56 px row: the 32 px avatar with
 its decoration and presence, in a green ring while the microphone carries
 voice in a call (without a Discord presence, in the preview or a Matrix
 build, a dot instead: the accent in the preview, green online, grey
 offline), the name and status (the username under the
-pointer), with the account's nameplate filling the card (`PlateRow::account`:
-.4 strong, .6 and playing under the pointer, its palette from .1 to .4), and
+pointer; in a call, a green speaker first), with the account's nameplate
+covering the row out to the inside of the card's edge, cut from its
+picture's middle (`members::account_plate_covering`, `PlateRow::account`:
+.4 strong, .6 and playing under the pointer, its palette from .1 to .4):
+its foot's corners, and its top's out of a call, are the card's at every
+Corner roundness, less the 1 px edge (`account::inside_edge`), and,
+under the call's line, its top is square. The plate's width is the card's
+(`account::row_width`, from the rail's and the sidebar's), so a sidebar
+dragged wider takes a new cut. The row ends with
 the mic, headphones and Settings. The avatar and the name open the
 status's popover once Discord is linked. The mic and headphones mute and
 deafen in a call, greyed while it joins or leaves; out of
-one they set whether the next call starts unmuted or deafened. The carets
-beside the mic and headphones open the input and output menus, and a muted
-or deafened one sits on a dark ground with a faint seam before its caret. Settings
+one they set whether the next call starts unmuted or deafened. Each is joined
+to the caret that opens its input or output menu, each half lit on its own
+under the pointer, and a muted or deafened one's halves sit on a red wash
+with the glyphs red. Settings
 open on the section they last showed (`Window::settings_section`), My
 Account at first. While
 BACKCORD is offline (not in the preview), Reconnect stands before Settings
 and connects again at once (`Action::RetrySync`), greyed while a sync
 runs. The call's
-dock sits above the card while this account is in a call (see
-[calls](calls.md)).
+dock is described with [calls](calls.md).
 
 In a voice channel someone is in, each person's row shows them speaking
 (a green ring), muted or deafened, and LIVE while they stream, which

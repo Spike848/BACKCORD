@@ -12,8 +12,8 @@ use iced::{
 use iced_test::simulator::click;
 
 use super::{
-    at_top, change, drawn, interact, long_history, numbered, present, preview, right_click,
-    scroll_up, shows, starting,
+    at_top, centred_in_button, change, drawn, interact, long_history, numbered, present, preview,
+    right_click, scroll_up, shows, starting,
 };
 use crate::{app::Message, composer::COMPOSER};
 
@@ -335,6 +335,31 @@ fn a_window_of_older_messages_ends_with_newer_messages_loading_or_failed() {
     });
     assert!(!shows(&app, "Newer messages"));
     assert_eq!(*app.timeline.heights.last().expect("rows"), height);
+}
+
+/// The bar over a window of older messages: its words and its button's
+/// label share one middle, as Discord's do, the label in its button's.
+#[test]
+fn the_present_bar_lines_its_words_up_with_its_button() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| state.detached = true);
+    let window = iced::Rectangle::with_size(app.shell.frame);
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), window.size(), app.view());
+    let words = ui
+        .find("You're viewing older messages")
+        .expect("the words")
+        .bounds();
+    let label = ui.find("Jump to present").expect("the button").bounds();
+    assert!(
+        (words.center_y() - label.center_y()).abs() < 0.5,
+        "{words:?} and {label:?} share a middle"
+    );
+    assert!(
+        (words.height - label.height).abs() < 0.5,
+        "one size, so one baseline"
+    );
+    centred_in_button(&app, "Jump to present", true);
 }
 
 #[test]

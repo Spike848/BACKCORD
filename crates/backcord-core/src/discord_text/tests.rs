@@ -940,6 +940,77 @@ async fn until<T>(
     .expect("timed out waiting for Discord")
 }
 
+/// The sign-in card's "Log in with token": the window's click links with
+/// the token through `discord_link`, and the fake's token signs in.
+#[test]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+fn the_sign_in_cards_token_links_the_account() {
+    assert!(
+        backcord_discord::client::test_server().is_some(),
+        "set BACKCORD_DISCORD_TEST_SERVER to the fake Discord"
+    );
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let token = backcord_discord::token::load().expect("the fake's token");
+    let runtime = crate::runtime::BackgroundRuntime::new().expect("a runtime");
+    let (_task, mut progress) = crate::discord_link::start(&runtime, Some(token));
+    assert_eq!(
+        progress.blocking_recv(),
+        Some(crate::discord_link::Progress::Linked)
+    );
+}
+
+/// The profile beside a DM with Dave, who wears a frame: the panel's
+/// command asks for it, and its layers come with the profile or after it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_dm_panels_profile_brings_its_frame() {
+    const DAVE: &str = "1400000000000000004";
+    let discord = fake_discord().await;
+    let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let mut channels = Channels::default();
+    command(
+        Command::Discord(DiscordCommand::Profile {
+            room: discord::room_id(discord::DM_GUILD, "1400000000000000122"),
+            user: DAVE.into(),
+            effect: false,
+            frame: true,
+        }),
+        Ok(&discord),
+        &mut channels,
+        &done,
+        &events,
+    );
+    // The profile's task sends straight to the window, with no work to finish.
+    let frame = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match received.recv().await.expect("the profile answers") {
+                Event::Profile {
+                    user,
+                    result: Ok(profile),
+                } if user == DAVE && !profile.frame.is_empty() => break profile.frame,
+                Event::ProfileFrame { user, frame } if user == DAVE => break frame,
+                Event::Profile {
+                    result: Err(error), ..
+                } => panic!("{error}"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for the frame");
+    let kinds: Vec<_> = frame
+        .iter()
+        .map(|layer| (layer.kind.as_str(), layer.front))
+        .collect();
+    assert_eq!(kinds, [("border", false), ("staple", true)]);
+    assert!(frame.iter().all(|layer| {
+        layer
+            .src
+            .contains("/collectibles-shop/1500000000000000011/")
+    }));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn the_sticker_picker_lists_the_servers_own_stickers() {

@@ -125,7 +125,7 @@ Attach files	Allega file
 Audit Log	Registro eventi
 Author Type	Tipo di autore
 Automatically move members to this channel and mute them when they have been idle for longer than the inactive timeout. This does not affect browsers.	Sposta automaticamente i membri in questo canale e li silenzia quando restano inattivi oltre il tempo limite. Non riguarda i browser.
-Avatar & Decoration	Avatar e decorazione
+Avatar & Decorations	Avatar e decorazioni
 Average ping:	Ping medio:
 BOOSTER	BOOSTER
 Back	Indietro
@@ -202,7 +202,7 @@ Colours and effects don't show in servers, and may look different across Discord
 Confirm	Conferma
 Connected on another client	Connesso su un altro client
 Connection	Connessione
-Connections	Connessioni
+Connections	Collegamenti
 Copy	Copia
 Copy ID	Copia ID
 Copy Image	Copia immagine
@@ -642,7 +642,7 @@ Private Channel	Canale privato
 Private Profile	Profilo privato
 Private Thread	Thread privato
 Profile	Profilo
-Profile Effect & Frame	Effetto e cornice del profilo
+Profile Effects & Frames	Effetti e cornici del profilo
 Protip:	Consiglio:
 Push to talk	Push to talk
 Push to talk release delay	Ritardo di rilascio del push to talk
@@ -942,6 +942,8 @@ Use permissions to customize who can do what in this channel.	Usa i permessi per
 Use roles to group your server members and assign permissions.	Usa i ruoli per raggruppare i membri del server e assegnare permessi.
 Use server default	Usa il predefinito del server
 Use the system title bar	Usa la barra del titolo di sistema
+Phoenix animations	Animazioni Phoenix
+Popups, Settings and the server list's pill move as in Discord's Phoenix client: dialogs and profiles grow in over 190 ms, Settings over 140 ms, the pill over 175 ms. Off, BACKCORD's own.	Popup, Impostazioni e la pillola della lista dei server si muovono come nel client Phoenix di Discord: finestre e profili si aprono in 190 ms, le Impostazioni in 140 ms, la pillola in 175 ms. Disattivate, restano quelle di BACKCORD.
 Use your authenticator app	Usa la tua app di autenticazione
 Use your existing Matrix account.	Usa il tuo account Matrix esistente.
 Use your password	Usa la tua password
@@ -1545,9 +1547,7 @@ You're already in {}. Leave it and join {}? You'll join muted.	Sei già in {}. V
 You're already in {}. Leave it and join {}?	Sei già in {}. Vuoi uscire ed entrare in {}?
 You may notice delayed audio at 250 ms or higher. If the problem persists, disconnect and try again.	Potresti notare un ritardo nell'audio a 250 ms o più. Se il problema persiste, disconnettiti e riprova.
 You may notice delayed audio at 250 ms or higher. If the problem persists, disconnect and try again. You may sound robotic if your packet loss rate is over 10%.	Potresti notare un ritardo nell'audio a 250 ms o più. Se il problema persiste, disconnettiti e riprova. La tua voce potrebbe sembrare robotica se la perdita di pacchetti supera il 10%.
-{} · Sample	{} · Esempio
-{} · End-to-end encrypted	{} · Crittografia end-to-end
-{} · Secure connection	{} · Connessione sicura
+Sample	Esempio
 Streaming to {} · {} watching	In streaming su {} · {} spettatori
 Streaming to {}	In streaming su {}
 Calling {}...	Chiamata a {}...
@@ -1710,6 +1710,8 @@ less than a minute	meno di un minuto
 Frequently Used	Usate spesso
 Find an emoji	Trova un'emoji
 No emoji match "{}".	Nessuna emoji corrisponde a "{}".
+No sounds match "{}".	Nessun suono corrisponde a "{}".
+Find the perfect sound	Trova il suono perfetto
 Pick an emoji for your message.	Scegli un'emoji per il tuo messaggio.
 Pick an emoji to react with.	Scegli un'emoji con cui reagire.
 Pick an emoji for your status.	Scegli un'emoji per il tuo stato.
@@ -4398,3 +4400,196 @@ Passwords do not match!	Le password non coincidono!
 Not a well formed email address.	Indirizzo email non valido.
 The preview can't change a Discord account.	L'anteprima non può modificare un account Discord.
 Couldn't list your devices: {}	Impossibile elencare i tuoi dispositivi: {}
+Remove attachment	Rimuovi allegato
+Keep attachment	Mantieni allegato
+Account Info	Informazioni account
+Password & Security	Password e sicurezza
+Account Status	Stato dell'account
+UNCLAIMED ACCOUNT	ACCOUNT NON RIVENDICATO
+Please add an email and password to claim your account before it's lost.	Aggiungi un'email e una password per rivendicare il tuo account prima di perderlo.
+Claim Account	Rivendica account
+We can't reach your email which could impact access to your account.	Non riusciamo a raggiungere la tua email e questo potrebbe compromettere l'accesso al tuo account.
+Change Email	Cambia email
+UNVERIFIED EMAIL	EMAIL NON VERIFICATA
+Please check your email and follow the instructions to verify your email. If you did not receive an email or if it expired, you can resend one.	Controlla la tua email e segui le istruzioni per verificarla. Se non hai ricevuto l'email o è scaduta, puoi inviarne un'altra.
+Resend Verification Email	Invia di nuovo l'email di verifica
+You haven't added an email yet.	Non hai ancora aggiunto un'email.
+You haven't added a phone number yet.	Non hai ancora aggiunto un numero di telefono.
+PHONE NUMBER	NUMERO DI TELEFONO
+ACCOUNT REMOVAL	RIMOZIONE ACCOUNT
+DISABLE YOUR ACCOUNT	DISATTIVA IL TUO ACCOUNT
+Temporarily disable your account.	Disattiva temporaneamente il tuo account.
+Disable Account	Disattiva account
+CLOSE YOUR ACCOUNT	CHIUDI IL TUO ACCOUNT
+Permanently close your account.	Chiudi definitivamente il tuo account.
+Delete Account	Elimina account
+Adult	Adulto
+Assigned by Discord.	Assegnato da Discord.
+Teen	Adolescente
+Unconfirmed	Non confermato
+AGE GROUP	FASCIA D'ETÀ
+Learn more	Scopri di più
+Confirm Age	Conferma età
+Update Age	Aggiorna età
+We use age groups to determine access to certain experiences.	Usiamo le fasce d'età per stabilire l'accesso a determinate esperienze.
+Link a Discord account to see this page.	Collega un account Discord per vedere questa pagina.
+MULTI-FACTOR AUTHENTICATION	AUTENTICAZIONE A PIÙ FATTORI
+SECURITY KEYS	CHIAVI DI SICUREZZA
+Use your fingerprint, face, screenlock, or security key when logging in.	Usa l'impronta, il volto, il blocco schermo o una chiave di sicurezza per accedere.
+Security key	Chiave di sicurezza
+Last used {}	Ultimo uso: {}
+Passkeys and security keys aren't available in this app yet. Add one in Discord's web app.	Passkey e chiavi di sicurezza non sono ancora disponibili in questa app. Aggiungine una dall'app web di Discord.
+Open Discord	Apri Discord
+AUTHENTICATOR APP	APP DI AUTENTICAZIONE
+SMS AUTHENTICATION	AUTENTICAZIONE VIA SMS
+Phone number ending in ****{}	Numero di telefono che termina con ****{}
+You must add an email to your account to enable SMS authentication.	Per attivare l'autenticazione via SMS devi aggiungere un'email al tuo account.
+Add a phone number to your account to enable SMS authentication.	Aggiungi un numero di telefono al tuo account per attivare l'autenticazione via SMS.
+Let Discord text a code to your phone when you can't use your authenticator app.	Lascia che Discord ti invii un codice via SMS quando non puoi usare l'app di autenticazione.
+Enable SMS Authentication	Attiva autenticazione via SMS
+BACKUP CODES	CODICI DI BACKUP
+These codes will allow you to enter your account if you lose your authenticator app. Protect them like you would protect your password. Do not share them with anyone, and keep them somewhere safe.	Questi codici ti permettono di entrare nel tuo account se perdi l'app di autenticazione. Proteggili come proteggeresti la password: non condividerli con nessuno e conservali in un posto sicuro.
+Claim your account	Rivendica il tuo account
+Claim your account by entering an email and password.	Rivendica il tuo account inserendo un'email e una password.
+Discord sends a new link to verify your email address. Didn't get the email? Make sure to check your spam folder.	Discord invia un nuovo link per verificare il tuo indirizzo email. Non hai ricevuto l'email? Controlla la cartella spam.
+Verify your phone number	Verifica il tuo numero di telefono
+Enter the 6 digit code we sent to your phone.	Inserisci il codice a 6 cifre che abbiamo inviato al tuo telefono.
+Enter your password to confirm changes.	Inserisci la password per confermare le modifiche.
+Enter a phone number	Inserisci un numero di telefono
+You will receive a text message with a verification code. Your phone number can be used to verify one Discord account at a time and is only used for verification and login.	Riceverai un SMS con un codice di verifica. Il tuo numero può verificare un solo account Discord alla volta e serve solo per la verifica e l'accesso.
+Phone Number	Numero di telefono
+Remove phone number	Rimuovi numero di telefono
+Removing your phone number will disable SMS backup for two-factor authentication. Enter your password to confirm changes.	Rimuovendo il numero di telefono disattivi il backup via SMS dell'autenticazione a due fattori. Inserisci la password per confermare le modifiche.
+Discord can then text a code to your phone when you can't use your authenticator app. Enter your password to confirm changes.	Discord potrà inviarti un codice via SMS quando non puoi usare l'app di autenticazione. Inserisci la password per confermare le modifiche.
+Enable	Attiva
+Remove SMS Authentication	Rimuovi autenticazione via SMS
+This removes the ability to log in with an authentication code through SMS. Are you sure you want to remove this?	Così non potrai più accedere con un codice di autenticazione via SMS. Vuoi davvero rimuoverla?
+Remove security key	Rimuovi chiave di sicurezza
+Remove {} from your account? You won't be able to log in with it anymore.	Rimuovere {} dal tuo account? Non potrai più usarla per accedere.
+I didn't violate the policy	Non ho violato la regola
+The policy is too strict or unfair	La regola è troppo severa o ingiusta
+I don't agree with the penalty	Non sono d'accordo con la sanzione
+Something else	Altro
+Request a review	Richiedi una revisione
+Why are you asking for a review?	Perché richiedi una revisione?
+What would you like us to know?	Cosa vorresti farci sapere?
+Your request will be sent to our team. Violations will stay on your account until they expire or are removed after review.	La tua richiesta sarà inviata al nostro team. Le violazioni restano sul tuo account finché non scadono o non vengono rimosse dopo la revisione.
+Confirm age group	Conferma la fascia d'età
+Discord confirms your age group with a partner, on a page that opens in your browser.	Discord conferma la tua fascia d'età tramite un partner, in una pagina che si apre nel browser.
+Disable account	Disattiva account
+Are you sure that you want to disable your account? This will immediately log you out and make your account inaccessible to anyone.	Vuoi davvero disattivare il tuo account? Verrai disconnesso subito e il tuo account non sarà accessibile a nessuno.
+Delete account	Elimina account
+Are you sure that you want to delete your account? This will immediately log you out of your account and you will not be able to log in again.	Vuoi davvero eliminare il tuo account? Verrai disconnesso subito e non potrai più accedere.
+Something went wrong...	Qualcosa è andato storto...
+Your account is all good	Il tuo account è a posto
+Thank you for upholding Discord's Terms of Service and Community Guidelines. If you have a violation, it will appear here.	Grazie per rispettare i Termini di servizio e le Linee guida della community di Discord. Se hai una violazione, comparirà qui.
+Your account is limited	Il tuo account è limitato
+You may lose access to some parts of Discord if you break the rules again.	Potresti perdere l'accesso ad alcune parti di Discord se infrangi di nuovo le regole.
+Your account is very limited	Il tuo account è molto limitato
+You can't use some parts of Discord. You may be suspended if you break the rules again.	Non puoi usare alcune parti di Discord. Potresti essere sospeso se infrangi di nuovo le regole.
+Your account is at risk	Il tuo account è a rischio
+You broke Discord's rules. You will be permanently suspended if you break them again.	Hai infranto le regole di Discord. Verrai sospeso definitivamente se le infrangi di nuovo.
+Your account is suspended	Il tuo account è sospeso
+Due to serious policy violations, your account is permanently suspended. You can no longer use Discord.	A causa di gravi violazioni delle regole, il tuo account è sospeso definitivamente. Non puoi più usare Discord.
+Terms of Service	Termini di servizio
+Community Guidelines	Linee guida della community
+ACTIVE VIOLATIONS — {}	VIOLAZIONI ATTIVE — {}
+These affect your account status until they expire.	Influiscono sullo stato del tuo account finché non scadono.
+Your account doesn't have any active violations. If you break Discord's rules, we'll let you know about it here.	Il tuo account non ha violazioni attive. Se infrangi le regole di Discord, te lo diremo qui.
+EXPIRED VIOLATIONS — {}	VIOLAZIONI SCADUTE — {}
+These no longer affect your account status.	Non influiscono più sullo stato del tuo account.
+Your account doesn't have any expired violations.	Il tuo account non ha violazioni scadute.
+Learn how Discord enforces its rules	Scopri come Discord applica le sue regole
+Your server {} broke Discord's rules for {}	Il tuo server {} ha infranto le regole di Discord per {}
+You broke Discord's rules for {}	Hai infranto le regole di Discord per {}
+WHAT THIS MEANS FOR YOU	COSA SIGNIFICA PER TE
+This violation affects your account status until {}	Questa violazione influisce sullo stato del tuo account fino al {}
+Did we make a mistake?	Abbiamo sbagliato?
+Let us know	Faccelo sapere
+Confirm you meet the minimum age requirement in your region	Conferma di avere l'età minima richiesta nel tuo paese
+You requested a review of this violation.	Hai richiesto una revisione di questa violazione.
+Discord reviewed this violation and kept it.	Discord ha esaminato questa violazione e l'ha mantenuta.
+Discord removed this violation after a review.	Discord ha rimosso questa violazione dopo una revisione.
+This violation can't be reviewed.	Questa violazione non può essere revisionata.
+Learn more about this policy	Scopri di più su questa regola
+DEVICES	DISPOSITIVI
+Enter the number with its country code, such as +39 333 123 4567.	Inserisci il numero con il prefisso internazionale, ad esempio +39 333 123 4567.
+Must be 1000 or fewer in length.	Deve essere lungo al massimo 1000 caratteri.
+Discord's age check opened in your browser. Your age group changes once it's done.	La verifica dell'età di Discord si è aperta nel browser. La tua fascia d'età cambia quando è completata.
+Your account is claimed. Discord sends a link to verify your email.	Il tuo account è stato rivendicato. Discord invia un link per verificare la tua email.
+Discord sent the verification link again. Check your email.	Discord ha inviato di nuovo il link di verifica. Controlla la tua email.
+Your phone number was added.	Il tuo numero di telefono è stato aggiunto.
+Your phone number was removed.	Il tuo numero di telefono è stato rimosso.
+SMS authentication is on.	L'autenticazione via SMS è attiva.
+SMS authentication is off.	L'autenticazione via SMS è disattivata.
+The security key was removed.	La chiave di sicurezza è stata rimossa.
+Your review request was sent.	La tua richiesta di revisione è stata inviata.
+Couldn't read your account: {}	Impossibile leggere il tuo account: {}
+Couldn't read your account status: {}	Impossibile leggere lo stato del tuo account: {}
+In order to delete or disable your account you must first transfer ownership of all servers that you own.	Per eliminare o disattivare il tuo account devi prima trasferire la proprietà di tutti i server che possiedi.
+Activities & Authorizations	Attività e Autorizzazioni
+Authorized Apps	App autorizzate
+These are accounts from other platforms. Connecting them here can unlock new features on Discord, like the ability to share what you're currently listening to, get paid safely and securely, and more.	Questi sono account di altre piattaforme. Collegarli qui può sbloccare nuove funzioni su Discord, come mostrare cosa stai ascoltando, ricevere pagamenti in modo sicuro e altro ancora.
+ADD CONNECTION	AGGIUNGI COLLEGAMENTO
+Refresh	Aggiorna
+No Connections	Nessun collegamento
+Connect your accounts to unlock special Discord integrations	Collega i tuoi account per sbloccare integrazioni speciali di Discord
+This account has been revoked.	L'accesso a questo account è stato revocato.
+Display on profile	Mostra sul profilo
+Display details on profile	Mostra i dettagli sul profilo
+Display {} as your status	Mostra {} come tuo stato
+Sync friends to Discord	Sincronizza gli amici con Discord
+These include third-party services you've given permission to access your Discord account. You can review what each app can do and revoke access anytime.	Sono i servizi di terze parti a cui hai dato il permesso di accedere al tuo account Discord. Puoi vedere cosa può fare ciascuna app e revocarne l'accesso quando vuoi.
+No Authorized Apps	Nessuna app autorizzata
+Enhance your Discord experience by authorizing and integrating third-party services	Migliora la tua esperienza su Discord autorizzando e integrando servizi di terze parti
+Authorized on {}	Autorizzata il {}
+Deauthorize	Revoca autorizzazione
+PERMISSIONS	PERMESSI
+Unlink {}	Scollega {}
+You will no longer be able to access features of the "{}" connection on your Discord account. You will also be removed from servers that require it.	Non potrai più usare le funzioni del collegamento "{}" sul tuo account Discord. Verrai anche rimosso dai server che lo richiedono.
+Unlink	Scollega
+Deauthorize Application	Revoca autorizzazione all'applicazione
+This action will remove the link between your Discord account and {}	Questa azione rimuoverà il collegamento tra il tuo account Discord e {}
+Couldn't read your connections: {}	Impossibile leggere i tuoi collegamenti: {}
+Couldn't read your authorized apps: {}	Impossibile leggere le tue app autorizzate: {}
+Manage	Gestisci
+Media	Media
+Moderation	Moderazione
+Disable Video	Disattiva video
+Enable Video	Attiva video
+Video connected	Video connesso
+Banner Color	Colore del banner
+Add Connection	Aggiungi collegamento
+Level up your look, only with Nitro	Migliora il tuo look, solo con Nitro
+Welcome back!	Bentornato!
+We're so excited to see you again!	Siamo felici di rivederti!
+Email or phone number	Email o numero di telefono
+Forgot your password?	Hai dimenticato la password?
+Log In	Accedi
+Need an account?	Ti serve un account?
+Register	Registrati
+Log in with QR Code	Accedi con codice QR
+Scan this with the Discord mobile app to log in instantly.	Inquadralo con l'app mobile di Discord per accedere all'istante.
+or	oppure
+Log in with token	Accedi con token
+Token	Token
+Anyone with your token can use your account. Paste it only here, and never share it.	Chiunque abbia il tuo token può usare il tuo account. Incollalo solo qui e non condividerlo mai.
+BACKCORD isn't affiliated with Discord in any way: they're two different clients, each able to do different things.	BACKCORD non è in alcun modo affiliato a Discord: sono due client diversi, con potenzialità differenti.
+© BACKDOOR™ All rights reserved.	© BACKDOOR™ Tutti i diritti riservati.
+Linking {}. Tap Log In on your phone to finish.	Collego {}. Tocca Accedi sul telefono per finire.
+Show cursor	Mostra cursore
+Your pointer shows in the stream	Il tuo puntatore si vede nella trasmissione
+From the next time you go live	Dalla prossima volta che vai in diretta
+SCREEN SHARE	CONDIVISIONE SCHERMO
+Your pointer shows in the screen or window you stream. A change while streaming applies at once.	Il tuo puntatore si vede nello schermo o nella finestra che trasmetti. Una modifica durante la diretta vale subito.
+Your pointer shows in the screen or window you stream. A change while streaming applies the next time you go live.	Il tuo puntatore si vede nello schermo o nella finestra che trasmetti. Una modifica durante la diretta vale dalla prossima volta che vai in diretta.
+PICTURE CACHE	CACHE DELLE IMMAGINI
+Avatars, emoji, stickers and previews are kept on disk, so they show at once. A quarter of the space is the thumbnails' alone, so large previews never push them out; past it, the least lately shown go.	Avatar, emoji, sticker e anteprime restano sul disco, così si vedono subito. Un quarto dello spazio è solo delle miniature, così le anteprime grandi non le scacciano mai; oltre il limite se ne vanno quelle mostrate meno di recente.
+{} in {} files	{} in {} file
+Clear cache	Svuota cache
+Discord's own greys and blurple, as its Phoenix client draws them.	I grigi e il blurple di Discord, come li disegna il suo client Phoenix.
+BACKCORD's own: black grounds and a red accent.	Il tema di BACKCORD: fondi neri e accento rosso.
+Coal black with an infernal red and ember glows.	Nero carbone, rosso infernale e bagliori di brace.
+Dark graphite with neon violet and electric magenta accents.	Grafite scuro, viola neon e accenti magenta elettrico.
+Obsidian black, satin gold and elegant surfaces.	Nero ossidiana, oro satinato e superfici eleganti.
+Cold black, ice blue and steel surfaces.	Nero freddo, blu ghiaccio e superfici acciaio.

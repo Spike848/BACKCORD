@@ -442,6 +442,20 @@ fn etag_file(cache: &Path) -> PathBuf {
     cache.with_extension("etag")
 }
 
+/// The compact list's own version, kept before the CDN's: a BACKCORD that
+/// compacts the list another way (other fields, other platforms) finds a
+/// version not its own and downloads the whole list once, rather than
+/// being told forever that the list it compacted the old way is unchanged.
+const FORMAT: &str = "compact-v1";
+
+/// The CDN's version kept in `text`, if the list was compacted as this
+/// BACKCORD does.
+fn versioned_etag(text: &str) -> Option<&str> {
+    text.strip_prefix(FORMAT)?
+        .strip_prefix(' ')
+        .filter(|etag| !etag.is_empty() && etag.len() <= 256)
+}
+
 /// What asking for the list again found.
 pub(super) enum Refreshed {
     Unchanged,
@@ -469,7 +483,7 @@ pub(super) async fn refresh(
             .as_deref()
             .filter(|_| revalidate)
             .and_then(|cache| std::fs::read_to_string(etag_file(cache)).ok())
-            .filter(|etag| etag.len() <= 256);
+            .and_then(|text| versioned_etag(&text).map(str::to_owned));
         Ok((temp, cache, etag))
     })
     .await??;
@@ -495,7 +509,7 @@ pub(super) async fn refresh(
                 if let Some(cache) = &cache {
                     let file = etag_file(cache);
                     let kept = match etag {
-                        Some(etag) => std::fs::write(file, etag),
+                        Some(etag) => std::fs::write(file, format!("{FORMAT} {etag}")),
                         None => std::fs::remove_file(file).or_else(|error| {
                             if error.kind() == std::io::ErrorKind::NotFound {
                                 Ok(())
@@ -580,6 +594,18 @@ impl Output {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_version_kept_by_another_compaction_asks_for_the_whole_list() {
+        assert_eq!(
+            versioned_etag(&format!("{FORMAT} \"abc\"")),
+            Some("\"abc\"")
+        );
+        // Kept before the compact list had a version of its own.
+        assert_eq!(versioned_etag("\"abc\""), None);
+        assert_eq!(versioned_etag("compact-v0 \"abc\""), None);
+        assert_eq!(versioned_etag(&format!("{FORMAT} ")), None);
+    }
 
     fn catalog(games: serde_json::Value) -> (tempfile::NamedTempFile, Catalog) {
         let file = tempfile::NamedTempFile::new().unwrap();

@@ -1,9 +1,9 @@
-//! Devices, as Discord's page has them: every device signed in to this
-//! account, this one apart, each with its system, client, rough place and
-//! when it was last used; each other one signed out after asking, or all
-//! of them at once. Discord may confirm it with two-factor authentication
-//! first. The core lists them (`AppState::security`) each time the page
-//! shows.
+//! Devices, as Discord's Password & Security page nests them: every device
+//! signed in to this account, this one apart, each with its system,
+//! client, rough place and when it was last used; each other one signed out
+//! after asking, or all of them at once. Discord may confirm it with
+//! two-factor authentication first. The core lists them
+//! (`AppState::security`) each time the page shows.
 
 use backcord_core::{application::LogOut, chat::Device};
 use iced::{
@@ -48,12 +48,13 @@ fn now_ms() -> u64 {
 }
 
 impl<'a> Page<'a> {
-    pub(in crate::settings) fn devices_page(self) -> Element<'a, Message> {
+    /// Password & Security's devices, under its heading.
+    pub(in crate::settings) fn devices_parts(self) -> Vec<Element<'a, Message>> {
         let theme = self.cx.look.theme;
         let devices = &self.cx.state.security.devices;
         let tr = backcord_iced_kit::i18n::tr;
         let mut parts = vec![
-            form::title(theme, tr("Devices")),
+            form::heading(theme, tr("DEVICES")),
             form::note(
                 theme,
                 tr(
@@ -74,7 +75,7 @@ impl<'a> Page<'a> {
         }
         let Some(list) = devices.list.as_deref() else {
             parts.push(form::note(theme, tr("Loading...")));
-            return form::page(parts);
+            return parts;
         };
         let now = now_ms();
         let card = |device: &'a Device| -> Element<'a, Message> {
@@ -142,7 +143,7 @@ impl<'a> Page<'a> {
                 ]),
             ]));
         }
-        form::page(parts)
+        parts
     }
 
     /// Asks before signing out, while it's asked.

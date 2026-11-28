@@ -36,19 +36,27 @@ impl App {
         }
         // The window's own background is the theme's chat (`window_style`).
         // The rail and the sidebar on the rail's ground, the account's card
-        // across the foot of both.
+        // (the call's dock in it) across the foot of both.
+        // The sidebar's ground goes on down behind the card, as Discord
+        // Phoenix's, so the card sits inset in one column: the rail's
+        // ground beside its left, the sidebar's beside its right, and
+        // the same gap above it as at its sides and foot.
         let rail = self.theme.rail;
-        let mut foot = column![];
-        if let Some(dock) = crate::call::dock::view(self.ctx()) {
-            foot = foot.push(dock);
-        }
+        let sidebar_ground = self.theme.sidebar;
+        let grounds = row![
+            Space::new().width(crate::rail::WIDTH),
+            container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| crate::style::fill(sidebar_ground)),
+        ];
         let navigation = container(column![
             row![
                 crate::rail::view(&self.rail, self.ctx()),
                 crate::sidebar::view(&self.sidebar, self.ctx())
             ]
             .height(Length::Fill),
-            foot.push(crate::account::view(self.ctx())),
+            stack![crate::account::view(self.ctx())].push_under(grounds),
         ])
         .width(crate::conversation::navigation(&self.layout))
         .height(Length::Fill)
@@ -448,6 +456,12 @@ impl App {
         true
     }
 
+    /// The face of the text the theme shown takes: Discord Phoenix's own,
+    /// or BACKCORD's. Every theme draws the same icons.
+    pub fn take_look(&self) {
+        choose_face(fonts::UiFace::of_theme(&self.theme.id));
+    }
+
     /// Shows the window in `theme` without keeping it, as the theme
     /// editor shows what's edited.
     pub fn show_theme(&mut self, theme: Theme) {
@@ -460,6 +474,7 @@ impl App {
         let old = std::mem::replace(&mut self.theme, theme);
         self.win.pictures.marks.borrow_mut().clear();
         self.win.icons.forget();
+        self.take_look();
         self.show_roster(false);
         // Text laid out in the old theme's inks: the rows' again now, the
         // rest as each is next taken in.
@@ -483,4 +498,24 @@ fn zoom_turn(
         iced::mouse::ScrollDelta::Pixels { y, .. } => wheel.pixels(f64::from(y)),
     };
     step.map(|step| Message::Shell(crate::shell::Event::ZoomStep(step)))
+}
+
+/// Draws the window's text in `face`.
+#[cfg(not(test))]
+fn choose_face(face: fonts::UiFace) {
+    fonts::choose_face(face);
+}
+
+/// Every test thread shares the font system, so a test's theme leaves the
+/// face as it is and keeps the one it would choose for the test to read.
+#[cfg(test)]
+fn choose_face(face: fonts::UiFace) {
+    CHOSEN_FACE.set(face);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The face the theme shown last chose, on this test's thread.
+    pub static CHOSEN_FACE: std::cell::Cell<fonts::UiFace> =
+        const { std::cell::Cell::new(fonts::UiFace::DmSans) };
 }

@@ -3,7 +3,9 @@
 //! play ([`pictures::plays`]), each layer from its start for its duration
 //! and again after its delay when it loops, until the last that doesn't
 //! loop ends; the frame's still layers lie round the card and past its
-//! sides ([`Framed`]). Neither costs anything where the profile has none,
+//! sides ([`Framed`]), on the floating card, the full profile, the card
+//! docked beside a DM and the editor's preview, as Discord's client wears
+//! it on each. Neither costs anything where the profile has none,
 //! and the effect asks for no frame while it doesn't play: a tick falls due
 //! only when a layer shows or goes, and the layers' own frames are their
 //! pictures' ([`crate::animated::Animated`]).
@@ -244,17 +246,41 @@ pub(super) fn dressed_since<'a>(
         Some(effect) => stack![card, effect].into(),
         None => card,
     };
-    let framed = !matches!(mode, Mode::Docked);
-    match framed.then(|| frame_art(ctx, shown, mode, width)) {
-        Some(layers) if !layers.is_empty() => {
-            let (side, shift) = if mode.large() {
-                (FRAME_SIDE_LARGE, FRAME_TOP_SHIFT)
-            } else {
-                (FRAME_SIDE, 0.0)
-            };
-            Framed::new(card, layers, side, shift).into()
-        }
-        _ => card,
+    let layers = frame_art(ctx, shown, mode, width);
+    if layers.is_empty() {
+        return card;
+    }
+    let (side, shift) = if mode.large() {
+        (FRAME_SIDE_LARGE, FRAME_TOP_SHIFT)
+    } else {
+        (FRAME_SIDE, 0.0)
+    };
+    Framed::new(card, layers, side, shift).into()
+}
+
+/// The room the card docked beside a DM leaves round it in its panel,
+/// `outer` wide: `inset` on each side where it wears no frame; with one,
+/// the frame's 12 px past each side and how far its staples reach above
+/// and below the card, so the whole frame lies inside the panel, past
+/// neither the timeline nor the header.
+pub(super) fn docked_room(
+    ctx: crate::ctx::Ctx<'_>,
+    shown: &Shown,
+    outer: f32,
+    inset: f32,
+) -> iced::Padding {
+    let side = FRAME_SIDE.max(inset);
+    let width = outer - 2.0 * side;
+    let layers = frame_art(ctx, shown, Mode::Docked, width);
+    if layers.is_empty() {
+        return iced::Padding::new(inset);
+    }
+    let across = width + 2.0 * FRAME_SIDE;
+    iced::Padding {
+        top: inset.max(backcord_iced_kit::widgets::frame_room_above(&layers, across).ceil()),
+        bottom: inset.max(backcord_iced_kit::widgets::frame_room_below(&layers, across).ceil()),
+        left: side,
+        right: side,
     }
 }
 

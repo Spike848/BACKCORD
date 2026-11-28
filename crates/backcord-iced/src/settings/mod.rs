@@ -1,6 +1,7 @@
 //! Settings, with its Discord look: a card over the dimmed window, the
-//! sections down its left under the account and a search, which build this
-//! is at their foot, and the chosen section's page on the right under its
+//! sections down its left under the account and a search (Account folding
+//! its three pages under it, as Discord's own sidebar does), which build
+//! this is at their foot, and the chosen section's page on the right under its
 //! title and the close button. Escape, the close button or a click outside
 //! closes it.
 //!
@@ -16,7 +17,7 @@
 //! (`form.rs`); each page's module holds its view and what its controls
 //! do.
 
-mod appearance;
+pub(crate) mod appearance;
 pub mod keybinds;
 mod pages;
 #[cfg(test)]
@@ -31,12 +32,13 @@ pub(crate) use pages::Pref;
 pub use pages::SecurityEvent;
 pub use pages::message_size;
 pub use pages::{
-    auto_delete, blocked_pictures, emulate_platform, fake_nitro, network, relationship_notifier,
+    app_pictures, auto_delete, blocked_pictures, emulate_platform, fake_nitro, network,
+    relationship_notifier,
 };
 pub mod voice;
 
 use crate::widgets::scroll_view;
-use backcord_core::application::{Action, AppState, SecurityInput};
+use backcord_core::application::{Action, AppState, LinkedInput, SecurityInput};
 use backcord_core::new_tags::{self, Page as NewPage};
 use iced::{
     Alignment, Color, Element, Length, Task,
@@ -69,8 +71,10 @@ pub fn appearance_event(event: ThemeEvent) -> Message {
 /// column's width.
 const MARGIN: f32 = 72.0;
 const NAV: f32 = 266.0;
-/// A section's row in the column, the page's header over it.
+/// A section's row in the column, a folded group's page's, the page's
+/// header over it.
 const NAV_ROW: f32 = 40.0;
+const NAV_LEAF: f32 = 34.0;
 const HEADER: f32 = 48.0;
 /// The search's field, and the page's scrollable.
 pub const SEARCH: &str = "settings-search";
@@ -79,9 +83,14 @@ const PAGE: &str = "settings-page";
 /// One of Settings' sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
+    /// Account Info: the account's card, username, email, phone, age
+    /// group, and disabling or deleting it.
     Account,
-    /// The devices signed in to the Discord account.
-    Devices,
+    /// The password, two-factor authentication and the devices signed in
+    /// to the Discord account.
+    PasswordSecurity,
+    /// The Discord account's standing and violations.
+    AccountStatus,
     Voice,
     Messages,
     Notifications,
@@ -96,6 +105,10 @@ pub enum Section {
     Keybinds,
     About,
     Extras,
+    /// The accounts on other services linked to the Discord account.
+    Connections,
+    /// The applications the Discord account authorized.
+    AuthorizedApps,
 }
 
 impl Section {
@@ -110,8 +123,9 @@ impl Section {
     /// The page's title in the header.
     fn title(self) -> &'static str {
         match self {
-            Section::Account => backcord_iced_kit::i18n::tr("My Account"),
-            Section::Devices => backcord_iced_kit::i18n::tr("Devices"),
+            Section::Account => backcord_iced_kit::i18n::tr("Account Info"),
+            Section::PasswordSecurity => backcord_iced_kit::i18n::tr("Password & Security"),
+            Section::AccountStatus => backcord_iced_kit::i18n::tr("Account Status"),
             Section::Voice => backcord_iced_kit::i18n::tr("Voice & Video"),
             Section::Messages => backcord_iced_kit::i18n::tr("Messages"),
             Section::Notifications => backcord_iced_kit::i18n::tr("Notifications"),
@@ -124,13 +138,16 @@ impl Section {
             Section::Keybinds => backcord_iced_kit::i18n::tr("Keybinds"),
             Section::About => backcord_iced_kit::i18n::tr("Updates"),
             Section::Extras => backcord_iced_kit::i18n::tr("Extra Features"),
+            Section::Connections => backcord_iced_kit::i18n::tr("Connections"),
+            Section::AuthorizedApps => backcord_iced_kit::i18n::tr("Authorized Apps"),
         }
     }
 
     fn icon(self) -> Icon {
         match self {
             Section::Account => Icon::User,
-            Section::Devices => Icon::Monitor,
+            Section::PasswordSecurity => Icon::Lock,
+            Section::AccountStatus => Icon::Verified,
             Section::Voice => Icon::Mic,
             Section::Messages => Icon::MessageCircle,
             Section::Notifications => Icon::Bell,
@@ -143,14 +160,54 @@ impl Section {
             Section::Keybinds => Icon::Keyboard,
             Section::About => Icon::Refresh,
             Section::Extras => Icon::CirclePlus,
+            Section::Connections => Icon::Globe,
+            Section::AuthorizedApps => Icon::Verified,
         }
+    }
+
+    /// The settings on its page a search finds it by, besides its title,
+    /// in English.
+    fn terms(self) -> &'static [&'static str] {
+        match self {
+            Section::Appearance => &["Phoenix animations"],
+            _ => &[],
+        }
+    }
+
+    /// Whether a search for `query`, lowercase, finds it: by its title,
+    /// by a setting named apart from it, or by its group's for Activities
+    /// & Authorizations'.
+    fn found(self, query: &str) -> bool {
+        query.is_empty()
+            || self.title().to_lowercase().contains(query)
+            || self.terms().iter().any(|term| {
+                backcord_iced_kit::i18n::tr(term)
+                    .to_lowercase()
+                    .contains(query)
+            })
+            || (LINKED_PAGES.contains(&self)
+                && backcord_iced_kit::i18n::tr(LINKED)
+                    .to_lowercase()
+                    .contains(query))
     }
 }
 
+/// The last group, Discord's Connections and Authorized Apps under the name
+/// BACKCORD gives them.
+const LINKED: &str = "Activities & Authorizations";
+const LINKED_PAGES: [Section; 2] = [Section::Connections, Section::AuthorizedApps];
+
+/// The pages Account folds under it in the column, as Discord's does.
+const ACCOUNT_PAGES: [Section; 3] = [
+    Section::Account,
+    Section::PasswordSecurity,
+    Section::AccountStatus,
+];
+
 /// The column's groups and their sections, as Discord's settings group
-/// them.
-const GROUPS: [(&str, &[Section]); 4] = [
-    ("Account", &[Section::Account, Section::Devices]),
+/// them; the first group's are Account's pages.
+const GROUPS: [(&str, &[Section]); 5] = [
+    ("User Settings", &ACCOUNT_PAGES),
     (
         "Experience",
         &[
@@ -173,6 +230,7 @@ const GROUPS: [(&str, &[Section]); 4] = [
         ],
     ),
     ("EXTRA FEATURES", &[Section::Extras]),
+    (LINKED, &LINKED_PAGES),
 ];
 
 /// Which dropdown is open, at most one.
@@ -219,6 +277,11 @@ pub struct Settings {
     /// What the desktop says of starting at sign-in and Discord's links,
     /// read as Settings opens and after each change.
     pub platform: Platform,
+    /// Account's pages are folded away under it in the column.
+    pub account_folded: bool,
+    /// Account Info shows the email and the phone in full, not masked.
+    pub reveal_email: bool,
+    pub reveal_phone: bool,
     /// The QR code of the authenticator app's secret being set up, made
     /// once for its address.
     qr: std::cell::RefCell<Option<(String, iced::advanced::image::Handle, f32)>>,
@@ -251,6 +314,9 @@ impl Settings {
 #[derive(Clone, Debug)]
 pub enum Event {
     Open(Section),
+    /// Account's row folds its pages away, or unfolds them and shows Account
+    /// Info.
+    FoldAccount,
     /// Opens them on the section last shown, as the account card's cog
     /// does.
     Reopen,
@@ -284,6 +350,8 @@ pub enum Event {
     Restart,
     /// Extra Features: a feature's settings' dialog opens, or closes.
     Extra(Option<pages::Extra>),
+    /// Something done on Connections or Authorized Apps.
+    Linked(LinkedInput),
 }
 
 impl Settings {
@@ -324,15 +392,41 @@ impl Settings {
         if section == Section::Voice && before != Some(Section::Voice) {
             self.enter_voice(cx);
         }
-        // What a page left open goes with it; Devices are listed afresh.
-        if before == Some(Section::Account) && section != Section::Account {
+        // What a page left open goes with it; what Discord says of the
+        // account, its devices and its standing are read afresh.
+        if before.is_some_and(|before| before != section && ACCOUNT_PAGES.contains(&before)) {
             cx.dispatch(Action::Security(SecurityInput::Edit(None)));
         }
-        if before == Some(Section::Devices) && section != Section::Devices {
+        if before == Some(Section::PasswordSecurity) && section != Section::PasswordSecurity {
             cx.dispatch(Action::Security(SecurityInput::AskLogOut(None)));
         }
-        if section == Section::Devices {
-            cx.dispatch(Action::Security(SecurityInput::ListDevices));
+        let discord = discord_linked(cx.state()) || cx.state().preview;
+        if discord && before != Some(section) {
+            match section {
+                Section::Account => {
+                    cx.dispatch(Action::Security(SecurityInput::LoadAccount));
+                }
+                Section::PasswordSecurity => {
+                    cx.dispatch(Action::Security(SecurityInput::LoadAccount));
+                    cx.dispatch(Action::Security(SecurityInput::ListDevices));
+                }
+                Section::AccountStatus => {
+                    cx.dispatch(Action::Security(SecurityInput::LoadStanding));
+                    cx.dispatch(Action::Security(SecurityInput::LoadAccount));
+                }
+                Section::Connections => {
+                    cx.dispatch(Action::Linked(LinkedInput::LoadConnections));
+                }
+                Section::AuthorizedApps => cx.dispatch(Action::Linked(LinkedInput::LoadApps)),
+                _ => {}
+            }
+        }
+        if ACCOUNT_PAGES.contains(&section) {
+            self.account_folded = false;
+        }
+        if !ACCOUNT_PAGES.contains(&section) || before.is_none() {
+            self.reveal_email = false;
+            self.reveal_phone = false;
         }
         cx.touch();
         // Another page starts at its top.
@@ -345,6 +439,12 @@ impl Settings {
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         match event {
             Event::Open(section) => return self.show(section, cx),
+            Event::FoldAccount => {
+                if self.account_folded || !ACCOUNT_PAGES.contains(&self.section()) {
+                    return self.show(Section::Account, cx);
+                }
+                self.account_folded = true;
+            }
             // The root opens them on the section kept, open or not.
             Event::Reopen => {}
             Event::Close => cx.request(Request::Close(Screen::Settings)),
@@ -368,6 +468,11 @@ impl Settings {
             Event::CopiedDone => self.copied = false,
             Event::Extra(extra) => {
                 self.extra = extra;
+                cx.touch();
+            }
+            Event::Linked(input) => {
+                cx.dispatch(Action::Linked(input));
+                // A dialog, or the apps' icons, may show.
                 cx.touch();
             }
             // Settings close as the editor opens (`profile::editor::follow`).
@@ -420,6 +525,11 @@ impl Settings {
         }
         if security.devices.asking.is_some() && !security.devices.busy {
             cx.dispatch(Action::Security(SecurityInput::AskLogOut(None)));
+            return;
+        }
+        let linked = &cx.state().linked;
+        if linked.asking.is_some() && !linked.busy {
+            cx.dispatch(Action::Linked(LinkedInput::Ask(None)));
             return;
         }
         if self.open.take().is_some() {
@@ -476,6 +586,7 @@ impl Closes for Settings {
         // What was typed in an account's dialog goes with it.
         cx.dispatch(Action::Security(SecurityInput::Edit(None)));
         cx.dispatch(Action::Security(SecurityInput::AskLogOut(None)));
+        cx.dispatch(Action::Linked(LinkedInput::Ask(None)));
         self.qr.take();
         // The pictures only its pages showed go with it.
         cx.touch();
@@ -524,7 +635,8 @@ impl<'a> Page<'a> {
         let section = settings.section();
         let page = match section {
             Section::Account => self.account_page(),
-            Section::Devices => self.devices_page(),
+            Section::PasswordSecurity => self.password_security_page(),
+            Section::AccountStatus => self.account_status_page(),
             Section::Voice => self.voice_page(),
             Section::Messages => self.messages_page(),
             Section::Notifications => self.notifications_page(),
@@ -537,6 +649,8 @@ impl<'a> Page<'a> {
             Section::Keybinds => self.keybinds_page(),
             Section::About => self.about_page(),
             Section::Extras => self.extras_page(),
+            Section::Connections => self.connections_page(),
+            Section::AuthorizedApps => self.authorized_apps_page(),
         };
         let line = bar(theme.line, Length::Fill, 1);
         let header = column![
@@ -599,10 +713,12 @@ impl<'a> Page<'a> {
             None => card.into(),
         };
         // An account's dialog, or the question before signing out.
-        let over = match section {
-            Section::Account => self.account_dialog(),
-            Section::Devices => self.log_out_dialog(),
-            _ => None,
+        let over = if ACCOUNT_PAGES.contains(&section) {
+            self.account_dialog().or_else(|| self.log_out_dialog())
+        } else if LINKED_PAGES.contains(&section) {
+            self.unlink_dialog()
+        } else {
+            None
         };
         let card: Element<'a, Message> = match over {
             Some(over) => iced::widget::stack![card, over].into(),
@@ -636,7 +752,8 @@ impl<'a> Page<'a> {
                         self.cx.look.glyph(Icon::Pencil, 12, theme.muted)
                     ]
                     .spacing(4)
-                    .align_y(Alignment::Center),
+                    .align_y(Alignment::Center)
+                    .height(Length::Fill),
                 )
                 .padding(0)
                 .height(20)
@@ -690,17 +807,17 @@ impl<'a> Page<'a> {
                     .align_y(Alignment::Center),
                 );
             }
+            if index == 0 {
+                entries = entries.push(self.account_rows(&query));
+                continue;
+            }
             for &section in *sections {
                 // Discord's own sections, outside the preview.
                 let discord_only = matches!(section, Section::Discord | Section::Games);
                 if discord_only && self.cx.state.preview {
                     continue;
                 }
-                // A Discord account's devices, or the preview's.
-                if section == Section::Devices && !linked && !self.cx.state.preview {
-                    continue;
-                }
-                if !query.is_empty() && !section.title().to_lowercase().contains(&query) {
+                if !section.found(&query) {
                     continue;
                 }
                 entries = entries.push(self.nav_row(section, settings.section() == section));
@@ -725,6 +842,53 @@ impl<'a> Page<'a> {
                 ..iced::Padding::ZERO
             })
             .into()
+    }
+
+    /// Account's row, and under it while unfolded its pages, indented past
+    /// a guide line: Account Info alone for an account not linked to
+    /// Discord, which has no others. A search shows the pages that match,
+    /// unfolded, and Account itself when its name does.
+    fn account_rows(self, query: &str) -> Element<'a, Message> {
+        let look = self.cx.look;
+        let shown = self.s.section();
+        let discord = self.linked() || self.cx.state.preview;
+        let account = backcord_iced_kit::i18n::tr("Account");
+        let named = !query.is_empty() && account.to_lowercase().contains(query);
+        let pages: Vec<Section> = ACCOUNT_PAGES
+            .into_iter()
+            .filter(|page| discord || *page == Section::Account)
+            .filter(|page| query.is_empty() || named || page.title().to_lowercase().contains(query))
+            .collect();
+        if pages.is_empty() {
+            return Space::new().into();
+        }
+        let open = !query.is_empty() || !self.s.account_folded;
+        let mut rows = column![crate::sheet::nav_branch(
+            look,
+            Icon::User,
+            account,
+            open,
+            ACCOUNT_PAGES.contains(&shown),
+            NAV_ROW,
+            Message::Settings(Event::FoldAccount),
+        )]
+        .spacing(2);
+        if open {
+            let leaves = pages
+                .into_iter()
+                .map(|page| {
+                    crate::sheet::nav_leaf(
+                        look,
+                        page.title(),
+                        shown == page,
+                        NAV_LEAF,
+                        Message::Settings(Event::Open(page)),
+                    )
+                })
+                .collect();
+            rows = rows.push(crate::sheet::nav_leaves(look.theme, leaves));
+        }
+        rows.into()
     }
 
     /// A section's row.

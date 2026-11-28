@@ -70,8 +70,13 @@ pub struct Menu {
     /// window: a submenu opens beside its row where it shows.
     pub scrolled: f32,
     /// How wide its rows need it, and each row's submenu, measured once
-    /// as it first shows: the words don't change while it's open.
+    /// as it first shows: the words don't change while it's open, and its
+    /// folded rows count, so it keeps its width as they unfold.
     pub fits: std::cell::OnceCell<Vec<f32>>,
+    /// The kind of menu it is, when its rows fold into sections
+    /// (`menu_folds.rs`): `server`, `place`, `person`, `voice`,
+    /// `message`, `media`.
+    pub folds: Option<&'static str>,
 }
 
 impl Menu {
@@ -95,7 +100,15 @@ impl Menu {
             sub_lit: None,
             scrolled: 0.0,
             fits: Default::default(),
+            folds: None,
         }
+    }
+
+    /// The menu with its rows folded into sections, as a menu of `kind`;
+    /// [`crate::menu_folds::refold`] folds them once it's open.
+    pub fn folding(mut self, kind: &'static str) -> Self {
+        self.folds = Some(kind);
+        self
     }
 
     /// Whether its rows leave room for an icon or tick: a message's always,
@@ -107,7 +120,12 @@ impl Menu {
     /// How wide the menu (`None`) or row `sub`'s submenu shows.
     fn fit(&self, sub: Option<usize>) -> f32 {
         let fits = self.fits.get_or_init(|| {
-            std::iter::once(fit(&self.rows, self.slot()))
+            let folded = self
+                .rows
+                .iter()
+                .flat_map(|row| row.folded.iter().map(|inner| (inner, INDENT)));
+            let whole = fit(&self.rows, self.slot()).max(width_of(folded, self.slot()));
+            std::iter::once(whole)
                 .chain(self.rows.iter().map(|row| {
                     if row.submenu.is_empty() {
                         0.0
@@ -234,6 +252,9 @@ pub enum MenuAct {
     MuteStream,
     /// View Icons' picture: saved where the system's dialog says.
     SaveIcon,
+    /// A section's header (`menu_folds.rs`): its rows unfold under it, or
+    /// fold away.
+    Fold,
 }
 
 #[derive(Clone)]
@@ -261,6 +282,12 @@ pub struct MenuRow {
     /// What a click on the row itself does instead of opening its submenu,
     /// as a mute row mutes until it's turned back on.
     pub click: Option<MenuAct>,
+    /// A section's header: its rows while folded, and how many of the rows
+    /// after it are its own while unfolded.
+    pub folded: Vec<MenuRow>,
+    pub unfolded: usize,
+    /// It's in an unfolded section, indented under its header.
+    pub inside: bool,
 }
 
 impl MenuRow {
@@ -287,6 +314,9 @@ impl MenuRow {
             submenu: Vec::new(),
             click: None,
             picture: None,
+            folded: Vec::new(),
+            unfolded: 0,
+            inside: false,
         }
     }
 
@@ -582,8 +612,9 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
         } else {
             Vec::new()
         },
-        ..Menu::new(at, rows)
+        ..Menu::new(at, rows).folding("message")
     });
+    crate::menu_folds::refold(app);
     // Its Apps follow the permissions as they are now.
     app.client.dispatch(Action::AskAppCommands);
     operation::focus(NOBODY)
@@ -642,6 +673,7 @@ pub fn menu_apps_sync(app: &mut App) -> Task<Message> {
         }
     }
     menu.fits = Default::default();
+    crate::menu_folds::refold(app);
     Task::none()
 }
 
@@ -675,6 +707,17 @@ pub fn choose(app: &mut App, index: usize) -> Task<Message> {
     else {
         return Task::none();
     };
+    // A section's header unfolds its rows, or folds them, and the menu
+    // stays.
+    if row.act == MenuAct::Fold {
+        let crate::app::Window {
+            menu, menu_open, ..
+        } = &mut app.win;
+        if let Some(menu) = menu {
+            crate::menu_folds::toggle(menu, menu_open, index);
+        }
+        return Task::none();
+    }
     // One with a submenu opens it, unless clicking it does its own thing.
     if !row.submenu.is_empty() {
         match row.click {
@@ -871,6 +914,7 @@ pub fn add_link_rows(app: &mut App, link: &str) {
         ),
     ];
     menu.rows.splice(at..at, rows);
+    crate::menu_folds::refold(app);
 }
 
 /// What a menu's row, or the button of a message's hover bar, does:
@@ -1021,7 +1065,9 @@ pub fn act(
         | MenuAct::CopyMediaLink
         | MenuAct::OpenMediaLink
         | MenuAct::CopyTextLink
-        | MenuAct::OpenTextLink => focus,
+        | MenuAct::OpenTextLink
+        // A section's header, which `choose` unfolds.
+        | MenuAct::Fold => focus,
     }
 }
 
@@ -1086,11 +1132,29 @@ pub fn menu_key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
         }
         Some(key::Named::Home) => menu.lit = step(rows, 0, 1),
         Some(key::Named::End) => menu.lit = step(rows, count - 1, count - 1),
+        // Left folds the section lit, or the one the lit row is in.
+        Some(key::Named::ArrowLeft) => {
+            let header = lit.and_then(|lit| {
+                if crate::menu_folds::open(menu, lit) {
+                    Some(lit)
+                } else {
+                    crate::menu_folds::header_of(menu, lit)
+                }
+            });
+            if let Some(header) = header {
+                crate::menu_folds::toggle(menu, &mut app.win.menu_open, header);
+            }
+        }
         Some(key::Named::ArrowRight | key::Named::Enter | key::Named::Space) => {
             let Some(lit) = lit else {
                 return Task::none();
             };
-            if !rows[lit].submenu.is_empty() && !rows[lit].disabled {
+            if rows[lit].act == MenuAct::Fold {
+                // Right only unfolds; Enter and Space unfold or fold.
+                if named != Some(key::Named::ArrowRight) || !crate::menu_folds::open(menu, lit) {
+                    crate::menu_folds::toggle(menu, &mut app.win.menu_open, lit);
+                }
+            } else if !rows[lit].submenu.is_empty() && !rows[lit].disabled {
                 menu.sub = Some(lit);
                 menu.sub_lit = step(&rows[lit].submenu, 0, 1);
             } else if named != Some(key::Named::ArrowRight) {
@@ -1162,14 +1226,18 @@ impl<'a> View<'a> {
             let lit =
                 (menu.lit == Some(index) && menu.sub_lit.is_none()) || menu.sub == Some(index);
             let light = Light::Lit(lit && !entry.disabled);
-            rows = rows.push(
-                mouse_area(self.cx.look.context_item(
-                    self.menu_entry(entry, slot),
-                    light,
-                    Message::Menu(Event::Choose(index)),
-                ))
-                .on_enter(Message::Menu(Event::Light(index))),
-            );
+            let item = mouse_area(self.cx.look.context_item(
+                self.menu_entry(entry, slot),
+                light,
+                Message::Menu(Event::Choose(index)),
+            ))
+            .on_enter(Message::Menu(Event::Light(index)));
+            // An unfolded section's rows sit in under its header.
+            rows = rows.push(if entry.inside {
+                Element::from(container(item).padding(Padding::ZERO.left(INDENT)))
+            } else {
+                item.into()
+            });
             if menu.sub == Some(index) {
                 sub_child = Some(children);
             }
@@ -1291,6 +1359,18 @@ fn ticks(rows: &[MenuRow]) -> bool {
 /// its icon or tick's room, its words, and its checkbox or chevron, inside
 /// the panel's padding.
 fn fit(rows: &[MenuRow], slot: bool) -> f32 {
+    width_of(
+        rows.iter()
+            .map(|row| (row, if row.inside { INDENT } else { 0.0 })),
+        slot,
+    )
+}
+
+/// How far an unfolded section's rows sit in.
+const INDENT: f32 = 12.0;
+
+/// [`fit`] of rows, each with how far it sits in.
+fn width_of<'r>(rows: impl Iterator<Item = (&'r MenuRow, f32)>, slot: bool) -> f32 {
     use crate::controls::{Check, ITEM_ICON};
     use iced::advanced::{
         graphics::text::Paragraph,
@@ -1310,33 +1390,33 @@ fn fit(rows: &[MenuRow], slot: bool) -> f32 {
         })
         .min_width()
     };
-    rows.iter()
-        .map(|row| {
-            let current = row.check == Check::Current;
-            let font = if current {
-                crate::fonts::BOLD
-            } else {
-                crate::fonts::MEDIUM
-            };
-            let label = words(&row.label, 14.0, font);
-            let subtitle = row
-                .subtitle
-                .as_deref()
-                .map_or(0.0, |subtitle| words(subtitle, 12.0, crate::fonts::REGULAR));
-            let icon = if slot || row.icon.is_some() || current {
-                ITEM_ICON as f32 + ROW_GAP
-            } else {
-                0.0
-            };
-            let end = match row.check {
-                Check::Box(_) => CHECKBOX + ROW_GAP,
-                _ if !row.submenu.is_empty() => crate::controls::SUBMENU_ARROW as f32 + ROW_GAP,
-                _ => 0.0,
-            };
-            2.0 * (ROW_PAD + PAD) + icon + label.max(subtitle) + end
-        })
-        .fold(MENU_NARROWEST, f32::max)
-        .ceil()
+    rows.map(|(row, indent)| {
+        let current = row.check == Check::Current;
+        let font = if current {
+            crate::fonts::BOLD
+        } else {
+            crate::fonts::MEDIUM
+        };
+        let label = words(&row.label, 14.0, font);
+        let subtitle = row
+            .subtitle
+            .as_deref()
+            .map_or(0.0, |subtitle| words(subtitle, 12.0, crate::fonts::REGULAR));
+        let icon = if slot || row.icon.is_some() || current {
+            ITEM_ICON as f32 + ROW_GAP
+        } else {
+            0.0
+        };
+        let end = match row.check {
+            Check::Box(_) => CHECKBOX + ROW_GAP,
+            Check::Fold(_) => crate::controls::SUBMENU_ARROW as f32 + ROW_GAP,
+            _ if !row.submenu.is_empty() => crate::controls::SUBMENU_ARROW as f32 + ROW_GAP,
+            _ => 0.0,
+        };
+        2.0 * (ROW_PAD + PAD) + indent + icon + label.max(subtitle) + end
+    })
+    .fold(MENU_NARROWEST, f32::max)
+    .ceil()
 }
 
 /// The narrowest a menu is, as Discord's.

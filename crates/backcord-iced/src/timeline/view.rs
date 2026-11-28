@@ -831,16 +831,19 @@ pub(super) fn unread_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
     .on_press(Message::Timeline(Event::JumpUnread))
     .style(|_, _| button::Style::default());
     let mark = button(
-        row![
-            text(backcord_iced_kit::i18n::tr("Mark as read"))
-                .size(14)
-                .font(SEMIBOLD)
-                .color(ink)
-                .wrapping(text::Wrapping::None),
-            ctx.look.glyph(Icon::MarkRead, 19, ink),
-        ]
-        .spacing(7)
-        .align_y(Alignment::Center),
+        container(
+            row![
+                text(backcord_iced_kit::i18n::tr("Mark as read"))
+                    .size(14)
+                    .font(SEMIBOLD)
+                    .color(ink)
+                    .wrapping(text::Wrapping::None),
+                ctx.look.glyph(Icon::MarkRead, 19, ink),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+        )
+        .center_y(Length::Fill),
     )
     .padding(Padding::ZERO.right(23).left(12))
     .height(UNREAD_BAR)
@@ -868,12 +871,17 @@ pub(super) fn present_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> 
     let (ground, edge, words) = (theme.raised, theme.edge, theme.secondary);
     let (rest, lit) = (theme.accent, theme.accent_hover);
     let on_accent = theme.on_accent;
+    // A button lays its content at its top, so the label sits in a box as
+    // tall as the button and centred in it: level with the words beside it.
     let go = button(
-        text(backcord_iced_kit::i18n::tr("Jump to present"))
-            .size(14)
-            .font(SEMIBOLD)
-            .color(on_accent)
-            .wrapping(text::Wrapping::None),
+        container(
+            text(backcord_iced_kit::i18n::tr("Jump to present"))
+                .size(14)
+                .font(SEMIBOLD)
+                .color(on_accent)
+                .wrapping(text::Wrapping::None),
+        )
+        .center_y(Length::Fill),
     )
     .padding([0, 11])
     .height(30)

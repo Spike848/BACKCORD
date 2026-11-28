@@ -27,7 +27,10 @@ timestamps (`<t:SECONDS:STYLE>`) as Discord's client writes each style (`t`,
 12-hour clock where Discord's follows the locale. `R` counts as Discord's
 does (seconds under a minute, minutes up to 59, then hours, days, months
 and years), when the message renders, as messages render once; a tag with
-another style, or a time it can't place, shows as written. The profile
+another style, or a time it can't place, shows as written. A slash
+command's mention (`</name sub:id>`) shows as `/name sub`, the server's
+pages (`<id:customize>`, `browse`, `guide`, `linked-roles`) by their
+names, and a game's profile (`<@$id>`) as `@game`. The profile
 editor's preview writes its bio's the same way. Custom emoji and
 stickers show as pictures, every attachment shows, images with previews
 scaled by Discord's media proxy, and channels the account can't send in are
@@ -155,9 +158,13 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   from any server teaches BACKCORD its author, so it keeps the 20,000 people it
   learned most lately and forgets a quarter of them, those learned longest
   ago, once there are more. It's written at most every 20
-  seconds while connected. Calls and who is in voice aren't saved. On the
-  next start BACKCORD shows it all at once, identifies with the saved status, and
-  READY replaces it. A saved member list shows at once, even before BACKCORD
+  seconds while connected. Calls and who is in voice aren't saved. Beside the
+  servers it keeps each server's version, and the unread state with the
+  versions of the read states and notification settings. On the next start
+  BACKCORD shows it all at once and identifies with the saved status and those
+  versions. READY then sends only what changed, which goes over what was saved
+  ([a smaller READY](README.md#a-smaller-ready)). A cache from before the
+  versions gets everything, as before. A saved member list shows at once, even before BACKCORD
   connects, and Discord's sync replaces it. The list on screen is kept with
   them when the connection drops, so it shows again at once after
   reconnecting.
@@ -166,12 +173,38 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   the 40 kept in memory, and when BACKCORD closes. The 300 channels used last are
   kept. Opening a channel shows its saved messages, and the latest page fits
   in as it does for a channel kept in memory.
-- `discord-pictures/` holds avatars, server icons, emoji and stickers, and the
-  media proxy's previews of attachments and links, up to 8 MiB each. Discord
-  gives each version of a picture its own address, so a kept one is never
-  stale; the proxy's signature (`ex`, `is` and `hm`) isn't part of the key,
-  so a picture signed again is found. Past 256 MiB the least recently shown
-  go. Attachments' own files aren't kept.
+- `discord-media/` holds avatars, server icons, emoji, stickers and banners,
+  and the media proxy's previews of attachments and links, up to 8 MiB
+  each (`cache/media.rs`), laid out as Discord Phoenix lays out its media
+  cache. A file is named by a hash of its address without the proxy's
+  signature (`ex`, `is` and `hm`), so a picture signed again is found, and
+  without `size`, with the size asked for after it. Sizes fall in classes
+  four times as wide (up to 64 px, 256, 1024 and on); a class keeps one file,
+  the largest asked for, which serves the smaller sizes in it and those of
+  the class below down to a quarter of its own, so an avatar shown at 32, 64
+  and 128 px is kept once, and keeping the larger deletes the smaller. Every
+  picture decodes to the size its place draws, so a larger file shows the
+  same. The previews' `width` and `height` stay part of the name: they decode
+  at the size they come.
+  Files of 64 KiB or less go in `small/`, the rest in `large/`, each with
+  its own budget: a quarter of the cache's size for the small tier, the rest
+  for the large, so the few large previews and animated stickers that take
+  most of the bytes never push out the thousands of avatars and emoji. The
+  size is 512 MiB unless Settings › Advanced sets 256 MiB to 4 GiB
+  (`discord-media/budget`). A tier past its budget loses its least lately
+  shown files down to three quarters of it as soon as it passes, while
+  BACKCORD runs, and a file not shown for 30 days goes at the next start
+  whatever room is left. Which files are kept is indexed in memory, about 40
+  bytes each, read from the folders off the start's thread; until then a
+  picture is found by its exact name. Showing a picture sets its file's time
+  at most once an hour. The previews are encrypted, in
+  `accounts/<login>/`: a start with another login deletes the other logins'
+  folders, which it couldn't read, and a refreshed token renames its folder.
+  Pictures BACKCORD kept before in `discord-pictures/` and
+  `discord-previews/` move in as they're asked for, and 14 days after the
+  first start that found them the rest go. Clear in Settings › Advanced moves
+  the folder aside and deletes it on a thread of its own. Attachments' own
+  files aren't kept.
 - `discord-build-number` holds the web client's build number as its page
   last gave it, which BACKCORD sends with every request and the gateway's
   identify, as the web client does. A start with it kept connects at once
@@ -317,7 +350,7 @@ BACKCORD is back, rather than showing an error.
   WebP, asked for with `animated=true` as Discord's client does, so an animated
   one, such as vxtwitter's AVIF GIFs, stays animated rather than turning into
   its first frame. An animation keeps its first frame in memory, and its file
-  in `discord-pictures/`, or in memory when it isn't kept there, as one over 8
+  in `discord-media/`, or in memory when it isn't kept there, as one over 8
   MB isn't. Its frames decode one at a time on the UI thread as they show,
   reading the file, and a second after it last showed, as when its row scrolls
   away, it lets its decoder go. Decoded whole, a few seconds of a GIF take tens
@@ -1063,7 +1096,7 @@ the width is the same for all three tabs and comes back at the next start
   Discord's answer; past that it asks again, which the snapshot asks at every
   start and the picker asks as it opens.
 - The pictures of every sticker the picker offers — the collection buttons'
-  too — are fetched ahead into `discord-pictures/` through
+  too — are fetched ahead into `discord-media/` through
   `DiscordCommand::PrefetchPictures`, as a start and a changed list bring
   them, which downloads and keeps without decoding or holding anything, so the tiles read them from the disk instead
   of waiting on the CDN, and cost no memory until they show. A tile's picture

@@ -1469,3 +1469,117 @@ async fn manages_automod_rules() {
         "what Discord doesn't have isn't recorded"
     );
 }
+
+/// The first snapshot that passes `check` while online, through being
+/// disconnected and connecting again.
+async fn online_where(discord: &Discord, check: impl Fn(&Snapshot) -> bool) -> Arc<Snapshot> {
+    let mut snapshots = discord.snapshots();
+    timeout(WAIT, async {
+        loop {
+            let snapshot = snapshots.borrow_and_update().clone();
+            if snapshot.status == Status::Online && check(&snapshot) {
+                return snapshot;
+            }
+            snapshots.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("timed out waiting for a snapshot")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_second_connect_gets_only_what_changed() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        guild,
+        general,
+        ..
+    } = Fixture::start("a_second_connect_gets_only_what_changed").await;
+    let kinds = || -> serde_json::Value {
+        serde_json::from_str(&control(server, "GET", "/_control/ready-kinds", "")).unwrap()
+    };
+    let first = kinds();
+    assert_eq!(
+        first[0]["guilds"][&guild], "full",
+        "the first READY has it all"
+    );
+    let ours = |snapshot: &Snapshot| {
+        snapshot
+            .servers
+            .iter()
+            .find(|known| known.id == guild)
+            .cloned()
+            .unwrap()
+    };
+    // #general read, so that what Bob posts while Alice is away is unread.
+    discord.mark_read(&guild, &general, true);
+    let read = snapshot_where(&discord, |snapshot| {
+        !ours(snapshot).channel(&general).unwrap().marks.unread
+    })
+    .await;
+    let last_read = ours(&read).channel(&general).unwrap().marks.last_read;
+    until("the read reaches Discord", || {
+        control(server, "GET", "/_control/acks", "").contains(&general)
+    })
+    .await;
+
+    // Discord ends the session and "Server" changes before Alice is back:
+    // #ideas renamed, Create Room deleted, a role made, a message posted.
+    post_control(server, "/_control/offline-changes", "");
+    let back = online_where(&discord, |snapshot| {
+        ours(snapshot)
+            .text_channels()
+            .any(|channel| channel.name == "ideas-renamed")
+    })
+    .await;
+    let kinds = kinds();
+    assert_eq!(kinds.as_array().unwrap().len(), 2);
+    assert_eq!(kinds[1]["guilds"][&guild], "partial");
+    assert_eq!(kinds[1]["read_state"], "partial");
+    assert_eq!(kinds[1]["user_guild_settings"], "partial");
+    assert!(
+        kinds[1]["bytes"].as_u64() < kinds[0]["bytes"].as_u64(),
+        "{kinds}"
+    );
+    let shown = ours(&back);
+    assert!(
+        !shown
+            .voice_channels()
+            .any(|channel| channel.name == "Create Room")
+    );
+    assert!(
+        shown
+            .voice_channels()
+            .any(|channel| channel.name == "Lounge")
+    );
+    assert!(shown.role_names.values().any(|name| name == "Night shift"));
+    assert!(shown.role_names.values().any(|name| name == "Mods"), "kept");
+    assert!(!shown.emojis.is_empty(), "kept");
+    let marks = shown.channel(&general).unwrap().marks;
+    assert!(marks.unread, "the message posted while away");
+    assert_eq!(marks.last_read, last_read, "the read state kept");
+    assert!(shown.marks.roles.len() == ours(&read).marks.roles.len());
+
+    // Deleted while away, where Discord can't say what went: BACKCORD asks
+    // which channels exist, and the deleted one goes.
+    let ideas = shown
+        .text_channels()
+        .find(|channel| channel.name == "ideas-renamed")
+        .unwrap()
+        .id
+        .clone();
+    post_control(server, "/_control/offline-delete?unsynced", &ideas);
+    online_where(&discord, |snapshot| {
+        ours(snapshot).channel(&ideas).is_none()
+    })
+    .await;
+    let kinds = self::kinds_of(server);
+    assert_eq!(kinds[2]["guilds"][&guild], "partial");
+}
+
+fn kinds_of(server: &str) -> serde_json::Value {
+    serde_json::from_str(&control(server, "GET", "/_control/ready-kinds", "")).unwrap()
+}

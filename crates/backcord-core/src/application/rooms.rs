@@ -109,6 +109,9 @@ pub enum MenuChoice {
     /// Mute the soundboard sounds someone plays, for this account alone,
     /// as a box to tick.
     SoundboardMute,
+    /// Stop showing someone's camera, and asking the call for it, for this
+    /// account alone: Disable Video, or Enable Video once it's off.
+    DisableVideo,
     /// Let someone's voice skip the high-pass, the gate and the compressor,
     /// for this account alone, as a box to tick; the limiter holds it.
     BypassEffects,

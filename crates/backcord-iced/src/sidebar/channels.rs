@@ -682,7 +682,15 @@ impl<'a> super::View<'a> {
         };
         let mut face = row![].spacing(8).align_y(Alignment::Center);
         if !room.thread {
-            let icon_ink = if room.selected {
+            // As Phoenix's, the speaker is lit (green in Discord Phoenix, the
+            // theme's own `live` in another) in the voice channel this
+            // account is in.
+            let voice = &self.cx.state.voice;
+            let joined =
+                room.voice && voice.active() && voice.room.as_deref() == Some(room.id.as_str());
+            let icon_ink = if joined {
+                theme.live
+            } else if room.selected {
                 theme.channel_white
             } else if room.unread {
                 theme.secondary

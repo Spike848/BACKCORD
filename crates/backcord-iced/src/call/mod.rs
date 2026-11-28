@@ -48,11 +48,24 @@ pub use stage::{Focus, speaking};
 
 use crate::app::{App, Message};
 
+/// The stage's tiles as last placed: how many, which was large, and each
+/// one's place by what it shows, with the offset it slides home from and
+/// since when.
+#[derive(Default)]
+pub struct Glides {
+    pub count: usize,
+    pub focused: Option<usize>,
+    pub at: std::collections::HashMap<String, (iced::Point, iced::Vector, std::time::Instant)>,
+}
+
 /// The call's own state in the window: what the stage shows large, its
 /// scroll, what's open, the corner picture, the ring.
 #[derive(Default)]
 pub struct Call {
     pub focus: Option<Focus>,
+    /// Where each stage tile was last placed, to slide from when people
+    /// come or go.
+    pub glides: std::cell::RefCell<Glides>,
     /// Whose streams were watched as the window last looked, so a new one
     /// starts large.
     pub watched: Vec<String>,
@@ -72,8 +85,10 @@ pub struct Call {
     pub pointed: Option<usize>,
     /// The popup open from a control, and where that control is.
     pub popup: Option<Popup>,
-    /// The soundboard: the group its rail shows alone (none for all), its
-    /// volume's slider open, and the slider while it's dragged.
+    /// The soundboard: what's typed in its search, the group its rail
+    /// shows alone (none for all), its volume's slider open, and the
+    /// slider while it's dragged.
+    pub board_query: crate::field::Draft,
     pub board_group: Option<String>,
     pub board_volume_open: bool,
     pub board_volume: Option<u32>,
@@ -235,6 +250,9 @@ pub enum Event {
     Volume(bool, u32, bool),
     /// The soundboard's rail: a group alone, or all.
     BoardGroup(Option<String>),
+    /// In the soundboard's search, and its Clear.
+    BoardField(crate::field::Event),
+    BoardClear,
     /// The soundboard's volume slider opened or closed, and dragged (and
     /// whether let go of).
     BoardVolumeOpen(bool),
@@ -470,6 +488,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::BoardGroup(group) => {
             app.call.board_group = group;
             return Task::none();
+        }
+        Event::BoardField(event) => {
+            return crate::call::popups::soundboard::field_event(app, event);
+        }
+        Event::BoardClear => {
+            app.call.board_query.reset("");
+            return iced::widget::operation::focus(crate::call::popups::soundboard::BOARD_FIELD);
         }
         Event::BoardVolumeOpen(open) => {
             app.call.board_volume_open = open;

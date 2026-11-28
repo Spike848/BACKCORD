@@ -115,6 +115,7 @@ pub fn open_person_menu(
         .any(|room| room.direct && room.person.as_deref() == Some(user) && !room.people.is_empty());
     let developer = app.layout.developer_mode;
     let ticked = voice_ticks(core, user);
+    let video_off = app.layout.voice.video_off_people.contains(user);
     let mut group = None;
     let rows: Vec<MenuRow> = choices
         .into_iter()
@@ -127,13 +128,16 @@ pub fn open_person_menu(
                 MenuChoice::Kick => backcord_iced_kit::i18n::t(format!("Kick {name}")).into(),
                 MenuChoice::Ban => backcord_iced_kit::i18n::t(format!("Ban {name}")).into(),
                 MenuChoice::Call if in_call => backcord_iced_kit::i18n::tr("Join call").into(),
+                MenuChoice::DisableVideo if video_off => {
+                    backcord_iced_kit::i18n::tr("Enable Video").into()
+                }
                 choice => crate::place_menus::label(choice).into(),
             };
             let starts = crate::place_menus::group_of(choice);
             let separated = group.replace(starts).is_some_and(|last| last != starts);
             let tick = ticked(choice);
             let mut row = MenuRow {
-                icon: Some(crate::place_menus::icon(choice)),
+                icon: Some(crate::call::popups::person::video_icon(choice, video_off)),
                 danger: danger(choice),
                 separated,
                 subtitle: (choice == MenuChoice::AddNote)
@@ -159,8 +163,11 @@ pub fn open_person_menu(
     app.win.menu = Some(Menu {
         place: Some(user.to_owned()),
         location,
-        ..Menu::new(at, rows).width(crate::menus::FIELD_WIDTH)
+        ..Menu::new(at, rows)
+            .width(crate::menus::FIELD_WIDTH)
+            .folding("person")
     });
+    crate::menu_folds::refold(app);
     // Its Apps follow the permissions as they are now.
     app.client.dispatch(Action::AskAppCommands);
     Task::batch([operation::focus(NOBODY), app.sync()])
@@ -749,6 +756,7 @@ fn voice_row(choice: MenuChoice) -> bool {
         choice,
         MenuChoice::LocalMute
             | MenuChoice::SoundboardMute
+            | MenuChoice::DisableVideo
             | MenuChoice::BypassEffects
             | MenuChoice::SelfMute
             | MenuChoice::SelfDeafen
@@ -814,6 +822,7 @@ pub(crate) fn acts(choice: MenuChoice) -> bool {
             | MenuChoice::Permissions
             | MenuChoice::CopyLink
             | MenuChoice::CopyId
+            | MenuChoice::DisableVideo
     )
 }
 

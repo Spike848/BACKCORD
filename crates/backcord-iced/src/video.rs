@@ -433,6 +433,18 @@ impl Shared {
         self.changed.notify_one();
     }
 
+    /// A frame of one colour for `key`, as if its source had sent it.
+    #[cfg(test)]
+    pub(crate) fn put(&self, key: &str, size: (u32, u32)) {
+        let pixels = vec![255u8; (size.0 * size.1 * 4) as usize];
+        let _ = self.found(vec![Fresh {
+            key: key.into(),
+            handle: Handle::from_rgba(size.0, size.1, pixels),
+            size,
+            time: None,
+        }]);
+    }
+
     /// A source's newest frame and its size.
     pub fn frame(&self, key: &str) -> Option<(Handle, (u32, u32))> {
         self.newest.lock().expect("video frames").get(key).cloned()
@@ -602,6 +614,9 @@ pub struct Video {
     /// Fills its tile, cut to its shape, as Discord's client shows
     /// cameras; else fits inside whole, with bars beside.
     cover: bool,
+    /// A camera's placeholder's ground, which its first picture fades in
+    /// over.
+    fade: Option<Color>,
 }
 
 impl Video {
@@ -614,7 +629,15 @@ impl Video {
             corners: None,
             scale: 1.0,
             cover: false,
+            fade: None,
         }
+    }
+
+    /// Its first picture fades in over `ground`, as a camera's does over
+    /// its placeholder (`tile_motion::VIDEO_FADE`).
+    pub fn fade_from(mut self, ground: Color) -> Self {
+        self.fade = Some(ground);
+        self
     }
 
     /// Fills the tile rather than fitting inside it: what passes the tile
@@ -694,6 +717,8 @@ struct Zoom {
     pan: (f32, f32),
     /// The cursor's last place while the picture is being dragged.
     dragging: Option<iced::Point>,
+    /// When its first picture was drawn, which fades in from then.
+    first: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 const MOST_ZOOM: f32 = 8.0;
@@ -721,6 +746,17 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         let tile = layout.bounds();
         let state = tree.state.downcast_mut::<Zoom>();
         let level = state.level.max(1.0);
+        if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event
+            && self.fade.is_some()
+            && self.shared.has(&self.key)
+        {
+            let first = *state.first.get_mut().get_or_insert(*now);
+            if now.saturating_duration_since(first)
+                < backcord_iced_kit::widgets::tile_motion::VIDEO_FADE
+            {
+                shell.request_redraw();
+            }
+        }
         match event {
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let Some(at) = cursor.position_over(tile) else {
@@ -824,6 +860,30 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         };
         // On screen: a worker's next frame may be taken.
         self.shared.taken(&self.key);
+        // Fading in, over its placeholder's ground.
+        let now = std::time::Instant::now();
+        let opacity = match self.fade {
+            Some(ground) => {
+                let first = zoom.first.get().unwrap_or(now);
+                zoom.first.set(Some(first));
+                let opacity = backcord_iced_kit::widgets::motion::shown(
+                    first,
+                    now,
+                    backcord_iced_kit::widgets::tile_motion::VIDEO_FADE,
+                );
+                if opacity < 1.0 {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: shown,
+                            ..Default::default()
+                        },
+                        ground,
+                    );
+                }
+                opacity
+            }
+            None => 1.0,
+        };
         // In the window's pixels, which the frame was made in.
         let pixels = self.scale;
         let (tile_width, tile_height) = (tile.width * pixels, tile.height * pixels);
@@ -920,7 +980,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 filter_method: raster::FilterMethod::Linear,
                 rotation: iced::Radians(0.0),
                 border_radius: Default::default(),
-                opacity: 1.0,
+                opacity,
                 snap: true,
             },
             picture,
@@ -930,6 +990,12 @@ impl<M> Widget<M, Theme, Renderer> for Video {
             renderer.end_layer();
         }
         if let Some((radius, behind)) = self.corners {
+            // No rounder than the renderers draw the tile's own corners
+            // and its speaking ring: half its short side at most.
+            let radius = radius.min((tile.width.min(tile.height) / 2.0) as u32);
+            if radius == 0 {
+                return;
+            }
             let side = radius as f32;
             let at = [
                 (tile.x, tile.y),
@@ -937,6 +1003,11 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 (tile.x + tile.width - side, tile.y + tile.height - side),
                 (tile.x, tile.y + tile.height - side),
             ];
+            // On a layer of their own, drawn after the picture's: a layer
+            // ended hands what comes next to the one under it, which is
+            // drawn first, so a covering picture's square corners would
+            // show over them.
+            renderer.start_layer(shown);
             for (which, (x, y)) in at.into_iter().enumerate() {
                 let bounds = Rectangle::new(
                     iced::Point::new(x.round(), y.round()),
@@ -955,6 +1026,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                     bounds,
                 );
             }
+            renderer.end_layer();
         }
     }
 }
@@ -976,6 +1048,47 @@ mod frame_tests {
             size: (1, 1),
             time,
         }
+    }
+
+    /// A camera filling its tile, wider than it, has its corners cut round
+    /// on what's behind the tile, over the picture, not under it.
+    #[test]
+    fn a_covering_camera_is_cut_round_at_its_tiles_corners() {
+        crate::tests::install_fonts();
+        let shared = Arc::new(Shared::default());
+        // White, so the window's byte order doesn't matter.
+        let (wide, tall) = (160u32, 60u32);
+        let white = vec![255u8; (wide * tall * 4) as usize];
+        let _ = shared.found(vec![Fresh {
+            key: "bob".into(),
+            handle: Handle::from_rgba(wide, tall, white),
+            size: (wide, tall),
+            time: None,
+        }]);
+        let video = Video::new(&shared, "bob", Color::BLACK)
+            .cover(true)
+            .corners(12, 0x00_ff_00);
+        let tile: Element<'_, crate::app::Message> = Element::from(video);
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            Size::new(100.0, 80.0),
+            iced::widget::container(tile).width(100).height(80),
+        );
+        // In the window's pixels, which the simulator may scale.
+        let (width, height, pixels) = crate::tests::drawn(&mut ui);
+        let at = |x: u32, y: u32| {
+            let i = ((y * width + x) * 4) as usize;
+            [pixels[i], pixels[i + 1], pixels[i + 2]]
+        };
+        let (right, foot) = (width - 1, height - 1);
+        for (x, y) in [(0, 0), (right, 0), (right, foot), (0, foot)] {
+            assert_eq!(at(x, y), [0, 255, 0], "corner at {x},{y} is behind");
+        }
+        assert_eq!(
+            at(width / 2, height / 2),
+            [255, 255, 255],
+            "the picture in the middle"
+        );
     }
 
     #[test]

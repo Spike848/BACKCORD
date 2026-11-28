@@ -100,10 +100,18 @@ pub enum Event {
     ResetIcon,
     /// An imported look's background point, after its picture.
     Focus(Option<u8>, Option<u8>),
+    /// Back on a built-in theme: no background, the menus' glass and the
+    /// DM home's picture as they first were.
+    ResetLook,
 }
 
 fn message(event: Event) -> Message {
     Message::Backdrop(event)
+}
+
+/// What choosing a built-in theme sends: the look it came with.
+pub fn reset_look() -> Message {
+    message(Event::ResetLook)
 }
 
 /// What Appearance chose: the file, its focus (0 to 1 across and down),
@@ -643,6 +651,32 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             crate::layout::store(&root, "backdrop", None::<String>);
             app.backdrop.shown = None;
+            refresh(app);
+        }
+        Event::ResetLook => {
+            for file in [prefs.backdrop.take(), prefs.home_icon.take()]
+                .into_iter()
+                .flatten()
+            {
+                if let Err(error) = std::fs::remove_file(file) {
+                    tracing::debug!(%error, "could not remove a picture of the look");
+                }
+            }
+            crate::layout::store(&root, "backdrop", None::<String>);
+            crate::layout::store(&root, "home_icon", None::<String>);
+            for (slot, key) in [
+                (&mut prefs.backdrop_x, "backdrop_x"),
+                (&mut prefs.backdrop_y, "backdrop_y"),
+                (&mut prefs.backdrop_blur, "backdrop_blur"),
+                (&mut prefs.backdrop_opacity, "backdrop_opacity"),
+                (&mut prefs.menu_opacity, "menu_opacity"),
+                (&mut prefs.menu_blur, "menu_blur"),
+            ] {
+                *slot = None;
+                crate::layout::store(&root, key, None::<u8>);
+            }
+            app.backdrop.shown = None;
+            crate::rail::forget_home_icon();
             refresh(app);
         }
         Event::Made(file, blur, made) => {

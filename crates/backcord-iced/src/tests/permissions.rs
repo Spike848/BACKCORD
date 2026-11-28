@@ -28,6 +28,7 @@ fn labels(app: &App) -> Vec<String> {
 
 /// Chooses the open menu's row reading `label`.
 fn choose(app: &mut App, label: &str) {
+    crate::menu_folds::unfold_all(app);
     let at = labels(app)
         .iter()
         .position(|row| row == label)

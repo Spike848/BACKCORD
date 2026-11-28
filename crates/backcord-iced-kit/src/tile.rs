@@ -40,9 +40,11 @@ pub const RADIUS: f32 = 12.0;
 const INSET: f32 = 10.0;
 /// The speaking ring's width.
 const RING: f32 = 3.0;
+/// Every tile's id, for the tests.
+pub const TILE: &str = "call-tile";
 /// A chip's height, and a corner button's side.
 const CHIP: f32 = 26.0;
-const BUTTON: f32 = 32.0;
+pub const BUTTON: f32 = 32.0;
 
 /// A tile being built.
 pub struct Tile<'a, M> {
@@ -205,6 +207,7 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
             );
         }
         let face = container(stack![tile.content, Above::new(over, 0.0)])
+            .id(iced::widget::Id::new(TILE))
             .width(width)
             .height(height)
             .clip(true)
@@ -256,19 +259,17 @@ pub fn chip<'a, M: Clone + 'a>(
         a: 0.85,
         ..Color::BLACK
     };
-    // Cut with "…" where the tile is too narrow for it.
-    let word = |ink: Color| crate::elide::elide(name).size(14).font(BOLD).color(ink);
+    // Cut with "…" where the tile is too narrow for it: the row gives the
+    // marks, LIVE and the note their room first, the name what's left, and
+    // it's as wide as its text, so they follow it. Its glyphs from other
+    // fonts sit on its baseline (`Elide`), and the chip cuts what hangs
+    // below its foot.
     face = face.push(
-        iced::widget::stack![
-            container(word(shade)).padding(iced::Padding {
-                top: 1.0,
-                left: 1.0,
-                ..iced::Padding::ZERO
-            }),
-            word(Color::WHITE),
-        ]
-        // As wide as the name, so LIVE and the note follow it.
-        .width(Length::Shrink),
+        crate::elide::elide(name)
+            .size(14)
+            .font(BOLD)
+            .color(Color::WHITE)
+            .shade(shade),
     );
     if live {
         face = face.push(controls::live_pill(theme, None));

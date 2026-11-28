@@ -160,50 +160,55 @@ pub const BACKDOOR: Theme = Theme {
     avatar: rgb(0x1f1f1f),
 };
 
-/// Discord's own dark greys and blurple.
+/// Discord Phoenix's own: the refreshed dark greys Discord's native
+/// client draws (its rail, list and title bar one near-black, the chat a
+/// step lighter, cards and fields lighter again), its blurple, green, red
+/// and blue links, as measured from it.
 pub const DISCORD: Theme = Theme {
     dark: true,
-    rail: rgb(0x08080b),
-    sidebar: rgb(0x101116),
-    panel: rgb(0x101116),
-    chat: rgb(0x0b0b0f),
-    stage: rgb(0x09090d),
-    raised: rgb(0x191920),
-    field: rgb(0x101116),
-    sunken: rgb(0x09090d),
-    hover: rgb(0x1c1c24),
-    active: rgb(0x202447),
-    row_hover: rgb(0x191920),
-    line: rgb(0x202027),
-    edge: rgb(0x292930),
-    outline: rgb(0x303039),
-    outline_chat: rgb(0x202027),
-    outline_field: rgb(0x303039),
-    text: rgb(0xffffff),
-    secondary: rgb(0xb5bac1),
-    muted: rgb(0x6d6f78),
-    faint: rgb(0x4e5058),
+    rail: rgb(0x121214),
+    sidebar: rgb(0x121214),
+    panel: rgb(0x1a1a1e),
+    chat: rgb(0x1a1a1e),
+    stage: rgb(0x121214),
+    raised: rgb(0x202024),
+    field: rgb(0x222225),
+    sunken: rgb(0x17171a),
+    hover: rgb(0x2e2e33),
+    active: rgb(0x2d2d30),
+    row_hover: rgb(0x232327),
+    line: rgb(0x2e2e33),
+    edge: rgb(0x2e2e33),
+    outline: rgb(0x3a3a40),
+    outline_chat: rgb(0x2e2e33),
+    outline_field: rgb(0x2e2e33),
+    text: rgb(0xefeff1),
+    secondary: rgb(0xabacb2),
+    muted: rgb(0x96979e),
+    faint: rgb(0x81828a),
     accent: rgb(0x5865f2),
     accent_hover: rgb(0x4752c4),
-    accent_soft: rgb(0x202447),
-    link: rgb(0x7289da),
-    danger: rgb(0xed4245),
-    danger_hover: rgb(0xff5c60),
+    accent_soft: rgba(0x5865f23d),
+    link: rgb(0x4d96ee),
+    danger: rgb(0xd22d39),
+    danger_hover: rgb(0xe04650),
     on_accent: rgb(0xffffff),
     on_danger: rgb(0xffffff),
-    live: rgb(0x23a559),
-    loud: rgb(0x23a559),
-    button_default: rgb(0x121217),
-    button_default_hover: rgb(0x292930),
+    live: rgb(0x45a366),
+    loud: rgb(0x45a366),
+    button_default: rgb(0x29292d),
+    button_default_hover: rgb(0x333338),
     overlay: rgb(0xffffff),
     shimmer: rgba(0xffffff10),
-    reply_spine: rgb(0x4e5058),
-    tooltip: rgb(0x111116),
-    avatar: rgb(0x1c1c22),
+    reply_spine: rgb(0x4e4f56),
+    tooltip: rgb(0x202024),
+    avatar: rgb(0x2f2f32),
 };
 
-/// Violet greys with a purple accent and pink links.
-pub const VENCORD: Theme = Theme {
+/// The retired Vencord theme's colours: violet greys with a purple accent
+/// and pink links. Only a custom theme that began as a copy of it still
+/// takes them, for any colour it doesn't name.
+const VENCORD: Theme = Theme {
     dark: true,
     rail: rgb(0x08070b),
     sidebar: rgb(0x100d14),
@@ -244,8 +249,9 @@ pub const VENCORD: Theme = Theme {
     avatar: rgb(0x1d1623),
 };
 
-/// Warm browns with an orange accent.
-pub const TESTCORD: Theme = Theme {
+/// The retired Testcord theme's colours: warm browns with an orange
+/// accent, kept as [`VENCORD`] is.
+const TESTCORD: Theme = Theme {
     dark: true,
     rail: rgb(0x080705),
     sidebar: rgb(0x100d09),
@@ -286,46 +292,283 @@ pub const TESTCORD: Theme = Theme {
     avatar: rgb(0x1d160f),
 };
 
-/// A theme BACKCORD comes with: the id a layout stores and the name Appearance
-/// shows.
+/// Coal black with an infernal red and ember glows.
+pub const INFERNO_RED: Theme = Theme {
+    dark: true,
+    rail: rgb(0x000000),
+    sidebar: rgb(0x050505),
+    panel: rgb(0x050505),
+    chat: rgb(0x000000),
+    stage: rgb(0x000000),
+    raised: rgb(0x080808),
+    field: rgb(0x050505),
+    sunken: rgb(0x000000),
+    hover: rgb(0x181818),
+    active: rgb(0x241010),
+    row_hover: rgb(0x121212),
+    line: rgb(0x1a1a1a),
+    edge: rgb(0x111111),
+    outline: rgb(0x262626),
+    outline_chat: rgb(0x1a1a1a),
+    outline_field: rgb(0x262626),
+    text: rgb(0xffffff),
+    secondary: rgb(0xb5bac1),
+    muted: rgb(0x6d6f78),
+    faint: rgb(0x4e5058),
+    accent: rgb(0xe02424),
+    accent_hover: rgb(0xff3b3b),
+    on_accent: rgb(0xffffff),
+    accent_soft: rgba(0xe0242426),
+    danger: rgb(0xf23f43),
+    danger_hover: rgb(0xff5c5f),
+    on_danger: rgb(0xffffff),
+    live: rgb(0xff3d1f),
+    loud: rgb(0xff8a1f),
+    link: rgb(0xff4d4d),
+    button_default: rgb(0x0a0a0a),
+    button_default_hover: rgb(0x2e2e2e),
+    overlay: rgb(0xffffff),
+    shimmer: rgba(0xffffff10),
+    reply_spine: rgb(0x4e5058),
+    tooltip: rgb(0x111214),
+    avatar: rgb(0x1f1f1f),
+};
+
+/// Dark graphite with neon violet and electric magenta accents.
+pub const CYBERPUNK_PURPLE: Theme = Theme {
+    dark: true,
+    rail: rgb(0x05030a),
+    sidebar: rgb(0x0b0712),
+    panel: rgb(0x100b19),
+    chat: rgb(0x07050c),
+    stage: rgb(0x090611),
+    raised: rgb(0x151020),
+    field: rgb(0x100b18),
+    sunken: rgb(0x050309),
+    hover: rgb(0x21152d),
+    active: rgb(0x321344),
+    row_hover: rgb(0x1b1225),
+    line: rgb(0x24182f),
+    edge: rgb(0x1a1224),
+    outline: rgb(0x3a2850),
+    outline_chat: rgb(0x24182f),
+    outline_field: rgb(0x3a2850),
+    text: rgb(0xf8f3ff),
+    secondary: rgb(0xc2b4d6),
+    muted: rgb(0x81738f),
+    faint: rgb(0x594d66),
+    accent: rgb(0xa832ff),
+    accent_hover: rgb(0xd45cff),
+    on_accent: rgb(0xffffff),
+    accent_soft: rgba(0xa832ff2b),
+    danger: rgb(0xf04470),
+    danger_hover: rgb(0xff668d),
+    on_danger: rgb(0xffffff),
+    live: rgb(0xff2d91),
+    loud: rgb(0x31d18b),
+    link: rgb(0xc66bff),
+    button_default: rgb(0x100b18),
+    button_default_hover: rgb(0x2b1a3a),
+    overlay: rgb(0xffffff),
+    shimmer: rgba(0xffffff10),
+    reply_spine: rgb(0x594d66),
+    tooltip: rgb(0x120d1a),
+    avatar: rgb(0x21152d),
+};
+
+/// Obsidian black, satin gold and elegant surfaces.
+pub const PREMIUM_GOLD: Theme = Theme {
+    dark: true,
+    rail: rgb(0x050505),
+    sidebar: rgb(0x0b0a08),
+    panel: rgb(0x11100d),
+    chat: rgb(0x070706),
+    stage: rgb(0x0a0907),
+    raised: rgb(0x17140e),
+    field: rgb(0x11100d),
+    sunken: rgb(0x050504),
+    hover: rgb(0x211c12),
+    active: rgb(0x30230f),
+    row_hover: rgb(0x1a1711),
+    line: rgb(0x272116),
+    edge: rgb(0x1a1710),
+    outline: rgb(0x40351f),
+    outline_chat: rgb(0x272116),
+    outline_field: rgb(0x40351f),
+    text: rgb(0xf5f0e5),
+    secondary: rgb(0xc8bfae),
+    muted: rgb(0x827967),
+    faint: rgb(0x5d5649),
+    accent: rgb(0xc99a32),
+    accent_hover: rgb(0xe8bc59),
+    on_accent: rgb(0x171108),
+    accent_soft: rgba(0xc99a3226),
+    danger: rgb(0xd94a4a),
+    danger_hover: rgb(0xf06464),
+    on_danger: rgb(0xffffff),
+    live: rgb(0xf2c14e),
+    loud: rgb(0xe8902a),
+    link: rgb(0xe0b85a),
+    button_default: rgb(0x11100d),
+    button_default_hover: rgb(0x302817),
+    overlay: rgb(0xffffff),
+    shimmer: rgba(0xffffff0d),
+    reply_spine: rgb(0x5d5649),
+    tooltip: rgb(0x14120e),
+    avatar: rgb(0x241e13),
+};
+
+/// Cold black, ice blue and steel surfaces.
+pub const FROST_BLUE: Theme = Theme {
+    dark: true,
+    rail: rgb(0x03070b),
+    sidebar: rgb(0x080e14),
+    panel: rgb(0x0c141c),
+    chat: rgb(0x04090e),
+    stage: rgb(0x060c12),
+    raised: rgb(0x111c27),
+    field: rgb(0x0c141c),
+    sunken: rgb(0x020609),
+    hover: rgb(0x172635),
+    active: rgb(0x142d43),
+    row_hover: rgb(0x101e2b),
+    line: rgb(0x1b2b39),
+    edge: rgb(0x14212d),
+    outline: rgb(0x294255),
+    outline_chat: rgb(0x1b2b39),
+    outline_field: rgb(0x294255),
+    text: rgb(0xeff8ff),
+    secondary: rgb(0xb8cad8),
+    muted: rgb(0x718493),
+    faint: rgb(0x4e6372),
+    accent: rgb(0x36a9f5),
+    accent_hover: rgb(0x70c8ff),
+    on_accent: rgb(0x04111b),
+    accent_soft: rgba(0x36a9f526),
+    danger: rgb(0xf04f62),
+    danger_hover: rgb(0xff7181),
+    on_danger: rgb(0xffffff),
+    live: rgb(0x4fd8ff),
+    loud: rgb(0x9ee8ff),
+    link: rgb(0x70c8ff),
+    button_default: rgb(0x0c141c),
+    button_default_hover: rgb(0x1b3041),
+    overlay: rgb(0xffffff),
+    shimmer: rgba(0xffffff10),
+    reply_spine: rgb(0x4e6372),
+    tooltip: rgb(0x0b1219),
+    avatar: rgb(0x172635),
+};
+
+/// How the rest of Themes looks with a built-in theme, set as its card is
+/// chosen: each of Appearance's sliders, `None` for BACKCORD's default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    /// The neon glow around speaking rings and tiles, 0 to 100.
+    pub neon_glow: Option<u8>,
+    /// Corner roundness, in hundredths of how BACKCORD draws corners.
+    pub corners: Option<u8>,
+    /// How round avatars, dots and icons are: 0 square, 100 round.
+    pub round: Option<u8>,
+}
+
+/// BACKCORD's own look: every slider at its default.
+const DEFAULT_LOOK: Look = Look {
+    neon_glow: None,
+    corners: None,
+    round: None,
+};
+
+/// The look of the themes made after BACKCORD Spark's presets: the neon
+/// glow at `neon_glow`, corners and avatars at BACKCORD's default roundness
+/// (100, as every built-in theme has them), not the presets' square ones.
+const fn glowing(neon_glow: u8) -> Look {
+    Look {
+        neon_glow: Some(neon_glow),
+        corners: None,
+        round: None,
+    }
+}
+
+/// A theme BACKCORD comes with: the id a layout stores, the name and the
+/// line Appearance shows under it, and the look it brings.
 pub struct BuiltIn {
     pub id: &'static str,
     pub name: &'static str,
+    /// What it looks like, in a line (English; the window translates it).
+    pub description: &'static str,
     pub theme: Theme,
+    pub look: Look,
 }
 
 /// The themes BACKCORD comes with, BACKDOOR first: the one shown when a
 /// layout chose none.
-pub const BUILT_IN: [BuiltIn; 4] = [
+pub const BUILT_IN: [BuiltIn; 6] = [
     BuiltIn {
         id: "backdoor",
         name: "BACKDOOR",
+        description: "BACKCORD's own: black grounds and a red accent.",
         theme: BACKDOOR,
+        look: DEFAULT_LOOK,
     },
     BuiltIn {
         id: "discord",
-        name: "Discord",
+        name: "Discord Phoenix",
+        description: "Discord's own greys and blurple, as its Phoenix client draws them.",
         theme: DISCORD,
+        look: DEFAULT_LOOK,
     },
     BuiltIn {
-        id: "vencord",
-        name: "Vencord",
-        theme: VENCORD,
+        id: "inferno-red",
+        name: "Inferno Red",
+        description: "Coal black with an infernal red and ember glows.",
+        theme: INFERNO_RED,
+        look: glowing(65),
     },
     BuiltIn {
-        id: "testcord",
-        name: "Testcord",
-        theme: TESTCORD,
+        id: "cyberpunk-purple",
+        name: "Cyberpunk Purple",
+        description: "Dark graphite with neon violet and electric magenta accents.",
+        theme: CYBERPUNK_PURPLE,
+        look: glowing(75),
+    },
+    BuiltIn {
+        id: "premium-gold",
+        name: "Premium Gold",
+        description: "Obsidian black, satin gold and elegant surfaces.",
+        theme: PREMIUM_GOLD,
+        look: glowing(30),
+    },
+    BuiltIn {
+        id: "frost-blue",
+        name: "Frost Blue",
+        description: "Cold black, ice blue and steel surfaces.",
+        theme: FROST_BLUE,
+        look: glowing(45),
     },
 ];
+
+/// Themes BACKCORD no longer comes with, by id, and their colours.
+const RETIRED: [(&str, Theme); 2] = [("vencord", VENCORD), ("testcord", TESTCORD)];
+
+/// The id that stands for `id` now: a retired built-in theme's is
+/// BACKDOOR's, the default; any other stays as it is.
+pub fn current_id(id: &str) -> &str {
+    if RETIRED.iter().any(|(retired, _)| *retired == id) {
+        BUILT_IN[0].id
+    } else {
+        id
+    }
+}
 
 pub fn find(id: &str) -> Option<&'static BuiltIn> {
     BUILT_IN.iter().find(|theme| theme.id == id)
 }
 
-/// A theme Appearance offers, built in or the person's own, and its id.
+/// A theme Appearance offers, built in or the person's own, and its id. A
+/// retired built-in theme's id finds BACKDOOR.
 pub fn lookup<'a>(id: &str, custom: &'a [Custom]) -> Option<(&'a str, Theme)> {
-    find(id)
+    find(current_id(id))
         .map(|built_in| (built_in.id, built_in.theme))
         .or_else(|| {
             custom
@@ -339,7 +582,7 @@ pub fn lookup<'a>(id: &str, custom: &'a [Custom]) -> Option<(&'a str, Theme)> {
 /// one this version doesn't have or the person deleted.
 pub fn chosen<'a>(id: Option<&str>, custom: &'a [Custom]) -> (&'a str, Theme) {
     id.and_then(|id| lookup(id, custom))
-        .unwrap_or((BUILT_IN[0].id, BACKDOOR))
+        .unwrap_or((BUILT_IN[0].id, BUILT_IN[0].theme))
 }
 
 /// A colour's name as `layout.json` has it.
@@ -390,7 +633,9 @@ pub struct Custom {
     pub id: String,
     pub name: String,
     /// The built-in theme it began as a copy of, whose colours stand in for
-    /// any it doesn't name, such as one added since it was saved.
+    /// any it doesn't name, such as one added since it was saved. One that
+    /// began as a retired theme keeps that theme's colours and names
+    /// BACKDOOR; one whose base BACKCORD doesn't know takes BACKDOOR's.
     pub base: &'static str,
     pub theme: Theme,
 }
@@ -409,8 +654,13 @@ struct Stored {
 
 impl From<Stored> for Custom {
     fn from(stored: Stored) -> Self {
-        let base = find(&stored.base).unwrap_or(&BUILT_IN[0]);
-        let mut theme = base.theme;
+        let (base, mut theme) = match RETIRED.iter().find(|(id, _)| *id == stored.base) {
+            Some((id, colours)) => (current_id(id), *colours),
+            None => {
+                let base = find(&stored.base).unwrap_or(&BUILT_IN[0]);
+                (base.id, base.theme)
+            }
+        };
         theme.dark = stored.dark.unwrap_or(theme.dark);
         for (token, text) in &stored.colours {
             if let (Some(slot), Some(colour)) = (
@@ -423,7 +673,7 @@ impl From<Stored> for Custom {
         Self {
             id: stored.id,
             name: stored.name,
-            base: base.id,
+            base,
             theme,
         }
     }
@@ -654,5 +904,152 @@ mod tests {
             custom.theme
         );
         assert_eq!(chosen(Some("gone"), &[custom]).0, "backdoor");
+    }
+
+    #[test]
+    fn the_built_in_themes_start_with_backdoor() {
+        let ids: Vec<&str> = BUILT_IN.iter().map(|built_in| built_in.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "backdoor",
+                "discord",
+                "inferno-red",
+                "cyberpunk-purple",
+                "premium-gold",
+                "frost-blue"
+            ]
+        );
+        assert_eq!(chosen(None, &[]), ("backdoor", BACKDOOR));
+        assert_eq!(find("discord").map(|found| found.look), Some(DEFAULT_LOOK));
+        assert_eq!(find("backdoor").map(|found| found.look), Some(DEFAULT_LOOK));
+    }
+
+    /// The four themes from BACKCORD Spark's presets have their colours and
+    /// neon as the file gives them, but for the colours [`retinted`] gives
+    /// in the theme's own hue, and round corners and avatars where the file
+    /// has them square: every built-in theme is 100 and 100.
+    #[test]
+    fn the_spark_themes_match_their_presets() {
+        let file: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../testing/fixtures/backcord_spark_4_themes.json"
+        ))
+        .unwrap();
+        let presets = file["themes"].as_array().unwrap();
+        assert_eq!(presets.len(), 4);
+        for preset in presets {
+            let id = preset["id"].as_str().unwrap();
+            let built_in = find(id).unwrap_or_else(|| panic!("{id} is built in"));
+            assert_eq!(
+                built_in.name.to_uppercase(),
+                preset["name"].as_str().unwrap()
+            );
+            let colours = preset["colors"].as_object().unwrap();
+            assert_eq!(colours.len(), Theme::NAMES.len(), "{id} names every colour");
+            for (name, value) in colours {
+                let index = token_index(name).unwrap_or_else(|| panic!("{name}"));
+                let want = retinted(id, name).unwrap_or(value.as_str().unwrap());
+                assert_eq!(built_in.theme.colour(index), parse(want), "{id} {name}");
+            }
+            let settings = &preset["settings"];
+            let percent = |key: &str| settings[key].as_u64().and_then(|n| u8::try_from(n).ok());
+            assert_eq!(built_in.look.neon_glow, percent("neonIntensity"), "{id}");
+            assert_eq!(percent("cornerRadius"), Some(0), "{id}");
+            assert_eq!(percent("avatarIconRadius"), Some(0), "{id}");
+            // Opaque menus with no blur, no background or DM icon picture:
+            // what choosing a built-in theme puts back anyway.
+            assert_eq!(percent("menuOpacity"), Some(100));
+            assert_eq!(percent("menuBlur"), Some(0));
+            assert!(settings["dmIconImage"].is_null() && settings["customBackground"].is_null());
+            assert_eq!(settings["density"], "balanced");
+        }
+    }
+
+    /// Vencord and Testcord are gone: a layout that chose one shows
+    /// BACKDOOR, and a custom theme copied from one keeps its colours.
+    #[test]
+    fn a_retired_theme_gives_way_to_backdoor() {
+        assert_eq!(chosen(Some("vencord"), &[]).0, "backdoor");
+        assert_eq!(chosen(Some("testcord"), &[]).1, BACKDOOR);
+        assert!(find("vencord").is_none());
+        let stored = r##"{"id": "custom:1", "name": "Mine", "base": "testcord",
+            "colours": {"chat": "#2a1a3a"}}"##;
+        let custom: Custom = serde_json::from_str(stored).unwrap();
+        assert_eq!(custom.base, "backdoor");
+        assert_eq!(custom.theme.chat, Colour::rgb(0x2a1a3a));
+        assert_eq!(custom.theme.accent, TESTCORD.accent);
+    }
+
+    /// The colours of BACKCORD Spark's presets drawn in another theme's hue
+    /// (the speaking rings, the online and connected marks, the meter's loud
+    /// part), retinted in the theme's own: `id`'s `name`, as `#rrggbb`.
+    fn retinted(id: &str, name: &str) -> Option<&'static str> {
+        Some(match (id, name) {
+            ("inferno-red", "live") => "#ff3d1f",
+            ("inferno-red", "loud") => "#ff8a1f",
+            ("premium-gold", "live") => "#f2c14e",
+            ("premium-gold", "loud") => "#e8902a",
+            ("frost-blue", "live") => "#4fd8ff",
+            ("frost-blue", "loud") => "#9ee8ff",
+            _ => return None,
+        })
+    }
+
+    /// Every built-in theme has round corners and avatars, BACKCORD's 100:
+    /// none brings a roundness of its own.
+    #[test]
+    fn every_built_in_theme_is_round() {
+        for built_in in &BUILT_IN {
+            assert_eq!(built_in.look.corners, None, "{}", built_in.id);
+            assert_eq!(built_in.look.round, None, "{}", built_in.id);
+        }
+    }
+
+    /// The rings of those speaking (`live`) and the loud part of the meter
+    /// take the theme's own hue: ice blue in Frost Blue, ember red in Inferno
+    /// Red, gold in Premium Gold. Destructive red stays red.
+    #[test]
+    fn the_rings_take_the_themes_hue() {
+        let rgb = |c: Colour| {
+            (
+                i32::from(c.red()),
+                i32::from(c.green()),
+                i32::from(c.blue()),
+            )
+        };
+        for colour in [
+            FROST_BLUE.live,
+            FROST_BLUE.loud,
+            FROST_BLUE.accent,
+            FROST_BLUE.link,
+        ] {
+            let (r, g, b) = rgb(colour);
+            assert!(b > r + 60 && b >= g, "{} is icy", hex(colour));
+        }
+        for colour in [INFERNO_RED.live, INFERNO_RED.loud, INFERNO_RED.accent] {
+            let (r, g, b) = rgb(colour);
+            assert!(
+                r > 200 && r > g + 100 && r > b + 150,
+                "{} is ember",
+                hex(colour)
+            );
+        }
+        for colour in [
+            PREMIUM_GOLD.live,
+            PREMIUM_GOLD.loud,
+            PREMIUM_GOLD.accent,
+            PREMIUM_GOLD.link,
+        ] {
+            let (r, g, b) = rgb(colour);
+            assert!(r > g && g > b + 50 && g * 2 > r, "{} is gold", hex(colour));
+        }
+        for theme in [FROST_BLUE, INFERNO_RED, PREMIUM_GOLD] {
+            let (r, g, b) = rgb(theme.danger);
+            assert!(
+                r > g + 100 && r > b + 50,
+                "{} warns in red",
+                hex(theme.danger)
+            );
+        }
     }
 }

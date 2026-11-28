@@ -2,8 +2,9 @@
 //!
 //! iced's default font system loads every font on the system (9,474 faces
 //! on the machine it was measured on) and copies the fonts given through its
-//! API. [`install`] replaces it with one that holds DM Sans and Twemoji from
-//! the binary's own bytes and the system's monospace face for code. The
+//! API. [`install`] replaces it with one that holds DM Sans, Figtree (the
+//! Discord Phoenix theme's face, [`choose_face`]) and Twemoji from the
+//! binary's own bytes and the system's monospace face for code. The
 //! display name fonts join it the first time a name needs one
 //! ([`name_font`]), a script DM Sans lacks loads the system's font for it
 //! the first time the shaper meets it, and a character DM Sans, Twemoji and
@@ -24,7 +25,12 @@ use iced::{
     futures::{Stream, StreamExt, channel::mpsc},
 };
 
-pub const REGULAR: Font = Font::with_name("DM Sans");
+/// The family the window's text asks for: DM Sans's faces, or those of
+/// the face a theme takes instead ([`choose_face`]), under a name of their
+/// own.
+pub const UI: &str = "BACKCORD Sans";
+
+pub const REGULAR: Font = Font::with_name(UI);
 pub const MEDIUM: Font = Font {
     weight: Weight::Medium,
     ..REGULAR
@@ -48,6 +54,96 @@ pub const TWEMOJI: &str = "BACKCORD Twemoji";
 const DM_SANS: &[u8] = include_bytes!("../fonts/DMSans[opsz,wght].ttf");
 /// Its italic, for Markdown's emphasis.
 const DM_SANS_ITALIC: &[u8] = include_bytes!("../fonts/DMSans-Italic[opsz,wght].ttf");
+/// Figtree and its italic, the Discord Phoenix theme's face.
+const FIGTREE: &[u8] = include_bytes!("../fonts/Figtree[wght].ttf");
+const FIGTREE_ITALIC: &[u8] = include_bytes!("../fonts/Figtree-Italic[wght].ttf");
+
+/// The face the window's text ([`UI`]) is drawn in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum UiFace {
+    /// DM Sans, BACKCORD's own.
+    #[default]
+    DmSans,
+    /// Figtree, nearer Discord's gg sans: as narrow at the window's sizes
+    /// and of the same heights, which DM Sans, about 5% wider, isn't.
+    Figtree,
+}
+
+impl UiFace {
+    /// The face a theme takes, by its id: Discord Phoenix's (`discord`)
+    /// Figtree, every other theme DM Sans.
+    pub fn of_theme(id: &str) -> Self {
+        if id == "discord" {
+            UiFace::Figtree
+        } else {
+            UiFace::DmSans
+        }
+    }
+
+    /// The family its faces have of their own.
+    fn family(self) -> &'static str {
+        match self {
+            UiFace::DmSans => "DM Sans",
+            UiFace::Figtree => "Figtree",
+        }
+    }
+}
+
+/// The face under [`UI`] now.
+static FACE: Mutex<UiFace> = Mutex::new(UiFace::DmSans);
+
+/// Draws the window's text in `face` from now on: its faces take the name
+/// [`UI`] in place of the ones before, and iced shapes its text again.
+/// Nothing changes for the face there already.
+pub fn choose_face(face: UiFace) {
+    {
+        let mut chosen = FACE.lock().expect("ui face");
+        if *chosen == face {
+            return;
+        }
+        *chosen = face;
+    }
+    let mut system = font_system().write().expect("font system");
+    // `db_mut` also forgets the matches cosmic-text cached.
+    alias_ui(system.raw().db_mut(), face);
+    // As in `load_wanted`: only `load_font` moves the version that has
+    // iced shape its text again, and a one-byte stand-in loads nothing.
+    system.load_font(Cow::Owned(vec![0]));
+    tracing::info!(?face, "ui face");
+}
+
+/// The face the window's text is drawn in now.
+pub fn face() -> UiFace {
+    *FACE.lock().expect("ui face")
+}
+
+/// Gives `face`'s faces in `db` the family [`UI`] as well, in place of
+/// the faces that had it; their own family stays theirs.
+fn alias_ui(db: &mut cosmic_text::fontdb::Database, face: UiFace) {
+    let named = |info: &cosmic_text::fontdb::FaceInfo, family: &str| {
+        info.families.iter().any(|(name, _)| name == family)
+    };
+    let old: Vec<_> = db
+        .faces()
+        .filter(|info| named(info, UI))
+        .map(|info| info.id)
+        .collect();
+    for id in old {
+        db.remove_face(id);
+    }
+    let new: Vec<_> = db
+        .faces()
+        .filter(|info| named(info, face.family()))
+        .cloned()
+        .collect();
+    for mut info in new {
+        info.families = vec![(
+            UI.to_owned(),
+            cosmic_text::fontdb::Language::English_UnitedStates,
+        )];
+        db.push_face_info(info);
+    }
+}
 
 /// Makes the window's font system: DM Sans and its italic, `twemoji` (the
 /// font `crates/backcord-iced/build.rs` packs, or nothing), and the system's
@@ -61,6 +157,10 @@ pub fn install(twemoji: &'static [u8]) {
     db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(
         DM_SANS_ITALIC,
     )));
+    for figtree in [FIGTREE, FIGTREE_ITALIC] {
+        db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(figtree)));
+    }
+    alias_ui(&mut db, face());
     if !twemoji.is_empty() {
         db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(twemoji)));
     }
@@ -78,8 +178,9 @@ pub fn install(twemoji: &'static [u8]) {
     if let Some(mono) = mono {
         db.set_monospace_family(mono);
     }
-    db.set_sans_serif_family("DM Sans");
-    let fallback = Fallback(&["DM Sans", TWEMOJI]);
+    db.set_sans_serif_family(UI);
+    // DM Sans after the chosen face, for what Figtree lacks.
+    let fallback = Fallback(&[UI, "DM Sans", TWEMOJI]);
     let mut system = font_system().write().expect("font system");
     *system.raw() =
         cosmic_text::FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, fallback);
@@ -816,6 +917,39 @@ mod tests {
         );
         load_wanted();
         assert_eq!(faces_from(&file), faces);
+    }
+
+    /// Choosing a face puts its faces, upright and italic, under the
+    /// window's family in place of the ones there before, and keeps every
+    /// face under its own family too. A database of its own, so no other
+    /// test's text changes face.
+    #[test]
+    fn a_chosen_face_takes_the_windows_family() {
+        let mut db = cosmic_text::fontdb::Database::new();
+        for font in [DM_SANS, DM_SANS_ITALIC, FIGTREE, FIGTREE_ITALIC] {
+            db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(font)));
+        }
+        let under = |db: &cosmic_text::fontdb::Database, family: &str| -> Vec<String> {
+            let mut names: Vec<String> = db
+                .faces()
+                .filter(|info| info.families.iter().any(|(name, _)| name == family))
+                .map(|info| info.post_script_name.clone())
+                .collect();
+            names.sort();
+            names
+        };
+        let (dm_sans, figtree) = (under(&db, "DM Sans"), under(&db, "Figtree"));
+        assert_eq!(dm_sans.len(), 2, "upright and italic");
+        assert_eq!(figtree.len(), 2, "upright and italic");
+        alias_ui(&mut db, UiFace::DmSans);
+        assert_eq!(under(&db, UI), dm_sans);
+        alias_ui(&mut db, UiFace::Figtree);
+        assert_eq!(under(&db, UI), figtree);
+        alias_ui(&mut db, UiFace::DmSans);
+        assert_eq!(under(&db, UI), dm_sans);
+        assert_eq!(under(&db, "Figtree"), figtree, "its own family stays");
+        assert_eq!(UiFace::of_theme("discord"), UiFace::Figtree);
+        assert_eq!(UiFace::of_theme("backdoor"), UiFace::DmSans);
     }
 
     /// The shaper is told the family chosen for a character, and a

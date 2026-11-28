@@ -541,7 +541,10 @@ impl Matrix {
                 }
                 let _ = events.send(Event::SendResult { room, body, result });
             }
-            Command::Edit { room, item, body } => {
+            // Matrix offers no files to take off: `removed` stays empty.
+            Command::Edit {
+                room, item, body, ..
+            } => {
                 let result = edit(session, open.as_ref(), &room, &item, &body)
                     .await
                     .map_err(Into::into);
@@ -3125,6 +3128,7 @@ mod tests {
                     room: room.clone(),
                     item: original.item.clone(),
                     body: "edited *text*".into(),
+                    removed: Vec::new(),
                 })
                 .unwrap();
             receive(&mut events, |event| match event {

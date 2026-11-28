@@ -1,7 +1,9 @@
-//! Signing in: a centred card on the rail's ground with the local preview
-//! beside it. A build without Matrix links Discord: by the QR code
-//! Discord's phone app scans, or a pasted token, with Discord's captcha in
-//! the browser when it asks for one. A build with Matrix signs in with a
+//! Signing in: a centred card on the theme's ground. A build without
+//! Matrix links Discord on a card laid out as Discord's own: an email or
+//! phone number and a password (with the two-factor code after, when the
+//! account has one), under "or" a pasted token, and beside them the QR code
+//! Discord's phone app scans; Discord's captcha opens in the browser when
+//! it asks for one, and the local preview sits under the card. A build with Matrix signs in with a
 //! homeserver, Matrix ID and password, and offers the saved session again;
 //! once in, the verify banner stays over the conversation until the device
 //! is verified. Everything goes to the core.
@@ -138,6 +140,10 @@ pub enum Event {
     RefreshTrust,
     /// Sign in again with a saved account's kept login, by its id.
     UseSaved(String),
+    /// Discord's pages for a forgotten password and a new account, in the
+    /// browser.
+    Forgot,
+    Register,
 }
 
 impl std::fmt::Debug for Event {
@@ -165,6 +171,8 @@ impl std::fmt::Debug for Event {
             Event::Recover => backcord_iced_kit::i18n::tr("Recover"),
             Event::RefreshTrust => backcord_iced_kit::i18n::tr("RefreshTrust"),
             Event::UseSaved(id) => return write!(formatter, "UseSaved({id:?})"),
+            Event::Forgot => "Forgot",
+            Event::Register => "Register",
         };
         formatter.write_str(name)
     }
@@ -270,6 +278,8 @@ impl SignIn {
                 cx.dispatch(Action::UseSavedAccount(id));
                 return Task::none();
             }
+            Event::Forgot => crate::browser::open(FORGOT_PAGE),
+            Event::Register => crate::browser::open(REGISTER_PAGE),
         }
         Task::none()
     }
@@ -432,289 +442,134 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         .into()
 }
 
-/// The BACKCORD sign-in: the big logo on the left, the card on the right
-/// with email and password, or Discord itself.
+/// The card's id, for the tests.
+pub const CARD: &str = "sign-in-card";
+/// The QR code's side of the card shows in a window at least this wide,
+/// as Discord's does.
+pub const QR_FROM: f32 = 830.0;
+/// The card's widths: with the QR code's side, and without it.
+const WIDE_CARD: f32 = 784.0;
+const NARROW_CARD: f32 = 480.0;
+/// Where Discord sends someone who forgot their password, and where it
+/// makes an account: both in the browser.
+const FORGOT_PAGE: &str = "https://discord.com/login";
+const REGISTER_PAGE: &str = "https://discord.com/register";
+
+/// The BACKCORD sign-in, laid out as Discord's: one card centred on the
+/// theme's ground, BACKCORD's logo in the corner. The card's left side signs
+/// in with an email or phone number and a password and, under "or", with
+/// a token; its right side, in a window at least [QR_FROM] wide, with the QR
+/// code Discord's phone app scans. The two-factor code, the captcha and the
+/// check take the card over, with Back.
 fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
-    use iced::{Background, Border, Gradient, Radians, gradient, widget::button};
+    use iced::widget::Id;
+    use iced::{Background, Gradient, Radians, gradient};
     let theme = cx.look.theme;
     let state = cx.state;
-    let form = cx.sign_in;
-    let busy = state.busy;
-    let linking = matches!(
+    let window = cx.look.window;
+    let step = matches!(
         state.discord_link,
-        Some(
-            DiscordLink::Checking
-                | DiscordLink::Captcha(_)
-                | DiscordLink::Mfa { .. }
-                | DiscordLink::Starting
-                | DiscordLink::Code(_)
-                | DiscordLink::Scanned(_)
-        )
+        Some(DiscordLink::Checking | DiscordLink::Captcha(_) | DiscordLink::Mfa { .. })
     );
-    let small_logo: Element<'a, Message> = match crate::rail::home_logo(56) {
-        Some(logo) => Pic::square(logo, 56.0).into(),
-        None => cx.look.glyph(Icon::Logo, 44, theme.accent).into(),
-    };
-    let heading = column![
-        small_logo,
-        text("BACKCORD").size(30).font(BOLD).color(theme.text),
-        text("© BACKDOOR™").size(12).color(theme.muted),
-    ]
-    .spacing(4)
-    .align_x(Alignment::Center)
-    .width(Length::Fill);
-    let mut card = column![heading, Space::new().height(8)]
-        .spacing(10)
-        .width(Length::Fill);
-    if linking {
-        card = card.push(link_panel(cx));
-        card = card.push(
+    let wide = !step && window.width >= QR_FROM;
+    let inside: Element<'a, Message> = if step {
+        column![
+            link_panel(cx),
             action(
                 theme,
-                "Indietro",
+                backcord_iced_kit::i18n::tr("Back"),
                 Kind::Plain,
                 Some(Message::SignIn(Event::Back)),
             )
-            .wide(40.0),
-        );
-    } else {
-        let open = !busy;
-        let mut login = field(theme, USERNAME, "E-mail", &form.username, false, open);
-        let mut password = field(
-            theme,
-            PASSWORD,
-            "Password",
-            &form.password,
-            !form.show_password,
-            open,
-        );
-        if open {
-            login = login
-                .on_input(|text| Message::SignIn(Event::Username(text)))
-                .on_submit(Message::SignIn(Event::DiscordLogin));
-            password = password
-                .on_input(|text| Message::SignIn(Event::Password(text)))
-                .on_submit(Message::SignIn(Event::DiscordLogin));
-        }
-        let mut token = field(theme, TOKEN, "Token", &form.token, !form.show_token, open);
-        if open {
-            token = token
-                .on_input(|text| Message::SignIn(Event::Token(text)))
-                .on_submit(Message::SignIn(Event::LinkToken));
-        }
-        let token_eye = button(
-            container(cx.look.glyph(
-                if form.show_token {
-                    Icon::EyeOff
-                } else {
-                    Icon::Eye
-                },
-                18,
-                theme.muted,
-            ))
-            .center(36),
-        )
-        .padding(0)
-        .on_press(Message::SignIn(Event::ToggleToken))
-        .style(|_, _| button::Style::default());
-        let eye = button(
-            container(cx.look.glyph(
-                if form.show_password {
-                    Icon::EyeOff
-                } else {
-                    Icon::Eye
-                },
-                18,
-                theme.muted,
-            ))
-            .center(36),
-        )
-        .padding(0)
-        .on_press(Message::SignIn(Event::TogglePassword))
-        .style(|_, _| button::Style::default());
-        let (c1, c2) = (
-            theme.accent,
-            Color {
-                r: 0.95,
-                g: 0.35,
-                b: 0.1,
-                a: 1.0,
-            },
-        );
-        let with_token = !form.token.trim().is_empty();
-        let ready =
-            open && (with_token || (!form.username.trim().is_empty() && !form.password.is_empty()));
-        let go = button(
-            container(
-                row![
-                    text(if busy { "Connessione..." } else { "Accedi" })
-                        .size(16)
-                        .font(BOLD)
-                        .color(Color::WHITE),
-                    cx.look.glyph(Icon::ArrowRight, 16, Color::WHITE),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .center(Length::Fill),
-        )
-        .padding(0)
+            .wide(44.0),
+        ]
+        .spacing(20)
         .width(Length::Fill)
-        .height(44)
-        .on_press_maybe(ready.then_some(Message::SignIn(if with_token {
-            Event::LinkToken
-        } else {
-            Event::DiscordLogin
-        })))
-        .style(move |_, status| {
-            let fade = if matches!(status, button::Status::Disabled) {
-                0.45
-            } else {
-                1.0
-            };
-            let linear = gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_2))
-                .add_stop(0.0, Color { a: fade, ..c1 })
-                .add_stop(1.0, Color { a: fade, ..c2 });
-            button::Style {
-                background: Some(Background::Gradient(Gradient::Linear(linear))),
-                text_color: Color::WHITE,
-                border: Border::default().rounded(8),
-                ..Default::default()
+        .into()
+    } else if wide {
+        // Shrink, so the line between takes the height of what's beside it.
+        row![
+            container(form_side(cx)).width(Length::Fill),
+            bar(theme.line, 1, Length::Fill),
+            qr_side(cx),
+        ]
+        .spacing(32)
+        .height(Length::Shrink)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        form_side(cx)
+    };
+    let most = if wide { WIDE_CARD } else { NARROW_CARD };
+    let card = container(inside)
+        .id(Id::new(CARD))
+        .padding(32)
+        .width(Length::Fill)
+        .max_width(most)
+        .style({
+            let (chat, line) = (theme.chat, theme.line);
+            move |_| container::Style {
+                shadow: card_shadow(),
+                ..crate::style::outlined(chat, line, 8)
             }
         });
-        // The accounts used here before, to go back to without signing in
-        // again, as Discord's account switcher offers them.
-        if !state.saved_accounts.is_empty() {
-            card = card.push(saved_accounts(cx, open));
-        }
-        card = card
-            .push(
-                text("Entra nel tuo account")
-                    .size(20)
-                    .font(BOLD)
-                    .color(theme.text)
-                    .align_x(Alignment::Center)
-                    .width(Length::Fill),
-            )
-            .push(Space::new().height(4))
-            .push(login)
-            .push(row![container(password).width(Length::Fill), eye].align_y(Alignment::Center))
-            .push(row![container(token).width(Length::Fill), token_eye].align_y(Alignment::Center))
-            .push(Space::new().height(4))
-            .push(go)
-            .push(
-                row![
-                    container(Space::new())
-                        .width(Length::Fill)
-                        .height(1)
-                        .style({
-                            let line = theme.line;
-                            move |_| fill(line)
-                        }),
-                    text("OPPURE").size(12).color(theme.muted),
-                    container(Space::new())
-                        .width(Length::Fill)
-                        .height(1)
-                        .style({
-                            let line = theme.line;
-                            move |_| fill(line)
-                        }),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
-            )
-            .push(
-                action(
-                    theme,
-                    backcord_iced_kit::i18n::tr("QR CODE"),
-                    Kind::Plain,
-                    open.then_some(Message::SignIn(Event::ShowCode)),
-                )
-                .icon(
-                    cx.look
-                        .icon(Icon::Discord, 18, crate::theme::rgb(theme.text)),
-                )
-                .wide(44.0),
-            );
-        if let Some(DiscordLink::Failed(note)) = &state.discord_link {
-            card = card.push(crate::form::error(theme, note.clone()).width(Length::Fill));
-        }
-        if let Some(notice) = &state.notice {
-            card = card.push(
-                text(backcord_iced_kit::i18n::t(notice))
-                    .size(14)
-                    .color(if busy { theme.secondary } else { theme.danger })
-                    .align_x(Alignment::Center)
-                    .width(Length::Fill),
-            );
-        }
-        card = card.push(
-            text(
-                "BACKCORD non è in alcun modo affiliato a DISCORD, sono due client \
-                 diversi con potenzialità differenti",
-            )
-            .size(12)
-            .color(theme.muted)
-            .align_x(Alignment::Center)
-            .width(Length::Fill),
-        );
-        card = card.push(
-            action(
-                theme,
-                "Anteprima locale",
-                Kind::Plain,
-                (!busy).then_some(Message::SignIn(Event::Preview)),
-            )
-            .small(),
-        );
-        card = card.align_x(Alignment::Center);
-    }
-    let card = container(card).padding(32).width(420).style({
-        let chat = theme.chat;
-        move |_| container::Style {
-            shadow: card_shadow(),
-            ..rounded(chat, 16)
-        }
-    });
-    let art: Element<'a, Message> = match crate::rail::logo_large(420) {
-        Some(logo) => Pic::square(logo, 420.0).into(),
-        None => Space::new().into(),
-    };
+    let muted = theme.muted;
     let footer = column![
+        link(
+            theme,
+            backcord_iced_kit::i18n::tr("Local preview"),
+            (!state.busy).then_some(Message::SignIn(Event::Preview)),
+        ),
+        text(backcord_iced_kit::i18n::tr(
+            "BACKCORD isn't affiliated with Discord in any way: they're two different clients, each able to do different things."
+        ))
+        .size(12)
+        .color(muted)
+        .align_x(Alignment::Center)
+        .width(Length::Fill),
         text(match crate::build().version {
             version if version.is_empty() => "BACKCORD".to_owned(),
             version => format!("BACKCORD v{version}"),
         })
         .size(12)
-        .color(theme.muted),
-        text("© BACKDOOR™ Tutti i diritti riservati.")
+        .color(muted),
+        text(backcord_iced_kit::i18n::tr("© BACKDOOR™ All rights reserved."))
             .size(12)
-            .color(theme.muted),
+            .color(muted)
+            .align_x(Alignment::Center),
     ]
+    .spacing(6)
     .align_x(Alignment::Center)
-    .width(Length::Fill);
-    let body = row![
-        container(art)
-            .width(Length::FillPortion(1))
-            .center_x(Length::Fill),
-        container(column![card, footer].spacing(16).align_x(Alignment::Center))
-            .width(Length::FillPortion(1))
-            .center_x(Length::Fill),
-    ]
-    .align_y(Alignment::Center);
+    .width(Length::Fill)
+    .max_width(most);
+    // The card sits in the window's middle while it fits, and scrolls from
+    // the top once it doesn't: the room above it is what its likely height
+    // leaves, so a taller card than guessed only scrolls further.
+    let tall = likely_height(cx, step, wide);
+    let above = ((window.height - tall) / 2.0).max(56.0);
     let page = scroll_view(
-        container(body)
-            .padding(24)
-            .width(Length::Fill)
-            .center_y(Length::Fixed((cx.look.window.height - 16.0).max(0.0))),
+        container(
+            column![card, footer]
+                .spacing(16)
+                .align_x(Alignment::Center)
+                .width(Length::Fill),
+        )
+        .padding(Padding {
+            top: above,
+            right: 16.0,
+            bottom: 24.0,
+            left: 16.0,
+        })
+        .width(Length::Fill)
+        .center_x(Length::Fill),
     )
     .style(scrollbar(theme))
     .height(Length::Fill);
     let top = container(
         row![
-            match crate::rail::home_logo(28) {
+            match crate::rail::app_logo(&theme.id, 28) {
                 Some(logo) => Pic::square(logo, 28.0).into(),
-                None => Element::from(Space::new()),
+                None => Element::from(cx.look.glyph(Icon::Logo, 24, theme.accent)),
             },
             text("BACKCORD").size(16).font(BOLD).color(theme.text),
         ]
@@ -722,16 +577,387 @@ fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         .align_y(Alignment::Center),
     )
     .padding(16);
-    let ground = Color {
-        r: 0.05,
-        g: 0.02,
-        b: 0.02,
-        a: 1.0,
-    };
+    // The theme's ground, warmed towards its accent at the far corner.
+    let (from, to) = (
+        theme.rail,
+        crate::theme::mix(theme.rail, theme.accent, 0.78),
+    );
     container(stack![page, column![crate::banners::gpu_banner(cx), top]])
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(move |_| fill(ground))
+        .style(move |_| {
+            let linear = gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_4 * 3.0))
+                .add_stop(0.0, from)
+                .add_stop(1.0, to);
+            container::Style {
+                background: Some(Background::Gradient(Gradient::Linear(linear))),
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
+/// How tall the card and what's under it likely are, for the room above
+/// them: the form's parts as they stand, a step's panel, or the QR code's
+/// side when that's the taller.
+fn likely_height(cx: Ctx<'_>, step: bool, wide: bool) -> f32 {
+    let state = cx.state;
+    let footer = 110.0;
+    if step {
+        return 64.0 + 260.0 + footer;
+    }
+    let mut form = 64.0 + 70.0 + 2.0 * 72.0 + 30.0 + 44.0 + 40.0 + 40.0;
+    form += if cx.sign_in.token_open { 190.0 } else { 44.0 };
+    form += 58.0 * state.saved_accounts.len() as f32;
+    if state.notice.is_some() || matches!(state.discord_link, Some(DiscordLink::Failed(_))) {
+        form += 60.0;
+    }
+    let qr = if wide { 64.0 + 340.0 } else { 0.0 };
+    form.max(qr) + footer
+}
+
+/// The card's left side: Discord's welcome, the email or phone number and
+/// the password with the way back to it, Log In and Register; under "or",
+/// signing in with a token. The accounts used here before come first, to go
+/// back to without signing in again.
+fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
+    use iced::widget::button;
+    let theme = cx.look.theme;
+    let state = cx.state;
+    let form = cx.sign_in;
+    let busy = state.busy;
+    let open = !busy;
+    let mut side = column![
+        text(backcord_iced_kit::i18n::tr("Welcome back!"))
+            .size(24)
+            .font(crate::fonts::SEMIBOLD)
+            .color(theme.text)
+            .align_x(Alignment::Center)
+            .width(Length::Fill),
+        text(backcord_iced_kit::i18n::tr(
+            "We're so excited to see you again!"
+        ))
+        .size(16)
+        .color(theme.secondary)
+        .align_x(Alignment::Center)
+        .width(Length::Fill),
+    ]
+    .spacing(8)
+    .width(Length::Fill);
+    if !state.saved_accounts.is_empty() {
+        side = side.push(Space::new().height(12));
+        side = side.push(saved_accounts(cx, open));
+    }
+    let mut login =
+        field(theme, USERNAME, "", &form.username, false, open).style(field_look(theme, open));
+    let mut password = field(
+        theme,
+        PASSWORD,
+        "",
+        &form.password,
+        !form.show_password,
+        open,
+    )
+    .style(field_look(theme, open));
+    if open {
+        login = login
+            .on_input(|text| Message::SignIn(Event::Username(text)))
+            .on_submit(Message::SignIn(Event::DiscordLogin));
+        password = password
+            .on_input(|text| Message::SignIn(Event::Password(text)))
+            .on_submit(Message::SignIn(Event::DiscordLogin));
+    }
+    let eye = |shown: bool, toggle: Event| {
+        button(
+            container(cx.look.glyph(
+                if shown { Icon::EyeOff } else { Icon::Eye },
+                18,
+                theme.muted,
+            ))
+            .center(36),
+        )
+        .padding(0)
+        .on_press(Message::SignIn(toggle))
+        .style(|_, _| button::Style::default())
+    };
+    let ready = open && !form.username.trim().is_empty() && !form.password.is_empty();
+    let log_in = action(
+        theme,
+        if busy {
+            backcord_iced_kit::i18n::tr("Connecting...")
+        } else {
+            backcord_iced_kit::i18n::tr("Log In")
+        },
+        Kind::Primary,
+        ready.then_some(Message::SignIn(Event::DiscordLogin)),
+    )
+    .wide(44.0);
+    side = side
+        .push(Space::new().height(12))
+        .push(
+            column![
+                required(theme, backcord_iced_kit::i18n::tr("Email or phone number")),
+                login
+            ]
+            .spacing(8),
+        )
+        .push(Space::new().height(12))
+        .push(
+            column![
+                required(theme, backcord_iced_kit::i18n::tr("Password")),
+                row![
+                    container(password).width(Length::Fill),
+                    eye(form.show_password, Event::TogglePassword)
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+                link(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Forgot your password?"),
+                    Some(Message::SignIn(Event::Forgot)),
+                ),
+            ]
+            .spacing(8),
+        )
+        .push(Space::new().height(12))
+        .push(log_in);
+    if let Some(DiscordLink::Failed(note)) = &state.discord_link {
+        side = side
+            .push(crate::form::error(theme, backcord_iced_kit::i18n::t(note)).width(Length::Fill));
+    }
+    if let Some(notice) = &state.notice {
+        side = side.push(
+            text(backcord_iced_kit::i18n::t(notice))
+                .size(14)
+                .color(if busy { theme.secondary } else { theme.danger })
+                .align_x(Alignment::Center)
+                .width(Length::Fill),
+        );
+    }
+    side = side.push(
+        row![
+            text(backcord_iced_kit::i18n::tr("Need an account?"))
+                .size(14)
+                .color(theme.muted),
+            link(
+                theme,
+                backcord_iced_kit::i18n::tr("Register"),
+                Some(Message::SignIn(Event::Register)),
+            ),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .wrap(),
+    );
+    // Under "or", the one way Discord's own card doesn't have: a token.
+    let line = || bar(theme.line, Length::Fill, 1);
+    side = side.push(Space::new().height(4)).push(
+        row![
+            line(),
+            text(backcord_iced_kit::i18n::tr("or"))
+                .size(12)
+                .font(BOLD)
+                .color(theme.muted)
+                .wrapping(text::Wrapping::None),
+            line(),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    );
+    if form.token_open {
+        let mut token = field(
+            theme,
+            TOKEN,
+            backcord_iced_kit::i18n::tr("Discord token"),
+            &form.token,
+            !form.show_token,
+            open,
+        )
+        .style(field_look(theme, open));
+        if open {
+            token = token
+                .on_input(|text| Message::SignIn(Event::Token(text)))
+                .on_submit(Message::SignIn(Event::LinkToken));
+        }
+        side = side.push(
+            column![
+                required(theme, backcord_iced_kit::i18n::tr("Token")),
+                row![container(token).width(Length::Fill), eye(form.show_token, Event::ToggleToken)]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                text(backcord_iced_kit::i18n::tr(
+                    "Anyone with your token can use your account. Paste it only here, and never share it."
+                ))
+                .size(13)
+                .color(theme.secondary)
+                .width(Length::Fill),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Log in with token"),
+                    Kind::Primary,
+                    (open && !form.token.trim().is_empty())
+                        .then_some(Message::SignIn(Event::LinkToken)),
+                )
+                .wide(44.0),
+            ]
+            .spacing(8),
+        );
+    } else {
+        side = side.push(
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Log in with token"),
+                Kind::Plain,
+                open.then_some(Message::SignIn(Event::OpenToken)),
+            )
+            .wide(44.0),
+        );
+    }
+    side.into()
+}
+
+/// The card's right side: the QR code Discord's phone app scans, shown on
+/// asking (the code's link to Discord starts then), who scanned it once
+/// someone has, and what to do with it.
+fn qr_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    let link = cx.state.discord_link.as_ref();
+    let scanned = match link {
+        Some(DiscordLink::Scanned(name)) => Some(name.as_str()),
+        _ => None,
+    };
+    let code = cx
+        .sign_in
+        .code
+        .as_ref()
+        .filter(|_| scanned.is_none() && matches!(link, Some(DiscordLink::Code(_))));
+    let inside: Element<'a, Message> = match (code, scanned, link) {
+        (Some((_, code, side)), ..) => Pic::square(code.clone(), *side).into(),
+        (None, Some(_), _) => column![
+            cx.look.glyph(Icon::Check, 40, theme.live),
+            text(backcord_iced_kit::i18n::tr("Scanned"))
+                .size(15)
+                .font(BOLD)
+                .color(theme.text),
+        ]
+        .spacing(8)
+        .align_x(Alignment::Center)
+        .into(),
+        (None, None, Some(DiscordLink::Starting | DiscordLink::Code(_))) => {
+            text(backcord_iced_kit::i18n::tr("Getting a code..."))
+                .size(14)
+                .color(theme.muted)
+                .align_x(Alignment::Center)
+                .into()
+        }
+        _ => container(
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Show the code"),
+                Kind::Primary,
+                (!cx.state.busy).then_some(Message::SignIn(Event::ShowCode)),
+            )
+            .small(),
+        )
+        .padding(8)
+        .into(),
+    };
+    let ground = if code.is_some() {
+        Color::WHITE
+    } else {
+        theme.sunken
+    };
+    let outline = theme.outline_field;
+    let square = container(inside)
+        .center(192)
+        .style(move |_| crate::style::outlined(ground, outline, 8));
+    let (heading, words) = match scanned {
+        Some(name) => (
+            backcord_iced_kit::i18n::tr("Confirm on your phone").to_owned(),
+            backcord_iced_kit::i18n::t(format!(
+                "Linking {name}. Tap Log In on your phone to finish."
+            )),
+        ),
+        None => (
+            backcord_iced_kit::i18n::tr("Log in with QR Code").to_owned(),
+            backcord_iced_kit::i18n::tr(
+                "Scan this with the Discord mobile app to log in instantly.",
+            )
+            .to_owned(),
+        ),
+    };
+    column![
+        square,
+        text(heading)
+            .size(24)
+            .font(crate::fonts::SEMIBOLD)
+            .color(theme.text)
+            .align_x(Alignment::Center)
+            .width(Length::Fill),
+        text(words)
+            .size(16)
+            .color(theme.secondary)
+            .align_x(Alignment::Center)
+            .width(Length::Fill),
+    ]
+    .spacing(16)
+    .width(240)
+    .align_x(Alignment::Center)
+    .into()
+}
+
+/// The card's fields: the theme's field ground in its field outline, so
+/// they show on a card as dark as they are; ringed in the accent while
+/// they have the keys.
+fn field_look(
+    theme: &Theme,
+    enabled: bool,
+) -> impl Fn(&iced::Theme, iced::widget::text_input::Status) -> iced::widget::text_input::Style + use<>
+{
+    let plain = crate::controls::field_style(theme, theme.field, enabled);
+    let outline = theme.outline_field;
+    move |iced, status| {
+        let mut look = plain(iced, status);
+        if look.border.width == 0.0 {
+            look.border = crate::style::edge(outline, 6);
+        }
+        look
+    }
+}
+
+/// A field's name over it, with the red star of one that can't be left
+/// empty.
+fn required<'a>(theme: &Theme, words: &'a str) -> Element<'a, Message> {
+    row![
+        text(words)
+            .size(14)
+            .font(crate::fonts::SEMIBOLD)
+            .color(theme.secondary),
+        text("*").size(14).font(BOLD).color(theme.danger),
+    ]
+    .spacing(4)
+    .into()
+}
+
+/// Words that act as a link, in the theme's link colour: greyed without a
+/// message.
+fn link<'a>(theme: &Theme, words: &'a str, message: Option<Message>) -> Element<'a, Message> {
+    use iced::widget::button;
+    let (ink, lit, faint) = (theme.link, theme.accent_hover, theme.faint);
+    let enabled = message.is_some();
+    button(text(words).size(14).font(crate::fonts::MEDIUM))
+        .padding(0)
+        .on_press_maybe(message)
+        .style(move |_, status| button::Style {
+            text_color: if !enabled {
+                faint
+            } else if crate::controls::lights(status) {
+                lit
+            } else {
+                ink
+            },
+            ..Default::default()
+        })
         .into()
 }
 

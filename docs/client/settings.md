@@ -4,11 +4,13 @@ Settings (`settings/`) is a card over the window dimmed by 70%, 72 px in
 from its
 edges and at most 1400 px wide, centred; on its left, on the chat's ground, the account with Edit Profile,
 a search that keeps the sections whose names hold it, the sections under
-Account, Experience and App Settings (Discord and Game Activity only
-outside the preview), and which build this is, which a click copies; on
+User Settings, Experience, App Settings (Discord and Game Activity only
+outside the preview), Extra Features and, last, Activities &
+Authorizations (which a search for its name finds whole), and which build
+this is, which a click copies; on
 the right the section's title and the close button over its page, a
 column at most 696 px wide that starts at its top for each section. The
-account card's gear opens it on the section it last showed (My Account at
+account card's gear opens it on the section it last showed (Account Info at
 first), a device menu's Voice Settings on Voice & Video. Edit Profile
 closes it under the profile editor. Escape closes an open dropdown, then stops recording a
 key, then Settings; so does a click outside or the close button.
@@ -21,31 +23,66 @@ recording. Each change is kept at once in
 `layout.json` under its own key (`layout::Prefs` and
 `layout::Voice` read them) and handed to the core.
 
-- My account (`pages/`, a file a page, with the preferences' changes in
+- Account, the column's first row (its User icon and a chevron), folds
+  its pages away under it or unfolds them, as Discord's own sidebar does:
+  a click on it while one of them shows folds them, and otherwise unfolds
+  them on Account Info. Its pages sit under it indented past a guide line
+  down their left, the one showing on the chosen ground. A search unfolds
+  it with the pages whose names hold it (all three when "Account" does).
+  An account not linked to Discord has Account Info alone. Showing any of
+  them reads what Discord says of the account again (its email, phone, age
+  group and security keys, `GET /users/@me`).
+- Account Info (`pages/`, a file a page, with the preferences' changes in
   its `mod.rs`): the account's card, where its login is kept,
   Reconnect while offline, Edit profile, the custom status, and Sign out
   (Back to sign in in the preview); then for a Discord account (and in the
-  preview) its username and email with Edit, and Password and
-  Authentication: Change Password, and two-factor authentication's state
-  with Enable Authenticator App, or View Backup Codes and Remove 2FA
-  (`pages/account_security.rs`). Each opens a dialog over the card, a step
-  at a time: what it changes and the current password, the code Discord
-  emails a verified address first, the authenticator app's QR code and key
-  then its code, the backup codes with Copy codes. What's typed is said
-  wrong as it's typed (a username's letters and length, a password's length
-  and its second typing, an email's shape), and whether a username is free
-  half a second after the last key; Discord's refusals show under the
-  fields. Escape or Cancel closes it, forgetting what was typed, except while
-  Discord answers; leaving the page or closing Settings closes it even
-  then. What
-  changed is said under the card. See
-  [account security](../discord/README.md#account-security).
-- Devices (`pages/devices.rs`), under My Account for a Discord account
-  and in the preview, whose devices are its own: listed again each time it
-  shows, this one under Current Device, the rest under Other Devices, each
-  with its system and client, its place and how long ago it was used, and
-  an X that signs it out; then Log out all known devices. Each asks first,
-  in a dialog Escape closes.
+  preview, which has its own) what the last change did, Claim Account for
+  an account made without an email, a notice for an email Discord can't
+  reach (Change Email) or one not verified (Resend Verification Email), and
+  the username, the email (masked to its domain until Reveal) and the
+  phone number (masked to its last four digits; Add, Edit and Remove) with
+  Edit; the age group (Adult, Teen or Unconfirmed, "Assigned by Discord."
+  for Discord's own guess) with Learn more and Confirm Age or Update Age;
+  and Account Removal's Disable Account and Delete Account
+  (`pages/account_security.rs`).
+- Password & Security (`pages/account_security.rs`, `pages/devices.rs`):
+  Change Password; Multi-factor Authentication's security keys, each with
+  when it was last used and Remove, and Open Discord for adding one, which
+  only Discord's own apps do; the authenticator app's state with Enable
+  Authenticator App or Remove 2FA; with 2FA on, SMS Authentication (the
+  phone's last four digits and Remove, Enable SMS Authentication with an
+  email and a phone, or what's missing, with a link to Account Info) and
+  Backup Codes' View Backup Codes; then Devices, listed again each time
+  the page shows, this one under Current Device, the rest under Other
+  Devices, each with its system and client, its place and how long ago it
+  was used, and an X that signs it out; then Log out all known devices.
+  Each asks first, in a dialog Escape closes.
+- Account Status (`pages/account_status.rs`): the standing read again as
+  it shows (`GET /safety-hub/@me`): "Your account is all good" (in the
+  live colour), limited, very limited, at risk or suspended (in red), with
+  what it means and Terms of Service and Community Guidelines, which open
+  Discord's pages; then Active and Expired Violations with their counts,
+  each a card with the rule broken (the server's, for a server's), the day,
+  What this means for you, until when it counts, and its review: Let us
+  know (a dialog), Request a review on Discord's web form, Confirm Age, or
+  that one was asked, kept or removed; Learn more about this policy when
+  Discord has a page for it; Learn how Discord enforces its rules; and the
+  age group. A failed read shows Something went wrong... with Retry.
+- Each of Account's pages' changes opens a dialog over the card, a step at
+  a time: what it changes and the current password, the code Discord
+  emails a verified address first, the number then the code texted to it
+  then the password for a phone, the authenticator app's QR code and key
+  then its code, the backup codes with Copy codes, a review's reason (one
+  of four) and a note of at most 1000 characters, the age check's page
+  opened in the browser, and for disabling or deleting the account
+  Discord's warning and the password (done, the account signs out). What's
+  typed is said wrong as it's typed (a username's letters and length, a
+  password's length and its second typing, an email's shape, a phone
+  number without its country code, a note too long), and whether a
+  username is free half a second after the last key; Discord's refusals
+  show under the fields. Escape or Cancel closes it, forgetting what was
+  typed, except while Discord answers; leaving the page or closing
+  Settings closes it even then. What changed is said on the page. See [account security](../discord/README.md#account-security).
 - Voice & video (`voice.rs`): the microphone, speakers and camera, each a
   dropdown of the devices the core lists (listed again as the page shows),
   the microphone's and speakers' volumes, which play while dragged and are
@@ -68,7 +105,10 @@ recording. Each change is kept at once in
   camera, joining unmuted, the entrance sound for every server or one (Choose, with
   Nitro, opens the sounds Discord has as the call's soundboard does,
   `soundboard::sound_board`, a click choosing one) and, on Windows,
-  Windows' own effects. Where no global key works
+  Windows' own effects. After the camera, Screen share's Show cursor, Go
+  Live's own choice (`StreamQuality::cursor`, see
+  [calls](calls.md)), which the core takes at once
+  (`Command::StreamQuality`), the stream live too. Where no global key works
   (the root crate's `keybinds` says why), the window's own key events
   hold it while the window has the focus: an event
   filter hands each key's scan code to the root crate with no message.
@@ -108,7 +148,13 @@ recording. Each change is kept at once in
   Advanced holds Start when you sign in, Open Discord
   links in BACKCORD (outside the preview), Close to tray, saying where
   there's no tray, and the renderer's switch: while it differs from the
-  renderer drawing, when it takes effect and Restart BACKCORD.
+  renderer drawing, when it takes effect and Restart BACKCORD. After
+  Developer Mode, the picture cache: what the pictures and previews kept
+  on disk take, read from the cache's index as the page draws; a row of the
+  sizes it may take, 256 MB to 4 GB, the chosen one lit, which the cache
+  keeps beside its files rather than in `layout.json`, as it reads it before
+  the window's settings; and Clear cache (see
+  [messages](../discord/messages.md)).
 - Appearance (`appearance.rs`): each theme as a small window in its own
   colours, as many 150 px or wider across as fit; a click shows one and
   keeps it. New theme opens the editor on a copy of the theme shown (Start
@@ -142,6 +188,30 @@ seen is kept in `layout.json` (`seen_new`), with the version a fresh
 install has met (`first_version`). Which settings are tagged and when one
 is new is the core's (`backcord_core::new_tags`); `form::new_tag` draws
 it.
+
+## Activities & Authorizations
+
+The column's last group (`pages/linked.rs`) has Discord's Connections and
+Authorized Apps under the name BACKCORD gives them; Discord's own client
+keeps them under Games & Apps, and Game Activity stays where it is. Each
+page reads its list as it shows (`AppState::linked`), says Loading...
+until then, Something went wrong... with Retry when the read fails, and
+for an account with no Discord only "Link a Discord account to see this
+page."
+
+- Connections: what they're for, Add Connection's services as buttons with
+  their logos, each opening its page in the browser, and Refresh; then each
+  connection's card, its logo, name, service and verified tick, Disconnect,
+  and its switches, or for a revoked one Reconnect. A refused change or
+  link says why above.
+- Authorized Apps: each app's card, its icon, name, the day it was
+  authorized, Deauthorize, its description and PERMISSIONS, what each scope
+  lets it do.
+
+Disconnect and Deauthorize ask first in a dialog over the card (Unlink
+{name}, Deauthorize Application), which Escape, Cancel or a click outside
+closes; its error stays in it. Discord's protocol is in
+[Connections and authorized apps](../discord/README.md#connections-and-authorized-apps).
 
 ## Extra Features
 

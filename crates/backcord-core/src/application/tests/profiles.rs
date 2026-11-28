@@ -591,6 +591,65 @@ fn a_one_to_one_dm_shows_its_persons_profile_beside_it() {
 
 #[test]
 #[cfg(feature = "discord")]
+fn the_dm_panel_asks_for_the_frame_and_wears_it() {
+    use backcord_discord::service::{Conversation, Snapshot, Status};
+    let mut app = Application::default();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        conversations: vec![Arc::new(Conversation {
+            id: "30".into(),
+            name: "Ann".into(),
+            person: Some("7".into()),
+            people: 2,
+            ..Default::default()
+        })],
+        ..Default::default()
+    }));
+    let frame_asked = |effects: &[Effect]| {
+        effects.iter().find_map(|effect| match effect {
+            Effect::Backend(Command::Discord(DiscordCommand::Profile { frame, .. })) => {
+                Some(*frame)
+            }
+            _ => None,
+        })
+    };
+    assert_eq!(
+        frame_asked(&app.dispatch(Action::ShowProfilePanel(true))),
+        Some(true),
+        "the panel's profile asks for its frame, as the card's does"
+    );
+    app.apply(Event::Profile {
+        user: "7".into(),
+        result: Ok(Profile {
+            id: "7".into(),
+            name: "Ann".into(),
+            ..Default::default()
+        }),
+    });
+    // The shop's description of it comes after the profile.
+    app.apply(Event::ProfileFrame {
+        user: "7".into(),
+        frame: Arc::from([crate::chat::ProfileFrameLayer {
+            src: "frame.png".into(),
+            kind: "staple".into(),
+            anchor: "top".into(),
+            front: true,
+        }]),
+    });
+    let panel = app.state.panel_profile.as_ref().unwrap();
+    assert_eq!(panel.profile.frame.len(), 1, "the panel wears it");
+
+    // With frames off in Settings, the panel asks for none.
+    app.dispatch(Action::ShowProfilePanel(false));
+    app.state.cosmetics.frames = false;
+    assert_eq!(
+        frame_asked(&app.dispatch(Action::ShowProfilePanel(true))),
+        Some(false)
+    );
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn a_servers_card_asks_for_what_it_shows_once() {
     use backcord_discord::ready::Server;
     use backcord_discord::service::{Snapshot, Status};

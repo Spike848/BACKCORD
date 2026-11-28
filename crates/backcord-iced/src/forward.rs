@@ -319,7 +319,8 @@ impl<'a> View<'a> {
             tick
         ]
         .spacing(12)
-        .align_y(Alignment::Center);
+        .align_y(Alignment::Center)
+        .height(Length::Fill);
         let can = ticked || chosen < FORWARD_LIMIT;
         let hover = theme.hover;
         button(line)

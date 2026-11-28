@@ -29,8 +29,8 @@ impl<'a> Page<'a> {
             if twelve { " PM" } else { "" }
         );
         let edge = theme.line;
-        // BACKCORD's logo as the sample's picture.
-        let avatar: Element<'a, Message> = match crate::rail::home_logo(40) {
+        // BACKCORD's logo, as the theme shows it, as the sample's picture.
+        let avatar: Element<'a, Message> = match crate::rail::app_logo(&theme.id, 40) {
             Some(logo) => crate::widgets::Pic::square(logo, 40.0).radius(20.0).into(),
             None => self.cx.avatar(None, "Spike84", 40.0, 20.0, 1.0),
         };

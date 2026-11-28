@@ -2,7 +2,7 @@
 //! them: each at a size and colour drawn once and kept until the window
 //! goes or the theme changes.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, time::Duration};
 
 use iced::advanced::image::Handle;
 
@@ -19,6 +19,9 @@ pub struct Icons {
 enum Drawn {
     /// In one colour.
     Coloured(Icon, u32, u32),
+    /// In one colour, as the frame of its hover's play that's the number's
+    /// of [`FRAMES`].
+    Frame(Icon, u32, u32, u8),
     /// In its own colours, such as the verified badge's green and white.
     Own(Icon, u32),
 }
@@ -34,13 +37,33 @@ impl Icons {
         self.get(Drawn::Own(icon, size))
     }
 
+    /// The frames of `icon`'s hover play at `size` in `rgb`, each drawn
+    /// once, and how long it plays; none for an icon that doesn't play.
+    pub fn frames(&self, icon: Icon, size: u32, rgb: u32) -> Option<(Vec<Handle>, Duration)> {
+        let play = icon.play()?;
+        let frames = (0..FRAMES)
+            .map(|frame| self.get(Drawn::Frame(icon, size, rgb, frame)))
+            .collect();
+        Some((frames, play.length()))
+    }
+
     fn get(&self, drawn: Drawn) -> Handle {
         if let Some(handle) = self.drawn.borrow().get(&drawn) {
             return handle.clone();
         }
         let canvas = match drawn {
-            Drawn::Coloured(icon, size, rgb) => canvas::svg_icon(icon.svg(), size, rgb),
-            Drawn::Own(icon, size) => canvas::svg_drawn(icon.svg(), size),
+            Drawn::Coloured(icon, size, rgb) => canvas::svg_icon(icon.drawing(), size, rgb),
+            Drawn::Frame(icon, size, rgb, frame) => {
+                let svg = icon.drawing();
+                let svg = match icon.play() {
+                    Some(play) => {
+                        framed(svg, &play.transform(f32::from(frame) / f32::from(FRAMES)))
+                    }
+                    None => svg.to_owned(),
+                };
+                canvas::svg_icon(&svg, size, rgb)
+            }
+            Drawn::Own(icon, size) => canvas::svg_drawn(icon.drawing(), size),
         };
         let handle = handle(canvas);
         self.drawn.borrow_mut().insert(drawn, handle.clone());
@@ -98,6 +121,9 @@ pub enum Icon {
     Logo,
     TriangleAlert,
     Check,
+    /// A checkbox's tick: [`Icon::Check`] drawn bolder, so it still
+    /// reads at the 12 px a ticked box shows it at.
+    Tick,
     Lock,
     Folder,
     Speaker,
@@ -217,6 +243,8 @@ pub enum Icon {
     NoiseBarsOff,
     Palette,
     Help,
+    /// The rail's Explore servers: a globe, or Phoenix's compass.
+    Explore,
     /// The window's own title bar: back and forward, minimize, restore.
     ArrowLeft,
     ArrowRight,
@@ -248,6 +276,50 @@ pub enum Icon {
 }
 
 impl Icon {
+    /// Its drawing, in every theme: Phoenix's where it redraws it, else
+    /// BACKCORD's.
+    fn drawing(self) -> &'static str {
+        self.phoenix().unwrap_or_else(|| self.svg())
+    }
+
+    /// Phoenix's drawing of it, from `icons/phoenix/`: drawn for BACKCORD
+    /// in the manner of Discord's Phoenix client (filled shapes, round
+    /// ends), none of Discord's own.
+    fn phoenix(self) -> Option<&'static str> {
+        macro_rules! phoenix {
+            ($file:literal) => {
+                include_str!(concat!("../icons/phoenix/", $file))
+            };
+        }
+        Some(match self {
+            Icon::Hash => phoenix!("hash.svg"),
+            Icon::HashLock => phoenix!("hash-lock.svg"),
+            Icon::HashWarning => phoenix!("hash-warning.svg"),
+            Icon::Users => phoenix!("users.svg"),
+            Icon::ScreenShare => phoenix!("screen-share.svg"),
+            Icon::Soundboard => phoenix!("soundboard.svg"),
+            Icon::SignalHigh => phoenix!("signal-high.svg"),
+            Icon::SignalMedium => phoenix!("signal-medium.svg"),
+            Icon::SignalLow => phoenix!("signal-low.svg"),
+            Icon::Explore => phoenix!("explore.svg"),
+            Icon::Stage => phoenix!("stage.svg"),
+            _ => return None,
+        })
+    }
+
+    /// How it moves as the pointer comes onto it with Phoenix animations
+    /// on, as the call's buttons do in Phoenix; none for one that keeps
+    /// still.
+    pub fn play(self) -> Option<Play> {
+        Some(match self {
+            Icon::PhoneOff => Play::Wiggle,
+            Icon::NoiseBars => Play::Squash,
+            Icon::Soundboard => Play::Tilt,
+            Icon::ScreenShare => Play::Pop,
+            _ => return None,
+        })
+    }
+
     fn svg(self) -> &'static str {
         macro_rules! icon {
             ($file:literal) => {
@@ -322,6 +394,9 @@ impl Icon {
             Icon::Logo => icon!("logo.svg"),
             Icon::TriangleAlert => icon!("triangle-alert.svg"),
             Icon::Check => icon!("check.svg"),
+            Icon::Tick => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M5 12.5 9.5 17 19 7" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+            }
             Icon::Square => icon!("square.svg"),
             Icon::Gem => icon!("gem.svg"),
             Icon::Hand => icon!("hand.svg"),
@@ -388,6 +463,7 @@ impl Icon {
             Icon::Soundboard => icon!("soundboard.svg"),
             Icon::Palette => icon!("palette.svg"),
             Icon::Help => icon!("help-circle.svg"),
+            Icon::Explore => icon!("globe.svg"),
             Icon::ArrowLeft => icon!("arrow-left.svg"),
             Icon::ArrowRight => icon!("arrow-right.svg"),
             Icon::Minus => icon!("minus.svg"),
@@ -438,6 +514,79 @@ impl Icon {
             _ => return None,
         })
     }
+}
+
+/// How many frames a hover's play is drawn in, spread over its length.
+pub const FRAMES: u8 = 12;
+
+/// An icon's move as the pointer comes onto it, Phoenix's for its call
+/// buttons, each drawn as a turn, squash or swell of the whole icon about
+/// its middle: the renderers copy pictures one to one, so each frame is a
+/// picture of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Play {
+    /// Rocks from side to side and settles: hanging up.
+    Wiggle,
+    /// Flattens and stands up again: the noise suppression bars.
+    Squash,
+    /// Tips back and returns: the soundboard's horn.
+    Tilt,
+    /// Swells a little and returns: sharing the screen.
+    Pop,
+}
+
+impl Play {
+    /// How long it plays.
+    pub fn length(self) -> Duration {
+        Duration::from_millis(match self {
+            Play::Wiggle => 450,
+            Play::Squash => 500,
+            Play::Tilt => 400,
+            Play::Pop => 300,
+        })
+    }
+
+    /// The SVG transform of its frame `t` of the way through (0 to 1), about
+    /// the middle of a 24-unit icon.
+    pub fn transform(self, t: f32) -> String {
+        use std::f32::consts::PI;
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Play::Wiggle => {
+                let angle = 14.0 * (4.0 * PI * t).sin() * (1.0 - t);
+                format!("rotate({angle:.2} 12 12)")
+            }
+            Play::Squash => {
+                let scale = 1.0 - 0.65 * (PI * t).sin();
+                format!("translate(0 12) scale(1 {scale:.3}) translate(0 -12)")
+            }
+            Play::Tilt => {
+                let angle = -16.0 * (PI * t).sin();
+                format!("rotate({angle:.2} 12 12)")
+            }
+            Play::Pop => {
+                let scale = 1.0 + 0.14 * (PI * t).sin();
+                format!("translate(12 12) scale({scale:.3}) translate(-12 -12)")
+            }
+        }
+    }
+}
+
+/// `svg` with what it draws moved by `transform`.
+fn framed(svg: &str, transform: &str) -> String {
+    let Some(open) = svg
+        .find("<svg")
+        .and_then(|at| svg[at..].find('>').map(|end| at + end + 1))
+    else {
+        return svg.to_owned();
+    };
+    let close = svg.rfind("</svg>").unwrap_or(svg.len());
+    format!(
+        "{}<g transform=\"{transform}\">{}</g>{}",
+        &svg[..open],
+        &svg[open..close],
+        &svg[close..]
+    )
 }
 
 /// A service an account links to, as Discord lists connections: its logo,
@@ -532,10 +681,79 @@ impl Brand {
             "ebay" => brand(Brand::Ebay, Some(0xE53238)),
             "bungie" => brand(Brand::Bungie, None),
             "mastodon" => brand(Brand::Mastodon, Some(0x6364FF)),
-            "amazonmusic" => brand(Brand::AmazonMusic, Some(0x25D1DA)),
+            "amazonmusic" | "amazon-music" => brand(Brand::AmazonMusic, Some(0x25D1DA)),
             "github" => Some((Icon::GitHub, None)),
             "domain" => Some((Icon::Globe, None)),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Phoenix's drawings, the icons it redraws.
+    const REDRAWN: [Icon; 11] = [
+        Icon::Hash,
+        Icon::HashLock,
+        Icon::HashWarning,
+        Icon::Users,
+        Icon::ScreenShare,
+        Icon::Soundboard,
+        Icon::SignalHigh,
+        Icon::SignalMedium,
+        Icon::SignalLow,
+        Icon::Explore,
+        Icon::Stage,
+    ];
+
+    /// How much of an icon at 24 px is drawn, all its pixels' alpha.
+    fn ink(svg: &str) -> u64 {
+        canvas::svg_icon(svg, 24, 0xffffff)
+            .pixels
+            .chunks(4)
+            .map(|pixel| u64::from(pixel[3]))
+            .sum()
+    }
+
+    /// Every theme draws Phoenix's drawing of the icons it redraws, each
+    /// one that draws, and BACKCORD's for the rest.
+    #[test]
+    fn every_theme_takes_phoenixs_drawings() {
+        for icon in REDRAWN {
+            let phoenix = icon.phoenix().expect("redrawn");
+            assert_eq!(icon.drawing(), phoenix, "{icon:?}");
+            assert_ne!(phoenix, icon.svg(), "{icon:?}");
+            assert!(ink(phoenix) > 24 * 24 * 255 / 20, "{icon:?} draws");
+        }
+        assert_eq!(Icon::Mic.drawing(), Icon::Mic.svg());
+    }
+
+    /// A play starts and ends as the icon is at rest, and moves it in
+    /// between; an icon that keeps still has no frames.
+    #[test]
+    fn a_play_starts_and_ends_at_rest() {
+        for icon in [
+            Icon::PhoneOff,
+            Icon::NoiseBars,
+            Icon::Soundboard,
+            Icon::ScreenShare,
+        ] {
+            let play = icon.play().expect("plays");
+            let svg = icon.drawing();
+            let still = canvas::svg_icon(svg, 24, 0xffffff).pixels;
+            for t in [0.0, 1.0] {
+                let drawn = canvas::svg_icon(&framed(svg, &play.transform(t)), 24, 0xffffff);
+                assert_eq!(drawn.pixels, still, "{icon:?} at {t}");
+            }
+            let moved = canvas::svg_icon(&framed(svg, &play.transform(0.3)), 24, 0xffffff);
+            assert_ne!(moved.pixels, still, "{icon:?} moves");
+        }
+        let icons = Icons::default();
+        let (frames, length) = icons.frames(Icon::PhoneOff, 20, 0xffffff).expect("frames");
+        assert_eq!(frames.len(), usize::from(FRAMES));
+        assert_eq!(length, Play::Wiggle.length());
+        assert!(icons.frames(Icon::Mic, 20, 0xffffff).is_none());
     }
 }

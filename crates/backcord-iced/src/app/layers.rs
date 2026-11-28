@@ -143,6 +143,17 @@ pub enum Popup {
 }
 
 impl Popup {
+    /// How the popup on `bit` moves: Settings and a server's or a
+    /// channel's as a screen over the whole window, the rest as popups.
+    fn kind(bit: u32) -> motion::Kind {
+        match LAYERS.get(bit as usize) {
+            Some(Layer::Settings | Layer::ServerSettings | Layer::ChannelSettings) => {
+                motion::Kind::Screen
+            }
+            _ => motion::Kind::Popup,
+        }
+    }
+
     /// Its bit in [`Opening`]'s mask: a layer's place in [`LAYERS`], the
     /// full profile's past them.
     fn bit(self) -> u32 {
@@ -392,8 +403,8 @@ impl App {
             // One opened again as it closes grows on from there.
             let start = match opening.moving.iter().position(|each| each.bit == bit) {
                 Some(at) => match opening.moving.remove(at).start.get() {
-                    Some(closing) => Some(motion::reopened(closing, now)),
-                    None => now.checked_sub(motion::DURATION),
+                    Some(closing) => Some(motion::reopened(closing, now, Popup::kind(bit))),
+                    None => now.checked_sub(Popup::kind(bit).timing().open),
                 },
                 None => None,
             };
@@ -459,11 +470,12 @@ impl App {
         layer: iced::Element<'a, Message>,
     ) -> iced::Element<'a, Message> {
         let bit = popup.bit();
+        let kind = Popup::kind(bit);
         match self.opening.moving.iter().find(|each| each.bit == bit) {
             Some(moving) if moving.closing => {
-                motion::leave(layer, &moving.start, Message::PopupGone(popup))
+                motion::leave(layer, &moving.start, Message::PopupGone(popup), kind)
             }
-            Some(moving) => motion::motion(layer, &moving.start),
+            Some(moving) => motion::motion(layer, &moving.start, kind),
             None => layer,
         }
     }
@@ -646,10 +658,7 @@ impl App {
                 self.win.menu = None;
                 crate::composer::refocus(self)
             }
-            Layer::CallPopup => {
-                crate::call::popups::close_popup(self);
-                crate::composer::refocus(self)
-            }
+            Layer::CallPopup => crate::call::popups::soundboard::escape(self),
             Layer::ClipFull => {
                 crate::playback::clip_event(self, crate::playback::Clip::Full(false))
             }

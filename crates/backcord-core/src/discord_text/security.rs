@@ -1,6 +1,9 @@
-//! The account's security, as Discord's My Account and Devices settings
-//! change it: listing and signing out devices, the username, email and
-//! password, and two-factor authentication with an authenticator app.
+//! The account and its security, as Discord's Account Info, Password &
+//! Security and Account Status settings read and change it: the account's
+//! email, phone and age group, its standing and violations, listing and
+//! signing out devices, the username, email, phone and password,
+//! two-factor authentication with an authenticator app, texted codes or
+//! security keys, and disabling or deleting the account.
 //! Discord may hold any of them back for two-factor authentication, which
 //! asks the person first ([`Discord::stepping_up`]). Passwords and codes
 //! go to Discord and nowhere else: never into a log. See "Account security"
@@ -9,7 +12,10 @@
 use backcord_discord::security;
 
 use super::*;
-use crate::chat::{AccountAnswer, AccountChange, BackupCode, Device};
+use crate::chat::{
+    AccountAnswer, AccountChange, AccountInfo, AgeGroup, Appeal, BackupCode, Device, SecurityKey,
+    Standing, StandingState, Violation,
+};
 
 /// Carries out a command about the account's security, or gives back any
 /// other.
@@ -23,6 +29,8 @@ pub(super) fn command(
         Command::Discord(DiscordCommand::LogOutDevices(hashes)) => Work::LogOut(hashes),
         Command::Discord(DiscordCommand::CheckUsername(username)) => Work::Check(username),
         Command::Discord(DiscordCommand::ChangeAccount(change)) => Work::Change(change),
+        Command::Discord(DiscordCommand::AccountInfo) => Work::Info,
+        Command::Discord(DiscordCommand::Standing) => Work::Standing,
         other => return Some(other),
     };
     let discord = match discord {
@@ -45,6 +53,8 @@ enum Work {
     LogOut(Vec<String>),
     Check(String),
     Change(AccountChange),
+    Info,
+    Standing,
 }
 
 impl Work {
@@ -60,6 +70,8 @@ impl Work {
                 taken: Err(why),
             },
             Work::Change(_) => Event::AccountChanged(Err(why)),
+            Work::Info => Event::AccountInfo(Err(why)),
+            Work::Standing => Event::Standing(Err(why)),
         }
     }
 
@@ -87,6 +99,20 @@ impl Work {
                 let taken = discord.username_taken(&username).await.map_err(words);
                 Event::UsernameChecked { username, taken }
             }
+            Work::Info => Event::AccountInfo(
+                discord
+                    .account_info()
+                    .await
+                    .map(|(info, keys)| account_info(info, keys))
+                    .map_err(|error| format!("Couldn't read your account: {error}")),
+            ),
+            Work::Standing => Event::Standing(
+                discord
+                    .safety_hub()
+                    .await
+                    .map(standing)
+                    .map_err(|error| format!("Couldn't read your account status: {error}")),
+            ),
             Work::Change(change) => {
                 let result = change_account(discord, change).await.map_err(words);
                 if let Err(error) = &result {
@@ -147,7 +173,110 @@ async fn change_account(discord: &Discord, change: AccountChange) -> anyhow::Res
             let codes = discord.backup_codes(key.trim(), &nonce).await?;
             AccountAnswer::BackupCodes(codes.into_iter().map(backup_code).collect())
         }
+        AccountChange::Claim { email, password } => discord
+            .change_email(email.trim(), &password, None)
+            .await
+            .map(done)?,
+        AccountChange::ResendVerification => discord.resend_verification().await.map(done)?,
+        AccountChange::SendPhoneCode(phone) => discord.send_phone_code(&phone).await.map(done)?,
+        AccountChange::VerifyPhone { phone, code } => {
+            AccountAnswer::PhoneToken(discord.verify_phone(&phone, code.trim()).await?)
+        }
+        AccountChange::AddPhone { token, password } => {
+            discord.add_phone(&token, &password).await.map(done)?
+        }
+        AccountChange::RemovePhone(password) => discord
+            .stepping_up(|| discord.remove_phone(&password))
+            .await
+            .map(done)?,
+        AccountChange::Sms { on, password } => discord
+            .stepping_up(|| discord.set_sms_mfa(on, &password))
+            .await
+            .map(done)?,
+        AccountChange::RemoveKey(id) => discord
+            .stepping_up(|| discord.remove_security_key(&id))
+            .await
+            .map(done)?,
+        AccountChange::RemoveAccount { delete, password } => discord
+            .stepping_up(|| discord.remove_account(delete, &password))
+            .await
+            .map(done)?,
+        AccountChange::RequestReview {
+            violation,
+            signal,
+            note,
+        } => discord
+            .request_review(&violation, signal, note.trim())
+            .await
+            .map(done)?,
+        AccountChange::VerifyAge => AccountAnswer::Page(discord.verify_age().await?),
     })
+}
+
+fn account_info(info: security::AccountInfo, keys: Vec<security::SecurityKey>) -> AccountInfo {
+    AccountInfo {
+        email: info.email,
+        phone: info.phone,
+        verified: info.verified,
+        bounced: info.bounced,
+        sms: info.sms,
+        age: match info.age {
+            1 => AgeGroup::Unconfirmed,
+            2 => AgeGroup::Teen,
+            3 => AgeGroup::Adult,
+            4 => AgeGroup::AssignedAdult,
+            _ => AgeGroup::Unknown,
+        },
+        keys: keys
+            .into_iter()
+            .map(|key| SecurityKey {
+                id: key.id,
+                name: key.name,
+                last_used: key
+                    .last_used
+                    .as_deref()
+                    .and_then(backcord_discord::message::iso_ms),
+            })
+            .collect(),
+    }
+}
+
+fn standing(hub: backcord_discord::safety_hub::SafetyHub) -> Standing {
+    use backcord_discord::safety_hub::Appeal as Found;
+    Standing {
+        state: match hub.state {
+            500.. => StandingState::Suspended,
+            400.. => StandingState::AtRisk,
+            300.. => StandingState::VeryLimited,
+            200.. => StandingState::Limited,
+            _ => StandingState::AllGood,
+        },
+        violations: hub
+            .violations
+            .into_iter()
+            .map(|found| Violation {
+                at: Some(backcord_discord::message::snowflake_ms(&found.id)).filter(|at| *at > 0),
+                expires: found
+                    .expires
+                    .as_deref()
+                    .and_then(backcord_discord::message::iso_ms),
+                id: found.id,
+                description: found.description,
+                server: found.server,
+                explainer: found.explainer,
+                actions: found.actions,
+                appeal: match found.appeal {
+                    Found::InApp => Appeal::InApp,
+                    Found::Web => Appeal::Web,
+                    Found::AgeCheck => Appeal::AgeCheck,
+                    Found::Pending => Appeal::Pending,
+                    Found::Upheld => Appeal::Upheld,
+                    Found::Removed => Appeal::Removed,
+                    Found::No => Appeal::No,
+                },
+            })
+            .collect(),
+    }
 }
 
 fn device(device: security::Device) -> Device {

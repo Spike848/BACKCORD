@@ -339,10 +339,12 @@
 // Add ?reject to reject the ticket after its challenges are answered.
 // Start BACKCORD with BACKCORD_DISCORD_TEST_UNLINKED=1 to link. POST
 // /auth/logout ends the session, and GET /_control/logouts counts them.
-// Alice's devices, username, email, password and two-factor
-// authentication, and stages with their controls (/_control/devices,
-// /account-changes, /totp-code, /stage, /stage-audience, /stage-invite,
-// /stage-changes), are described at "Account security" and "Stages" below.
+// Alice's devices, username, email, phone, password and two-factor
+// authentication, her standing, her connections and authorized apps, and
+// stages with their controls (/_control/devices, /account-changes,
+// /account-state, /totp-code, /linked-state, /stage, /stage-audience,
+// /stage-invite, /stage-changes), are described at "Account security",
+// "Connections and authorized apps" and "Stages" below.
 // A gateway session whose connection drops resumes with op 6, getting the
 // events it missed; a close with 1000 or 1001 ends it instead. POST
 // /_control/gateway-reconnect sends op 7, and GET /_control/sessions counts
@@ -2859,6 +2861,8 @@ function needsMfa(method: string, path: string): boolean {
   if (method === "POST" && /^\/guilds\/\d+\/mfa$/.test(path)) return serverSettings.alice_mfa;
   if (!mfa.on) return false;
   if (method === "POST" && path === "/auth/sessions/logout") return true;
+  if (method === "DELETE" && (path === "/users/@me/phone" || /^\/users\/@me\/mfa\/webauthn\/credentials\/\d+$/.test(path))) return true;
+  if (method === "POST" && /^\/users\/@me\/(mfa\/sms\/(enable|disable)|disable|delete)$/.test(path)) return true;
   if (method === "PATCH" && /^\/guilds\/\d+(\/profile)?$/.test(path)) return true;
   if (method !== "GET" && /^\/guilds\/\d+\/roles/.test(path)) return true;
   if ((method === "POST" || method === "PATCH") && /^\/guilds\/\d+\/channels$/.test(path)) return true;
@@ -3250,6 +3254,151 @@ function readySupplemental() {
   };
 }
 
+// --- Client state ---------------------------------------------------------
+//
+// IDENTIFY's `client_state`, as Discord answers it: each guild, and the read
+// states and notification settings, has a version, which moves on whenever
+// what READY would send of it changed since the last READY. A guild whose
+// version the client sent comes `data_mode: "partial"`, without its
+// channels, roles, emoji, stickers, stage instances or events: its
+// `partial_updates` hold those that changed or went since that version, and
+// `channel_updates` its channels with messages newer than
+// `highest_last_message_id`. Read states and settings whose version the
+// client sent come `partial: true`, with only the entries that changed. One
+// the fake doesn't know the version of comes whole. GET /_control/ready-kinds
+// lists what each READY sent. POST /_control/offline-changes ends Alice's
+// session with op 9 after changing "Server" without telling her: #ideas
+// renamed, Create Room deleted, a "Night shift" role made, and Bob posts in
+// #general. POST /_control/offline-delete with a channel id deletes it the
+// same way; with ?unsynced, the next partial READY says it couldn't sync
+// deletes, leaving the id out, and op 30 (Get Deleted Entity IDs Not Matching
+// Hash) answers with DELETED_ENTITY_IDS.
+
+/** What READY sent of each versioned thing, by version, and the latest. */
+const versions = new Map<string, { version: number; key: string; history: Map<number, any> }>();
+/** Each READY's kinds, for GET /_control/ready-kinds. */
+const readyKinds: { guilds: Record<string, string>; read_state: string; user_guild_settings: string; bytes: number }[] = [];
+let unsyncedDeletes = false;
+
+/** The version of `content` under `name`, moved on if it changed. */
+function versionOf(name: string, content: unknown): number {
+  const key = JSON.stringify(content);
+  let kept = versions.get(name);
+  if (!kept) {
+    kept = { version: 1, key, history: new Map() };
+    kept.history.set(1, JSON.parse(key));
+    versions.set(name, kept);
+  } else if (kept.key !== key) {
+    kept.version++;
+    kept.key = key;
+    kept.history.set(kept.version, JSON.parse(key));
+  }
+  return kept.version;
+}
+
+/** What a client already had at `version` of `name`, if the fake knows. */
+function hadAt(name: string, version: unknown): any {
+  if (version === undefined || version === null) return undefined;
+  return versions.get(name)?.history.get(Number(version));
+}
+
+/** What a guild's version covers: its own fields and lists, without the
+ *  channels' newest messages, which `channel_updates` carry. */
+function guildContent(guild: any) {
+  const unread = ({ last_message_id: _, last_pin_timestamp: __, ...channel }: any) => channel;
+  return {
+    properties: guild.properties ?? null,
+    channels: (guild.channels ?? []).map(unread),
+    roles: guild.roles ?? [],
+    emojis: guild.emojis ?? [],
+    stickers: guild.stickers ?? [],
+  };
+}
+
+/** The items of `now` that are new or changed since `was`, and the ids gone. */
+function changes(was: any[], now: any[]) {
+  const before = new Map(was.map((item) => [item.id, JSON.stringify(item)]));
+  const ids = new Set(now.map((item) => item.id));
+  return {
+    changed: now.filter((item) => before.get(item.id) !== JSON.stringify(item)),
+    deleted: was.map((item) => item.id).filter((id) => !ids.has(id)),
+  };
+}
+
+/** READY as `state` asks for it, and what it sent of each part. */
+function withClientState(payload: any, state: any) {
+  const kinds = { guilds: {} as Record<string, string>, read_state: "full", user_guild_settings: "full", bytes: 0 };
+  const unsynced = unsyncedDeletes;
+  unsyncedDeletes = false;
+  payload.guilds = payload.guilds.map((guild: any) => {
+    if (guild.unavailable) return guild;
+    const content = guildContent(guild);
+    const version = versionOf(`guild:${guild.id}`, content);
+    const was = hadAt(`guild:${guild.id}`, state?.guild_versions?.[guild.id]);
+    if (!was) {
+      kinds.guilds[guild.id] = "full";
+      return { ...guild, data_mode: "full", version: String(version) };
+    }
+    kinds.guilds[guild.id] = "partial";
+    const highest = BigInt(state.highest_last_message_id ?? "0");
+    const updates: Record<string, unknown> = {};
+    for (const [list, deleted] of [["channels", "deleted_channel_ids"], ["roles", "deleted_role_ids"],
+      ["emojis", "deleted_emoji_ids"], ["stickers", "deleted_sticker_ids"]] as const) {
+      const found = changes(was[list], (content as any)[list]);
+      // A changed channel goes whole, with its newest message.
+      updates[list] = list === "channels"
+        ? found.changed.map((changed: any) => guild.channels.find((channel: any) => channel.id === changed.id))
+        : found.changed;
+      updates[deleted] = unsynced ? [] : found.deleted;
+    }
+    return {
+      id: guild.id,
+      data_mode: "partial",
+      version: String(version),
+      properties: guild.properties,
+      partial_updates: updates,
+      channel_updates: (guild.channels ?? [])
+        .filter((channel: any) => channel.last_message_id && BigInt(channel.last_message_id) > highest)
+        .map((channel: any) => ({ id: channel.id, last_message_id: channel.last_message_id, last_pin_timestamp: channel.last_pin_timestamp ?? null })),
+      threads: guild.threads,
+      member_count: guild.member_count,
+      joined_at: guild.joined_at,
+      large: guild.large,
+      lazy: guild.lazy,
+      premium_subscription_count: guild.premium_subscription_count,
+      ...(unsynced ? { unable_to_sync_deletes: true } : {}),
+    };
+  });
+  for (const [part, asked] of [["read_state", state?.read_state_version], ["user_guild_settings", state?.user_guild_settings_version]] as const) {
+    const entries = payload[part].entries;
+    const version = versionOf(part, entries);
+    payload[part].version = version;
+    const was = hadAt(part, asked);
+    if (!was) continue;
+    const key = (entry: any) => entry.id ?? entry.guild_id ?? "@me";
+    const before = new Map(was.map((entry: any) => [key(entry), JSON.stringify(entry)]));
+    payload[part] = { entries: entries.filter((entry: any) => before.get(key(entry)) !== JSON.stringify(entry)), partial: true, version };
+    kinds[part] = "partial";
+  }
+  return kinds;
+}
+
+/** Op 30's answer for "Server" or a filler: the ids of each list whose hash
+ *  doesn't match, as Discord's client hashes them. */
+function deletedEntityIds(asked: any) {
+  const found = [...(leftServer ? [] : [guild()]), ...fillers].find((known: any) => known.id === asked.guild_id);
+  if (!found) return null;
+  const hash = (ids: string[]) =>
+    String(Bun.hash.murmur32v3([...ids].sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0)).join(","), 0));
+  const answer: Record<string, unknown> = { guild_id: found.id };
+  for (const [list, field] of [["channels", "channel_ids_hash"], ["roles", "role_ids_hash"],
+    ["emojis", "emoji_ids_hash"], ["stickers", "sticker_ids_hash"]] as const) {
+    const ids = ((found as any)[list] ?? []).map((item: any) => item.id);
+    if (hash(ids) !== asked[field]) answer[list] = ids;
+  }
+  return answer;
+}
+
 // Factorio, as Discord knows the game: Bob plays it, and its icon comes
 // from GET /applications/public and the CDN's /app-icons/.
 const FACTORIO = "1400000000000000900";
@@ -3509,7 +3658,25 @@ function memberUpdated(user: User) {
 // turns it off with a new token. POST /auth/verify/view-backup-codes-challenge
 // with the password answers with a nonce, and POST
 // /users/@me/mfa/codes-verification with it and "backupkey", the key
-// emailed, gives the codes.
+// emailed, gives the codes. GET /users/@me gives her email, phone (none at
+// first), age group (Discord's own "adult" signals) and two-factor methods.
+// POST /users/@me/phone with a `phone` in E.164 texts it "654321", which
+// POST /phone-verifications/verify trades for a token; POST /users/@me/phone
+// again with that `phone_token` and the password adds it; DELETE
+// /users/@me/phone with the password removes it. POST
+// /users/@me/mfa/sms/enable and /disable, with the password, turn texted
+// codes on (with 2FA and a phone) and off. GET
+// /users/@me/mfa/webauthn/credentials lists one security key, which DELETE
+// .../credentials/{id} removes. POST /users/@me/disable and /delete with the
+// password disable or delete her account, and POST /auth/verify/resend
+// resends the verifying email. GET /safety-hub/@me has her limited by a
+// spam warning still counting, whose review PUT
+// /safety-hub/request-review/{id} asks with a `signal` (0 to 3) and a note
+// of at most 1000 characters, after which it's pending, and an expired one.
+// POST /age-verification/verify answers with the page that checks her age.
+// While /_control/mfa is on, removing the phone or a key, texted codes and
+// removing the account wait for 2FA. GET /_control/account-state says
+// what of all that changed.
 const FAKE_PASSWORD = "password";
 const CURRENT_SESSION = "fake";
 const startingDevices = () => [
@@ -3525,6 +3692,77 @@ const emailTokens = new Set<string>();
 let newTokens = 0;
 const backupNonces = new Set<string>();
 const BACKUP_KEY = "backupkey";
+const PHONE_CODE = "654321";
+const textedPhones = new Set<string>();
+const phoneTokens = new Map<string, string>();
+const accountState = {
+  phone: null as string | null,
+  sms: false,
+  removed: null as string | null,
+  resent: 0,
+  reviews: [] as { id: string; signal: number; user_input: string }[],
+};
+let securityKeys = [{ id: "1219430671865610261", type: 1, name: "AlienKey", last_used: null as string | null }];
+const SPAM_WARNING = "1411751868690075770";
+
+/** Alice's account as Discord's settings read it from GET /users/@me. */
+function aliceAccount(email: string) {
+  return {
+    ...wireUser(users.alice),
+    email,
+    verified: true,
+    phone: accountState.phone,
+    mfa_enabled: serverSettings.alice_mfa,
+    age_verification_status: 4,
+    authenticator_types: [
+      ...(securityKeys.length > 0 ? [1] : []),
+      ...(serverSettings.alice_mfa ? [2] : []),
+      ...(accountState.sms ? [3] : []),
+    ],
+  };
+}
+
+/** Alice's Safety Hub: limited by a warning for spam until 2099, and an
+ *  older one expired. */
+function aliceSafetyHub() {
+  const reviewed = accountState.reviews.some((review) => review.id === SPAM_WARNING);
+  return {
+    account_standing: { state: 200 },
+    is_dsa_eligible: true,
+    is_appeal_eligible: true,
+    username: users.alice.username,
+    appeal_eligibility: [2],
+    classifications: [
+      {
+        id: SPAM_WARNING,
+        classification_type: 3030,
+        description: "Spam",
+        explainer_link: "https://discord.com/safety/360043709612-our-policies",
+        actions: [{ id: "1", action_type: 4, descriptions: ["Warning"] }],
+        max_expiration_time: "2099-01-01T00:00:00+00:00",
+        flagged_content: [],
+        is_coppa: false,
+        is_spam: false,
+        appeal_ingestion_type: 2,
+        ...(reviewed ? { appeal_status: { status: 1 } } : {}),
+      },
+      {
+        id: "1300000000000000000",
+        classification_type: 290,
+        description: "Harassment",
+        explainer_link: null,
+        actions: [],
+        max_expiration_time: "2024-01-01T00:00:00+00:00",
+        flagged_content: [],
+        is_coppa: false,
+        is_spam: false,
+        appeal_ingestion_type: 2,
+      },
+    ],
+    guild_classifications: [],
+  };
+}
+
 const fakeBackupCodes = () => ["k3m9x2qa", "p7v4n8tz", "c2w6r5hy", "d8f3j1ls", "q9e4u7bn", "m5t2y8gk", "h6z3x9pw", "r4b7c1vd"]
   .map((code, index) => ({ user_id: ALICE, code, consumed: index === 0 }));
 
@@ -3617,9 +3855,135 @@ async function accountSecurity(req: Request, method: string, path: string): Prom
     if (sent.key !== BACKUP_KEY) return json({ message: "Invalid key", code: 60011 }, 400);
     return json({ backup_codes: fakeBackupCodes() });
   }
+  const passwordWrong = (sent: any) =>
+    sent.password !== FAKE_PASSWORD ? fieldError("password", "PASSWORD_DOES_NOT_MATCH", "Password does not match.") : null;
+  if (method === "POST" && path === "/users/@me/phone") {
+    const sent = await body();
+    if (typeof sent.phone === "string") {
+      if (!/^\+\d{8,15}$/.test(sent.phone)) return fieldError("phone", "PHONE_NUMBER_INVALID", "Invalid phone number.");
+      textedPhones.add(sent.phone);
+      return empty();
+    }
+    const phone = phoneTokens.get(String(sent.phone_token ?? ""));
+    if (!phone) return fieldError("phone_token", "PHONE_TOKEN_INVALID", "Verify the phone number first.");
+    const wrong = passwordWrong(sent);
+    if (wrong) return wrong;
+    phoneTokens.delete(String(sent.phone_token));
+    accountState.phone = phone;
+    dispatch("USER_UPDATE", { ...wireUser(users.alice), phone });
+    return empty();
+  }
+  if (method === "POST" && path === "/phone-verifications/verify") {
+    const sent = await body();
+    if (!textedPhones.has(String(sent.phone)) || String(sent.code) !== PHONE_CODE) return fieldError("code", "INVALID_CODE", "Invalid verification code.");
+    const token = `phone-token-${phoneTokens.size + 1}`;
+    phoneTokens.set(token, String(sent.phone));
+    return json({ token });
+  }
+  if (method === "DELETE" && path === "/users/@me/phone") {
+    const wrong = passwordWrong(await body());
+    if (wrong) return wrong;
+    accountState.phone = null;
+    accountState.sms = false;
+    return empty();
+  }
+  if (method === "POST" && (path === "/users/@me/mfa/sms/enable" || path === "/users/@me/mfa/sms/disable")) {
+    const wrong = passwordWrong(await body());
+    if (wrong) return wrong;
+    const on = path.endsWith("enable");
+    if (on && (!serverSettings.alice_mfa || !accountState.phone)) return json({ message: "SMS authentication needs 2FA and a phone number.", code: 60004 }, 400);
+    accountState.sms = on;
+    return empty();
+  }
+  if (method === "GET" && path === "/users/@me/mfa/webauthn/credentials") return json(securityKeys);
+  let key: RegExpMatchArray | null;
+  if (method === "DELETE" && (key = path.match(/^\/users\/@me\/mfa\/webauthn\/credentials\/(\d+)$/))) {
+    if (!securityKeys.some((found) => found.id === key![1])) return json({ message: "Unknown authenticator", code: 10079 }, 404);
+    securityKeys = securityKeys.filter((found) => found.id !== key![1]);
+    return empty();
+  }
+  if (method === "POST" && (path === "/users/@me/disable" || path === "/users/@me/delete")) {
+    const wrong = passwordWrong(await body());
+    if (wrong) return wrong;
+    accountState.removed = path.endsWith("delete") ? "deleted" : "disabled";
+    return empty();
+  }
+  if (method === "POST" && path === "/auth/verify/resend") {
+    accountState.resent++;
+    return empty();
+  }
+  if (method === "GET" && path === "/safety-hub/@me") return json(aliceSafetyHub());
+  let review: RegExpMatchArray | null;
+  if (method === "PUT" && (review = path.match(/^\/safety-hub\/request-review\/(\d+)$/))) {
+    const sent = await body();
+    if (!aliceSafetyHub().classifications.some((found) => found.id === review![1])) return json({ message: "Unknown classification", code: 10000 }, 404);
+    const signal = Number(sent.signal);
+    if (!Number.isInteger(signal) || signal < 0 || signal > 3) return fieldError("signal", "BASE_TYPE_CHOICES", "Value must be one of {0, 1, 2, 3}.");
+    const note = String(sent.user_input ?? "");
+    if (note.length > 1000) return fieldError("user_input", "BASE_TYPE_MAX_LENGTH", "Must be 1000 or fewer in length.");
+    accountState.reviews.push({ id: review[1]!, signal, user_input: note });
+    return json({ appeal_id: `${accountState.reviews.length}` });
+  }
+  if (method === "POST" && path === "/age-verification/verify") {
+    return json({ verification_request_id: "00000000-0000-4000-8000-000000000000", verification_vendor_name: "K_ID", verification_webview_url: "https://example.org/age-check" });
+  }
   return null;
 }
 
+
+// --- Connections and authorized apps -------------------------------------------
+// GET /users/@me/connections lists Alice's Steam account (with details) and
+// her GitHub one, whose access was revoked; PATCH
+// /users/@me/connections/{type}/{id} changes `visibility`,
+// `metadata_visibility`, `show_activity` and `friend_sync` and answers with
+// the connection, DELETE unlinks it. GET /connections/{type}/authorize
+// answers with an example.org page for the services Discord adds, 400 for
+// others. GET /oauth2/tokens lists one app she authorized, which DELETE
+// /oauth2/tokens/{id} revokes. GET /_control/linked-state says what's left.
+const startingConnections = () => [
+  { type: "steam", id: "76561198000000001", name: "alice", verified: true, visibility: 1, metadata: { game_count: "12" }, metadata_visibility: 0, show_activity: true, friend_sync: false, two_way_link: false, revoked: false, integrations: [] },
+  { type: "github", id: "4242", name: "alice-gh", verified: true, visibility: 0, metadata_visibility: 0, show_activity: false, friend_sync: false, two_way_link: false, revoked: true, integrations: [] },
+];
+let connections = startingConnections();
+let oauthTokens = [
+  { id: "1300000000000000000", scopes: ["identify", "guilds"], application: { id: "1290000000000000000", name: "Statbot", icon: "abcdef", description: "Server statistics.", bot_public: true, flags: 0 } },
+];
+const CONNECTABLE = new Set(["amazon-music", "battlenet", "bluesky", "bungie", "crunchyroll", "ebay", "epicgames", "facebook", "github", "leagueoflegends", "paypal", "playstation", "reddit", "riotgames", "roblox", "spotify", "steam", "tiktok", "twitch", "twitter", "xbox", "youtube"]);
+
+function accountLinks(req: Request, method: string, path: string): Promise<Response | null> | Response | null {
+  if (method === "GET" && path === "/users/@me/connections") return json(connections);
+  let found: RegExpMatchArray | null;
+  if ((found = path.match(/^\/users\/@me\/connections\/([\w-]+)\/([^/]+)$/)) && (method === "PATCH" || method === "DELETE")) {
+    const [, type, id] = found;
+    const connection = connections.find((one) => one.type === type && one.id === id);
+    if (!connection) return json({ message: "Unknown Connection", code: 10017 }, 404);
+    if (method === "DELETE") {
+      connections = connections.filter((one) => one !== connection);
+      return empty();
+    }
+    return (async () => {
+      const sent: any = await req.json().catch(() => ({}));
+      for (const field of ["visibility", "metadata_visibility"] as const) {
+        if (field in sent) connection[field] = Number(sent[field]) === 1 ? 1 : 0;
+      }
+      for (const field of ["show_activity", "friend_sync"] as const) {
+        if (field in sent) connection[field] = Boolean(sent[field]);
+      }
+      return json(connection);
+    })();
+  }
+  if (method === "GET" && (found = path.match(/^\/connections\/([\w-]+)\/authorize$/))) {
+    if (!CONNECTABLE.has(found[1]!)) return json({ message: "Invalid connection type", code: 50035 }, 400);
+    return json({ url: `https://example.org/connect/${found[1]}` });
+  }
+  if (method === "GET" && path === "/oauth2/tokens") return json(oauthTokens);
+  if (method === "DELETE" && (found = path.match(/^\/oauth2\/tokens\/(\d+)$/))) {
+    if (!oauthTokens.some((token) => token.id === found![1])) return json({ message: "Unknown OAuth2 token", code: 10012 }, 404);
+    oauthTokens = oauthTokens.filter((token) => token.id !== found![1]);
+    return empty();
+  }
+  return null;
+}
 
 // --- Stages -------------------------------------------------------------------
 // "Town Hall", a stage channel, joins "Server" after POST /_control/stage,
@@ -3820,12 +4184,17 @@ function gatewayMessage(ws: Socket, text: string) {
       }
       ws.data.identified = true;
       sessionCounts.identifies++;
-      if (refreshingTo) {
-        apiToken = refreshingTo;
-        refreshingTo = null;
-        send(ws, 0, { ...ready(ws), auth_token: apiToken }, "READY");
-      } else {
-        send(ws, 0, ready(ws), "READY");
+      {
+        const payload: any = ready(ws);
+        if (refreshingTo) {
+          apiToken = refreshingTo;
+          refreshingTo = null;
+          payload.auth_token = apiToken;
+        }
+        const kinds = withClientState(payload, d.client_state);
+        kinds.bytes = JSON.stringify(payload).length;
+        readyKinds.push(kinds);
+        send(ws, 0, payload, "READY");
       }
       send(ws, 0, readySupplemental(), "READY_SUPPLEMENTAL");
       // Calls going on, as BACKCORD's capabilities ask.
@@ -3981,6 +4350,12 @@ function gatewayMessage(ws: Socket, text: string) {
         not_found: ids.filter((id) => !userById.has(id)),
         ...(d.nonce ? { nonce: d.nonce } : {}),
       });
+      break;
+    }
+    case 30: {
+      // Get Deleted Entity IDs Not Matching Hash.
+      const answer = deletedEntityIds(d);
+      if (answer) send(ws, 0, answer, "DELETED_ENTITY_IDS");
       break;
     }
     case 31:
@@ -6274,6 +6649,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   }
   const security = await accountSecurity(req, method, path);
   if (security) return security;
+  const links = await accountLinks(req, method, path);
+  if (links) return links;
   const staged = await stages(req, method, path);
   if (staged) return staged;
   if (method === "POST" && path === "/mfa/finish") {
@@ -6987,7 +7364,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   }
 
   if (method === "GET" && path === "/users/@me") {
-    return json({ ...wireUser(users.alice), email: world?.email ?? "alice@example.org", verified: true });
+    return json(aliceAccount(world?.email ?? "alice@example.org"));
   }
 
   if ((m = path.match(/^\/channels\/(\d+)\/messages$/))) {
@@ -7163,6 +7540,17 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (method === "PATCH") {
       const body: any = await req.json();
       message.content = body.content ?? message.content;
+      // `attachments` lists the files to keep, by id; any other id is refused.
+      if (Array.isArray(body.attachments)) {
+        const keep = body.attachments.map((file: any) => String(file?.id));
+        if (keep.some((id: string) => !message.files.some((file) => file.id === id))) {
+          return json({ message: "Invalid Form Body", code: 50035 }, 400);
+        }
+        message.files = message.files.filter((file) => keep.includes(file.id));
+      }
+      if (!message.content && message.files.length === 0) {
+        return json({ message: "Cannot send an empty message", code: 50006 }, 400);
+      }
       message.edited = Date.now();
       dispatch("MESSAGE_UPDATE", dispatched(message, origin));
       return json(wireMessage(message, origin));
@@ -9205,7 +9593,7 @@ const GENERIC_CONTROLS = new Set([
   "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds",
-  "devices", "account-changes", "totp-code",
+  "devices", "account-changes", "account-state", "totp-code", "linked-state",
 ]);
 
 /** A status's emoji as the env gives it, Unicode or `<:name:id>`, as Discord sends it. */
@@ -9752,8 +10140,10 @@ const server = Bun.serve<SocketData>({
         : png(460, 200, (x) => x < 14 || x >= 446 ? brass : [0, 0, 0, 0]);
       return new Response(picture, { headers: { "content-type": "image/png" } });
     }
-    const movingBanner = req.method === "GET" ? path.match(/^\/banners\/\d+\/a_[a-z]+\.gif$/) : null;
-    if (movingBanner) {
+    const movingBanner = req.method === "GET" ? path.match(/^\/banners\/\d+\/a_[a-z]+\.(gif|webp)$/) : null;
+    // As WebP, the moving version only with `animated=true`, as Discord's
+    // CDN gives it; without, its first frame.
+    if (movingBanner && (movingBanner[1] === "gif" || url.searchParams.get("animated") === "true")) {
       return new Response(Bun.file(new URL("gifs/hello.gif", fixtures)), { headers: { "content-type": "image/gif" } });
     }
     const collectible = req.method === "GET" ? path.match(COLLECTIBLES_PATH) : null;
@@ -9764,8 +10154,9 @@ const server = Bun.serve<SocketData>({
     if (req.method === "GET" && /^\/(app-icons\/\d+\/[a-z0-9]+\.png|app-assets\/\d+\/[a-z0-9]+\.png|spotify\/[A-Za-z0-9]+)$/.test(path)) {
       return new Response(picture(path), { headers: { "content-type": "image/png" } });
     }
-    if (req.method === "GET" && /^\/(icons\/\d+|avatars\/\d+|banners\/\d+|splashes\/\d+|role-icons\/\d+|clan-badges\/\d+|badge-icons|embed\/avatars|guilds\/\d+\/users\/\d+\/(avatars|banners))\/[^/]+\.png$/.test(path)) {
-      const uploaded = uploadedPictures.get(path.slice(path.lastIndexOf("/") + 1, -".png".length));
+    if (req.method === "GET" && /^\/(icons\/\d+|avatars\/\d+|banners\/\d+|splashes\/\d+|role-icons\/\d+|clan-badges\/\d+|badge-icons|embed\/avatars|guilds\/\d+\/users\/\d+\/(avatars|banners))\/[^/]+\.(png|webp)$/.test(path)) {
+      // Asked for as WebP, as Discord's client asks, or as PNG.
+      const uploaded = uploadedPictures.get(path.slice(path.lastIndexOf("/") + 1, path.lastIndexOf(".")));
       if (uploaded) return new Response(uploaded.data, { headers: { "content-type": uploaded.type } });
       return new Response(picture(path), { headers: { "content-type": "image/png" } });
     }
@@ -9889,6 +10280,8 @@ const server = Bun.serve<SocketData>({
     if (path === "/_control/stage-changes") return Response.json(stageChanges);
     if (path === "/_control/devices") return Response.json(authSessions.map((session) => session.id_hash));
     if (path === "/_control/account-changes") return Response.json(accountChanges);
+    if (path === "/_control/linked-state") return Response.json({ connections, tokens: oauthTokens.map((token) => token.id) });
+    if (path === "/_control/account-state") return Response.json({ ...accountState, keys: securityKeys.map((found) => found.id) });
     if (path === "/_control/totp-code") return new Response(totpCode(url.searchParams.get("secret") ?? "") ?? "");
     if (path === "/_control/voice-identifies") return Response.json(voiceIdentifies);
     if (path === "/_control/voice-changes") return Response.json(voiceChanges);
@@ -10162,6 +10555,21 @@ const server = Bun.serve<SocketData>({
       // Discord's op 7: the client should drop the connection and resume.
       for (const ws of sockets) if (ws.data.identified) send(ws, 7, null);
       return new Response("asked gateways to reconnect\n");
+    }
+    if (path === "/_control/ready-kinds") return json(readyKinds);
+    if (req.method === "POST" && path === "/_control/offline-changes") {
+      channelEdits.set(FORUM, { ...channelEdits.get(FORUM), name: "ideas-renamed" });
+      deletedChannels.add(CREATE_ROOM);
+      serverRoles.push(serverRole(nextId(Date.now()), "Night shift", 0, serverRoles.length));
+      post(GENERAL, users.bob, "Posted while Alice was away", Date.now());
+      for (const ws of sockets) if (ws.data.identified) send(ws, 9, false);
+      return new Response("changed \"Server\" while Alice was away\n");
+    }
+    if (req.method === "POST" && path === "/_control/offline-delete") {
+      deletedChannels.add((await req.text()).trim());
+      unsyncedDeletes = url.searchParams.has("unsynced");
+      for (const ws of sockets) if (ws.data.identified) send(ws, 9, false);
+      return new Response("deleted it while Alice was away\n");
     }
     if (req.method === "POST" && path === "/_control/refresh-token") {
       refreshingTo = (await req.text()).trim();

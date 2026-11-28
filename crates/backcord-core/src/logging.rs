@@ -27,17 +27,7 @@ pub fn init_to_file(path: &Path) {
     if let Some(directory) = path.parent() {
         let _ = std::fs::create_dir_all(directory);
     }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .and_then(|file| {
-            if file.metadata()?.len() > LOG_FILE_SIZE {
-                file.set_len(0)?;
-            }
-            Ok(file)
-        });
-    let Ok(file) = file else {
+    let Ok(file) = open_log(path) else {
         return init();
     };
     let writer = file.try_clone().map(std::sync::Mutex::new);
@@ -53,6 +43,20 @@ pub fn init_to_file(path: &Path) {
                 .with_filter(filter()),
         )
         .try_init();
+}
+
+/// The log file to add to, emptied first when it's past [`LOG_FILE_SIZE`].
+/// A file opened to append can't be cut on Windows (`set_len` is refused
+/// there), which left a full log never written again, so a full one is
+/// made anew before it's opened.
+fn open_log(path: &Path) -> std::io::Result<File> {
+    if std::fs::metadata(path).is_ok_and(|known| known.len() > LOG_FILE_SIZE) {
+        File::create(path)?;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
 }
 
 /// Where a worker BACKCORD starts writes its logs: BACKCORD's log file, or BACKCORD's
@@ -79,4 +83,23 @@ fn filter() -> Targets {
     Targets::new()
         .with_target("backcord", level)
         .with_target("backcord_core", level)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    #[test]
+    fn a_full_log_starts_over_and_takes_what_comes_after() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("backcord.log");
+        std::fs::write(&path, vec![b'x'; super::LOG_FILE_SIZE as usize + 1]).unwrap();
+        let mut file = super::open_log(&path).unwrap();
+        writeln!(file, "fresh").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fresh\n");
+        // One under the size keeps what it had.
+        let mut file = super::open_log(&path).unwrap();
+        writeln!(file, "more").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fresh\nmore\n");
+    }
 }

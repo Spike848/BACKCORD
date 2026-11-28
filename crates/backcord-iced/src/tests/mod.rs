@@ -42,6 +42,57 @@ fn start(folder: &tempfile::TempDir, preview: bool) -> App {
     app
 }
 
+/// Held by the tests that set Appearance's Corner roundness, which every
+/// drawing reads, while they draw at it; the others' drawings ([`drawn`])
+/// wait for them.
+pub(crate) static CORNERS_LOCK: CornersLock = CornersLock(std::sync::RwLock::new(()));
+
+/// Appearance's Corner roundness held by one test: [`CornersLock::lock`].
+pub(crate) struct CornersLock(std::sync::RwLock<()>);
+
+thread_local! {
+    /// Whether this test's thread holds [`CORNERS_LOCK`].
+    static HOLDS_CORNERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`CORNERS_LOCK`] held, until dropped.
+pub(crate) struct CornersHeld(
+    #[allow(dead_code, reason = "held")] std::sync::RwLockWriteGuard<'static, ()>,
+);
+
+impl Drop for CornersHeld {
+    fn drop(&mut self) {
+        HOLDS_CORNERS.set(false);
+    }
+}
+
+impl CornersLock {
+    /// Holds Corner roundness for this test, as a `Mutex`'s lock.
+    pub(crate) fn lock(&'static self) -> Result<CornersHeld, std::sync::PoisonError<CornersHeld>> {
+        let (held, poisoned) = match self.0.write() {
+            Ok(held) => (held, false),
+            Err(poisoned) => (poisoned.into_inner(), true),
+        };
+        HOLDS_CORNERS.set(true);
+        let held = CornersHeld(held);
+        if poisoned {
+            Err(std::sync::PoisonError::new(held))
+        } else {
+            Ok(held)
+        }
+    }
+
+    /// Waits while another test holds Corner roundness; this one's own
+    /// drawings don't.
+    fn steady(&'static self) -> Option<std::sync::RwLockReadGuard<'static, ()>> {
+        (!HOLDS_CORNERS.get()).then(|| {
+            self.0
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        })
+    }
+}
+
 /// The window's fonts, once per test run.
 pub(crate) fn install_fonts() {
     static FONTS: Once = Once::new();
@@ -130,6 +181,54 @@ fn last(ui: &mut Simulator<'_, Message>, text: &str) -> Point {
     found.unwrap_or_else(|| panic!("{text:?} isn't in view"))
 }
 
+/// Panics unless the text in view reading `label` sits in the middle of
+/// its button: of its height, and of its width too when `across`. Its
+/// button is the nearest box around it with room above and below (a
+/// button, or the box that centres the label in one); iced's buttons lay
+/// their content at their top, so a label left as it is fails here.
+#[track_caller]
+fn centred_in_button(app: &App, label: &str, across: bool) {
+    let window = iced::Rectangle::with_size(app.shell.frame);
+    let mut ui = Simulator::with_size(Settings::default(), window.size(), app.view());
+    let mut words = None;
+    let mut boxes = Vec::new();
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        match candidate {
+            Candidate::Text {
+                content,
+                bounds,
+                visible_bounds: Some(_),
+                ..
+            } if content == label => words = Some(bounds),
+            Candidate::Container { bounds, .. } => boxes.push(bounds),
+            _ => {}
+        }
+        None::<()>
+    });
+    let words = words.unwrap_or_else(|| panic!("{label:?} isn't in view"));
+    let inside = |outer: &iced::Rectangle| {
+        outer.x <= words.x + 0.5
+            && outer.y <= words.y + 0.5
+            && outer.x + outer.width >= words.x + words.width - 0.5
+            && outer.y + outer.height >= words.y + words.height - 0.5
+    };
+    let button = boxes
+        .iter()
+        .filter(|outer| inside(outer) && outer.height > words.height + 1.0)
+        .min_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))
+        .unwrap_or_else(|| panic!("{label:?} has no button around it"));
+    assert!(
+        (button.center_y() - words.center_y()).abs() < 1.0,
+        "{label:?} is in the middle of its button's height: {words:?} in {button:?}"
+    );
+    if across {
+        assert!(
+            (button.center_x() - words.center_x()).abs() < 1.0,
+            "{label:?} is in the middle of its button's width: {words:?} in {button:?}"
+        );
+    }
+}
+
 /// The middle of a text in view that starts with `prefix`.
 fn starting(ui: &mut Simulator<'_, Message>, prefix: &str) -> Option<Point> {
     let mut found = None;
@@ -150,8 +249,10 @@ fn starting(ui: &mut Simulator<'_, Message>, prefix: &str) -> Option<Point> {
 
 /// The window as drawn now: its width and height in pixels (twice its
 /// size, as the simulator draws it) and their RGBA.
-fn drawn(ui: &mut Simulator<'_, Message>) -> (u32, u32, Vec<u8>) {
+pub(crate) fn drawn(ui: &mut Simulator<'_, Message>) -> (u32, u32, Vec<u8>) {
+    let steady = CORNERS_LOCK.steady();
     let snapshot = ui.snapshot(&iced::Theme::Dark).expect("drawn");
+    drop(steady);
     let folder = tempfile::tempdir_in(local()).expect("a folder");
     snapshot
         .matches_image(folder.path().join("drawn.png"))

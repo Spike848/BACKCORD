@@ -1,17 +1,19 @@
 //! The soundboard (`Soundboard`): the sounds of each server this
-//! account may play, which also lists the entrance sounds to choose from.
+//! account may play, found by its search, which also lists the entrance
+//! sounds to choose from.
 
 use crate::widgets::scroll_view;
 use backcord_core::voice::{self};
 use iced::{
-    Alignment, Color, Element, Length, Padding,
+    Alignment, Color, Element, Length, Padding, Task,
     widget::{Space, button, column, container, mouse_area, row, text},
 };
 
-use crate::call::Event;
+use crate::call::{Event, Popup};
 use crate::{
-    app::Message,
+    app::{App, Message},
     controls::{self},
+    field,
     fonts::BOLD,
     pictures::Icon,
     widgets::{Hover, Pic},
@@ -25,23 +27,71 @@ const RAIL_ICON: f32 = 34.0;
 
 pub(super) const SOUNDBOARD_TALLEST: f32 = 440.0;
 
+/// The soundboard's search field, for the focus.
+pub(crate) const BOARD_FIELD: &str = "soundboard-search";
+/// The room the search takes under the title.
+const SEARCH_ROOM: f32 = 44.0;
+
 /// A soundboard row, and a sound's button in it.
 pub(super) const SOUND_ROW: f32 = 42.0;
 
-/// A board of sounds: `title`, a note (while there is one, no sound can be
-/// chosen), the groups' sounds three to a row under their names, `chosen`'s
-/// message for a click on one, and with `extras` hearing it first and its
-/// star under the pointer. The call's soundboard, and the entrance sound's
-/// choice in Settings.
+/// A group as a board lists it: those of its sounds the search matches.
+pub(crate) struct Listed<'a> {
+    pub group: &'a voice::SoundGroup,
+    pub sounds: Vec<&'a voice::SoundChoice>,
+}
+
+/// The groups with a sound matching `query`, already folded by
+/// [`voice::search_fold`] (each whole for an empty one), with those
+/// sounds.
+pub(crate) fn matching<'a>(groups: &'a [voice::SoundGroup], query: &str) -> Vec<Listed<'a>> {
+    groups
+        .iter()
+        .filter_map(|group| {
+            let sounds: Vec<_> = group
+                .sounds
+                .iter()
+                .filter(|sound| sound.matches(query))
+                .collect();
+            (!sounds.is_empty()).then_some(Listed { group, sounds })
+        })
+        .collect()
+}
+
+/// What a board of sounds shows.
+pub(crate) struct Board<'a> {
+    pub title: &'a str,
+    pub groups: Vec<Listed<'a>>,
+    /// The sounds are still on their way.
+    pub loading: bool,
+    /// Why no sound can be chosen, while there is a reason.
+    pub note: Option<&'a str>,
+    /// Hearing a sound first and its star, under the pointer.
+    pub extras: bool,
+    /// The search field under the title, and what the board says when
+    /// nothing matches.
+    pub search: Option<(Element<'a, Message>, String)>,
+    /// Beside the title.
+    pub corner: Option<Element<'a, Message>>,
+}
+
+/// A board of sounds: its title, the note, the search, the groups' sounds
+/// two to a row under their names, `chosen`'s message for a click on one.
+/// The call's soundboard, and the entrance sound's choice in Settings.
 pub(crate) fn sound_board<'a>(
     ctx: crate::ctx::Ctx<'a>,
-    title: &'a str,
-    groups: &'a [voice::SoundGroup],
-    note: Option<&'a str>,
-    extras: bool,
+    board: Board<'a>,
     chosen: impl Fn(&voice::SoundChoice) -> Message,
-    corner: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
+    let Board {
+        title,
+        groups,
+        loading,
+        note,
+        extras,
+        search,
+        corner,
+    } = board;
     let theme = ctx.look.theme;
     let mut heading = row![
         text(title)
@@ -67,12 +117,18 @@ pub(crate) fn sound_board<'a>(
                 .color(theme.muted),
         );
     }
-    if groups.is_empty() {
+    if loading {
         top = top.push(
             text(backcord_iced_kit::i18n::tr("Loading sounds..."))
                 .size(13)
                 .color(theme.muted),
         );
+    }
+    let searching = search.is_some();
+    let mut nothing = None;
+    if let Some((field, none)) = search {
+        top = top.push(container(field).padding(Padding::ZERO.top(6)));
+        nothing = Some(none);
     }
     // Two to a row, each name whole, over as many lines as it takes.
     let cell = (SOUNDBOARD_WIDTH - 20.0 - 6.0) / 2.0;
@@ -81,7 +137,21 @@ pub(crate) fn sound_board<'a>(
     let mut rows = column![].padding([0, 10]);
     let mut count = 0;
     let mut listed_rows = 0.0;
-    for group in groups {
+    if let Some(none) = nothing.filter(|_| !loading && groups.is_empty()) {
+        rows = rows.push(
+            container(
+                text(none)
+                    .size(14)
+                    .color(theme.muted)
+                    .wrapping(text::Wrapping::WordOrGlyph)
+                    .align_x(Alignment::Center),
+            )
+            .padding([24, 10])
+            .width(Length::Fill)
+            .align_x(Alignment::Center),
+        );
+    }
+    for Listed { group, sounds } in groups {
         rows = rows.push(
             container(
                 text(match group.name.as_str() {
@@ -103,14 +173,14 @@ pub(crate) fn sound_board<'a>(
             .align_y(Alignment::End),
         );
         count += 1;
-        for chunk in group.sounds.chunks(2) {
+        for chunk in sounds.chunks(2) {
             let mut line = row![].spacing(6).align_y(Alignment::Center);
             let lines = chunk
                 .iter()
                 .map(|sound| lines_of(&sound.name))
                 .max()
                 .unwrap_or(1);
-            for sound in chunk {
+            for &sound in chunk {
                 let press = note.is_none().then(|| chosen(sound));
                 line = line.push(sound_button(ctx, sound, cell, press, extras));
             }
@@ -119,7 +189,8 @@ pub(crate) fn sound_board<'a>(
         }
     }
     let listed = (count.max(1) as f32) * SOUND_ROW + listed_rows + 10.0;
-    let room = (SOUNDBOARD_TALLEST - 80.0).max(SOUND_ROW);
+    let room =
+        (SOUNDBOARD_TALLEST - 80.0 - if searching { SEARCH_ROOM } else { 0.0 }).max(SOUND_ROW);
     column![
         top,
         // It scrolls with no bar showing.
@@ -268,17 +339,13 @@ fn sound_button<'a>(
     mouse_area(Hover::new(base, over)).into()
 }
 
-/// Discord's soundboard in the call: the favourites, the call's
-/// server's sounds, others', Discord's own, three to a row. A click
-/// plays one for everyone; the pointer on one offers hearing it first
-/// and starring it. While deafened or server muted, why none plays.
-pub(super) fn soundboard<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
-    let voice = &ctx.state.voice;
+/// Why no sound plays now: deafened, or server muted.
+fn why_not(voice: &voice::State) -> Option<&'static str> {
     let server_muted = voice
         .participants
         .iter()
         .any(|person| person.local && person.server_muted);
-    let note = if voice.deafened {
+    if voice.deafened {
         Some(backcord_iced_kit::i18n::tr(
             "Soundboard disabled when deafened",
         ))
@@ -288,36 +355,154 @@ pub(super) fn soundboard<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         ))
     } else {
         None
-    };
-    let all = voice.soundboard.as_deref().unwrap_or(&[]);
-    // The rail's group alone, while it still has sounds.
+    }
+}
+
+/// What the call's soundboard lists: the groups the search matches, for
+/// its rail; those it shows, the rail's group alone while that matches;
+/// and that group's name.
+struct Shown<'a> {
+    rail: Vec<&'a voice::SoundGroup>,
+    groups: Vec<Listed<'a>>,
+    alone: Option<&'a str>,
+}
+
+fn shown<'a>(ctx: crate::ctx::Ctx<'a>, query: &str) -> Shown<'a> {
+    let all = ctx.state.voice.soundboard.as_deref().unwrap_or(&[]);
+    let mut groups = matching(all, query);
+    let rail = groups.iter().map(|listed| listed.group).collect();
     let only = ctx
         .call
         .board_group
         .as_deref()
-        .and_then(|name| all.iter().position(|group| group.name == name));
-    let groups = match only {
-        Some(at) => &all[at..=at],
-        None => all,
-    };
-    let board = sound_board(
-        ctx,
-        backcord_iced_kit::i18n::tr("Soundboard"),
+        .and_then(|name| groups.iter().position(|listed| listed.group.name == name));
+    let alone = only.map(|at| {
+        let group: &'a voice::SoundGroup = groups[at].group;
+        group.name.as_str()
+    });
+    if let Some(at) = only {
+        groups = vec![groups.swap_remove(at)];
+    }
+    Shown {
+        rail,
         groups,
-        note,
-        true,
-        |sound| Message::Call(Event::Play(sound.id.clone())),
-        Some(volume_button(ctx)),
-    );
-    row![rail(ctx, all, only.map(|at| all[at].name.as_str())), board].into()
+        alone,
+    }
 }
 
-/// The soundboard's rail: All, then each group by its picture (the
-/// favourites' star, a server's icon, Discord's own), the one shown lit;
-/// a click shows that group alone.
+/// What's typed in the soundboard's search, as sounds are matched to it.
+fn board_query(call: &crate::call::Call) -> String {
+    voice::search_fold(call.board_query.text().trim())
+}
+
+/// The first sound the soundboard's search lists, which Enter plays; none
+/// with nothing typed, or while none may play.
+pub(crate) fn first_match(ctx: crate::ctx::Ctx<'_>) -> Option<String> {
+    let query = board_query(ctx.call);
+    if query.is_empty() || why_not(&ctx.state.voice).is_some() {
+        return None;
+    }
+    let shown = shown(ctx, &query);
+    let first = shown.groups.first()?.sounds.first()?;
+    Some(first.id.clone())
+}
+
+/// In the soundboard's search: Enter plays the first sound it lists, and
+/// Escape clears it, then closes the soundboard.
+pub(crate) fn field_event(app: &mut App, event: field::Event) -> Task<Message> {
+    match event {
+        field::Event::Escape => escape(app),
+        field::Event::Send => match first_match(app.ctx()) {
+            Some(sound) => crate::call::update(app, Event::Play(sound)),
+            None => Task::none(),
+        },
+        _ => Task::none(),
+    }
+}
+
+/// Escape over a call's popup: the soundboard's search empties first, as
+/// Discord's; then the popup closes and the composer has the keys again.
+pub(crate) fn escape(app: &mut App) -> Task<Message> {
+    if app.call.popup == Some(Popup::Soundboard) && !app.call.board_query.is_empty() {
+        app.call.board_query.reset("");
+        return Task::none();
+    }
+    crate::call::popups::close_popup(app);
+    crate::composer::refocus(app)
+}
+
+/// The soundboard's search field, the expression picker's, with the
+/// magnifier at its end, or Clear once something's typed.
+fn search_field<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let draft = &ctx.call.board_query;
+    let field = crate::picker::kit::search_input(
+        draft,
+        BOARD_FIELD,
+        backcord_iced_kit::i18n::tr("Find the perfect sound"),
+        theme,
+        |event| Message::Call(Event::BoardField(event)),
+    )
+    // Room at its end for the magnifier or Clear, clear of its corners
+    // however round they're drawn.
+    .padding(Padding::from([5, 10]).right(38));
+    let end: Element<'a, Message> = if draft.is_empty() {
+        ctx.look.glyph(Icon::Search, 16, theme.secondary).into()
+    } else {
+        ctx.look
+            .icon_button(
+                Icon::X,
+                backcord_iced_kit::i18n::tr("Clear search"),
+                Message::Call(Event::BoardClear),
+            )
+            .size(24.0, 14)
+            .into()
+    };
+    iced::widget::stack![
+        field,
+        container(end)
+            .padding(Padding::ZERO.right(if draft.is_empty() { 10 } else { 6 }))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::End)
+            .align_y(Alignment::Center)
+    ]
+    .into()
+}
+
+/// Discord's soundboard in the call: its search, then the favourites, the
+/// call's server's sounds, others', Discord's own, two to a row. Typing
+/// lists those whose name or emoji's name matches, in every group, the
+/// rail keeping the groups with a match. A click plays one for everyone;
+/// the pointer on one offers hearing it first and starring it. While
+/// deafened or server muted, why none plays.
+pub(super) fn soundboard<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    let voice = &ctx.state.voice;
+    let typed = ctx.call.board_query.text();
+    let shown = shown(ctx, &board_query(ctx.call));
+    let none = backcord_iced_kit::i18n::t(format!("No sounds match \"{}\".", typed.trim()));
+    let board = sound_board(
+        ctx,
+        Board {
+            title: backcord_iced_kit::i18n::tr("Soundboard"),
+            groups: shown.groups,
+            loading: voice.soundboard.as_deref().is_none_or(<[_]>::is_empty),
+            note: why_not(voice),
+            extras: true,
+            search: Some((search_field(ctx), none)),
+            corner: Some(volume_button(ctx)),
+        },
+        |sound| Message::Call(Event::Play(sound.id.clone())),
+    );
+    row![rail(ctx, shown.rail, shown.alone), board].into()
+}
+
+/// The soundboard's rail: All, then each group the search matches by its
+/// picture (the favourites' star, a server's icon, Discord's own), the one
+/// shown lit; a click shows that group alone.
 fn rail<'a>(
     ctx: crate::ctx::Ctx<'a>,
-    groups: &'a [voice::SoundGroup],
+    groups: Vec<&'a voice::SoundGroup>,
     shown: Option<&'a str>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;

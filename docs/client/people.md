@@ -118,7 +118,8 @@ member list, the DMs, and the lists still to come build on it.
   round the card, 12 px past its sides, and the full profile's, 16 px past
   them with its top staple 8 px lower and none at the foot, the modal
   shortened to leave room above it for the frame's top; the docked card
-  has none. Settings' cosmetics switches
+  wears it 12 px past its sides too, inside the panel: the card narrows
+  and drops so the frame's top and foot fit. Settings' cosmetics switches
   turn each off. The full profile is Discord's size whatever the window's,
   at most 960 by 760 px, its card 340 px wide, so a wide window doesn't
   stretch the banner, the frame or the type.
@@ -150,9 +151,11 @@ member list, the DMs, and the lists still to come build on it.
   (Reset in a server) once there's one to remove, else open the file
   dialog, and without Nitro the main banner opens its colour, with
   swatches and "Not a colour". The main profile has the server tag's
-  picker under the name, Message, the shop and More (Copy User ID), the
+  picker under the name and pronouns, Message, the shop and More (Copy User ID), the
   custom status's thought (which opens its dialog), Connections and the
-  note; down its left what it wears (`Main Profile`), which Hide Styles
+  note; down its left what it wears, headed by the profiles' switch (the
+  card's three columns and how they give way: [editing one's main
+  profile](../discord/people.md#editing-ones-main-profile)), which Hide Styles
   folds away, with the account's nameplate on its tile (still, the avatar
   and name over it), the avatar and banner tiles, the theme's two colours
   (Nitro) as handles that open their pickers (`widgets::ColourPad`:
@@ -230,8 +233,23 @@ member list, the DMs, and the lists still to come build on it.
 ## Sign-in
 
 Without a saved account the window opens on the sign-in screen
-(`signin.rs`): on the
-left the network's sign-in, on the right "Just looking?" with the preview.
+(`signin.rs`). A build without Matrix lays it out as Discord's: one card
+centred on the theme's ground (darkened towards its accent at the far
+corner), BACKCORD's logo and name in the top left corner, the local
+preview, the note that BACKCORD isn't Discord's and the version under the
+card. The card's left side has "Welcome back!", the email or phone number
+and the password (both marked as needed, the password with its eye),
+"Forgot your password?" and Register (Discord's pages, in the browser),
+Log In and, under an "or" line, "Log in with token". Its right side, in a
+window at least 830 px wide (`QR_FROM`; narrower, the card is 480 px and
+the side goes, as Discord's does), is "Log in with QR Code": its square
+holds "Show the code" until asked, then the code. The card's fields are
+the theme's field colour in its field outline, so they show on a theme
+whose card is as dark as they are; the card and its text fit a phone-wide
+window and any zoom, and the room above the card is what its likely height
+leaves in the window, so a taller card scrolls rather than being cut. A
+build with Matrix shows on the left the network's sign-in, on the right
+"Just looking?" with the preview.
 It starts on a saved account when the core can restore one (a Discord
 login without Matrix, Matrix's `active.json` with it), so no notice shows
 for one it can't. While that account is restored the window shows only
@@ -249,12 +267,16 @@ name, read from the credential store once each time the screen comes
 Discord checks as a pasted token (`Action::UseSavedAccount`), so Add an
 Account and a switch whose account can't connect lead back to the others.
 
-- Discord, in a build without Matrix: "Show the code" asks the core to link
+- Discord, in a build without Matrix: Log In sends the email or phone
+  number and password (`Action::LinkDiscordPassword`); the check, Discord's
+  captcha (its notice with "Open it again") and the two-factor code take
+  the card over, with Back. "Show the code" asks the core to link
   (`Action::LinkDiscord`); the client runs `discord_link` on the runtime and
-  hands each step to the core, and the screen shows the QR code (drawn once
-  per code, whole pixels per module), who scanned it, the captcha's notice
-  with "Open it again", or the error with "Try again". "Use a token" opens
-  the field instead; Link checks it with Discord. A refused token stays
+  hands each step to the core, and the QR side shows the code (drawn once
+  per code, whole pixels per module), then who scanned it; an error shows
+  under Log In, and "Show the code" tries again. "Log in with token" opens
+  the token's field, its warning and its own "Log in with token", which
+  checks it with Discord (`Action::LinkDiscordToken`). A refused token stays
   to fix; once the account is linked it's let go, its field closed. A
   linked account starts the workspace. The screen's secrets (token,
   password, recovery key) are overwritten as they go and never show in a

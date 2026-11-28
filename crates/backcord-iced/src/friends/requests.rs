@@ -196,7 +196,8 @@ pub fn requests_screen<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                     ctx.look.glyph(chevron, 14, muted),
                 ]
                 .spacing(4)
-                .align_y(Alignment::Center),
+                .align_y(Alignment::Center)
+                .height(Length::Fill),
             )
             .padding([0, 8])
             .height(36)

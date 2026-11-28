@@ -144,6 +144,60 @@ fn edit_command(effects: Vec<Effect>) -> (String, String) {
     }
 }
 
+/// An edit takes the message's own files off, as Discord's X on each does,
+/// and puts one back; never the last while the text is empty.
+#[test]
+fn an_edit_takes_files_off_the_message() {
+    let file = |name: &str| chat::Attachment {
+        name: name.into(),
+        size: None,
+        image: false,
+        dimensions: None,
+        preview: None,
+        preview_failed: false,
+        placement: chat::Placement::Message,
+        gif: None,
+        spoiler: false,
+        video: false,
+        url: None,
+        description: None,
+    };
+    let mut mine = message("e:$mine", true);
+    // Two files of its own, then a linked picture, which isn't one.
+    mine.attachments = vec![file("a.txt"), file("b.txt"), file("link.png")];
+    mine.own_files = 2;
+    let mut app = connected();
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![mine]),
+    });
+    app.dispatch(Action::Edit("e:$mine".into()));
+    app.dispatch(Action::ToggleEditFile(2));
+    assert!(app.state.edit().unwrap().removed.is_empty(), "not its own");
+    app.dispatch(Action::ToggleEditFile(0));
+    app.dispatch(Action::ToggleEditFile(1));
+    app.dispatch(Action::ToggleEditFile(1));
+    assert_eq!(app.state.edit().unwrap().removed, [0]);
+    // The text unchanged, taking a file off still saves.
+    match app.dispatch(Action::SaveEdit).as_slice() {
+        [Effect::Backend(Command::Edit { item, removed, .. })] => {
+            assert_eq!((item.as_str(), removed.as_slice()), ("e:$mine", &[0][..]));
+        }
+        other => panic!("expected one edit, got {} effects", other.len()),
+    }
+    // With no text, the last file stays.
+    app.apply(Event::EditResult {
+        room: "dm".into(),
+        item: "e:$mine".into(),
+        result: Ok(()),
+    });
+    app.dispatch(Action::Edit("e:$mine".into()));
+    app.dispatch(Action::SetEditText(String::new()));
+    app.dispatch(Action::ToggleEditFile(0));
+    app.dispatch(Action::ToggleEditFile(1));
+    assert_eq!(app.state.edit().unwrap().removed, [0]);
+}
+
 #[test]
 fn an_edit_is_its_own_field_and_leaves_the_composer_alone() {
     let mut app = editing_app();

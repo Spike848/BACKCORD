@@ -24,6 +24,9 @@ pub struct Window {
     pub pictures: Pictures,
     /// The icons drawn, which [`crate::app::App::look`] draws from.
     pub icons: crate::icons::Icons,
+    /// The menus' sections left open, as `kind/section`, which open so
+    /// again (`menu_folds.rs`).
+    pub menu_open: std::collections::HashSet<String>,
 }
 
 impl Window {
@@ -36,6 +39,7 @@ impl Window {
             settings_section: crate::settings::Section::Account,
             pictures,
             icons: Default::default(),
+            menu_open: Default::default(),
         }
     }
 }

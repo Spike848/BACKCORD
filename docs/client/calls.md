@@ -12,14 +12,19 @@ The call's views and what they do are in `call/`.
   lays the tiles out in a grid, or one large with the rest in a row under
   it; a click on a tile makes it large, and a click beside it the grid
   again. The tiles scroll when there are more than fit. Each tile is a
-  `tile::Tile`: a camera, a stream or the avatar (a camera shows the
-  avatar until its first frame, and keeps its last if frames stop), a green ring while the
+  `tile::Tile`: a camera, a stream or the avatar (a camera keeps its last
+  frame if frames stop), a green ring while the
   person speaks, their name and marks, LIVE and how many watch. Someone's
   stream is always a tile of its own beside theirs, as Discord's. One not
   watched shows Discord's preview of it, stretched from a small picture and
   darkened, behind Watch Stream, which watches it alone, and an eye that
   watches it beside the others (`call::ask_previews` asks for the previews
-  every four minutes). A watched one shows the quality its streamer chose
+  every four minutes). On a tile under 260 px wide Watch Stream is smaller
+  and cut with "…" to the room the eye leaves; on one under 160 px tall
+  both sit above the name's chip. The chip at a tile's foot gives its
+  marks, LIVE and its note their room first and the name what's left, cut
+  with "…", so LIVE follows the name whole at any tile size; the chip cuts
+  what hangs below it. A watched one shows the quality its streamer chose
   (`720P 30FPS`, `SOURCE 60FPS`: the stream server's `max_resolution` and
   `max_framerate`, the highest said, at Discord's preset that holds them)
   and LIVE; on the large tile, or under the pointer, its sound on or off,
@@ -31,6 +36,32 @@ The call's views and what they do are in `call/`.
   the tray meanwhile, the tile is back in the call and the next window
   opens as a window; brought forward while full screen, it stays so. A
   right click opens the person's voice menu.
+- How the tiles move, as Discord's Phoenix client (kit
+  `widgets/tile_motion.rs`): a camera whose first frame hasn't come is a
+  placeholder in the theme's raised ground with two accent cubes going
+  round its middle, a turn every 1.2 s, redrawn only while it shows; its
+  first frame fades in over it in 155 ms, eased out (`Video::fade_from`,
+  each image's own alpha, as the renderers draw no see-through layers).
+  With Phoenix animations on, the placeholder fades in over 60 ms as it
+  first shows, and when people come or go or another tile is made large
+  the tiles slide from where they were drawn to their new places over
+  200 ms, eased out (`call::Glides`, kept by what each tile shows). A
+  window resized lays them out again at once, frame by frame. Off, both
+  are at once. Filming, the dock says Video connected.
+- A video's corners are cut by drawing what's behind the tile over them
+  (`video::Video::corners`), as round as the tile's own and its speaking
+  ring at Appearance's corner roundness, and no rounder than half its
+  short side. They go on a layer of their own after the picture's: a
+  covering camera or a zoomed picture is drawn on a layer, and what's
+  drawn after a layer ends goes under it.
+- Someone's voice menu (their tile, their row in the call's list or in a
+  voice channel in the sidebar) has Disable Video under Mute Soundboard,
+  in a DM's call too: their tile shows their picture with a camera-off
+  mark at their name, their camera isn't made, so the call stops asking
+  for it (op 15 wants 0 for its SSRC) and nothing of it is decoded, and the
+  corner skips it. The row then reads Enable Video. It's kept by their
+  Discord or Matrix id as `video_off_people` in `layout.json`, across
+  calls (`call::popups::person::show_video`).
 - On a Discord stage (`call/stage_channel.rs`) a bar over the tiles holds
   its topic, or that nobody started it, and what this account may do there,
   its topic's field written in place; the tiles are its speakers, and a row
@@ -84,9 +115,32 @@ The call's views and what they do are in `call/`.
   switches what's shared; where the system's dialog is its only choice
   (the portal picks and no camera is connected), Switch screen or window
   opens the dialog with no menu.
-- The soundboard lists the server's sounds and the defaults in rows of
-  three, each played on a click, previewed from its speaker under the
-  pointer and starred as a favourite.
+- Show cursor, in the gear, in the live menu and in Settings › Voice &
+  video › Screen share, draws the pointer into what's shared, or leaves it
+  out; it's on until turned off and remembered with the stream's quality
+  (`devices.json`). The capturers follow it: on Windows libwebrtc's
+  composer draws the pointer over Windows Graphics Capture's and the
+  DirectX capturer's frames, or nothing does; on Wayland the portal's
+  cursor mode is embedded, or metadata, which leaves it out. X11's
+  capturers never draw it, so there it only ever hides. A
+  change while live captures the same screen or window again, the old
+  capture going on until the new one gives a picture, so the stream
+  doesn't stop; where the portal picks, that would open its dialog again,
+  so the change waits for the next stream. A camera has no cursor.
+- The soundboard (`call/popups/soundboard.rs`) lists the favourites,
+  the call's server's sounds, other servers' and the defaults, two to a
+  row, each played on a click, previewed from its speaker under the
+  pointer and starred as a favourite; its rail shows one group alone. Its
+  search, the expression picker's field ("Find the perfect sound", as
+  Discord's), has the keys as it opens, and opens empty. Typing lists, in
+  every group, the sounds whose name or emoji's name or short code holds
+  what's typed, whatever its case or accents (`voice::search_fold`); a
+  group with none goes, from the rail too, and with no match the board
+  says `No sounds match "…".` The magnifier at the field's end turns
+  into Clear once something's typed. Enter plays the first sound listed,
+  the soundboard staying open; Escape empties the search first, then
+  closes the soundboard. The arrows don't step through the sounds, as
+  the expression picker's don't.
 - Someone's voice menu (`menus.rs` with the person's choices) has their
   user and stream volumes above its rows, which keep the core's order
   (the person menu's sorts them), and checkboxes for muting them
@@ -94,11 +148,15 @@ The call's views and what they do are in `call/`.
   mute and deafen; one's own has mute and deafen. Move to opens the voice
   channels they may be moved to (this account moves by joining). Volumes
   play while dragged and are kept when let go, as are those muted.
-- The dock (`call/dock.rs`) at the sidebar's foot: the connection's state
-  and the call's time, the channel line (underlined under the pointer)
-  that shows the call, noise suppression's toggle, which turns back on the
-  kind last used, leave, and while sharing its state with a stop; the
-  soundboard, camera and Go Live buttons, and beside them the received
+- The dock (`call/dock.rs`), the top of the account's card at the
+  sidebar's foot, laid out as Discord Phoenix's: the signal on a 32 px
+  tile of its own, the connection's state in green over the channel and
+  its server (`Lounge / Friends`, underlined under the pointer), which
+  shows the call, its tooltip how the call is secured and the call's
+  time; noise suppression's toggle, which turns back on the kind last
+  used, and leave; while sharing, its state with a stop; then a row of
+  equal buttons, a step lighter than the card and lighter again while on
+  (`controls::dock_button`): the camera, Go Live, the received
   quality limit (`call/popups/limit.rs`, lit while one is set): the most
   lines (every resolution the quality pickers send at, 2160p for the
   source's 4K down to 144p) and frames a second (60, 30, 15) taken from the
@@ -107,7 +165,7 @@ The call's views and what they do are in `call/`.
   Cameras are asked for (op 15) at the ladder's highest step within it, so
   their senders film smaller; streams come at their streamer's quality and
   are shown no larger and no oftener (`Control::Limit`), every frame
-  still decoded. Then an error, with Dismiss.
+  still decoded; and the soundboard. Then an error, with Dismiss.
 - The connection's details (`call/details.rs`): once the call measures
   its connection, its signal (the
   dock's, and the header's in the call's conversation) shows the last ping

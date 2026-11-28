@@ -10,8 +10,8 @@ use std::{
 use serde_json::Value;
 
 use super::{
-    Account, BlockedUser, Conversation, DO_NOT_DISTURB, Friend, FriendRequest, Live, Preview,
-    Snapshot, Status, VoiceMember, VoiceServer, marks::Published, now_ms, server,
+    Account, BlockedUser, ClientState, Conversation, DO_NOT_DISTURB, Friend, FriendRequest, Live,
+    Preview, Snapshot, Status, VoiceMember, VoiceServer, marks::Published, now_ms, server,
 };
 use crate::{
     activity::{self, Activities},
@@ -151,6 +151,9 @@ pub(super) struct Tracker {
     /// This account's roles, by server id.
     my_roles: HashMap<String, Vec<String>>,
     pub(super) unreads: Unreads,
+    /// The versions READY gave the read states and settings, kept with
+    /// [`Self::unreads`] for the next IDENTIFY.
+    versions: ClientState,
     /// DMs and group DMs.
     private: Vec<Private>,
     /// What friends and DM people are doing: whether they're around, the
@@ -209,6 +212,16 @@ pub(super) struct Tracker {
     beside: Option<String>,
 }
 
+/// What READY's partial servers came to, for the startup line and the
+/// deletes Discord couldn't say.
+#[derive(Default)]
+pub(super) struct Merged {
+    pub(super) servers: usize,
+    pub(super) partial: usize,
+    /// Partial servers whose deletes Discord couldn't say: op 30 asks.
+    pub(super) unsynced: Vec<String>,
+}
+
 /// When a voice channel's session started, in Unix seconds, as Discord
 /// writes it: VOICE_CHANNEL_START_TIME_UPDATE gives seconds, and CHANNEL_INFO
 /// is documented as an ISO 8601 time, so either is read; `null` is none.
@@ -233,7 +246,102 @@ fn premium_type(user: &Value) -> u8 {
 }
 
 impl Tracker {
+    #[cfg(test)]
     pub(super) fn from_ready(me: String, ready: &Value, names: Arc<RwLock<Names>>) -> Self {
+        let servers = ready::servers(ready);
+        Self::built(me, ready, names, servers, Unreads::from_ready(ready))
+    }
+
+    /// The account as READY gives it when BACKCORD identified with what it
+    /// had (see [`super::client_state`]): servers READY marks partial are
+    /// `earlier`'s, brought up to date with what changed, and the read
+    /// states and settings READY marks partial go over `kept`'s. Fails
+    /// when READY has a partial server BACKCORD doesn't, which only a cache
+    /// that doesn't match its versions would cause; the next IDENTIFY then
+    /// asks for everything.
+    pub(super) fn from_ready_kept(
+        me: String,
+        ready: &Value,
+        names: Arc<RwLock<Names>>,
+        earlier: &[MarkedServer],
+        kept: Option<ClientState>,
+    ) -> anyhow::Result<(Self, Merged)> {
+        let mut merged = Merged::default();
+        let mut servers = Vec::new();
+        for guild in ready["guilds"].as_array().into_iter().flatten() {
+            merged.servers += 1;
+            if !ready::is_partial(guild) {
+                servers.extend(ready::server(guild));
+                continue;
+            }
+            let id = guild["id"].as_str().unwrap_or_default();
+            let Some(known) = earlier.iter().find(|known| known.id == id) else {
+                anyhow::bail!("Discord sent server {id} partial, and BACKCORD doesn't have it");
+            };
+            merged.partial += 1;
+            if guild["unable_to_sync_deletes"] == true {
+                merged.unsynced.push(id.to_owned());
+            }
+            servers.push(known.server.merge_partial(guild));
+        }
+        let unreads = Unreads::from_ready_with(ready, kept.map(|kept| kept.unreads));
+        let mut tracker = Self::built(me, ready, names, servers, unreads);
+        // This account's roles where READY left its member out.
+        for known in earlier {
+            if !tracker.my_roles.contains_key(&known.id)
+                && !known.marks.roles.is_empty()
+                && tracker.servers.iter().any(|server| server.id == known.id)
+            {
+                tracker
+                    .my_roles
+                    .insert(known.id.clone(), known.marks.roles.clone());
+            }
+        }
+        let channels: HashSet<&str> = tracker
+            .servers
+            .iter()
+            .flat_map(|server| {
+                server
+                    .text_channels
+                    .iter()
+                    .chain(&server.voice_channels)
+                    .chain(&server.threads)
+            })
+            .map(|channel| channel.id.as_str())
+            .chain(tracker.private.iter().map(|private| private.id.as_str()))
+            .collect();
+        let channels: HashSet<String> = channels.into_iter().map(str::to_owned).collect();
+        tracker
+            .unreads
+            .retain_channels(|channel| channels.contains(channel));
+        Ok((tracker, merged))
+    }
+
+    /// What the cache keeps beside the snapshot, for the next IDENTIFY: a
+    /// copy of the unread state, made only to be saved.
+    pub(super) fn kept_state(&self) -> ClientState {
+        ClientState {
+            unreads: self.unreads.clone(),
+            ..self.versions.clone()
+        }
+    }
+
+    /// The same, as the session ends, taking the unread state rather than
+    /// copying it.
+    pub(super) fn take_kept(&mut self) -> ClientState {
+        ClientState {
+            unreads: std::mem::take(&mut self.unreads),
+            ..self.versions.clone()
+        }
+    }
+
+    fn built(
+        me: String,
+        ready: &Value,
+        names: Arc<RwLock<Names>>,
+        servers: Vec<Server>,
+        unreads: Unreads,
+    ) -> Self {
         let mut tracker = Self {
             me,
             session: ready["session_id"].as_str().map(str::to_owned),
@@ -244,7 +352,7 @@ impl Tracker {
             auth_session: ready["auth_session_id_hash"].as_str().map(str::to_owned),
             nsfw_allowed: ready["user"]["nsfw_allowed"].as_bool().unwrap_or_default(),
             nsfw_commands_in_dms: false,
-            servers: ready::servers(ready).into_iter().map(Arc::new).collect(),
+            servers: servers.into_iter().map(Arc::new).collect(),
             published: HashMap::new(),
             emptied: HashMap::new(),
             kept: Kept::default(),
@@ -254,7 +362,8 @@ impl Tracker {
             voice_status: Arc::default(),
             calls: HashMap::new(),
             my_roles: HashMap::new(),
-            unreads: Unreads::from_ready(ready),
+            unreads,
+            versions: ClientState::versions_from(ready),
             private: Vec::new(),
             presences: HashMap::new(),
             friends: Vec::new(),
@@ -503,8 +612,22 @@ impl Tracker {
                     .retain(|(guild, _), entry| guild != PRIVATE || entry.channel != channel);
                 true
             }
+            // What a partial READY couldn't say was deleted, as the answer
+            // to op 30 lists what's left.
+            Event::DeletedEntityIds => data["guild_id"]
+                .as_str()
+                .and_then(|guild| self.server_mut(guild))
+                .is_some_and(|server| server.keep_entities(data)),
             Event::GuildCreate => {
-                let Some(server) = ready::server(data) else {
+                let known = data["id"]
+                    .as_str()
+                    .and_then(|id| self.servers.iter().find(|known| known.id == id));
+                let server = match known {
+                    // Only what changed since the version BACKCORD has.
+                    Some(known) if ready::is_partial(data) => Some(known.merge_partial(data)),
+                    _ => ready::server(data),
+                };
+                let Some(server) = server else {
                     return false;
                 };
                 // Still out: what was known of it stays.
@@ -655,30 +778,7 @@ impl Tracker {
                 ) else {
                     return false;
                 };
-                known.name = update.name;
-                known.icon = update.icon;
-                known.banner = update.banner;
-                // Every GUILD_UPDATE has its owner; a transfer changes it.
-                if update.owner_id.is_some() {
-                    known.owner_id = update.owner_id;
-                }
-                known.premium_tier = update.premium_tier;
-                known.age_restricted = update.age_restricted;
-                known.role_icons_allowed = update.role_icons_allowed;
-                known.mfa_level = update.mfa_level;
-                known.default_level = update.default_level;
-                known.forwarding_disabled = update.forwarding_disabled;
-                known.verified = update.verified;
-                known.community = update.community;
-                known.rules_channel = update.rules_channel;
-                known.afk_channel = update.afk_channel;
-                // A GUILD_UPDATE may leave these out; that isn't zero boosts.
-                if !data["premium_subscription_count"].is_null() {
-                    known.boosts = update.boosts;
-                }
-                if !data["premium_progress_bar_enabled"].is_null() {
-                    known.boost_bar = update.boost_bar;
-                }
+                known.take_properties(update, data);
                 self.sort_servers();
                 true
             }
@@ -4094,5 +4194,116 @@ mod tests {
             &json!({"channel_id": "11", "message_id": "900", "mention_count": 0}),
         );
         assert_eq!(marks(&mut tracker), (false, 0, 900));
+    }
+
+    #[test]
+    fn a_partial_ready_brings_the_cached_servers_up_to_date() {
+        let first = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "version": "1", "data_mode": "full",
+                "properties": {"name": "Server", "owner_id": "2"},
+                "channels": [
+                    {"id": "11", "name": "general", "type": 0, "position": 0, "last_message_id": "500"},
+                    {"id": "12", "name": "news", "type": 0, "position": 1, "last_message_id": "400"},
+                    {"id": "13", "name": "old", "type": 0, "position": 2},
+                ],
+                "roles": [{"id": "10", "name": "@everyone", "permissions": "1024", "position": 0},
+                          {"id": "20", "name": "Mods", "permissions": "0", "position": 1}],
+                "emojis": [{"id": "61", "name": "one"}, {"id": "62", "name": "two"}]}],
+            "merged_members": [[{"user_id": "1", "roles": ["20"]}]],
+            "read_state": {"entries": [{"id": "11", "last_message_id": "500"},
+                                       {"id": "12", "last_message_id": "400"}],
+                           "partial": false, "version": 7},
+            "user_guild_settings": {"entries": [{"guild_id": "10", "muted": true}],
+                                    "partial": false, "version": 3},
+        });
+        let (mut tracker, merged) =
+            Tracker::from_ready_kept("1".into(), &first, Default::default(), &[], None).unwrap();
+        assert_eq!((merged.servers, merged.partial), (1, 0));
+        let earlier = tracker.snapshot().servers;
+        let kept = tracker.kept_state();
+        assert_eq!(kept.read_state_version, Some(7));
+
+        // Meanwhile #news was renamed, #old deleted, #fresh made, a role and
+        // an emoji added, an emoji deleted, and #general has a new message.
+        let second = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "version": "2", "data_mode": "partial",
+                "properties": {"name": "Renamed", "owner_id": "2"},
+                "partial_updates": {
+                    "channels": [
+                        {"id": "12", "name": "announcements", "type": 0, "position": 1, "last_message_id": "400"},
+                        {"id": "14", "name": "fresh", "type": 0, "position": 3, "last_message_id": "900"},
+                    ],
+                    "deleted_channel_ids": ["13"],
+                    "roles": [{"id": "30", "name": "Helpers", "permissions": "0", "position": 2}],
+                    "emojis": [{"id": "63", "name": "three"}],
+                    "deleted_emoji_ids": ["61"],
+                },
+                "channel_updates": [{"id": "11", "last_message_id": "700"}]}],
+            // Its member left out: the roles stay as they were.
+            "merged_members": [[]],
+            "read_state": {"entries": [], "partial": true, "version": 8},
+            "user_guild_settings": {"entries": [], "partial": true, "version": 3},
+        });
+        let (mut tracker, merged) = Tracker::from_ready_kept(
+            "1".into(),
+            &second,
+            Default::default(),
+            &earlier,
+            Some(kept),
+        )
+        .unwrap();
+        assert_eq!((merged.servers, merged.partial), (1, 1));
+        let snapshot = tracker.snapshot();
+        let server = &snapshot.servers[0];
+        assert_eq!((server.name.as_str(), server.version), ("Renamed", Some(2)));
+        let names: Vec<&str> = server
+            .text_channels
+            .iter()
+            .map(|channel| channel.name.as_str())
+            .collect();
+        assert_eq!(names, ["general", "announcements", "fresh"]);
+        assert!(server.role_names.contains_key("30") && server.role_names.contains_key("20"));
+        let emoji: Vec<&str> = server
+            .emojis
+            .iter()
+            .map(|emoji| emoji.id.as_str())
+            .collect();
+        assert_eq!(emoji, ["63", "62"], "three, two");
+        assert_eq!(server.marks.roles, ["20"]);
+        assert!(server.marks.muted, "the settings kept");
+        let marks = |id: &str| server.channel(id).unwrap().marks;
+        assert!(marks("11").unread, "a newer message than the one read");
+        assert_eq!(marks("11").last_read, 500, "the read state kept");
+        assert!(!marks("12").unread);
+        assert_eq!(tracker.kept_state().read_state_version, Some(8));
+
+        // A partial server BACKCORD doesn't have can't be merged.
+        let missing = Tracker::from_ready_kept("1".into(), &second, Default::default(), &[], None);
+        assert!(missing.is_err());
+    }
+
+    #[test]
+    fn deletes_discord_couldnt_say_go_once_it_lists_what_exists() {
+        let ready = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "properties": {"name": "Server"},
+                "channels": [{"id": "11", "name": "general", "type": 0, "position": 0},
+                             {"id": "12", "name": "gone", "type": 0, "position": 1}],
+                "roles": [{"id": "10", "name": "@everyone", "permissions": "1024"},
+                          {"id": "20", "name": "Gone", "permissions": "0"}]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let hashes = tracker.servers[0].entity_hashes();
+        assert_eq!(hashes["guild_id"], "10");
+        assert!(hashes["channel_ids_hash"].is_string());
+        assert!(tracker.apply(
+            &Event::DeletedEntityIds,
+            &json!({"guild_id": "10", "channels": ["11"], "roles": ["10"]}),
+        ));
+        let server = &tracker.servers[0];
+        assert!(server.channel("12").is_none() && server.channel("11").is_some());
+        assert!(!server.roles.contains_key("20"));
     }
 }

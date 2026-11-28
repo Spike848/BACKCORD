@@ -102,6 +102,9 @@ pub enum Job {
         /// Encoding on the GPU's encoder, where it has one.
         #[serde(default)]
         hardware: bool,
+        /// The pointer drawn into a screen's or window's frames.
+        #[serde(default = "cursor_shown")]
+        cursor: bool,
     },
     /// Receives and decodes the stream at `server`, writing pictures that
     /// fit `width` by `height` to the frames file at `frames`.
@@ -313,6 +316,11 @@ pub enum Control {
         height: u32,
         fps: u32,
         effort: Effort,
+        /// The pointer drawn into the frames: a change captures what's
+        /// shared again with it or without, as [`Control::Switch`] does,
+        /// except where [`portal_picks`], whose dialog it would open again.
+        #[serde(default = "cursor_shown")]
+        cursor: bool,
     },
     /// Send the shared frames blurred whole, or sharp again.
     Blur(bool),
@@ -474,6 +482,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             fps,
             effort,
             hardware,
+            cursor,
         } => {
             let fps = fps.clamp(1, 60);
             let sink = Sink {
@@ -495,6 +504,8 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 previewed: None,
                 window: None,
                 blur: false,
+                cursor,
+                recapture: false,
             };
             report(Report::Ready);
             match source {
@@ -596,6 +607,10 @@ struct Sink {
     window: Option<u64>,
     /// Frames go out blurred whole ([`Control::Blur`]).
     blur: bool,
+    /// The pointer drawn into the frames captured.
+    cursor: bool,
+    /// [`Sink::cursor`] changed: what's shared is captured again.
+    recapture: bool,
 }
 
 /// `picture` blurred past reading: scaled down to a few dozen pixels
@@ -891,12 +906,15 @@ impl Sink {
                     height,
                     fps,
                     effort,
+                    cursor,
                 } => {
                     let fps = fps.clamp(1, 60);
                     self.reopen |= fps != self.fps || effort != self.effort;
                     self.fps = fps;
                     self.effort = effort;
                     self.requested = Some((width, height));
+                    self.recapture |= cursor != self.cursor;
+                    self.cursor = cursor;
                 }
                 Control::Blur(on) => self.blur = on,
                 _ => {}
@@ -1375,10 +1393,11 @@ fn capture_screen(
                 }
             }
         }
-        let (switch, requested, now_fps) = {
+        let (switch, requested, now_fps, recapture) = {
             let mut sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let switch = sink.check(report)?;
-            (switch, sink.requested.take(), sink.fps)
+            let recapture = std::mem::take(&mut sink.recapture);
+            (switch, sink.requested.take(), sink.fps, recapture)
         };
         if now_fps != fps {
             // The new rate's frames are counted from now.
@@ -1395,6 +1414,13 @@ fn capture_screen(
             }
             None => switch,
         };
+        // The cursor shown or hidden: captured again likewise. A camera has
+        // none, and the portal's dialog would ask again what to share, so
+        // there it waits for the next stream.
+        let switch = switch.or_else(|| {
+            (recapture && !portal_picks() && !matches!(current, Source::Camera(_)))
+                .then(|| current.clone())
+        });
         if let Some(source) = switch {
             // A switch asked for while another waits replaces it.
             switching = None;
@@ -1429,6 +1455,10 @@ impl Capture {
         max_width: u32,
         max_height: u32,
     ) -> Result<Self> {
+        let cursor = sink
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .cursor;
         if let Source::Camera(id) = &source {
             return Self::camera(id, sink, max_width, max_height);
         }
@@ -1446,7 +1476,9 @@ impl Capture {
             _ => DesktopCaptureSourceType::Screen,
         };
         let mut options = DesktopCapturerOptions::new(kind);
-        options.set_include_cursor(true);
+        // Windows' capturers, and the portal's cursor mode (embedded or
+        // left out) on Wayland, all follow it.
+        options.set_include_cursor(cursor);
         let mut capturer = DesktopCapturer::new(options)
             .context("Screen sharing isn't available on this system.")?;
         let captured = Arc::new(Mutex::new(Captured::default()));
@@ -1755,6 +1787,48 @@ pub fn set_hardware_encoding(on: bool) {
     HARDWARE.store(on, Ordering::Relaxed);
 }
 
+/// [`Control::Quality`] and [`Job::Share::cursor`] in a choice saved before
+/// the cursor could be hidden.
+fn cursor_shown() -> bool {
+    true
+}
+
+/// How hard the encoder works at `quality`.
+fn effort(quality: StreamQuality) -> Effort {
+    if quality.high_quality {
+        Effort::High
+    } else {
+        Effort::Light
+    }
+}
+
+/// The job sharing `source` at `quality`, its frames for the UI at `frames`.
+fn share_job(source: Source, frames: PathBuf, quality: StreamQuality, hardware: bool) -> Job {
+    let (width, height) = bounds(quality.resolution);
+    Job::Share {
+        source,
+        frames,
+        width,
+        height,
+        fps: quality.fps,
+        effort: effort(quality),
+        hardware,
+        cursor: quality.cursor,
+    }
+}
+
+/// What tells a sharing worker to go on at `quality`.
+fn quality_control(quality: StreamQuality) -> Control {
+    let (width, height) = bounds(quality.resolution);
+    Control::Quality {
+        width,
+        height,
+        fps: quality.fps.clamp(1, 60),
+        effort: effort(quality),
+        cursor: quality.cursor,
+    }
+}
+
 /// BACKCORD's handle on a running worker. Dropping it stops the worker.
 pub struct Worker {
     /// Shared with the thread reading its reports, which waits on it when
@@ -1773,20 +1847,12 @@ impl Worker {
     ) -> Result<(Self, Frames, mpsc::UnboundedReceiver<Report>)> {
         let source = picked(source);
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT)?;
-        let (width, height) = bounds(quality.resolution);
-        let job = Job::Share {
+        let job = share_job(
             source,
-            frames: frames.path().context("the video frames file has no name")?,
-            width,
-            height,
-            fps: quality.fps,
-            effort: if quality.high_quality {
-                Effort::High
-            } else {
-                Effort::Light
-            },
-            hardware: HARDWARE.load(Ordering::Relaxed),
-        };
+            frames.path().context("the video frames file has no name")?,
+            quality,
+            HARDWARE.load(Ordering::Relaxed),
+        );
         let (worker, reports) = Self::start(&job)?;
         Ok((worker, frames, reports))
     }
@@ -1811,17 +1877,7 @@ impl Worker {
     /// Shares at `quality` from now on, the stream going on: frames fit
     /// its resolution, come at its rate, and the encoder works as hard.
     pub fn quality(&mut self, quality: StreamQuality) -> Result<()> {
-        let (width, height) = bounds(quality.resolution);
-        self.control(&Control::Quality {
-            width,
-            height,
-            fps: quality.fps.clamp(1, 60),
-            effort: if quality.high_quality {
-                Effort::High
-            } else {
-                Effort::Light
-            },
-        })
+        self.control(&quality_control(quality))
     }
 
     /// Starts watching the stream at `server`, with pictures for the UI in a
@@ -2368,6 +2424,81 @@ mod tests {
     /// With the GPU, AV1 and H265 before H264 where they open, and an
     /// encoder for the first; without it, H264 alone, on x264.
     #[test]
+    fn the_cursor_choice_reaches_the_worker_and_its_controls() {
+        let hidden = StreamQuality {
+            cursor: false,
+            ..StreamQuality::default()
+        };
+        let job = share_job(Source::TestPattern, PathBuf::from("frames"), hidden, false);
+        assert!(matches!(job, Job::Share { cursor: false, .. }));
+        let shown = share_job(
+            Source::TestPattern,
+            PathBuf::from("frames"),
+            StreamQuality::default(),
+            false,
+        );
+        assert!(matches!(shown, Job::Share { cursor: true, .. }));
+        assert!(matches!(
+            quality_control(hidden),
+            Control::Quality { cursor: false, .. }
+        ));
+        // A job or control from before there was a choice shows it.
+        let line = r#"{"share":{"source":"screen","frames":"f","width":2,"height":2,"fps":30}}"#;
+        assert!(matches!(
+            serde_json::from_str::<Job>(line).unwrap(),
+            Job::Share { cursor: true, .. }
+        ));
+        let line = r#"{"quality":{"width":2,"height":2,"fps":30,"effort":"light"}}"#;
+        assert!(matches!(
+            serde_json::from_str::<Control>(line).unwrap(),
+            Control::Quality { cursor: true, .. }
+        ));
+    }
+
+    #[test]
+    fn hiding_the_cursor_captures_what_is_shared_again() {
+        let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
+        let (controls, received) = channel::channel();
+        let mut sink = Sink {
+            writer: Writer::open(&frames.path().unwrap()).unwrap(),
+            controls: received,
+            server: None,
+            sound: false,
+            video: None,
+            fps: 30,
+            effort: Effort::Light,
+            hardware: false,
+            started: Instant::now(),
+            streaming: false,
+            preview_due: None,
+            thumbnail: None,
+            lost: None,
+            reopen: false,
+            requested: None,
+            previewed: None,
+            window: None,
+            blur: false,
+            cursor: true,
+            recapture: false,
+        };
+        // The same quality again changes nothing.
+        controls
+            .send(quality_control(StreamQuality::default()))
+            .unwrap();
+        sink.check(&mut |_| {}).unwrap();
+        assert!(!sink.recapture);
+        controls
+            .send(quality_control(StreamQuality {
+                cursor: false,
+                ..StreamQuality::default()
+            }))
+            .unwrap();
+        sink.check(&mut |_| {}).unwrap();
+        assert!(sink.recapture);
+        assert!(!sink.cursor);
+    }
+
+    #[test]
     fn offers_the_gpus_codecs_first() {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
@@ -2390,6 +2521,8 @@ mod tests {
             previewed: None,
             window: None,
             blur: false,
+            cursor: true,
+            recapture: false,
         };
         let (offers, encoder) = sink.offers(320, 180).unwrap();
         eprintln!("offering {offers:?}, encoding with {}", encoder.engine());
@@ -2428,6 +2561,8 @@ mod tests {
             previewed: None,
             window: None,
             blur: false,
+            cursor: true,
+            recapture: false,
         };
         // A 1080p picture, mid-grey: luma and chroma halfway.
         let mut picture = I420Buffer::new(SHARE_WIDTH, SHARE_HEIGHT);
@@ -2470,6 +2605,8 @@ mod tests {
             previewed: None,
             window: None,
             blur: false,
+            cursor: true,
+            recapture: false,
         };
         let mut report = |_| {};
         assert_eq!(sink.check(&mut report).unwrap(), None);
@@ -2502,6 +2639,8 @@ mod tests {
             previewed: None,
             window: None,
             blur: false,
+            cursor: true,
+            recapture: false,
         };
         let mut picture = I420Buffer::new(SHARE_WIDTH, SHARE_HEIGHT);
         let (y, u, v) = picture.data_mut();
@@ -2539,6 +2678,7 @@ mod tests {
             fps: 60,
             effort: Effort::Light,
             hardware: false,
+            cursor: true,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -2588,6 +2728,7 @@ mod tests {
             fps: 30,
             effort: Effort::Light,
             hardware: false,
+            cursor: true,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -2726,6 +2867,7 @@ mod tests {
                 fps: 30,
                 effort: Effort::Light,
                 hardware: false,
+                cursor: true,
             };
             let (input, mut feed) = std::io::pipe().unwrap();
             writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -2779,6 +2921,7 @@ mod tests {
             fps: 30,
             effort: Effort::Light,
             hardware: false,
+            cursor: true,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -2814,6 +2957,7 @@ mod tests {
             fps: 1,
             effort: Effort::Light,
             hardware: false,
+            cursor: true,
         };
         let mut reports = Vec::new();
         let input = format!("{}\n", serde_json::to_string(&gone).unwrap());

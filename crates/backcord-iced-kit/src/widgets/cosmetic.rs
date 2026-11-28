@@ -32,8 +32,9 @@ pub struct PlateRow<'a, M> {
     /// The account card's plate: no fade under the text, and the palette
     /// from .1 to .4.
     account: bool,
-    /// The corners of the row it fills, which its tints take.
-    radius: f32,
+    /// The corners of the row it fills, which its tints take: top left,
+    /// top right, bottom right, bottom left.
+    radius: [f32; 4],
 }
 
 impl<'a, M> PlateRow<'a, M> {
@@ -54,12 +55,20 @@ impl<'a, M> PlateRow<'a, M> {
             opacity,
             fade_from: 0.0,
             account: false,
-            radius: PLATE_RADIUS,
+            radius: [PLATE_RADIUS; 4],
         }
     }
 
     /// The corners of the row the plate fills, where they aren't 8 px.
     pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = [radius; 4];
+        self
+    }
+
+    /// Each corner of the row the plate fills (top left, top right, bottom
+    /// right, bottom left), as the account card's row, square under the
+    /// call above it.
+    pub fn corners(mut self, radius: [f32; 4]) -> Self {
         self.radius = radius;
         self
     }
@@ -201,6 +210,13 @@ impl<M> Widget<M, Theme, Renderer> for PlateRow<'_, M> {
     ) {
         use iced::advanced::Renderer as _;
         let bounds = layout.bounds();
+        let [top_left, top_right, bottom_right, bottom_left] = self.radius;
+        let radius = iced::border::Radius {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        };
         let mut layouts = layout.children();
         let content_layout = layouts.next().expect("content's");
         let above = |renderer: &mut Renderer, faded: bool| {
@@ -216,7 +232,7 @@ impl<M> Widget<M, Theme, Renderer> for PlateRow<'_, M> {
                 gradient_quad(
                     renderer,
                     bounds,
-                    self.radius,
+                    radius,
                     90.0,
                     &[
                         (0.0, ground(0.7)),
@@ -235,7 +251,7 @@ impl<M> Widget<M, Theme, Renderer> for PlateRow<'_, M> {
                     gradient_quad(
                         renderer,
                         bounds,
-                        self.radius,
+                        radius,
                         90.0,
                         &[(0.0, tint(0.1)), (1.0, tint(0.4))],
                     );
@@ -243,7 +259,7 @@ impl<M> Widget<M, Theme, Renderer> for PlateRow<'_, M> {
                     gradient_quad(
                         renderer,
                         bounds,
-                        self.radius,
+                        radius,
                         90.0,
                         &[
                             (0.0, tint(0.0)),
@@ -355,6 +371,16 @@ pub fn frame_room_above(layers: &[FrameLayer], across: f32) -> f32 {
         .iter()
         .filter(|layer| layer.kind == FrameKind::Staple && layer.anchor == FrameAnchor::Top)
         .map(|layer| layer.height - across * STAPLE_TOP / FRAME_ART)
+        .fold(0.0, f32::max)
+}
+
+/// How far the frame's `layers`, drawn `across` wide, reach below the
+/// card's foot: its foot staples' part past it.
+pub fn frame_room_below(layers: &[FrameLayer], across: f32) -> f32 {
+    layers
+        .iter()
+        .filter(|layer| layer.kind == FrameKind::Staple && layer.anchor == FrameAnchor::Bottom)
+        .map(|layer| layer.height - across * STAPLE_FOOT / FRAME_ART)
         .fold(0.0, f32::max)
 }
 

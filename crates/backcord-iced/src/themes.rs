@@ -3,9 +3,9 @@
 //!
 //! The theme is the one `layout.json` names: a built-in id or one of the
 //! person's own (`custom_themes`), BACKDOOR when it names none or one
-//! BACKCORD doesn't know. The window-control command `theme ID` chooses
-//! another and saves it, as Appearance does; Appearance itself is
-//! Settings' (`settings/appearance.rs`).
+//! BACKCORD doesn't know, and in place of the retired Vencord and Testcord.
+//! The window-control command `theme ID` chooses another and saves it, as
+//! Appearance does; Appearance itself is Settings' (`settings/appearance.rs`).
 
 use std::path::Path;
 
@@ -33,7 +33,10 @@ impl Themes {
         palette::tidy(&mut custom);
         Self {
             custom,
-            chosen: layout.theme.clone(),
+            chosen: layout
+                .theme
+                .as_deref()
+                .map(|id| palette::current_id(id).to_owned()),
         }
     }
 
@@ -107,6 +110,35 @@ mod tests {
             Themes::read(&Layout::read(folder.path())).shown().id,
             "backdoor"
         );
+    }
+
+    /// A layout that chose Vencord or Testcord, no longer built in, shows
+    /// BACKDOOR and marks its card; a custom theme copied from one keeps
+    /// the colours it had.
+    #[test]
+    fn a_retired_theme_chosen_becomes_backdoor() {
+        for retired in ["vencord", "testcord"] {
+            let folder = tempfile::tempdir().unwrap();
+            std::fs::write(
+                folder.path().join(LAYOUT),
+                format!(
+                    r##"{{"theme": "{retired}", "custom_themes": [{{"id": "custom:1",
+                    "name": "Mine", "base": "{retired}", "colours": {{"chat": "#2a1a3a"}}}}]}}"##
+                ),
+            )
+            .unwrap();
+            let themes = Themes::read(&Layout::read(folder.path()));
+            assert_eq!(themes.chosen.as_deref(), Some("backdoor"));
+            assert_eq!(themes.chosen_id(), "backdoor");
+            assert_eq!(themes.shown().id, "backdoor");
+            let mine = themes.find("custom:1").unwrap();
+            assert_eq!(mine.chat, crate::style::hex(0x2a1a3a));
+            assert_ne!(
+                mine.accent,
+                color(palette::BACKDOOR.accent),
+                "its own accent"
+            );
+        }
     }
 
     #[test]

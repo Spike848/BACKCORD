@@ -15,9 +15,10 @@ use crate::profile::Mode;
 use crate::{
     app::Message,
     controls::{self, lights},
+    elide::elide,
     fonts::{BOLD, SEMIBOLD},
     pictures::Icon,
-    style::{hex, rounded, scrollbar},
+    style::{corners, hex, rounded, scrollbar},
     widgets::{Pic, PlateRow},
 };
 
@@ -41,7 +42,7 @@ pub(super) fn customize<'a>(
     let choose = |kind: CollectibleKind| Some(message(Event::Wardrobe(Some(kind))));
     let plus = || Element::from(ctx.look.glyph(Icon::Plus, 26, Color::WHITE));
     let group = |title: &'a str, body: Element<'a, Message>| {
-        column![text(title).size(13).font(SEMIBOLD).color(theme.text), body].spacing(8)
+        column![elide(title).size(13).font(SEMIBOLD).color(theme.text), body].spacing(8)
     };
     // The account's nameplate fills its tile, still and as strong as
     // under the pointer, with the avatar and name over it, as the
@@ -51,13 +52,10 @@ pub(super) fn customize<'a>(
             Some((plate, palette)) => PlateRow::new(
                 row![
                     ctx.avatar(profile.avatar.as_deref(), &profile.name, 35.0, 17.5, 1.0),
-                    text(profile.name.as_str())
+                    elide(profile.name.as_str())
                         .size(15)
                         .font(BOLD)
-                        .color(theme.text)
-                        .wrapping(text::Wrapping::None)
-                        .width(65),
-                    Space::new().width(Length::Fill),
+                        .color(theme.text),
                 ]
                 .spacing(7)
                 .padding([0, 6])
@@ -120,11 +118,17 @@ pub(super) fn customize<'a>(
         choose(CollectibleKind::Decoration),
     );
     // The name as large as fits its tile on one line: a long one smaller,
-    // rather than wrapping and cut off.
+    // and one still too long cut short with an ellipsis.
     let name_size = (180.0 / (profile.name.chars().count().max(1) as f32 * 0.62)).clamp(11.0, 24.0);
     let style = cell(
         ctx,
-        crate::profile::body::profile_name(ctx, shown, name_size, theme.text),
+        crate::profile::body::profile_name_cut(
+            ctx,
+            shown,
+            name_size,
+            theme.text,
+            SIDE - 32.0 - 16.0,
+        ),
         42.0,
         None,
         look_enabled.then(|| message(Event::Style(crate::profile::name_style::Event::Open))),
@@ -227,13 +231,10 @@ pub(super) fn customize<'a>(
         None,
         Some(message(Event::Badges(true))),
     );
-    let line = theme.line;
     let head = row![
-        text(backcord_iced_kit::i18n::tr("Main Profile"))
-            .size(16)
-            .font(SEMIBOLD)
-            .color(theme.text)
-            .width(Length::Fill),
+        container(super::menus::side_switch(ctx, editor, core))
+            .width(Length::Fill)
+            .clip(true),
         ctx.look
             .icon_button(
                 Icon::ChevronsRight,
@@ -243,46 +244,172 @@ pub(super) fn customize<'a>(
             .size(30.0, 16)
             .below(),
     ]
+    .spacing(4)
     .padding(Padding {
-        left: 16.0,
+        left: 10.0,
         right: 8.0,
         ..Padding::ZERO
     })
     .height(50)
     .align_y(Alignment::Center);
+    // Without Nitro, the banner's colour, a well as wide as the column, as
+    // Discord's; with it, the theme's colours and the banner's picture.
+    let banner_group = if core.may_write(ProfileText::Colour) {
+        let well = cell(
+            ctx,
+            Space::new().into(),
+            42.0,
+            accent.map(|accent| (accent, accent)),
+            ready.then(|| message(Event::Picture(ProfilePicture::Banner))),
+        );
+        group(backcord_iced_kit::i18n::tr("Banner Color"), well)
+    } else {
+        group(
+            backcord_iced_kit::i18n::tr("Theme & Banner"),
+            row![theme_cell, banner].spacing(8).into(),
+        )
+    };
+    // Discord's NEW beside the name's styles.
+    let new = container(
+        text(backcord_iced_kit::i18n::tr("NEW"))
+            .size(10)
+            .font(BOLD)
+            .color(Color::WHITE)
+            .wrapping(text::Wrapping::None),
+    )
+    .padding([1, 6])
+    .style({
+        let accent = theme.accent;
+        move |_| rounded(accent, 8)
+    });
+    let style_title = row![
+        elide(backcord_iced_kit::i18n::tr("Display Name Style"))
+            .size(13)
+            .font(SEMIBOLD)
+            .color(theme.text),
+        new,
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
     let list = column![
         group(backcord_iced_kit::i18n::tr("Nameplate"), nameplate),
         group(
-            backcord_iced_kit::i18n::tr("Avatar & Decoration"),
+            backcord_iced_kit::i18n::tr("Avatar & Decorations"),
             row![avatar, decoration].spacing(8).into()
         ),
-        group(backcord_iced_kit::i18n::tr("Display Name Style"), style),
+        banner_group,
         group(
-            backcord_iced_kit::i18n::tr("Theme & Banner"),
-            row![theme_cell, banner].spacing(8).into()
-        ),
-        group(
-            backcord_iced_kit::i18n::tr("Profile Effect & Frame"),
+            backcord_iced_kit::i18n::tr("Profile Effects & Frames"),
             row![effect, frame].spacing(8).into()
         ),
+        column![style_title, style].spacing(8),
         group(backcord_iced_kit::i18n::tr("Badges"), badges),
     ]
     .spacing(16)
     .padding(16);
-    let panel = theme.panel;
-    container(column![
+    let mut side = column![
         head,
         container(Space::new())
             .width(Length::Fill)
             .height(1)
-            .style(move |_| rounded(line, 0)),
+            .style({
+                let line = theme.line;
+                move |_| rounded(line, 0)
+            }),
         scroll_view(list)
             .height(Length::Fill)
             .style(scrollbar(theme)),
-    ])
-    .width(SIDE)
-    .height(Length::Fill)
-    .style(move |_| crate::style::fill(panel))
+    ];
+    if !core.nitro() && super::editor_card_height(ctx, editor, true) >= super::OFFER_LEAST {
+        side = side.push(nitro_offer(ctx, core));
+    }
+    // Its left corners round as the card's, whatever Appearance's corner
+    // roundness makes of them, its edge the card's line on its right.
+    let (sunken, edge) = (theme.sunken, theme.edge);
+    container(side)
+        .width(SIDE + 1.0)
+        .height(Length::Fill)
+        .style(move |_| iced::widget::container::Style {
+            background: Some(sunken.into()),
+            border: iced::Border {
+                color: edge,
+                width: 1.0,
+                radius: corners([super::RADIUS, 0.0, 0.0, super::RADIUS]),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+/// Nitro's offer pinned at the column's foot, as Discord's: a lock, what
+/// it does and its button, on a purple glow.
+fn nitro_offer<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let purple = Color::from_rgb8(0x8b, 0x5c, 0xf6);
+    let glow = iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI))
+        .add_stop(0.0, Color { a: 0.12, ..purple })
+        .add_stop(1.0, Color { a: 0.4, ..purple });
+    let lock = container(ctx.look.glyph(Icon::Lock, 14, Color::WHITE))
+        .center(26)
+        .style(|_| {
+            rounded(
+                Color {
+                    a: 0.6,
+                    ..Color::BLACK
+                },
+                13,
+            )
+        });
+    let label = if core.upgrade() {
+        backcord_iced_kit::i18n::tr("Upgrade Nitro")
+    } else {
+        backcord_iced_kit::i18n::tr("Unlock with Nitro")
+    };
+    let button = button(
+        container(
+            elide(label)
+                .size(14)
+                .font(SEMIBOLD)
+                .color(Color::WHITE)
+                .centred(),
+        )
+        .center_y(34),
+    )
+    .padding([0, 8])
+    .width(Length::Fill)
+    .on_press(message(Event::Nitro))
+    .style(controls::lit_style(
+        Some(theme.accent),
+        crate::style::faded(theme.accent, 0.85),
+        8.0,
+    ));
+    container(
+        column![
+            container(lock)
+                .width(Length::Fill)
+                .align_x(Alignment::Center),
+            text(backcord_iced_kit::i18n::tr(
+                "Level up your look, only with Nitro"
+            ))
+            .size(15)
+            .color(theme.text)
+            .width(Length::Fill),
+            button,
+        ]
+        .spacing(10),
+    )
+    .padding(Padding {
+        top: 10.0,
+        right: 16.0,
+        bottom: 16.0,
+        left: 16.0,
+    })
+    .width(Length::Fill)
+    .style(move |_| iced::widget::container::Style {
+        background: Some(glow.into()),
+        border: crate::style::round(corners([0.0, 0.0, 0.0, super::RADIUS])),
+        ..Default::default()
+    })
     .into()
 }
 

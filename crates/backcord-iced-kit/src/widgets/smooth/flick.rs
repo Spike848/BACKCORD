@@ -99,13 +99,15 @@ struct Glide {
 }
 
 impl Glide {
-    /// Covers `distance` in [`WHEEL_DURATION`], fast at first.
+    /// Covers `distance` in a notch's time ([`WHEEL_DURATION`], or
+    /// Phoenix's: `motion::Kind::Wheel`), fast at first.
     fn wheel(start: Instant, distance: f32) -> Self {
+        let duration = crate::widgets::motion::Kind::Wheel.timing().open;
         Self {
             start,
-            duration: WHEEL_DURATION,
+            duration,
             distance,
-            velocity: distance * rate() / WHEEL_DURATION.as_secs_f32(),
+            velocity: distance * rate() / duration.as_secs_f32(),
             traveled: 0.0,
             wheel: true,
             done: false,

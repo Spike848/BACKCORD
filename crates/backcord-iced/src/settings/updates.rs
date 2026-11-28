@@ -24,14 +24,17 @@ impl<'a> Page<'a> {
             iced::Color { a: 0.22, ..accent },
         );
         let face = iced::widget::button(
-            text(backcord_iced_kit::i18n::t(format!(
-                "Update available · {}",
-                shown.latest
-            )))
-            .size(13)
-            .font(crate::fonts::BOLD)
-            .color(accent)
-            .wrapping(text::Wrapping::None),
+            container(
+                text(backcord_iced_kit::i18n::t(format!(
+                    "Update available · {}",
+                    shown.latest
+                )))
+                .size(13)
+                .font(crate::fonts::BOLD)
+                .color(accent)
+                .wrapping(text::Wrapping::None),
+            )
+            .center_y(Length::Fill),
         )
         .padding([0, 12])
         .width(Length::Fill)

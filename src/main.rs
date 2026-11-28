@@ -70,6 +70,8 @@ fn fix_mmap_threshold() {
 }
 
 fn main() -> Result<()> {
+    #[cfg(feature = "discord")]
+    backcord_core::backcord_discord::startup::begin();
     fix_mmap_threshold();
     // A stream worker starts nothing else: no UI, runtime or TLS.
     #[cfg(feature = "discord")]

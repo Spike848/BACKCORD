@@ -17,7 +17,7 @@ use iced::{
 };
 use iced_test::Simulator;
 
-use super::{change, hover_draws, interact, preview, shows};
+use super::{centred_in_button, change, hover_draws, interact, preview, shows};
 use crate::{
     app::{App, Message},
     ctx::{Focus, Request},
@@ -35,6 +35,17 @@ fn gifs_open(app: &mut App) {
         app.win.picker.get().map(|picker| picker.tab),
         Some(Tab::Gifs)
     );
+}
+
+/// The picker's tabs: each name in the middle of its pill, the open one's
+/// lit pill included.
+#[test]
+fn the_pickers_tabs_centre_their_names_in_their_pills() {
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    gifs_open(&mut app);
+    for tab in ["GIFs", "Emoji", "Stickers"] {
+        centred_in_button(&app, tab, true);
+    }
 }
 
 /// The GIFs showing `view`, as the core says it.

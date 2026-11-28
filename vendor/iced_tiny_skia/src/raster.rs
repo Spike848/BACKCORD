@@ -117,7 +117,9 @@ impl Pipeline {
             let opaque = self.opaque.borrow_mut().of(handle.id(), image.data());
             let (left, top, right, bottom) = whole_span(bounds, transform);
             let opacity = (opacity.clamp(0.0, 1.0) * 256.0).round() as u32;
-            let radius = border_radius.map(|radius| radius * transform.sx);
+            // `border_radius` comes in the frame's pixels already
+            // (`Engine::draw_image`), as the scaled path below takes it.
+            let radius = border_radius;
             if (right - left, bottom - top) == (image.width() as i32, image.height() as i32) {
                 crate::blit::blit(
                     image.data(),

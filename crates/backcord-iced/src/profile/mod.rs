@@ -43,7 +43,8 @@ use look::{Look, Tab};
 
 /// The card's width beside a list.
 pub const WIDTH: f32 = 300.0;
-/// The panel beside a one-to-one DM, and the card's inset in it.
+/// The panel beside a one-to-one DM, and the card's inset in it where it
+/// wears no frame.
 pub const PANEL_WIDTH: f32 = 320.0;
 const PANEL_INSET: f32 = 8.0;
 /// The panel's View Full Profile button, and the room it keeps.
@@ -696,11 +697,14 @@ pub fn profile_panel_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Me
     let shown = ctx.profiles.panel.as_ref()?;
     let theme = ctx.look.theme;
     let inks = inks(ctx, &shown.look, Mode::Docked);
+    // A frame worn lies inside the panel: the card narrows and drops for it.
+    let room = cosmetic::docked_room(ctx, shown, PANEL_WIDTH, PANEL_INSET);
+    let width = PANEL_WIDTH - room.left - room.right;
     let body = crate::profile::body::profile_body(
         ctx,
         shown,
         Mode::Docked,
-        PANEL_WIDTH - 2.0 * PANEL_INSET,
+        width,
         ctx.profiles.panel_pointed,
     );
     let scroll = scroll_view(body)
@@ -722,19 +726,13 @@ pub fn profile_panel_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Me
         .height(Length::Fill)
         .clip(true)
         .style(frame_style(inks, theme.edge, 8.0, false));
-    let card = crate::profile::cosmetic::dressed(
-        ctx,
-        shown,
-        Mode::Docked,
-        PANEL_WIDTH - 2.0 * PANEL_INSET,
-        card.into(),
-    );
+    let card = crate::profile::cosmetic::dressed(ctx, shown, Mode::Docked, width, card.into());
     let card = mouse_area(card)
         .on_enter(Message::Profile(Event::PanelPointed(true)))
         .on_exit(Message::Profile(Event::PanelPointed(false)));
     Some(
         container(card)
-            .padding(PANEL_INSET)
+            .padding(room)
             .width(PANEL_WIDTH)
             .height(Length::Fill)
             .into(),

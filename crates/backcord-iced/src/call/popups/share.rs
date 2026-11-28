@@ -142,6 +142,8 @@ pub enum ShareEvent {
     Resolution(Resolution),
     Fps(u32),
     HighQuality,
+    /// Show the cursor in what's shared, or not.
+    Cursor,
     Go,
 }
 
@@ -347,6 +349,11 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 share.quality.high_quality = !share.quality.high_quality;
             }
         }
+        ShareEvent::Cursor => {
+            if let Some(share) = &mut app.call.share {
+                share.quality.cursor = !share.quality.cursor;
+            }
+        }
         ShareEvent::Go => {
             let Some(share) = app.call.share.take() else {
                 return Task::none();
@@ -544,7 +551,8 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
                     .color(theme.secondary),
                 ]
                 .spacing(6)
-                .align_y(Alignment::Center),
+                .align_y(Alignment::Center)
+                .height(Length::Fill),
             )
             .padding([0, 12])
             .height(40)
@@ -677,6 +685,14 @@ fn gear_menu<'a>(
                 None,
                 Check::Box(quality.high_quality),
                 Some(share_message(ShareEvent::HighQuality)),
+            ));
+            rows = rows.push(crate::call::popups::popup_row(
+                ctx,
+                tr("Show cursor"),
+                Some(tr("Your pointer shows in the stream").into()),
+                None,
+                Check::Box(quality.cursor),
+                Some(share_message(ShareEvent::Cursor)),
             ));
         }
     }
@@ -817,6 +833,26 @@ pub(super) fn live_menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         Check::Box(quality.high_quality),
         live(StreamQuality {
             high_quality: !quality.high_quality,
+            ..quality
+        }),
+    ));
+    // The capture starts again with the cursor or without, the stream going
+    // on; the system's dialog would ask again, so there it waits.
+    rows = rows.push(crate::call::popups::popup_row(
+        ctx,
+        tr("Show cursor"),
+        Some(
+            if backcord_core::stream_worker::portal_picks() {
+                tr("From the next time you go live")
+            } else {
+                tr("Your pointer shows in the stream")
+            }
+            .into(),
+        ),
+        None,
+        Check::Box(quality.cursor),
+        live(StreamQuality {
+            cursor: !quality.cursor,
             ..quality
         }),
     ));

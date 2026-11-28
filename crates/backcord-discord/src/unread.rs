@@ -14,14 +14,18 @@ use crate::{
     ready::{Access, Channel, PRIVATE, Thread},
 };
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct Read {
     /// The last read message's snowflake.
     last: u64,
     mentions: u64,
 }
 
-#[derive(Default)]
+/// The cache keeps it beside the account (see [`crate::service::ClientState`]),
+/// so a READY that sends only the read states and settings that changed
+/// is merged into what BACKCORD had.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Unreads {
     /// Each channel's newest message.
     last_messages: HashMap<String, u64>,
@@ -59,7 +63,22 @@ fn now() -> u64 {
 
 impl Unreads {
     pub fn from_ready(ready: &Value) -> Self {
-        let mut unreads = Self::default();
+        Self::from_ready_with(ready, None)
+    }
+
+    /// The unread state READY gives, over `kept`, what BACKCORD had when it
+    /// identified: read states and settings READY marks `partial` are only
+    /// those that changed since the versions BACKCORD sent, and partial
+    /// servers carry only their channels' new messages, in
+    /// `channel_updates`. Whole ones replace what was kept.
+    pub fn from_ready_with(ready: &Value, kept: Option<Self>) -> Self {
+        let mut unreads = kept.unwrap_or_default();
+        if ready["read_state"]["partial"] != true {
+            unreads.reads.clear();
+        }
+        if ready["user_guild_settings"]["partial"] != true {
+            unreads.settings.clear();
+        }
         for guild in ready["guilds"].as_array().into_iter().flatten() {
             unreads.learn_server(guild);
         }
@@ -127,6 +146,11 @@ impl Unreads {
         for thread in guild["threads"].as_array().into_iter().flatten() {
             self.learn_thread(thread);
         }
+        // A partial server's channels with messages newer than the
+        // `highest_last_message_id` BACKCORD identified with.
+        for channel in guild["channel_updates"].as_array().into_iter().flatten() {
+            self.learn_channel(channel);
+        }
         let level = Level::from(&guild["properties"]["default_message_notifications"])
             .or_else(|| Level::from(&guild["default_message_notifications"]));
         if let (Some(id), Some(level)) = (guild["id"].as_str(), level) {
@@ -170,6 +194,25 @@ impl Unreads {
             .values()
             .filter_map(|settings| settings.next_end(now))
             .min()
+    }
+
+    /// The newest message BACKCORD knows of in any of `channels`, or 0.
+    pub fn newest_of<'a>(&self, channels: impl IntoIterator<Item = &'a str>) -> u64 {
+        channels
+            .into_iter()
+            .filter_map(|channel| self.last_messages.get(channel))
+            .copied()
+            .max()
+            .unwrap_or_default()
+    }
+
+    /// Forgets the newest messages of channels `known` doesn't hold and that
+    /// have no read state: deleted ones, and threads no longer listed, as a
+    /// whole READY would leave them out.
+    pub fn retain_channels(&mut self, known: impl Fn(&str) -> bool) {
+        let reads = &self.reads;
+        self.last_messages
+            .retain(|channel, _| known(channel) || reads.contains_key(channel));
     }
 
     fn newer(&mut self, channel: &str, message: u64) {

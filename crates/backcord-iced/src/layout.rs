@@ -197,6 +197,10 @@ pub struct Prefs {
     pub name_styles: Option<bool>,
     pub server_tags: Option<bool>,
     pub profile_frames: Option<bool>,
+    /// Themes' Phoenix animations: the window's animations on the
+    /// timings of Discord's Phoenix client (`widgets::motion::Kind`); off
+    /// unless set.
+    pub phoenix_animations: Option<bool>,
     /// Appearance's neon glow around speaking rings and tiles, 0 to 100;
     /// [`backcord_iced_kit::style::DEFAULT_GLOW`] unless set.
     pub neon_glow: Option<u8>,
@@ -478,6 +482,8 @@ pub struct Voice {
     /// sounds it doesn't hear.
     pub muted_people: BTreeSet<String>,
     pub soundboard_muted_people: BTreeSet<String>,
+    /// Those whose cameras this account doesn't show or ask for.
+    pub video_off_people: BTreeSet<String>,
     /// Those whose streams' sound is muted.
     pub stream_muted_people: BTreeSet<String>,
     /// Encoding a shared screen on the GPU; on unless turned off.

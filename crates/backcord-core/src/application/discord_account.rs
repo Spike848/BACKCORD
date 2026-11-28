@@ -120,8 +120,8 @@ impl Application {
                 room,
                 user: person,
                 effect: self.state.cosmetics.effects,
-                // The DM's panel draws no frame, so nothing of one is fetched.
-                frame: false,
+                // The DM's panel wears the frame, as Discord's sidebar does.
+                frame: self.state.cosmetics.frames,
             }))]
         } else {
             vec![]
@@ -806,6 +806,7 @@ impl Application {
         self.state.channel_settings = None;
         self.state.browse = None;
         self.state.mfa.clear();
+        self.state.linked = Linked::default();
         self.state.friends.clear();
         self.state.friend_requests.clear();
         self.state.people_changed();

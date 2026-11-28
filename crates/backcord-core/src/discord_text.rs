@@ -50,6 +50,7 @@ mod export;
 mod expressions;
 mod gifs;
 mod interactions;
+mod linked;
 mod membership;
 mod open_channel;
 mod overwrites;
@@ -518,6 +519,9 @@ impl Chat {
         match wake {
             Wake::Snapshot(Some(snapshot)) => {
                 let online = snapshot.status == Status::Online;
+                if !online && !snapshot.servers.is_empty() {
+                    backcord_discord::startup::cached_shown();
+                }
                 // Live events stop with the connection: kept channels load
                 // their latest page again when opened, and messages sent
                 // while disconnected arrive with the open one's.

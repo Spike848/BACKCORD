@@ -85,3 +85,16 @@ CC0 1.0), but for brand-xbox and brand-amazonmusic, which that version no
 longer has, from Simple Icons 11. They mark the services an account links to
 (Discord's connections) in a profile, each drawn in its brand's colour or the
 text's, and each brand's own guidelines apply to it rather than the ISC licence.
+
+`phoenix/` holds Phoenix's drawings of some icons, which every theme draws in
+place of the ones above, drawn
+for BACKCORD in the manner of Discord's Phoenix client (filled shapes on a
+24-unit square, round ends, cut-out details) after watching it, with none of
+Discord's drawings or paths copied: hash, hash-lock and hash-warning (the
+hash above, slanted further, under the same badges), users (two people, one
+in front of the other, a gap cut between them), screen-share (a monitor with
+a curved arrow cut out of its screen), soundboard (a horn with three rays),
+signal-high, signal-medium and signal-low (a dot in a corner and three, two or
+one wave of its signal), explore (a disc with a compass needle and its pivot
+cut out) and stage (a person in front of a broadcast's waves). They are under
+the accompanying LICENSE (ISC) as the rest drawn for BACKCORD.

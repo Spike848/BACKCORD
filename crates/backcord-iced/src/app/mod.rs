@@ -23,6 +23,8 @@ mod screens;
 mod settle;
 mod subscription;
 mod view;
+#[cfg(test)]
+pub(crate) use view::CHOSEN_FACE;
 mod window;
 
 pub use window::{Keep, Window};
@@ -269,10 +271,16 @@ impl App {
                 .neon_glow
                 .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW),
         );
-        backcord_iced_kit::renderer::set_corners(u32::from(
-            layout.prefs.corners.unwrap_or(crate::layout::CORNERS),
-        ));
+        // Corner roundness only when kept: the renderers start at the
+        // default, and a window opened beside one drawing at its own (as
+        // the tests open them) leaves it be.
+        if let Some(corners) = layout.prefs.corners {
+            backcord_iced_kit::renderer::set_corners(u32::from(corners));
+        }
         backcord_iced_kit::renderer::set_rounds(u32::from(layout.prefs.round.unwrap_or(100)));
+        backcord_iced_kit::widgets::motion::set_phoenix(
+            layout.prefs.phoenix_animations.unwrap_or(true),
+        );
         backcord_core::discord::set_custom_games(&layout.prefs.game_executables);
         client.share_typing = layout.prefs.share_typing.unwrap_or(false);
         backcord_core::extras::set_message_logger(layout.prefs.message_logger.unwrap_or(true));
@@ -388,6 +396,7 @@ impl App {
             linking: None,
             mfa: mfa::Mfa::default(),
         };
+        app.take_look();
         crate::window_bar::fit_window(&mut app);
         app.follow_popups();
         let talk = crate::keybinds::watch_keybinds(&mut app);

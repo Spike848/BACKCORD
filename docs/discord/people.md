@@ -912,7 +912,9 @@ of type 3 (`profile_frame` in some answers), in `guild_member_profile` before
 `GET /collectibles-products/{sku}`, as for an effect, and takes the item with
 `layers`, each `{id, type, order, anchor}` and a still at
 `/media/v1/collectibles-shop/{sku}/{id}/static`; the client has no moving
-version of these. `Discord::profile_frame` keeps each SKU's layers, a few
+version of these. The item also gives `inner_width`, `overflow_top`,
+`overflow_bottom` and `overflow_horizontal`, which BACKCORD doesn't read:
+it lays the layers out by the stylesheet's sizes below. `Discord::profile_frame` keeps each SKU's layers, a few
 addresses, so a frame seen once comes with its card; the first time,
 `Event::ProfileFrame` brings it after the card.
 
@@ -949,13 +951,20 @@ monitor of another scale. The profile editor's preview stands apart as a card of
 pixels from the styles and the tabs, more above where the frame's top reaches
 past the card, and wears the frame as the full profile does, its layers kept
 while the editor is open as a card's are while it shows; its Profile Effect & Frame tile shows the frame round a small blank
-card. The DM's panel shows none, and asks for none. Each layer decodes at up to 460 by 1600 (`FRAME_SIZE`), as wide
+card. The card docked beside a one-to-one DM wears it too, as Discord's
+sidebar does (its analytics name the frame's surfaces: the popout, the
+profile modal, the sidebar and the account popout): its profile asks for the
+frame as a card's does, and the panel's card narrows to leave 12 px each
+side and drops to leave the top staple's reach above it (and the foot
+staple's below), so the whole frame lies inside the panel's 320 px. Discord
+shows frames on no member list, voice row or message. Each layer decodes at up to 460 by 1600 (`FRAME_SIZE`), as wide
 as a card draws it.
 
-A banner whose hash starts with `a_` moves: the card shows its still PNG and
-plays the GIF at the same address once it has come, while animations play
-(`pictures::plays`), as a moving decoration does. With animations off in
-Settings the GIF isn't asked for. A frame's layers and a moving banner go
+A banner or avatar whose hash starts with `a_` moves: the card shows its
+still WebP and plays the same address with `animated=true` (an animated
+WebP, as Discord's client asks; `chat::moving_banner`) once it has come,
+while animations play (`pictures::plays`), as a moving decoration does.
+With animations off in Settings the moving one isn't asked for. A frame's layers and a moving banner go
 when their card closes, as an effect's pictures do, rather than with the
 next trim.
 
@@ -1059,18 +1068,34 @@ profile's](#editing-ones-server-profile)). It reads the profile with `GET
 With Nitro, it also edits the profile's theme and the display name's style,
 and anyone may choose the server tag to wear.
 
-The main profile's editor is laid out as Discord's: a column of what the
-profile wears on the left, the profile as it will show in the middle, and
-its Board, Activity and Wishlist tabs on the right, where the window is 880
-wide or more. Its avatar is 120 across and its banner 193 tall; a server
-profile's banner stays 210. The column lists, in Discord's order, the
-nameplate, the avatar and its decoration, the display name style, the theme
-and banner, and the profile effect, each showing what's set: the decoration
-and effect say they're on even when the [profile
-switches](#profile-switches) keep their pictures from showing. BACKCORD has no
-windows to choose those collectibles, so their tiles open Discord's shop.
-Hide Styles folds the column away, sliding, and the Show Styles tab on the
-card's edge brings it back.
+The main profile's editor is laid out as Discord's: a card up to 1200 by
+800, its corners 12 round, of three columns. On its left, 241 wide on a
+darker ground, its head the profile edited ("Main Profile" and its chevron,
+which opens the main profile and each server's) with Hide Styles beside it,
+is a column of what the profile wears, in Discord's order: the nameplate,
+the avatar and its decoration, without Nitro the Banner Color well (with
+Nitro the theme and banner tiles), the profile effect and frame, the display
+name style with Discord's NEW, and the badges. Without Nitro, Discord's
+offer is pinned at its foot, a lock over "Level up your look, only with
+Nitro" and its button, where the card is 560 tall or more. In the middle,
+the profile as it will show, a card of its own 400 wide; on the right its
+Board, Activity and Wishlist tabs. The close is a rounded square at the
+card's top right. Its avatar is 120 across and its banner 193 tall; a
+server profile's banner stays 210. The tiles show what's set: the
+decoration and effect say they're on even when the [profile
+switches](#profile-switches) keep their pictures from showing. Hide Styles
+folds the column away, sliding, and the Show Styles tab on the card's edge
+brings it back; the profiles' switch then sits above the card.
+
+A narrower window loses the tabs first, the preview then as wide as the
+rest allows (300 to 480) in its middle, under a strip that keeps it clear of
+the close; narrower still than the column and the least preview, the card
+scrolls across. Whatever Appearance's corner roundness, the column's left
+corners round with the card's and the unsaved bar floats inside the
+preview's foot, its corners as round; a name too long for its line, on the
+preview, the nameplate or the name style's tile, ends in an ellipsis; the
+username and pronouns, and the server tag with the badges under them, go to
+a next line rather than past the card.
 
 The name, the pronouns, the bio and the note are outlined while pointed at,
 the name with a pencil at its end, and clicking one turns it into a field in
@@ -1093,7 +1118,7 @@ dark, and Surprise Me. The window draws each name as names are drawn
 everywhere else (`looks::name_look`, `paint::styled_name`), and
 offers Discord's eleven fonts, bundled in `crates/backcord-iced-kit/fonts`.
 The usual font in
-Discord's usual white is no style at all. The server tag's chip beside the
+Discord's usual white is no style at all. The server tag's chip under the
 pronouns lists the servers this account is in that offer a tag, from their
 `profile` in READY, searchable, and No Server Tag.
 
@@ -1144,8 +1169,8 @@ what it refused still is. Save Changes waits until that answer comes.
 
 The client's tab also edits Profile Widgets, an avatar decoration, a
 nameplate, a profile effect, a frame and badges. BACKCORD shows those but
-doesn't change them. Changing the username, in My Account with the password,
-is left for later.
+doesn't change them. Changing the username is Account Info's, with the password ([account
+security](README.md#account-security)).
 
 ### The editor's tabs
 

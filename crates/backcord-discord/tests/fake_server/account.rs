@@ -53,8 +53,8 @@ async fn plays_through_rpc(discord: &Discord, server: &str, directory: &std::pat
         );
         assert_eq!(
             std::fs::read_to_string(cache.with_extension("etag")).unwrap(),
-            r#"W/"fixture-games""#,
-            "the CDN's version, to ask with tomorrow"
+            r#"compact-v1 W/"fixture-games""#,
+            "the CDN's version, to ask with tomorrow, after the compact list's own"
         );
         Some(process)
     } else {
@@ -902,4 +902,164 @@ async fn turns_two_factor_authentication_on_and_off() {
             .is_some_and(|account| !account.mfa_enabled)
     })
     .await;
+}
+
+/// Account Info and Password & Security as Discord's settings read and
+/// change them: the email, the phone (none, then added with the code
+/// texted and the password, then removed), the age group, the security
+/// key (removed), texted codes refused without 2FA, and the verifying
+/// email sent again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn reads_and_changes_the_phone_and_security_keys() {
+    let fixture = Fixture::start("reads_and_changes_the_phone_and_security_keys").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let (info, keys) = discord.account_info().await.unwrap();
+    assert_eq!(info.email.as_deref(), Some("alice@example.org"));
+    assert!(info.verified);
+    assert_eq!(info.phone, None);
+    assert_eq!(info.age, 4, "an adult by Discord's signals");
+    assert!(!info.sms);
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].name, "AlienKey");
+
+    assert!(discord.send_phone_code("333").await.is_err());
+    discord.send_phone_code("+393331234567").await.unwrap();
+    assert!(
+        discord
+            .verify_phone("+393331234567", "000000")
+            .await
+            .is_err()
+    );
+    let token = discord
+        .verify_phone("+393331234567", "654321")
+        .await
+        .unwrap();
+    let wrong = discord.add_phone(&token, "nope").await.unwrap_err();
+    assert_eq!(wrong.to_string(), "Password: Password does not match.");
+    discord.add_phone(&token, "password").await.unwrap();
+    let (info, _) = discord.account_info().await.unwrap();
+    assert_eq!(info.phone.as_deref(), Some("+393331234567"));
+    assert!(
+        discord.set_sms_mfa(true, "password").await.is_err(),
+        "texted codes need 2FA on"
+    );
+
+    discord.remove_security_key(&keys[0].id).await.unwrap();
+    discord.remove_phone("password").await.unwrap();
+    discord.resend_verification().await.unwrap();
+    let state: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/account-state", "")).unwrap();
+    assert_eq!(state["phone"], serde_json::Value::Null);
+    assert_eq!(state["keys"], serde_json::json!([]));
+    assert_eq!(state["resent"], 1);
+}
+
+/// Account Status and the account's removal: the standing with a
+/// violation still counting and one expired, a review asked with a reason
+/// (and one out of range refused), after which it's pending; the page that
+/// checks the age; and deleting the account, which takes the password and
+/// waits for 2FA while Discord asks for it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn reads_the_standing_asks_a_review_and_deletes_the_account() {
+    use backcord_discord::{mfa::Method, safety_hub::Appeal};
+    let fixture = Fixture::start("reads_the_standing_asks_a_review_and_deletes_the_account").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let hub = discord.safety_hub().await.unwrap();
+    assert_eq!(hub.state, 200, "limited");
+    assert_eq!(hub.violations.len(), 2);
+    let spam = &hub.violations[0];
+    assert_eq!(spam.description, "Spam");
+    assert_eq!(spam.actions, ["Warning"]);
+    assert_eq!(spam.appeal, Appeal::InApp);
+    assert!(discord.request_review(&spam.id, 9, "").await.is_err());
+    discord
+        .request_review(&spam.id, 2, "It was one message.")
+        .await
+        .unwrap();
+    let hub = discord.safety_hub().await.unwrap();
+    assert_eq!(hub.violations[0].appeal, Appeal::Pending);
+    assert_eq!(
+        discord.verify_age().await.unwrap(),
+        "https://example.org/age-check"
+    );
+
+    assert!(discord.remove_account(true, "nope").await.is_err());
+    post_control(server, "/_control/mfa", "");
+    let mut live = discord.live();
+    let delete = tokio::spawn({
+        let discord = discord.clone();
+        async move {
+            discord
+                .stepping_up(|| discord.remove_account(true, "password"))
+                .await
+        }
+    });
+    let id = live_where(&mut live, |live| match live {
+        Live::MfaRequired { id, .. } => Some(id),
+        _ => None,
+    })
+    .await;
+    discord
+        .finish_mfa(id, Method::Totp, "123456")
+        .await
+        .unwrap();
+    delete.await.unwrap().unwrap();
+    let state: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/account-state", "")).unwrap();
+    assert_eq!(state["removed"], "deleted");
+    assert_eq!(state["reviews"][0]["signal"], 2);
+}
+
+/// Connections and Authorized Apps: Steam's choices changed and kept, the
+/// revoked GitHub unlinked, the page that links Twitch (and none for a
+/// service Discord doesn't add), and the authorized app revoked.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn changes_connections_and_revokes_an_authorized_app() {
+    use backcord_discord::connections::Setting;
+    let fixture = Fixture::start("changes_connections_and_revokes_an_authorized_app").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let found = discord.connections().await.unwrap();
+    assert_eq!(found.len(), 2);
+    let steam = &found[0];
+    assert_eq!(steam.kind, "steam");
+    assert_eq!(steam.metadata_visible, Some(false));
+    assert!(found[1].revoked, "GitHub's access was revoked");
+    let changed = discord
+        .change_connection("steam", &steam.id, Setting::MetadataVisible, true)
+        .await
+        .unwrap();
+    assert_eq!(changed.metadata_visible, Some(true));
+    let changed = discord
+        .change_connection("steam", &steam.id, Setting::Visible, false)
+        .await
+        .unwrap();
+    assert!(!changed.visible);
+    discord.disconnect("github", &found[1].id).await.unwrap();
+    assert!(
+        discord.disconnect("github", &found[1].id).await.is_err(),
+        "gone"
+    );
+    assert_eq!(
+        discord.connect_page("twitch").await.unwrap(),
+        "https://example.org/connect/twitch"
+    );
+    assert!(discord.connect_page("skype").await.is_err());
+
+    let apps = discord.authorized_apps().await.unwrap();
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0].name, "Statbot");
+    assert_eq!(apps[0].scopes, ["identify", "guilds"]);
+    assert!(apps[0].icon.is_some());
+    discord.deauthorize(&apps[0].id).await.unwrap();
+    assert!(discord.authorized_apps().await.unwrap().is_empty());
+
+    let state: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/linked-state", "")).unwrap();
+    assert_eq!(state["connections"].as_array().map(Vec::len), Some(1));
+    assert_eq!(state["connections"][0]["visibility"], 0);
+    assert_eq!(state["connections"][0]["metadata_visibility"], 1);
+    assert_eq!(state["tokens"], serde_json::json!([]));
 }

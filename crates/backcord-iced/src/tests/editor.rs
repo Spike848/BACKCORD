@@ -9,7 +9,7 @@ use backcord_core::{
 };
 use iced::keyboard::{Key, key};
 
-use super::{change, interact, preview, shows};
+use super::{centred_in_button, change, interact, preview, shows};
 use crate::{
     app::{App, Message},
     profile::{Event, editor::Event as EditorEvent},
@@ -83,6 +83,15 @@ fn the_editor_shows_the_profile_and_the_bar_once_something_changed() {
     escape(&mut app);
     assert!(app.client.state().profile_editor.is_none());
     assert!(!shows(&app, "Member Since"));
+}
+
+/// The editor's chips hold their faces in their middles: the profile
+/// edited over its top left corner, and the server tag worn.
+#[test]
+fn the_editors_chips_centre_their_faces() {
+    let app = open();
+    centred_in_button(&app, "Main Profile", false);
+    centred_in_button(&app, "Server Tag", false);
 }
 
 #[test]
@@ -493,4 +502,192 @@ fn a_bio_of_code_italics_and_blanks_shows_in_its_field() {
         let _ = app.update(crate::profile::editor::insert_in_bio(bio.into()));
         assert!(writing_bio(&app), "still editing");
     }
+}
+
+/// The editor at `width` by `height`, with a name and pronouns as long
+/// as Discord takes, which the card must hold.
+fn open_long(width: f32, height: f32) -> App {
+    let mut app = open();
+    app.shell.frame = iced::Size::new(width, height);
+    crate::window_bar::fit_window(&mut app);
+    let name = "W".repeat(backcord_core::application::NAME_LIMIT);
+    let pronouns = "they/them/xe/xem/ze/zir/fae/faer/ey/emmm";
+    let _ = app.update(edit(EditorEvent::Write(ProfileText::Name, name)));
+    let _ = app.update(edit(EditorEvent::Write(
+        ProfileText::Pronouns,
+        pronouns.into(),
+    )));
+    app
+}
+
+/// The editor's card, and each text over the dim it's on, where it's laid
+/// out whether it shows or not.
+fn card_and_texts(app: &App) -> (iced::Rectangle, Vec<(String, iced::Rectangle)>) {
+    use iced::widget::Id;
+    use iced_test::selector::Candidate;
+
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let (dimmed, card_id) = (
+        Id::new(crate::controls::DIMMED),
+        Id::new(crate::profile::editor::CARD),
+    );
+    let (mut over, mut card, mut texts) = (false, None, Vec::new());
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        match candidate {
+            Candidate::Container {
+                id: Some(id),
+                bounds,
+                ..
+            } => {
+                if *id == dimmed {
+                    over = true;
+                } else if *id == card_id {
+                    card = Some(bounds);
+                }
+            }
+            Candidate::Text {
+                content,
+                bounds,
+                visible_bounds: Some(_),
+                ..
+            } if over => texts.push((content.to_owned(), bounds)),
+            _ => {}
+        }
+        None::<()>
+    });
+    (card.expect("the editor's card"), texts)
+}
+
+/// Nothing the card shows reaches past its sides.
+fn nothing_past_the_card(app: &App, at: &str) {
+    let (card, texts) = card_and_texts(app);
+    assert!(!texts.is_empty(), "{at}: the card's texts");
+    for (words, bounds) in texts {
+        assert!(
+            bounds.x >= card.x - 0.5 && bounds.x + bounds.width <= card.x + card.width + 0.5,
+            "{at}: {words:?} at {bounds:?} reaches past the card {card:?}"
+        );
+    }
+}
+
+#[test]
+fn the_editor_has_discords_three_columns_on_a_large_window() {
+    let mut app = open();
+    app.shell.frame = iced::Size::new(1600.0, 1000.0);
+    crate::window_bar::fit_window(&mut app);
+    // What it wears down the left, under the profiles' switch, the
+    // preview in the middle and the tabs on the right.
+    for words in [
+        "Main Profile",
+        "Nameplate",
+        "Avatar & Decorations",
+        "Banner Color",
+        "Profile Effects & Frames",
+        "Display Name Style",
+        "Add pronouns",
+        "Member Since",
+        "Connections",
+        "Add Connection",
+        "Note (only visible to you)",
+        "Board",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    // Without Nitro, its offer at the column's foot.
+    assert!(shows(&app, "Level up your look, only with Nitro"));
+    let (card, texts) = card_and_texts(&app);
+    assert!(card.width >= 1199.0, "Discord's 1200: {card:?}");
+    let x = |words: &str| {
+        texts
+            .iter()
+            .find(|(text, _)| text == words)
+            .unwrap_or_else(|| panic!("{words:?}"))
+            .1
+            .x
+    };
+    assert!(x("Nameplate") < x("Member Since"));
+    assert!(x("Member Since") < x("Board"));
+    // A narrower window loses the tabs first.
+    app.shell.frame = iced::Size::new(1000.0, 700.0);
+    crate::window_bar::fit_window(&mut app);
+    assert!(shows(&app, "Nameplate") && shows(&app, "Member Since"));
+    assert!(!shows(&app, "Board"));
+}
+
+#[test]
+fn nothing_in_the_editor_reaches_past_its_card_at_any_roundness_or_size() {
+    let _corners = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for percent in [0, 200] {
+        backcord_iced_kit::renderer::set_corners(percent);
+        for (width, height) in [(1600.0, 1000.0), (1000.0, 600.0)] {
+            let app = open_long(width, height);
+            nothing_past_the_card(&app, &format!("{percent}% at {width}x{height}"));
+            // The name is cut short rather than wrapped or cut off.
+            assert!(
+                !shows(&app, &"W".repeat(backcord_core::application::NAME_LIMIT)),
+                "{percent}% at {width}x{height}: the name ends in an ellipsis"
+            );
+        }
+    }
+    backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
+}
+
+#[test]
+fn the_styles_column_rounds_with_the_cards_corners() {
+    let _corners = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut app = open();
+    app.shell.frame = iced::Size::new(1600.0, 1000.0);
+    crate::window_bar::fit_window(&mut app);
+    let (card, _) = card_and_texts(&app);
+    // The pixel just inside the card's top left corner, and one of the
+    // column's own ground under its head.
+    let corner = |percent: u32| {
+        backcord_iced_kit::renderer::set_corners(percent);
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let (width, _, rgba) = super::drawn(&mut ui);
+        let scale = width as f32 / app.shell.frame.width;
+        let pixel = |x: f32, y: f32| {
+            let at = ((y * scale) as usize * width as usize + (x * scale) as usize) * 4;
+            [rgba[at], rgba[at + 1], rgba[at + 2]]
+        };
+        (
+            pixel(card.x + 2.0, card.y + 2.0),
+            pixel(card.x + 3.0, card.y + 45.0),
+        )
+    };
+    let (square, ground) = corner(0);
+    assert_eq!(square, ground, "square: the column fills its corner");
+    let (round, _) = corner(200);
+    assert_ne!(
+        round, ground,
+        "round: the column's corner rounds as the card's"
+    );
+    backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
+}
+
+#[test]
+fn a_field_written_in_the_new_layout_is_saved() {
+    let mut app = open();
+    app.shell.frame = iced::Size::new(1600.0, 1000.0);
+    crate::window_bar::fit_window(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Add pronouns").expect("the pronouns");
+    });
+    let _ = app.update(edit(EditorEvent::Write(
+        ProfileText::Pronouns,
+        "they/them".into(),
+    )));
+    assert!(shows(&app, BAR));
+    interact(&mut app, |ui| {
+        ui.click("Save Changes").expect("Save Changes");
+    });
+    let core = app.client.state().profile_editor.clone().expect("open");
+    assert!(core.saving);
+    assert_eq!(core.pronouns, "they/them");
 }

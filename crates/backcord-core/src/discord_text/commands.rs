@@ -141,6 +141,9 @@ pub fn command(
     let Some(command) = super::security::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::linked::command(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::stage::command(command, discord, events) else {
         return;
     };
@@ -313,8 +316,13 @@ pub fn command(
             publish(channel, discord, done, events);
             let _ = events.send(Event::SendResult { room, body, result });
         }
-        Command::Edit { room, item, body } => {
-            if let Err(error) = channel.edit(discord, done, item.clone(), body) {
+        Command::Edit {
+            room,
+            item,
+            body,
+            removed,
+        } => {
+            if let Err(error) = channel.edit(discord, done, item.clone(), body, &removed) {
                 let _ = events.send(Event::EditResult {
                     room,
                     item,

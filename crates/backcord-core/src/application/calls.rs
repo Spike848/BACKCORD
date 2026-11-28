@@ -563,6 +563,9 @@ impl Application {
             voice::Command::Speaker(id) => self.state.voice.speaker = Some(id),
             voice::Command::Camera(id) => self.state.voice.camera = Some(id),
             voice::Command::CameraQuality(quality) => self.state.voice.camera_quality = quality,
+            // As the voice thread will have it, so a menu's tick or a
+            // switch flips at once.
+            voice::Command::StreamQuality(quality) => self.state.voice.quality = quality,
             voice::Command::Mute(muted) => {
                 if !muted {
                     self.state.voice.deafened = false;

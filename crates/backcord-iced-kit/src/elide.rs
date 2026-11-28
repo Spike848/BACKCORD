@@ -41,6 +41,7 @@ pub struct Elide<'a> {
     line_height: Option<f32>,
     width: Length,
     centred: bool,
+    shade: Option<Color>,
 }
 
 /// One line of `content`, cut to its room: its line breaks show as spaces.
@@ -53,6 +54,7 @@ pub fn elide<'a>(content: impl Into<Cow<'a, str>>) -> Elide<'a> {
         line_height: None,
         width: Length::Fill,
         centred: false,
+        shade: None,
     }
 }
 
@@ -91,6 +93,13 @@ impl<'a> Elide<'a> {
         self.width = Length::Shrink;
         self
     }
+
+    /// A copy in `shade` a pixel down and right under it, which keeps it
+    /// readable over video or a light picture.
+    pub fn shade(mut self, shade: Color) -> Self {
+        self.shade = Some(shade);
+        self
+    }
 }
 
 /// The text as last shaped: what it was, at which room, and what shows.
@@ -105,6 +114,12 @@ struct State {
     /// What shows when it's cut: its start and the ellipsis.
     cut: Option<String>,
     width: f32,
+    /// How far the text is drawn down to sit on its font's own baseline:
+    /// cosmic-text centres a line on its tallest glyph, so one from a
+    /// fallback font with a deeper or taller box (a decorated name's ꧁ or
+    /// ⊹) moves the whole line off the baseline the rest of the window's
+    /// text has.
+    lift: f32,
 }
 
 impl State {
@@ -173,6 +188,7 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             shown: Paragraph::default(),
             cut: None,
             width: 0.0,
+            lift: 0.0,
         })
     }
 
@@ -228,6 +244,15 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
                 shown
             };
             state.width = state.shown.min_width().min(room);
+            let baseline = |paragraph: &Paragraph| {
+                paragraph
+                    .buffer()
+                    .layout_runs()
+                    .next()
+                    .map_or(0.0, |run| run.line_y)
+            };
+            let plain = Paragraph::with_text(state.text("A", unbounded, line_height));
+            state.lift = baseline(&plain) - baseline(&state.shown);
         }
         let height = state.shown.min_bounds().height;
         let width = if self.centred {
@@ -262,12 +287,21 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             height: viewport.height,
             ..bounds
         };
-        renderer.fill_paragraph(
-            &state.shown,
-            iced::Point::new(x, bounds.y),
-            self.color,
-            across.intersection(viewport).unwrap_or(bounds),
-        );
+        let clip = across.intersection(viewport).unwrap_or(bounds);
+        let y = bounds.y + state.lift;
+        if let Some(shade) = self.shade {
+            let clip = Rectangle {
+                width: clip.width + 1.0,
+                ..clip
+            };
+            renderer.fill_paragraph(
+                &state.shown,
+                iced::Point::new(x + 1.0, y + 1.0),
+                shade,
+                clip,
+            );
+        }
+        renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), self.color, clip);
     }
 
     /// What shows of it, for operations that look for text: cut, its

@@ -72,10 +72,12 @@ fn a_profiles_more_menu_is_the_persons_own_and_asks_before_a_block() {
         Point::new(300.0, 200.0),
         person_menu::CONTEXT_MENU,
     );
+    crate::menu_folds::unfold_all(&mut app);
     let from_list = menu_rows(&app);
     assert!(from_list.iter().any(|row| row == "Block"));
     app.win.menu = None;
     let _ = app.update(Message::Profile(profile::Event::More("4".into())));
+    crate::menu_folds::unfold_all(&mut app);
     assert_eq!(
         menu_rows(&app),
         from_list,
@@ -560,6 +562,172 @@ fn a_cards_effect_plays_only_under_the_pointer_and_its_frame_shows() {
     });
     assert!(!wanted(&app, "effect-still"));
     assert!(!wanted(&app, "frame-staple"));
+}
+
+/// A frame's pictures, magenta so the window's byte order doesn't matter:
+/// a staple over the top that reaches past the card, and a border down its
+/// sides behind it, as Dave's in the fake Discord.
+fn wear_magenta_frame(
+    state: &mut backcord_core::application::AppState,
+) -> Arc<[backcord_core::chat::ProfileFrameLayer]> {
+    use backcord_core::chat::{Picture, Pixels, ProfileFrameLayer};
+    let magenta = |width: u32, height: u32| {
+        Arc::new(Picture {
+            width,
+            height,
+            rgba: Pixels::new(
+                width,
+                height,
+                (0..width * height)
+                    .flat_map(|_| [255, 0, 255, 255])
+                    .collect(),
+            ),
+            animation: None,
+        })
+    };
+    // 131 by 60: drawn a card's width across, it reaches some 45 px above.
+    state
+        .pictures
+        .insert("frame:staple".into(), magenta(131, 60));
+    state
+        .pictures
+        .insert("frame:border".into(), magenta(131, 20));
+    Arc::from(vec![
+        ProfileFrameLayer {
+            src: "frame:border".into(),
+            kind: "border".into(),
+            anchor: "top".into(),
+            front: false,
+        },
+        ProfileFrameLayer {
+            src: "frame:staple".into(),
+            kind: "staple".into(),
+            anchor: "top".into(),
+            front: true,
+        },
+    ])
+}
+
+/// Where the window draws magenta, in its own units: the bounds of it, or
+/// none.
+fn magenta_drawn(app: &App) -> Option<iced::Rectangle> {
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let (width, height, rgba) = super::drawn(&mut ui);
+    let scale = width as f32 / app.shell.frame.width;
+    let (mut left, mut top, mut right, mut bottom) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (index, pixel) in rgba.chunks_exact(4).enumerate() {
+        if pixel[0] > 240 && pixel[2] > 240 && pixel[1] < 20 {
+            let (x, y) = ((index as u32 % width) as f32, (index as u32 / width) as f32);
+            left = left.min(x);
+            right = right.max(x + 1.0);
+            top = top.min(y);
+            bottom = bottom.max(y + 1.0);
+        }
+    }
+    let _ = height;
+    (left <= right).then(|| {
+        iced::Rectangle::new(
+            Point::new(left / scale, top / scale),
+            iced::Size::new((right - left) / scale, (bottom - top) / scale),
+        )
+    })
+}
+
+/// The frame a person wears shows wherever Discord's client wears it: on
+/// the card docked beside their DM, wholly inside its panel at every
+/// window size and corner roundness, on the floating card and on the full
+/// profile.
+#[test]
+fn a_frame_shows_beside_a_dm_on_the_card_and_on_the_full_profile() {
+    let _corners = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    let _ = app.update(Message::Side(crate::sidebar::Event::Select("riley".into())));
+    assert!(crate::profile::panel_shown(&app));
+    assert_eq!(magenta_drawn(&app), None, "nothing magenta without a frame");
+    change(&mut app, |state| {
+        let frame = wear_magenta_frame(state);
+        Arc::make_mut(state.panel_profile.as_mut().expect("the panel"))
+            .profile
+            .frame = frame;
+    });
+    assert!(shows(&app, "View Full Profile"));
+    for (width, height) in [(1120.0, 760.0), (900.0, 560.0), (1600.0, 1000.0)] {
+        app.shell.frame = iced::Size::new(width, height);
+        app.window = app.shell.frame;
+        for percent in [0, u32::from(crate::layout::CORNERS), 200] {
+            backcord_iced_kit::renderer::set_corners(percent);
+            let at = format!("{width} by {height}, {percent}% corners");
+            let drawn = magenta_drawn(&app).unwrap_or_else(|| panic!("{at}: the panel's frame"));
+            let panel = width - crate::profile::PANEL_WIDTH;
+            assert!(
+                drawn.x >= panel - 0.5 && drawn.x + drawn.width <= width + 0.5,
+                "{at}: inside the panel, {drawn:?}"
+            );
+            // Its sides 12 px past the card's, from the panel's own edge.
+            assert!(
+                drawn.x <= panel + 1.0,
+                "{at}: at the panel's left, {drawn:?}"
+            );
+            assert!(
+                drawn.height > 100.0,
+                "{at}: down the card's sides, {drawn:?}"
+            );
+            // The staple's top reaches no higher than the panel's.
+            let header = app.shell.frame.height - app.window.height + crate::header::HEIGHT;
+            assert!(drawn.y >= header - 0.5, "{at}: under the header, {drawn:?}");
+        }
+    }
+    backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
+    app.shell.frame = iced::Size::new(1120.0, 760.0);
+    app.window = app.shell.frame;
+
+    // The floating card, with the panel hidden so only the card draws it.
+    let _ = app.update(Message::Profile(profile::Event::TogglePanel));
+    assert_eq!(magenta_drawn(&app), None);
+    let user = app
+        .client
+        .state()
+        .members
+        .iter()
+        .flatten()
+        .flat_map(|members| members.iter())
+        .find(|member| member.name == "Riley")
+        .map(|member| member.id.clone())
+        .expect("Riley in the preview");
+    let _ = app.open_card(user, Point::new(400.0, 200.0));
+    change(&mut app, |state| {
+        let frame = wear_magenta_frame(state);
+        let view = Arc::make_mut(state.profile.as_mut().expect("the card"));
+        view.loading = false;
+        view.profile.frame = frame;
+    });
+    let card = magenta_drawn(&app).expect("the card's frame");
+    assert!(
+        card.width > crate::profile::WIDTH,
+        "past the card's sides: {card:?}"
+    );
+
+    // The full profile.
+    let _ = app.update(Message::Profile(profile::Event::Enlarge(None, false)));
+    assert!(
+        app.client
+            .state()
+            .profile
+            .as_ref()
+            .is_some_and(|view| view.large)
+    );
+    change(&mut app, |state| {
+        let frame = wear_magenta_frame(state);
+        Arc::make_mut(state.profile.as_mut().expect("the full profile"))
+            .profile
+            .frame = frame;
+    });
+    assert!(magenta_drawn(&app).is_some(), "the full profile's frame");
 }
 
 #[test]

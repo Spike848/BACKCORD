@@ -372,8 +372,9 @@ pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool)
         }
         app.win.menu = Some(Menu {
             item: Some(item),
-            ..Menu::new(at, rows)
+            ..Menu::new(at, rows).folding("media")
         });
+        crate::menu_folds::refold(app);
         return iced::widget::operation::focus(crate::app::NOBODY);
     }
     // A picture or video of one of several messages picked opens the
@@ -412,6 +413,7 @@ pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool)
             menu.rows.splice(at..at, inserted);
         }
     }
+    crate::menu_folds::refold(app);
     task
 }
 

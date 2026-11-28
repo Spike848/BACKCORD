@@ -165,6 +165,15 @@ pub struct StreamQuality {
     /// the CPU.
     #[serde(default)]
     pub high_quality: bool,
+    /// The pointer drawn into the shared screen or window, as Discord's
+    /// "Show cursor"; on unless turned off.
+    #[serde(default = "cursor_shown")]
+    pub cursor: bool,
+}
+
+/// [`StreamQuality::cursor`] in a choice saved before there was one.
+fn cursor_shown() -> bool {
+    true
 }
 
 impl Default for StreamQuality {
@@ -173,6 +182,7 @@ impl Default for StreamQuality {
             resolution: Resolution::P1080,
             fps: 30,
             high_quality: false,
+            cursor: true,
         }
     }
 }
@@ -427,6 +437,31 @@ pub struct SoundChoice {
     pub favorite: bool,
     /// The server it's from; none for Discord's own.
     pub guild: Option<String>,
+}
+
+/// `text` as the soundboard's search compares it: in lower case, its
+/// accents dropped and its fancy letters plain, so "Café" matches "cafe".
+pub fn search_fold(text: &str) -> String {
+    use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+    text.nfkd()
+        .filter(|letter| !is_combining_mark(*letter))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+impl SoundChoice {
+    /// Whether its name, or its emoji's name or short code, holds `query`,
+    /// already folded by [`search_fold`]; anything does an empty one.
+    pub fn matches(&self, query: &str) -> bool {
+        query.is_empty()
+            || search_fold(&self.name).contains(query)
+            || emojis::get(&self.emoji).is_some_and(|emoji| {
+                search_fold(emoji.name()).contains(query)
+                    || emoji
+                        .shortcodes()
+                        .any(|code| search_fold(&code.replace('_', " ")).contains(query))
+            })
+    }
 }
 
 impl Default for State {
@@ -889,6 +924,26 @@ pub const NAMED: &str = "name:";
 mod tests {
     use super::*;
 
+    /// The soundboard's search, as Discord's: by the sound's name or its
+    /// emoji's, whatever the case or accents.
+    #[test]
+    fn a_sound_matches_by_its_name_or_emoji_whatever_the_case_or_accents() {
+        let sound = SoundChoice {
+            id: "1".into(),
+            name: "Crème Brûlée".into(),
+            emoji: "🎺".into(),
+            picture: None,
+            favorite: false,
+            guild: None,
+        };
+        let matches = |query: &str| sound.matches(&search_fold(query));
+        assert!(matches(""));
+        assert!(matches("creme"));
+        assert!(matches("BRÛL"));
+        assert!(matches("trumpet"), "the emoji's name");
+        assert!(!matches("airhorn"));
+    }
+
     #[test]
     fn a_cameras_quality_asks_its_size_and_a_bitrate_to_match() {
         let quality = |resolution, fps| CameraQuality { resolution, fps };
@@ -916,6 +971,7 @@ mod tests {
                 resolution: Resolution::Source,
                 fps: 60,
                 high_quality: true,
+                cursor: false,
             },
             camera_quality: CameraQuality {
                 resolution: Resolution::P1080,
@@ -937,7 +993,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Chosen::read(&path).quality, StreamQuality::default());
+        assert!(
+            Chosen::read(&path).quality.cursor,
+            "the cursor shows unless turned off"
+        );
         assert_eq!(Chosen::read(&path).camera_quality, CameraQuality::default());
+        // A quality saved before the cursor could be hidden shows it.
+        std::fs::write(
+            &path,
+            br#"{"microphone": null, "speaker": null, "quality": {"resolution": "p720", "fps": 15}}"#,
+        )
+        .unwrap();
+        assert!(Chosen::read(&path).quality.cursor);
         std::fs::write(&path, b"not json").unwrap();
         assert!(Chosen::read(&path).speaker.is_none());
     }

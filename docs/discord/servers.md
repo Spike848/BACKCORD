@@ -344,8 +344,9 @@ questions whose answers give roles and channels
 
 The dialog shows the form first, then the questions one at a time, those
 asked on joining first; a required one waits for a choice, and a
-single-choice one keeps one. Channels & Roles in a Community server's menu
-opens it again to change the answers. BACKCORD doesn't yet follow the
+single-choice one keeps one. Channels & Roles in a Community server's
+header menu, or its row over the channels, opens it again to change the
+answers; a right click on the server in the list leaves it out. BACKCORD doesn't yet follow the
 channels the answers and default channels name in the channel list, nor
 ask for the connections some servers want.
 

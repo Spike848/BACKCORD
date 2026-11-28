@@ -313,14 +313,6 @@ pub fn nav_row<'a, M: Clone + 'a>(
     } else {
         theme.faint
     };
-    let (active, hover, text_ink, rest_ink, lit_ink, red) = (
-        theme.active,
-        theme.hover,
-        theme.text,
-        theme.muted,
-        theme.secondary,
-        theme.danger,
-    );
     button(
         container(
             row![
@@ -342,7 +334,130 @@ pub fn nav_row<'a, M: Clone + 'a>(
     .width(Length::Fill)
     .height(height)
     .on_press(press)
-    .style(move |_, status| {
+    .style(nav_style(theme, selected, danger, selected))
+    .into()
+}
+
+/// A group's row in a settings column that folds its pages away under it:
+/// its icon, its name and a chevron, down while open. While one of its
+/// pages is chosen its name is lit, without the chosen ground, which the
+/// page's own row has.
+pub fn nav_branch<'a, M: Clone + 'a>(
+    look: Look<'_>,
+    icon: Icon,
+    label: impl text::IntoFragment<'a>,
+    open: bool,
+    holds_chosen: bool,
+    height: f32,
+    press: M,
+) -> Element<'a, M> {
+    let theme = look.theme;
+    let ink = if holds_chosen {
+        theme.text
+    } else {
+        theme.faint
+    };
+    let chevron = if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    button(
+        container(
+            row![
+                look.glyph(icon, 20, ink),
+                container(
+                    text(label)
+                        .size(15)
+                        .font(MEDIUM)
+                        .wrapping(text::Wrapping::None)
+                )
+                .width(Length::Fill)
+                .clip(true),
+                look.glyph(chevron, 16, theme.faint),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .height(Length::Fill)
+        .align_y(Alignment::Center),
+    )
+    .padding([0, 8])
+    .width(Length::Fill)
+    .height(height)
+    .on_press(press)
+    .style(nav_style(theme, false, false, holds_chosen))
+    .into()
+}
+
+/// A page's row under a [`nav_branch`]: its name alone, on the chosen
+/// ground while chosen.
+pub fn nav_leaf<'a, M: Clone + 'a>(
+    look: Look<'_>,
+    label: impl text::IntoFragment<'a>,
+    selected: bool,
+    height: f32,
+    press: M,
+) -> Element<'a, M> {
+    button(
+        container(
+            text(label)
+                .size(14)
+                .font(MEDIUM)
+                .wrapping(text::Wrapping::None),
+        )
+        .height(Length::Fill)
+        .align_y(Alignment::Center)
+        .clip(true),
+    )
+    .padding([0, 10])
+    .width(Length::Fill)
+    .height(height)
+    .on_press(press)
+    .style(nav_style(look.theme, selected, false, selected))
+    .into()
+}
+
+/// The pages under an open [`nav_branch`], indented past a guide line
+/// down their left, under the branch's icon.
+pub fn nav_leaves<'a, M: Clone + 'a>(
+    theme: &crate::theme::Theme,
+    leaves: Vec<Element<'a, M>>,
+) -> Element<'a, M> {
+    row![
+        controls::bar(theme.line, 2, Length::Fill),
+        iced::widget::Column::with_children(leaves)
+            .spacing(2)
+            .width(Length::Fill)
+    ]
+    .spacing(8)
+    .height(Length::Shrink)
+    .padding(Padding {
+        left: 17.0,
+        top: 2.0,
+        bottom: 2.0,
+        right: 0.0,
+    })
+    .into()
+}
+
+/// A settings column row's look: the chosen ground while chosen, the hover
+/// ground under the pointer, red when dangerous, its text lit when `lit`.
+fn nav_style(
+    theme: &crate::theme::Theme,
+    selected: bool,
+    danger: bool,
+    lit_text: bool,
+) -> impl Fn(&iced::Theme, button::Status) -> button::Style + use<> {
+    let (active, hover, text_ink, rest_ink, lit_ink, red) = (
+        theme.active,
+        theme.hover,
+        theme.text,
+        theme.muted,
+        theme.secondary,
+        theme.danger,
+    );
+    move |_, status| {
         let lit = lights(status);
         button::Style {
             background: if selected {
@@ -352,7 +467,7 @@ pub fn nav_row<'a, M: Clone + 'a>(
             },
             text_color: if danger {
                 red
-            } else if selected {
+            } else if lit_text {
                 text_ink
             } else if lit {
                 lit_ink
@@ -362,8 +477,7 @@ pub fn nav_row<'a, M: Clone + 'a>(
             border: Border::default().rounded(6),
             ..Default::default()
         }
-    })
-    .into()
+    }
 }
 
 /// A card over the window dimmed by [`DIM`], `margin` in from its edges

@@ -507,7 +507,8 @@ impl<'a> View<'a> {
                         .color(member.color.map_or(theme.text, crate::style::hex)),
                 ]
                 .spacing(10)
-                .align_y(Alignment::Center);
+                .align_y(Alignment::Center)
+                .height(Length::Fill);
                 list = list.push(
                     button(face)
                         .padding([0, 6])

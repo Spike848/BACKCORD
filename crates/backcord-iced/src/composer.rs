@@ -95,6 +95,9 @@ pub enum Event {
     CancelEdit,
     SaveEdit,
     EditEmoji,
+    /// Takes a file off the message being edited, by its place among its
+    /// attachments, or puts it back.
+    EditFile(usize),
     /// A message of one's own that didn't go: send it again, or not; an
     /// answer only this account sees, dismissed.
     Retry(String),
@@ -225,6 +228,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::SaveEdit => crate::edit::save_edit(app),
         Event::EditEmoji => crate::picker::open_picker(app, Target::Edit, Tab::Emoji),
+        Event::EditFile(at) => {
+            app.client.dispatch(Action::ToggleEditFile(at));
+            app.sync()
+        }
         Event::Retry(item) => {
             app.client.dispatch(Action::Retry(item));
             app.sync()
@@ -1071,10 +1078,13 @@ pub fn reply_bar_for<'a>(
         theme.muted
     };
     let toggle = button(
-        text(if reply.ping { "@ On" } else { "@ Off" })
-            .size(13)
-            .font(BOLD)
-            .color(ink),
+        container(
+            text(if reply.ping { "@ On" } else { "@ Off" })
+                .size(13)
+                .font(BOLD)
+                .color(ink),
+        )
+        .center_y(Length::Fill),
     )
     .padding([0, 8])
     .height(28)

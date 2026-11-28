@@ -217,7 +217,10 @@ fn command_row<'a>(
     on: bool,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let mut face = row![].spacing(10).align_y(Alignment::Center);
+    let mut face = row![]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .height(Length::Fill);
     if let Some(icon) = &choice.icon {
         face = face.push(ctx.avatar(Some(icon), &choice.name, 24.0, 12.0, 1.0));
     } else if commands {

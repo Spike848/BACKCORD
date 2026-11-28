@@ -149,6 +149,17 @@ pub fn keep_discord_files(root: &std::path::Path) {
     backcord_discord::explore::keep_in(root.join("disboard-servers.json"));
 }
 
+/// The pictures and previews Discord accounts keep on disk, as Settings ›
+/// Advanced shows and sets them: what they take, how much they may, and
+/// clearing them.
+#[cfg(feature = "discord")]
+pub mod media_cache {
+    pub use backcord_discord::cache::{
+        MEDIA_BUDGETS as BUDGETS, MediaUsage as Usage, clear_media as clear,
+        media_budget as budget, media_usage as usage, set_media_budget as set_budget,
+    };
+}
+
 /// Check linked native services without a session, network request or audio device.
 pub async fn check_build() {
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;

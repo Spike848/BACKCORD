@@ -146,6 +146,16 @@ pub(in crate::call) fn open_voice_menu(
             .map_or(0, |at| at + 1);
         choices.insert(at, MenuChoice::FollowVoice);
     }
+    // Their camera, which this account may stop showing, in a call that
+    // isn't a server's too (a DM's), where the core offers no voice rows.
+    if !local && in_call.is_some() && !choices.contains(&MenuChoice::DisableVideo) {
+        let at = choices
+            .iter()
+            .rposition(|choice| crate::place_menus::group_of(*choice) == 8)
+            .map_or(choices.len(), |at| at + 1);
+        choices.insert(at, MenuChoice::DisableVideo);
+    }
+    let video_off = app.layout.voice.video_off_people.contains(&person);
     let following = state.following.as_deref() == Some(person.as_str());
     let developer = app.layout.developer_mode;
     let voice = &state.voice;
@@ -169,12 +179,17 @@ pub(in crate::call) fn open_voice_menu(
                 MenuChoice::FollowVoice => Some(following),
                 _ => None,
             };
+            let label = if choice == MenuChoice::DisableVideo && video_off {
+                backcord_iced_kit::i18n::tr("Enable Video")
+            } else {
+                crate::place_menus::label(choice)
+            };
             let mut row = MenuRow {
-                icon: Some(crate::place_menus::icon(choice)),
+                icon: Some(video_icon(choice, video_off)),
                 danger: crate::person_menu::danger(choice),
                 separated,
                 check: ticked.map_or(Check::None, Check::Box),
-                ..MenuRow::plain(MenuAct::Person(choice), crate::place_menus::label(choice))
+                ..MenuRow::plain(MenuAct::Person(choice), label)
             };
             crate::person_menu::submenu(
                 core,
@@ -218,9 +233,35 @@ pub(in crate::call) fn open_voice_menu(
         place: Some(person.clone()),
         voice: Some((room, person)),
         volumes,
-        ..Menu::new(at, rows).width(crate::menus::FIELD_WIDTH)
+        ..Menu::new(at, rows)
+            .width(crate::menus::FIELD_WIDTH)
+            .folding("voice")
     });
+    crate::menu_folds::refold(app);
     operation::focus(NOBODY)
+}
+
+/// A row's icon, where Enable Video shows the camera on.
+pub(crate) fn video_icon(choice: MenuChoice, video_off: bool) -> crate::pictures::Icon {
+    if choice == MenuChoice::DisableVideo && video_off {
+        crate::pictures::Icon::Video
+    } else {
+        crate::place_menus::icon(choice)
+    }
+}
+
+/// Shows `person`'s camera again, or stops: their tile shows their
+/// picture, and the call is asked for it no more, as Discord's Disable
+/// Video. Kept by their Discord or Matrix id, across calls.
+pub fn show_video(app: &mut App, person: &str, shown: bool) {
+    let people = &mut app.layout.voice.video_off_people;
+    if shown {
+        people.remove(person);
+    } else {
+        people.insert(person.to_owned());
+    }
+    crate::layout::store(app.client.root(), "video_off_people", &*people);
+    crate::call::stage::place_videos(app);
 }
 
 /// A row of someone's voice menu: a checkbox's new state, or what the
@@ -260,6 +301,14 @@ pub fn choose_voice(
                 people.remove(&user);
             }
             crate::layout::store(&root, "soundboard_muted_people", &*people);
+            None
+        }
+        (MenuChoice::DisableVideo, _) => {
+            show_video(
+                app,
+                &user,
+                app.layout.voice.video_off_people.contains(&user),
+            );
             None
         }
         (MenuChoice::BypassEffects, Some(bypassed)) => {

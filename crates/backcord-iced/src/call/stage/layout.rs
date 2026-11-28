@@ -48,6 +48,9 @@ pub enum Slot {
 pub struct Stage<'a> {
     pub participants: &'a [Participant],
     pub sharing: bool,
+    /// Those whose cameras this account doesn't show, by their
+    /// [`Participant::person`].
+    pub video_off: Option<&'a std::collections::BTreeSet<String>>,
 }
 
 impl<'a> Stage<'a> {
@@ -66,6 +69,7 @@ impl<'a> Stage<'a> {
                 &[]
             },
             sharing: voice.sharing.is_some(),
+            video_off: None,
         }
     }
 
@@ -138,6 +142,20 @@ impl<'a> Stage<'a> {
         )
     }
 
+    /// Without the cameras of `people`, as this account turned them off.
+    pub fn video_off(mut self, people: &'a std::collections::BTreeSet<String>) -> Self {
+        self.video_off = Some(people);
+        self
+    }
+
+    /// Whether `person`'s camera shows: it's on, and not turned off here.
+    pub fn filmed(&self, person: &Participant) -> bool {
+        person.video.is_some()
+            && !self
+                .video_off
+                .is_some_and(|people| people.contains(&person.person))
+    }
+
     /// The corner shows what's large if it moves, else the stream watched,
     /// this account's own, or someone else's camera.
     pub fn pip(&self, focus: Option<&Focus>, watching: Option<&str>) -> Pip {
@@ -146,7 +164,7 @@ impl<'a> Stage<'a> {
             Some(Focus::Stream(id)) if watching == Some(id.as_str()) => return Pip::Watched,
             Some(Focus::Person(id)) => {
                 if let Some(person) = self.index(id)
-                    && self.participants[person].video.is_some()
+                    && self.filmed(&self.participants[person])
                 {
                     return Pip::Camera(person);
                 }
@@ -160,7 +178,7 @@ impl<'a> Stage<'a> {
         } else {
             self.participants
                 .iter()
-                .position(|person| !person.local && person.video.is_some())
+                .position(|person| !person.local && self.filmed(person))
                 .map_or(Pip::None, Pip::Camera)
         }
     }
@@ -437,6 +455,7 @@ mod tests {
         let stage = Stage {
             participants: &people,
             sharing: true,
+            video_off: None,
         };
         assert_eq!(stage.streams().collect::<Vec<_>>(), [1, 2]);
         assert_eq!(stage.before(), 3);
@@ -479,6 +498,7 @@ mod tests {
         let stage = Stage {
             participants: &people,
             sharing: false,
+            video_off: None,
         };
         let cy = Focus::Person("cy".into());
         assert_eq!(stage.pip(Some(&cy), Some("ana")), Pip::Camera(2));
@@ -502,5 +522,10 @@ mod tests {
             Pip::Shared
         );
         assert_eq!(sharing.pip_slot(Pip::Shared, None), Some(0));
+        // A camera this account turned off isn't the corner's.
+        let off = std::collections::BTreeSet::from(["cy".to_owned()]);
+        let stage = stage.video_off(&off);
+        assert!(!stage.filmed(&people[2]));
+        assert_eq!(stage.pip(Some(&cy), None), Pip::None);
     }
 }

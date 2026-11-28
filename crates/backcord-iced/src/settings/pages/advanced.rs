@@ -1,5 +1,6 @@
 //! Advanced: starting at sign-in, the tray, more windows,
-//! the GPU for drawing and for streams, and Developer Mode.
+//! the GPU for drawing and for streams, Developer Mode, and the pictures
+//! kept on disk.
 
 use iced::{Element, widget::text};
 
@@ -65,12 +66,59 @@ impl<'a> Page<'a> {
                 self.cx.layout.developer_mode,
                 Pref::DeveloperMode,
             ),
+            self.media_cache(),
             text(backcord_iced_kit::i18n::tr("Icons from Solar by 480 Design (CC BY 4.0), many of them adapted, and from Lucide (ISC)."))
                 .size(12)
                 .color(theme.faint)
                 .into(),
         ]);
         form::page(parts)
+    }
+
+    /// The pictures kept on disk: what they take, how much they may (a
+    /// quarter of it the thumbnails'), and Clear.
+    fn media_cache(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let usage = backcord_core::media_cache::usage();
+        let budget = backcord_core::media_cache::budget();
+        let sizes = backcord_core::media_cache::BUDGETS.map(|bytes| {
+            action(
+                theme,
+                size_text(bytes),
+                if bytes == budget {
+                    Kind::Primary
+                } else {
+                    Kind::Plain
+                },
+                Some(Message::Settings(Event::Pref(Pref::MediaBudget(bytes)))),
+            )
+            .small()
+            .into()
+        });
+        let taken = backcord_iced_kit::i18n::t(format!(
+            "{} in {} files",
+            size_text(usage.bytes + usage.legacy_bytes),
+            usage.files
+        ));
+        let clear = action(
+            theme,
+            backcord_iced_kit::i18n::tr("Clear cache"),
+            Kind::Danger,
+            (usage.bytes + usage.legacy_bytes > 0)
+                .then_some(Message::Settings(Event::Pref(Pref::ClearMedia))),
+        )
+        .small();
+        form::group([
+            form::heading(theme, backcord_iced_kit::i18n::tr("PICTURE CACHE")),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "Avatars, emoji, stickers and previews are kept on disk, so they show at once. A quarter of the space is the thumbnails' alone, so large previews never push them out; past it, the least lately shown go.",
+                ),
+            ),
+            form::buttons(sizes),
+            form::beside(text(taken).size(14).color(theme.text), clear),
+        ])
     }
 
     /// While the GPU setting differs from what draws now: when it takes
@@ -103,5 +151,32 @@ impl<'a> Page<'a> {
             text(words).size(14).color(theme.text),
             restart,
         ))
+    }
+}
+
+/// `bytes` as Settings shows a size: "512 MB", "1.5 GB".
+fn size_text(bytes: u64) -> String {
+    const MB: u64 = 1024 * 1024;
+    if bytes >= 1024 * MB {
+        let tenths = bytes * 10 / (1024 * MB);
+        if tenths.is_multiple_of(10) {
+            format!("{} GB", tenths / 10)
+        } else {
+            format!("{}.{} GB", tenths / 10, tenths % 10)
+        }
+    } else {
+        format!("{} MB", bytes.div_ceil(MB))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sizes_read_as_settings_shows_them() {
+        assert_eq!(super::size_text(0), "0 MB");
+        assert_eq!(super::size_text(1), "1 MB");
+        assert_eq!(super::size_text(512 * 1024 * 1024), "512 MB");
+        assert_eq!(super::size_text(1024 * 1024 * 1024), "1 GB");
+        assert_eq!(super::size_text(1536 * 1024 * 1024), "1.5 GB");
     }
 }

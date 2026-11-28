@@ -3,7 +3,7 @@
 
   scripts/ui-session start [--discord [--fake-args '--servers 3 --dms 50']]
                            [--size 1120x760] [--renderer software|gpu] [--tray]
-                           [--zoom 1.2] [--cursor [SIZE]] [--desktop] [--profile fast|measure]
+                           [--zoom 1.2] [--corners 100] [--cursor [SIZE]] [--desktop] [--profile fast|measure]
                            [--refresh 60]
                            [--bin PATH | --no-build]
                            [-- BACKCORD_ARGS...]
@@ -24,6 +24,7 @@ The display is the window's size, so coordinates are window coordinates (but see
 which BACKCORD's tray icon registers with; without it there is no tray.
 --zoom opens BACKCORD zoomed to one of its levels, as Ctrl and + would, with the
 level in its layout.json: 0.5 to 1.5 in steps of 0.05, then to 2 in 0.1.
+--corners opens BACKCORD with Appearance's corner roundness at that percent (0 to 200).
 --desktop runs Weston's desktop shell instead of its kiosk shell, which makes the
 window full screen: the window can then be moved, resized and maximized, as for
 BACKCORD's own title bar on Linux. The display is then 240x160 larger than --size,
@@ -212,10 +213,11 @@ def start(args):
             if entry.name not in ('backcord', 'tray-host', 'record-host', 'build.log', 'videos'):
                 shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
     STATE.mkdir(parents=True, exist_ok=True)
-    if args.zoom is not None:
-        # BACKCORD reads the level from its layout at start (crates/backcord-iced/src/layout.rs).
+    kept = {key: value for key, value in (('zoom', args.zoom), ('corners', args.corners)) if value is not None}
+    if kept:
+        # BACKCORD reads the level and the corners from its layout at start (crates/backcord-iced/src/layout.rs).
         (STATE / 'data').mkdir()
-        (STATE / 'data/layout.json').write_text(json.dumps({'zoom': args.zoom}))
+        (STATE / 'data/layout.json').write_text(json.dumps(kept))
     if args.bin:
         shutil.copy2(args.bin, STATE / 'backcord')
     if not (args.bin or args.no_build):
@@ -301,6 +303,8 @@ starting.add_argument('--desktop', action='store_true', help="Weston's desktop s
 starting.add_argument('--refresh', type=refresh_rate, default=60.0, metavar='HZ',
                       help="the display's refresh rate, 60 unless given; see above")
 starting.add_argument('--zoom', type=zoom_level, help="open BACKCORD zoomed to this level, such as 1.2")
+starting.add_argument('--corners', type=int, choices=range(0, 201), metavar='0..200',
+                      help="open BACKCORD with Appearance's corner roundness at this percent")
 starting.add_argument('--cursor', type=int, nargs='?', const=24, metavar='SIZE',
                       help='show the pointer, this many pixels tall (24)')
 binary = starting.add_mutually_exclusive_group()

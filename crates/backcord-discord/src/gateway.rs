@@ -59,6 +59,7 @@ const STREAM_CREATE: u64 = 18;
 const STREAM_DELETE: u64 = 19;
 const STREAM_WATCH: u64 = 20;
 const STREAM_SET_PAUSED: u64 = 22;
+const REQUEST_DELETED_ENTITY_IDS: u64 = 30;
 const REQUEST_SOUNDBOARD_SOUNDS: u64 = 31;
 const GUILD_SUBSCRIPTIONS_BULK: u64 = 37;
 const REQUEST_CHANNEL_INFO: u64 = 43;
@@ -280,12 +281,14 @@ async fn open(url: &str) -> Result<Socket> {
 
 impl Gateway {
     /// Connects and identifies with `presence`, see
-    /// [`crate::settings::presence`], returning the gateway and the READY
-    /// payload. Refuses with [`TooManyIdentifies`] when `reconnects` has
-    /// identified too often.
+    /// [`crate::settings::presence`], and `client_state`, what BACKCORD
+    /// already has, see [`crate::service::ClientState`], returning the
+    /// gateway and the READY payload. Refuses with [`TooManyIdentifies`]
+    /// when `reconnects` has identified too often.
     pub async fn connect(
         token: &str,
         presence: Value,
+        client_state: Value,
         reconnects: &mut Reconnects,
     ) -> Result<(Self, Value)> {
         let url = match client::test_server() {
@@ -298,25 +301,38 @@ impl Gateway {
             None => format!("{URL}{QUERY}"),
         };
         let limiter = Limiter::new(SEND_LIMIT, SEND_WINDOW);
-        Self::connect_to(&url, token, presence, reconnects, limiter).await
+        Self::connect_to(&url, token, presence, client_state, reconnects, limiter).await
     }
 
     /// Connects as [`Self::connect`] does, to a fake Discord at `url`.
     #[cfg(test)]
     pub(crate) async fn connect_at(url: &str, presence: Value) -> Result<(Self, Value)> {
         let limiter = Limiter::new(SEND_LIMIT, SEND_WINDOW);
-        Self::connect_to(url, "token", presence, &mut Reconnects::default(), limiter).await
+        let state = json!({"guild_versions": {}});
+        Self::connect_to(
+            url,
+            "token",
+            presence,
+            state,
+            &mut Reconnects::default(),
+            limiter,
+        )
+        .await
     }
 
     async fn connect_to(
         url: &str,
         token: &str,
         presence: Value,
+        client_state: Value,
         reconnects: &mut Reconnects,
         limiter: Limiter,
     ) -> Result<(Self, Value)> {
+        crate::startup::connecting();
+        let socket = open(url).await?;
+        crate::startup::opened();
         let mut connection = Connection {
-            socket: open(url).await?,
+            socket,
             inflater: Decompressor::default(),
             sequence: None,
             interval: Duration::from_secs(40),
@@ -329,8 +345,11 @@ impl Gateway {
             presences: Limiter::new(PRESENCE_LIMIT, presence_window()),
             presence: None,
             resumes: 0,
+            wire: 0,
+            json: 0,
         };
         connection.greeted().await?;
+        crate::startup::hello();
         reconnects.identify(Instant::now())?;
         let identify = json!({
             "token": token,
@@ -338,7 +357,7 @@ impl Gateway {
             "properties": client::identify_properties(),
             "presence": presence,
             "compress": false,
-            "client_state": {"guild_versions": {}},
+            "client_state": client_state,
         });
         connection.write(IDENTIFY, &identify).await?;
 
@@ -376,6 +395,14 @@ impl Gateway {
             }
         }
         anyhow!("the Discord gateway connection stopped")
+    }
+
+    /// Asks which of a server's channels, roles, emoji and stickers exist,
+    /// with the hashes of those BACKCORD has (see
+    /// [`crate::ready::Server::entity_hashes`]), for a partial server whose
+    /// deletes Discord couldn't say. DELETED_ENTITY_IDS answers.
+    pub async fn request_deleted_entities(&mut self, hashes: Value) -> Result<()> {
+        self.send(REQUEST_DELETED_ENTITY_IDS, hashes).await
     }
 
     /// Tells Discord this session's status and activities.
@@ -654,6 +681,10 @@ struct Connection {
     presence: Option<Value>,
     /// Resumes tried since Discord last confirmed one.
     resumes: u32,
+    /// What this connection received, in bytes as sent, and how long its
+    /// last payload was as JSON: what the startup line says of READY.
+    wire: u64,
+    json: u64,
 }
 
 impl Connection {
@@ -745,6 +776,7 @@ impl Connection {
                 let data = message.get_mut("d").map(Value::take).unwrap_or(Value::Null);
                 match event {
                     Event::Ready => {
+                        crate::startup::ready(self.wire, self.json);
                         if let Some(token) = crate::ready::auth_token(&data) {
                             token.clone_into(&mut self.token);
                         }
@@ -871,11 +903,15 @@ impl Connection {
                 .context("lost the connection to Discord's gateway")?;
             match message {
                 Message::Text(text) => {
+                    self.wire += text.len() as u64;
+                    self.json = text.len() as u64;
                     return serde_json::from_str(&text)
                         .context("could not understand Discord's gateway");
                 }
                 Message::Binary(data) => {
+                    self.wire += data.len() as u64;
                     if let Some(payload) = self.inflater.push(&data)? {
+                        self.json = self.inflater.last as u64;
                         return Ok(payload);
                     }
                 }
@@ -904,6 +940,8 @@ impl Connection {
 struct Decompressor {
     zstd: zstd_safe::DCtx<'static>,
     decompressed: Vec<u8>,
+    /// How long the last payload was, decompressed.
+    last: usize,
 }
 
 /// The most one payload may decompress to. READY is the largest, a few MiB
@@ -918,6 +956,7 @@ impl Default for Decompressor {
         Self {
             zstd: zstd_safe::DCtx::create(),
             decompressed: Vec::new(),
+            last: 0,
         }
     }
 }
@@ -966,6 +1005,7 @@ impl Decompressor {
                 return Err(error).context("could not understand Discord's gateway");
             }
         };
+        self.last = self.decompressed.len();
         self.decompressed.clear();
         if self.decompressed.capacity() > KEPT_BUFFER {
             self.decompressed = Vec::new();
@@ -1030,7 +1070,14 @@ mod tests {
         async fn session(&self, interval: Duration, limiter: Limiter) -> (Gateway, Peer) {
             let mut reconnects = Reconnects::default();
             let (connected, peer) = tokio::join!(
-                Gateway::connect_to(&self.url, "token", json!({}), &mut reconnects, limiter),
+                Gateway::connect_to(
+                    &self.url,
+                    "token",
+                    json!({}),
+                    json!({}),
+                    &mut reconnects,
+                    limiter
+                ),
                 async {
                     let mut peer = self.accept(interval).await;
                     assert_eq!(peer.command().await["op"], IDENTIFY);
@@ -1063,6 +1110,8 @@ mod tests {
             presences: Limiter::new(PRESENCE_LIMIT, presence_window()),
             presence: None,
             resumes: 0,
+            wire: 0,
+            json: 0,
         };
         let message = json!({
             "op": DISPATCH,
@@ -1264,10 +1313,17 @@ mod tests {
             std::future::pending::<()>().await;
         });
         let started = Instant::now();
-        let error = Gateway::connect_to(&url, "", json!({}), &mut Reconnects::default(), limiter())
-            .await
-            .err()
-            .unwrap();
+        let error = Gateway::connect_to(
+            &url,
+            "",
+            json!({}),
+            json!({}),
+            &mut Reconnects::default(),
+            limiter(),
+        )
+        .await
+        .err()
+        .unwrap();
         assert!(error.to_string().contains("didn't answer"), "{error:#}");
         assert!(started.elapsed() < IO_TIMEOUT * 2);
         silent.abort();
@@ -1280,10 +1336,17 @@ mod tests {
             let _socket = tokio_tungstenite::accept_async(stream).await.unwrap();
             std::future::pending::<()>().await;
         });
-        let error = Gateway::connect_to(&url, "", json!({}), &mut Reconnects::default(), limiter())
-            .await
-            .err()
-            .unwrap();
+        let error = Gateway::connect_to(
+            &url,
+            "",
+            json!({}),
+            json!({}),
+            &mut Reconnects::default(),
+            limiter(),
+        )
+        .await
+        .err()
+        .unwrap();
         assert!(error.to_string().contains("didn't greet"), "{error:#}");
         silent.abort();
     }
@@ -1443,7 +1506,14 @@ mod tests {
             timeout(Duration::from_millis(200), peer.socket.next()).await
         };
         let (connected, sent) = tokio::join!(
-            Gateway::connect_to(&discord.url, "", json!({}), &mut reconnects, limiter()),
+            Gateway::connect_to(
+                &discord.url,
+                "",
+                json!({}),
+                json!({}),
+                &mut reconnects,
+                limiter()
+            ),
             accept,
         );
         let error = connected.err().unwrap();

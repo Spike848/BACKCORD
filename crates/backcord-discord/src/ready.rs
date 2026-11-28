@@ -259,6 +259,13 @@ pub struct Server {
     /// start learns afresh.
     #[serde(skip)]
     pub unavailable: bool,
+    /// Its `version`, as the READY or GUILD_CREATE this was built from gave
+    /// it: what this copy holds at least, which the next IDENTIFY tells
+    /// Discord so that READY sends only what changed since. Events applied
+    /// since only bring it closer to now, and Discord's changes since this
+    /// version apply to it again as they did.
+    #[serde(default)]
+    pub version: Option<u64>,
 }
 
 /// A server's custom emoji.
@@ -1859,6 +1866,7 @@ pub fn server(guild: &Value) -> Option<Server> {
             .as_str()
             .or_else(|| guild["properties"]["afk_channel_id"].as_str())
             .map(str::to_owned),
+        version: guild_version(guild),
         ..Default::default()
     };
     for role in guild["roles"].as_array().into_iter().flatten() {
@@ -1894,6 +1902,270 @@ pub fn server(guild: &Value) -> Option<Server> {
     threads.dedup_by(|later, earlier| later.id == earlier.id);
     server.threads = threads;
     Some(server)
+}
+
+/// A guild object's `version`, a number or, as Discord serializes it, a
+/// string, at its top or in its `properties`.
+pub fn guild_version(guild: &Value) -> Option<u64> {
+    [&guild["version"], &guild["properties"]["version"]]
+        .into_iter()
+        .find_map(|version| version.as_u64().or_else(|| version.as_str()?.parse().ok()))
+}
+
+/// Whether a guild object is partial: its `data_mode` says Discord left out
+/// what the version BACKCORD identified with already had, and its
+/// `partial_updates` hold what changed since. See
+/// <https://docs.discord.food/gateway/gateway-events#gateway-guild-object>.
+pub fn is_partial(guild: &Value) -> bool {
+    guild["data_mode"] == "partial"
+}
+
+impl Server {
+    /// This server brought up to a partial guild object: each list the
+    /// object carries in full replaces this one's, and the rest take its
+    /// `partial_updates`, changed items put in and deleted ids taken out.
+    /// What it leaves out, such as stage instances and scheduled events, stays
+    /// as this copy had it.
+    pub fn merge_partial(&self, guild: &Value) -> Server {
+        let mut server = self.clone();
+        server.unavailable = false;
+        server.my_timeout = None;
+        let Some(mut given) = self::server(guild) else {
+            return server;
+        };
+        if guild["member_count"].is_u64() {
+            server.member_count = given.member_count;
+        }
+        if guild["joined_at"].is_string() {
+            server.joined_at.clone_from(&given.joined_at);
+        }
+        let updates = &guild["partial_updates"];
+        let list = |name: &str| updates[name].as_array().into_iter().flatten();
+        let ids = |name: &str| {
+            updates[name]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+        };
+        if guild["channels"].is_array() {
+            server.text_channels = std::mem::take(&mut given.text_channels);
+            server.voice_channels = std::mem::take(&mut given.voice_channels);
+            server.categories = std::mem::take(&mut given.categories);
+            server.keep_names(self);
+        } else {
+            for channel in list("channels") {
+                server.put_channel(channel);
+            }
+            for id in ids("deleted_channel_ids") {
+                server.remove_channel(id);
+            }
+        }
+        if guild["roles"].is_array() {
+            server.roles = std::mem::take(&mut given.roles);
+            server.role_names = std::mem::take(&mut given.role_names);
+            server.role_colors = std::mem::take(&mut given.role_colors);
+            server.role_icons = std::mem::take(&mut given.role_icons);
+            server.role_emoji = std::mem::take(&mut given.role_emoji);
+            server.role_positions = std::mem::take(&mut given.role_positions);
+            server.mentionable_roles = std::mem::take(&mut given.mentionable_roles);
+            server.managed_roles = std::mem::take(&mut given.managed_roles);
+        } else {
+            for role in list("roles") {
+                server.put_role(role);
+            }
+            for id in ids("deleted_role_ids") {
+                server.remove_role(id);
+            }
+        }
+        if guild["emojis"].is_array() {
+            server.emojis = std::mem::take(&mut given.emojis);
+        } else if !updates["emojis"].is_null() || !updates["deleted_emoji_ids"].is_null() {
+            let changed = emojis(&updates["emojis"]);
+            let gone: HashSet<&str> = ids("deleted_emoji_ids").collect();
+            let mut kept: Vec<Emoji> = server
+                .emojis
+                .iter()
+                .filter(|emoji| {
+                    !gone.contains(emoji.id.as_str())
+                        && !changed.iter().any(|new| new.id == emoji.id)
+                })
+                .cloned()
+                .collect();
+            kept.extend(changed);
+            kept.sort_by_key(|emoji| emoji.name.to_lowercase());
+            server.emojis = Arc::new(kept);
+        }
+        if guild["stickers"].is_array() {
+            server.stickers = std::mem::take(&mut given.stickers);
+        } else if !updates["stickers"].is_null() || !updates["deleted_sticker_ids"].is_null() {
+            let changed = crate::stickers::parse_all(&updates["stickers"]);
+            let gone: HashSet<&str> = ids("deleted_sticker_ids").collect();
+            let mut kept: Vec<_> = server
+                .stickers
+                .iter()
+                .filter(|sticker| {
+                    !gone.contains(sticker.id.as_str())
+                        && !changed.iter().any(|new| new.id == sticker.id)
+                })
+                .cloned()
+                .collect();
+            kept.extend(changed);
+            server.stickers = Arc::new(kept);
+        }
+        // Discord lists the active threads this account is in, as in full.
+        if guild["threads"].is_array() {
+            server.threads = std::mem::take(&mut given.threads);
+        }
+        if guild["stage_instances"].is_array() {
+            server.stages = std::mem::take(&mut given.stages);
+        }
+        if guild["guild_scheduled_events"].is_array() {
+            server.events = std::mem::take(&mut given.events);
+        }
+        if !guild["premium_subscription_count"].is_null() {
+            server.boosts = given.boosts;
+        }
+        // Each thread's newest message, as the channels' unread states give.
+        for update in guild["channel_updates"].as_array().into_iter().flatten() {
+            let (Some(id), Some(last)) =
+                (update["id"].as_str(), update["last_message_id"].as_str())
+            else {
+                continue;
+            };
+            if let Some(thread) = server.thread_mut(id) {
+                thread.last_message = thread.last_message.max(snowflake(last));
+            }
+        }
+        if let Some(version) = given.version {
+            server.version = Some(version);
+        }
+        if guild["properties"].is_object() || guild["name"].is_string() {
+            server.tag = given.tag.take();
+            server.activity_feed = given.activity_feed;
+            server.take_properties(given, guild);
+        }
+        server
+    }
+
+    /// Takes the server's own fields from `update`, parsed from `data`, a
+    /// GUILD_UPDATE or a partial guild's properties.
+    pub fn take_properties(&mut self, update: Server, data: &Value) {
+        self.name = update.name;
+        self.icon = update.icon;
+        self.banner = update.banner;
+        // Every GUILD_UPDATE has its owner; a transfer changes it.
+        if update.owner_id.is_some() {
+            self.owner_id = update.owner_id;
+        }
+        self.premium_tier = update.premium_tier;
+        self.age_restricted = update.age_restricted;
+        self.role_icons_allowed = update.role_icons_allowed;
+        self.mfa_level = update.mfa_level;
+        self.default_level = update.default_level;
+        self.forwarding_disabled = update.forwarding_disabled;
+        self.verified = update.verified;
+        self.community = update.community;
+        self.rules_channel = update.rules_channel;
+        self.afk_channel = update.afk_channel;
+        // A GUILD_UPDATE may leave these out; that isn't zero boosts.
+        let given = |name: &str| !data[name].is_null() || !data["properties"][name].is_null();
+        if given("premium_subscription_count") {
+            self.boosts = update.boosts;
+        }
+        if given("premium_progress_bar_enabled") {
+            self.boost_bar = update.boost_bar;
+        }
+    }
+
+    /// The hashes of its channel, role, emoji and sticker ids, for
+    /// `Get Deleted Entity IDs Not Matching Hash` (op 30), which Discord
+    /// answers when a partial guild couldn't say what was deleted: each the
+    /// 32-bit Murmur3 of the ids in ascending order, joined by commas.
+    pub fn entity_hashes(&self) -> Value {
+        let hash = |ids: Vec<&str>| {
+            let mut ids: Vec<u64> = ids.into_iter().filter_map(|id| id.parse().ok()).collect();
+            ids.sort_unstable();
+            let joined: Vec<String> = ids.iter().map(u64::to_string).collect();
+            murmur3(joined.join(",").as_bytes()).to_string()
+        };
+        let channels = self
+            .text_channels
+            .iter()
+            .chain(&self.voice_channels)
+            .map(|channel| channel.id.as_str())
+            .chain(self.categories.keys().map(String::as_str))
+            .collect();
+        serde_json::json!({
+            "guild_id": self.id,
+            "channel_ids_hash": hash(channels),
+            "role_ids_hash": hash(self.roles.keys().map(String::as_str).collect()),
+            "emoji_ids_hash": hash(self.emojis.iter().map(|emoji| emoji.id.as_str()).collect()),
+            "sticker_ids_hash": hash(self.stickers.iter().map(|sticker| sticker.id.as_str()).collect()),
+        })
+    }
+
+    /// Keeps only the channels, roles, emoji and stickers DELETED_ENTITY_IDS
+    /// says exist; a list it leaves out matched. Says whether any went.
+    pub fn keep_entities(&mut self, data: &Value) -> bool {
+        let listed = |name: &str| -> Option<HashSet<&str>> {
+            Some(
+                data[name]
+                    .as_array()?
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect(),
+            )
+        };
+        let mut gone = Vec::new();
+        if let Some(channels) = listed("channels") {
+            gone.extend(
+                self.text_channels
+                    .iter()
+                    .chain(&self.voice_channels)
+                    .map(|channel| channel.id.clone())
+                    .chain(self.categories.keys().cloned())
+                    .filter(|id| !channels.contains(id.as_str())),
+            );
+        }
+        let changed = !gone.is_empty();
+        for id in &gone {
+            self.remove_channel(id);
+        }
+        let mut roles_gone = Vec::new();
+        if let Some(roles) = listed("roles") {
+            roles_gone.extend(
+                self.roles
+                    .keys()
+                    .filter(|id| !roles.contains(id.as_str()))
+                    .cloned(),
+            );
+        }
+        for id in &roles_gone {
+            self.remove_role(id);
+        }
+        let mut more = !roles_gone.is_empty();
+        if let Some(emojis) = listed("emojis")
+            && self
+                .emojis
+                .iter()
+                .any(|emoji| !emojis.contains(emoji.id.as_str()))
+        {
+            Arc::make_mut(&mut self.emojis).retain(|emoji| emojis.contains(emoji.id.as_str()));
+            more = true;
+        }
+        if let Some(stickers) = listed("stickers")
+            && self
+                .stickers
+                .iter()
+                .any(|sticker| !stickers.contains(sticker.id.as_str()))
+        {
+            Arc::make_mut(&mut self.stickers)
+                .retain(|sticker| stickers.contains(sticker.id.as_str()));
+            more = true;
+        }
+        changed || more
+    }
 }
 
 /// Reorders `list` to hold what was at each of `order` in turn, as
