@@ -1389,7 +1389,15 @@ pub struct Reorder {
     /// packets received since.
     first: Option<u64>,
     received: u64,
+    /// Packets in a row that came behind the ones handed on.
+    behind: u32,
 }
+
+/// This many packets in a row behind, none in step between them, aren't
+/// late ones: the sender's numbering is elsewhere, as a phone's camera
+/// starting again, or a first packet out of line, leave it. Waiting for the
+/// numbers to catch up would drop every packet, and show no picture.
+const RESTARTED: u32 = 32;
 
 struct Missing {
     since: std::time::Instant,
@@ -1420,12 +1428,27 @@ impl Reorder {
     }
 
     pub fn insert(&mut self, packet: Held, now: std::time::Instant) -> Arrival {
-        let sequence = self.extend(packet.sequence);
+        let mut sequence = self.extend(packet.sequence);
         let next = *self.next.get_or_insert(sequence);
         self.first.get_or_insert(sequence);
-        if sequence < next || self.held.contains_key(&sequence) {
+        if sequence < next {
+            self.behind += 1;
+            if self.behind < RESTARTED {
+                return Arrival::Late;
+            }
+            // Start again from this one.
+            tracing::info!(
+                behind = next - sequence,
+                "a stream's numbering moved back: starting again from it"
+            );
+            *self = Self::default();
+            sequence = self.extend(packet.sequence);
+            self.next = Some(sequence);
+            self.first = Some(sequence);
+        } else if self.held.contains_key(&sequence) {
             return Arrival::Late;
         }
+        self.behind = 0;
         self.received += 1;
         let recovered = self.missing.remove(&sequence).is_some();
         match self.highest {
@@ -1648,6 +1671,35 @@ pub fn sender_reports(mut rtcp: &[u8]) -> Vec<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_numbering_that_moves_back_starts_again_rather_than_dropping_everything() {
+        let held = |sequence: u16| Held {
+            payload_type: H264,
+            marker: true,
+            sequence,
+            timestamp: u32::from(sequence),
+            ssrc: 1,
+            payload: vec![1],
+            orientation: None,
+        };
+        let now = std::time::Instant::now();
+        let mut reorder = Reorder::default();
+        assert_eq!(reorder.insert(held(5000), now), Arrival::New);
+        assert_eq!(reorder.ready(now).0.len(), 1);
+        // A few late ones are only late.
+        assert_eq!(reorder.insert(held(4990), now), Arrival::Late);
+        assert_eq!(reorder.insert(held(5001), now), Arrival::New);
+        assert_eq!(reorder.ready(now).0.len(), 1);
+        // A whole run behind is the sender's numbering elsewhere.
+        let came: usize = (100..200)
+            .map(|sequence| {
+                reorder.insert(held(sequence), now);
+                reorder.ready(now).0.len()
+            })
+            .sum();
+        assert_eq!(came, 100 - (RESTARTED as usize - 1));
+    }
 
     #[test]
     fn reads_report_blocks() {
