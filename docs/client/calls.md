@@ -213,3 +213,13 @@ in view or in the corner, at the size it shows in the window's pixels
 the zoom), as a message's video and the camera's preview in Settings
 are; `Video` lays a frame out in those pixels, so one made at its tile's
 size is copied one to one.
+
+Upscale, ticked in a watched stream's right-click menu (Upscale) or in
+someone's voice menu while their camera or stream shows (Upscale Camera,
+Upscale Stream), is kept by the video's key for the run
+(`Call::upscaled`). While a frame of an upscaled source is drawn larger
+than it came, `video::upscaled` makes it at the size drawn, at most
+2560 by 1440, with libyuv's filter (bilinear growing) and sharpens it with
+an unsharp mask over each pixel's 3 by 3 neighbourhood, on the processor's
+threads in bands; it's drawn one to one, with either renderer. Each frame
+is made once; a source no longer upscaled lets its picture go.

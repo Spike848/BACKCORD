@@ -240,6 +240,14 @@ impl<'a> View<'a> {
         if !foot.is_empty() {
             body.push(buttons(foot));
         }
-        Some(self.cx.look.framed(body, NARROW, close))
+        // Each step slides in, as Phoenix's do (with its animations on).
+        let step = match dialog.step {
+            NewServerStep::Start => 0,
+            NewServerStep::About => 1,
+            NewServerStep::Template => 2,
+            NewServerStep::Customize => 3,
+        };
+        let body = crate::widgets::motion::slide(column(body).spacing(12), step);
+        Some(self.cx.look.framed([body], NARROW, close))
     }
 }

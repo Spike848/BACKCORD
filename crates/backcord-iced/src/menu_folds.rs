@@ -188,6 +188,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Upload
         | MenuAct::NewPoll
         | MenuAct::MuteStream
+        | MenuAct::Upscale
         | MenuAct::StopWatchingStream => Fold::Top,
         MenuAct::ViewReactions
         | MenuAct::NewThread

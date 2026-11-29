@@ -337,6 +337,143 @@ fn draw(draw: &mut iced_tiny_skia::video::Draw<'_>) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// Upscale
+
+/// The largest picture Upscale makes, in pixels.
+const UPSCALE_MOST: (u32, u32) = (2560, 1440);
+/// How strongly Upscale sharpens, in sixteenths of the difference from a
+/// pixel's neighbourhood.
+const SHARPEN: i32 = 10;
+
+/// An upscaled source's last picture: the frame it was made from, the size
+/// it was made at, and it.
+type Upscaled = (raster::Id, (u32, u32), Handle);
+
+thread_local! {
+    /// Each upscaled source's last picture: the frame it was made from, the
+    /// size it was made at, and it, so each frame is made once.
+    static UPSCALED: std::cell::RefCell<HashMap<String, Upscaled>> = Default::default();
+}
+
+/// `handle`, a frame of `size` from the source `key`, made at `to` (at
+/// most [`UPSCALE_MOST`], keeping its shape) with libyuv's filter, which is
+/// bilinear growing, and sharpened by an unsharp mask, so a low quality
+/// stream or camera shown large looks crisper than the renderer's own
+/// stretch. None when it wouldn't grow, or its pixels can't be read.
+fn upscaled(key: &str, handle: &Handle, size: (u32, u32), to: (u32, u32)) -> Option<Handle> {
+    let Handle::Rgba { id, pixels, .. } = handle else {
+        return None;
+    };
+    let shrink = f64::min(
+        1.0,
+        f64::min(
+            f64::from(UPSCALE_MOST.0) / f64::from(to.0.max(1)),
+            f64::from(UPSCALE_MOST.1) / f64::from(to.1.max(1)),
+        ),
+    );
+    let to = (
+        ((f64::from(to.0) * shrink) as u32).max(1),
+        ((f64::from(to.1) * shrink) as u32).max(1),
+    );
+    let (width, height) = size;
+    if to.0 <= width || to.1 <= height || pixels.len() < width as usize * height as usize * 4 {
+        return None;
+    }
+    if let Some(made) = UPSCALED.with_borrow(|made| {
+        made.get(key)
+            .filter(|(from, at, _)| from == id && *at == to)
+            .map(|(.., made)| made.clone())
+    }) {
+        return Some(made);
+    }
+    let mut grown = vec![0_u8; to.0 as usize * to.1 as usize * 4];
+    // SAFETY: libyuv reads `height` rows of `width` 4-byte pixels from the
+    // frame, which holds at least that many (checked above), and writes the
+    // whole of `grown`, `to.1` rows of `to.0` pixels; they don't overlap.
+    unsafe {
+        yuv::ARGBScaleClip(
+            pixels.as_ptr(),
+            (width * 4) as _,
+            width as _,
+            height as _,
+            grown.as_mut_ptr(),
+            (to.0 * 4) as _,
+            to.0 as _,
+            to.1 as _,
+            0,
+            0,
+            to.0 as _,
+            to.1 as _,
+            yuv::BOX,
+        );
+    }
+    sharpen(&mut grown, to.0 as usize, to.1 as usize, SHARPEN);
+    let made = Handle::from_rgba(to.0, to.1, grown);
+    UPSCALED.with_borrow_mut(|kept| {
+        kept.insert(key.to_owned(), (made.id(), to, made.clone()));
+        if let Some((from, ..)) = kept.get_mut(key) {
+            *from = *id;
+        }
+    });
+    Some(made)
+}
+
+/// Lets go of the upscaled pictures of sources no longer upscaled.
+pub fn keep_upscaled(upscaled: &std::collections::HashSet<String>) {
+    UPSCALED.with_borrow_mut(|kept| kept.retain(|key, _| upscaled.contains(key)));
+}
+
+/// Sharpens 4-byte pixels, `width` by `height`, with an unsharp mask: each
+/// of the first three bytes moves away from the average of its 3 by 3
+/// neighbourhood by `amount` sixteenths of the difference; the fourth, and
+/// the edge pixels, stay. Rows go to the processor's threads in bands.
+fn sharpen(pixels: &mut [u8], width: usize, height: usize, amount: i32) {
+    if width < 3 || height < 3 || pixels.len() < width * height * 4 {
+        return;
+    }
+    let source = pixels[..width * height * 4].to_vec();
+    let stride = width * 4;
+    let threads = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .clamp(1, 8);
+    let band = (height - 2).div_ceil(threads).max(1);
+    let source = &source;
+    std::thread::scope(|scope| {
+        // The rows between the first and last, in bands of `band` rows.
+        let inner = &mut pixels[stride..(height - 1) * stride];
+        for (index, rows) in inner.chunks_mut(band * stride).enumerate() {
+            scope.spawn(move || {
+                let first = 1 + index * band;
+                for (offset, row) in rows.chunks_exact_mut(stride).enumerate() {
+                    let y = first + offset;
+                    let (up, here, down) = (
+                        &source[(y - 1) * stride..y * stride],
+                        &source[y * stride..(y + 1) * stride],
+                        &source[(y + 1) * stride..(y + 2) * stride],
+                    );
+                    for x in 1..width - 1 {
+                        for channel in 0..3 {
+                            let at = x * 4 + channel;
+                            let sum: i32 = [up, here, down]
+                                .iter()
+                                .map(|line| {
+                                    i32::from(line[at - 4])
+                                        + i32::from(line[at])
+                                        + i32::from(line[at + 4])
+                                })
+                                .sum();
+                            let centre = i32::from(here[at]);
+                            let blur = sum / 9;
+                            row[at] = (centre + (centre - blur) * amount / 16).clamp(0, 255) as u8;
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
 // Finding new frames
 
 /// Where frames come from while they're on screen: each camera's feed, by
@@ -614,6 +751,9 @@ pub struct Video {
     /// A camera's placeholder's ground, which its first picture fades in
     /// over.
     fade: Option<Color>,
+    /// Upscale: drawn larger than it was made, each frame is made at the
+    /// size drawn and sharpened first ([`upscaled`]).
+    upscale: bool,
 }
 
 impl Video {
@@ -626,7 +766,15 @@ impl Video {
             corners: None,
             scale: 1.0,
             fade: None,
+            upscale: false,
         }
+    }
+
+    /// Upscaled while it's drawn larger than its frames come, as a low
+    /// quality stream or camera in a large tile; see [`upscaled`].
+    pub fn upscale(mut self, upscale: bool) -> Self {
+        self.upscale = upscale;
+        self
     }
 
     /// Its first picture fades in over `ground`, as a camera's does over
@@ -954,6 +1102,19 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 );
             }
         }
+        // Upscaled, a frame drawn larger than it came is drawn one to one,
+        // made at its drawn size and sharpened.
+        let handle = if self.upscale && scale > 1.0 && !cut {
+            upscaled(
+                &self.key,
+                &handle,
+                size,
+                (drawn_width as u32, drawn_height as u32),
+            )
+            .unwrap_or(handle)
+        } else {
+            handle
+        };
         // Zoomed, the picture is cut at its tile.
         if cut {
             renderer.start_layer(shown);
@@ -1024,6 +1185,34 @@ impl<'a, M: 'a> From<Video> for Element<'a, M> {
 #[cfg(test)]
 mod frame_tests {
     use super::*;
+
+    /// Upscale's sharpening leaves a flat picture as it is and deepens an
+    /// edge, the edge pixels and the fourth byte untouched.
+    #[test]
+    fn sharpening_deepens_edges_and_leaves_flat_ground() {
+        let (width, height) = (6, 5);
+        let mut flat = vec![100_u8; width * height * 4];
+        sharpen(&mut flat, width, height, SHARPEN);
+        assert!(flat.iter().all(|byte| *byte == 100));
+        // Dark on the left half, light on the right.
+        let mut edge: Vec<u8> = (0..height)
+            .flat_map(|_| {
+                (0..width).flat_map(|x| {
+                    if x < 3 {
+                        [50, 50, 50, 255]
+                    } else {
+                        [200, 200, 200, 255]
+                    }
+                })
+            })
+            .collect();
+        sharpen(&mut edge, width, height, SHARPEN);
+        let at = |x: usize, y: usize| edge[(y * width + x) * 4];
+        assert!(at(2, 2) < 50, "the dark side darker at the edge");
+        assert!(at(3, 2) > 200, "the light side lighter");
+        assert_eq!(at(0, 2), 50, "the edge pixels stay");
+        assert_eq!(edge[(2 * width + 2) * 4 + 3], 255, "the fourth byte stays");
+    }
 
     fn fresh(key: &str, time: Option<u64>) -> Fresh {
         Fresh {

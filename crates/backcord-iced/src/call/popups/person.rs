@@ -226,6 +226,27 @@ pub(in crate::call) fn open_voice_menu(
             },
         );
     }
+    // Their camera and stream, while they show, can be upscaled from here:
+    // drawn larger than they come, each frame is made at its drawn size and
+    // sharpened.
+    for (video, label) in [
+        (
+            person.clone(),
+            backcord_iced_kit::i18n::tr("Upscale Camera"),
+        ),
+        (
+            format!("stream:{person}"),
+            backcord_iced_kit::i18n::tr("Upscale Stream"),
+        ),
+    ] {
+        if app.video.has(&video) {
+            rows.push(MenuRow {
+                key: video.clone(),
+                check: Check::Box(app.call.upscaled.contains(&video)),
+                ..MenuRow::plain(MenuAct::Upscale, label)
+            });
+        }
+    }
     if rows.is_empty() && volumes.is_none() {
         return Task::none();
     }

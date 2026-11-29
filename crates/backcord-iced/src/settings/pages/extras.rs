@@ -32,6 +32,147 @@ pub enum Extra {
     FakeNitro,
     BadgeSpoofer,
     AutoDelete,
+    AutoVoiceStatus,
+    CustomActivity,
+}
+
+/// Hands Discord's side the Custom Activity: none while it's off.
+pub fn custom_activity(prefs: &crate::layout::Prefs) {
+    let on = prefs.custom_activity.unwrap_or(false);
+    backcord_core::extras::set_custom_activity(prefs.custom_activity_data.clone().filter(|_| on));
+}
+
+/// Custom Activity's texts, in the order `Pref::CustomActivityText`
+/// numbers them: each field's id, heading and placeholder.
+pub(super) const ACTIVITY_FIELDS: [(&str, &str, &str); 19] = [
+    (
+        "activity-app",
+        "APPLICATION ID",
+        "From the Developer Portal, for pictures",
+    ),
+    ("activity-name", "NAME", "The game or app it shows"),
+    ("activity-details", "DETAILS", "The first line"),
+    ("activity-details-url", "DETAILS LINK", "https://"),
+    ("activity-state", "STATE", "The second line"),
+    ("activity-state-url", "STATE LINK", "https://"),
+    ("activity-stream", "STREAM LINK", "https://twitch.tv/..."),
+    ("activity-start", "START", "HH:MM"),
+    ("activity-end", "END", "HH:MM"),
+    (
+        "activity-large",
+        "LARGE IMAGE",
+        "Its name in the application, or an address",
+    ),
+    (
+        "activity-large-text",
+        "LARGE IMAGE TEXT",
+        "Shown when pointed at",
+    ),
+    (
+        "activity-small",
+        "SMALL IMAGE",
+        "Its name in the application, or an address",
+    ),
+    (
+        "activity-small-text",
+        "SMALL IMAGE TEXT",
+        "Shown when pointed at",
+    ),
+    ("activity-button-one", "FIRST BUTTON", "Its text"),
+    ("activity-button-one-url", "FIRST BUTTON LINK", "https://"),
+    ("activity-button-two", "SECOND BUTTON", "Its text"),
+    ("activity-button-two-url", "SECOND BUTTON LINK", "https://"),
+    ("activity-party", "PARTY SIZE", "2"),
+    ("activity-party-max", "PARTY MAX", "4"),
+];
+
+/// Custom Activity's types, as Discord numbers them.
+const ACTIVITY_KINDS: [(&str, u8); 5] = [
+    ("Playing", 0),
+    ("Streaming", 1),
+    ("Listening", 2),
+    ("Watching", 3),
+    ("Competing", 5),
+];
+const ACTIVITY_TIMES: [&str; 4] = ["None", "Since it's set", "Time of day", "From start to end"];
+
+/// The text of Custom Activity's field at `field`.
+fn activity_text(data: Option<&backcord_core::extras::CustomActivity>, field: usize) -> &str {
+    let Some(data) = data else {
+        return "";
+    };
+    match field {
+        0 => &data.app_id,
+        1 => &data.name,
+        2 => &data.details,
+        3 => &data.details_url,
+        4 => &data.state,
+        5 => &data.state_url,
+        6 => &data.stream_url,
+        7 => &data.start,
+        8 => &data.end,
+        9 => &data.large_image,
+        10 => &data.large_text,
+        11 => &data.small_image,
+        12 => &data.small_text,
+        13 => &data.button_one,
+        14 => &data.button_one_url,
+        15 => &data.button_two,
+        16 => &data.button_two_url,
+        17 => &data.party_size,
+        18 => &data.party_max,
+        _ => "",
+    }
+}
+
+/// Writes `text` in Custom Activity's field at `field`; a party's
+/// numbers and the application's id keep only digits.
+pub(super) fn write_activity(
+    data: &mut backcord_core::extras::CustomActivity,
+    field: usize,
+    text: String,
+) {
+    let digits = |text: &str| {
+        text.chars()
+            .filter(char::is_ascii_digit)
+            .collect::<String>()
+    };
+    match field {
+        0 => data.app_id = digits(&text),
+        1 => data.name = text,
+        2 => data.details = text,
+        3 => data.details_url = text,
+        4 => data.state = text,
+        5 => data.state_url = text,
+        6 => data.stream_url = text,
+        7 => data.start = text,
+        8 => data.end = text,
+        9 => data.large_image = text,
+        10 => data.large_text = text,
+        11 => data.small_image = text,
+        12 => data.small_text = text,
+        13 => data.button_one = text,
+        14 => data.button_one_url = text,
+        15 => data.button_two = text,
+        16 => data.button_two_url = text,
+        17 => data.party_size = digits(&text),
+        18 => data.party_max = digits(&text),
+        _ => {}
+    }
+}
+
+/// Auto Voice Status's field's id.
+pub const AUTO_STATUS_FIELD: &str = "auto-voice-status";
+
+/// The status Auto Voice Status keeps: none while it's off or empty.
+pub fn auto_voice_status(prefs: &crate::layout::Prefs) -> Option<String> {
+    prefs
+        .auto_voice_status
+        .unwrap_or(false)
+        .then(|| prefs.auto_voice_status_text.clone())
+        .flatten()
+        .map(|status| status.trim().to_owned())
+        .filter(|status| !status.is_empty())
 }
 
 /// The dialog's width.
@@ -234,6 +375,8 @@ impl<'a> Page<'a> {
         let anti_disconnect = prefs.anti_disconnect.unwrap_or(false);
         let follow = prefs.follow_voice.unwrap_or(true);
         let auto_unmute = prefs.auto_unmute.unwrap_or(false);
+        let auto_status = prefs.auto_voice_status.unwrap_or(false);
+        let custom_activity = prefs.custom_activity.unwrap_or(false);
         let keep_nickname = prefs.keep_nickname.unwrap_or(false);
         let anti_group_call = prefs.anti_group_call.unwrap_or(false);
         let room_mode = prefs.room_mode.unwrap_or(false);
@@ -271,6 +414,20 @@ impl<'a> Page<'a> {
                 auto_unmute,
                 Pref::AutoUnmute(!auto_unmute),
                 None,
+            ),
+            self.plugin(
+                tr("Custom Activity"),
+                tr("Shows a Rich Presence you make on your profile: a game, a stream, music, a show or a match, with two lines, times, pictures, a party and two buttons."),
+                custom_activity,
+                Pref::CustomActivity(!custom_activity),
+                Some(Extra::CustomActivity),
+            ),
+            self.plugin(
+                tr("Auto Voice Status"),
+                tr("Whenever the status of the voice channel you're in is empty or changed, puts back the one you chose, with its emoji and formatting, where you may set it."),
+                auto_status,
+                Pref::AutoVoiceStatus(!auto_status),
+                Some(Extra::AutoVoiceStatus),
             ),
             self.plugin(
                 tr("Anti Nickname Change"),
@@ -723,6 +880,160 @@ impl<'a> Page<'a> {
                     tr("Badge Spoofer"),
                     tr(
                         "Shows the Discord badges you choose on your own profile, as if you had them. Only you see them, in BACKCORD on this computer: nothing is sent to Discord.",
+                    ),
+                    options,
+                )
+            }
+            Extra::AutoVoiceStatus => {
+                let colors = crate::field::Colors {
+                    ground: iced::Color::TRANSPARENT,
+                    text: theme.text,
+                    placeholder: theme.muted,
+                    selection: theme.selection,
+                };
+                let field = crate::field::Field::new(
+                    &self.s.auto_status,
+                    iced::widget::Id::new(AUTO_STATUS_FIELD),
+                    tr("What's going on in the channel?").to_owned(),
+                    |event| Message::Settings(Event::AutoStatus(event)),
+                    colors,
+                )
+                .size(14.0)
+                .lines(3.0)
+                .markdown()
+                .padding(iced::Padding::from([8.0, 10.0]));
+                let buttons = column![
+                    crate::composer::composer_button(
+                        self.cx,
+                        Icon::Smile,
+                        tr("Add an emoji"),
+                        20,
+                        theme.secondary,
+                        Some(Message::Format(crate::format::Event::AutoStatusEmoji)),
+                    ),
+                    crate::format::button(self.cx, crate::format::Target::AutoStatus),
+                ]
+                .spacing(2);
+                let (ground, edge) = (theme.sunken, theme.outline_field);
+                let written = self.s.auto_status.text();
+                let left = 500_i64 - written.chars().count() as i64;
+                let shown: Element<'a, Message> = match &self.s.auto_status_shown {
+                    Some(body) => self.cx.body_view(
+                        body,
+                        crate::profile::body::BIO_ROW,
+                        0,
+                        crate::markdown::Look {
+                            size: 14.0,
+                            line_height: 18.0,
+                            ink: theme.text,
+                        },
+                    ),
+                    None => text(tr("No status")).size(14).color(theme.muted).into(),
+                };
+                (
+                    tr("Auto Voice Status"),
+                    tr(
+                        "Whenever the status of the voice channel you're in is empty or changed, puts back the one you chose, with its emoji and formatting, where you may set it.",
+                    ),
+                    vec![
+                        form::heading(theme, tr("STATUS")),
+                        form::note(
+                            theme,
+                            tr(
+                                "Markdown and emoji, as in a message: select text and pick a style, or pick an emoji. It's set at most five times a minute, so someone changing it back doesn't start a fight.",
+                            ),
+                        ),
+                        container(
+                            row![
+                                field,
+                                container(buttons).padding(iced::Padding::ZERO.top(4).right(4))
+                            ]
+                            .spacing(2),
+                        )
+                        .height(90)
+                        .width(Length::Fill)
+                        .style(move |_| crate::style::outlined(ground, edge, 8.0))
+                        .into(),
+                        text(if left < 0 {
+                            backcord_iced_kit::i18n::t(format!("{} characters too many", -left))
+                        } else {
+                            backcord_iced_kit::i18n::t(format!("{left} characters left"))
+                        })
+                        .size(12)
+                        .color(if left < 0 { theme.danger } else { theme.muted })
+                        .into(),
+                        form::heading(theme, tr("HOW IT SHOWS")),
+                        shown,
+                    ],
+                )
+            }
+            Extra::CustomActivity => {
+                let kept = prefs.custom_activity_data.as_ref();
+                let data = kept.cloned().unwrap_or_default();
+                let field = |at: usize| -> Element<'a, Message> {
+                    let (id, heading, placeholder) = ACTIVITY_FIELDS[at];
+                    column![
+                        form::heading(theme, tr(heading)),
+                        form::field(theme, id, tr(placeholder), activity_text(kept, at))
+                            .padding([8.0, 10.0])
+                            .on_input(move |typed| pref(Pref::CustomActivityText(at, typed))),
+                    ]
+                    .spacing(6)
+                    .width(Length::Fill)
+                    .into()
+                };
+                let pair = |left: usize, right: usize| -> Element<'a, Message> {
+                    row![field(left), field(right)].spacing(12).into()
+                };
+                let kind = ACTIVITY_KINDS
+                    .iter()
+                    .position(|(_, kind)| *kind == data.kind)
+                    .unwrap_or(0);
+                let mut options = vec![
+                    form::note(
+                        theme,
+                        tr(
+                            "It shows while Activity Privacy shares the game you play, before a game's own. Pictures need an application's id, from discord.com/developers: an image's name in it, or an image's address. You can't see your own buttons, but others can.",
+                        ),
+                    ),
+                    field(1),
+                    form::heading(theme, tr("TYPE")),
+                    choices(
+                        theme,
+                        &ACTIVITY_KINDS.map(|(name, _)| tr(name)),
+                        kind,
+                        |at| pref(Pref::CustomActivityKind(ACTIVITY_KINDS[at].1)),
+                    ),
+                ];
+                if data.kind == 1 {
+                    options.push(field(6));
+                }
+                options.extend([
+                    pair(2, 3),
+                    pair(4, 5),
+                    form::heading(theme, tr("TIMES")),
+                    choices(
+                        theme,
+                        &ACTIVITY_TIMES.map(tr),
+                        usize::from(data.times.min(3)),
+                        |at| pref(Pref::CustomActivityTimes(at as u8)),
+                    ),
+                ]);
+                if data.times == 3 {
+                    options.push(pair(7, 8));
+                }
+                options.extend([
+                    field(0),
+                    pair(9, 10),
+                    pair(11, 12),
+                    pair(13, 14),
+                    pair(15, 16),
+                    pair(17, 18),
+                ]);
+                (
+                    tr("Custom Activity"),
+                    tr(
+                        "Shows a Rich Presence you make on your profile: a game, a stream, music, a show or a match, with two lines, times, pictures, a party and two buttons.",
                     ),
                     options,
                 )

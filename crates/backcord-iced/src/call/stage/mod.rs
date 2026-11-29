@@ -340,7 +340,9 @@ pub fn frame<'a>(
         // Every picture shows whole, bars beside it where its shape isn't
         // the tile's: only the wheel zooms it in.
         let camera = key != OWN_SCREEN && !key.starts_with("stream:") && !key.starts_with("clip:");
-        let mut video = Video::new(&app.video, key, Color::BLACK).scale(app.device_scale());
+        let mut video = Video::new(&app.video, key, Color::BLACK)
+            .scale(app.device_scale())
+            .upscale(app.call.upscaled.contains(key));
         // A camera's first picture fades in over its placeholder.
         if camera {
             video = video.fade_from(app.theme.raised);

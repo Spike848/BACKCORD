@@ -4593,3 +4593,50 @@ Coal black with an infernal red and ember glows.	Nero carbone, rosso infernale e
 Dark graphite with neon violet and electric magenta accents.	Grafite scuro, viola neon e accenti magenta elettrico.
 Obsidian black, satin gold and elegant surfaces.	Nero ossidiana, oro satinato e superfici eleganti.
 Cold black, ice blue and steel surfaces.	Nero freddo, blu ghiaccio e superfici acciaio.
+Upscale	Upscale
+Upscale Camera	Upscale videocamera
+Upscale Stream	Upscale stream
+Auto Voice Status	Stati automatici vocale
+Whenever the status of the voice channel you're in is empty or changed, puts back the one you chose, with its emoji and formatting, where you may set it.	Ogni volta che lo stato del canale vocale in cui sei è vuoto o viene cambiato, rimette quello che hai scelto, con le sue emoji e la formattazione, dove puoi impostarlo.
+What's going on in the channel?	Cosa succede nel canale?
+STATUS	STATO
+Markdown and emoji, as in a message: select text and pick a style, or pick an emoji. It's set at most five times a minute, so someone changing it back doesn't start a fight.	Markdown ed emoji, come in un messaggio: seleziona il testo e scegli uno stile, oppure scegli un'emoji. Viene impostato al massimo cinque volte al minuto, così chi lo cambia di nuovo non scatena una lotta.
+No status	Nessuno stato
+HOW IT SHOWS	COME SI VEDE
+{} characters left	{} caratteri rimasti
+{} characters too many	{} caratteri di troppo
+Pick an emoji for the channel's status.	Scegli un'emoji per lo stato del canale.
+Custom Activity	Attività personalizzata
+Shows a Rich Presence you make on your profile: a game, a stream, music, a show or a match, with two lines, times, pictures, a party and two buttons.	Mostra sul tuo profilo una Rich Presence creata da te: un gioco, una diretta, musica, uno show o una partita, con due righe, tempi, immagini, un gruppo e due pulsanti.
+It shows while Activity Privacy shares the game you play, before a game's own. Pictures need an application's id, from discord.com/developers: an image's name in it, or an image's address. You can't see your own buttons, but others can.	Si vede mentre Privacy attività condivide il gioco a cui giochi, prima di quello di un gioco. Le immagini richiedono l'ID di un'applicazione, da discord.com/developers: il nome di un'immagine al suo interno, oppure l'indirizzo di un'immagine. Non vedi i tuoi pulsanti, ma gli altri sì.
+TYPE	TIPO
+Competing	In gara
+TIMES	TEMPI
+Since it's set	Da quando è impostata
+Time of day	Ora del giorno
+From start to end	Dall'inizio alla fine
+APPLICATION ID	ID APPLICAZIONE
+From the Developer Portal, for pictures	Dal Developer Portal, per le immagini
+The game or app it shows	Il gioco o l'app che mostra
+DETAILS	DETTAGLI
+The first line	La prima riga
+DETAILS LINK	LINK DEI DETTAGLI
+STATE	STATO
+The second line	La seconda riga
+STATE LINK	LINK DELLO STATO
+STREAM LINK	LINK DELLA DIRETTA
+START	INIZIO
+END	FINE
+LARGE IMAGE	IMMAGINE GRANDE
+Its name in the application, or an address	Il suo nome nell'applicazione, o un indirizzo
+LARGE IMAGE TEXT	TESTO DELL'IMMAGINE GRANDE
+Shown when pointed at	Mostrato al passaggio del puntatore
+SMALL IMAGE	IMMAGINE PICCOLA
+SMALL IMAGE TEXT	TESTO DELL'IMMAGINE PICCOLA
+FIRST BUTTON	PRIMO PULSANTE
+Its text	Il suo testo
+FIRST BUTTON LINK	LINK DEL PRIMO PULSANTE
+SECOND BUTTON	SECONDO PULSANTE
+SECOND BUTTON LINK	LINK DEL SECONDO PULSANTE
+PARTY SIZE	MEMBRI DEL GRUPPO
+PARTY MAX	MASSIMO DEL GRUPPO

@@ -1154,7 +1154,9 @@ to remove it. The client never sends the bio, pronouns or banner to
 A bio's custom emoji are `<:name:id>` or `<a:name:id>`, as in a message.
 The editor shows each as its `:name:`, and saving writes a `:name:` back in
 Discord's form: the bio's own emoji first, then any server's this account is
-in. Discord decides whether the account may use it.
+in. Discord decides whether the account may use it. A custom emoji written
+or picked into the bio is kept with the bio's own, its picture asked for,
+so the card's preview shows it, still or moving, as it will once saved.
 
 Saving keeps the editor open, as Discord's does. Afterwards BACKCORD asks for
 the profile again, once, for the editor, and drops the profiles it kept of

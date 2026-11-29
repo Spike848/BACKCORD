@@ -14,7 +14,8 @@
 //! Performance's Phoenix animations on ([`set_phoenix`]) the timings of
 //! Discord's Phoenix client. Menus, tooltips, hovers and a channel
 //! switch show at once either way, as Phoenix's menus, message hovers and
-//! channel switches do.
+//! channel switches do; the soundboard's panel ([`Kind::Panel`]) and a
+//! dialog's steps ([`slide`]) move only with Phoenix's.
 
 use std::{
     cell::Cell,
@@ -54,6 +55,10 @@ pub enum Kind {
     /// A tile's ground changing colour as the pointer comes onto it
     /// (`open`) and leaves (`close`).
     Hover,
+    /// A panel opening above the control it's from, the soundboard's.
+    Panel,
+    /// A dialog going on to its next step, or back ([`slide`]).
+    Step,
 }
 
 /// How an animation of a [`Kind`] moves: eased out on a quadratic curve,
@@ -128,6 +133,16 @@ impl Kind {
             // their lit ground over about 130 ms, and back a little faster.
             (Kind::Hover, false) => even(Duration::ZERO, Duration::ZERO, 1.0),
             (Kind::Hover, true) => even(ms(130), ms(100), 1.0),
+            // BACKCORD's panels show at once, as its menus do; Phoenix's
+            // soundboard and activities grow from about 88% of their size
+            // over 130 ms, eased out, and go in 100.
+            (Kind::Panel, false) => even(Duration::ZERO, Duration::ZERO, 1.0),
+            (Kind::Panel, true) => even(ms(130), ms(100), 0.88),
+            // BACKCORD's steps change at once; Phoenix's Create a Server
+            // slides the next step in from the right over 190 ms, eased
+            // out, and the one before back in from the left.
+            (Kind::Step, false) => even(Duration::ZERO, Duration::ZERO, 1.0),
+            (Kind::Step, true) => even(ms(190), ms(190), 1.0),
         }
     }
 }
@@ -642,6 +657,86 @@ impl<M> Hooks<M> for Ground {
     }
 }
 
+/// `child`, a dialog's body on its step `step`: on another step it slides
+/// in over [`Kind::Step`]'s time, from the right for a later step and
+/// from the left for an earlier one, cut to its own bounds; at once
+/// unless Phoenix animations are on.
+pub fn slide<'a, M: 'a>(child: impl Into<Element<'a, M>>, step: u32) -> Element<'a, M> {
+    Wrap::new(child, Slide { step }).into()
+}
+
+/// What [`slide`] does to its child.
+struct Slide {
+    step: u32,
+}
+
+/// The step it was last drawn on, and since when it slides, and from
+/// which side.
+#[derive(Default)]
+struct SlideState {
+    step: Option<u32>,
+    since: Option<Instant>,
+    from_right: bool,
+}
+
+impl SlideState {
+    /// How far along the slide is at `now`: all the way when none.
+    fn shown(&self, now: Instant) -> f32 {
+        self.since
+            .map_or(1.0, |since| shown(since, now, Kind::Step.timing().open))
+    }
+}
+
+impl<M> Hooks<M> for Slide {
+    type State = SlideState;
+
+    fn update(
+        &mut self,
+        state: &mut SlideState,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+            if let Some(was) = state.step.filter(|was| *was != self.step) {
+                state.from_right = self.step > was;
+                state.since = (!Kind::Step.timing().open.is_zero()).then_some(*now);
+            }
+            state.step = Some(self.step);
+            if let Some(since) = state.since {
+                if now.saturating_duration_since(since) < Kind::Step.timing().open {
+                    shell.request_redraw();
+                } else {
+                    state.since = None;
+                }
+            }
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        state: &SlideState,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let shown = state.shown(Instant::now());
+        if shown >= 1.0 {
+            child(renderer);
+            return;
+        }
+        let side = if state.from_right { 1.0 } else { -1.0 };
+        let shift = side * at.bounds.width * (1.0 - shown);
+        renderer.with_layer(at.bounds, |renderer| {
+            renderer.with_transformation(Transformation::translate(shift, 0.0), |renderer| {
+                child(renderer);
+            });
+        });
+    }
+}
+
 /// How far around an icon the pointer starts its play: about the room
 /// between a call button's icon and its edge.
 const PLAY_REACH: f32 = 12.0;
@@ -796,6 +891,27 @@ mod tests {
         };
         assert_eq!(shrinking.length(), Duration::from_millis(75));
         assert_eq!(shrinking.height(start + Duration::from_millis(75)), 20.0);
+        set_phoenix(false);
+    }
+
+    #[test]
+    fn panels_and_steps_move_only_with_phoenixs_animations() {
+        assert_eq!(Kind::Panel.timing().open, Duration::ZERO);
+        assert_eq!(Kind::Step.timing().open, Duration::ZERO);
+        set_phoenix(true);
+        let panel = Kind::Panel.timing();
+        assert_eq!(panel.open, Duration::from_millis(130));
+        assert_eq!(panel.close, Duration::from_millis(100));
+        assert!((panel.from - 0.88).abs() < 1e-6);
+        assert_eq!(Kind::Step.timing().open, Duration::from_millis(190));
+        let start = Instant::now();
+        let sliding = SlideState {
+            step: Some(1),
+            since: Some(start),
+            from_right: true,
+        };
+        assert_eq!(sliding.shown(start), 0.0);
+        assert_eq!(sliding.shown(start + Duration::from_millis(190)), 1.0);
         set_phoenix(false);
     }
 

@@ -284,6 +284,13 @@ pub struct Prefs {
     pub follow_voice: Option<bool>,
     /// Auto Unmute (off unless turned on).
     pub auto_unmute: Option<bool>,
+    /// Auto Voice Status (off unless turned on), and the status it keeps,
+    /// as written: Markdown, custom emoji by their `:name:`.
+    pub auto_voice_status: Option<bool>,
+    pub auto_voice_status_text: Option<String>,
+    /// Custom Activity (off unless turned on), and what it shows.
+    pub custom_activity: Option<bool>,
+    pub custom_activity_data: Option<backcord_core::extras::CustomActivity>,
     /// Anti Nickname Change (off unless turned on).
     pub keep_nickname: Option<bool>,
     /// Anti Group Call (off unless turned on).
@@ -682,6 +689,7 @@ impl Layout {
             Action::HideNameplates(!self.prefs.nameplates.unwrap_or(true)),
             Action::AntiDisconnect(self.prefs.anti_disconnect.unwrap_or(false)),
             Action::AutoUnmute(self.prefs.auto_unmute.unwrap_or(false)),
+            Action::AutoVoiceStatus(crate::settings::auto_voice_status(&self.prefs)),
             Action::AntiGroupCall(self.prefs.anti_group_call.unwrap_or(false)),
             Action::HideMessageLinks(!self.prefs.message_link_previews.unwrap_or(true)),
             Action::SpoofBadges(self.prefs.badge_spoofer()),

@@ -732,6 +732,9 @@ pub struct AppState {
     pub anti_disconnect: bool,
     /// Auto Unmute is on; see [`Action::AutoUnmute`].
     pub auto_unmute: bool,
+    /// The status Auto Voice Status keeps, none while it's off; see
+    /// [`Action::AutoVoiceStatus`].
+    pub auto_voice_status: Option<String>,
     /// Anti Group Call is on; see [`Action::AntiGroupCall`].
     pub anti_group_call: bool,
     /// The Discord user Follow follows into voice; see
@@ -2792,6 +2795,10 @@ pub enum Action {
     /// Auto Unmute: a server mute or deafen of this account, in a Discord
     /// voice channel where it may mute or deafen members, is undone at once.
     AutoUnmute(bool),
+    /// Auto Voice Status: the status of the Discord voice channel this
+    /// account is in, where it may set it, is set to this one whenever it's
+    /// found empty or changed; none turns it off.
+    AutoVoiceStatus(Option<String>),
     /// Anti Group Call: a Discord group DM's calls don't ring, and a call
     /// going on in one leaves it, and the group with it, silently.
     AntiGroupCall(bool),
@@ -3031,6 +3038,12 @@ pub struct Application {
     /// The voice channel, server mute and server deafen Auto Unmute last
     /// saw this account with, so it acts once on each change.
     unmute_seen: Option<(String, bool, bool)>,
+    /// When Auto Voice Status set a channel's status lately, in ms: it stops
+    /// after a few in a minute, as someone keeps changing it back.
+    status_sets: Vec<u64>,
+    /// The voice channel and status Auto Voice Status last saw, so it acts
+    /// once on each change.
+    status_seen: Option<(String, Option<Arc<str>>)>,
     /// The group DMs Anti Group Call left, so it leaves each once.
     groups_left: HashSet<String>,
     /// The call this account is in got connected: one that ends with an
@@ -4748,10 +4761,7 @@ impl Application {
             }
             Action::EditProfile => self.edit_profile(),
             Action::EditServerProfile(place) => self.edit_server_profile(place),
-            Action::WriteProfile { field, text } => {
-                self.write_profile(field, text);
-                vec![]
-            }
+            Action::WriteProfile { field, text } => self.write_profile(field, text),
             Action::PickProfilePicture { kind, path } => self.pick_profile_picture(kind, path),
             Action::ResetProfilePicture(kind) => {
                 self.reset_profile_picture(kind);
@@ -5158,6 +5168,14 @@ impl Application {
                 self.unmute_seen = None;
                 self.unmute_myself()
             }
+            Action::AutoVoiceStatus(status) => {
+                self.state.auto_voice_status = status
+                    .map(|status| status.trim().to_owned())
+                    .filter(|status| !status.is_empty());
+                self.status_sets.clear();
+                self.status_seen = None;
+                self.keep_voice_status()
+            }
             Action::AntiGroupCall(on) => {
                 self.state.anti_group_call = on;
                 #[cfg(not(test))]
@@ -5387,6 +5405,7 @@ impl Application {
                 // One the call kept Follow from joining.
                 effects.extend(self.follow_into_voice());
                 effects.extend(self.unmute_myself());
+                effects.extend(self.keep_voice_status());
                 effects.extend(self.leave_group_calls());
                 return effects;
             }

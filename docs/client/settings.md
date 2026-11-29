@@ -218,7 +218,7 @@ closes; its error stays in it. Discord's protocol is in
 Extra Features (`pages/extras.rs`), under its own group at the foot of the
 column, has a card for each feature, its switch with what it does and its
 own choices under it while it's on, each kept in `layout.json`. All of
-them but Anti-Disconnect, Auto Unmute, Anti Nickname Change, Anti Group Call, Room mode, Auto Delete, Fake Nitro and Badge Spoofer start on, Message Logger with Log my own
+them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Anti Nickname Change, Anti Group Call, Room mode, Auto Delete, Fake Nitro and Badge Spoofer start on, Message Logger with Log my own
 messages, Silent Typing (not sharing this account's typing) and No Push To
 Talk included, and Stream Proof's button sits in the header bar, with
 Local Blur and Auto Stream Proof on:
@@ -246,6 +246,23 @@ Local Blur and Auto Stream Proof on:
   Auto Delete (`auto_delete`, off by default, and `auto_delete_after`, the
   place of its dialog's time, 5 minutes unless chosen): see
   [messages](../discord/messages.md#auto-delete).
+  Auto Voice Status (`auto_voice_status`, off by default, and
+  `auto_voice_status_text`): its dialog writes the status in the same field
+  as the bio's, Markdown shown as it's written, with the emoji picker's
+  button and the formatting panel's (`format::Target::AutoStatus`), up to
+  500 characters, and lays out how it shows under it, custom emoji as their
+  pictures; see [voice](../discord/voice.md#anti-disconnect-and-follow).
+  Custom Activity (`custom_activity`, off by default, and
+  `custom_activity_data`): its dialog writes the Rich Presence shown, as
+  Vencord's CustomRPC does: a name, a type (Playing, Streaming, Listening,
+  Watching, Competing), two lines with their links, a stream's address,
+  times (none, since it's set, the time of day, or from a start to an end
+  `HH:MM` today), an application's id with a large and a small image and
+  their texts, two buttons and a party's size. See
+  `backcord_discord::custom_activity`: it goes before what a game says over
+  Rich Presence and what detection finds, while sharing the game is on;
+  an image's name is the application's own Rich Presence image, an address
+  goes through Discord's media proxy (`/applications/{id}/external-assets`).
   Follow adds Follow, ticked while following them, to the menus of another
   Discord user, after Call: theirs in the member list, by a message, as a
   friend, and their voice menu in a channel's list or on a call's tile;

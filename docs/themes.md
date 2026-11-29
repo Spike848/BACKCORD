@@ -166,6 +166,11 @@ wheel's notch scrolls over 180 ms. On:
 - The rail's pill grows over 175 ms (opened or pointed at) and shrinks over
   75 ms.
 - A wheel's notch scrolls over 150 ms.
+- The soundboard's panel grows from 88% of its size over 130 ms as it
+  opens above its button, as Phoenix's soundboard and activities do; the
+  call's device and share menus still show at once.
+- Create a Server's steps slide: the next step comes in from the right
+  over 190 ms, the one before (Back) from the left, cut to the dialog.
 
 All of them ease out. Either way right-click menus and their submenus,
 tooltips, hovers and a channel switch show at once, and a card grows

@@ -32,8 +32,8 @@ pub(crate) use pages::Pref;
 pub use pages::SecurityEvent;
 pub use pages::message_size;
 pub use pages::{
-    app_pictures, auto_delete, blocked_pictures, emulate_platform, fake_nitro, network,
-    relationship_notifier,
+    app_pictures, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
+    emulate_platform, fake_nitro, network, relationship_notifier,
 };
 pub mod voice;
 
@@ -274,6 +274,10 @@ pub struct Settings {
     pub blocked_shown: usize,
     /// Extra Features: the feature whose settings' dialog is open.
     extra: Option<pages::Extra>,
+    /// Auto Voice Status's status as it's written in its dialog, and as it
+    /// shows: its Markdown laid out, its custom emoji as their pictures.
+    pub auto_status: crate::field::Draft,
+    auto_status_shown: Option<std::sync::Arc<crate::markdown::Body>>,
     /// What the desktop says of starting at sign-in and Discord's links,
     /// read as Settings opens and after each change.
     pub platform: Platform,
@@ -350,11 +354,60 @@ pub enum Event {
     Restart,
     /// Extra Features: a feature's settings' dialog opens, or closes.
     Extra(Option<pages::Extra>),
+    /// Auto Voice Status's field: what's typed in it, an emoji's `:name:`
+    /// picked into it at its caret, a style from the formatting panel.
+    AutoStatus(crate::field::Event),
+    AutoStatusInsert(String),
+    AutoStatusFormat(crate::format::Style),
     /// Something done on Connections or Authorized Apps.
     Linked(LinkedInput),
 }
 
 impl Settings {
+    /// Auto Voice Status's status written anew: kept, handed the core, and
+    /// shown.
+    fn auto_status_written(&mut self, written: String, cx: &mut Cx<'_>) {
+        self.show_auto_status(&written, cx);
+        self.pref(pages::Pref::AutoVoiceStatusText(written), cx);
+    }
+
+    /// Lays out how Auto Voice Status's status shows, its custom emoji, by
+    /// their `:name:`, as their pictures, which are asked for.
+    fn show_auto_status(&mut self, written: &str, cx: &mut Cx<'_>) {
+        if written.trim().is_empty() {
+            self.auto_status_shown = None;
+            return;
+        }
+        let mut used: Vec<backcord_core::chat::CustomEmoji> = Vec::new();
+        if written.contains(':') {
+            for emoji in cx
+                .client
+                .app
+                .emoji_sets()
+                .into_iter()
+                .flat_map(|set| set.emoji)
+            {
+                if written.contains(emoji.text.as_str())
+                    && !used.iter().any(|known| known.text == emoji.text)
+                {
+                    used.push(emoji);
+                }
+            }
+        }
+        let pictures: Vec<String> = used
+            .iter()
+            .map(|emoji| emoji.picture.clone())
+            .filter(|picture| !picture.is_empty())
+            .collect();
+        if !pictures.is_empty() {
+            cx.dispatch(Action::LoadPictures(pictures));
+        }
+        let link = crate::theme::rgb(cx.theme.link);
+        let mut body = crate::markdown::parse(written, &[], link, "auto-status", |_| true);
+        crate::markdown::with_emoji(&mut body, &used);
+        self.auto_status_shown = Some(std::sync::Arc::new(body));
+    }
+
     /// Settings as they open: the menus and the call's popups close under
     /// them, the keys go nowhere, and what the desktop says of the platform
     /// choices is read. [`Settings::show`] then shows a section.
@@ -467,8 +520,47 @@ impl Settings {
             }
             Event::CopiedDone => self.copied = false,
             Event::Extra(extra) => {
+                if extra == Some(pages::Extra::AutoVoiceStatus) {
+                    let written = cx
+                        .layout
+                        .prefs
+                        .auto_voice_status_text
+                        .clone()
+                        .unwrap_or_default();
+                    self.auto_status.reset(&written);
+                    self.show_auto_status(&written, cx);
+                }
                 self.extra = extra;
                 cx.touch();
+            }
+            Event::AutoStatus(event) => {
+                if let crate::field::Event::Edited(written, _) = event {
+                    self.auto_status_written(written, cx);
+                }
+            }
+            Event::AutoStatusInsert(inserted) => {
+                let draft = &self.auto_status;
+                let written = draft.text();
+                let at = draft.selected().unwrap_or_else(|| {
+                    let caret = draft.caret().min(written.len());
+                    caret..caret
+                });
+                let written = format!("{}{inserted}{}", &written[..at.start], &written[at.end..]);
+                draft.replace(&written, at.start + inserted.len());
+                self.auto_status_written(written, cx);
+                return iced::widget::operation::focus(iced::widget::Id::new(
+                    pages::AUTO_STATUS_FIELD,
+                ));
+            }
+            Event::AutoStatusFormat(style) => {
+                let draft = &self.auto_status;
+                let (written, selected) =
+                    crate::format::apply(style, &draft.text(), draft.selected(), draft.caret());
+                draft.replace_selecting(&written, selected);
+                self.auto_status_written(written, cx);
+                return iced::widget::operation::focus(iced::widget::Id::new(
+                    pages::AUTO_STATUS_FIELD,
+                ));
             }
             Event::Linked(input) => {
                 cx.dispatch(Action::Linked(input));

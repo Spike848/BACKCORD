@@ -174,6 +174,8 @@ pub struct Context {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MenuAct {
+    /// A camera's or stream's Upscale, by its video's key.
+    Upscale,
     AddReaction,
     ViewReactions,
     Edit,
@@ -870,6 +872,17 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             crate::call::mute_stream(app, &row.key, muted);
             focus
         }
+        MenuAct::Upscale => {
+            let on = ticked.unwrap_or(!app.call.upscaled.contains(&row.key));
+            if on {
+                app.call.upscaled.insert(row.key.clone());
+            } else {
+                app.call.upscaled.remove(&row.key);
+            }
+            crate::video::keep_upscaled(&app.call.upscaled);
+            app.dirty = true;
+            focus
+        }
         act => {
             let item = menu.item.clone().unwrap_or_default();
             self::act(app, act, item, menu.at, menu.place)
@@ -1047,6 +1060,7 @@ pub fn act(
         MenuAct::SearchSort
         | MenuAct::StopWatchingStream
         | MenuAct::MuteStream
+        | MenuAct::Upscale
         | MenuAct::Notify(_)
         | MenuAct::MuteDm(_)
         | MenuAct::ShowAll

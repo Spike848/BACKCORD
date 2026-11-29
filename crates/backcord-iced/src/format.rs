@@ -24,6 +24,8 @@ use crate::{
 pub enum Target {
     Writing(Writing),
     Bio,
+    /// Auto Voice Status's status, in its dialog in Settings.
+    AutoStatus,
 }
 
 /// The panel, while open: for which field, and where its button was
@@ -41,6 +43,8 @@ pub enum Event {
     Apply(Style),
     /// The bio's emoji button: the picker, beside it.
     BioEmoji,
+    /// Auto Voice Status's emoji button: the picker, beside it.
+    AutoStatusEmoji,
 }
 
 /// What the panel offers, in its order.
@@ -502,12 +506,23 @@ pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
                 crate::picker::Tab::Emoji,
             )
         }
+        Event::AutoStatusEmoji => {
+            let at = app.pressed.get();
+            crate::picker::open_picker(
+                app,
+                crate::picker::Target::AutoStatus(at),
+                crate::picker::Tab::Emoji,
+            )
+        }
         Event::Apply(style) => {
             let Some(open) = app.format.take() else {
                 return iced::Task::none();
             };
             match open.target {
                 Target::Bio => app.update(crate::profile::editor::format_bio(style)),
+                Target::AutoStatus => app.update(Message::Settings(
+                    crate::settings::Event::AutoStatusFormat(style),
+                )),
                 Target::Writing(which) => {
                     let draft = crate::composer::writing(app.ctx(), which);
                     let (written, selected) =

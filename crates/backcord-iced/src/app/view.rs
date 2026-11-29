@@ -143,11 +143,12 @@ impl App {
                 Target::React(_, at)
                 | Target::Status(at)
                 | Target::Poll(_, at)
-                | Target::Bio(at) => Place::new(shown, *at, 8.0).anchor(Anchor::Pointer),
+                | Target::Bio(at)
+                | Target::AutoStatus(at) => Place::new(shown, *at, 8.0).anchor(Anchor::Pointer),
             };
             if matches!(
                 picker.target,
-                Target::Status(_) | Target::Poll(..) | Target::Bio(_)
+                Target::Status(_) | Target::Poll(..) | Target::Bio(_) | Target::AutoStatus(_)
             ) {
                 over_dialogs = Some(place);
             } else {
@@ -169,7 +170,7 @@ impl App {
         if let Some(popup) = crate::call::popups::call_popup_view(self.ctx()) {
             layers = layers
                 .push(outside(Message::Call(crate::call::Event::Close), false))
-                .push(popup);
+                .push(self.popup(L(Layer::CallPopup), popup));
         }
         // Open, or closed and drawn going, as the tag's card below.
         if let Some(settings) = self.win.settings.get().or(self.win.settings.leaving()) {

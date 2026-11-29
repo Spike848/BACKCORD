@@ -281,6 +281,67 @@ impl Application {
         effects
     }
 
+    /// Auto Voice Status: the Discord server voice channel this account is
+    /// connected to, where it may set the channel's status, gets the status
+    /// chosen whenever it's found empty or another; once on each change, and
+    /// not after the fifth time in a minute, so someone changing it back
+    /// doesn't start a fight. Statuses are compared as the lists show them,
+    /// custom emoji by their `:name:`.
+    pub(super) fn keep_voice_status(&mut self) -> Vec<Effect> {
+        const TIMES: usize = 5;
+        const MINUTE: u64 = 60_000;
+        let Some(wanted) = self.state.auto_voice_status.clone() else {
+            return vec![];
+        };
+        let connected = self
+            .state
+            .voice
+            .active()
+            .then(|| self.state.voice.room.clone())
+            .flatten();
+        let seen = connected.and_then(|id| {
+            let room = self.state.rooms.iter().find(|room| {
+                room.id == id && room.voice && !room.direct && room.network == Network::Discord
+            })?;
+            Some((room.id.clone(), room.voice_status.clone()))
+        });
+        let Some((room, status)) = seen else {
+            self.status_seen = None;
+            return vec![];
+        };
+        let now_seen = (room.clone(), status.clone());
+        if self.status_seen.as_ref() == Some(&now_seen) {
+            return vec![];
+        }
+        self.status_seen = Some(now_seen);
+        let shown = crate::chat::named_emoji(&wanted).0;
+        if status.as_deref().map(str::trim) == Some(shown.trim())
+            || !self.may(&room, crate::chat::Permission::SetVoiceStatus)
+        {
+            return vec![];
+        }
+        let now = crate::clock::now_ms();
+        self.status_sets
+            .retain(|at| now.saturating_sub(*at) < MINUTE);
+        if self.status_sets.len() >= TIMES {
+            return vec![];
+        }
+        self.status_sets.push(now);
+        tracing::info!("Auto Voice Status: setting the voice channel's status");
+        // Its `:name:`s go out as Discord has custom emoji, as a message's.
+        let known: Vec<crate::chat::CustomEmoji> = self
+            .emoji_sets()
+            .into_iter()
+            .flat_map(|set| set.emoji)
+            .collect();
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::SetVoiceStatus {
+                room,
+                status: crate::chat::wire_emoji(&wanted, &known),
+            },
+        ))]
+    }
+
     /// Anti Group Call: a Discord group DM with a call going on, which a
     /// ringing call is too, is left at once: its call, if this account is in
     /// it here, then the group itself, silently, as Leave Group's dialog can.

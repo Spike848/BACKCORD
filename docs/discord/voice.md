@@ -813,6 +813,15 @@ menu. It acts once on each change Discord shows, and not after the fifth
 time in a minute, so a bot that keeps muting the account doesn't start a
 fight.
 
+With Auto Voice Status on (`Action::AutoVoiceStatus`, with the status
+written), the Discord server voice channel this account is connected to,
+where it may set the channel's status, gets that status whenever the lists
+show it empty or another (`Application::keep_voice_status`, after each
+list and voice change), with `PUT /channels/{id}/voice-status` as Set
+Channel Status does. Statuses are compared as the lists show them, custom
+emoji by their `:name:`, which go out in Discord's form as a message's do.
+It acts once on each change, and not after the fifth time in a minute.
+
 Follow (`Action::FollowVoice`) follows one Discord user: each time the
 lists show them in another server voice channel this account may join,
 which is in a server it shares with them, it leaves its call and joins

@@ -150,6 +150,9 @@ impl Popup {
             Some(Layer::Settings | Layer::ServerSettings | Layer::ChannelSettings) => {
                 motion::Kind::Screen
             }
+            // What opens from the call's controls: only the soundboard's
+            // panel grows (`call_popup_view`), the menus show at once.
+            Some(Layer::CallPopup) => motion::Kind::Panel,
             _ => motion::Kind::Popup,
         }
     }
@@ -188,7 +191,7 @@ struct Moving {
 
 impl Layer {
     /// Whether it opens as a popup, growing and its dim fading in
-    /// ([`Popup`]).
+    /// ([`Popup`]); the call's popups as a panel, without a dim.
     fn moves(self) -> bool {
         matches!(
             self,
@@ -219,6 +222,7 @@ impl Layer {
                 | Layer::TagCard
                 | Layer::Card
                 | Layer::RoleCard
+                | Layer::CallPopup
         )
     }
 

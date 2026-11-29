@@ -24,7 +24,10 @@ mod devices;
 mod discord;
 pub use discord::blocked_pictures;
 mod extras;
-pub use extras::{Extra, auto_delete, emulate_platform, fake_nitro, relationship_notifier};
+pub use extras::{
+    AUTO_STATUS_FIELD, Extra, auto_delete, auto_voice_status, custom_activity, emulate_platform,
+    fake_nitro, relationship_notifier,
+};
 mod games;
 mod linked;
 pub use linked::app_pictures;
@@ -117,6 +120,15 @@ pub enum Pref {
     /// How long after sending Auto Delete deletes, by its place in its
     /// dialog's times.
     AutoDeleteAfter(usize),
+    /// Auto Voice Status turned on or off, and its status written.
+    AutoVoiceStatus(bool),
+    AutoVoiceStatusText(String),
+    /// Custom Activity turned on or off, one of its texts written (by its
+    /// place in `extras::ACTIVITY_FIELDS`), its type and its times chosen.
+    CustomActivity(bool),
+    CustomActivityText(usize, String),
+    CustomActivityKind(u8),
+    CustomActivityTimes(u8),
     MessageLinkPreviews(bool),
     RelationshipNotifier(bool),
     /// One of Relationship Notifier's removals, by its place in its dialog.
@@ -578,6 +590,50 @@ impl Settings {
                 prefs.auto_delete_after = Some(index);
                 crate::settings::auto_delete(prefs);
                 cx.keep("auto_delete_after", index);
+            }
+            Pref::AutoVoiceStatus(on) => {
+                prefs.auto_voice_status = Some(on);
+                let wanted = crate::settings::auto_voice_status(prefs);
+                cx.dispatch(backcord_core::application::Action::AutoVoiceStatus(wanted));
+                cx.keep("auto_voice_status", on);
+            }
+            Pref::CustomActivity(on) => {
+                prefs.custom_activity = Some(on);
+                crate::settings::custom_activity(prefs);
+                cx.keep("custom_activity", on);
+            }
+            Pref::CustomActivityText(field, text) => {
+                let data = prefs
+                    .custom_activity_data
+                    .get_or_insert_with(Default::default);
+                extras::write_activity(data, field, text);
+                crate::settings::custom_activity(prefs);
+                let kept = prefs.custom_activity_data.clone();
+                cx.keep("custom_activity_data", kept);
+            }
+            Pref::CustomActivityKind(kind) => {
+                prefs
+                    .custom_activity_data
+                    .get_or_insert_with(Default::default)
+                    .kind = kind;
+                crate::settings::custom_activity(prefs);
+                let kept = prefs.custom_activity_data.clone();
+                cx.keep("custom_activity_data", kept);
+            }
+            Pref::CustomActivityTimes(times) => {
+                prefs
+                    .custom_activity_data
+                    .get_or_insert_with(Default::default)
+                    .times = times;
+                crate::settings::custom_activity(prefs);
+                let kept = prefs.custom_activity_data.clone();
+                cx.keep("custom_activity_data", kept);
+            }
+            Pref::AutoVoiceStatusText(text) => {
+                prefs.auto_voice_status_text = Some(text.clone());
+                let wanted = crate::settings::auto_voice_status(prefs);
+                cx.dispatch(backcord_core::application::Action::AutoVoiceStatus(wanted));
+                cx.keep("auto_voice_status_text", text);
             }
             Pref::MessageLinkPreviews(on) => {
                 prefs.message_link_previews = Some(on);

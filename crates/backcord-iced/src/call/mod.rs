@@ -63,6 +63,10 @@ pub struct Glides {
 #[derive(Default)]
 pub struct Call {
     pub focus: Option<Focus>,
+    /// The cameras and streams upscaled from their menus, by their video's
+    /// key (a participant's id, or `stream:` and the streamer's), for this
+    /// run only.
+    pub upscaled: std::collections::HashSet<String>,
     /// Where each stage tile was last placed, to slide from when people
     /// come or go.
     pub glides: std::cell::RefCell<Glides>,
@@ -954,6 +958,8 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
         &key,
     ))
     .round() as u32;
+    let video = format!("stream:{user}");
+    let upscaled = app.call.upscaled.contains(&video);
     let rows = vec![
         MenuRow {
             key: user,
@@ -969,6 +975,11 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
             check: Check::Box(backcord_core::volume::stream_muted(&key)),
             separated: true,
             ..MenuRow::plain(MenuAct::MuteStream, tr("Mute"))
+        },
+        MenuRow {
+            key: video,
+            check: Check::Box(upscaled),
+            ..MenuRow::plain(MenuAct::Upscale, tr("Upscale"))
         },
     ];
     app.win.menu = Some(Menu {

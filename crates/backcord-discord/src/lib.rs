@@ -17,6 +17,7 @@ pub mod components;
 pub mod congestion;
 pub mod connections;
 pub mod cookies;
+pub mod custom_activity;
 mod dave;
 pub mod embed;
 pub mod event;

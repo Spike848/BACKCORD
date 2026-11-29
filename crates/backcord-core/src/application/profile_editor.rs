@@ -712,7 +712,7 @@ impl Application {
                 profile.bio = bio;
                 for found in emoji {
                     if !editor.bio_emoji.iter().any(|known| known.id == found.id) {
-                        editor.bio_emoji.push(found);
+                        editor.bio_emoji.push(pictured(found));
                     }
                 }
                 if unchanged(&editor.name, kept.map(|sent| sent.name.as_str())) {
@@ -794,8 +794,29 @@ impl Application {
         }
     }
 
-    pub(super) fn write_profile(&mut self, field: ProfileText, text: String) {
+    /// Writes a field; a custom emoji written or picked into the bio by its
+    /// `:name:` is kept with the bio's own and its picture asked for, so the
+    /// preview shows it, still or moving, as saving sends it.
+    pub(super) fn write_profile(&mut self, field: ProfileText, text: String) -> Vec<Effect> {
+        let named = if matches!(field, ProfileText::Bio) && text.contains(':') {
+            let known: Vec<crate::chat::CustomEmoji> = self
+                .emoji_sets()
+                .into_iter()
+                .flat_map(|set| set.emoji)
+                .collect();
+            crate::chat::named_emoji(&crate::chat::wire_emoji(&text, &known)).1
+        } else {
+            Vec::new()
+        };
+        let mut pictures = Vec::new();
         if let Some(editor) = self.state.edited_profile() {
+            for found in named {
+                if !editor.bio_emoji.iter().any(|known| known.id == found.id) {
+                    let found = pictured(found);
+                    pictures.push(found.picture.clone());
+                    editor.bio_emoji.push(found);
+                }
+            }
             *match field {
                 ProfileText::Name => &mut editor.name,
                 ProfileText::Pronouns => &mut editor.pronouns,
@@ -805,6 +826,11 @@ impl Application {
                 ProfileText::ThemeBottom => &mut editor.theme_bottom,
             } = text;
         }
+        pictures.retain(|picture| !picture.is_empty());
+        if pictures.is_empty() {
+            return vec![];
+        }
+        self.load_pictures(pictures)
     }
 
     /// Reads a picture chosen for the avatar or banner.
@@ -1017,4 +1043,18 @@ impl Application {
         }
         vec![Effect::OpenPage(NITRO_PAGE.into())]
     }
+}
+
+/// A bio's custom emoji with the address of its picture, which says whether
+/// it moves: Discord serves an animated emoji as a GIF, a still one as a PNG.
+fn pictured(mut emoji: crate::chat::CustomEmoji) -> crate::chat::CustomEmoji {
+    #[cfg(feature = "discord")]
+    if emoji.picture.is_empty() {
+        emoji.picture = backcord_discord::ready::custom_emoji(
+            &emoji.id,
+            emoji.animated,
+            crate::chat::EMOJI_PICTURE_SIZE,
+        );
+    }
+    emoji
 }

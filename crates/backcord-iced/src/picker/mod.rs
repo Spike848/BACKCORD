@@ -47,6 +47,8 @@ pub enum Target {
     /// The bio being written in the profile editor, beside its emoji
     /// button.
     Bio(Point),
+    /// Auto Voice Status's status, in its dialog, beside its emoji button.
+    AutoStatus(Point),
 }
 
 /// The expression picker's tabs, as Discord orders them.
@@ -590,6 +592,11 @@ pub fn place_emoji(app: &mut App, target: Target, key: String) -> Task<Message> 
         }
         Target::Status(_) => app.status.emoji(key),
         Target::Bio(_) => return app.update(crate::profile::editor::insert_in_bio(text)),
+        Target::AutoStatus(_) => {
+            return app.update(Message::Settings(crate::settings::Event::AutoStatusInsert(
+                text,
+            )));
+        }
         Target::Poll(index, _) => {
             crate::switcher::poll_draft_emoji(app, index, key);
             app.dirty = true;

@@ -31,18 +31,24 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.6.6
+## Novità della 1.6.7
 
-- **Telecamere intere**: una telecamera in verticale (o di qualsiasi forma
-  diversa dal riquadro) non viene più ingrandita da sola per riempirlo. Si
-  vede tutta, con le bande nere ai lati come gli stream, e si ingrandisce
-  solo con la rotellina del mouse.
-- **Avatar animati anche in basso a sinistra**: passando il mouse sulla
-  scheda del tuo account l'avatar animato si muove insieme alla decorazione,
-  come su Discord. Nei profili e nel pannello a destra dei messaggi diretti
-  avatar e banner animati girano in continuo.
-- **Dynamic Island** anche senza Spotify collegato: in chiamata compare con i
-  pulsanti della chiamata; il lettore resta solo con Spotify collegato.
+- **Upscale di stream e telecamere**: tasto destro su una stream che guardi
+  → **Upscale**, oppure dal menu di una persona → **Upscale videocamera** /
+  **Upscale stream**. Se arriva a bassa qualità e il riquadro è più grande,
+  ogni fotogramma viene ingrandito alla misura del riquadro e reso più
+  nitido, invece del solito sfocato.
+- **Attività personalizzata** (Funzioni aggiuntive): mostra sul profilo una
+  Rich Presence tua, come il plugin CustomRPC: nome, tipo (gioca, in
+  streaming, ascolta, guarda, in gara), due righe, tempi, immagini, gruppo e
+  due pulsanti.
+- **Stati automatici vocale** (Funzioni aggiuntive): quando lo stato del
+  canale vocale in cui sei è vuoto o qualcuno lo cambia, rimette il tuo, con
+  emoji e testo formattato scelti e visti in anteprima nelle impostazioni.
+- **Emoji nella bio**: nell'editor del profilo l'anteprima della bio mostra
+  le emoji, ferme e animate, anche quelle appena aggiunte.
+- **Animazioni Phoenix**: il pannello della soundboard si apre crescendo e i
+  passi di "Crea un server" scorrono di lato, come in Discord Phoenix.
 
 ## Cosa fa
 
@@ -88,6 +94,8 @@ e le opzioni avanzate dall'ingranaggio:
 | Avviso amicizie | Ti avvisa (notifica e scheda **Avvisi amicizie** nella posta in arrivo) quando qualcuno ti invia una richiesta d'amicizia o accetta la tua, quando un amico ti rimuove o ti blocca, una richiesta di amicizia viene rifiutata o ritirata, vieni rimosso da un gruppo o cacciato/bannato da un server (o il server viene eliminato); all'avvio segnala anche cosa è cambiato mentre BACKCORD era chiuso. Non segnala ciò che fai tu. Ogni tipo di avviso si attiva a parte |
 | Finto muto / finte cuffie mute | Dalla freccetta del microfono o delle cuffie: gli altri ti vedono mutato, ma parli e senti lo stesso |
 | Nitro finto | Senza Nitro puoi scegliere nel selettore le emoji di tutti i server (anche animate) e gli sticker degli altri server: quelli che non potresti usare partono come link alla loro immagine, mascherati come `[nome](https://…)` o nudi, con dimensione delle emoji a scelta. I link di emoji ricevuti si vedono come emoji nel testo. Nessun trucco sulla qualità dello streaming (spento di default) |
+| Attività personalizzata | Mostra sul profilo una Rich Presence creata da te: nome, tipo (gioca, in streaming, ascolta, guarda, in gara), due righe con link, tempi (da quando la imposti, ora del giorno o da un'ora a un'altra), immagini grande e piccola di un'applicazione (per nome o link), due pulsanti e gruppo. Si vede con la condivisione dell'attività attiva (spento di default) |
+| Stati automatici vocale | Quando lo stato del canale vocale in cui sei è vuoto o viene cambiato, rimette quello scelto, con emoji (anche animate) e testo formattato, se puoi impostarlo; al massimo 5 volte in un minuto (spento di default) |
 | Auto-smuta | Se un server ti silenzia o ti toglie l'audio in un canale vocale dove puoi silenziare e togliere l'audio ai membri, lo annulla subito; si ferma dopo 5 volte in un minuto (spento di default) |
 | Anti-cambio nickname | Se qualcun altro ti cambia o toglie il nickname in un server dove puoi cambiarlo tu, lo rimette com'era; vale anche per un cambio fatto da un altro tuo dispositivo (spento di default) |
 | Anti chiamata di gruppo | Le chiamate nei gruppi DM non squillano; quando ne parte una esci dalla chiamata e dal gruppo, senza il messaggio che sei uscito. Per chiamare tu un gruppo va spenta (spento di default) |

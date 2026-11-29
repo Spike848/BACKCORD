@@ -1,5 +1,5 @@
-//! The game this account shares: what a game says over Rich Presence, or
-//! else the game detection finds. The account's `show_current_game` setting
+//! The game this account shares: the Custom Activity chosen, else what a
+//! game says over Rich Presence, or else the game detection finds. The account's `show_current_game` setting
 //! turns both on and off; the custom status stays apart from them.
 
 use crate::{api::Api, service::Snapshot};
@@ -44,12 +44,13 @@ pub(crate) fn start(
         loop {
             if *shown.borrow_and_update() {
                 let detected = crate::game_detection::start(api.clone());
+                let custom = crate::custom_activity::start(api.clone());
                 #[cfg(any(target_os = "linux", windows))]
                 let rpc = crate::rpc::start(api.clone(), snapshots.clone());
                 #[cfg(not(any(target_os = "linux", windows)))]
                 let rpc = watch::channel(None).1;
                 tokio::select! {
-                    () = combine(rpc, detected, activity.clone()) => return,
+                    () = combine(custom, rpc, detected, activity.clone()) => return,
                     () = hidden(&mut shown) => {}
                 }
                 activity.send_replace(None);
@@ -76,16 +77,19 @@ async fn hidden(shown: &mut watch::Receiver<bool>) {
 }
 
 async fn combine(
+    mut custom: watch::Receiver<Activity>,
     mut rpc: watch::Receiver<Activity>,
     mut detected: watch::Receiver<Activity>,
     shown: watch::Sender<Activity>,
 ) {
+    let mut custom_open = true;
     let mut rpc_open = true;
     let mut detection_open = true;
     loop {
-        let next = rpc_open
-            .then(|| rpc.borrow().clone())
+        let next = custom_open
+            .then(|| custom.borrow().clone())
             .flatten()
+            .or_else(|| rpc_open.then(|| rpc.borrow().clone()).flatten())
             .or_else(|| detection_open.then(|| detected.borrow().clone()).flatten());
         shown.send_if_modified(|old| {
             if *old == next {
@@ -97,6 +101,7 @@ async fn combine(
         });
         tokio::select! {
             () = shown.closed() => return,
+            result = custom.changed(), if custom_open => custom_open = result.is_ok(),
             result = rpc.changed(), if rpc_open => rpc_open = result.is_ok(),
             result = detected.changed(), if detection_open => detection_open = result.is_ok(),
         }
@@ -123,7 +128,8 @@ mod tests {
         let (rpc, rpc_rx) = watch::channel(None);
         let (detected, detected_rx) = watch::channel(None);
         let (shown, mut receiver) = watch::channel(None);
-        let worker = tokio::spawn(combine(rpc_rx, detected_rx, shown));
+        let (custom, custom_rx) = watch::channel(None);
+        let worker = tokio::spawn(combine(custom_rx, rpc_rx, detected_rx, shown));
         let game = Arc::new(json!({"type":0,"name":"Game"}));
         detected.send_replace(Some(game.clone()));
         receiver.changed().await.unwrap();
@@ -134,6 +140,14 @@ mod tests {
         assert_eq!(receiver.borrow_and_update().as_ref(), Some(&rich));
         // A source that dies without clearing must not leave a stale activity.
         drop(rpc);
+        receiver.changed().await.unwrap();
+        assert_eq!(receiver.borrow_and_update().as_ref(), Some(&game));
+        // The Custom Activity goes before both.
+        let chosen = Arc::new(json!({"type":3,"name":"Show"}));
+        custom.send_replace(Some(chosen.clone()));
+        receiver.changed().await.unwrap();
+        assert_eq!(receiver.borrow_and_update().as_ref(), Some(&chosen));
+        custom.send_replace(None);
         receiver.changed().await.unwrap();
         assert_eq!(receiver.borrow_and_update().as_ref(), Some(&game));
         detected.send_replace(None);

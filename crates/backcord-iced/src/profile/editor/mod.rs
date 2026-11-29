@@ -317,6 +317,14 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
             &editor.bio,
             fallback.map(|own| &own.bio),
         )),
+        // Its custom emoji, written `:name:`, with their pictures, still or
+        // moving, as the profile shows them once saved.
+        bio_emoji: editor
+            .bio_emoji
+            .iter()
+            .chain(fallback.into_iter().flat_map(|own| &own.bio_emoji))
+            .cloned()
+            .collect(),
         created: fallback.and_then(|own| own.created.clone()),
         joined: fallback.and_then(|own| own.joined.clone()),
         server_name: text(fallback.map(|own| &own.server_name)),
