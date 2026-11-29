@@ -31,12 +31,15 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.7.0
+## Novità della 1.7.1
 
-- **Rientro in vocale**: se BACKCORD si riavvia, va in crash o viene chiuso
-  mentre sei in un canale vocale di un server, alla riapertura ti rimette in
-  quel canale appena Discord è collegato. Se esci tu dal canale se ne
-  dimentica. Si spegne da Funzioni aggiuntive.
+- **Immagini più nitide**: avatar, anteprime, emoji e GIF rimpicciolite non
+  sono più sfocate. BACKCORD le riduce con un filtro bicubico, come i
+  browser, invece di mediare blocchi di pixel.
+- **Avatar alla risoluzione dello schermo**: con lo zoom dell'interfaccia
+  diverso dal 100% gli avatar vengono preparati alla misura reale e non più
+  ingranditi. Nei profili si usa la copia grande dell'avatar (320 pixel),
+  come nell'app di Discord.
 
 ## Cosa fa
 

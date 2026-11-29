@@ -846,6 +846,19 @@ impl<'a> crate::ctx::Ctx<'a> {
         handle
     }
 
+    /// An avatar's picture drawn `pixels` across: the larger copy
+    /// ([`sharper`]) once it has come, for an avatar shown larger than the
+    /// usual one, else the usual.
+    fn avatar_picture(self, url: &str, pixels: u32) -> Option<Handle> {
+        if pixels > USUAL_AVATAR
+            && let Some(handle) =
+                sharper(url).and_then(|large| self.picture(&large, pixels, pixels, true))
+        {
+            return Some(handle);
+        }
+        self.picture(url, pixels, pixels, true)
+    }
+
     /// An avatar or icon: the picture once it has come, else initials on a
     /// tint; `opacity` fades both.
     pub fn avatar(
@@ -870,8 +883,10 @@ impl<'a> crate::ctx::Ctx<'a> {
         radius: f32,
         opacity: f32,
     ) -> Element<'a, Message> {
-        let pixels = size as u32;
-        if let Some(handle) = url.and_then(|url| self.picture(url, pixels, pixels, true)) {
+        // Made at the screen's own pixels, the display's scale and the zoom
+        // with it: made at the app's units, it would be stretched, and blur.
+        let pixels = (size * self.scale).round() as u32;
+        if let Some(handle) = url.and_then(|url| self.avatar_picture(url, pixels)) {
             return Pic::square(handle, size)
                 .radius(radius)
                 .opacity(opacity)
@@ -920,8 +935,8 @@ impl<'a> crate::ctx::Ctx<'a> {
             .and_then(|moving| self.moving(&moving, square, Rectangle::with_size(square), true));
         let mut layers = match moving {
             Some(moving) => {
-                let pixels = size as u32;
-                let still = url.and_then(|url| self.picture(url, pixels, pixels, true));
+                let pixels = (size * self.scale).round() as u32;
+                let still = url.and_then(|url| self.avatar_picture(url, pixels));
                 stack![
                     moving
                         .forever()
@@ -1020,5 +1035,38 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+}
+
+/// The size Discord's avatars are asked for (`backcord_discord::ready`).
+const USUAL_AVATAR: u32 = 128;
+/// The larger copy's, for a profile's avatar, as Discord's client asks.
+const SHARPER_AVATAR: u32 = 320;
+
+/// A larger copy of a Discord avatar, for one shown larger than the usual
+/// size: a profile's. None for other pictures.
+pub fn sharper(url: &str) -> Option<String> {
+    let usual = format!("size={USUAL_AVATAR}");
+    (url.contains("/avatars/") && url.contains(&usual))
+        .then(|| url.replace(&usual, &format!("size={SHARPER_AVATAR}")))
+}
+
+#[cfg(test)]
+mod sharper_tests {
+    #[test]
+    fn only_avatars_have_a_sharper_copy() {
+        assert_eq!(
+            super::sharper("https://cdn.discordapp.com/avatars/1/abc.webp?size=128").as_deref(),
+            Some("https://cdn.discordapp.com/avatars/1/abc.webp?size=320")
+        );
+        assert_eq!(
+            super::sharper("https://cdn.discordapp.com/guilds/2/users/1/avatars/abc.webp?size=128")
+                .as_deref(),
+            Some("https://cdn.discordapp.com/guilds/2/users/1/avatars/abc.webp?size=320")
+        );
+        assert_eq!(
+            super::sharper("https://cdn.discordapp.com/icons/2/abc.webp?size=128"),
+            None
+        );
     }
 }

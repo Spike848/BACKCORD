@@ -903,6 +903,8 @@ pub fn profile_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
     {
         let profile = shown.look.profile();
         urls.extend(profile.avatar.clone());
+        // Its larger copy, as a profile shows the avatar larger.
+        urls.extend(profile.avatar.as_deref().and_then(crate::pictures::sharper));
         // Its moving avatar, which the profile plays.
         urls.extend(profile.avatar.as_deref().and_then(chat::moving_banner));
         let decoration = cosmetics.decoration(profile.decoration.as_deref());

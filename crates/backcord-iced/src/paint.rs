@@ -103,6 +103,18 @@ pub fn fitted(source: &[u8], from: (u32, u32), to: (u32, u32), cover: bool) -> V
     let (sx, sy) = (crop_width / width as f32, crop_height / height as f32);
     // Straight pixels (the GPU's) are weighted by their alpha.
     let straight = crate::renderer::gpu();
+    // Made smaller: a bicubic filter, as browsers draw a picture smaller.
+    // Whole source pixels averaged blur a picture made a little smaller,
+    // such as a 128 px avatar drawn 106 px across.
+    if sx > 1.0 || sy > 1.0 {
+        return smaller(
+            source,
+            from,
+            to,
+            (crop_x, crop_y, crop_width, crop_height),
+            straight,
+        );
+    }
     let mut out = vec![0u8; (width * height * 4) as usize];
     let span = |start: f32, step: f32, index: u32, limit: u32| {
         let from = ((start + index as f32 * step) as u32).min(limit - 1);
@@ -530,9 +542,209 @@ impl NamePicture {
     }
 }
 
+/// Catmull-Rom's cubic, the bicubic filter that keeps edges sharp with
+/// little ringing.
+fn catmull_rom(t: f32) -> f32 {
+    let t = t.abs();
+    if t < 1.0 {
+        1.5 * t * t * t - 2.5 * t * t + 1.0
+    } else if t < 2.0 {
+        -0.5 * t * t * t + 2.5 * t * t - 4.0 * t + 2.0
+    } else {
+        0.0
+    }
+}
+
+/// For each of `count` output pixels along one side, the source pixels
+/// it's made of and their weights: `start` and `length` the part of the
+/// source shown, `limit` the source's side.
+fn taps(start: f32, length: f32, count: u32, limit: u32) -> Vec<(usize, Vec<f32>)> {
+    let step = length / count as f32;
+    // Made smaller, the filter widens with the step, so every source pixel
+    // counts.
+    let widen = step.max(1.0);
+    let reach = 2.0 * widen;
+    (0..count)
+        .map(|index| {
+            let centre = start + (index as f32 + 0.5) * step - 0.5;
+            let first = ((centre - reach).floor() as i64).max(0);
+            let last = ((centre + reach).ceil() as i64).min(i64::from(limit) - 1);
+            let mut weights: Vec<f32> = (first..=last)
+                .map(|at| catmull_rom((at as f32 - centre) / widen))
+                .collect();
+            let total: f32 = weights.iter().sum();
+            if total.abs() > f32::EPSILON {
+                weights.iter_mut().for_each(|weight| *weight /= total);
+            }
+            (first as usize, weights)
+        })
+        .collect()
+}
+
+/// [`fitted`] for a picture made smaller: `crop` (x, y, width, height)
+/// of `source` to `to`, by a bicubic filter, one side then the other.
+/// Straight pixels are weighted by their alpha, so see-through ones lend
+/// no colour; a much larger picture is first averaged down by a whole
+/// number, which costs little and blurs nothing.
+fn smaller(
+    source: &[u8],
+    from: (u32, u32),
+    to: (u32, u32),
+    crop: (f32, f32, f32, f32),
+    straight: bool,
+) -> Vec<u8> {
+    let (mut crop_x, mut crop_y, mut crop_width, mut crop_height) = crop;
+    let (width, height) = to;
+    let step = f32::min(crop_width / width as f32, crop_height / height as f32);
+    let whole = ((step / 2.0).floor() as u32).max(1);
+    let reduced;
+    let (source, (source_width, source_height)) = if whole > 1 {
+        let size = (from.0 / whole, from.1 / whole);
+        reduced = averaged(source, from, whole, straight);
+        crop_x /= whole as f32;
+        crop_y /= whole as f32;
+        crop_width /= whole as f32;
+        crop_height /= whole as f32;
+        (&reduced[..], size)
+    } else {
+        (source, from)
+    };
+    // In floats, premultiplied while filtered.
+    let mut pixels = Vec::with_capacity(source.len());
+    for pixel in source.chunks_exact(4) {
+        let alpha = f32::from(pixel[3]);
+        let colour = |channel: u8| {
+            if straight {
+                f32::from(channel) * alpha / 255.0
+            } else {
+                f32::from(channel)
+            }
+        };
+        pixels.extend([colour(pixel[0]), colour(pixel[1]), colour(pixel[2]), alpha]);
+    }
+    let across = taps(crop_x, crop_width, width, source_width);
+    let down = taps(crop_y, crop_height, height, source_height);
+    // Across each source row the output needs.
+    let rows_from = down.first().map_or(0, |(first, _)| *first);
+    let rows_to = down
+        .iter()
+        .map(|(first, weights)| first + weights.len())
+        .max()
+        .unwrap_or(0);
+    let mut middle = vec![0.0f32; (rows_to - rows_from) * width as usize * 4];
+    for row in rows_from..rows_to {
+        let line = &pixels[row * source_width as usize * 4..(row + 1) * source_width as usize * 4];
+        let out = &mut middle[(row - rows_from) * width as usize * 4..];
+        for (x, (first, weights)) in across.iter().enumerate() {
+            let mut sum = [0.0f32; 4];
+            for (offset, weight) in weights.iter().enumerate() {
+                let at = (first + offset) * 4;
+                for channel in 0..4 {
+                    sum[channel] += line[at + channel] * weight;
+                }
+            }
+            out[x * 4..x * 4 + 4].copy_from_slice(&sum);
+        }
+    }
+    let mut out = vec![0u8; (width * height * 4) as usize];
+    for (y, (first, weights)) in down.iter().enumerate() {
+        for x in 0..width as usize {
+            let mut sum = [0.0f32; 4];
+            for (offset, weight) in weights.iter().enumerate() {
+                let at = ((first + offset - rows_from) * width as usize + x) * 4;
+                for channel in 0..4 {
+                    sum[channel] += middle[at + channel] * weight;
+                }
+            }
+            let alpha = sum[3].clamp(0.0, 255.0);
+            let at = (y * width as usize + x) * 4;
+            for channel in 0..3 {
+                let value = if straight {
+                    if alpha > 0.0 {
+                        sum[channel] * 255.0 / alpha
+                    } else {
+                        0.0
+                    }
+                } else {
+                    // Premultiplied: no colour above its alpha.
+                    sum[channel].min(alpha)
+                };
+                out[at + channel] = value.clamp(0.0, 255.0).round() as u8;
+            }
+            out[at + 3] = alpha.round() as u8;
+        }
+    }
+    out
+}
+
+/// `source` averaged down by `whole` on each side, straight pixels
+/// weighted by their alpha.
+fn averaged(source: &[u8], from: (u32, u32), whole: u32, straight: bool) -> Vec<u8> {
+    let (width, height) = (from.0 / whole, from.1 / whole);
+    let mut out = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0u32; 4];
+            for row in y * whole..(y + 1) * whole {
+                let start = ((row * from.0 + x * whole) * 4) as usize;
+                for pixel in source[start..start + (whole * 4) as usize].chunks_exact(4) {
+                    let weight = if straight { u32::from(pixel[3]) } else { 1 };
+                    for channel in 0..3 {
+                        sum[channel] += u32::from(pixel[channel]) * weight;
+                    }
+                    sum[3] += u32::from(pixel[3]);
+                }
+            }
+            let count = whole * whole;
+            let colour_count = if straight { sum[3] } else { count };
+            let at = ((y * width + x) * 4) as usize;
+            for channel in 0..3 {
+                out[at + channel] = (sum[channel] + colour_count / 2)
+                    .checked_div(colour_count)
+                    .unwrap_or(0) as u8;
+            }
+            out[at + 3] = ((sum[3] + count / 2) / count) as u8;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_made_a_little_smaller_keeps_its_edges() {
+        // A hard black and white edge, 128 across, made 106: a cubic keeps
+        // it a pixel or two wide, where averaging whole pixels smeared it.
+        let mut source = Vec::new();
+        for _ in 0..128 {
+            for x in 0..128 {
+                let v = if x < 64 { 0 } else { 255 };
+                source.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let out = fitted(&source, (128, 128), (106, 106), true);
+        let row: Vec<u8> = out[..106 * 4]
+            .chunks_exact(4)
+            .map(|pixel| pixel[0])
+            .collect();
+        let grey = row.iter().filter(|&&v| v > 16 && v < 239).count();
+        assert!(grey <= 2, "the edge spreads over {grey} pixels: {row:?}");
+        assert_eq!(row[0], 0);
+        assert_eq!(row[105], 255);
+        // A flat picture stays flat, opaque, through both steps.
+        let flat = fitted(
+            &[40, 80, 120, 255].repeat(1000 * 1000),
+            (1000, 1000),
+            (106, 106),
+            true,
+        );
+        assert!(
+            flat.chunks_exact(4)
+                .all(|pixel| pixel == [40, 80, 120, 255])
+        );
+    }
 
     #[test]
     fn a_picture_cut_to_cover_keeps_its_middle() {
