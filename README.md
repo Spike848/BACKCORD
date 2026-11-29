@@ -31,42 +31,18 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.6.5
+## Novità della 1.6.6
 
-- **Un look nuovo, ispirato a Discord Phoenix**: icone ridisegnate in tutti i
-  temi e le animazioni di Phoenix (finestre, impostazioni, barra dei server,
-  pulsanti della chiamata), attive di base e da spegnere in Temi. Il pannello
-  in basso a sinistra è un'unica scheda con chiamata e account, la targhetta
-  arriva fino agli angoli, e i menu del tasto destro sono divisi in sezioni
-  che si chiudono.
-- **Quattro temi nuovi**: Inferno Red, Cyberpunk Purple, Premium Gold e Frost
-  Blue, ognuno col suo logo e i suoi colori anche nei cerchi di chi parla.
-  "Discord" diventa **Discord Phoenix**, coi colori presi dall'app; Vencord e
-  Testcord vanno in pensione. Scegliendo un tema predefinito tutta la sezione
-  Temi torna com'era.
-- **Editor del profilo** a tre colonne come su Discord, e **schermata di
-  accesso** nuova con l'accesso col codice QR e, sotto "oppure", **Accedi con
-  token**.
-- **Videochiamate**: mentre una telecamera arriva si vede l'animazione di
-  caricamento, poi il video compare in dissolvenza; i riquadri scivolano
-  quando qualcuno entra o esce; il bordo di chi parla segue gli angoli del
-  video. Col tasto destro su una persona c'è **Disattiva video**: smetti di
-  vederla e di riceverla, e la scelta resta.
-- **Stream**: nuova opzione **Mostra cursore**, anche a diretta in corso.
-- **Soundboard**: casella di ricerca per nome ed emoji.
-- **Account**: le sezioni Informazioni sull'account, Password e sicurezza e
-  Stato dell'account come su Discord, più **Collegamenti** e **App
-  autorizzate**.
-- **Inoltro dei messaggi**, regole **AutoMod**, **eventi programmati**,
-  **creare un server** da zero o da un modello, thread e forum più completi.
-- **Cornici del profilo** anche nel profilo a destra dei messaggi diretti, e
-  **avatar e banner animati** di nuovo in movimento.
-- **Cache delle immagini più leggera**, a due livelli come Phoenix: le
-  miniature non vengono più cancellate dalle immagini grandi, lo spazio usato
-  ha un tetto (da 256 MB a 4 GB) e in Avanzate c'è **Svuota cache**.
-- Correzioni: testi centrati nei pulsanti, intestazioni allineate, nomi e
-  bollini LIVE che restano dentro i riquadri, spunte bianche visibili, il file
-  di log che non si ferma più dopo 4 MB.
+- **Telecamere intere**: una telecamera in verticale (o di qualsiasi forma
+  diversa dal riquadro) non viene più ingrandita da sola per riempirlo. Si
+  vede tutta, con le bande nere ai lati come gli stream, e si ingrandisce
+  solo con la rotellina del mouse.
+- **Avatar animati anche in basso a sinistra**: passando il mouse sulla
+  scheda del tuo account l'avatar animato si muove insieme alla decorazione,
+  come su Discord. Nei profili e nel pannello a destra dei messaggi diretti
+  avatar e banner animati girano in continuo.
+- **Dynamic Island** anche senza Spotify collegato: in chiamata compare con i
+  pulsanti della chiamata; il lettore resta solo con Spotify collegato.
 
 ## Cosa fa
 
