@@ -31,6 +31,28 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
+## Novità della 1.6.9
+
+- **Telecamere che caricavano all'infinito**: se la numerazione del video di
+  qualcuno tornava indietro (visto con una videocamera da telefono), BACKCORD
+  scartava tutti i pacchetti e la cam non compariva mai. Ora riparte e il
+  video si vede.
+- **Emoji mentre scrivi**: le emoji personalizzate si vedono come immagini in
+  chat, modifica dei messaggi, thread, bio e stato vocale automatico, non più
+  come `:nome:`. Quelle con lo stesso nome si distinguono (`~1`, `~2`, col
+  server accanto) e viene inviata proprio quella scelta. Scrivendo `:nome:` a
+  mano, alla chiusura dei due punti diventa l'emoji.
+- **Stati automatici vocale** rifatti: anteprima, **stato senza emoji** (dove
+  manca il permesso per le emoji esterne), **modalità apprendimento** (imposti
+  lo stato a mano sul canale e viene copiato) e **canali esclusi**.
+- **Attività personalizzata**: anteprima della scheda come la vedono gli
+  altri, immagini incollando un link (per esempio Imgur) e pulsanti
+  cliccabili, con testo centrato. L'attività compare anche in Bacheca.
+- **Attività degli altri nei profili**: giochi, musica, dirette, show e gare
+  si vedono anche per chi non è tuo amico.
+- **Chiamata vocale a schermo intero**: la barra delle applicazioni non si
+  sovrappone più.
+
 ## Novità della 1.6.7
 
 - **Upscale di stream e telecamere**: tasto destro su una stream che guardi
@@ -38,15 +60,6 @@ cifrata.
   **Upscale stream**. Se arriva a bassa qualità e il riquadro è più grande,
   ogni fotogramma viene ingrandito alla misura del riquadro e reso più
   nitido, invece del solito sfocato.
-- **Attività personalizzata** (Funzioni aggiuntive): mostra sul profilo una
-  Rich Presence tua, come il plugin CustomRPC: nome, tipo (gioca, in
-  streaming, ascolta, guarda, in gara), due righe, tempi, immagini, gruppo e
-  due pulsanti.
-- **Stati automatici vocale** (Funzioni aggiuntive): quando lo stato del
-  canale vocale in cui sei è vuoto o qualcuno lo cambia, rimette il tuo, con
-  emoji e testo formattato scelti e visti in anteprima nelle impostazioni.
-- **Emoji nella bio**: nell'editor del profilo l'anteprima della bio mostra
-  le emoji, ferme e animate, anche quelle appena aggiunte.
 - **Animazioni Phoenix**: il pannello della soundboard si apre crescendo e i
   passi di "Crea un server" scorrono di lato, come in Discord Phoenix.
 
