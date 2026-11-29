@@ -53,16 +53,6 @@ cifrata.
 - **Chiamata vocale a schermo intero**: la barra delle applicazioni non si
   sovrappone più.
 
-## Novità della 1.6.7
-
-- **Upscale di stream e telecamere**: tasto destro su una stream che guardi
-  → **Upscale**, oppure dal menu di una persona → **Upscale videocamera** /
-  **Upscale stream**. Se arriva a bassa qualità e il riquadro è più grande,
-  ogni fotogramma viene ingrandito alla misura del riquadro e reso più
-  nitido, invece del solito sfocato.
-- **Animazioni Phoenix**: il pannello della soundboard si apre crescendo e i
-  passi di "Crea un server" scorrono di lato, come in Discord Phoenix.
-
 ## Cosa fa
 
 - Server, canali, messaggi diretti, thread, forum, sondaggi, reazioni, emoji e GIF,
