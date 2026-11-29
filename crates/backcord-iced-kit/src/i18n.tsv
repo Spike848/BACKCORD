@@ -4654,3 +4654,5 @@ Times	Tempi
 Buttons	Pulsanti
 Optional	Facoltativo
 Paste each picture's link, such as https://i.imgur.com/abc123.png.	Incolla il link di ogni immagine, per esempio https://i.imgur.com/abc123.png.
+Rejoin Voice	Rientro in vocale
+When BACKCORD restarts, crashes or is closed while you're in a server's voice channel, it joins that channel again as soon as Discord is connected. Leaving the channel yourself forgets it.	Se BACKCORD si riavvia, va in crash o viene chiuso mentre sei in un canale vocale di un server, ti ci rimette appena Discord è collegato. Se esci tu dal canale, se ne dimentica.

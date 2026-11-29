@@ -27,6 +27,13 @@ use serde::Deserialize;
 
 pub use backcord_core::layout_file::LAYOUT;
 
+/// A voice channel to join again, and whose.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LastVoice {
+    pub user: String,
+    pub room: String,
+}
+
 /// What this client reads of `layout.json`.
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
@@ -48,6 +55,10 @@ pub struct Layout {
     /// How calls are joined: unmuted unless turned off, and deafened.
     pub unmute_on_join: Option<bool>,
     pub deafen_on_join: bool,
+    /// The Discord server voice channel this account was in when BACKCORD
+    /// last closed, crashed or restarted, which it joins again; none once
+    /// it was left.
+    pub last_voice: Option<LastVoice>,
     /// Long messages fold to twelve lines, with Show more.
     pub collapse_long: bool,
     /// DMs pinned to the top of the list, by room id, the first pinned
@@ -281,6 +292,9 @@ pub struct Prefs {
     /// Anti-Disconnect (off unless turned on), and Follow in people's menus
     /// (on unless turned off).
     pub anti_disconnect: Option<bool>,
+    /// Rejoin Voice: the voice channel left open at a restart or a crash is
+    /// joined again (on unless turned off).
+    pub rejoin_voice: Option<bool>,
     pub follow_voice: Option<bool>,
     /// Auto Unmute (off unless turned on).
     pub auto_unmute: Option<bool>,

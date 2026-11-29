@@ -196,6 +196,61 @@ impl App {
 
     /// Takes in what changed in the client's state; returns the work that
     /// follows (a scroll, pictures to ask for, rows to report).
+    /// Rejoin Voice: the Discord server voice channel this account is in is
+    /// kept in `layout.json` as it changes, so a restart, a crash or a
+    /// closed BACKCORD finds it there and joins it again once Discord is
+    /// online. Leaving it, or being disconnected from it, while Discord is
+    /// online forgets it: that was meant. A dropped connection doesn't.
+    fn rejoin_voice_sync(&mut self) {
+        let state = self.client.state();
+        let user = state.discord_user.clone();
+        let here = state
+            .voice
+            .active()
+            .then(|| state.voice.room.clone())
+            .flatten()
+            .filter(|id| {
+                state.rooms.iter().any(|room| {
+                    room.id == *id
+                        && room.voice
+                        && !room.direct
+                        && room.network == backcord_core::network::Network::Discord
+                })
+            });
+        if here != self.shell.voice_seen {
+            let kept = voice_kept(
+                here.as_deref(),
+                user.as_deref(),
+                state.discord_online,
+                self.layout.last_voice.as_ref(),
+            );
+            if kept != self.layout.last_voice {
+                self.layout.last_voice.clone_from(&kept);
+                crate::layout::store(self.client.root(), "last_voice", kept);
+            }
+            // In a call already: nothing to join again in this session.
+            if here.is_some() {
+                self.shell.voice_rejoined = true;
+            }
+            self.shell.voice_seen = here;
+        }
+        if self.shell.voice_rejoined || !self.layout.prefs.rejoin_voice.unwrap_or(true) {
+            return;
+        }
+        let Some(room) = voice_to_rejoin(
+            self.layout.last_voice.as_ref(),
+            user.as_deref(),
+            state.discord_online && !state.voice.active(),
+            |id| state.rooms.iter().any(|room| room.id == id),
+        ) else {
+            return;
+        };
+        self.shell.voice_rejoined = true;
+        tracing::info!("Rejoin Voice: joining the voice channel left open last time");
+        self.client
+            .dispatch(backcord_core::application::Action::RequestJoinVoice(room));
+    }
+
     /// Keeps the status Auto Voice Status learned as the one chosen.
     fn learned_status_sync(&mut self) {
         let Some(learned) = self.client.state().voice_status_learned.clone() else {
@@ -407,6 +462,7 @@ impl App {
             }
         }
         self.learned_status_sync();
+        self.rejoin_voice_sync();
         // An activity's button link Discord has told, followed as any link.
         if let Some(url) = self.client.app.state.activity_link.take() {
             tasks.push(crate::links::follow_link(self, &url, iced::Point::ORIGIN));
@@ -1218,5 +1274,90 @@ impl App {
             self.client
                 .dispatch(backcord_core::application::Action::PrefetchPictures(ahead));
         }
+    }
+}
+
+/// What Rejoin Voice keeps as the voice channel changes: the one `here`, the
+/// one kept before through a lost connection, none once it was left while
+/// Discord is online.
+fn voice_kept(
+    here: Option<&str>,
+    user: Option<&str>,
+    online: bool,
+    before: Option<&crate::layout::LastVoice>,
+) -> Option<crate::layout::LastVoice> {
+    match (here, user) {
+        (Some(room), Some(user)) => Some(crate::layout::LastVoice {
+            user: user.to_owned(),
+            room: room.to_owned(),
+        }),
+        (None, _) if online => None,
+        _ => before.cloned(),
+    }
+}
+
+/// The voice channel Rejoin Voice joins again: the one kept, this account's,
+/// once Discord is online with no call going (`ready`) and it's listed.
+fn voice_to_rejoin(
+    kept: Option<&crate::layout::LastVoice>,
+    user: Option<&str>,
+    ready: bool,
+    listed: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let kept = kept.filter(|kept| ready && user == Some(kept.user.as_str()))?;
+    listed(&kept.room).then(|| kept.room.clone())
+}
+
+#[cfg(test)]
+mod rejoin_voice_tests {
+    use super::*;
+    use crate::layout::LastVoice;
+
+    fn kept(user: &str, room: &str) -> LastVoice {
+        LastVoice {
+            user: user.into(),
+            room: room.into(),
+        }
+    }
+
+    #[test]
+    fn the_voice_channel_is_kept_until_left_while_online() {
+        let lounge = kept("1", "discord:10:11");
+        assert_eq!(
+            voice_kept(Some("discord:10:11"), Some("1"), true, None),
+            Some(lounge.clone())
+        );
+        // A lost connection keeps it, for the next start.
+        assert_eq!(
+            voice_kept(None, Some("1"), false, Some(&lounge)),
+            Some(lounge.clone())
+        );
+        // Leaving it while online forgets it.
+        assert_eq!(voice_kept(None, Some("1"), true, Some(&lounge)), None);
+    }
+
+    #[test]
+    fn it_joins_again_only_this_accounts_channel_once_online_and_listed() {
+        let lounge = kept("1", "discord:10:11");
+        let listed = |id: &str| id == "discord:10:11";
+        assert_eq!(
+            voice_to_rejoin(Some(&lounge), Some("1"), true, listed),
+            Some("discord:10:11".into())
+        );
+        assert_eq!(
+            voice_to_rejoin(Some(&lounge), Some("1"), false, listed),
+            None
+        );
+        assert_eq!(
+            voice_to_rejoin(Some(&lounge), Some("2"), true, listed),
+            None,
+            "another account's"
+        );
+        assert_eq!(
+            voice_to_rejoin(Some(&lounge), Some("1"), true, |_| false),
+            None,
+            "gone"
+        );
+        assert_eq!(voice_to_rejoin(None, Some("1"), true, listed), None);
     }
 }

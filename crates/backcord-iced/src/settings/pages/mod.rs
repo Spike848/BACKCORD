@@ -111,6 +111,7 @@ pub enum Pref {
     EmulatedPlatform(usize),
     EmulationDepth(usize),
     AntiDisconnect(bool),
+    RejoinVoice(bool),
     FollowVoice(bool),
     AutoUnmute(bool),
     KeepNickname(bool),
@@ -563,6 +564,10 @@ impl Settings {
                 prefs.anti_disconnect = Some(on);
                 cx.dispatch(backcord_core::application::Action::AntiDisconnect(on));
                 cx.keep("anti_disconnect", on);
+            }
+            Pref::RejoinVoice(on) => {
+                prefs.rejoin_voice = Some(on);
+                cx.keep("rejoin_voice", on);
             }
             Pref::AutoUnmute(on) => {
                 prefs.auto_unmute = Some(on);

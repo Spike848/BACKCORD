@@ -49,6 +49,11 @@ pub struct Start {
 /// The window while it's open, and what stays without it.
 #[derive(Default)]
 pub struct Shell {
+    /// The Discord server voice channel this session is in, as last seen,
+    /// and whether the one kept from before was joined again: see
+    /// [`crate::app::App::rejoin_voice_sync`].
+    pub voice_seen: Option<String>,
+    pub voice_rejoined: bool,
     /// The window, while open.
     pub window: Option<window::Id>,
     pub focused: bool,

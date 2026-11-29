@@ -408,6 +408,7 @@ impl<'a> Page<'a> {
         let no_ptt = prefs.no_push_to_talk.unwrap_or(true);
         let platforms = prefs.platform_indicators.unwrap_or(true);
         let anti_disconnect = prefs.anti_disconnect.unwrap_or(false);
+        let rejoin_voice = prefs.rejoin_voice.unwrap_or(true);
         let follow = prefs.follow_voice.unwrap_or(true);
         let auto_unmute = prefs.auto_unmute.unwrap_or(false);
         let auto_status = prefs.auto_voice_status.unwrap_or(false);
@@ -434,6 +435,13 @@ impl<'a> Page<'a> {
                 tr("Joins the voice channel you were disconnected from again at once, while it's still there and you may join it."),
                 anti_disconnect,
                 Pref::AntiDisconnect(!anti_disconnect),
+                None,
+            ),
+            self.plugin(
+                tr("Rejoin Voice"),
+                tr("When BACKCORD restarts, crashes or is closed while you're in a server's voice channel, it joins that channel again as soon as Discord is connected. Leaving the channel yourself forgets it."),
+                rejoin_voice,
+                Pref::RejoinVoice(!rejoin_voice),
                 None,
             ),
             self.plugin(
