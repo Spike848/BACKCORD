@@ -64,6 +64,7 @@ pub mod soundboard;
 pub mod spatial;
 mod spotify;
 pub mod startup;
+pub mod voice_regions;
 pub use spotify::{NowPlaying, SpotifyControl};
 pub mod stickers;
 pub mod stream;

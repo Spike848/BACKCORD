@@ -508,6 +508,8 @@ pub(crate) async fn call(
             .then(|| std::time::Instant::now() + JOIN_SOUND_WAIT)
     };
 
+    let on_server = Arc::new(std::sync::Mutex::new(server.endpoint.clone()));
+    tracing::info!(server = %server.endpoint, "the call's voice server");
     let result = async {
         let mut speakers = Some(open_discord_speakers(state, &played, &hearing)?);
         Chosen::write(remembered, state);
@@ -515,7 +517,7 @@ pub(crate) async fn call(
         state.phase = Phase::Connected;
         let link = call.stats();
         state.link = Some(Link::new({
-            let (link, sending) = (link.clone(), sending.clone());
+            let (link, sending, on_server) = (link.clone(), sending.clone(), on_server.clone());
             move || {
                 let read = link.read();
                 let sending = sending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -528,6 +530,7 @@ pub(crate) async fn call(
                         .as_ref()
                         .filter(|(said, _)| said.elapsed() < SENDING_STALE)
                         .map(|(_, stats)| stats.clone()),
+                    server: Some(on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()),
                 }
             }
         }));
@@ -1135,6 +1138,7 @@ pub(crate) async fn call(
                             match tokio::time::timeout(MOVE_TIMEOUT, call.move_to(&next, &channel)).await {
                                 Ok(Ok(())) => {
                                     server = next;
+                                    on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
                                     dropped = false;
                                     was_moved = false;
                                 }
@@ -1152,6 +1156,7 @@ pub(crate) async fn call(
                                     match tokio::time::timeout(MOVE_TIMEOUT, again).await {
                                         Ok(Ok(next)) => {
                                             server = next;
+                                            on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
                                             dropped = false;
                                             was_moved = false;
                                             // Asking joins muted, as every join does.
@@ -1227,6 +1232,7 @@ pub(crate) async fn call(
                             match tokio::time::timeout(MOVE_TIMEOUT, call.move_to(&next, &channel)).await {
                                 Ok(Ok(())) => {
                                     server = next;
+                                    on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
                                     dropped = false;
                                     was_moved = false;
                                     // Asking where the call is joins muted, as

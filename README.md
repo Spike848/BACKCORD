@@ -31,13 +31,15 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.7.2
+## Novità della 1.7.3
 
-- **La tua cam si adatta alla connessione**: come i client di Discord,
-  BACKCORD ascolta quanti pacchetti della cam il server perde e quanto ci
-  mettono ad arrivare. Se l'upload si intasa abbassa il bitrate, così
-  l'immagine resta fluida invece di bloccarsi a quadrettoni, e quando la
-  linea torna libera lo rialza fino al massimo della qualità scelta.
+- **Server vocale e città**: nel pannello del segnale in chiamata, sotto il
+  ping, vedi a quale server vocale sei collegato e in che città si trova
+  (per esempio "Milano").
+- **Server più vicini**: all'avvio BACKCORD chiede a Discord quali regioni
+  vocali sono più vicine alla tua rete e, come il client di Discord, le indica
+  quando entri in vocale o avvii una stream. Una chiamata che parte da te,
+  in un canale con regione automatica, finisce così su un server vicino.
 
 ## Cosa fa
 

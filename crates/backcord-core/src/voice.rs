@@ -281,6 +281,8 @@ pub struct LinkStats {
     pub privacy_code: Option<String>,
     /// The screen this account shares, while it's live.
     pub stream: Option<StreamStats>,
+    /// The voice server the call is on, as Discord named it.
+    pub server: Option<String>,
 }
 
 /// How this account's shared screen goes out, as its stream worker reports

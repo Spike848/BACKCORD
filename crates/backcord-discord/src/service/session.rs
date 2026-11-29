@@ -75,6 +75,7 @@ pub(super) async fn run(
     let mut reconnects = Reconnects::default();
     // Auto Delete's deleter, for as long as the service runs.
     let _deleter = AbortOnDrop(tokio::spawn(super::auto_delete::run(shared.api.clone())));
+    crate::voice_regions::refresh();
     // With the build number kept from the last start, the web client's page
     // loads beside connecting, rather than before it.
     if let Ok(Some(kept)) = tokio::task::spawn_blocking(crate::cache::build_number).await {
@@ -504,6 +505,7 @@ impl Session<'_> {
                 channel,
                 reply,
             } => {
+                crate::voice_regions::refresh();
                 let sent = gateway
                     .update_voice_state(server(&guild), Some(&channel), true, false, false)
                     .await;

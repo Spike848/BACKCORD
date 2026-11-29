@@ -381,6 +381,18 @@ fn connection_page<'a>(ctx: crate::ctx::Ctx<'a>, stats: &LinkStats) -> Element<'
             ping,
         ));
     }
+    if let Some(endpoint) = &stats.server {
+        let (short, city) = backcord_core::backcord_discord::voice_regions::place(endpoint);
+        let shown = match city {
+            Some(city) => format!("{} ({short})", backcord_iced_kit::i18n::tr(city)),
+            None => short,
+        };
+        page = page.push(detail_row(
+            ctx,
+            backcord_iced_kit::i18n::tr("Voice server:"),
+            shown,
+        ));
+    }
     let loss = words::loss(stats);
     let known = loss.is_some();
     if let Some(loss) = loss {

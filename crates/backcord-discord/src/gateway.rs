@@ -421,17 +421,20 @@ impl Gateway {
         self_deaf: bool,
         self_video: bool,
     ) -> Result<()> {
-        self.send(
-            VOICE_STATE_UPDATE,
-            json!({
-                "guild_id": guild_id,
-                "channel_id": channel_id,
-                "self_mute": self_mute,
-                "self_deaf": self_deaf,
-                "self_video": self_video,
-            }),
-        )
-        .await
+        let mut state = json!({
+            "guild_id": guild_id,
+            "channel_id": channel_id,
+            "self_mute": self_mute,
+            "self_deaf": self_deaf,
+            "self_video": self_video,
+        });
+        // The regions nearest, as Discord's client names them: a call this
+        // join starts goes to a server in one of them.
+        let nearest = crate::voice_regions::nearest();
+        if channel_id.is_some() && !nearest.is_empty() {
+            state["preferred_regions"] = json!(nearest);
+        }
+        self.send(VOICE_STATE_UPDATE, state).await
     }
 
     /// Subscribes to a server while one of its channels is on screen, as the
@@ -465,7 +468,7 @@ impl Gateway {
                 "type": if guild_id.is_some() { "guild" } else { "call" },
                 "guild_id": guild_id,
                 "channel_id": channel_id,
-                "preferred_region": null,
+                "preferred_region": crate::voice_regions::nearest().first(),
             }),
         )
         .await

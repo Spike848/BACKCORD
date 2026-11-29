@@ -408,6 +408,7 @@ fn the_signal_opens_the_connections_details_with_their_tabs() {
             keyframe_requests: 2,
             resent: 5,
         }),
+        server: Some("c-mxp06-1a2b3c4d.discord.media:443".into()),
     };
     app.client.app.state.voice.link = Some(voice::Link::new(move || stats.clone()));
     let _ = app.sync();
@@ -421,6 +422,8 @@ fn the_signal_opens_the_connections_details_with_their_tabs() {
         "60 ms",
         "Last ping:",
         "80 ms",
+        "Voice server:",
+        "Milan (c-mxp06-1a2b3c4d)",
         "1.5%",
         "100 ms",
         "50 ms",
