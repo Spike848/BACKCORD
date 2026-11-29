@@ -4734,6 +4734,21 @@ impl Discord {
     /// picture it shows them by: those in its server who can see it, as
     /// Discord's client filters its feed. None for a server that doesn't
     /// show the panel.
+    /// Where someone's Rich Presence button `at` leads: a web address only.
+    pub async fn activity_button(
+        &self,
+        user: &str,
+        session: &str,
+        application: &str,
+        at: usize,
+    ) -> Result<Option<String>> {
+        let url = self
+            .api
+            .activity_button(user, session, application, at)
+            .await?;
+        Ok(url.filter(|url| url.starts_with("https://") || url.starts_with("http://")))
+    }
+
     pub async fn activity_people(
         &self,
         guild: &str,

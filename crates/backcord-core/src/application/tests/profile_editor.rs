@@ -793,11 +793,14 @@ fn a_bios_emoji_are_written_by_name_and_saved_as_discord_has_them() {
         }),
     });
     let editor = app.state.profile_editor.as_ref().unwrap();
-    assert_eq!(editor.bio, "hi :party:", "written by name");
+    assert_eq!(
+        editor.bio, "hi <a:party:6>",
+        "in Discord's form, which the field shows as its picture"
+    );
     assert_eq!(editor.change().map(|change| change.bio), None);
     app.dispatch(Action::WriteProfile {
         field: ProfileText::Bio,
-        text: "hi :party: :backporta: :nope:".into(),
+        text: "hi <a:party:6> :backporta: :nope:".into(),
     });
     let effects = app.dispatch(Action::SaveProfile);
     let bio = effects.iter().find_map(|effect| match effect {

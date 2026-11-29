@@ -30,6 +30,35 @@ pub enum Kind {
     Hang,
 }
 
+/// A Rich Presence button: its words, and its link where the presence
+/// carries it, as only one's own does; for others' Discord is asked.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Button {
+    pub label: Box<str>,
+    pub url: Option<Box<str>>,
+}
+
+fn buttons(activity: &Value) -> Box<[Button]> {
+    let urls = &activity["metadata"]["button_urls"];
+    activity["buttons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(2)
+        .enumerate()
+        .filter_map(|(at, label)| {
+            let label = label.as_str()?.trim();
+            (!label.is_empty()).then(|| Button {
+                label: label.into(),
+                url: urls[at]
+                    .as_str()
+                    .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+                    .map(Into::into),
+            })
+        })
+        .collect()
+}
+
 /// One activity, its text trimmed and its pictures as addresses.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Activity {
@@ -58,6 +87,10 @@ pub struct Activity {
     pub link: Option<Box<str>>,
     /// A Hang status's emoji: Unicode, or a custom one as `<:name:id>`.
     pub emoji: Option<Box<str>>,
+    /// Its Rich Presence buttons, at most two.
+    pub buttons: Box<[Button]>,
+    /// The session showing it, by which Discord tells its buttons' links.
+    pub session_id: Option<Box<str>>,
 }
 
 impl Activity {
@@ -295,6 +328,8 @@ fn activity(activity: &Value) -> Option<Activity> {
         url: text("url").filter(|url| url.starts_with("https://")),
         link: spotify_link(activity),
         emoji,
+        buttons: buttons(activity),
+        session_id: text("session_id"),
         application_id,
     })
 }
@@ -446,12 +481,14 @@ pub fn small_picture(url: &str) -> Cow<'_, str> {
 }
 
 /// Whether `url` is a picture an activity may show from outside Discord:
-/// Spotify's covers, YouTube's thumbnails or Twitch's previews.
+/// Spotify's covers, YouTube's thumbnails, Twitch's previews, or Imgur,
+/// whose links Custom Activity's preview shows.
 pub fn outside_picture(url: &str) -> bool {
     [
         "https://i.scdn.co/image/",
         "https://i.ytimg.com/vi/",
         "https://static-cdn.jtvnw.net/previews-ttv/",
+        "https://i.imgur.com/",
     ]
     .iter()
     .any(|prefix| url.starts_with(prefix))
@@ -492,6 +529,22 @@ mod tests {
         assert_eq!(subline(&music, Some("Listening to Spotify")).icon, 2);
         let hang = activities(&json!([{"type": 6, "state": "custom", "details": "Chilling"}]));
         assert_eq!(subline(&hang, Some("Chilling")), Subline::default());
+    }
+
+    #[test]
+    fn reads_rich_presence_buttons_with_the_links_it_carries() {
+        let parsed = activities(&json!([
+            {"type": 0, "name": "Own", "buttons": ["Site", "Bad"],
+             "metadata": {"button_urls": ["https://example.com", "javascript:x"]}},
+            {"type": 0, "name": "Theirs", "buttons": ["Join"], "session_id": "s1"},
+        ]));
+        assert_eq!(
+            parsed[0].buttons[0].url.as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(parsed[0].buttons[1].url, None);
+        assert_eq!(&*parsed[1].buttons[0].label, "Join");
+        assert_eq!(parsed[1].session_id.as_deref(), Some("s1"));
     }
 
     #[test]

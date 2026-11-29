@@ -659,6 +659,7 @@ impl<'a> SideComposer<'a> {
                 selection: theme.selection,
             },
         )
+        .emoji(crate::composer::field_emoji(cx, draft))
         .padding(Padding {
             top: 13.0,
             right: 6.0,

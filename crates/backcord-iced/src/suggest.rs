@@ -53,6 +53,9 @@ pub struct Suggest {
     pub emoji: Vec<Found>,
     /// Each one's picture's address, for a custom emoji.
     emoji_pictures: Vec<Option<String>>,
+    /// Each one's server, for a custom emoji, and which of those of its
+    /// name it is, from 1, where there are several, as Discord's `~1`.
+    emoji_from: Vec<(Option<String>, Option<usize>)>,
     /// The core's mention suggestions for the `@` or `#` word, and what
     /// they were worked out from: every member and author, so once per
     /// change, not per view.
@@ -134,6 +137,7 @@ impl Suggest {
         self.emoji_word = None;
         self.emoji.clear();
         self.emoji_pictures.clear();
+        self.emoji_from.clear();
         self.command_offset = 0.0;
         if client.state().mention_query.is_some() {
             client.dispatch(Action::MentionQuery(None));
@@ -197,6 +201,31 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
                         .flat_map(|set| &set.emoji)
                         .find(|emoji| emoji.id == id)
                         .map(|emoji| emoji.picture.clone())
+                })
+                .collect();
+            let names: Vec<&str> = suggest
+                .emoji
+                .iter()
+                .map(|found| found.name.as_str())
+                .collect();
+            suggest.emoji_from = suggest
+                .emoji
+                .iter()
+                .enumerate()
+                .map(|(at, found)| {
+                    let Some((_, id)) = found.key.split_once(':') else {
+                        return (None, None);
+                    };
+                    let server = sets
+                        .iter()
+                        .find(|set| set.emoji.iter().any(|emoji| emoji.id == id))
+                        .map(|set| set.server.clone());
+                    let same = names.iter().filter(|name| **name == found.name).count();
+                    let nth = names[..=at]
+                        .iter()
+                        .filter(|name| **name == found.name)
+                        .count();
+                    (server, (same > 1).then_some(nth))
                 })
                 .collect();
         }
@@ -318,7 +347,11 @@ pub fn choose_suggestion(app: &mut App, which: Writing) -> Task<Message> {
             if text.get(at..end) != Some(format!(":{name}").as_str()) {
                 return Task::none();
             }
-            (at, end, format!("{} ", emoji::composer_text(&chosen.key)))
+            (
+                at,
+                end,
+                format!("{} ", crate::picker::emoji_text(app, &chosen.key)),
+            )
         }
         None => return Task::none(),
     };
@@ -489,15 +522,31 @@ pub fn suggestions_view<'a>(
                     None => face(ctx, &found.key, EMOJI, true),
                 };
                 let face = container(face).width(24).center_x(24);
+                let (server, nth) = ctx
+                    .composer
+                    .suggest
+                    .emoji_from
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_default();
+                let name = match nth {
+                    Some(nth) => format!("{}~{nth}:", found.name.trim_end_matches(':')),
+                    None => found.name.clone(),
+                };
                 list = list.push(suggestion_row(
                     ctx,
                     index,
                     row![
                         face,
-                        text(found.name.clone())
+                        text(name)
                             .size(14)
                             .font(SEMIBOLD)
                             .color(theme.text)
+                            .wrapping(text::Wrapping::None),
+                        Space::new().width(Length::Fill),
+                        text(server.unwrap_or_default())
+                            .size(12)
+                            .color(theme.muted)
                             .wrapping(text::Wrapping::None),
                     ],
                     index == lit,

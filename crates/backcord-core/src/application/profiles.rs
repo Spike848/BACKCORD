@@ -503,7 +503,11 @@ fn fill_profile(view: &mut ProfileView, profile: &Profile) {
         },
         presence: profile.presence.or(view.profile.presence),
         activity: profile.activity.clone().or(view.profile.activity.take()),
-        activities: std::mem::take(&mut view.profile.activities),
+        activities: match std::mem::take(&mut view.profile.activities) {
+            // Nothing from the lists: what the answer was given.
+            kept if kept.is_empty() => profile.activities.clone(),
+            kept => kept,
+        },
         ..profile.clone()
     };
     filled.recent = std::mem::take(&mut view.profile.recent);

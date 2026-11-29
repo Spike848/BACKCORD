@@ -196,6 +196,29 @@ impl App {
 
     /// Takes in what changed in the client's state; returns the work that
     /// follows (a scroll, pictures to ask for, rows to report).
+    /// Keeps the status Auto Voice Status learned as the one chosen.
+    fn learned_status_sync(&mut self) {
+        let Some(learned) = self.client.state().voice_status_learned.clone() else {
+            return;
+        };
+        if !self.layout.prefs.auto_voice_status_learn.unwrap_or(false)
+            || self.layout.prefs.auto_voice_status_text.as_deref() == Some(learned.as_str())
+        {
+            return;
+        }
+        let mut cx = crate::ctx::cx!(self);
+        match self.win.settings.get_mut() {
+            Some(settings) => settings.learned_status(learned, &mut cx),
+            // With Settings closed, what they'd keep is kept here.
+            None => {
+                cx.layout.prefs.auto_voice_status_text = Some(learned.clone());
+                let wanted = crate::settings::auto_voice_status(&cx.layout.prefs);
+                cx.dispatch(backcord_core::application::Action::AutoVoiceStatus(wanted));
+                cx.keep("auto_voice_status_text", learned);
+            }
+        }
+    }
+
     pub fn sync(&mut self) -> Task<Message> {
         let state = self.client.state();
         // The DM search's filter is the DM home's: it goes as the rail
@@ -382,6 +405,11 @@ impl App {
             if let Some(settings) = self.win.settings.get_mut() {
                 settings.voice_sync(&mut cx);
             }
+        }
+        self.learned_status_sync();
+        // An activity's button link Discord has told, followed as any link.
+        if let Some(url) = self.client.app.state.activity_link.take() {
+            tasks.push(crate::links::follow_link(self, &url, iced::Point::ORIGIN));
         }
         crate::suggest::mentions_sync(self);
         self.person.sync(self.client.state());
@@ -1058,6 +1086,24 @@ impl App {
         for url in crate::members::activity_pictures(self) {
             want(Some(url));
         }
+        // The custom emoji being written, in any field that shows them.
+        let mut drafts = vec![
+            &self.composer.draft,
+            &self.composer.edit,
+            &self.drafts.aside,
+            &self.drafts.first,
+            &self.forum_post.body,
+        ];
+        drafts.extend(
+            self.win
+                .settings
+                .get()
+                .map(|settings| &settings.auto_status),
+        );
+        drafts.extend(self.profiles.editor.get().map(|editor| editor.bio()));
+        for (_, emoji) in drafts.into_iter().flat_map(|draft| draft.emoji()) {
+            want(Some(&crate::composer::field_emoji_url(&emoji)));
+        }
         for url in crate::header_popovers::popover_pictures(self)
             .into_iter()
             .chain(crate::forum::forum_pictures(self))
@@ -1117,6 +1163,13 @@ impl App {
             .chain(crate::settings::voice::entrance_pictures(self))
             .chain(crate::settings::blocked_pictures(self))
             .chain(crate::settings::app_pictures(self))
+            .chain(
+                self.win
+                    .settings
+                    .get()
+                    .into_iter()
+                    .flat_map(crate::settings::Settings::preview_pictures),
+            )
         {
             want(Some(&url));
         }

@@ -731,6 +731,7 @@ pub(super) fn editor_bio<'a>(
         // or Escape ends the editing.
         .breaks()
         .markdown()
+        .emoji(crate::composer::field_emoji(ctx, &editor.bio))
         .padding(Padding::from([8.0, 10.0]));
         let buttons = column![
             crate::composer::composer_button(

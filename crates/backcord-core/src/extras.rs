@@ -59,7 +59,7 @@ pub fn anti_group_call() -> bool {
 /// Custom Activity: the Rich Presence this account shows as it chooses, or
 /// none; see `backcord_discord::custom_activity`.
 #[cfg(feature = "discord")]
-pub use backcord_discord::custom_activity::{CustomActivity, set_custom_activity};
+pub use backcord_discord::custom_activity::{CustomActivity, preview, set_custom_activity};
 
 /// Anti Nickname Change: someone else's change to this account's nickname
 /// in a server, where it may change its own, is set back; see

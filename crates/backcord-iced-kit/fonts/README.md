@@ -78,3 +78,7 @@ keep their own family names:
 
 A name styled in a script one of these lacks shows in the usual font. Binary
 packages include these licences and notes in `licenses/fonts/`.
+
+`Blank.ttf` is BACKCORD's own, made with fontTools: one empty glyph, 1375 of
+1000 units wide, for U+F0000 to U+F0FFF. A field shows a custom emoji's
+picture in the room it gives (`src/field_emoji.rs`).

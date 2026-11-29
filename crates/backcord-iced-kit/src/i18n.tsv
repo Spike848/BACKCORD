@@ -4608,15 +4608,13 @@ HOW IT SHOWS	COME SI VEDE
 Pick an emoji for the channel's status.	Scegli un'emoji per lo stato del canale.
 Custom Activity	Attività personalizzata
 Shows a Rich Presence you make on your profile: a game, a stream, music, a show or a match, with two lines, times, pictures, a party and two buttons.	Mostra sul tuo profilo una Rich Presence creata da te: un gioco, una diretta, musica, uno show o una partita, con due righe, tempi, immagini, un gruppo e due pulsanti.
-It shows while Activity Privacy shares the game you play, before a game's own. Pictures need an application's id, from discord.com/developers: an image's name in it, or an image's address. You can't see your own buttons, but others can.	Si vede mentre Privacy attività condivide il gioco a cui giochi, prima di quello di un gioco. Le immagini richiedono l'ID di un'applicazione, da discord.com/developers: il nome di un'immagine al suo interno, oppure l'indirizzo di un'immagine. Non vedi i tuoi pulsanti, ma gli altri sì.
 TYPE	TIPO
 Competing	In gara
 TIMES	TEMPI
-Since it's set	Da quando è impostata
+Since it's set	Da adesso
 Time of day	Ora del giorno
-From start to end	Dall'inizio alla fine
+From start to end	Inizio e fine
 APPLICATION ID	ID APPLICAZIONE
-From the Developer Portal, for pictures	Dal Developer Portal, per le immagini
 The game or app it shows	Il gioco o l'app che mostra
 DETAILS	DETTAGLI
 The first line	La prima riga
@@ -4628,7 +4626,6 @@ STREAM LINK	LINK DELLA DIRETTA
 START	INIZIO
 END	FINE
 LARGE IMAGE	IMMAGINE GRANDE
-Its name in the application, or an address	Il suo nome nell'applicazione, o un indirizzo
 LARGE IMAGE TEXT	TESTO DELL'IMMAGINE GRANDE
 Shown when pointed at	Mostrato al passaggio del puntatore
 SMALL IMAGE	IMMAGINE PICCOLA
@@ -4640,3 +4637,20 @@ SECOND BUTTON	SECONDO PULSANTE
 SECOND BUTTON LINK	LINK DEL SECONDO PULSANTE
 PARTY SIZE	MEMBRI DEL GRUPPO
 PARTY MAX	MASSIMO DEL GRUPPO
+Status With Emoji	Stato con emoji
+Status No Emoji	Stato senza emoji
+Set instead where you lack the permission to use external emoji.	Usato al suo posto dove manca il permesso per le emoji esterne.
+Learn Mode	Modalità apprendimento
+Learn from the voice channel	Impara dal canale vocale
+Turn it on, set the status by hand on the voice channel, and it's copied into Status With Emoji. Then turn it off.	Attivala, imposta a mano lo stato dal canale vocale e viene copiato in "Stato con emoji". Poi disattivala.
+Excluded Channels	Canali esclusi
+Ids of the voice channels left alone, separated by commas.	ID dei canali vocali esclusi, separati da virgola.
+Status without emoji	Stato senza emoji
+Channel ids	ID dei canali
+Write a name to see it.	Scrivi un nome per vederla.
+It shows while Activity Privacy shares the game you play, before a game's own.	Si vede mentre la privacy delle attività condivide il gioco, prima di quella di un gioco.
+The two lines under the name, each opening a link if you like.	Le due righe sotto il nome, ognuna con un link se vuoi.
+Times	Tempi
+Buttons	Pulsanti
+Optional	Facoltativo
+Paste each picture's link, such as https://i.imgur.com/abc123.png.	Incolla il link di ogni immagine, per esempio https://i.imgur.com/abc123.png.

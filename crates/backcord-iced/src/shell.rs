@@ -189,10 +189,24 @@ impl App {
             Event::CloseRequested(_) => Task::none(),
             Event::Focused(id, focused) if self.shell.window == Some(id) => {
                 self.focus_changed(focused);
+                // A call full screen stays over the taskbar only while
+                // it's in front, so another app can come over it.
+                let level = if self.call.screen.is_some_and(|(made, _)| made == id) {
+                    window::set_level(
+                        id,
+                        if focused {
+                            window::Level::AlwaysOnTop
+                        } else {
+                            window::Level::Normal
+                        },
+                    )
+                } else {
+                    Task::none()
+                };
                 if focused {
-                    return window::request_user_attention(id, None);
+                    return Task::batch([level, window::request_user_attention(id, None)]);
                 }
-                Task::none()
+                level
             }
             Event::Focused(..) => Task::none(),
             Event::Closed(id) => {

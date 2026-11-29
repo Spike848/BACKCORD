@@ -653,6 +653,17 @@ pub fn field_menu(app: &mut App, which: Writing, edit: MenuEdit) -> Task<Message
 /// suggestions. A draft changed tells the room this account is typing (the
 /// core's).
 pub fn edited(app: &mut App, which: Writing, text: String, caret: usize) {
+    // A custom emoji's name closed with its colon becomes the emoji.
+    if text
+        .get(..caret)
+        .is_some_and(|before| before.ends_with(':'))
+        && let Some((text, caret)) =
+            backcord_core::emoji::typed(&text, caret, &app.client.app.usable_emoji())
+    {
+        replace_text(app, which, text.clone(), caret);
+        crate::suggest::caret_moved(app, which, &text, caret);
+        return;
+    }
     keep_text(app, which, text.clone());
     // The core may have kept something else: the field shows that.
     let kept = writing(app.ctx(), which).text();
@@ -905,6 +916,7 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     })
     .enabled(look.enabled)
     .markdown()
+    .emoji(field_emoji(ctx, &ctx.composer.draft))
     .pastes()
     .tabs(commanding)
     .suggesting(crate::suggest::suggesting(ctx, Writing::Draft));
@@ -1206,6 +1218,34 @@ fn request_bar<'a>(ctx: crate::ctx::Ctx<'a>, title: &str) -> Element<'a, Message
     .width(Length::Fill)
     .style(move |_| rounded(ground, 10))
     .into()
+}
+
+/// The pictures of the custom emoji `draft` holds that have come, for its
+/// field to show.
+pub fn field_emoji(
+    ctx: crate::ctx::Ctx<'_>,
+    draft: &field::Draft,
+) -> Vec<(char, iced::advanced::image::Handle)> {
+    draft
+        .emoji()
+        .into_iter()
+        .filter_map(|(c, emoji)| {
+            let url = field_emoji_url(&emoji);
+            Some((c, ctx.picture(&url, FIELD_EMOJI, FIELD_EMOJI, false)?))
+        })
+        .collect()
+}
+
+/// A field's emoji, as large as it's drawn.
+pub const FIELD_EMOJI: u32 = 22;
+
+/// The address of the picture of an emoji a field holds.
+pub fn field_emoji_url(emoji: &backcord_iced_kit::field_emoji::Emoji) -> String {
+    backcord_core::backcord_discord::ready::custom_emoji(
+        &emoji.id,
+        emoji.animated,
+        backcord_core::chat::EMOJI_PICTURE_SIZE,
+    )
 }
 
 /// The draft's or the edit's text field.

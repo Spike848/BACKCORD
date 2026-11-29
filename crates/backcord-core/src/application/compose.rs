@@ -125,7 +125,12 @@ impl Application {
         if !message.can_edit || !self.state.can_write_in(&room) {
             return vec![];
         }
-        let text = mention::as_typed(&message.body, &message.mentions);
+        let mut text = mention::as_typed(&message.body, &message.mentions);
+        // The message's own custom emoji in Discord's form, which the field
+        // shows as their pictures and which names the very ones it had.
+        for emoji in &message.emoji {
+            text = text.replace(&emoji.text, &crate::emoji::tag(emoji));
+        }
         self.state.edit = Some(Editing {
             room,
             item,
@@ -261,7 +266,8 @@ impl Application {
                 wired
             }
         } else {
-            wired
+            // A Discord emoji picked into the field, elsewhere by its name.
+            chat::named_emoji(&wired).0
         }
     }
 

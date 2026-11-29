@@ -532,11 +532,13 @@ impl Tracker {
                     self.unreads.learn_channel(channel);
                     self.put_private(channel);
                 }
+                crate::sightings::forget();
                 for presence in data["merged_presences"]["friends"]
                     .as_array()
                     .into_iter()
                     .flatten()
                 {
+                    crate::sightings::saw(presence["user_id"].as_str(), presence);
                     self.presence(presence["user_id"].as_str(), presence);
                 }
                 // Servers' presences, for the people of DMs who aren't
@@ -549,6 +551,7 @@ impl Tracker {
                     .flatten()
                 {
                     let user = presence["user_id"].as_str();
+                    crate::sightings::saw(user, presence);
                     if user.is_some_and(|user| self.in_private(user)) {
                         self.presence(user, presence);
                     }
@@ -897,6 +900,7 @@ impl Tracker {
             // member list takes servers' presences too.
             Event::PresenceUpdate => {
                 let user = data["user"]["id"].as_str();
+                crate::sightings::saw(user, data);
                 if !data["guild_id"].is_null() && !user.is_some_and(|user| self.in_private(user)) {
                     return false;
                 }
@@ -914,6 +918,9 @@ impl Tracker {
                         .map(|item| &item["member"])
                     {
                         let user = member["user"]["id"].as_str();
+                        if member["presence"].is_object() {
+                            crate::sightings::saw(user, &member["presence"]);
+                        }
                         if member["presence"].is_object()
                             && user.is_some_and(|user| self.in_private(user))
                         {

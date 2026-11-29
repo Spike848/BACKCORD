@@ -734,7 +734,13 @@ pub struct AppState {
     pub auto_unmute: bool,
     /// The status Auto Voice Status keeps, none while it's off; see
     /// [`Action::AutoVoiceStatus`].
-    pub auto_voice_status: Option<String>,
+    pub auto_voice_status: Option<AutoVoiceStatus>,
+    /// The status Auto Voice Status's Learn Mode last copied from the voice
+    /// channel, for the window to keep as the status chosen.
+    pub voice_status_learned: Option<String>,
+    /// The link of an activity's button pressed, for the window to follow
+    /// and take.
+    pub activity_link: Option<String>,
     /// Anti Group Call is on; see [`Action::AntiGroupCall`].
     pub anti_group_call: bool,
     /// The Discord user Follow follows into voice; see
@@ -1797,6 +1803,38 @@ pub enum Relation {
     Stranger,
 }
 
+/// What Auto Voice Status keeps a voice channel's status at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutoVoiceStatus {
+    /// The status, custom emoji in Discord's form or by their `:name:`.
+    pub status: String,
+    /// The one for a channel where other servers' emoji may not be used;
+    /// empty for none.
+    pub plain: String,
+    /// Learn Mode: rather than setting it, copies the status set in the
+    /// voice channel.
+    pub learn: bool,
+    /// The voice channels left alone, by their ids.
+    pub excluded: Vec<String>,
+}
+
+impl AutoVoiceStatus {
+    /// Trimmed, or none with nothing to set or learn.
+    fn tidy(mut self) -> Option<Self> {
+        self.status = self.status.trim().into();
+        self.plain = self.plain.trim().into();
+        (self.learn || !self.status.is_empty() || !self.plain.is_empty()).then_some(self)
+    }
+
+    /// The channels named in `text`, ids apart by commas or spaces.
+    pub fn channels(text: &str) -> Vec<String> {
+        text.split(|c: char| !c.is_ascii_digit())
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
 pub enum Action {
     /// A server pointed at on the rail: Discord is told to send its calls'
     /// comings and goings live, so its voice card shows who's there now.
@@ -2798,7 +2836,15 @@ pub enum Action {
     /// Auto Voice Status: the status of the Discord voice channel this
     /// account is in, where it may set it, is set to this one whenever it's
     /// found empty or changed; none turns it off.
-    AutoVoiceStatus(Option<String>),
+    AutoVoiceStatus(Option<AutoVoiceStatus>),
+    /// Someone's Rich Presence button was pressed, whose link Discord is
+    /// asked for.
+    ActivityButton {
+        user: String,
+        session: String,
+        application: String,
+        at: usize,
+    },
     /// Anti Group Call: a Discord group DM's calls don't ring, and a call
     /// going on in one leaves it, and the group with it, silently.
     AntiGroupCall(bool),
@@ -5168,10 +5214,21 @@ impl Application {
                 self.unmute_seen = None;
                 self.unmute_myself()
             }
+            Action::ActivityButton {
+                user,
+                session,
+                application,
+                at,
+            } => vec![Effect::Backend(Command::Discord(
+                DiscordCommand::ActivityButton {
+                    user,
+                    session,
+                    application,
+                    at,
+                },
+            ))],
             Action::AutoVoiceStatus(status) => {
-                self.state.auto_voice_status = status
-                    .map(|status| status.trim().to_owned())
-                    .filter(|status| !status.is_empty());
+                self.state.auto_voice_status = status.and_then(AutoVoiceStatus::tidy);
                 self.status_sets.clear();
                 self.status_seen = None;
                 self.keep_voice_status()
@@ -5508,6 +5565,7 @@ impl Application {
             Event::Profile { user, result } => return self.show_fetched_profile(user, result),
             Event::ActivityFeed(entries) => return self.show_activity_feed(entries),
             Event::ActivityFeedDue => return self.activity_feed_due(),
+            Event::ActivityButton(url) => self.state.activity_link = Some(url),
             Event::ActivityPeople { room, people } => self.show_activity_people(room, people),
             Event::KeptProfile { user, profile } => return self.show_kept_profile(user, profile),
             Event::Wishlist { id, wishlist } => self.wishlist_loaded(&id, wishlist),

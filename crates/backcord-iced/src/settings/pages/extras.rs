@@ -45,11 +45,7 @@ pub fn custom_activity(prefs: &crate::layout::Prefs) {
 /// Custom Activity's texts, in the order `Pref::CustomActivityText`
 /// numbers them: each field's id, heading and placeholder.
 pub(super) const ACTIVITY_FIELDS: [(&str, &str, &str); 19] = [
-    (
-        "activity-app",
-        "APPLICATION ID",
-        "From the Developer Portal, for pictures",
-    ),
+    ("activity-app", "APPLICATION ID", "Optional"),
     ("activity-name", "NAME", "The game or app it shows"),
     ("activity-details", "DETAILS", "The first line"),
     ("activity-details-url", "DETAILS LINK", "https://"),
@@ -61,7 +57,7 @@ pub(super) const ACTIVITY_FIELDS: [(&str, &str, &str); 19] = [
     (
         "activity-large",
         "LARGE IMAGE",
-        "Its name in the application, or an address",
+        "https://i.imgur.com/abc123.png",
     ),
     (
         "activity-large-text",
@@ -71,7 +67,7 @@ pub(super) const ACTIVITY_FIELDS: [(&str, &str, &str); 19] = [
     (
         "activity-small",
         "SMALL IMAGE",
-        "Its name in the application, or an address",
+        "https://i.imgur.com/abc123.png",
     ),
     (
         "activity-small-text",
@@ -165,14 +161,53 @@ pub(super) fn write_activity(
 pub const AUTO_STATUS_FIELD: &str = "auto-voice-status";
 
 /// The status Auto Voice Status keeps: none while it's off or empty.
-pub fn auto_voice_status(prefs: &crate::layout::Prefs) -> Option<String> {
+pub fn auto_voice_status(
+    prefs: &crate::layout::Prefs,
+) -> Option<backcord_core::application::AutoVoiceStatus> {
+    use backcord_core::application::AutoVoiceStatus;
     prefs
         .auto_voice_status
         .unwrap_or(false)
-        .then(|| prefs.auto_voice_status_text.clone())
-        .flatten()
-        .map(|status| status.trim().to_owned())
-        .filter(|status| !status.is_empty())
+        .then(|| AutoVoiceStatus {
+            status: prefs.auto_voice_status_text.clone().unwrap_or_default(),
+            plain: prefs.auto_voice_status_plain.clone().unwrap_or_default(),
+            learn: prefs.auto_voice_status_learn.unwrap_or(false),
+            excluded: AutoVoiceStatus::channels(
+                prefs
+                    .auto_voice_status_excluded
+                    .as_deref()
+                    .unwrap_or_default(),
+            ),
+        })
+}
+
+/// How wide a row of choices on a setting's card may be: all of it, so
+/// longer languages' words don't run into each other.
+const CARD_CHOICES: f32 = 450.0;
+
+/// One setting on a card of its own in a feature's dialog: its title, what
+/// it does, and its control.
+fn setting_card<'a>(
+    theme: &crate::theme::Theme,
+    title: &'static str,
+    description: Option<&'static str>,
+    controls: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let mut body = column![text(title).size(15).font(BOLD).color(theme.text)].spacing(8);
+    if let Some(description) = description {
+        body = body.push(
+            text(description)
+                .size(13)
+                .color(theme.secondary)
+                .width(Length::Fill),
+        );
+    }
+    let (ground, edge) = (theme.panel, theme.edge);
+    container(body.extend(controls))
+        .padding(12)
+        .width(Length::Fill)
+        .style(move |_| crate::style::panel(ground, edge, 8.0))
+        .into()
 }
 
 /// The dialog's width.
@@ -901,6 +936,7 @@ impl<'a> Page<'a> {
                 .size(14.0)
                 .lines(3.0)
                 .markdown()
+                .emoji(crate::composer::field_emoji(self.cx, &self.s.auto_status))
                 .padding(iced::Padding::from([8.0, 10.0]));
                 let buttons = column![
                     crate::composer::composer_button(
@@ -915,6 +951,17 @@ impl<'a> Page<'a> {
                 ]
                 .spacing(2);
                 let (ground, edge) = (theme.sunken, theme.outline_field);
+                let learn = prefs.auto_voice_status_learn.unwrap_or(false);
+                let plain_field = |id: &'static str,
+                                   placeholder: &'static str,
+                                   value: Option<&'a String>,
+                                   write: fn(String) -> Pref|
+                 -> Element<'a, Message> {
+                    form::field(theme, id, tr(placeholder), value.map_or("", String::as_str))
+                        .padding([8.0, 10.0])
+                        .on_input(move |typed| pref(write(typed)))
+                        .into()
+                };
                 let written = self.s.auto_status.text();
                 let left = 500_i64 - written.chars().count() as i64;
                 let shown: Element<'a, Message> = match &self.s.auto_status_shown {
@@ -930,40 +977,70 @@ impl<'a> Page<'a> {
                     ),
                     None => text(tr("No status")).size(14).color(theme.muted).into(),
                 };
+                let status = vec![
+                    container(
+                        row![
+                            field,
+                            container(buttons).padding(iced::Padding::ZERO.top(4).right(4))
+                        ]
+                        .spacing(2),
+                    )
+                    .height(90)
+                    .width(Length::Fill)
+                    .style(move |_| crate::style::outlined(ground, edge, 8.0))
+                    .into(),
+                    text(if left < 0 {
+                        backcord_iced_kit::i18n::t(format!("{} characters too many", -left))
+                    } else {
+                        backcord_iced_kit::i18n::t(format!("{left} characters left"))
+                    })
+                    .size(12)
+                    .color(if left < 0 { theme.danger } else { theme.muted })
+                    .into(),
+                ];
                 (
                     tr("Auto Voice Status"),
                     tr(
                         "Whenever the status of the voice channel you're in is empty or changed, puts back the one you chose, with its emoji and formatting, where you may set it.",
                     ),
                     vec![
-                        form::heading(theme, tr("STATUS")),
-                        form::note(
+                        setting_card(theme, tr("Preview"), None, vec![shown]),
+                        setting_card(
                             theme,
-                            tr(
-                                "Markdown and emoji, as in a message: select text and pick a style, or pick an emoji. It's set at most five times a minute, so someone changing it back doesn't start a fight.",
-                            ),
+                            tr("Status With Emoji"),
+                            Some(tr("Markdown and emoji, as in a message: select text and pick a style, or pick an emoji. It's set at most five times a minute, so someone changing it back doesn't start a fight.")),
+                            status,
                         ),
-                        container(
-                            row![
-                                field,
-                                container(buttons).padding(iced::Padding::ZERO.top(4).right(4))
-                            ]
-                            .spacing(2),
-                        )
-                        .height(90)
-                        .width(Length::Fill)
-                        .style(move |_| crate::style::outlined(ground, edge, 8.0))
-                        .into(),
-                        text(if left < 0 {
-                            backcord_iced_kit::i18n::t(format!("{} characters too many", -left))
-                        } else {
-                            backcord_iced_kit::i18n::t(format!("{left} characters left"))
-                        })
-                        .size(12)
-                        .color(if left < 0 { theme.danger } else { theme.muted })
-                        .into(),
-                        form::heading(theme, tr("HOW IT SHOWS")),
-                        shown,
+                        setting_card(
+                            theme,
+                            tr("Status No Emoji"),
+                            Some(tr("Set instead where you lack the permission to use external emoji.")),
+                            vec![plain_field(
+                                "auto-status-plain",
+                                "Status without emoji",
+                                prefs.auto_voice_status_plain.as_ref(),
+                                Pref::AutoVoiceStatusPlain,
+                            )],
+                        ),
+                        setting_card(
+                            theme,
+                            tr("Learn Mode"),
+                            None,
+                            vec![switch(tr("Learn from the voice channel"), learn, Some(pref(Pref::AutoVoiceStatusLearn(!learn))))
+                                .description(tr("Turn it on, set the status by hand on the voice channel, and it's copied into Status With Emoji. Then turn it off."))
+                                .view(look)],
+                        ),
+                        setting_card(
+                            theme,
+                            tr("Excluded Channels"),
+                            Some(tr("Ids of the voice channels left alone, separated by commas.")),
+                            vec![plain_field(
+                                "auto-status-excluded",
+                                "Channel ids",
+                                prefs.auto_voice_status_excluded.as_ref(),
+                                Pref::AutoVoiceStatusExcluded,
+                            )],
+                        ),
                     ],
                 )
             }
@@ -989,53 +1066,72 @@ impl<'a> Page<'a> {
                     .iter()
                     .position(|(_, kind)| *kind == data.kind)
                     .unwrap_or(0);
-                let mut options = vec![
-                    form::note(
-                        theme,
-                        tr(
-                            "It shows while Activity Privacy shares the game you play, before a game's own. Pictures need an application's id, from discord.com/developers: an image's name in it, or an image's address. You can't see your own buttons, but others can.",
-                        ),
-                    ),
-                    field(1),
-                    form::heading(theme, tr("TYPE")),
-                    choices(
-                        theme,
-                        &ACTIVITY_KINDS.map(|(name, _)| tr(name)),
-                        kind,
-                        |at| pref(Pref::CustomActivityKind(ACTIVITY_KINDS[at].1)),
-                    ),
-                ];
+                // How others see it: Discord's card, and its buttons.
+                let mut preview: Vec<Element<'a, Message>> = Vec::new();
+                match &self.s.activity_preview {
+                    Some(shown) => {
+                        let inks = crate::profile::look::Inks::new(theme, None, theme.panel);
+                        preview.push(crate::profile::activity::activity_card_view(
+                            self.cx, shown, &inks, None,
+                        ));
+                    }
+                    None => preview.push(form::note(theme, tr("Write a name to see it."))),
+                }
+                let mut what = vec![choices_within(
+                    theme,
+                    &ACTIVITY_KINDS.map(|(name, _)| tr(name)),
+                    kind,
+                    CARD_CHOICES,
+                    |at| pref(Pref::CustomActivityKind(ACTIVITY_KINDS[at].1)),
+                )];
                 if data.kind == 1 {
-                    options.push(field(6));
+                    what.push(field(6));
                 }
-                options.extend([
-                    pair(2, 3),
-                    pair(4, 5),
-                    form::heading(theme, tr("TIMES")),
-                    choices(
-                        theme,
-                        &ACTIVITY_TIMES.map(tr),
-                        usize::from(data.times.min(3)),
-                        |at| pref(Pref::CustomActivityTimes(at as u8)),
-                    ),
-                ]);
+                let mut times = vec![choices_within(
+                    theme,
+                    &ACTIVITY_TIMES.map(tr),
+                    usize::from(data.times.min(3)),
+                    CARD_CHOICES,
+                    |at| pref(Pref::CustomActivityTimes(at as u8)),
+                )];
                 if data.times == 3 {
-                    options.push(pair(7, 8));
+                    times.push(pair(7, 8));
                 }
-                options.extend([
-                    field(0),
-                    pair(9, 10),
-                    pair(11, 12),
-                    pair(13, 14),
-                    pair(15, 16),
-                    pair(17, 18),
-                ]);
                 (
                     tr("Custom Activity"),
                     tr(
                         "Shows a Rich Presence you make on your profile: a game, a stream, music, a show or a match, with two lines, times, pictures, a party and two buttons.",
                     ),
-                    options,
+                    vec![
+                        setting_card(theme, tr("Preview"), None, preview),
+                        setting_card(
+                            theme,
+                            tr("Activity"),
+                            Some(tr(
+                                "It shows while Activity Privacy shares the game you play, before a game's own.",
+                            )),
+                            std::iter::once(field(1)).chain(what).collect(),
+                        ),
+                        setting_card(
+                            theme,
+                            tr("Lines"),
+                            Some(tr(
+                                "The two lines under the name, each opening a link if you like.",
+                            )),
+                            vec![pair(2, 3), pair(4, 5)],
+                        ),
+                        setting_card(theme, tr("Times"), None, times),
+                        setting_card(
+                            theme,
+                            tr("Pictures"),
+                            Some(tr(
+                                "Paste each picture's link, such as https://i.imgur.com/abc123.png.",
+                            )),
+                            vec![pair(9, 10), pair(11, 12), field(0)],
+                        ),
+                        setting_card(theme, tr("Buttons"), None, vec![pair(13, 14), pair(15, 16)]),
+                        setting_card(theme, tr("Party"), None, vec![pair(17, 18)]),
+                    ],
                 )
             }
             Extra::RelationshipNotifier => {

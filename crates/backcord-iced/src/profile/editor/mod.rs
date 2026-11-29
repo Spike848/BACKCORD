@@ -212,6 +212,11 @@ pub struct Editor {
 }
 
 impl Editor {
+    /// The bio's field, for the pictures of the emoji it holds.
+    pub fn bio(&self) -> &Draft {
+        &self.bio
+    }
+
     fn new(shown: Shown) -> Self {
         Self {
             shown,
@@ -313,10 +318,9 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
         accent: accent.or_else(|| fallback.and_then(|own| own.accent)),
         pronouns: written(&editor.pronouns, fallback.map(|own| &own.pronouns)),
         // Its times as the profile shows them, as Discord's preview does.
-        bio: backcord_core::clock::render_timestamps(&written(
-            &editor.bio,
-            fallback.map(|own| &own.bio),
-        )),
+        bio: backcord_core::clock::render_timestamps(
+            &chat::named_emoji(&written(&editor.bio, fallback.map(|own| &own.bio))).0,
+        ),
         // Its custom emoji, written `:name:`, with their pictures, still or
         // moving, as the profile shows them once saved.
         bio_emoji: editor
@@ -497,7 +501,18 @@ impl Editor {
                 return operation::focus(Id::new(BIO));
             }
             Event::Bio(event) => match event {
-                field::Event::Edited(text, _) => {
+                field::Event::Edited(mut text, caret) => {
+                    // A custom emoji's name closed with its colon becomes
+                    // the emoji, as in the composer.
+                    if text
+                        .get(..caret)
+                        .is_some_and(|before| before.ends_with(':'))
+                        && let Some((written, caret)) =
+                            backcord_core::emoji::typed(&text, caret, &cx.client.app.usable_emoji())
+                    {
+                        editor.bio.replace(&written, caret);
+                        text = written;
+                    }
                     cx.dispatch(Action::WriteProfile {
                         field: ProfileText::Bio,
                         text,

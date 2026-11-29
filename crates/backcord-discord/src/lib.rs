@@ -59,6 +59,7 @@ pub mod security;
 pub mod server_settings;
 pub mod service;
 pub mod settings;
+pub mod sightings;
 pub mod soundboard;
 pub mod spatial;
 mod spotify;

@@ -9,7 +9,7 @@
 //! [`editor`] the profile editor, drawn with the card's parts, and
 //! [`name_style`] its Display Name Style window.
 
-mod activity;
+pub(crate) mod activity;
 pub mod body;
 mod cosmetic;
 pub mod editor;
@@ -116,6 +116,13 @@ pub enum Event {
     /// An activity's more menu on the card, with Manage Privacy for one's
     /// own game.
     ActivityMenu(bool),
+    /// An activity's Rich Presence button whose link Discord must be asked.
+    ActivityButton {
+        user: String,
+        session: String,
+        application: String,
+        at: usize,
+    },
     /// Its View All Activity and Manage Privacy.
     AllActivity,
     ActivityPrivacy,
@@ -438,6 +445,17 @@ impl Profiles {
                 cx.keep("profile_panel_hidden", !shown);
                 cx.dispatch(Action::ShowProfilePanel(shown));
             }
+            Event::ActivityButton {
+                user,
+                session,
+                application,
+                at,
+            } => cx.dispatch(Action::ActivityButton {
+                user,
+                session,
+                application,
+                at,
+            }),
             Event::ActivityMenu(_)
             | Event::ActivityPrivacy
             | Event::Server(_)

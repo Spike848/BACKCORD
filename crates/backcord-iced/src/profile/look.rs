@@ -149,6 +149,13 @@ pub struct ActivityLook {
     pub link: Option<String>,
     /// A game played, whose menu on one's own card offers its privacy.
     pub game: bool,
+    /// Its Rich Presence buttons: words, and the link where it's known.
+    pub buttons: Vec<(String, Option<String>)>,
+    /// Whose it is, the session showing it and its application: what
+    /// Discord is asked a button's link by.
+    pub user: String,
+    pub session: Option<String>,
+    pub application: Option<String>,
 }
 
 impl Look {
@@ -196,15 +203,18 @@ impl Look {
                 }) => status_of(line, activities),
                 _ => thought(state, profile),
             },
-            activities: activity_looks(match &live {
-                Some(live) => &live.activities,
-                None if profile.activities.is_empty()
-                    && state.discord_user.as_deref() == Some(profile.id.as_str()) =>
-                {
-                    &state.discord_activities
-                }
-                None => &profile.activities,
-            }),
+            activities: activity_looks(
+                &profile.id,
+                match &live {
+                    Some(live) => &live.activities,
+                    None if profile.activities.is_empty()
+                        && state.discord_user.as_deref() == Some(profile.id.as_str()) =>
+                    {
+                        &state.discord_activities
+                    }
+                    None => &profile.activities,
+                },
+            ),
             presence: live
                 .as_ref()
                 .and_then(|live| live.presence)
@@ -344,12 +354,18 @@ fn status_of(line: &str, activities: &Activities) -> Status {
     }
 }
 
-fn activity_looks(activities: &Activities) -> Vec<ActivityLook> {
-    activities.iter().map(activity_look).collect()
+fn activity_looks(user: &str, activities: &Activities) -> Vec<ActivityLook> {
+    activities
+        .iter()
+        .map(|activity| ActivityLook {
+            user: user.to_owned(),
+            ..activity_look(activity)
+        })
+        .collect()
 }
 
 /// An activity as its card shows it.
-fn activity_look(activity: &Activity) -> ActivityLook {
+pub(crate) fn activity_look(activity: &Activity) -> ActivityLook {
     let text = |text: &Option<Box<str>>| text.as_deref().map(str::to_owned);
     // A Hang status's emoji goes before its words, as a status's does.
     let name = match &activity.emoji {
@@ -393,6 +409,14 @@ fn activity_look(activity: &Activity) -> ActivityLook {
         end: activity.end.map(|ms| ms / 1000),
         url: text(&activity.url),
         link: text(&activity.link),
+        buttons: activity
+            .buttons
+            .iter()
+            .map(|button| (button.label.to_string(), text(&button.url)))
+            .collect(),
+        user: String::new(),
+        session: text(&activity.session_id),
+        application: text(&activity.application_id),
     }
 }
 

@@ -140,6 +140,9 @@ pub struct Call {
     /// whether the desktop had it so already, in which case leaving keeps
     /// it so.
     pub screen: Option<(iced::window::Id, bool)>,
+    /// Whether that window was maximized as it went full screen, to be
+    /// maximized again on leaving.
+    pub screen_maximized: bool,
     /// Whose face is held on room mode's square, by Discord user id.
     pub room_drag: Option<String>,
 }
@@ -764,18 +767,37 @@ pub fn fit_screen(app: &mut App) -> Task<Message> {
         (_, Some(id)) => {
             let already = app.shell.full_screen;
             app.call.screen = Some((id, already));
+            // Over the taskbar: kept on top while it has the keys (see
+            // `App::shell_event`), so the taskbar can't draw into it.
+            let on_top = window::set_level(id, window::Level::AlwaysOnTop);
+            app.call.screen_maximized = !already && app.shell.maximized;
             if already {
-                Task::none()
+                return on_top;
+            }
+            // A maximized window without the desktop's title bar keeps to
+            // the room the taskbar leaves: it's restored first.
+            let full = window::set_mode(id, window::Mode::Fullscreen).chain(on_top);
+            if app.call.screen_maximized {
+                window::maximize(id, false).chain(full)
             } else {
-                window::set_mode(id, window::Mode::Fullscreen)
+                full
             }
         }
         (Some((made, already)), None) => {
             app.call.screen = None;
-            if already || window != Some(made) {
-                Task::none()
+            let maximized = std::mem::take(&mut app.call.screen_maximized);
+            if window != Some(made) {
+                return Task::none();
+            }
+            let level = window::set_level(made, window::Level::Normal);
+            if already {
+                return level;
+            }
+            let windowed = level.chain(window::set_mode(made, window::Mode::Windowed));
+            if maximized {
+                windowed.chain(window::maximize(made, true))
             } else {
-                window::set_mode(made, window::Mode::Windowed)
+                windowed
             }
         }
     }

@@ -707,9 +707,9 @@ impl Application {
                 tracing::warn!(error, "could not read back the saved profile");
             }
             Ok(mut profile) => {
-                // Custom emoji are written `:name:`, as in a message.
-                let (bio, emoji) = crate::chat::named_emoji(&profile.bio);
-                profile.bio = bio;
+                // Custom emoji stay in Discord's form, which the field
+                // shows as their pictures.
+                let (_, emoji) = crate::chat::named_emoji(&profile.bio);
                 for found in emoji {
                     if !editor.bio_emoji.iter().any(|known| known.id == found.id) {
                         editor.bio_emoji.push(pictured(found));

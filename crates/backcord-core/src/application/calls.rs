@@ -286,11 +286,13 @@ impl Application {
     /// chosen whenever it's found empty or another; once on each change, and
     /// not after the fifth time in a minute, so someone changing it back
     /// doesn't start a fight. Statuses are compared as the lists show them,
-    /// custom emoji by their `:name:`.
+    /// custom emoji by their `:name:`. A channel left alone gets none; one
+    /// where other servers' emoji may not be used gets the status without
+    /// them; and in Learn Mode a status set there is copied instead.
     pub(super) fn keep_voice_status(&mut self) -> Vec<Effect> {
         const TIMES: usize = 5;
         const MINUTE: u64 = 60_000;
-        let Some(wanted) = self.state.auto_voice_status.clone() else {
+        let Some(chosen) = self.state.auto_voice_status.clone() else {
             return vec![];
         };
         let connected = self
@@ -303,9 +305,13 @@ impl Application {
             let room = self.state.rooms.iter().find(|room| {
                 room.id == id && room.voice && !room.direct && room.network == Network::Discord
             })?;
-            Some((room.id.clone(), room.voice_status.clone()))
+            Some((
+                room.id.clone(),
+                room.voice_status.clone(),
+                room.voice_status_emoji.clone(),
+            ))
         });
-        let Some((room, status)) = seen else {
+        let Some((room, status, emoji)) = seen else {
             self.status_seen = None;
             return vec![];
         };
@@ -313,8 +319,42 @@ impl Application {
         if self.status_seen.as_ref() == Some(&now_seen) {
             return vec![];
         }
+        let changed_here = self
+            .status_seen
+            .as_ref()
+            .is_some_and(|(seen, _)| *seen == room);
         self.status_seen = Some(now_seen);
+        if chosen.learn {
+            // A status set while learning, not the one found on joining.
+            if let Some(learned) = status.filter(|_| changed_here) {
+                let mut learned = learned.to_string();
+                for (shown, picture, animated) in &emoji {
+                    let Some(linked) = crate::fake_nitro::linked_emoji(picture) else {
+                        continue;
+                    };
+                    let name = shown.trim_matches(|c| c == ':' || c == '\u{200b}');
+                    let animated = if *animated { "a" } else { "" };
+                    learned = learned.replace(shown, &format!("<{animated}:{name}:{}>", linked.id));
+                }
+                self.state.voice_status_learned = Some(learned);
+            }
+            return vec![];
+        }
+        let channel = crate::discord::parse_room(&room).map_or(room.as_str(), |(_, id)| id);
+        if chosen.excluded.iter().any(|id| id == channel) {
+            return vec![];
+        }
+        let external = self.may(&room, crate::chat::Permission::UseExternalEmojis);
+        let wanted = if !chosen.plain.is_empty() && (chosen.status.is_empty() || !external) {
+            chosen.plain
+        } else if !chosen.status.is_empty() {
+            chosen.status
+        } else {
+            return vec![];
+        };
         let shown = crate::chat::named_emoji(&wanted).0;
+        // Two emoji of one name show apart by invisible spaces.
+        let status = status.map(|status| status.replace('\u{200b}', ""));
         if status.as_deref().map(str::trim) == Some(shown.trim())
             || !self.may(&room, crate::chat::Permission::SetVoiceStatus)
         {

@@ -278,6 +278,10 @@ pub struct Settings {
     /// shows: its Markdown laid out, its custom emoji as their pictures.
     pub auto_status: crate::field::Draft,
     auto_status_shown: Option<std::sync::Arc<crate::markdown::Body>>,
+    /// Custom Activity's card as it would show, and since when its "since
+    /// it's set" time counts.
+    activity_preview: Option<crate::profile::look::ActivityLook>,
+    activity_since: u64,
     /// What the desktop says of starting at sign-in and Discord's links,
     /// read as Settings opens and after each change.
     pub platform: Platform,
@@ -364,6 +368,48 @@ pub enum Event {
 }
 
 impl Settings {
+    /// Custom Activity's preview, from what's written now.
+    fn show_activity(&mut self, cx: &mut Cx<'_>) {
+        let data = cx
+            .layout
+            .prefs
+            .custom_activity_data
+            .clone()
+            .unwrap_or_default();
+        self.activity_preview = backcord_core::extras::preview(&data, self.activity_since)
+            .map(|activity| crate::profile::look::activity_look(&activity));
+        let pictures: Vec<String> = self
+            .activity_preview
+            .iter()
+            .flat_map(|look| [&look.large, &look.small])
+            .flatten()
+            .cloned()
+            .collect();
+        if !pictures.is_empty() {
+            cx.dispatch(Action::LoadPictures(pictures));
+        }
+    }
+
+    /// The pictures Custom Activity's preview shows.
+    pub fn preview_pictures(&self) -> Vec<String> {
+        self.activity_preview
+            .iter()
+            .flat_map(|look| [&look.large, &look.small])
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    /// The status Auto Voice Status learned in the voice channel, kept as
+    /// the one chosen, unless it's the one already.
+    pub fn learned_status(&mut self, learned: String, cx: &mut Cx<'_>) {
+        if cx.layout.prefs.auto_voice_status_text.as_deref() == Some(learned.as_str()) {
+            return;
+        }
+        self.auto_status.reset(&learned);
+        self.auto_status_written(learned, cx);
+    }
+
     /// Auto Voice Status's status written anew: kept, handed the core, and
     /// shown.
     fn auto_status_written(&mut self, written: String, cx: &mut Cx<'_>) {
@@ -378,7 +424,20 @@ impl Settings {
             self.auto_status_shown = None;
             return;
         }
-        let mut used: Vec<backcord_core::chat::CustomEmoji> = Vec::new();
+        // Emoji in Discord's form, as the field gives them, by their names.
+        let (written, tagged) = backcord_core::chat::named_emoji(written);
+        let written = written.as_str();
+        let mut used: Vec<backcord_core::chat::CustomEmoji> = tagged
+            .into_iter()
+            .map(|mut emoji| {
+                emoji.picture = backcord_core::backcord_discord::ready::custom_emoji(
+                    &emoji.id,
+                    emoji.animated,
+                    backcord_core::chat::EMOJI_PICTURE_SIZE,
+                );
+                emoji
+            })
+            .collect();
         if written.contains(':') {
             for emoji in cx
                 .client
@@ -527,14 +586,38 @@ impl Settings {
                         .auto_voice_status_text
                         .clone()
                         .unwrap_or_default();
+                    let known: Vec<backcord_core::chat::CustomEmoji> = cx
+                        .client
+                        .app
+                        .emoji_sets()
+                        .into_iter()
+                        .flat_map(|set| set.emoji)
+                        .collect();
+                    let written = backcord_core::chat::wire_emoji(&written, &known);
                     self.auto_status.reset(&written);
                     self.show_auto_status(&written, cx);
                 }
                 self.extra = extra;
+                if extra == Some(pages::Extra::CustomActivity) {
+                    self.activity_since = backcord_core::clock::now_ms();
+                    self.show_activity(cx);
+                }
                 cx.touch();
             }
             Event::AutoStatus(event) => {
-                if let crate::field::Event::Edited(written, _) = event {
+                if let crate::field::Event::Edited(mut written, caret) = event {
+                    if written
+                        .get(..caret)
+                        .is_some_and(|before| before.ends_with(':'))
+                        && let Some((typed, caret)) = backcord_core::emoji::typed(
+                            &written,
+                            caret,
+                            &cx.client.app.usable_emoji(),
+                        )
+                    {
+                        self.auto_status.replace(&typed, caret);
+                        written = typed;
+                    }
                     self.auto_status_written(written, cx);
                 }
             }
@@ -570,7 +653,13 @@ impl Settings {
             // Settings close as the editor opens (`profile::editor::follow`).
             Event::EditProfile => cx.dispatch(Action::EditProfile),
             Event::Restart => cx.request(Request::Restart),
-            Event::Pref(pref) => self.pref(pref, cx),
+            Event::Pref(pref) => {
+                self.pref(pref, cx);
+                if self.extra == Some(pages::Extra::CustomActivity) {
+                    self.show_activity(cx);
+                    cx.touch();
+                }
+            }
             Event::PickSound(index) => {
                 let root = cx.client.root().to_owned();
                 return Task::perform(

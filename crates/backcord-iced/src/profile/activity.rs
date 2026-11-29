@@ -9,7 +9,7 @@ use iced::{
 use super::look::{ActivityLook, Inks, clock};
 use crate::{
     app::Message,
-    controls::{Kind, action, ink_style},
+    controls::ink_style,
     fonts::{BOLD, SEMIBOLD},
     looks::Status,
     people::StatusInk,
@@ -191,17 +191,71 @@ pub fn activity_card_view<'a>(
     body = body.push(lines);
     card = card.push(body);
     if let Some(url) = &activity.url {
-        card = card.push(
-            action(
-                ctx.look.theme,
-                backcord_iced_kit::i18n::tr("Watch stream"),
-                Kind::Plain,
-                Some(Message::Link(url.clone(), Point::ORIGIN)),
-            )
-            .small(),
-        );
+        card = card.push(card_button(
+            ctx,
+            backcord_iced_kit::i18n::tr("Watch stream"),
+            Some(Message::Link(url.clone(), Point::ORIGIN)),
+        ));
+    }
+    // Its Rich Presence buttons, in their own words. A link the presence
+    // carries opens; another is asked of Discord first.
+    for (at, (label, url)) in activity.buttons.iter().enumerate() {
+        let press = match (url, &activity.application) {
+            (Some(url), _) => Some(Message::Link(url.clone(), Point::ORIGIN)),
+            (None, Some(application)) if !activity.user.is_empty() => {
+                Some(Message::Profile(super::Event::ActivityButton {
+                    user: activity.user.clone(),
+                    session: activity.session.clone().unwrap_or_else(|| "all".into()),
+                    application: application.clone(),
+                    at,
+                }))
+            }
+            _ => None,
+        };
+        card = card.push(card_button(ctx, label.as_str(), press));
     }
     card.into()
+}
+
+/// A card's button, across it, its words in the middle as written.
+fn card_button<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    label: &'a str,
+    press: Option<Message>,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let (rest, lit, ink) = (theme.button_default, theme.button_default_hover, theme.text);
+    button(
+        container(
+            text(label)
+                .size(14)
+                .font(SEMIBOLD)
+                .wrapping(text::Wrapping::None),
+        )
+        .center_x(Length::Fill)
+        .center_y(Length::Fill),
+    )
+    .padding([0, 8])
+    .width(Length::Fill)
+    .height(32)
+    .on_press_maybe(press)
+    .style(move |_, status| iced::widget::button::Style {
+        background: Some(
+            if matches!(
+                status,
+                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+            ) {
+                lit
+            } else {
+                rest
+            }
+            .into(),
+        ),
+        text_color: ink,
+        border: iced::Border::default().rounded(6),
+        ..Default::default()
+    })
+    .into()
 }
 
 /// The large picture, with the small one on a ring of the card's ground

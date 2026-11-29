@@ -912,6 +912,25 @@ impl Api {
         .await
     }
 
+    /// The links behind someone's Rich Presence buttons, which presences
+    /// don't carry: asked as one is pressed, as Discord's client does.
+    pub(crate) async fn activity_button(
+        &self,
+        user: &str,
+        session: &str,
+        application: &str,
+        at: usize,
+    ) -> Result<Option<String>> {
+        let path = format!(
+            "/users/{}/sessions/{}/activities/{}/metadata",
+            encode(user),
+            encode(session),
+            encode(application)
+        );
+        let answer = self.json(self.request(Method::GET, &path)).await?;
+        Ok(answer["button_urls"][at].as_str().map(str::to_owned))
+    }
+
     /// The images an application uploaded, by name, for its Rich Presence.
     pub(crate) async fn rpc_assets(&self, id: &str) -> Result<Value> {
         let path = format!("/oauth2/applications/{id}/assets");

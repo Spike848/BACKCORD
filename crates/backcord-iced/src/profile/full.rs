@@ -439,13 +439,20 @@ fn board_tab<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown, inks: &Inks) -> Ele
             backcord_iced_kit::i18n::tr("Loading the board..."),
         );
     }
-    if profile.widgets.is_empty() {
+    // What they're doing now heads the board, its buttons with it.
+    let mut list = column![].spacing(12);
+    for activity in &shown.look.activities {
+        list = list.push(crate::profile::activity::activity_card_view(
+            ctx, activity, inks, None,
+        ));
+    }
+    if profile.widgets.is_empty() && shown.look.activities.is_empty() {
         return note(
             inks.ink3,
             backcord_iced_kit::i18n::tr("Nothing on the board yet."),
         );
     }
-    board_cards(ctx, shown, inks, column![].spacing(12)).into()
+    board_cards(ctx, shown, inks, list).into()
 }
 
 /// The board's widgets, each with its games, after what `list` holds:
@@ -603,6 +610,11 @@ pub(super) fn editor_tab_page<'a>(
         }
         Tab::Board => {
             let mut list = column![].spacing(12);
+            for activity in &look.activities {
+                list = list.push(crate::profile::activity::activity_card_view(
+                    ctx, activity, inks, None,
+                ));
+            }
             match board {
                 Some(words) => list = list.push(note(inks.ink2, words)),
                 None => {

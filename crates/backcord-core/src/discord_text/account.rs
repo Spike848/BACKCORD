@@ -218,6 +218,30 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::ActivityButton {
+        user,
+        session,
+        application,
+        at,
+    }) = command
+    {
+        if let Ok(discord) = discord {
+            let (discord, events) = (discord.clone(), events.clone());
+            tokio::spawn(async move {
+                match discord
+                    .activity_button(&user, &session, &application, at)
+                    .await
+                {
+                    Ok(Some(url)) => {
+                        let _ = events.send(Event::ActivityButton(url));
+                    }
+                    Ok(None) => tracing::info!("the activity's button has no link"),
+                    Err(error) => tracing::warn!(%error, "could not get the button's link"),
+                }
+            });
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::ActivityPeople { room, users }) = command {
         if let (Ok(discord), Some((guild, channel))) = (discord, discord::parse_room(&room)) {
             let (discord, events) = (discord.clone(), events.clone());
@@ -252,6 +276,13 @@ pub(super) fn command(
                             .and_then(|sku| discord.kept_frame(sku))
                             .flatten();
                         let mut shown = chat_profile(&discord, &guild, profile);
+                        // Their game, music or stream, as last seen anywhere:
+                        // neither the profile nor the lists may carry it.
+                        if let Some((line, activities)) = backcord_discord::sightings::of(&shown.id)
+                        {
+                            shown.activity = shown.activity.take().or(line);
+                            shown.activities = activities;
+                        }
                         if let Some(layers) = layers {
                             shown.frame = layers.iter().map(Into::into).collect();
                         }

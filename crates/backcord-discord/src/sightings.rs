@@ -1,0 +1,70 @@
+//! What anyone was last seen doing, from every presence the gateway sends:
+//! friends', DM people's and server members', so a profile shows someone's
+//! game, stream, music, show or match even when nothing else on screen
+//! lists them. Kept apart from the snapshot, which these must not churn.
+
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+};
+
+use serde_json::Value;
+
+use crate::activity::Activities;
+
+/// The most people remembered; past it they're forgotten and seen again.
+const MOST: usize = 20_000;
+
+/// Someone's line under their name, and their activities.
+pub type Doing = (Option<String>, Activities);
+
+static SEEN: LazyLock<Mutex<HashMap<String, Doing>>> = LazyLock::new(Mutex::default);
+
+fn seen() -> std::sync::MutexGuard<'static, HashMap<String, Doing>> {
+    SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Learns what `presence` says `user` is doing; nothing forgets them.
+pub(crate) fn saw(user: Option<&str>, presence: &Value) {
+    let Some(user) = user else {
+        return;
+    };
+    let line = crate::member_list::activity(&presence["activities"]);
+    let activities = crate::activity::activities(&presence["activities"]);
+    let mut seen = seen();
+    if line.is_none() && activities.is_empty() {
+        seen.remove(user);
+        return;
+    }
+    if seen.len() >= MOST {
+        seen.clear();
+    }
+    seen.insert(user.to_owned(), (line, activities));
+}
+
+/// A new session starts from what it's told.
+pub(crate) fn forget() {
+    seen().clear();
+}
+
+/// What `user` was last seen doing.
+pub fn of(user: &str) -> Option<Doing> {
+    seen().get(user).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn remembers_what_someone_does_until_they_stop() {
+        let playing = json!({"activities": [{"type": 3, "name": "Films"}]});
+        saw(Some("sightings-1"), &playing);
+        let (line, activities) = of("sightings-1").expect("seen");
+        assert_eq!(line.as_deref(), Some("Watching Films"));
+        assert_eq!(activities.len(), 1);
+        saw(Some("sightings-1"), &json!({"activities": []}));
+        assert!(of("sightings-1").is_none());
+    }
+}

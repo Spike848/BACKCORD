@@ -4,10 +4,11 @@
 //! While sharing the game played is on it goes before what a game says over
 //! Rich Presence and what detection finds ([`crate::own_activity`]).
 //!
-//! Pictures need an application's id, from Discord's Developer Portal: an
-//! image's name is one of the application's own Rich Presence images, an
-//! image's address goes through Discord's media proxy as the desktop client
-//! asks for it.
+//! A picture is given by its address, such as one on Imgur, which goes
+//! through Discord's media proxy as the desktop client asks for it. Discord
+//! asks the proxy in an application's name, any application's: without one
+//! written, [`PICTURES_APP`]'s. With one written, a picture may also be one
+//! of its own Rich Presence images, by name.
 
 use std::sync::{Arc, LazyLock};
 
@@ -52,6 +53,25 @@ pub struct CustomActivity {
     /// show.
     pub party_size: String,
     pub party_max: String,
+}
+
+/// The application pictures and buttons go under when none is written:
+/// Discord's own Watch Together.
+const PICTURES_APP: &str = "880218394199220334";
+
+/// `address` as the picture itself: an Imgur page's link, of one picture,
+/// as its file's; any other as it is.
+fn picture_address(address: &str) -> String {
+    let address = address.trim();
+    let page = ["https://imgur.com/", "https://www.imgur.com/"]
+        .iter()
+        .find_map(|site| address.strip_prefix(site));
+    match page {
+        Some(id) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()) => {
+            format!("https://i.imgur.com/{id}.png")
+        }
+        _ => address.to_owned(),
+    }
 }
 
 /// The activity chosen, none while it's off.
@@ -115,21 +135,31 @@ fn web_address(text: &str) -> bool {
 /// The activity with its application and pictures, which Discord names.
 async fn pictured(api: &Api, activity: &CustomActivity, since: u64) -> Result<Value> {
     let mut value = plain(activity, since, chrono::Local::now());
-    let app = activity.app_id.trim();
-    if !snowflake(app) {
+    let given = activity.app_id.trim();
+    let pictured = [&activity.large_image, &activity.small_image]
+        .iter()
+        .any(|image| !image.trim().is_empty());
+    if !snowflake(given) && !pictured && value.get("buttons").is_none() {
         return Ok(value);
     }
+    let app = if snowflake(given) {
+        given
+    } else {
+        PICTURES_APP
+    };
     value["application_id"] = json!(app);
+    let large = picture_address(&activity.large_image);
+    let small = picture_address(&activity.small_image);
     let images = [
         (
             "large_image",
-            activity.large_image.trim(),
+            large.as_str(),
             "large_text",
             activity.large_text.trim(),
         ),
         (
             "small_image",
-            activity.small_image.trim(),
+            small.as_str(),
             "small_text",
             activity.small_text.trim(),
         ),
@@ -202,6 +232,38 @@ async fn pictured(api: &Api, activity: &CustomActivity, since: u64) -> Result<Va
         value["assets"] = assets;
     }
     Ok(value)
+}
+
+/// `activity` as its card would show it, set at `since` (Unix
+/// milliseconds), for Settings' preview: none without a name. A picture
+/// named within the application is only Discord's to find, so it's left out.
+pub fn preview(activity: &CustomActivity, since: u64) -> Option<crate::activity::Activity> {
+    if activity.name.trim().is_empty() {
+        return None;
+    }
+    let mut value = plain(activity, since, chrono::Local::now());
+    let app = activity.app_id.trim();
+    if snowflake(app) {
+        value["application_id"] = json!(app);
+        value["assets"] = json!({
+            "large_image": Some(activity.large_image.trim()).filter(|image| snowflake(image)),
+            "small_image": Some(activity.small_image.trim()).filter(|image| snowflake(image)),
+        });
+    }
+    let mut shown = crate::activity::activities(&json!([value]))
+        .first()?
+        .clone();
+    let address = |image: &str| {
+        let image = picture_address(image);
+        web_address(&image).then(|| Box::from(image))
+    };
+    if let Some(image) = address(&activity.large_image) {
+        shown.large_image = Some(image);
+    }
+    if let Some(image) = address(&activity.small_image) {
+        shown.small_image = Some(image);
+    }
+    Some(shown)
 }
 
 /// `HH:MM` today, at `now`'s place, in Unix milliseconds.
@@ -284,6 +346,26 @@ fn plain(activity: &CustomActivity, since: u64, now: chrono::DateTime<chrono::Lo
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn takes_a_pictures_link_without_an_application() {
+        assert_eq!(
+            picture_address(" https://imgur.com/AbC123 "),
+            "https://i.imgur.com/AbC123.png"
+        );
+        let album = "https://imgur.com/a/AbC123";
+        assert_eq!(picture_address(album), album);
+        let activity = CustomActivity {
+            name: "BACKCORD".into(),
+            large_image: "https://i.imgur.com/AbC123.png".into(),
+            ..Default::default()
+        };
+        let shown = preview(&activity, 0).expect("a card");
+        assert_eq!(
+            shown.large_image.as_deref(),
+            Some("https://i.imgur.com/AbC123.png")
+        );
+    }
 
     #[test]
     fn shows_what_is_written_as_discord_takes_an_activity() {

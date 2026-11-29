@@ -578,11 +578,25 @@ pub fn picker_event(app: &mut App, event: Event) -> Task<Message> {
     }
 }
 
+/// What an emoji puts in a field: a custom one in Discord's form, which the
+/// field shows as its picture.
+pub fn emoji_text(app: &App, key: &str) -> String {
+    let id = key.split_once(':').map(|(_, id)| id);
+    let custom = id.and_then(|id| {
+        let ids = std::collections::HashSet::from([id]);
+        app.client.app.emoji_by_id(&ids).into_iter().next()
+    });
+    match custom {
+        Some(emoji) => backcord_core::emoji::tag(&emoji),
+        None => backcord_core::emoji::composer_text(key),
+    }
+}
+
 /// An emoji picked goes where the picker was opened for: the
 /// composer's text, the edit's, a reaction, the custom status or a
 /// poll's answer.
 pub fn place_emoji(app: &mut App, target: Target, key: String) -> Task<Message> {
-    let text = backcord_core::emoji::composer_text(&key);
+    let text = emoji_text(app, &key);
     match target {
         Target::Composer => crate::composer::insert(app, Writing::Draft, &text),
         Target::Edit => crate::composer::insert(app, Writing::Edit, &text),

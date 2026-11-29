@@ -51,6 +51,9 @@ pub const ITALIC: Font = Font {
 /// The family name of the Twemoji font `crates/backcord-iced/build.rs` makes.
 pub const TWEMOJI: &str = "BACKCORD Twemoji";
 
+/// No ink, only room: the placeholders of a field's custom emoji
+/// ([`crate::field_emoji`]), U+F0000 to U+F0FFF, each 1.375 em wide.
+const BLANK: &[u8] = include_bytes!("../fonts/Blank.ttf");
 const DM_SANS: &[u8] = include_bytes!("../fonts/DMSans[opsz,wght].ttf");
 /// Its italic, for Markdown's emphasis.
 const DM_SANS_ITALIC: &[u8] = include_bytes!("../fonts/DMSans-Italic[opsz,wght].ttf");
@@ -161,6 +164,7 @@ pub fn install(twemoji: &'static [u8]) {
         db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(figtree)));
     }
     alias_ui(&mut db, face());
+    db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(BLANK)));
     if !twemoji.is_empty() {
         db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(twemoji)));
     }
@@ -180,7 +184,7 @@ pub fn install(twemoji: &'static [u8]) {
     }
     db.set_sans_serif_family(UI);
     // DM Sans after the chosen face, for what Figtree lacks.
-    let fallback = Fallback(&[UI, "DM Sans", TWEMOJI]);
+    let fallback = Fallback(&[UI, "DM Sans", TWEMOJI, "BACKCORD Blank"]);
     let mut system = font_system().write().expect("font system");
     *system.raw() =
         cosmic_text::FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, fallback);

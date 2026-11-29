@@ -82,24 +82,36 @@ pub fn wire(text: &str, locked: &[CustomEmoji], settings: FakeNitro) -> String {
         if next == '`' {
             code = !code;
         }
-        if !code
-            && next == ':'
-            && !out.ends_with('<')
-            && !out.ends_with("<a")
-            && let Some(end) = rest[1..].find(':')
-            && let name = &rest[1..1 + end]
-            && name.len() >= 2
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            && let Some(emoji) = locked
+        // One picked into the field is in Discord's form, which names it by
+        // id; one written by hand, by its `:name:`.
+        let picked = (!code && next == '<')
+            .then(|| {
+                locked.iter().find_map(|emoji| {
+                    let tag = crate::emoji::tag(emoji);
+                    rest.starts_with(&tag).then_some((emoji, tag.len()))
+                })
+            })
+            .flatten();
+        let written = || {
+            if code || next != ':' || out.ends_with('<') || out.ends_with("<a") {
+                return None;
+            }
+            let end = rest[1..].find(':')?;
+            let name = &rest[1..1 + end];
+            locked
                 .iter()
                 .find(|emoji| emoji.text[1..emoji.text.len() - 1] == *name)
-        {
+                .filter(|_| emoji_name(name))
+                .map(|emoji| (emoji, end + 2))
+        };
+        if let Some((emoji, length)) = picked.or_else(written) {
+            let name = emoji.text.trim_matches(':');
             let link = emoji_link(&emoji.id, name, emoji.animated, settings.size);
             if out.chars().next_back().is_some_and(|c| !c.is_whitespace()) {
                 out.push(' ');
             }
             out.push_str(&linked(name, &link, settings.masked));
-            rest = &rest[end + 2..];
+            rest = &rest[length..];
             if rest.chars().next().is_some_and(|c| !c.is_whitespace()) {
                 out.push(' ');
             }
@@ -320,6 +332,24 @@ mod tests {
             usable: false,
             picture: String::new(),
         }
+    }
+
+    #[test]
+    fn a_picked_emoji_goes_as_the_link_of_that_very_one_among_those_of_its_name() {
+        let locked = [emoji("5", "talk", false), emoji("6", "talk", false)];
+        let settings = FakeNitro {
+            on: true,
+            size: 64,
+            masked: false,
+            received: true,
+        };
+        let sent = wire("a <:talk:6> b `<:talk:6>`", &locked, settings);
+        assert!(sent.contains("/emojis/6."), "{sent}");
+        assert!(!sent.contains("/emojis/5."), "{sent}");
+        assert!(
+            sent.ends_with("b `<:talk:6>`"),
+            "code keeps its text: {sent}"
+        );
     }
 
     #[test]

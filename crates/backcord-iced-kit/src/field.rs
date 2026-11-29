@@ -31,6 +31,7 @@ use iced::{
     advanced::{
         Clipboard, Layout, Shell, Widget, clipboard,
         graphics::text::{Editor, cosmic_text},
+        image,
         input_method::{self, InputMethod},
         layout, mouse, renderer,
         text::{
@@ -45,6 +46,7 @@ use iced::{
 };
 
 use crate::{
+    field_emoji,
     field_markdown::Mark,
     fonts::{REGULAR, SEMIBOLD},
 };
@@ -144,6 +146,7 @@ impl Default for Draft {
     }
 }
 
+/// The editor's text as it holds it, custom emoji as their placeholders.
 fn whole(editor: &Editor) -> String {
     let mut text = String::new();
     for (index, line) in editor.buffer().lines.iter().enumerate() {
@@ -153,6 +156,16 @@ fn whole(editor: &Editor) -> String {
         text.push_str(line.text());
     }
     text
+}
+
+/// The selected text, its custom emoji in Discord's form.
+fn copied(editor: &Editor) -> Option<String> {
+    editor.copy().map(|held| field_emoji::expand(&held))
+}
+
+/// A paste of `text`, its custom emoji as their pictures.
+fn paste_of(text: &str) -> Edit {
+    Edit::Paste(Arc::new(field_emoji::collapse(text)))
 }
 
 /// A position's byte offset in the whole text.
@@ -177,7 +190,20 @@ fn position(text: &str, at: usize) -> Position {
 impl Draft {
     /// The text, without any preedit.
     pub fn text(&self) -> String {
-        whole(&self.0.borrow().editor)
+        field_emoji::expand(&whole(&self.0.borrow().editor))
+    }
+
+    /// The custom emoji in the text, by the characters that stand for them.
+    pub fn emoji(&self) -> Vec<(char, field_emoji::Emoji)> {
+        let mut found: Vec<(char, field_emoji::Emoji)> = Vec::new();
+        for c in whole(&self.0.borrow().editor).chars() {
+            if let Some(emoji) = field_emoji::of(c)
+                && !found.iter().any(|(known, _)| *known == c)
+            {
+                found.push((c, emoji));
+            }
+        }
+        found
     }
 
     pub fn is_empty(&self) -> bool {
@@ -191,12 +217,13 @@ impl Draft {
 
     pub fn caret(&self) -> usize {
         let inner = self.0.borrow();
-        offset(&inner.editor, inner.editor.cursor().position)
+        let at = offset(&inner.editor, inner.editor.cursor().position);
+        field_emoji::outward(&whole(&inner.editor), at)
     }
 
     /// The selected text.
     pub fn selection(&self) -> Option<String> {
-        self.0.borrow().editor.copy()
+        copied(&self.0.borrow().editor)
     }
 
     /// Where the selected text is, in bytes of the whole text; none when
@@ -222,7 +249,10 @@ impl Draft {
         text.match_indices(selected.as_str())
             .map(|(start, _)| start)
             .find(|&start| holds(start))
-            .map(|start| start..start + selected.len())
+            .map(|start| {
+                field_emoji::outward(&text, start)
+                    ..field_emoji::outward(&text, start + selected.len())
+            })
     }
 
     /// [`Self::replace`], with `selected` selected afterwards, or the caret
@@ -233,9 +263,10 @@ impl Draft {
             return;
         }
         let mut inner = self.0.borrow_mut();
+        let held = whole(&inner.editor);
         inner.editor.move_to(Cursor {
-            position: position(text, selected.end),
-            selection: Some(position(text, selected.start)),
+            position: position(&held, field_emoji::inward(&held, selected.end)),
+            selection: Some(position(&held, field_emoji::inward(&held, selected.start))),
         });
     }
 
@@ -246,7 +277,7 @@ impl Draft {
         inner.redo.clear();
         inner.last = None;
         inner.preedit = None;
-        inner.editor = Editor::with_text(text);
+        inner.editor = Editor::with_text(&field_emoji::collapse(text));
         inner.editor.perform(Action::Move(Motion::DocumentEnd));
     }
 
@@ -255,8 +286,9 @@ impl Draft {
     pub fn replace(&self, text: &str, caret: usize) {
         let mut inner = self.0.borrow_mut();
         inner.remember(Kind::Other);
-        inner.editor = Editor::with_text(text);
-        let at = position(text, caret);
+        let held = field_emoji::collapse(text);
+        inner.editor = Editor::with_text(&held);
+        let at = position(&held, field_emoji::inward(&held, caret));
         inner.editor.move_to(Cursor {
             position: at,
             selection: None,
@@ -284,21 +316,19 @@ impl Draft {
         let mut inner = self.0.borrow_mut();
         match edit {
             MenuEdit::SelectAll => inner.editor.perform(Action::SelectAll),
-            MenuEdit::Copy => return inner.editor.copy(),
+            MenuEdit::Copy => return copied(&inner.editor),
             MenuEdit::Cut => {
-                let copied = inner.editor.copy();
-                if copied.is_some() {
+                let cut = copied(&inner.editor);
+                if cut.is_some() {
                     inner.remember(Kind::Other);
                     inner.editor.perform(Action::Edit(Edit::Delete));
                 }
-                return copied;
+                return cut;
             }
             MenuEdit::Paste => {
                 if let Some(text) = clipboard_text {
                     inner.remember(Kind::Other);
-                    inner
-                        .editor
-                        .perform(Action::Edit(Edit::Paste(Arc::new(text))));
+                    inner.editor.perform(Action::Edit(paste_of(&text)));
                 }
             }
         }
@@ -441,6 +471,8 @@ pub struct Field<'a, M> {
     pill_inks: Option<PillInks>,
     /// Runs Backspace and Delete take whole.
     atoms: Vec<Range<usize>>,
+    /// The custom emoji's pictures that have come, by their placeholders.
+    emoji: Vec<(char, image::Handle)>,
     colors: Colors,
     /// The line round it while it has the keys, and its corners.
     ring: Option<Color>,
@@ -513,6 +545,7 @@ impl<'a, M: Clone> Field<'a, M> {
             pills: Vec::new(),
             pill_inks: None,
             atoms: Vec::new(),
+            emoji: Vec::new(),
             colors,
             ring: None,
             radius: 8.0,
@@ -549,6 +582,13 @@ impl<'a, M: Clone> Field<'a, M> {
     /// Delete inside or at its start, removes it whole.
     pub fn atoms(mut self, atoms: Vec<Range<usize>>) -> Self {
         self.atoms = atoms;
+        self
+    }
+
+    /// The pictures of the custom emoji in the text ([`Draft::emoji`]);
+    /// one without its picture yet shows as a quiet square.
+    pub fn emoji(mut self, emoji: Vec<(char, image::Handle)>) -> Self {
+        self.emoji = emoji;
         self
     }
 
@@ -709,13 +749,15 @@ impl<M: Clone> Field<'_, M> {
 
     /// Publishes the text and caret after an edit.
     fn edited(&self, inner: &Inner, shell: &mut Shell<'_, M>) {
-        let text = whole(&inner.editor);
+        let held = whole(&inner.editor);
         let caret = offset(&inner.editor, inner.editor.cursor().position);
-        shell.publish((self.on)(Event::Edited(text, caret)));
+        let caret = field_emoji::outward(&held, caret);
+        shell.publish((self.on)(Event::Edited(field_emoji::expand(&held), caret)));
     }
 
     fn moved(&self, inner: &Inner, shell: &mut Shell<'_, M>) {
         let caret = offset(&inner.editor, inner.editor.cursor().position);
+        let caret = field_emoji::outward(&whole(&inner.editor), caret);
         shell.publish((self.on)(Event::Moved(caret)));
     }
 
@@ -750,7 +792,14 @@ impl<M: Clone> Field<'_, M> {
         }
         let text = whole(&inner.editor);
         let caret = offset(&inner.editor, inner.editor.cursor().position);
-        let Some(atom) = self.atoms.iter().find(|atom| {
+        let atoms: Vec<Range<usize>> = self
+            .atoms
+            .iter()
+            .map(|atom| {
+                field_emoji::inward(&text, atom.start)..field_emoji::inward(&text, atom.end)
+            })
+            .collect();
+        let Some(atom) = atoms.iter().find(|atom| {
             fits(&text, atom)
                 && if back {
                     atom.start < caret && caret <= atom.end
@@ -802,6 +851,29 @@ impl<M: Clone> Field<'_, M> {
                         Size::new(width + 2.0 * PILL_PAD, PILL_HEIGHT),
                     ));
                 }
+            }
+        }
+        boxes
+    }
+
+    /// Where each custom emoji is drawn: a square in its placeholder's room.
+    fn emoji_boxes(&self, inner: &Inner, origin: Point) -> Vec<(char, Rectangle)> {
+        let mut boxes = Vec::new();
+        for run in inner.editor.buffer().layout_runs() {
+            for glyph in run.glyphs {
+                let Some(c) = run.text[glyph.start..glyph.end]
+                    .chars()
+                    .next()
+                    .filter(|&c| field_emoji::is_placeholder(c))
+                else {
+                    continue;
+                };
+                let side = glyph.w.min(self.line).max(1.0) - 1.0;
+                let at = Point::new(
+                    origin.x + glyph.x + (glyph.w - side) / 2.0,
+                    origin.y + run.line_top + (self.line - side) / 2.0,
+                );
+                boxes.push((c, Rectangle::new(at, Size::new(side, side))));
             }
         }
         boxes
@@ -1058,9 +1130,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     Some(pasted) => {
                         let pasted = pasted_into(pasted, self.single);
                         inner.remember(Kind::Other);
-                        inner
-                            .editor
-                            .perform(Action::Edit(Edit::Paste(Arc::new(pasted))));
+                        inner.editor.perform(Action::Edit(paste_of(&pasted)));
                         self.edited(&inner, shell);
                     }
                     None => self.moved(&inner, shell),
@@ -1074,7 +1144,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.dragging = false;
                 if state.pressed.take() == Some(mouse::Button::Left)
-                    && let Some(selection) = self.draft.0.borrow().editor.copy()
+                    && let Some(selection) = self.draft.selection()
                 {
                     clipboard.write(clipboard::Kind::Primary, selection);
                 }
@@ -1224,13 +1294,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     }
                     (_, Some('c')) if command => {
                         // Nothing selected here: the timeline's selection may be.
-                        let Some(selection) = inner.editor.copy() else {
+                        let Some(selection) = copied(&inner.editor) else {
                             return;
                         };
                         clipboard.write(clipboard::Kind::Standard, selection);
                     }
                     (_, Some('x')) if command => {
-                        if let Some(selection) = inner.editor.copy() {
+                        if let Some(selection) = copied(&inner.editor) {
                             clipboard.write(clipboard::Kind::Standard, selection);
                             edit(&mut inner, Kind::Other, Action::Edit(Edit::Delete));
                             self.edited(&inner, shell);
@@ -1239,11 +1309,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     (_, Some('v')) if command && !modifiers.alt() => {
                         if let Some(pasted) = clipboard.read(clipboard::Kind::Standard) {
                             let pasted = pasted_into(pasted, self.single);
-                            edit(
-                                &mut inner,
-                                Kind::Other,
-                                Action::Edit(Edit::Paste(Arc::new(pasted))),
-                            );
+                            edit(&mut inner, Kind::Other, Action::Edit(paste_of(&pasted)));
                             self.edited(&inner, shell);
                         }
                     }
@@ -1341,7 +1407,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        use iced::advanced::{Renderer as _, text::Renderer as _};
+        use iced::advanced::{Renderer as _, image::Renderer as _, text::Renderer as _};
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
         let text_bounds = self.text_bounds(layout);
@@ -1417,6 +1483,33 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
         }
         if !inner.editor.is_empty() {
             renderer.fill_editor(&inner.editor, origin, self.colors.text, text_bounds);
+            for (c, square) in self.emoji_boxes(&inner, origin) {
+                if !square.intersects(&text_bounds) {
+                    continue;
+                }
+                match self.emoji.iter().find(|(known, _)| *known == c) {
+                    Some((_, handle)) => renderer.draw_image(
+                        image::Image {
+                            handle: handle.clone(),
+                            filter_method: image::FilterMethod::Linear,
+                            rotation: iced::Radians(0.0),
+                            border_radius: Default::default(),
+                            opacity: 1.0,
+                            snap: true,
+                        },
+                        square,
+                        text_bounds,
+                    ),
+                    None => renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: square,
+                            border: Border::default().rounded(4.0),
+                            ..Default::default()
+                        },
+                        self.colors.selection,
+                    ),
+                }
+            }
         }
         // The preedit, underlined where it sits in the text.
         if let Some((start, end)) = inner.preedit {

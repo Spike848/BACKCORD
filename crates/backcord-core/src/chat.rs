@@ -3356,6 +3356,14 @@ pub enum DiscordCommand {
         room: String,
         users: Vec<Arc<str>>,
     },
+    /// Asks where someone's Rich Presence button leads;
+    /// [`Event::ActivityButton`] follows with a link.
+    ActivityButton {
+        user: String,
+        session: String,
+        application: String,
+        at: usize,
+    },
     /// Downloads these pictures for the disk cache alone, decoding none and
     /// holding none in memory: what a start prefetches so that the picker's
     /// first look finds its emoji kept. See [`Pictures::prefetch`].
@@ -5567,6 +5575,8 @@ pub enum Event {
     ActivityFeed(Arc<[FeedEntry]>),
     /// It's time to ask for the Activity panel's feed again.
     ActivityFeedDue,
+    /// The link [`DiscordCommand::ActivityButton`] asked for.
+    ActivityButton(String),
     /// The answer to [`DiscordCommand::ActivityPeople`].
     ActivityPeople {
         room: String,

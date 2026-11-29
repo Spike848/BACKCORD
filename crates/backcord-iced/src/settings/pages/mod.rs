@@ -123,6 +123,9 @@ pub enum Pref {
     /// Auto Voice Status turned on or off, and its status written.
     AutoVoiceStatus(bool),
     AutoVoiceStatusText(String),
+    AutoVoiceStatusPlain(String),
+    AutoVoiceStatusLearn(bool),
+    AutoVoiceStatusExcluded(String),
     /// Custom Activity turned on or off, one of its texts written (by its
     /// place in `extras::ACTIVITY_FIELDS`), its type and its times chosen.
     CustomActivity(bool),
@@ -634,6 +637,24 @@ impl Settings {
                 let wanted = crate::settings::auto_voice_status(prefs);
                 cx.dispatch(backcord_core::application::Action::AutoVoiceStatus(wanted));
                 cx.keep("auto_voice_status_text", text);
+            }
+            Pref::AutoVoiceStatusPlain(text) => {
+                prefs.auto_voice_status_plain = Some(text.clone());
+                let wanted = crate::settings::auto_voice_status(prefs);
+                cx.dispatch(backcord_core::application::Action::AutoVoiceStatus(wanted));
+                cx.keep("auto_voice_status_plain", text);
+            }
+            Pref::AutoVoiceStatusLearn(on) => {
+                prefs.auto_voice_status_learn = Some(on);
+                let wanted = crate::settings::auto_voice_status(prefs);
+                cx.dispatch(backcord_core::application::Action::AutoVoiceStatus(wanted));
+                cx.keep("auto_voice_status_learn", on);
+            }
+            Pref::AutoVoiceStatusExcluded(text) => {
+                prefs.auto_voice_status_excluded = Some(text.clone());
+                let wanted = crate::settings::auto_voice_status(prefs);
+                cx.dispatch(backcord_core::application::Action::AutoVoiceStatus(wanted));
+                cx.keep("auto_voice_status_excluded", text);
             }
             Pref::MessageLinkPreviews(on) => {
                 prefs.message_link_previews = Some(on);

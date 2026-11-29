@@ -288,6 +288,11 @@ pub struct Prefs {
     /// as written: Markdown, custom emoji by their `:name:`.
     pub auto_voice_status: Option<bool>,
     pub auto_voice_status_text: Option<String>,
+    /// The status for channels without other servers' emoji, Learn Mode,
+    /// and the channels left alone, by their ids.
+    pub auto_voice_status_plain: Option<String>,
+    pub auto_voice_status_learn: Option<bool>,
+    pub auto_voice_status_excluded: Option<String>,
     /// Custom Activity (off unless turned on), and what it shows.
     pub custom_activity: Option<bool>,
     pub custom_activity_data: Option<backcord_core::extras::CustomActivity>,

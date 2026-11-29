@@ -129,6 +129,7 @@ pub fn inline_edit<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             selection: theme.selection,
         },
     )
+    .emoji(crate::composer::field_emoji(ctx, &ctx.composer.edit))
     .padding(Padding {
         top: PAD,
         right: 6.0,

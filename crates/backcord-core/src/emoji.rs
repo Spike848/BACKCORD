@@ -32,6 +32,37 @@ pub fn composer_text(key: &str) -> String {
     }
 }
 
+/// A custom emoji in Discord's form, `<:name:id>` or `<a:name:id>`, which
+/// names exactly it among those of one name; a field shows it as its
+/// picture (`backcord_iced_kit::field_emoji`).
+pub fn tag(emoji: &CustomEmoji) -> String {
+    let animated = if emoji.animated { "a" } else { "" };
+    format!("<{animated}:{}:{}>", emoji.text.trim_matches(':'), emoji.id)
+}
+
+/// `text` with the `:name:` that ends at `caret`, if it names one of
+/// `custom`'s emoji, as that emoji's [`tag`], and the caret after it: what
+/// typing the closing colon does, as in Discord's field.
+pub fn typed(text: &str, caret: usize, custom: &[EmojiSet]) -> Option<(String, usize)> {
+    let before = text.get(..caret)?.strip_suffix(':')?;
+    let colon = before.rfind(':')?;
+    let name = &before[colon + 1..];
+    let starts_word = before[..colon]
+        .chars()
+        .next_back()
+        .is_none_or(|previous| !(previous.is_ascii_alphanumeric() || "<:`_".contains(previous)));
+    if !starts_word || name.len() < MIN_QUERY {
+        return None;
+    }
+    let emoji = custom
+        .iter()
+        .flat_map(|set| &set.emoji)
+        .find(|emoji| emoji.text.trim_matches(':') == name)?;
+    let tag = tag(emoji);
+    let text = format!("{}{tag}{}", &text[..colon], &text[caret..]);
+    Some((text, colon + tag.len()))
+}
+
 /// An emoji's name as a picker shows it: "Thumbs up", or a custom one's
 /// `:name:`.
 pub fn title(key: &str) -> String {
