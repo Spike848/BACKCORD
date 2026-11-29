@@ -38,28 +38,6 @@ cifrata.
   quel canale appena Discord è collegato. Se esci tu dal canale se ne
   dimentica. Si spegne da Funzioni aggiuntive.
 
-## Novità della 1.6.9
-
-- **Telecamere che caricavano all'infinito**: se la numerazione del video di
-  qualcuno tornava indietro (visto con una videocamera da telefono), BACKCORD
-  scartava tutti i pacchetti e la cam non compariva mai. Ora riparte e il
-  video si vede.
-- **Emoji mentre scrivi**: le emoji personalizzate si vedono come immagini in
-  chat, modifica dei messaggi, thread, bio e stato vocale automatico, non più
-  come `:nome:`. Quelle con lo stesso nome si distinguono (`~1`, `~2`, col
-  server accanto) e viene inviata proprio quella scelta. Scrivendo `:nome:` a
-  mano, alla chiusura dei due punti diventa l'emoji.
-- **Stati automatici vocale** rifatti: anteprima, **stato senza emoji** (dove
-  manca il permesso per le emoji esterne), **modalità apprendimento** (imposti
-  lo stato a mano sul canale e viene copiato) e **canali esclusi**.
-- **Attività personalizzata**: anteprima della scheda come la vedono gli
-  altri, immagini incollando un link (per esempio Imgur) e pulsanti
-  cliccabili, con testo centrato. L'attività compare anche in Bacheca.
-- **Attività degli altri nei profili**: giochi, musica, dirette, show e gare
-  si vedono anche per chi non è tuo amico.
-- **Chiamata vocale a schermo intero**: la barra delle applicazioni non si
-  sovrappone più.
-
 ## Cosa fa
 
 - Server, canali, messaggi diretti, thread, forum, sondaggi, reazioni, emoji e GIF,
