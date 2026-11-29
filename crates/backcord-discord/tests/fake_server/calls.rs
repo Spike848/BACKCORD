@@ -74,7 +74,7 @@ async fn cameras_in_call(
 
     discord.set_self(guild, channel, false, false, true);
     snapshot_where(discord, filming(&me, true)).await;
-    let camera = call.film(320, 180, 10);
+    let camera = call.film(320, 180, 10, 300);
     let recorded = recording(Codec::H264);
     for (index, data) in recorded.iter().take(10).enumerate() {
         camera.send(Frame {

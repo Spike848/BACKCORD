@@ -69,7 +69,12 @@ impl Filming {
         Self {
             feed: Feed::new(),
             camera: None,
-            sender: Arc::new(call.film(width, height, fps)),
+            sender: Arc::new(call.film(
+                width,
+                height,
+                fps,
+                CameraQuality::bitrate(width, height, fps),
+            )),
             quality,
             started: Instant::now(),
         }
@@ -86,7 +91,12 @@ impl Filming {
     ) -> impl Future<Output = Result<Camera>> + use<> {
         let (width, height, fps) = quality.size();
         self.quality = quality;
-        self.sender = Arc::new(call.film(width, height, fps));
+        self.sender = Arc::new(call.film(
+            width,
+            height,
+            fps,
+            CameraQuality::bitrate(width, height, fps),
+        ));
         self.open(id)
     }
 
@@ -146,6 +156,20 @@ impl Filming {
             let Some(encoder) = encoder.as_mut() else {
                 return;
             };
+            // The bitrate the call measured the uplink carries, no more than
+            // the picture asks; not on every wobble, which would churn the
+            // rate control.
+            let wanted =
+                sender
+                    .target_kbps()
+                    .min(CameraQuality::bitrate(size.0, size.1, quality.size().2));
+            let aimed = encoder.bitrate();
+            if wanted > 0
+                && wanted.abs_diff(aimed) > aimed / 10
+                && let Err(error) = encoder.set_bitrate(wanted)
+            {
+                tracing::warn!(%error, "could not change the camera's bitrate");
+            }
             let keyframe = sender.take_keyframe_request() || fresh;
             let pts = started.elapsed().as_micros() as u64 * CLOCK / 1_000_000;
             match encoder.encode_picture(picture, pts, keyframe) {

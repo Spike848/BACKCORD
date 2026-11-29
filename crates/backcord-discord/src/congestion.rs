@@ -116,6 +116,8 @@ struct Received {
 
 pub struct Controller {
     target: u64,
+    /// The least it sends at: [`FLOOR`] for a stream, less for a camera.
+    floor: u64,
     /// Discord's cap for the stream's height.
     cap: u64,
     /// The server's estimate (REMB), once it sent one.
@@ -140,8 +142,16 @@ pub struct Controller {
 
 impl Controller {
     pub fn new(cap: u64) -> Self {
+        Self::with_floor(cap, start(cap), FLOOR)
+    }
+
+    /// A controller starting at `target`, never below `floor`: a camera's,
+    /// which starts at its cap, as Discord's clients film at the rate the
+    /// picture asks until the link says otherwise.
+    pub fn with_floor(cap: u64, target: u64, floor: u64) -> Self {
         Self {
-            target: start(cap),
+            target: target.clamp(floor, cap.max(floor)),
+            floor,
             cap,
             estimate: None,
             trips: VecDeque::new(),
@@ -225,7 +235,7 @@ impl Controller {
     fn limit(&self) -> u64 {
         self.estimate
             .map_or(self.cap, |estimate| estimate.min(self.cap))
-            .max(FLOOR)
+            .max(self.floor)
     }
 
     /// Lowers the target to the limit when it's past it.
@@ -324,7 +334,7 @@ impl Controller {
                 .or(self.sending(now))
                 .map_or(self.target, |carried| carried.min(self.target));
             self.capacity = Some(carried);
-            let lower = (carried * BACK_OFF / 100).max(FLOOR);
+            let lower = (carried * BACK_OFF / 100).max(self.floor);
             return (lower < self.target).then(|| {
                 self.target = lower;
                 reason
@@ -558,6 +568,33 @@ mod tests {
         let said = uplink.busy(40, None, 255);
         assert_eq!(uplink.target(), FLOOR);
         assert_eq!(said.last(), Some(&None), "nothing left to drop");
+    }
+
+    #[test]
+    fn a_camera_starts_at_its_cap_and_backs_off_to_its_own_floor() {
+        let now = Instant::now();
+        let mut camera = Controller::with_floor(1_500_000, 1_500_000, 150_000);
+        assert_eq!(camera.target(), 1_500_000);
+        for at in 0..20u64 {
+            camera.sent(now + Duration::from_millis(at * 25), 1_200);
+        }
+        let lossy = Reception {
+            ssrc: 1,
+            fraction_lost: 60,
+            lost: 30,
+            highest: 1_000,
+            jitter: 0,
+            last_report: 0,
+            delay: 0,
+        };
+        let backed = camera.report(now + Duration::from_millis(600), None, &lossy);
+        assert_eq!(backed, Some(Reason::Loss));
+        assert!(camera.target() < 1_500_000, "lowered on loss");
+        assert!(camera.target() >= 150_000, "not below the camera's floor");
+        assert!(
+            camera.target() < FLOOR,
+            "below a stream's floor, as a camera may go"
+        );
     }
 
     #[test]

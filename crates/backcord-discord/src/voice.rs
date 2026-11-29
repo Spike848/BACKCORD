@@ -203,9 +203,10 @@ impl Call {
     /// Films from now on: the camera's frames, `width` by `height` at
     /// `fps`, go to the call through the sender, encoded in
     /// [`crate::stream_connection::SEND_CODEC`]. The camera stops when the
-    /// sender drops, or with [`Self::stop_filming`].
-    pub fn film(&mut self, width: u32, height: u32, fps: u32) -> CameraSender {
-        let (sender, camera) = call_video::camera(width, height, fps);
+    /// sender drops, or with [`Self::stop_filming`]. `kbps` is the most it
+    /// goes at; the call lowers it while the uplink can't carry it.
+    pub fn film(&mut self, width: u32, height: u32, fps: u32, kbps: u32) -> CameraSender {
+        let (sender, camera) = call_video::camera(width, height, fps, kbps);
         let _ = self.orders.send(Order::Film(Some(camera)));
         sender
     }

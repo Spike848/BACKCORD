@@ -31,15 +31,13 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.7.1
+## Novità della 1.7.2
 
-- **Immagini più nitide**: avatar, anteprime, emoji e GIF rimpicciolite non
-  sono più sfocate. BACKCORD le riduce con un filtro bicubico, come i
-  browser, invece di mediare blocchi di pixel.
-- **Avatar alla risoluzione dello schermo**: con lo zoom dell'interfaccia
-  diverso dal 100% gli avatar vengono preparati alla misura reale e non più
-  ingranditi. Nei profili si usa la copia grande dell'avatar (320 pixel),
-  come nell'app di Discord.
+- **La tua cam si adatta alla connessione**: come i client di Discord,
+  BACKCORD ascolta quanti pacchetti della cam il server perde e quanto ci
+  mettono ad arrivare. Se l'upload si intasa abbassa il bitrate, così
+  l'immagine resta fluida invece di bloccarsi a quadrettoni, e quando la
+  linea torna libera lo rialza fino al massimo della qualità scelta.
 
 ## Cosa fa
 
