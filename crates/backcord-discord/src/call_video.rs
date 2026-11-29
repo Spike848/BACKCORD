@@ -7,7 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc as channel,
     },
     time::Duration,
@@ -18,7 +18,6 @@ use serde_json::{Map, Value, json};
 use tokio::{sync::mpsc, time::Instant};
 
 use crate::{
-    congestion::Controller,
     rtp::{self, Assembler, Codec, Orientation, Packetizer},
     stream_connection::{Frame, SEND_CODEC, video_attributes},
     voice_connection::{Connection, send_json},
@@ -30,21 +29,12 @@ const KEYFRAME_REQUESTS: Duration = Duration::from_millis(500);
 const SENDER_REPORTS: Duration = Duration::from_secs(1);
 /// The most packets resent for one NACK.
 const RESENDS: usize = 128;
-/// The least bit/s a camera goes at when the link is poor: about a
-/// thumbnail's, the lowest a camera's chosen quality asks.
-const CAMERA_FLOOR: u64 = 150_000;
-/// The sender reports whose round trip a receiver report may echo.
-const ECHOED: usize = 4;
 
 /// The camera's frames on their way to the call, and what the call asks of
 /// the encoder.
 pub struct Camera {
     pub(crate) frames: mpsc::Receiver<Frame>,
     pub(crate) keyframe: Arc<AtomicBool>,
-    /// The bit/s to encode at, which the call sets as the link allows.
-    pub(crate) target: Arc<AtomicU64>,
-    /// The bit/s the picture asks for, which the target never passes.
-    pub(crate) cap: u64,
     pub(crate) size: (u32, u32),
     pub(crate) fps: u32,
 }
@@ -53,7 +43,6 @@ pub struct Camera {
 pub struct CameraSender {
     frames: mpsc::Sender<Frame>,
     keyframe: Arc<AtomicBool>,
-    target: Arc<AtomicU64>,
 }
 
 impl CameraSender {
@@ -69,34 +58,22 @@ impl CameraSender {
     pub fn take_keyframe_request(&self) -> bool {
         self.keyframe.swap(false, Ordering::Relaxed)
     }
-
-    /// The kbit/s the encoder should aim for now, as the call measures the
-    /// link: lower than the picture asks while the uplink can't carry it,
-    /// as Discord's clients do.
-    pub fn target_kbps(&self) -> u32 {
-        (self.target.load(Ordering::Relaxed) / 1000) as u32
-    }
 }
 
 /// A camera's frames from the encoder to the call: `width` by `height` at
-/// `fps`, in [`SEND_CODEC`], at most `kbps`.
-pub fn camera(width: u32, height: u32, fps: u32, kbps: u32) -> (CameraSender, Camera) {
+/// `fps`, in [`SEND_CODEC`].
+pub fn camera(width: u32, height: u32, fps: u32) -> (CameraSender, Camera) {
     // A few frames of slack; beyond that the network can't keep up.
     let (frames, receiver) = mpsc::channel(4);
     let keyframe = Arc::new(AtomicBool::new(true));
-    let cap = u64::from(kbps) * 1000;
-    let target = Arc::new(AtomicU64::new(cap));
     (
         CameraSender {
             frames,
             keyframe: keyframe.clone(),
-            target: target.clone(),
         },
         Camera {
             frames: receiver,
             keyframe,
-            target,
-            cap,
             size: (width, height),
             fps,
         },
@@ -174,24 +151,10 @@ pub(crate) struct Sending {
     packets: u32,
     octets: u32,
     reported: Instant,
-    /// What keeps the camera within what the uplink carries, as a stream's
-    /// does (`congestion`): its round trip and loss as the server reports
-    /// them, and the server's estimate.
-    pacing: Controller,
-    /// When the last sender reports went out, by the time in them, for the
-    /// round trip a receiver report echoes.
-    echoed: [(u32, std::time::Instant); ECHOED],
-    reports_sent: usize,
-}
-
-/// A camera's controller, starting at what its picture asks.
-fn pacing(camera: &Camera) -> Controller {
-    Controller::with_floor(camera.cap, camera.cap, CAMERA_FLOOR.min(camera.cap))
 }
 
 impl Sending {
     pub fn new(camera: Camera, connection: &Connection) -> Self {
-        let pacing = pacing(&camera);
         Self {
             camera,
             packetizer: Packetizer::new(connection.video, SEND_CODEC),
@@ -199,9 +162,6 @@ impl Sending {
             packets: 0,
             octets: 0,
             reported: Instant::now() - SENDER_REPORTS,
-            pacing,
-            echoed: [(0, std::time::Instant::now()); ECHOED],
-            reports_sent: 0,
         }
     }
 
@@ -213,16 +173,6 @@ impl Sending {
     pub async fn replace(&mut self, camera: Camera, connection: &mut Connection) -> Result<()> {
         self.camera = camera;
         self.camera.keyframe.store(true, Ordering::Relaxed);
-        // What the link carried still holds; the new picture's cap with it.
-        if self.pacing.set_cap(self.camera.cap).is_some() {
-            tracing::debug!(
-                kbps = self.pacing.target() / 1000,
-                "the camera's cap is lower"
-            );
-        }
-        self.camera
-            .target
-            .store(self.pacing.target(), Ordering::Relaxed);
         let (ssrc, video, rtx) = (connection.ssrc, connection.video, connection.rtx);
         send_json(
             &mut connection.ws,
@@ -264,7 +214,6 @@ impl Sending {
             self.octets = self.octets.wrapping_add((packet.len() - clear) as u32);
             connection.transport.seal(&mut packet, clear)?;
             crate::voice_connection::send(&connection.udp, &packet).await?;
-            self.pacing.sent(std::time::Instant::now(), packet.len());
         }
         if self.reported.elapsed() >= SENDER_REPORTS {
             self.reported = Instant::now();
@@ -275,10 +224,6 @@ impl Sending {
                 self.packets,
                 self.octets,
             );
-            if let Some(&(_, middle)) = rtp::sender_reports(&report).first() {
-                self.echoed[self.reports_sent % ECHOED] = (middle, std::time::Instant::now());
-                self.reports_sent += 1;
-            }
             connection.transport.seal(&mut report, rtp::RTCP_CLEAR)?;
             crate::voice_connection::send(&connection.udp, &report).await?;
         }
@@ -290,31 +235,6 @@ impl Sending {
     pub async fn feedback(&mut self, connection: &mut Connection, rtcp: &[u8]) -> Result<()> {
         if rtp::wants_keyframe(rtcp) {
             self.camera.keyframe.store(true, Ordering::Relaxed);
-        }
-        // How the uplink carries the camera: the server's estimate, and its
-        // receiver reports' round trip and loss.
-        let mut changed = None;
-        if let Some(estimate) = rtp::bandwidth_estimate(rtcp, connection.video) {
-            changed = changed.or(self.pacing.set_estimate(estimate));
-        }
-        if let Some(reception) = rtp::reception(rtcp, connection.video) {
-            let now = std::time::Instant::now();
-            let trip = self
-                .echoed
-                .iter()
-                .find(|&&(middle, _)| reception.last_report != 0 && middle == reception.last_report)
-                .and_then(|&(_, sent)| rtp::round_trip(sent, now, reception.delay));
-            changed = self.pacing.report(now, trip, &reception).or(changed);
-        }
-        if let Some(reason) = changed {
-            self.camera
-                .target
-                .store(self.pacing.target(), Ordering::Relaxed);
-            tracing::debug!(
-                kbps = self.pacing.target() / 1000,
-                %reason,
-                "changing the camera's bitrate"
-            );
         }
         for lost in rtp::nacked(rtcp, connection.video)
             .into_iter()
