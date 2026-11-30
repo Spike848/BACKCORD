@@ -3,7 +3,12 @@
 //! (voice activity with the gate's sensitivity, or push to talk with its
 //! key and release delay), the soundboard's volume, studio mode, noise
 //! suppression and echo reduction; then how calls start, and entrance
-//! sounds.
+//! sounds. Advanced mode, at the top and off unless turned on, shows
+//! BACKCORD's own audio extras too (studio mode, noise suppression's
+//! strength, the widener, panning, bit depth, sample rate and pitch, and
+//! the limiter, high-pass, gate and compressor on others' voices); off,
+//! the page keeps to what Discord's own has, the extras hidden but
+//! working as set.
 //!
 //! While it shows it may run three things, each gone when it's left: the
 //! camera being tried, the Discord gate's meter (while the gate's slider
@@ -261,6 +266,8 @@ pub enum Event {
     TestCamera,
     /// Go Live's "Show cursor", on or off.
     StreamCursor(bool),
+    /// Advanced mode, showing BACKCORD's own audio extras, on or off.
+    Advanced(bool),
     MicTest,
     Volume(bool, u32, bool),
     /// The echo reduction chosen: off, normal or strong.
@@ -432,6 +439,11 @@ impl Settings {
                 }
             }
             Event::Refresh => cx.dispatch(Action::Voice(Command::Devices)),
+            Event::Advanced(on) => {
+                // Only what shows changes: the extras keep working as set.
+                cx.layout.prefs.voice_advanced = Some(on);
+                cx.keep("voice_advanced", on);
+            }
             Event::MicTest => {
                 if self.voice.testing {
                     self.end_mic_test(cx);
@@ -660,6 +672,7 @@ impl<'a> Page<'a> {
         let voice = &self.cx.layout.voice;
         let open = settings.open;
         let linked = self.linked();
+        let advanced = self.cx.layout.prefs.voice_advanced();
         let (microphones, microphone) =
             device_rows(&state.microphones, state.microphone.as_deref());
         let (speakers, speaker) = device_rows(&state.speakers, state.speaker.as_deref());
@@ -748,110 +761,123 @@ impl<'a> Page<'a> {
             ]),
         ];
         if linked {
-            microphone_side.extend(self.discord_processing());
+            microphone_side.extend(self.discord_processing(advanced));
+        }
+        // The speakers: their device and volume, then, in advanced mode,
+        // what BACKCORD does to the others' voices.
+        let mut speaker_side = vec![
+            form::heading(theme, backcord_iced_kit::i18n::tr("SPEAKERS")),
+            device(Drop::Speaker, speakers, speaker),
+            slider(
+                backcord_iced_kit::i18n::tr("Speaker volume"),
+                speaker_volume,
+                backcord_core::volume::MOST,
+                |value| voice_message(Event::Volume(false, value, false)),
+            )
+            .on_release(voice_message(Event::Volume(false, speaker_volume, true)))
+            .typed(|value| voice_message(Event::Volume(false, value, true)))
+            .view(theme),
+        ];
+        if advanced {
+            speaker_side.extend([
+                slider(
+                    backcord_iced_kit::i18n::tr("Voice limiter"),
+                    limit_value,
+                    LIMIT_STEPS,
+                    |value| voice_message(Event::VoiceLimit(value, false)),
+                )
+                .step(1)
+                .mark(false)
+                .shown(limit_shown)
+                .on_release(voice_message(Event::VoiceLimit(limit_value, true)))
+                .view(theme),
+                form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr(
+                        "Holds each person's voice under this level, so nobody plays louder however loud they send. Streams, the soundboard and other sounds aren't limited.",
+                    ),
+                ),
+                column![
+                    form::heading(theme, backcord_iced_kit::i18n::tr("HIGH-PASS FILTER")),
+                    choices(
+                        theme,
+                        &[
+                            backcord_iced_kit::i18n::tr("Off"),
+                            "100 Hz",
+                            "150 Hz",
+                            "200 Hz",
+                        ],
+                        high_pass,
+                        |index| voice_message(Event::VoiceHighPassCut(index)),
+                    ),
+                    form::note(
+                        theme,
+                        backcord_iced_kit::i18n::tr(
+                            "Takes what's under the frequency out of the others' voices: 100 Hz rumble and hum, 150 Hz also the pops and boom of a close microphone, 200 Hz a thinner voice, like a radio.",
+                        ),
+                    ),
+                ]
+                .spacing(8)
+                .into(),
+                slider(
+                    backcord_iced_kit::i18n::tr("Voice gate"),
+                    gate_value,
+                    GATE_STEPS,
+                    |value| voice_message(Event::VoiceGate(value, false)),
+                )
+                .step(1)
+                .mark(false)
+                .shown(gate_shown)
+                .on_release(voice_message(Event::VoiceGate(gate_value, true)))
+                .view(theme),
+                form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr(
+                        "Silences each person's voice while it stays under this level, so the noise in their pauses doesn't play.",
+                    ),
+                ),
+                column![
+                    form::heading(theme, backcord_iced_kit::i18n::tr("VOICE COMPRESSOR")),
+                    choices(
+                        theme,
+                        &[
+                            backcord_iced_kit::i18n::tr("Off"),
+                            backcord_iced_kit::i18n::tr("Light"),
+                            backcord_iced_kit::i18n::tr("Medium"),
+                            backcord_iced_kit::i18n::tr("Strong"),
+                        ],
+                        compressor,
+                        |index| voice_message(Event::VoiceCompressorPreset(index)),
+                    ),
+                    form::note(
+                        theme,
+                        backcord_iced_kit::i18n::tr(
+                            "Evens out each person's voice, so loud and quiet people sound closer. Light (2:1) only smooths the peaks; Medium (4:1) brings voices close; Strong (8:1) makes everyone sound about as loud.",
+                        ),
+                    ),
+                ]
+                .spacing(8)
+                .into(),
+                form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr(
+                        "Bots aren't touched by any of these. Right-click someone in a call to bypass all but the limiter for them.",
+                    ),
+                ),
+            ]);
         }
         let mut parts = vec![
             form::title(theme, backcord_iced_kit::i18n::tr("Voice & video")),
-            form::halves(
-                form::page(microphone_side),
-                form::group([
-                    form::heading(theme, backcord_iced_kit::i18n::tr("SPEAKERS")),
-                    device(Drop::Speaker, speakers, speaker),
-                    slider(
-                        backcord_iced_kit::i18n::tr("Speaker volume"),
-                        speaker_volume,
-                        backcord_core::volume::MOST,
-                        |value| voice_message(Event::Volume(false, value, false)),
-                    )
-                    .on_release(voice_message(Event::Volume(false, speaker_volume, true)))
-                    .typed(|value| voice_message(Event::Volume(false, value, true)))
-                    .view(theme),
-                    slider(
-                        backcord_iced_kit::i18n::tr("Voice limiter"),
-                        limit_value,
-                        LIMIT_STEPS,
-                        |value| voice_message(Event::VoiceLimit(value, false)),
-                    )
-                    .step(1)
-                    .mark(false)
-                    .shown(limit_shown)
-                    .on_release(voice_message(Event::VoiceLimit(limit_value, true)))
-                    .view(theme),
-                    form::note(
-                        theme,
-                        backcord_iced_kit::i18n::tr(
-                            "Holds each person's voice under this level, so nobody plays louder however loud they send. Streams, the soundboard and other sounds aren't limited.",
-                        ),
-                    ),
-                    column![
-                        form::heading(theme, backcord_iced_kit::i18n::tr("HIGH-PASS FILTER")),
-                        choices(
-                            theme,
-                            &[
-                                backcord_iced_kit::i18n::tr("Off"),
-                                "100 Hz",
-                                "150 Hz",
-                                "200 Hz",
-                            ],
-                            high_pass,
-                            |index| voice_message(Event::VoiceHighPassCut(index)),
-                        ),
-                        form::note(
-                            theme,
-                            backcord_iced_kit::i18n::tr(
-                                "Takes what's under the frequency out of the others' voices: 100 Hz rumble and hum, 150 Hz also the pops and boom of a close microphone, 200 Hz a thinner voice, like a radio.",
-                            ),
-                        ),
-                    ]
-                    .spacing(8)
-                    .into(),
-                    slider(
-                        backcord_iced_kit::i18n::tr("Voice gate"),
-                        gate_value,
-                        GATE_STEPS,
-                        |value| voice_message(Event::VoiceGate(value, false)),
-                    )
-                    .step(1)
-                    .mark(false)
-                    .shown(gate_shown)
-                    .on_release(voice_message(Event::VoiceGate(gate_value, true)))
-                    .view(theme),
-                    form::note(
-                        theme,
-                        backcord_iced_kit::i18n::tr(
-                            "Silences each person's voice while it stays under this level, so the noise in their pauses doesn't play.",
-                        ),
-                    ),
-                    column![
-                        form::heading(theme, backcord_iced_kit::i18n::tr("VOICE COMPRESSOR")),
-                        choices(
-                            theme,
-                            &[
-                                backcord_iced_kit::i18n::tr("Off"),
-                                backcord_iced_kit::i18n::tr("Light"),
-                                backcord_iced_kit::i18n::tr("Medium"),
-                                backcord_iced_kit::i18n::tr("Strong"),
-                            ],
-                            compressor,
-                            |index| voice_message(Event::VoiceCompressorPreset(index)),
-                        ),
-                        form::note(
-                            theme,
-                            backcord_iced_kit::i18n::tr(
-                                "Evens out each person's voice, so loud and quiet people sound closer. Light (2:1) only smooths the peaks; Medium (4:1) brings voices close; Strong (8:1) makes everyone sound about as loud.",
-                            ),
-                        ),
-                    ]
-                    .spacing(8)
-                    .into(),
-                    form::note(
-                        theme,
-                        backcord_iced_kit::i18n::tr(
-                            "Bots aren't touched by any of these. Right-click someone in a call to bypass all but the limiter for them.",
-                        ),
-                    ),
-                ]),
-            ),
+            switch(
+                backcord_iced_kit::i18n::tr("Advanced mode"),
+                advanced,
+                Some(voice_message(Event::Advanced(!advanced))),
+            )
+            .description(backcord_iced_kit::i18n::tr(
+                "Off, the page is simplified: it shows only the voice settings Discord has. On, it also shows BACKCORD's own audio extras. Hiding them doesn't turn them off: they keep working as set.",
+            ))
+            .view(self.cx.look),
+            form::halves(form::page(microphone_side), form::group(speaker_side)),
         ];
         if state.microphones.is_empty() && state.speakers.is_empty() {
             parts.push(form::note(
@@ -1022,13 +1048,18 @@ impl<'a> Page<'a> {
     }
 
     /// How Discord calls process the microphone: studio mode, noise
-    /// suppression and its strength, echo reduction.
-    fn discord_processing(self) -> Vec<Element<'a, Message>> {
+    /// suppression and its strength, echo reduction, then where and how the
+    /// others hear it. Out of `advanced` mode only what stands in for
+    /// Discord's own shows, noise suppression (Krisp's) and echo reduction
+    /// (echo cancellation); the rest is BACKCORD's own, hidden but working
+    /// as set.
+    fn discord_processing(self, advanced: bool) -> Vec<Element<'a, Message>> {
         let theme = self.cx.look.theme;
         let voice = &self.cx.layout.voice;
         let studio = voice.studio_voice;
         let mut parts = vec![];
-        parts.push(
+        if advanced {
+            parts.push(
             switch(
                 backcord_iced_kit::i18n::tr("Studio mode"),
                 studio,
@@ -1037,6 +1068,7 @@ impl<'a> Page<'a> {
             .description(backcord_iced_kit::i18n::tr("Sends your microphone in Discord calls at the best the codec offers: Opus at 320 kbit/s, fullband, tuned for music. Noise suppression and echo reduction below still apply as you choose them; with both off, your microphone goes out as it is."))
             .view(self.cx.look),
         );
+        }
         let noise = SUPPRESSORS
             .iter()
             .position(|kind| *kind == voice.noise_suppression)
@@ -1063,7 +1095,7 @@ impl<'a> Page<'a> {
                 ),
             ),
         ]));
-        if voice.noise_suppression != Suppressor::Off {
+        if advanced && voice.noise_suppression != Suppressor::Off {
             let strength = STRENGTHS
                 .iter()
                 .position(|kind| *kind == voice.noise_strength)
@@ -1097,6 +1129,9 @@ impl<'a> Page<'a> {
                 backcord_iced_kit::i18n::tr("Keeps what your speakers play from going back out through your microphone, so others don't hear themselves. Strong also turns your microphone down while only that echo reaches it; your own voice still goes through. With headphones you can turn it off. A call going on switches straight away."),
             ),
         ]));
+        if !advanced {
+            return parts;
+        }
         // Under echo reduction: where the others hear you.
         let wide = voice.microphone_wide;
         parts.push(

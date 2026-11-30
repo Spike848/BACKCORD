@@ -4921,3 +4921,5 @@ Playground	Playground
 Search by style or drawing	Cerca per stile o disegno
 Type scale	Scala tipografica
 Attachment pages	Pagine degli allegati
+Advanced mode	Modalità avanzata
+Off, the page is simplified: it shows only the voice settings Discord has. On, it also shows BACKCORD's own audio extras. Hiding them doesn't turn them off: they keep working as set.	Disattivata, la pagina è semplificata: mostra solo le impostazioni vocali che ha Discord. Attivata, mostra anche le funzioni audio aggiuntive di BACKCORD. Nasconderle non le disattiva: continuano a funzionare come impostate.
