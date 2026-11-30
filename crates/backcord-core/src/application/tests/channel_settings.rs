@@ -1,7 +1,7 @@
 //! A Discord channel's settings: Overview, and Permissions' overwrites.
 
 use super::*;
-use crate::chat::{ChannelOverwrite, OverwriteChange, RoleMember};
+use crate::chat::{ChannelKind, ChannelOverwrite, OverwriteChange, RoleMember};
 use backcord_discord::ready::permission;
 
 const NEWS: &str = "discord:10:12";
@@ -257,6 +257,106 @@ fn a_channel_with_overview_loads_it_and_closes_once_nothing_is_hers_to_change() 
         );
     });
     assert!(app.state.channel_settings.is_none());
+}
+
+#[test]
+fn a_voice_channels_overview_sets_its_limit_bitrate_region_and_video_quality() {
+    use crate::chat::{ChannelSettings, VoiceRegion};
+    const LOUNGE: &str = "discord:10:14";
+    let mut app = discord_server();
+    change_server(&mut app, |server| {
+        let bits = permission::MANAGE_CHANNELS | permission::MANAGE_ROLES;
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 2,
+                                            "permissions": bits.to_string()}),
+        );
+    });
+    assert!(matches!(
+        app.dispatch(Action::OpenChannelSettings(LOUNGE.into())).as_slice(),
+        [
+            Effect::Backend(Command::Discord(DiscordCommand::ChannelSettings { room })),
+            Effect::Backend(Command::Discord(DiscordCommand::VoiceRegions { server })),
+        ] if room == LOUNGE && server == "discord:10"
+    ));
+    assert!(screen(&app).voice);
+    let loaded = ChannelSettings {
+        name: "Lounge".into(),
+        bitrate: 64_000,
+        video_quality: 1,
+        ..Default::default()
+    };
+    app.apply(Event::ChannelLoaded {
+        room: LOUNGE.into(),
+        result: Ok(loaded.clone()),
+    });
+    app.apply(Event::VoiceRegions {
+        server: "discord:10".into(),
+        regions: vec![VoiceRegion {
+            id: "milan".into(),
+            name: "Milan".into(),
+        }],
+    });
+    assert_eq!(screen(&app).regions.len(), 1);
+    input(&mut app, ChannelInput::Bitrate(200_000));
+    input(&mut app, ChannelInput::UserLimit(150));
+    input(&mut app, ChannelInput::Region(Some("mars".into())));
+    input(&mut app, ChannelInput::VideoQuality(3));
+    let draft = screen(&app).overview.clone().unwrap().1;
+    assert_eq!(
+        (
+            draft.bitrate,
+            draft.user_limit,
+            draft.region,
+            draft.video_quality
+        ),
+        (96_000, 99, None, 1),
+        "within level 0's bitrate, 99 people, the regions offered and Discord's modes"
+    );
+    input(&mut app, ChannelInput::Region(Some("milan".into())));
+    input(&mut app, ChannelInput::VideoQuality(2));
+    input(&mut app, ChannelInput::Announcement(true));
+    assert!(matches!(
+        input(&mut app, ChannelInput::Save).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::EditChannel {
+            room, kind: ChannelKind::Voice, was, settings
+        }))] if room == LOUNGE && **was == loaded && settings.region.as_deref() == Some("milan")
+            && settings.video_quality == 2 && settings.user_limit == 99 && settings.announcement.is_none()
+    ));
+}
+
+#[test]
+fn announcement_channel_turns_on_only_in_a_community_server() {
+    use crate::chat::ChannelSettings;
+    let mut app = discord_server();
+    change_server(&mut app, |server| {
+        let bits = permission::MANAGE_CHANNELS | permission::MANAGE_ROLES;
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 2,
+                                            "permissions": bits.to_string()}),
+        );
+    });
+    app.dispatch(Action::OpenChannelSettings(NEWS.into()));
+    assert!(!screen(&app).voice);
+    let loaded = ChannelSettings {
+        name: "news".into(),
+        announcement: Some(false),
+        ..Default::default()
+    };
+    app.apply(Event::ChannelLoaded {
+        room: NEWS.into(),
+        result: Ok(loaded),
+    });
+    assert!(!app.may_announce(NEWS));
+    input(&mut app, ChannelInput::Announcement(true));
+    assert!(!screen(&app).changed());
+    change_server(&mut app, |server| server.community = true);
+    assert!(app.may_announce(NEWS));
+    input(&mut app, ChannelInput::Announcement(true));
+    assert!(matches!(
+        input(&mut app, ChannelInput::Save).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::EditChannel { settings, .. }))]
+            if settings.announcement == Some(true)
+    ));
 }
 
 #[test]

@@ -74,8 +74,9 @@ mod threads;
 pub use arrange::{Landing, MoveSync};
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use channel_settings::{
-    ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm, OverwriteRules,
-    OverwriteState, Overwrites, channel_groups, channel_permission,
+    BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm,
+    OverwriteRules, OverwriteState, Overwrites, USER_LIMIT_MOST, channel_groups,
+    channel_permission,
 };
 pub use chat_export::{EXPORT_COUNT, ExportDialog, ExportSpan, Exporting};
 pub use commands::{AppCommands, CommandTarget, SlashCommand};
@@ -5720,6 +5721,7 @@ impl Application {
             Event::GiftResolved { code, result } => return self.gift_resolved(code, result),
             Event::GiftRedeemed { code, result } => return self.gift_redeemed(code, result),
             Event::ChannelLoaded { room, result } => self.channel_settings_loaded(&room, result),
+            Event::VoiceRegions { server, regions } => self.voice_regions(&server, regions),
             Event::ChannelSaved(result) => {
                 if !self.channel_settings_saved(&result) {
                     self.channel_saved(result);

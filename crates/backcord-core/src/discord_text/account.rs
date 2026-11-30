@@ -1546,6 +1546,7 @@ pub(super) fn command(
         command @ (DiscordCommand::CreateChannel { .. }
         | DiscordCommand::ChannelSettings { .. }
         | DiscordCommand::EditChannel { .. }
+        | DiscordCommand::VoiceRegions { .. }
         | DiscordCommand::DeleteChannel { .. }
         | DiscordCommand::SetVoiceStatus { .. }
         | DiscordCommand::EditGroup { .. }),
@@ -1701,6 +1702,10 @@ fn manage_channel(
                     room,
                     result: Err(why.into()),
                 },
+                DiscordCommand::VoiceRegions { server } => Event::VoiceRegions {
+                    server,
+                    regions: vec![],
+                },
                 _ => Event::ChannelSaved(Err(why.into())),
             });
             return;
@@ -1708,12 +1713,24 @@ fn manage_channel(
     };
     let events = events.clone();
     let channel = |room: &str| discord::parse_room(room).map(|(_, channel)| channel.to_owned());
-    let settings = |settings: &ChannelSettings| backcord_discord::service::ChannelSettings {
-        name: settings.name.clone(),
-        topic: settings.topic.clone(),
-        slowmode: settings.slowmode,
-        nsfw: settings.nsfw,
-    };
+    // A text or announcement channel's type follows Announcement
+    // Channel; the rest keep `kind`'s.
+    let settings =
+        |settings: &ChannelSettings, kind: u8| backcord_discord::service::ChannelSettings {
+            name: settings.name.clone(),
+            topic: settings.topic.clone(),
+            slowmode: settings.slowmode,
+            nsfw: settings.nsfw,
+            kind: match settings.announcement {
+                Some(true) => 5,
+                Some(false) => 0,
+                None => kind,
+            },
+            user_limit: settings.user_limit,
+            bitrate: settings.bitrate,
+            region: settings.region.clone(),
+            video_quality: settings.video_quality,
+        };
     tokio::spawn(async move {
         let (result, what) = match command {
             DiscordCommand::ChannelSettings { room } => {
@@ -1722,10 +1739,15 @@ fn manage_channel(
                         .channel_settings(&id)
                         .await
                         .map(|known| ChannelSettings {
+                            announcement: matches!(known.kind, 0 | 5).then_some(known.kind == 5),
                             name: known.name,
                             topic: known.topic,
                             slowmode: known.slowmode,
                             nsfw: known.nsfw,
+                            user_limit: known.user_limit,
+                            bitrate: known.bitrate,
+                            region: known.region,
+                            video_quality: known.video_quality,
                         })
                         .map_err(|error| format!("Couldn't load the channel: {error}")),
                     None => Err(NOT_DISCORD.into()),
@@ -1750,7 +1772,7 @@ fn manage_channel(
                 };
                 let parent = parent.as_deref().and_then(channel);
                 let copy_of = copy_of.as_deref().and_then(channel);
-                let chosen = settings(&chosen);
+                let chosen = settings(&chosen, code);
                 let made = discord
                     .stepping_up(|| {
                         discord.create_channel(
@@ -1765,17 +1787,42 @@ fn manage_channel(
                     .map(|id| Some(discord::room_id(&guild, &id)));
                 (made, "make the channel")
             }
+            DiscordCommand::VoiceRegions { server } => {
+                let guild = discord::parse_server(&server)
+                    .unwrap_or_default()
+                    .to_owned();
+                let regions = match discord.voice_regions(&guild).await {
+                    Ok(regions) => regions
+                        .into_iter()
+                        .map(|region| crate::chat::VoiceRegion {
+                            id: region.id,
+                            name: region.name,
+                        })
+                        .collect(),
+                    Err(error) => {
+                        tracing::info!(error = format!("{error:#}"), "no voice regions");
+                        vec![]
+                    }
+                };
+                let _ = events.send(Event::VoiceRegions { server, regions });
+                return;
+            }
             DiscordCommand::EditChannel {
                 room,
                 kind,
+                was,
                 settings: chosen,
             } => {
-                let chosen = settings(&chosen);
+                // Only the text and announcement channels' type changes.
+                let code = match kind {
+                    ChannelKind::Text => u8::from(was.announcement == Some(true)) * 5,
+                    ChannelKind::Voice => 2,
+                    ChannelKind::Category => 4,
+                };
+                let (was, chosen) = (settings(&was, code), settings(&chosen, code));
                 let result = match channel(&room) {
                     Some(id) => discord
-                        .stepping_up(|| {
-                            discord.edit_channel(&id, kind == ChannelKind::Text, &chosen)
-                        })
+                        .stepping_up(|| discord.edit_channel(&id, &was, &chosen))
                         .await
                         .map(|()| None),
                     None => Err(anyhow::anyhow!(NOT_DISCORD)),

@@ -229,6 +229,7 @@ async fn manages_channels_and_categories() {
     let Fixture {
         _fake,
         discord,
+        server,
         guild,
         ..
     } = Fixture::start("manages_channels_and_categories").await;
@@ -284,12 +285,13 @@ async fn manages_channels_and_categories() {
     discord
         .edit_channel(
             &plans,
-            true,
+            &settings,
             &ChannelSettings {
                 name: "plans".into(),
                 topic: "Soon".into(),
                 slowmode: 0,
                 nsfw: true,
+                ..settings.clone()
             },
         )
         .await
@@ -355,6 +357,69 @@ async fn manages_channels_and_categories() {
             .await
             .is_err()
     );
+
+    // A voice channel's settings, within the server's boost level, and
+    // the regions it may be set to, deprecated ones left out.
+    let regions = discord.voice_regions(&guild).await.unwrap();
+    let ids: Vec<_> = regions.iter().map(|region| region.id.as_str()).collect();
+    assert_eq!(ids, ["rotterdam", "milan"]);
+    let lounge = discord
+        .create_channel(&guild, 2, None, None, &named("Back Room"))
+        .await
+        .unwrap();
+    let was = discord.channel_settings(&lounge).await.unwrap();
+    assert_eq!(
+        (was.kind, was.bitrate, was.user_limit, was.region.as_deref()),
+        (2, 64_000, 0, None)
+    );
+    assert_eq!(was.video_quality, 1, "Auto when Discord leaves it out");
+    let voice = ChannelSettings {
+        user_limit: 5,
+        bitrate: 96_000,
+        region: Some("milan".into()),
+        video_quality: 2,
+        ..was.clone()
+    };
+    discord.edit_channel(&lounge, &was, &voice).await.unwrap();
+    assert_eq!(discord.channel_settings(&lounge).await.unwrap(), voice);
+    let louder = ChannelSettings {
+        bitrate: 128_000,
+        ..voice.clone()
+    };
+    assert!(
+        discord
+            .edit_channel(&lounge, &voice, &louder)
+            .await
+            .is_err(),
+        "past level 0's 96 kbps"
+    );
+
+    // Announcement Channel, only in a Community server.
+    let text = discord
+        .create_channel(&guild, 0, None, None, &named("news"))
+        .await
+        .unwrap();
+    let was = discord.channel_settings(&text).await.unwrap();
+    let news = ChannelSettings {
+        kind: 5,
+        ..was.clone()
+    };
+    assert!(discord.edit_channel(&text, &was, &news).await.is_err());
+    control(
+        server,
+        "POST",
+        "/_control/guild",
+        r#"{"features": ["COMMUNITY"]}"#,
+    );
+    discord.edit_channel(&text, &was, &news).await.unwrap();
+    assert_eq!(discord.channel_settings(&text).await.unwrap().kind, 5);
+    snapshot_where(&discord, |snapshot| {
+        snapshot.servers[0]
+            .text_channels
+            .iter()
+            .any(|channel| channel.id == text && channel.announcement)
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

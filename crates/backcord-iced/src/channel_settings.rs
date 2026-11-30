@@ -1,8 +1,9 @@
 //! A Discord channel's or category's settings: on the settings frame
 //! (`sheet.rs`), the channel's name over Overview and Permissions, with
 //! Delete Channel (or Category) after a line where the channel's menu
-//! offers it; Overview's name, a text channel's topic, slowmode and age
-//! restriction; Permissions' sync with its category, Private Channel, and
+//! offers it; Overview's name, a text channel's topic, slowmode, age
+//! restriction and Announcement Channel, a voice channel's user limit,
+//! bitrate, video quality and region; Permissions' sync with its category, Private Channel, and
 //! the overwrites beside the chosen one's permissions, each denied, left to
 //! the roles or allowed. Discord's bar saves the page's draft, and leaving
 //! with changes shakes it instead.
@@ -16,8 +17,9 @@
 use crate::widgets::scroll_view;
 use backcord_core::{
     application::{
-        Action, ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm,
-        OverwriteState, Overwrites, SLOWMODES, channel_groups, channel_permission,
+        Action, BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen,
+        OverwriteConfirm, OverwriteState, Overwrites, SLOWMODES, USER_LIMIT_MOST, channel_groups,
+        channel_permission,
     },
     chat::{ChannelKind, ChannelOverwrite, RoleMember, ServerRole},
 };
@@ -82,12 +84,16 @@ pub struct Screen {
     /// page, and the sidebar stays as it was.
     sections: Vec<ChannelSection>,
     deletes: bool,
+    /// Region Override's list is open.
+    regions_open: bool,
 }
 
 /// What's done in the settings.
 #[derive(Clone, Debug)]
 pub enum Event {
     Input(ChannelInput),
+    /// Region Override's list opens or closes.
+    Regions,
     /// The bar's shake steps and its red ending.
     Shake(form::ShakeStep),
 }
@@ -157,7 +163,14 @@ impl Screen {
 
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         match event {
+            Event::Regions => {
+                self.regions_open = !self.regions_open;
+                Task::none()
+            }
             Event::Input(input) => {
+                if matches!(input, ChannelInput::Region(_)) {
+                    self.regions_open = false;
+                }
                 let page = matches!(input, ChannelInput::Section(_));
                 cx.dispatch(Action::ChannelSettings(input));
                 if page {
@@ -413,11 +426,147 @@ impl<'a> View<'a> {
                 )
                 .view(self.cx.look),
             ]);
+            if draft.announcement.is_some() && self.cx.app.may_announce(&core.room) {
+                let on = draft.announcement == Some(true);
+                parts.push(
+                    form::switch(
+                        backcord_iced_kit::i18n::tr("Announcement Channel"),
+                        on,
+                        ready.then(|| input(ChannelInput::Announcement(!on))),
+                    )
+                    .description(backcord_iced_kit::i18n::tr(
+                        "Users can Follow this channel in their own servers. Posts you \"Publish\" from this channel will appear in those servers.",
+                    ))
+                    .view(self.cx.look),
+                );
+            }
+        }
+        if core.voice {
+            parts.extend(self.voice_overview(core, draft, ready));
         }
         column(parts)
             .spacing(OVERVIEW_GAP)
             .width(Length::Fill)
             .into()
+    }
+
+    /// A voice channel's User Limit, Bitrate, Video Quality and Region
+    /// Override, as Discord's Overview has them.
+    fn voice_overview(
+        self,
+        core: &'a ChannelSettingsScreen,
+        draft: &'a backcord_core::chat::ChannelSettings,
+        ready: bool,
+    ) -> Vec<Element<'a, Message>> {
+        let theme = self.cx.look.theme;
+        let limit = draft.user_limit;
+        let users = if limit == 0 {
+            backcord_iced_kit::i18n::tr("No Limit").to_owned()
+        } else {
+            backcord_iced_kit::i18n::t(format!("{limit} users"))
+        };
+        let user_limit = crate::controls::slider("", limit, USER_LIMIT_MOST, |limit| {
+            input(ChannelInput::UserLimit(limit))
+        })
+        .step(1)
+        .mark(false)
+        .shown(users);
+        let most = self.cx.app.bitrate_limit(&core.room);
+        let kbps = |bits: u32| bits / 1000;
+        let floor = kbps(BITRATE_FLOOR);
+        let bitrate = crate::controls::slider(
+            "",
+            kbps(draft.bitrate).saturating_sub(floor),
+            kbps(most).saturating_sub(floor),
+            move |kbps| input(ChannelInput::Bitrate((kbps + floor) * 1000)),
+        )
+        .step(1)
+        .mark(false)
+        .shown(format!("{}kbps", kbps(draft.bitrate)));
+        let qualities = vec![
+            form::Choice {
+                title: backcord_iced_kit::i18n::tr("Auto").into(),
+                description: "".into(),
+                colour: None,
+                offered: true,
+            },
+            form::Choice {
+                title: "720p".into(),
+                description: "".into(),
+                colour: None,
+                offered: true,
+            },
+        ];
+        let mut regions = vec![backcord_iced_kit::i18n::tr("Automatic").to_owned()];
+        regions.extend(core.regions.iter().map(|region| region.name.clone()));
+        let chosen = match &draft.region {
+            None => Some(0),
+            Some(id) => core
+                .regions
+                .iter()
+                .position(|region| region.id == *id)
+                .map(|at| at + 1),
+        };
+        let offered: Vec<Option<String>> = std::iter::once(None)
+            .chain(core.regions.iter().map(|region| Some(region.id.clone())))
+            .collect();
+        let region = form::dropdown(
+            regions,
+            chosen,
+            self.s.regions_open,
+            Message::ChannelSettings(Event::Regions),
+            move |at| input(ChannelInput::Region(offered.get(at).cloned().flatten())),
+        )
+        .enabled(ready)
+        .view(self.cx.look);
+        vec![
+            form::group([
+                form::heading(theme, backcord_iced_kit::i18n::tr("USER LIMIT")),
+                user_limit.view(theme),
+                form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr(
+                        "Limits the number of users that can connect to this voice channel. Users with the Move Members permission ignore this limit and can move other users into the channel.",
+                    ),
+                ),
+            ]),
+            form::group([
+                form::heading(theme, backcord_iced_kit::i18n::tr("BITRATE")),
+                bitrate.view(theme),
+                form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr(
+                        "ALL THE BITS! Going above 64 kbps may adversely affect people on poor connections.",
+                    ),
+                ),
+            ]),
+            form::group([
+                form::heading(theme, backcord_iced_kit::i18n::tr("VIDEO QUALITY")),
+                form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr(
+                        "Sets camera video quality for all channel participants. Choose Auto for optimal performance.",
+                    ),
+                ),
+                form::options(
+                    theme,
+                    qualities,
+                    Some(usize::from(draft.video_quality == 2)),
+                    ready,
+                    |at| input(ChannelInput::VideoQuality(if at == 1 { 2 } else { 1 })),
+                ),
+            ]),
+            form::group([
+                form::heading(theme, backcord_iced_kit::i18n::tr("REGION OVERRIDE")),
+                region,
+                form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr(
+                        "Anyone in this channel will attempt to connect to the region you set, regardless of where they live. Regions affect voice and video quality. Leave it on Automatic and Discord will figure out what works best.",
+                    ),
+                ),
+            ]),
+        ]
     }
 
     /// Permissions: the sync notice, Private Channel, and the overwrites

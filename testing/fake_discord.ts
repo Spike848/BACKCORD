@@ -244,7 +244,11 @@
 // category leaves its channels outside any, as Discord does. PATCH
 // /guilds/{id}/channels moves channels and categories, as dragging them in
 // the channel list does, and GET /_control/channel-moves lists each body
-// sent. DELETE
+// sent. PATCH /channels/{id} sets a voice channel's bitrate (within the
+// boost level's limit), user limit, rtc_region (one of GET
+// /guilds/{id}/regions, or null) and video_quality_mode, and in a
+// Community server turns a text channel into an announcement one (type 5)
+// and back. DELETE
 // /users/@me/guilds/{id} leaves "Server", owned by Bob, with GUILD_DELETE and
 // GUILD_MEMBER_REMOVE, and READY leaves it out until POST /_control/rejoin
 // brings her back with its GUILD_CREATE. So does joining by an invite: GET
@@ -6383,6 +6387,13 @@ function makeServer(name: string, icon: string | null, channels: any[], record: 
   return { id, name, icon: guild.properties.icon, owner_id: ALICE, channels: wired, roles: guild.roles };
 }
 
+/** The voice regions GET /guilds/{id}/regions lists, as Discord does. */
+const VOICE_REGIONS = [
+  { id: "rotterdam", name: "Rotterdam", optimal: true, deprecated: false, custom: false },
+  { id: "milan", name: "Milan", optimal: false, deprecated: false, custom: false },
+  { id: "europe", name: "Europe", optimal: false, deprecated: true, custom: false },
+];
+
 /** The channels Discord's default template gives a server made from nothing. */
 const DEFAULT_CHANNELS = [
   { id: 1, type: 4, name: "Text Channels", position: 0 },
@@ -8246,6 +8257,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     dispatch("CHANNEL_CREATE", channel);
     return json(channel, 201);
   }
+  // The voice regions "Server"'s voice channels may be set to.
+  if (method === "GET" && path === `/guilds/${GUILD}/regions`) return json(VOICE_REGIONS);
   // Dragging channels and categories in the channel list moves them, each
   // `{id, position, parent_id?, lock_permissions?}`, with CHANNEL_UPDATE
   // for each one that changed. Locking a channel's permissions gives it
@@ -8324,8 +8337,32 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       }
       if ("name" in body) edit.name = before.type === 0 ? body.name.trim().toLowerCase().replace(/\s+/g, "-") : body.name.trim();
       for (const key of ["position", "parent_id"] as const) if (key in body) (edit as any)[key] = body[key];
-      if (before.type === 0) {
+      if (before.type === 0 || before.type === 5) {
         for (const key of ["topic", "nsfw", "rate_limit_per_user"] as const) if (key in body) (edit as any)[key] = body[key];
+        // Announcement Channel turns a text channel into one, and back,
+        // only in a server with announcement channels (a Community one).
+        if ("type" in body) {
+          if (![0, 5].includes(body.type) || !serverSettings.features.includes("COMMUNITY")) {
+            return json({ message: "Invalid Form Body", code: 50035 }, 400);
+          }
+          (edit as any).type = body.type;
+        }
+      }
+      // A voice channel's settings, within what Discord takes: a bitrate
+      // up to the server's boosts' limit, a user limit up to 99, a region
+      // of /guilds/{id}/regions or null for Automatic, and Auto (1) or
+      // 720p (2) video.
+      if (before.type === 2) {
+        const most = [96000, 128000, 256000, 384000][Math.min(serverSettings.premium_tier, 3)]!;
+        if ((body.bitrate != null && !(body.bitrate >= 8000 && body.bitrate <= most)) ||
+          (body.user_limit != null && !(body.user_limit >= 0 && body.user_limit <= 99)) ||
+          ("rtc_region" in body && body.rtc_region !== null && !VOICE_REGIONS.some((region) => region.id === body.rtc_region)) ||
+          (body.video_quality_mode != null && ![1, 2].includes(body.video_quality_mode))) {
+          return json({ message: "Invalid Form Body", code: 50035 }, 400);
+        }
+        for (const key of ["bitrate", "user_limit", "rtc_region", "video_quality_mode"] as const) {
+          if (key in body) (edit as any)[key] = body[key];
+        }
       }
       // A forum's tags go whole: those left out are deleted, a new one gets
       // an id, and at most one of its emoji fields is set.

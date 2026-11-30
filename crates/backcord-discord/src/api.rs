@@ -2783,6 +2783,13 @@ impl Api {
             .map(drop)
     }
 
+    /// The voice regions a server's voice channels may be set to:
+    /// `[{"id", "name", "optimal", "deprecated", "custom"}, ...]`.
+    pub async fn guild_regions(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/regions");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// Moves a server's channels and categories, `[{"id", "position",
     /// "parent_id", "lock_permissions"}, ...]`, the last two optional;
     /// Discord sends CHANNEL_UPDATE for each that changed.

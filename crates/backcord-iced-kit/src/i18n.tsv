@@ -99,6 +99,17 @@ Administrator, from {}	Amministratore, da {}
 Advanced	Avanzate
 After 10 minutes without using BACKCORD, as in Discord. Either way, your phone gets notifications while you're away.	Dopo 10 minuti senza usare BACKCORD, come su Discord. In ogni caso, il telefono riceve le notifiche mentre sei via.
 Age-Restricted Channel	Canale con limiti di età
+No Limit	Nessun limite
+USER LIMIT	LIMITE UTENTI
+BITRATE	BITRATE
+VIDEO QUALITY	QUALITÀ VIDEO
+REGION OVERRIDE	SOSTITUZIONE DELLA REGIONE
+Automatic	Automatica
+Limits the number of users that can connect to this voice channel. Users with the Move Members permission ignore this limit and can move other users into the channel.	Limita il numero di utenti che possono connettersi a questo canale vocale. Gli utenti con il permesso Sposta membri ignorano questo limite e possono spostare altri utenti nel canale.
+ALL THE BITS! Going above 64 kbps may adversely affect people on poor connections.	TUTTI I BIT! Superare i 64 kbps può creare problemi a chi ha una connessione scarsa.
+Sets camera video quality for all channel participants. Choose Auto for optimal performance.	Imposta la qualità video della videocamera per tutti i partecipanti del canale. Scegli Automatica per le prestazioni migliori.
+Anyone in this channel will attempt to connect to the region you set, regardless of where they live. Regions affect voice and video quality. Leave it on Automatic and Discord will figure out what works best.	Chiunque sia in questo canale proverà a connettersi alla regione che imposti, ovunque viva. Le regioni influiscono sulla qualità di voce e video. Lascia Automatica e Discord sceglierà quella migliore.
+Users can Follow this channel in their own servers. Posts you "Publish" from this channel will appear in those servers.	Gli utenti possono seguire questo canale nei propri server. I post che "pubblichi" da questo canale appariranno in quei server.
 Aiming for:	Obiettivo:
 All Messages	Tutti i messaggi
 All messages	Tutti i messaggi

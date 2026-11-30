@@ -801,6 +801,23 @@ pub struct ChannelSettings {
     pub topic: String,
     pub slowmode: u32,
     pub nsfw: bool,
+    /// Whether a text channel is an announcement channel; none for a
+    /// channel of another kind, such as a forum or a voice channel.
+    pub announcement: Option<bool>,
+    /// A voice channel's: how many people it takes, 0 for no limit; its
+    /// bitrate in bits per second; the voice region it's set to, none for
+    /// Automatic; and its camera quality, 1 for Auto or 2 for 720p.
+    pub user_limit: u32,
+    pub bitrate: u32,
+    pub region: Option<String>,
+    pub video_quality: u8,
+}
+
+/// A voice region a Discord voice channel may be set to: its id and name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceRegion {
+    pub id: String,
+    pub name: String,
 }
 
 /// The most unread channels the inbox lists, each with its newest unread
@@ -3803,7 +3820,14 @@ pub enum DiscordCommand {
     EditChannel {
         room: String,
         kind: ChannelKind,
+        /// The settings as Discord had them, so only what changed is sent.
+        was: Box<ChannelSettings>,
         settings: Box<ChannelSettings>,
+    },
+    /// The voice regions a Discord server's voice channels may be set to,
+    /// by its server id; [`Event::VoiceRegions`] follows.
+    VoiceRegions {
+        server: String,
     },
     DeleteChannel {
         room: String,
@@ -5794,6 +5818,12 @@ pub enum Event {
     /// Whether Discord made, changed or deleted the channel a dialog asked
     /// it to: the room id of one it made, or why it didn't.
     ChannelSaved(Result<Option<String>, String>),
+    /// The voice regions [`DiscordCommand::VoiceRegions`] asked for, by
+    /// server id; none when Discord didn't say.
+    VoiceRegions {
+        server: String,
+        regions: Vec<VoiceRegion>,
+    },
     /// Whether Discord took a forum's tags, by the forum's room id, or why
     /// not.
     ForumTagsSaved {
