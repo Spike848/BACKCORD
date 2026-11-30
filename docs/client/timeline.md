@@ -231,7 +231,12 @@ the core's blocks (headings, subtext, quotes, fenced code) apart, and in
 each the inline styles as runs, with mentions of people, roles and
 everyone on pills of their colour (a channel's and a notice's coloured text
 in its colour alone),
-links, and spoilers covered until clicked. A web address opens the browser; a
+links, and spoilers covered until clicked. A code block is coloured by the
+language its fence names (`highlight.rs`, a scanner of its own for about
+thirty languages, keywords, strings, comments, numbers and the like, in
+colours for a dark or a light theme; one over 32 KiB or in a language it
+doesn't know shows plain), and the pointer on it shows Copy at its top
+right, which copies its code. A web address opens the browser; a
 mention or a notice's name opens the person's card, and a role's mention
 the role's card beside it (`info_cards.rs`):
 the role in its colour, then who BACKCORD has seen with it, each opening

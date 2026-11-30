@@ -359,6 +359,8 @@ pub enum Event {
     RowMenu(Arc<str>, Point),
     /// The right press that asks for a row's menu next was on this link.
     RowLink(String),
+    /// A code block's Copy: its code to the clipboard.
+    CopyCode(String),
     /// The pointer came onto a reaction chip or left it, and its tooltip
     /// fell due.
     PointReaction(String, String, bool),
@@ -440,6 +442,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Some(row) => crate::message::open_author(app, row),
             None => Task::none(),
         },
+        Event::CopyCode(code) => iced::clipboard::write(code),
         Event::RowLink(link) => {
             app.timeline.pressed_link = Some((link, app.pressed.get()));
             Task::none()

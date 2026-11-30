@@ -56,6 +56,8 @@ pub struct Run {
     pub emoji: Option<(String, String)>,
     /// A word a search found, which its result highlights.
     pub highlight: bool,
+    /// In a code block, what the code is, which colours it.
+    pub tint: Option<crate::highlight::Tint>,
 }
 
 /// Whether a coloured link is a mention drawn on a pill: a person's, a
@@ -176,6 +178,7 @@ impl Run {
             && self.color == other.color
             && self.hidden == other.hidden
             && self.highlight == other.highlight
+            && self.tint == other.tint
             && self.emoji.is_none()
             && other.emoji.is_none()
     }
@@ -259,11 +262,19 @@ pub fn parse(
     for (index, block) in split.iter().enumerate() {
         let typed = block.text(markdown);
         let runs = if block.kind == Kind::Code {
-            vec![Run {
-                text: typed.into_owned(),
-                code: true,
-                ..Run::default()
-            }]
+            let language = block
+                .runs
+                .first()
+                .map_or("", |run| fence_language(markdown, run.start));
+            crate::highlight::stretches(language, &typed)
+                .into_iter()
+                .map(|(range, tint)| Run {
+                    text: typed[range].to_owned(),
+                    code: true,
+                    tint,
+                    ..Run::default()
+                })
+                .collect()
         } else {
             // The mentions in this block, at their places in its text.
             let here: Vec<Mentioned> = mentions
@@ -310,6 +321,24 @@ pub fn parse(
     Body {
         jumbo: only_emoji(&body.plain()),
         ..body
+    }
+}
+
+/// The language named after the fence that opens the code starting at
+/// `start` in `markdown`, or nothing.
+fn fence_language(markdown: &str, start: usize) -> &str {
+    let before = &markdown[..start];
+    let Some(fence) = before.rfind("```") else {
+        return "";
+    };
+    let named = before[fence + 3..].trim_end_matches('\n');
+    if named
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"_+-.#".contains(&byte))
+    {
+        named
+    } else {
+        ""
     }
 }
 
@@ -679,6 +708,7 @@ fn inline(markdown: &str) -> Vec<Run> {
             color: style.colors.last().copied(),
             emoji: None,
             highlight: false,
+            tint: None,
         };
         match runs.last_mut() {
             Some(last) if last.same_style(&run) => last.text.push_str(text),
@@ -908,6 +938,10 @@ impl<'c> crate::ctx::Ctx<'c> {
         } else {
             piece = piece.color(ink);
         }
+        if let Some(tint) = run.tint {
+            let dark = theme.text.r + theme.text.g + theme.text.b > 1.5;
+            piece = piece.color(tint.color(dark));
+        }
         if run.code {
             piece = piece
                 .background(theme.panel)
@@ -1000,15 +1034,30 @@ impl<'c> crate::ctx::Ctx<'c> {
                 .link_menu(|link| Message::Timeline(crate::timeline::Event::RowLink(link)));
             let shown: Element<'c, Message> = if part.shape == Shape::Code {
                 let (ground, line) = (theme.panel, theme.line);
-                container(piece)
+                let block = container(piece)
                     .padding(size / 2.0)
                     .width(Length::Fill)
                     .style(move |_| container::Style {
                         background: Some(ground.into()),
                         border: crate::style::edge(line, 4.0),
                         ..container::Style::default()
-                    })
-                    .into()
+                    });
+                // Copy, at its top right while the pointer is on it.
+                let copy = self
+                    .look
+                    .icon_button(
+                        crate::pictures::Icon::Copy,
+                        backcord_iced_kit::i18n::tr("Copy"),
+                        Message::Timeline(crate::timeline::Event::CopyCode(part.plain())),
+                    )
+                    .size(24.0, 16);
+                iced::widget::hover(
+                    block,
+                    container(copy)
+                        .width(Length::Fill)
+                        .align_x(iced::Alignment::End)
+                        .padding(4),
+                )
             } else {
                 piece.into()
             };
@@ -1234,6 +1283,40 @@ mod tests {
             ]
         );
         assert_eq!(body.parts[2].plain(), "let x;");
+    }
+
+    #[test]
+    fn code_is_coloured_by_the_language_its_fence_names() {
+        let body = parse(
+            "```rust
+let x = 1;
+```",
+            &[],
+            0,
+            "m",
+            |_| false,
+        );
+        let code = &body.parts[0];
+        assert_eq!(code.plain(), "let x = 1;");
+        assert!(code.runs.iter().all(|run| run.code));
+        let tinted: Vec<_> = code
+            .runs
+            .iter()
+            .filter_map(|run| Some((run.text.as_str(), run.tint?)))
+            .collect();
+        use crate::highlight::Tint;
+        assert_eq!(tinted, [("let", Tint::Keyword), ("1", Tint::Literal)]);
+        // Without a language it stays plain.
+        let plain = parse(
+            "```
+let x;
+```",
+            &[],
+            0,
+            "m",
+            |_| false,
+        );
+        assert!(plain.parts[0].runs.iter().all(|run| run.tint.is_none()));
     }
 
     #[test]
