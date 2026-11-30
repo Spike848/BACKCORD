@@ -444,8 +444,9 @@ fn header_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
         }
     }
     // Stream Proof's button, on the header.
-    let prefs = &ctx.layout.prefs;
-    if prefs.stream_proof.unwrap_or(true) && prefs.stream_proof_location.unwrap_or(1) == 1 {
+    if crate::stream_proof::location(&ctx.layout.prefs, ctx.own_title_bar)
+        == Some(crate::stream_proof::HEADER_BAR)
+    {
         push(
             if ctx.stream_proof {
                 Icon::EyeOff

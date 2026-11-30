@@ -1,6 +1,7 @@
 //! The title bar BACKCORD draws in place of the desktop's, with its Discord
-//! look: Back and Forward, where BACKCORD is in the middle, Inbox and Help,
-//! then minimize, maximize and close. Pressing and moving it moves the
+//! look: Back and Forward, where BACKCORD is in the middle, Stream Proof's
+//! button (where Extra Features put it), Inbox and Help, then minimize,
+//! maximize and close. Pressing and moving it moves the
 //! window, a double click maximizes it, and its edges resize it. The Inbox
 //! opens its popout under it: the channels and conversations with unread
 //! messages, those that mention this account, or Relationship Notifier's
@@ -94,6 +95,8 @@ pub enum Event {
     InboxClearAlerts,
     CloseInbox,
     Help,
+    /// Stream Proof's button, by the Inbox.
+    StreamProof,
     /// The bar pressed, the pointer moved on it, the button let go.
     Press,
     Moved(Point),
@@ -319,6 +322,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::browser::open(HELP);
             Task::none()
         }
+        Event::StreamProof => app.stream_proof_event(crate::stream_proof::Event::Toggle),
         Event::Press => {
             app.bar_drag.armed = Some(None);
             Task::none()
@@ -595,30 +599,48 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
     .align_y(Alignment::Center);
     let mut right = row![].align_y(Alignment::Center);
     if workspace {
+        let mut tools = row![].spacing(4).align_y(Alignment::Center);
+        // Stream Proof's button, before the Inbox, unless Extra Features
+        // put it elsewhere.
+        if crate::stream_proof::location(&app.layout.prefs, true)
+            == Some(crate::stream_proof::TITLE_BAR)
+        {
+            let on = app.stream_proof.active;
+            tools = tools.push(bar_button(
+                app,
+                if on { Icon::EyeOff } else { Icon::Eye },
+                if on {
+                    backcord_iced_kit::i18n::tr("Turn Stream Proof off")
+                } else {
+                    backcord_iced_kit::i18n::tr("Turn Stream Proof on")
+                },
+                Some(Event::StreamProof),
+                on,
+                BarSize::Tool,
+            ));
+        }
         right = right.push(
-            row![
-                bar_button(
+            tools
+                .push(bar_button(
                     app,
                     Icon::Inbox,
                     backcord_iced_kit::i18n::tr("Inbox"),
                     Some(Event::Inbox),
                     app.inbox.is_some(),
-                    BarSize::Tool
-                ),
-                bar_button(
+                    BarSize::Tool,
+                ))
+                .push(bar_button(
                     app,
                     Icon::Help,
                     backcord_iced_kit::i18n::tr("Help"),
                     Some(Event::Help),
                     false,
-                    BarSize::Tool
-                ),
-            ]
-            .spacing(4)
-            .padding(iced::Padding {
-                right: 11.5,
-                ..iced::Padding::ZERO
-            }),
+                    BarSize::Tool,
+                ))
+                .padding(iced::Padding {
+                    right: 11.5,
+                    ..iced::Padding::ZERO
+                }),
         );
     }
     let maximized = app.shell.maximized;

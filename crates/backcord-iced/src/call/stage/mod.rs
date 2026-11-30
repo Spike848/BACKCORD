@@ -429,8 +429,7 @@ pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
             Message::Call(Event::TheatreChat(true))
         };
         let chat = controls::round_button(
-            app.look()
-                .glyph(Icon::MessageCircle, ROUND_GLYPH, theme.text),
+            app.look().glyph(Icon::Chat, ROUND_GLYPH, theme.text),
             backcord_iced_kit::i18n::tr("Show chat"),
             theme.raised,
             theme,
@@ -490,7 +489,7 @@ fn voice_chat_view(app: &App) -> Element<'_, Message> {
         .selected_room()
         .map_or("", |room| room.name.as_str());
     let head = row![
-        ctx.look.glyph(Icon::MessageCircle, 18, theme.muted),
+        ctx.look.glyph(Icon::Chat, 18, theme.muted),
         container(
             backcord_iced_kit::elide::elide(name)
                 .size(16)

@@ -205,23 +205,22 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 when(Message::Call(Event::Open(Popup::Camera))),
             )));
         }
-        // Stopping is beside "Your screen"; while the system's dialog
-        // first picks what to share, there's nothing to switch yet.
-        if can_share || sharing {
-            let live = voice
-                .sharing
-                .as_ref()
-                .is_none_or(|sharing| sharing.phase == voice::SharePhase::Live);
-            buttons = buttons.push(ctx.spot(controls::dock_button(
-                face(Icon::ScreenShare, sharing),
-                if sharing {
-                    backcord_iced_kit::i18n::tr("Switch screen or window")
-                } else {
-                    backcord_iced_kit::i18n::tr("Share your screen")
-                },
-                sharing,
+        // While this account streams it's red, as Discord's, and a press
+        // stops the stream there and then, without the call or a menu.
+        if sharing {
+            buttons = buttons.push(ctx.spot(controls::dock_stop_button(
+                ctx.look.lively(Icon::ScreenShareOff, 20, theme.danger),
+                backcord_iced_kit::i18n::tr("Stop streaming"),
                 theme,
-                (ready && live).then_some(Message::Call(Event::Open(Popup::Share))),
+                ready.then_some(Message::Call(Event::StopSharing)),
+            )));
+        } else if can_share {
+            buttons = buttons.push(ctx.spot(controls::dock_button(
+                face(Icon::ScreenShare, false),
+                backcord_iced_kit::i18n::tr("Share your screen"),
+                false,
+                theme,
+                when(Message::Call(Event::Open(Popup::Share))),
             )));
         }
         // The limit on the cameras and streams received, lit while one is

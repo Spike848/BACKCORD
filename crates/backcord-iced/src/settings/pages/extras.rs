@@ -17,7 +17,7 @@ use crate::{
     form::{self, switch},
     icon_viewer::{DEFAULT_SIZE, FORMATS, SIZE_NAMES},
     pictures::Icon,
-    stream_proof::LOCATIONS,
+    stream_proof::{DEFAULT_LOCATION, LOCATIONS},
 };
 
 /// The features with settings of their own, whose dialog the gear opens.
@@ -768,10 +768,11 @@ impl<'a> Page<'a> {
                     tr("Hides messages on your screen while you stream, until you show one. Turn it on and off with its button."),
                     vec![
                         form::heading(theme, tr("BUTTON LOCATION")),
-                        choices(
+                        choices_within(
                             theme,
                             &LOCATIONS.map(tr),
-                            prefs.stream_proof_location.unwrap_or(1),
+                            prefs.stream_proof_location.unwrap_or(DEFAULT_LOCATION),
+                            480.0,
                             |index| pref(Pref::StreamProofLocation(index)),
                         ),
                         switch(tr("Blackout Stream"), blackout, Some(pref(Pref::StreamProofBlackout(!blackout))))

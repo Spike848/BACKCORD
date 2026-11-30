@@ -1383,6 +1383,7 @@ Hides messages on your screen while you stream, until you show one. Turn it on a
 BUTTON LOCATION	POSIZIONE DEL PULSANTE
 Chat bar	Barra della chat
 Header bar	Barra in alto
+Title bar	Barra del titolo
 Disabled	Nessuno
 Blackout Stream	Oscura nella diretta
 While it's on, screen shares and captures show BACKCORD's window black, on Windows.	Mentre è attiva, condivisioni e catture dello schermo mostrano nera la finestra di BACKCORD, su Windows.

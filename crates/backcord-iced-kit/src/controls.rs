@@ -1439,6 +1439,40 @@ pub fn dock_button<'a, M: Clone + 'a>(
     .into()
 }
 
+/// [`dock_button`] for stopping what's on, as Discord's share button is
+/// while this account streams: a red ground, redder under the pointer,
+/// under its icon drawn red by the caller.
+pub fn dock_stop_button<'a, M: Clone + 'a>(
+    face: impl Into<Element<'a, M>>,
+    label: impl text::IntoFragment<'a>,
+    theme: &Theme,
+    message: Option<M>,
+) -> Element<'a, M> {
+    let red = |alpha: f32| Color {
+        a: alpha,
+        ..theme.danger
+    };
+    let (rest, lit) = (red(0.16), red(0.26));
+    let enabled = message.is_some();
+    let face = button(iced::widget::container(face).center(Length::Fill))
+        .padding(0)
+        .width(Length::Fill)
+        .height(32)
+        .on_press_maybe(message)
+        .style(move |_, status| button::Style {
+            background: Some(if enabled && lights(status) { lit } else { rest }.into()),
+            border: Border::default().rounded(8),
+            ..Default::default()
+        });
+    iced::widget::tooltip(
+        face,
+        tip(theme, label),
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
 /// A row of choices, one chosen: on the sunken ground, the chosen one
 /// raised in the active colour and bold.
 pub fn choices<'a, M: Clone + 'a>(

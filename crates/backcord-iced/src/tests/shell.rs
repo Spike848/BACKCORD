@@ -795,3 +795,54 @@ fn the_inbox_lists_friend_alerts_until_they_are_cleared() {
         "When a friend removes you, a friend request ends, or you're removed from a group DM or a server, it shows up here."
     ));
 }
+
+/// Stream Proof's button is on the own title bar, before the Inbox, unless
+/// Extra Features put it elsewhere; under the desktop's title bar it's on
+/// the header.
+#[test]
+fn stream_proofs_button_sits_on_the_title_bar_by_the_inbox() {
+    use crate::stream_proof::{CHAT_BAR, HEADER_BAR, TITLE_BAR, location};
+    let (mut app, _folder) = preview();
+    own_bar(&mut app);
+    let bar_presses = |app: &App| -> Vec<Message> {
+        let frame = app.shell.frame;
+        let mut ui = iced_test::Simulator::with_size(Default::default(), frame, app.view());
+        let mut x = frame.width - 400.0;
+        while x < frame.width - 110.0 {
+            ui.point_at(Point::new(x, window_bar::HEIGHT / 2.0));
+            let _ = ui.simulate(click());
+            x += 4.0;
+        }
+        ui.into_messages().collect()
+    };
+    let toggles = |messages: &[Message]| {
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::Bar(window_bar::Event::StreamProof)))
+    };
+    let pressed = bar_presses(&app);
+    assert!(toggles(&pressed), "on the bar by default");
+    assert!(
+        pressed
+            .iter()
+            .any(|message| matches!(message, Message::Bar(window_bar::Event::Inbox))),
+        "beside the Inbox"
+    );
+    assert!(!app.stream_proof.active);
+    let _ = app.update(Message::Bar(window_bar::Event::StreamProof));
+    assert!(app.stream_proof.active, "a press turns it on");
+    let _ = app.update(Message::Bar(window_bar::Event::StreamProof));
+    assert!(!app.stream_proof.active, "and off");
+    let prefs = &mut app.layout.prefs;
+    assert_eq!(location(prefs, true), Some(TITLE_BAR));
+    assert_eq!(
+        location(prefs, false),
+        Some(HEADER_BAR),
+        "no bar of its own"
+    );
+    prefs.stream_proof_location = Some(CHAT_BAR);
+    assert_eq!(location(prefs, true), Some(CHAT_BAR));
+    assert!(!toggles(&bar_presses(&app)), "gone from the bar");
+    app.layout.prefs.stream_proof = Some(false);
+    assert_eq!(location(&app.layout.prefs, true), None);
+}

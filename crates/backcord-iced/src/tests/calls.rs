@@ -2,8 +2,8 @@
 //! device gone away, the share menu in a short window, the microphone's
 //! level only while its menu shows, the dock's channel line, a voice
 //! channel's Join, someone's volumes and menu from their tile, a camera's
-//! tile before its first frame, and the call's own order under its
-//! channel.
+//! tile before its first frame, the call's own order under its channel,
+//! and the dock's share button stopping a stream at a press.
 
 use backcord_core::{
     application::{Action, Navigation},
@@ -1841,4 +1841,59 @@ fn enter_in_the_soundboards_search_plays_the_first_match() {
     assert_eq!(first_match(app.ctx()).as_deref(), Some("4"));
     app.client.app.state.voice.deafened = true;
     assert_eq!(first_match(app.ctx()), None, "deafened, none plays");
+}
+
+/// While this account streams, the dock's share button stops the stream
+/// at a press, as Discord's does, opening neither the call nor a menu.
+#[test]
+fn the_docks_share_button_stops_a_stream_at_a_press() {
+    let (mut app, _folder, _) = in_call();
+    super::change(&mut app, |state| {
+        state.voice.sharing = Some(voice::Sharing {
+            phase: voice::SharePhase::Live,
+            frames: std::sync::Arc::new(backcord_core::frames::Frames::create(16, 16).unwrap()),
+            viewers: vec![],
+            blurred: false,
+        });
+    });
+    let frame = app.shell.frame;
+    let mut ui = iced_test::Simulator::with_size(Default::default(), frame, app.view());
+    // The dock's line for the stream, in the sidebar; its row of buttons
+    // is 12 px under it, 32 px tall.
+    let mut line = None;
+    let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+        if let iced_test::selector::Candidate::Text {
+            content,
+            visible_bounds: Some(bounds),
+            ..
+        } = candidate
+            && content == "Your screen"
+            && bounds.x < 400.0
+        {
+            line = Some(bounds);
+        }
+        None::<()>
+    });
+    let line = line.expect("the stream's line in the dock");
+    let row = line.y + line.height + 12.0 + 16.0;
+    let mut x = 4.0;
+    while x < 400.0 {
+        ui.point_at(Point::new(x, row));
+        let _ = ui.simulate(iced_test::simulator::click());
+        x += 6.0;
+    }
+    let pressed: Vec<crate::app::Message> = ui.into_messages().collect();
+    assert!(
+        pressed
+            .iter()
+            .any(|message| matches!(message, crate::app::Message::Call(Event::StopSharing))),
+        "a button stops the stream"
+    );
+    assert!(
+        !pressed.iter().any(|message| matches!(
+            message,
+            crate::app::Message::Call(Event::Open(Popup::Share) | Event::OpenCall)
+        )),
+        "and none opens the share menu or the call"
+    );
 }

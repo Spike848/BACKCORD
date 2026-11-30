@@ -1,8 +1,9 @@
 //! Stream Proof: while on, messages hide on this screen until one is
 //! shown with a click (Local Blur), captures leave the window out on
 //! Windows (Blackout Stream), and it comes on by itself while this account
-//! goes live (Auto Stream Proof). A button on the chat bar or the header
-//! turns it on and off; Extra Features say which and what it does.
+//! goes live (Auto Stream Proof). A button on the title bar, by the Inbox,
+//! or on the chat bar or the header turns it on and off; Extra Features
+//! say which and what it does.
 
 use iced::Task;
 
@@ -21,8 +22,31 @@ pub struct StreamProof {
     streaming: bool,
 }
 
-/// Where its button is, as Extra Features' choice lists them.
-pub const LOCATIONS: [&str; 3] = ["Chat bar", "Header bar", "Disabled"];
+/// Where its button is, as Extra Features' choice lists them. The title
+/// bar came last, so a place chosen before it keeps its number.
+pub const LOCATIONS: [&str; 4] = ["Chat bar", "Header bar", "Disabled", "Title bar"];
+
+/// The places in `LOCATIONS` the code asks about.
+pub const CHAT_BAR: usize = 0;
+pub const HEADER_BAR: usize = 1;
+pub const TITLE_BAR: usize = 3;
+
+/// Where its button is unless the person chose: the title bar, by the
+/// Inbox and Help.
+pub const DEFAULT_LOCATION: usize = TITLE_BAR;
+
+/// Where its button shows now, or nowhere: the place chosen, but the
+/// header while BACKCORD doesn't draw the title bar, where it has none.
+pub fn location(prefs: &crate::layout::Prefs, own_title_bar: bool) -> Option<usize> {
+    if !prefs.stream_proof.unwrap_or(true) {
+        return None;
+    }
+    match prefs.stream_proof_location.unwrap_or(DEFAULT_LOCATION) {
+        TITLE_BAR if !own_title_bar => Some(HEADER_BAR),
+        place @ (CHAT_BAR | HEADER_BAR | TITLE_BAR) => Some(place),
+        _ => None,
+    }
+}
 
 /// What `revealed` holds for a message shown though Stream Proof hides it.
 pub fn reveal_key(item: &str) -> String {

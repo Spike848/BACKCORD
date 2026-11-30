@@ -990,8 +990,9 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         )));
     }
     // Stream Proof's button, on the chat bar.
-    let prefs = &ctx.layout.prefs;
-    if prefs.stream_proof.unwrap_or(true) && prefs.stream_proof_location.unwrap_or(1) == 0 {
+    if crate::stream_proof::location(&ctx.layout.prefs, ctx.own_title_bar)
+        == Some(crate::stream_proof::CHAT_BAR)
+    {
         buttons = buttons.push(lift(composer_button(
             ctx,
             if ctx.stream_proof {

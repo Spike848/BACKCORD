@@ -217,6 +217,8 @@ pub enum Icon {
     StarFilled,
     Clock,
     MessageCircle,
+    /// Discord's speech bubble, filled: the call's Show Chat.
+    Chat,
     PinOff,
     CircleStop,
     CirclePlus,
@@ -323,6 +325,7 @@ impl Icon {
             Icon::Eye => discord!("eye.svg"),
             Icon::EyeOff => discord!("eye-slash.svg"),
             Icon::Settings => discord!("settings.svg"),
+            Icon::Chat => discord!("chat.svg"),
             _ => return None,
         })
     }
@@ -396,7 +399,7 @@ impl Icon {
             Icon::Star => icon!("star.svg"),
             Icon::StarFilled => icon!("star-filled.svg"),
             Icon::Clock => icon!("clock.svg"),
-            Icon::MessageCircle => icon!("message-circle.svg"),
+            Icon::MessageCircle | Icon::Chat => icon!("message-circle.svg"),
             Icon::PinOff => icon!("pin-off.svg"),
             Icon::CircleStop => icon!("circle-stop.svg"),
             Icon::CirclePlus => icon!("circle-plus.svg"),
@@ -833,6 +836,7 @@ mod tests {
             Icon::Eye,
             Icon::EyeOff,
             Icon::Settings,
+            Icon::Chat,
         ] {
             let drawing = icon.discord().expect("Discord's");
             assert_eq!(icon.drawing(), drawing, "{icon:?}");
