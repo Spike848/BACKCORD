@@ -88,7 +88,7 @@ pub(super) fn editor_middle<'a>(
                 ),
                 hover_edit(
                     text(backcord_iced_kit::i18n::tr("Click to add a note"))
-                        .size(15)
+                        .size(16)
                         .color(inks.ink3)
                         .font(iced::Font {
                             style: iced::font::Style::Italic,
@@ -259,7 +259,7 @@ pub(super) fn editor_top<'a>(
     } else {
         let detail = backcord_iced_kit::i18n::t(format!("Your profile in {}", core.server_name));
         top = top.push(placed(
-            container(text(detail).size(13).font(SEMIBOLD).color(Color::WHITE))
+            container(text(detail).size(14).font(SEMIBOLD).color(Color::WHITE))
                 .padding([0, 10])
                 .height(28)
                 .align_y(Alignment::Center)
@@ -343,7 +343,7 @@ pub(super) fn editor_avatar<'a>(
                 disc(0.6),
                 container(
                     text(backcord_iced_kit::i18n::tr("Reading..."))
-                        .size(13)
+                        .size(14)
                         .font(BOLD)
                         .color(Color::WHITE)
                 )
@@ -441,7 +441,7 @@ pub(super) fn editor_names<'a>(
         let placeholder = profile.handle.as_str();
         names = names.push(
             form::field(theme, NAME, placeholder, &core.name)
-                .size(22)
+                .size(20)
                 .padding(8)
                 .on_input(|text| message(Event::Write(ProfileText::Name, text)))
                 .on_submit(message(Event::Edit(None))),
@@ -561,7 +561,7 @@ pub(super) fn editor_names<'a>(
         _ => None,
     };
     if let Some(words) = too_long {
-        names = names.push(text(words).size(13).color(theme.danger));
+        names = names.push(text(words).size(14).color(theme.danger));
     }
     names.into()
 }

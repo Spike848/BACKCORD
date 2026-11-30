@@ -46,7 +46,7 @@ impl<'a> super::View<'a> {
                 text_input(backcord_iced_kit::i18n::tr("Find DMs"), &self.s.filter)
                     .id(FILTER)
                     .on_input(|filter| Message::Side(Event::Filter(filter)))
-                    .size(13)
+                    .size(14)
                     .padding([8, 10])
                     .style(move |_, _| text_input::Style {
                         background: ground.into(),
@@ -186,7 +186,7 @@ impl<'a> super::View<'a> {
         }
         face = face.push(
             row![
-                elide(head.name.as_str()).size(15).font(BOLD).color(ink),
+                elide(head.name.as_str()).size(16).font(BOLD).color(ink),
                 self.cx.look.glyph(
                     if open {
                         Icon::ChevronUp

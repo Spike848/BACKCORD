@@ -349,7 +349,7 @@ fn header_tab<'a>(
         (theme.text, theme.secondary, theme.accent, theme.hover);
     let chosen_ground = theme.active;
     button(
-        container(text(label).size(15).font(MEDIUM))
+        container(text(label).size(16).font(MEDIUM))
             .padding([0, 12])
             .height(32)
             .align_y(Alignment::Center),
@@ -421,7 +421,7 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let input =
         iced::widget::text_input(backcord_iced_kit::i18n::tr("Search"), &ctx.friends.filter)
             .id(iced::widget::Id::new(SEARCH))
-            .size(15)
+            .size(16)
             .padding(0)
             .on_input(|text| Message::Friends(Event::Filter(text)))
             .style(move |_, _| iced::widget::text_input::Style {
@@ -521,7 +521,7 @@ fn blocked_note<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let link = button(
         text(backcord_iced_kit::i18n::tr("Go to Settings"))
-            .size(15)
+            .size(16)
             .font(SEMIBOLD)
             .color(theme.link),
     )
@@ -535,7 +535,7 @@ fn blocked_note<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 text(backcord_iced_kit::i18n::tr(
                     "Looking for accounts you've blocked or ignored?"
                 ))
-                .size(15)
+                .size(16)
                 .font(SEMIBOLD)
                 .color(theme.text),
                 link
@@ -576,7 +576,7 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let (ink, hint, selection) = (theme.text, theme.muted, theme.selection);
     let mut input = iced::widget::text_input(backcord_iced_kit::i18n::tr("Enter a username"), name)
         .id(iced::widget::Id::new(ADD_FIELD))
-        .size(15)
+        .size(16)
         .padding(12)
         .width(Length::Fill)
         .on_input(|text| Message::Friends(Event::AddName(text)))
@@ -624,7 +624,7 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             text(backcord_iced_kit::i18n::tr(
                 "You can add friends with their Discord username."
             ))
-            .size(15)
+            .size(16)
             .font(SEMIBOLD)
             .color(theme.text)
         )
@@ -659,7 +659,7 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         _ => (String::new(), theme.muted),
     };
     if !note.is_empty() {
-        page = page.push(text(note).size(13).color(ink));
+        page = page.push(text(note).size(14).color(ink));
     }
     page.height(Length::Fill).into()
 }
@@ -700,7 +700,7 @@ fn friend_row<'a>(
             .into()
         }
         (None, true) => text(presence_word(presence))
-            .size(13)
+            .size(14)
             .color(theme.muted)
             .into(),
     };
@@ -791,7 +791,7 @@ pub fn add_friend_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
         false,
         true,
     )
-    .size(15)
+    .size(16)
     .padding(10)
     .on_input(|text| Message::Friends(Event::AddName(text)));
     if !sending && !name.is_empty() {

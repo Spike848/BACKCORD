@@ -40,6 +40,116 @@ pub struct Stats {
     /// Who the voice server says films: its op 12, which can say so before,
     /// or without, the gateway's voice state.
     pub cameras: Vec<u64>,
+    /// How this account's camera goes out, while it films.
+    pub camera: Option<crate::congestion::Pacing>,
+    /// Everyone heard in the call lately, as their audio comes in.
+    pub speakers: Vec<SpeakerStats>,
+    /// How the connection carries the call, what came back of it and what
+    /// failed.
+    pub transport: TransportStats,
+    /// How the microphone goes out.
+    pub microphone: MicrophoneStats,
+    /// How this account's camera goes out, while it films.
+    pub camera_out: Option<CameraOutStats>,
+    /// The end-to-end encryption's group, as this connection knows it.
+    pub dave: DaveStats,
+    /// Everyone else's cameras as they come in, by Discord user id.
+    pub cameras_in: Vec<(u64, crate::inbound::InboundStats)>,
+}
+
+/// How the voice connection carries the call: the socket's own address,
+/// the address and port the voice server sees it at, the transport
+/// encryption agreed and this account's audio SSRC; the RTCP packets come
+/// back and when the last receiver report about this account's packets
+/// did; and the packets that wouldn't open with the transport's key, or
+/// whose sender's audio DAVE couldn't decrypt.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TransportStats {
+    pub local: Option<String>,
+    pub external: Option<String>,
+    pub mode: String,
+    pub ssrc: u32,
+    pub rtcp_received: u64,
+    pub last_report: Option<std::time::Instant>,
+    pub undecryptable: u64,
+    pub dave_dropped: u64,
+}
+
+/// How the microphone goes out: Opus at `bitrate` kbit/s, in studio mode
+/// or not, with forward error correction or not, whether it sends speech
+/// now, the packets and bytes of audio sent since joining, and their
+/// kbit/s over the last second.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MicrophoneStats {
+    pub bitrate: u32,
+    pub studio: bool,
+    pub fec: bool,
+    pub speaking: bool,
+    pub packets: u64,
+    pub bytes: u64,
+    pub kbps: u32,
+}
+
+/// How the camera goes out: its codec and encoder, the size and frame rate
+/// it asks for, the frames the encoder gave and those the queue to the call
+/// dropped, the keyframes sent, the keyframes (PLI or FIR) and the packets
+/// (NACK) viewers asked for, the packets resent, the frames sent and their
+/// kbit/s over the last second.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CameraOutStats {
+    pub codec: String,
+    pub engine: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub encoded: u64,
+    pub dropped: u64,
+    pub sent: u64,
+    pub keyframes: u64,
+    pub keyframe_requests: u64,
+    pub nacks: u64,
+    pub resent: u64,
+    pub kbps: u32,
+}
+
+/// The DAVE group: its protocol version (0 when off), whether it's ready,
+/// its epoch, the people in it, and the frames that failed to encrypt or to
+/// decrypt, by audio and video, on this connection.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DaveStats {
+    pub version: u16,
+    pub ready: bool,
+    pub epoch: Option<u64>,
+    pub members: usize,
+    pub encrypt_failures: u64,
+    pub audio_decrypt_failures: u64,
+    pub video_decrypt_failures: u64,
+}
+
+/// One speaker's audio as it comes in, since they were first heard on this
+/// connection: packets received, lost on the way (the sequence numbers
+/// missing), come too late to play, and duplicated; the cushion their
+/// jitter buffer keeps, in 20 ms frames; the frames concealed, and of
+/// those, rebuilt from the next packet's forward error correction; and the
+/// kbit/s of their audio over the last second.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpeakerStats {
+    pub user: u64,
+    pub received: u64,
+    pub lost: u64,
+    pub late: u64,
+    pub duplicates: u64,
+    pub cushion: u32,
+    pub concealed: u64,
+    pub recovered: u64,
+    pub kbps: u32,
+    /// The bytes of their audio received, the frames waiting to play now,
+    /// and how often the cushion grew for packets come late.
+    pub bytes: u64,
+    pub queued: u32,
+    pub rebuffers: u64,
+    /// The smoothed RMS of their audio as it plays, in dBFS, while it does.
+    pub level: Option<i16>,
 }
 
 impl CallStats {
@@ -91,8 +201,145 @@ impl CallStats {
         }
     }
 
+    pub(crate) fn set_speakers(&self, speakers: Vec<SpeakerStats>) {
+        lock(&self.0).speakers = speakers;
+    }
+
+    /// Everyone else's cameras as they come in, each second.
+    pub(crate) fn set_cameras_in(&self, cameras: Vec<(u64, crate::inbound::InboundStats)>) {
+        lock(&self.0).cameras_in = cameras;
+    }
+
+    /// What the connection, the microphone, the camera and DAVE did, each
+    /// second.
+    pub(crate) fn set_media(
+        &self,
+        transport: TransportStats,
+        microphone: MicrophoneStats,
+        camera_out: Option<CameraOutStats>,
+        dave: DaveStats,
+    ) {
+        let mut stats = lock(&self.0);
+        stats.transport = transport;
+        stats.microphone = microphone;
+        stats.camera_out = camera_out;
+        stats.dave = dave;
+    }
+
     fn loss(&self, loss: f32) {
         lock(&self.0).loss = Some(loss);
+    }
+}
+
+/// What one speaker's packets did, as [`SpeakerStats`] tells it: counted
+/// as they come and play, and measured each second.
+#[derive(Debug, Default)]
+pub(crate) struct Arrivals {
+    /// The first sequence number heard, and the highest, extended past
+    /// wrapping.
+    first: Option<u32>,
+    highest: u32,
+    pub received: u64,
+    pub late: u64,
+    pub duplicates: u64,
+    pub concealed: u64,
+    pub recovered: u64,
+    /// The times the cushion grew for packets come late.
+    pub rebuffers: u64,
+    /// Their audio's smoothed RMS as it plays, in dBFS, and when last.
+    pub level: Option<(f32, std::time::Instant)>,
+    rate: Rate,
+}
+
+/// Bytes counted as they pass, and their kbit/s measured each second.
+#[derive(Debug, Default)]
+pub(crate) struct Rate {
+    pub bytes: u64,
+    /// The bytes at the last measure, and when.
+    measured: Option<(std::time::Instant, u64)>,
+    kbps: u32,
+}
+
+impl Rate {
+    /// The kbit/s since the last measure, measured `now` when a second
+    /// has passed since it; the last measure meanwhile.
+    pub fn kbps(&mut self, now: std::time::Instant) -> u32 {
+        match self.measured {
+            Some((at, bytes)) if now.duration_since(at) >= crate::traffic::SPAN => {
+                let milliseconds = now.duration_since(at).as_millis().max(1) as u64;
+                self.kbps = ((self.bytes - bytes) * 8 / milliseconds) as u32;
+                self.measured = Some((now, self.bytes));
+            }
+            Some(_) => {}
+            None => self.measured = Some((now, self.bytes)),
+        }
+        self.kbps
+    }
+}
+
+impl Arrivals {
+    /// A packet came with `sequence` and `bytes` of audio.
+    pub fn arrived(&mut self, sequence: u16, bytes: usize) {
+        self.received += 1;
+        self.rate.bytes += bytes as u64;
+        let Some(_) = self.first else {
+            // Extended from the second cycle, so a packet just before the
+            // first doesn't wrap below zero.
+            let extended = 0x1_0000 + u32::from(sequence);
+            (self.first, self.highest) = (Some(extended), extended);
+            return;
+        };
+        let ahead = sequence.wrapping_sub(self.highest as u16) as i16;
+        if ahead > 0 {
+            self.highest = self.highest.wrapping_add(ahead as u32);
+        }
+    }
+
+    /// The packets missing: those between the first and the highest that
+    /// never came, as RTCP counts them.
+    pub fn lost(&self) -> u64 {
+        let Some(first) = self.first else {
+            return 0;
+        };
+        let expected = u64::from(self.highest.wrapping_sub(first)) + 1;
+        expected.saturating_sub(self.received - self.duplicates)
+    }
+
+    /// The kbit/s since the last measure, measured `now` when a second
+    /// has passed since it; the last measure meanwhile.
+    pub fn kbps(&mut self, now: std::time::Instant) -> u32 {
+        self.rate.kbps(now)
+    }
+
+    /// What's counted, for `user` whose cushion keeps `cushion` frames,
+    /// with `queued` waiting now.
+    pub fn stats(
+        &mut self,
+        user: u64,
+        cushion: usize,
+        queued: usize,
+        now: std::time::Instant,
+    ) -> SpeakerStats {
+        SpeakerStats {
+            user,
+            received: self.received,
+            lost: self.lost(),
+            late: self.late,
+            duplicates: self.duplicates,
+            cushion: cushion as u32,
+            concealed: self.concealed,
+            recovered: self.recovered,
+            kbps: self.kbps(now),
+            bytes: self.rate.bytes,
+            queued: queued as u32,
+            rebuffers: self.rebuffers,
+            level: self
+                .level
+                .filter(|(_, at)| {
+                    now.saturating_duration_since(*at) < std::time::Duration::from_secs(1)
+                })
+                .map(|(level, _)| level.round() as i16),
+        }
     }
 }
 
@@ -105,13 +352,15 @@ impl Reported {
     /// Takes the report blocks about `ours` from a decrypted compound RTCP
     /// packet, and records the share of packets lost since the last report
     /// on each, together, as Discord's client sums its outbound streams.
-    pub fn learn(&mut self, stats: &CallStats, rtcp: &[u8], ours: &[u32]) {
+    /// Says whether any block was about `ours`.
+    pub fn learn(&mut self, stats: &CallStats, rtcp: &[u8], ours: &[u32]) -> bool {
         let (mut lost, mut expected) = (0i64, 0i64);
-        let mut compared = false;
+        let (mut compared, mut about) = (false, false);
         for (ssrc, lost_now, highest) in crate::rtp::report_blocks(rtcp) {
             if !ours.contains(&ssrc) {
                 continue;
             }
+            about = true;
             if let Some((lost_before, highest_before)) = self.0.insert(ssrc, (lost_now, highest)) {
                 compared = true;
                 lost += i64::from(lost_now) - i64::from(lost_before);
@@ -127,6 +376,7 @@ impl Reported {
             };
             stats.loss(share);
         }
+        about
     }
 
     /// A new connection numbers its packets afresh.
@@ -165,6 +415,53 @@ mod tests {
         assert_eq!(stats.read().loss, Some(5.0));
         reported.learn(&stats, &report(7, 200), &[7]);
         assert_eq!(stats.read().loss, Some(0.0), "nothing sent since");
+    }
+
+    #[test]
+    fn arrivals_count_the_packets_missing_across_wrapping() {
+        let mut arrivals = Arrivals::default();
+        assert_eq!(arrivals.lost(), 0);
+        for sequence in [65_533u16, 65_534, 1, 2, 3] {
+            arrivals.arrived(sequence, 60);
+        }
+        // 65535 and 0 never came.
+        assert_eq!(arrivals.lost(), 2);
+        // One comes late, out of order: no longer missing.
+        arrivals.arrived(65_535, 60);
+        assert_eq!(arrivals.lost(), 1);
+        // A duplicate is counted, but doesn't make up for a lost one.
+        arrivals.arrived(3, 60);
+        arrivals.duplicates += 1;
+        assert_eq!(arrivals.lost(), 1);
+        assert_eq!(arrivals.received, 7);
+        // One from before the first counts as come, as RTCP's count does,
+        // and wraps no further.
+        arrivals.arrived(65_532, 60);
+        assert_eq!(arrivals.lost(), 0);
+        assert_eq!(arrivals.highest, 0x2_0000 + 3, "3, a cycle on");
+    }
+
+    #[test]
+    fn arrivals_measure_their_bitrate_each_second() {
+        let mut arrivals = Arrivals::default();
+        let start = std::time::Instant::now();
+        assert_eq!(arrivals.kbps(start), 0);
+        for sequence in 0..50 {
+            arrivals.arrived(sequence, 100);
+        }
+        assert_eq!(
+            arrivals.kbps(start + Duration::from_millis(500)),
+            0,
+            "not a second yet"
+        );
+        // 50 packets of 100 bytes in a second: 40 kbit/s.
+        assert_eq!(arrivals.kbps(start + Duration::from_secs(1)), 40);
+        let stats = arrivals.stats(7, 3, 2, start + Duration::from_millis(1500));
+        assert_eq!(
+            (stats.user, stats.cushion, stats.kbps, stats.received),
+            (7, 3, 40, 50)
+        );
+        assert_eq!((stats.bytes, stats.queued), (5_000, 2));
     }
 
     #[test]

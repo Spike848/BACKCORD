@@ -267,7 +267,7 @@ impl<'a> View<'a> {
             if !field.description.is_empty() {
                 label = label.push(
                     text(field.description.as_str())
-                        .size(13)
+                        .size(14)
                         .color(theme.secondary),
                 );
             }
@@ -281,7 +281,7 @@ impl<'a> View<'a> {
                     usize::MAX,
                     FIRST_PART,
                     Look {
-                        size: 15.0,
+                        size: 16.0,
                         line_height: 20.0,
                         ink: theme.text,
                     },
@@ -345,7 +345,7 @@ impl<'a> View<'a> {
                             (theme.sunken, theme.text, theme.selection, theme.accent);
                         let editor = text_editor(content)
                             .height(PARAGRAPH)
-                            .size(15)
+                            .size(16)
                             .padding([8, 10])
                             .style(move |_, status| text_editor::Style {
                                 background: ground.into(),
@@ -472,7 +472,7 @@ impl<'a> View<'a> {
                     "Up to {}",
                     field.max_values
                 )))
-                .size(13)
+                .size(14)
                 .color(theme.secondary),
             ]
             .spacing(8)
@@ -527,9 +527,9 @@ impl<'a> View<'a> {
                 },
                 ..Default::default()
             });
-        let mut words = column![text(label).size(15).color(theme.text)];
+        let mut words = column![text(label).size(16).color(theme.text)];
         if !description.is_empty() {
-            words = words.push(text(description).size(13).color(theme.secondary));
+            words = words.push(text(description).size(14).color(theme.secondary));
         }
         button(
             row![

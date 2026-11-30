@@ -42,7 +42,7 @@ pub(super) fn customize<'a>(
     let choose = |kind: CollectibleKind| Some(message(Event::Wardrobe(Some(kind))));
     let plus = || Element::from(ctx.look.glyph(Icon::Plus, 26, Color::WHITE));
     let group = |title: &'a str, body: Element<'a, Message>| {
-        column![elide(title).size(13).font(SEMIBOLD).color(theme.text), body].spacing(8)
+        column![elide(title).size(14).font(SEMIBOLD).color(theme.text), body].spacing(8)
     };
     // The account's nameplate fills its tile, still and as strong as
     // under the pointer, with the avatar and name over it, as the
@@ -53,7 +53,7 @@ pub(super) fn customize<'a>(
                 row![
                     ctx.avatar(profile.avatar.as_deref(), &profile.name, 35.0, 17.5, 1.0),
                     elide(profile.name.as_str())
-                        .size(15)
+                        .size(16)
                         .font(BOLD)
                         .color(theme.text),
                 ]
@@ -171,7 +171,7 @@ pub(super) fn customize<'a>(
     let banner_face: Element<'a, Message> = match banner_still {
         Some(still) => Pic::new(still, Size::new(100.0, 100.0)).radius(6.0).into(),
         None if accent.is_none() => text(backcord_iced_kit::i18n::tr("No banner"))
-            .size(13)
+            .size(14)
             .color(theme.muted)
             .into(),
         None => Space::new().into(),
@@ -188,7 +188,7 @@ pub(super) fn customize<'a>(
         match crate::profile::cosmetic::effect_tile(ctx, shown, Size::new(TILE, 100.0)) {
             Some(tile) => tile,
             None if profile.effect.is_some() => text(backcord_iced_kit::i18n::tr("Effect on"))
-                .size(13)
+                .size(14)
                 .color(theme.text)
                 .into(),
             None => plus(),
@@ -202,7 +202,7 @@ pub(super) fn customize<'a>(
         match crate::profile::cosmetic::frame_tile(ctx, shown, Size::new(TILE, 100.0)) {
             Some(tile) => tile,
             None if !profile.frame.is_empty() => text(backcord_iced_kit::i18n::tr("Frame on"))
-                .size(13)
+                .size(14)
                 .color(theme.text)
                 .into(),
             None => plus(),
@@ -284,7 +284,7 @@ pub(super) fn customize<'a>(
     });
     let style_title = row![
         elide(backcord_iced_kit::i18n::tr("Display Name Style"))
-            .size(13)
+            .size(14)
             .font(SEMIBOLD)
             .color(theme.text),
         new,
@@ -391,7 +391,7 @@ fn nitro_offer<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Element
             text(backcord_iced_kit::i18n::tr(
                 "Level up your look, only with Nitro"
             ))
-            .size(15)
+            .size(16)
             .color(theme.text)
             .width(Length::Fill),
             button,

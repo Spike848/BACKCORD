@@ -255,7 +255,7 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
         }
     };
     let theme = &app.theme;
-    let content = crate::call::stage::frame(app, &key, None).unwrap_or_else(|| {
+    let content = crate::call::stage::frame(app, &key, None, false).unwrap_or_else(|| {
         container(text(status).size(14).color(NOTE).align_x(Alignment::Center))
             .padding([0, 16])
             .center(Length::Fill)
@@ -438,7 +438,7 @@ pub fn clip_viewer(app: &App) -> Option<Element<'_, Message>> {
             .height(size.height)
             .style(|_| crate::style::fill(Color::BLACK))
     ];
-    if let Some(frame) = crate::call::stage::frame(app, &key, None) {
+    if let Some(frame) = crate::call::stage::frame(app, &key, None, false) {
         screen = screen.push(frame);
     }
     if let Some(error) = &video.error {
@@ -446,7 +446,7 @@ pub fn clip_viewer(app: &App) -> Option<Element<'_, Message>> {
             container(
                 container(
                     text(backcord_iced_kit::i18n::t(error))
-                        .size(13)
+                        .size(14)
                         .color(Color::WHITE),
                 )
                 .padding([0, 10])
@@ -461,7 +461,7 @@ pub fn clip_viewer(app: &App) -> Option<Element<'_, Message>> {
             container(
                 container(
                     text(backcord_iced_kit::i18n::tr("Loading..."))
-                        .size(13)
+                        .size(14)
                         .color(Color::WHITE),
                 )
                 .padding([0, 10])

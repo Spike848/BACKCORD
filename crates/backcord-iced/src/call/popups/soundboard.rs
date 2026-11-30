@@ -113,14 +113,14 @@ pub(crate) fn sound_board<'a>(
     if let Some(note) = note {
         top = top.push(
             text(backcord_iced_kit::i18n::t(note))
-                .size(13)
+                .size(14)
                 .color(theme.muted),
         );
     }
     if loading {
         top = top.push(
             text(backcord_iced_kit::i18n::tr("Loading sounds..."))
-                .size(13)
+                .size(14)
                 .color(theme.muted),
         );
     }

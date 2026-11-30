@@ -200,11 +200,11 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
     let height = HEIGHT.min(ctx.look.window.height - ROOM);
     let label = |words: &'static str| {
         text(tr(words))
-            .size(13)
+            .size(14)
             .font(SEMIBOLD)
             .color(theme.secondary)
     };
-    let note = |words: &'static str| text(tr(words)).size(13).color(theme.muted);
+    let note = |words: &'static str| text(tr(words)).size(14).color(theme.muted);
     let core = ctx.state.profile_editor.as_ref();
     let nitro = core.is_some_and(|core| core.premium > 0);
     let busy = core.is_some_and(|core| core.arranging);
@@ -213,7 +213,7 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
     let badges: &[OwnBadge] = match core.map(|core| &core.badges) {
         Some(OwnBadges::Loaded(badges)) => badges,
         Some(OwnBadges::Failed(error)) => {
-            body = body.push(text(error.as_str()).size(13).color(theme.danger));
+            body = body.push(text(error.as_str()).size(14).color(theme.danger));
             &[]
         }
         _ => {
@@ -302,14 +302,14 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
             if !badge.info.is_empty() {
                 side = side.push(
                     text(badge.info.as_str())
-                        .size(13)
+                        .size(14)
                         .color(theme.secondary)
                         .width(Length::Fill)
                         .align_x(Alignment::Center),
                 );
             }
             if !badge.description.is_empty() {
-                side = side.push(text(badge.description.as_str()).size(13).color(theme.text));
+                side = side.push(text(badge.description.as_str()).size(14).color(theme.text));
             }
             if badge.owned {
                 side = side.push(
@@ -328,7 +328,7 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
     }
     side = side.push(Space::new().height(Length::Fill));
     match core.and_then(|core| core.arranged.as_ref()) {
-        Some(Err(error)) => side = side.push(text(error.as_str()).size(13).color(theme.danger)),
+        Some(Err(error)) => side = side.push(text(error.as_str()).size(14).color(theme.danger)),
         Some(Ok(())) if !draft.changed(badges) => {
             side = side.push(note("Saved on your profile."));
         }
@@ -430,7 +430,7 @@ fn confirmation<'a>(ctx: crate::ctx::Ctx<'a>, width: f32, height: f32) -> Elemen
                 .size(14)
                 .color(theme.text),
             text(tr("Discord saves it at once, and everyone sees it."))
-                .size(13)
+                .size(14)
                 .color(theme.muted),
             row![
                 Space::new().width(Length::Fill),

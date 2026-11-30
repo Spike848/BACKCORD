@@ -249,7 +249,7 @@ pub(super) fn tag_list<'a>(ctx: crate::ctx::Ctx<'a>, editor: &'a Editor) -> Elem
                     backcord_iced_kit::i18n::tr("Search"),
                     &editor.tag_query
                 )
-                .size(13)
+                .size(14)
                 .padding(7)
                 .on_input(|query| message(Event::TagQuery(query))),
                 scroll_view(rows)

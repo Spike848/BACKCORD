@@ -50,6 +50,7 @@ use backcord_iced_kit::controls;
 mod conversation;
 mod ctx;
 mod desktop;
+mod devtools;
 mod slot;
 use backcord_iced_kit::dialog;
 mod dialogs;

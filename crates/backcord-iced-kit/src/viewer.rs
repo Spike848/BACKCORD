@@ -99,13 +99,13 @@ impl<'a, M: Clone + 'a> Viewer<'a, M> {
         };
         let mut heading = column![
             crate::elide::elide(title)
-                .size(15)
+                .size(16)
                 .font(BOLD)
                 .color(Color::WHITE)
         ]
         .width(Length::Fill);
         if let Some(subtitle) = self.subtitle {
-            heading = heading.push(text(subtitle).size(13).color(Color::from_rgba8(
+            heading = heading.push(text(subtitle).size(14).color(Color::from_rgba8(
                 255,
                 255,
                 255,

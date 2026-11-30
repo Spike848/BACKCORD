@@ -21,7 +21,7 @@ use tokio::{
 };
 
 use crate::{
-    call_stats::{CallStats, PING_EVERY, Reported},
+    call_stats::{Arrivals, CallStats, PING_EVERY, Reported},
     call_video::{self, Camera, Receiving, VideoOut},
     dave::Dave,
     opus, rtp,
@@ -365,6 +365,26 @@ struct Media {
     stats: Arc<CallStats>,
     reported: Reported,
     diagnostics: Diagnostics,
+    /// When the speakers' and the camera's stats were last handed to
+    /// [`CallStats`].
+    published: std::time::Instant,
+    /// What the connection and the microphone did since joining, for the
+    /// call's details.
+    tally: Tally,
+}
+
+/// What the connection and the microphone did since joining: RTCP packets
+/// come back and when the last receiver report about this account's did,
+/// packets that wouldn't open with the transport's key and audio DAVE
+/// dropped, and the microphone's packets and bytes sent.
+#[derive(Default)]
+struct Tally {
+    rtcp: u64,
+    last_report: Option<std::time::Instant>,
+    undecryptable: u64,
+    dave_dropped: u64,
+    mic_packets: u64,
+    mic: crate::call_stats::Rate,
 }
 
 /// What a call's audio did over [`DIAGNOSE_EVERY`], for one line in the
@@ -498,6 +518,8 @@ impl Media {
             stats,
             reported: Reported::default(),
             diagnostics: Diagnostics::new(),
+            published: std::time::Instant::now(),
+            tally: Tally::default(),
         })
     }
 
@@ -583,6 +605,8 @@ impl Media {
                         }
                     },
                     due = ticks.tick() => {
+                        let turn = std::time::Instant::now();
+                        crate::timing::late("20 ms audio tick", due.elapsed());
                         self.diagnostics.tick(due.elapsed());
                         if due.elapsed() > STALLED {
                             // The ticks a stall skips pass in the timestamp
@@ -603,7 +627,10 @@ impl Media {
                         let mut read = 0;
                         while catches_up(read, started.elapsed()) {
                             match connection.udp.try_recv(&mut datagram) {
-                                Ok(length) => self.receive(connection, &datagram[..length]).await?,
+                                Ok(length) => {
+                                    crate::traffic::received(length);
+                                    self.receive(connection, &datagram[..length]).await?;
+                                }
                                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
                                 Err(error) => return Err(error.into()),
                             }
@@ -615,8 +642,13 @@ impl Media {
                         if self.diagnostics.since.elapsed() >= DIAGNOSE_EVERY {
                             self.diagnostics.log(&mut self.speakers);
                         }
+                        if self.published.elapsed() >= crate::traffic::SPAN {
+                            self.publish(connection);
+                        }
+                        crate::timing::record("audio tick", turn.elapsed());
                     }
-                    _ = heartbeat.tick() => {
+                    due = heartbeat.tick() => {
+                        crate::timing::late("heartbeat", due.elapsed());
                         connection.heartbeat().await?;
                         self.secure(connection);
                     }
@@ -626,6 +658,7 @@ impl Media {
                         crate::voice_connection::send(&connection.udp, &packet).await?;
                     }
                     message = receive(&mut connection.ws, &mut connection.seq) => {
+                        let turn = std::time::Instant::now();
                         let handled = connection.handle(message?).await?;
                         // DAVE's messages change the group, and its code.
                         self.secure(connection);
@@ -641,11 +674,14 @@ impl Media {
                                 self.stats.set_cameras(self.watching.filming());
                             }
                         }
+                        crate::timing::record("voice gateway message", turn.elapsed());
                     }
                     length = connection.udp.recv(&mut datagram) => {
+                        let turn = std::time::Instant::now();
                         if let Some(length) = crate::voice_connection::received(length)? {
                             self.receive(connection, &datagram[..length]).await?;
                         }
+                        crate::timing::record("receive packet", turn.elapsed());
                     }
                 }
             }
@@ -858,6 +894,8 @@ impl Media {
             payload,
         );
         self.sequence = self.sequence.wrapping_add(1);
+        self.tally.mic_packets += 1;
+        self.tally.mic.bytes += payload.len() as u64;
         let clear = rtp::rtp_clear_len(&packet).unwrap_or(packet.len());
         connection.transport.seal(&mut packet, clear)?;
         crate::voice_connection::send(&connection.udp, &packet).await?;
@@ -869,9 +907,16 @@ impl Media {
     /// and what the camera's viewers ask of it.
     async fn receive(&mut self, connection: &mut Connection, datagram: &[u8]) -> Result<()> {
         if rtp::is_rtcp(datagram) {
-            if let Some(rtcp) = connection.transport.open(datagram, rtp::RTCP_CLEAR) {
+            let Some(rtcp) = connection.transport.open(datagram, rtp::RTCP_CLEAR) else {
+                self.tally.undecryptable += 1;
+                return Ok(());
+            };
+            self.tally.rtcp += 1;
+            {
                 let ours = [connection.ssrc, connection.video];
-                self.reported.learn(&self.stats, &rtcp, &ours);
+                if self.reported.learn(&self.stats, &rtcp, &ours) {
+                    self.tally.last_report = Some(std::time::Instant::now());
+                }
                 if let Some(filming) = self.filming.as_mut() {
                     filming.feedback(connection, &rtcp).await?;
                 }
@@ -882,6 +927,7 @@ impl Media {
             return Ok(());
         };
         let Some(plain) = connection.transport.open(datagram, clear) else {
+            self.tally.undecryptable += 1;
             return Ok(());
         };
         let Some(packet) = rtp::parse(&plain) else {
@@ -906,6 +952,7 @@ impl Media {
         let sealed = packet.payload.ends_with(&[0xfa, 0xfa]);
         let Some(opus) = connection.dave.decrypt_opus(user, packet.payload.to_vec()) else {
             self.diagnostics.dave_dropped += 1;
+            self.tally.dave_dropped += 1;
             let reason = connection.dave.unreadable.take().unwrap_or_default();
             self.report_drop(packet.ssrc, &reason, &connection.dave, packet.payload);
             // Its sequence number carried nothing to play, as Discord's
@@ -938,6 +985,53 @@ impl Media {
         speaker.user = user;
         speaker.push(packet.sequence, packet.timestamp, opus);
         Ok(())
+    }
+
+    /// Hands the call's details what the speakers, the microphone, the
+    /// camera, the connection and DAVE did.
+    fn publish(&mut self, connection: &Connection) {
+        let now = std::time::Instant::now();
+        self.published = now;
+        let mut speakers: Vec<_> = self
+            .speakers
+            .values_mut()
+            .map(|speaker| {
+                let (cushion, queued) = (speaker.surplus.cushion(), speaker.queued());
+                speaker.arrivals.stats(speaker.user, cushion, queued, now)
+            })
+            .collect();
+        speakers.sort_by_key(|speaker| speaker.user);
+        self.stats.set_speakers(speakers);
+        self.stats.set_cameras_in(self.watching.stats(now));
+        let tally = &mut self.tally;
+        let transport = crate::call_stats::TransportStats {
+            local: connection
+                .udp
+                .local_addr()
+                .ok()
+                .map(|address| address.to_string()),
+            external: Some(connection.external.clone()),
+            mode: connection.mode.clone(),
+            ssrc: connection.ssrc,
+            rtcp_received: tally.rtcp,
+            last_report: tally.last_report,
+            undecryptable: tally.undecryptable,
+            dave_dropped: tally.dave_dropped,
+        };
+        let microphone = crate::call_stats::MicrophoneStats {
+            bitrate: (if self.studio { STUDIO_BITRATE } else { BITRATE } / 1000) as u32,
+            studio: self.studio,
+            // The call's encoder is Opus's Audio application, which BACKCORD
+            // gives no forward error correction.
+            fec: false,
+            speaking: self.speaking,
+            packets: tally.mic_packets,
+            bytes: tally.mic.bytes,
+            kbps: tally.mic.kbps(now),
+        };
+        let camera = self.filming.as_mut().map(call_video::Sending::stats);
+        self.stats
+            .set_media(transport, microphone, camera, connection.dave.stats());
     }
 
     /// Plays everyone's next 20 ms, and forgets those long gone.
@@ -979,6 +1073,8 @@ struct Speaker {
     /// Frames skipped for the one after, and concealed, for the log.
     skipped: u32,
     concealed: u32,
+    /// What their packets did, for the call's details.
+    arrivals: Arrivals,
     /// Whether the packets wait longer than their lateness needs, as a
     /// sender whose clock runs fast makes them.
     surplus: Surplus,
@@ -1024,6 +1120,7 @@ impl Speaker {
             late: None,
             skipped: 0,
             concealed: 0,
+            arrivals: Arrivals::default(),
             surplus: Surplus::with_cushion(START - 1),
             pcm: vec![0; LONGEST * usize::from(crate::voice::CHANNELS)],
             left: 0..0,
@@ -1044,7 +1141,10 @@ impl Speaker {
     }
 
     fn insert(&mut self, sequence: u16, timestamp: u32, opus: Vec<u8>) {
+        self.arrivals.arrived(sequence, opus.len());
         if self.next.is_some_and(|next| before(sequence, next)) {
+            // Too late to play, or played already.
+            self.arrivals.late += 1;
             return;
         }
         let at = self
@@ -1054,8 +1154,10 @@ impl Speaker {
             .map_or(0, |at| at + 1);
         if at > 0 && self.waiting[at - 1].0 == sequence {
             // A packet with something to play takes a skipped one's place.
-            if self.waiting[at - 1].2.is_empty() {
+            if self.waiting[at - 1].2.is_empty() && !opus.is_empty() {
                 self.waiting[at - 1] = (sequence, timestamp, opus);
+            } else {
+                self.arrivals.duplicates += 1;
             }
             return;
         }
@@ -1104,6 +1206,12 @@ impl Speaker {
             .end
             .min(start + FRAME * usize::from(crate::voice::CHANNELS));
         self.left.start = end;
+        let (rms, _) = crate::level::dbfs_i16(&self.pcm[start..end]);
+        let level = match self.arrivals.level {
+            Some((old, _)) => crate::level::smooth(old, rms),
+            None => rms,
+        };
+        self.arrivals.level = Some((level, std::time::Instant::now()));
         Some(&self.pcm[start..end])
     }
 
@@ -1187,7 +1295,9 @@ impl Speaker {
                     {
                         self.waited = 0;
                         self.next = Some(next.wrapping_add(1));
-                        self.decoder.decode(opus, &mut self.pcm[..frame], true)
+                        let recovered = self.decoder.decode(opus, &mut self.pcm[..frame], true);
+                        self.arrivals.recovered += u64::from(recovered.is_ok());
+                        recovered
                     }
                     Some(_) => {
                         self.waited = 0;
@@ -1197,6 +1307,7 @@ impl Speaker {
                 };
                 if let Ok(samples) = concealed {
                     self.concealed += 1;
+                    self.arrivals.concealed += 1;
                     self.follows = self
                         .follows
                         .map(|follows| follows.wrapping_add(samples as u32));
@@ -1224,6 +1335,7 @@ impl Speaker {
         if self.waited > 0 {
             let grown = (cushion + usize::from(self.waited)).min(LATEST);
             if grown != cushion {
+                self.arrivals.rebuffers += 1;
                 tracing::debug!(
                     user = self.user,
                     cushion = grown,

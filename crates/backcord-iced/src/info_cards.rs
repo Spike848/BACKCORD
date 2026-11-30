@@ -485,7 +485,7 @@ impl<'a> View<'a> {
         if let Some(note) = note {
             card = card.push(
                 text(backcord_iced_kit::i18n::t(note))
-                    .size(13)
+                    .size(14)
                     .color(theme.muted),
             );
         }
@@ -502,7 +502,7 @@ impl<'a> View<'a> {
                         1.0
                     ),
                     elide(member.name.as_str())
-                        .size(15)
+                        .size(16)
                         .font(MEDIUM)
                         .color(member.color.map_or(theme.text, crate::style::hex)),
                 ]
@@ -602,7 +602,7 @@ impl<'a> View<'a> {
         let count = |words: String| {
             row![
                 controls::bar(faint, 8, 8).style(move |_| rounded(faint, 4)),
-                text(words).size(13).color(theme.secondary)
+                text(words).size(14).color(theme.secondary)
             ]
             .spacing(6)
             .align_y(Alignment::Center)

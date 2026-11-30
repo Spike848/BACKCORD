@@ -160,7 +160,7 @@ pub fn view<'a>(mfa: &'a Mfa, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
             "",
         ),
     };
-    let note = |words: String| text(words).size(13).color(theme.muted).width(Length::Fill);
+    let note = |words: String| text(words).size(14).color(theme.muted).width(Length::Fill);
     let close = cx.look.icon_button(
         Icon::X,
         backcord_iced_kit::i18n::tr("Cancel"),
@@ -261,7 +261,7 @@ pub fn view<'a>(mfa: &'a Mfa, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
                 prompt.method == Some(MfaMethod::Password),
                 !prompt.busy,
             )
-            .size(15)
+            .size(16)
             .padding([8, 10]);
             if !prompt.busy {
                 code = code.on_input(|code| Message::Mfa(Event::Write(code)));

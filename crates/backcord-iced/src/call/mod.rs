@@ -39,7 +39,7 @@ use iced::{Point, Rectangle, Task, Vector};
 
 #[cfg(test)]
 pub use details::LinkEvent;
-pub use details::Tab as LinkTab;
+pub use details::{DebugTab, Tab as LinkTab};
 pub use popups::Volumes;
 pub use popups::device_rows;
 #[cfg(test)]
@@ -306,7 +306,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let voice = &app.client.state().voice;
     let action = match event {
         Event::Stage(event) => return stage_channel::update(app, event),
-        Event::Join(room) => Action::RequestJoinVoice(room),
+        Event::Join(room) => {
+            backcord_core::backcord_discord::devtools::event(
+                backcord_core::backcord_discord::devtools::Kind::Event,
+                "call_button_clicked",
+                "Call",
+                &[("channel_id", room.clone())],
+            );
+            Action::RequestJoinVoice(room)
+        }
         Event::Leave => Action::Voice(Command::Leave),
         Event::Mute => Action::Voice(Command::Mute(!voice.muted)),
         Event::Deafen => Action::Voice(Command::Deafen(!voice.deafened)),

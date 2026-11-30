@@ -97,7 +97,7 @@ impl<'a> Page<'a> {
                     .size(12)
                     .font(BOLD)
                     .color(theme.text),
-                text(detail.join(" · ")).size(13).color(theme.muted),
+                text(detail.join(" · ")).size(14).color(theme.muted),
             ]
             .spacing(2)
             .width(Length::Fill);

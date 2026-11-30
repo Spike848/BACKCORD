@@ -1,0 +1,12 @@
+# Discord's own icons
+
+These SVGs are Discord's own button icons (ScreenX, MoreHorizontal,
+Microphone, Headphones, Video, PhoneHangUp, FullscreenEnter, ...), taken
+from the icon bundle inside Discord Phoenix's Discord.exe (a zstd archive
+with its own dictionary, next to the `icons/<Name>.svg` table), unchanged
+but for their file names.
+
+They are Discord's artwork, not ours and not under this repository's
+licences. Every theme draws them in place of BACKCORD's own drawings of the
+same buttons (the `discord()` layer in `src/icons.rs`); without this folder
+and that layer, BACKCORD's own come back by themselves.

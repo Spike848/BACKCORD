@@ -35,6 +35,14 @@ pub const SHADE: Color = Color {
 /// What a tile says over the black of a stream not yet showing, in every
 /// theme: the stage is black in all of them.
 pub const NOTE: Color = Color::from_rgb8(0xb5, 0xb8, 0xc1);
+/// A stream not watched and with no preview, as Discord draws it in every
+/// theme: its tile's grey ground, and Watch Stream's button over it, grey
+/// in a thin lighter edge, its words light.
+pub const STREAM_GROUND: Color = Color::from_rgb8(0x1e, 0x1f, 0x22);
+pub const WATCH: Color = Color::from_rgb8(0x2d, 0x2e, 0x31);
+pub const WATCH_LIT: Color = Color::from_rgb8(0x38, 0x39, 0x3d);
+pub const WATCH_EDGE: Color = Color::from_rgb8(0x3e, 0x3f, 0x43);
+pub const WATCH_INK: Color = Color::from_rgb8(0xdb, 0xde, 0xe1);
 /// A tile's corners, and how far its parts sit in from its edges.
 pub const RADIUS: f32 = 12.0;
 const INSET: f32 = 10.0;
@@ -277,7 +285,7 @@ pub fn chip<'a, M: Clone + 'a>(
     if let Some(note) = note {
         face = face.push(
             text(note)
-                .size(13)
+                .size(14)
                 .color(theme.accent)
                 .wrapping(text::Wrapping::None),
         );
@@ -319,7 +327,7 @@ pub fn glass_button<'a, M: Clone + 'a>(
 /// A pill on a tile, as "Watch stream" (in the danger colour) and
 /// "Starting camera..." (on glass).
 pub fn pill<'a, M: Clone + 'a>(label: &'a str, ground: Color, ink: Color) -> Element<'a, M> {
-    container(text(label).size(13).font(BOLD).color(ink))
+    container(text(label).size(14).font(BOLD).color(ink))
         .padding([0, 10])
         .height(26)
         .align_y(Alignment::Center)

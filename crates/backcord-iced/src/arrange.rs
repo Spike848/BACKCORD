@@ -539,7 +539,7 @@ impl<'a> crate::sidebar::View<'a> {
             self.cx
                 .avatar(moving.avatar.as_deref(), &moving.name, 22.0, 11.0, GHOST),
             elide(moving.name.as_str())
-                .size(15)
+                .size(16)
                 .font(MEDIUM)
                 .color(faded(theme.text, GHOST)),
         ]
@@ -569,7 +569,7 @@ impl<'a> crate::sidebar::View<'a> {
             self.cx
                 .avatar(moving.avatar.as_deref(), &moving.name, 22.0, 11.0, GHOST),
             elide(moving.name.as_str())
-                .size(15)
+                .size(16)
                 .font(MEDIUM)
                 .color(faded(theme.text, GHOST)),
         ]
@@ -583,7 +583,7 @@ impl<'a> crate::sidebar::View<'a> {
         if moving.rooms.len() > 1 {
             face = face.push(
                 iced::widget::text(format!("+{}", moving.rooms.len() - 1))
-                    .size(13)
+                    .size(14)
                     .font(BOLD)
                     .color(faded(theme.text, GHOST)),
             );

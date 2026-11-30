@@ -29,7 +29,7 @@ pub(super) const SIDE_WIDTH: f32 = 340.0;
 
 /// A line of the card's words, wrapped.
 fn note<'a>(ink: Color, words: &'a str) -> Element<'a, Message> {
-    text(words).size(13).color(ink).into()
+    text(words).size(14).color(ink).into()
 }
 
 /// A mutual server or friend; a click goes there.
@@ -42,7 +42,7 @@ fn list_row<'a>(
 ) -> Element<'a, Message> {
     let mut words = column![
         text(name)
-            .size(15)
+            .size(16)
             .font(MEDIUM)
             .color(inks.ink)
             .wrapping(text::Wrapping::None)
@@ -396,7 +396,7 @@ fn activity_tab<'a>(
         if !entry.subtitle.is_empty() {
             lines = lines.push(
                 text(entry.subtitle.as_str())
-                    .size(13)
+                    .size(14)
                     .color(inks.ink2)
                     .wrapping(text::Wrapping::None),
             );
@@ -581,7 +581,7 @@ pub(super) fn editor_tab_page<'a>(
 ) -> Element<'a, Message> {
     let look = &shown.look;
     let profile = look.profile();
-    let heading = |words: String| text(words).size(13).font(SEMIBOLD).color(inks.ink2);
+    let heading = |words: String| text(words).size(14).font(SEMIBOLD).color(inks.ink2);
     let soon = || {
         text(backcord_iced_kit::i18n::tr(
             "Adding more from BACKCORD is coming soon.",

@@ -281,8 +281,183 @@ pub struct LinkStats {
     pub privacy_code: Option<String>,
     /// The screen this account shares, while it's live.
     pub stream: Option<StreamStats>,
+    /// Each camera and stream coming in, as measured in the last seconds.
+    pub incoming: Vec<IncomingVideo>,
     /// The voice server the call is on, as Discord named it.
     pub server: Option<String>,
+    /// The kbit/s the whole call sends and receives over UDP, audio, video
+    /// and their RTCP together, the streams' workers' too, over the last
+    /// second; none until a second has been measured.
+    pub sent_kbps: Option<u32>,
+    pub received_kbps: Option<u32>,
+    /// How this account's camera goes out, while it films.
+    pub camera: Option<Pacing>,
+    /// Everyone heard lately, as their audio comes in.
+    pub speakers: Vec<SpeakerAudio>,
+    /// The rest the call measures, in sections as the debug panel shows
+    /// them: the transport, the network, failures, the microphone, the
+    /// camera and the end-to-end encryption.
+    pub sections: Vec<Section>,
+    /// How long the call's own work took lately, task by task, and how
+    /// late its timers fired.
+    pub timings: Vec<Timing>,
+}
+
+/// Which of the debug panel's tabs a [`Section`] shows in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    #[default]
+    Overview,
+    AudioOut,
+    VideoOut,
+    Encryption,
+}
+
+/// A part of the debug panel: its title, its tab, and its rows, each a
+/// label and its value.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Section {
+    pub title: &'static str,
+    pub place: Place,
+    pub lines: Vec<(&'static str, String)>,
+}
+
+/// One task's turns, or one timer's lateness (`timer`), over the last ten
+/// seconds or so: how many, their total and longest time, and how many took
+/// 10 ms or more.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Timing {
+    pub name: String,
+    pub timer: bool,
+    pub count: u64,
+    pub total_us: u64,
+    pub max_us: u64,
+    pub slow: u64,
+    /// The median and 95th percentile turn, where kept.
+    pub p50_us: Option<u64>,
+    pub p95_us: Option<u64>,
+}
+
+#[cfg(feature = "discord")]
+impl From<backcord_discord::timing::Task> for Timing {
+    fn from(task: backcord_discord::timing::Task) -> Self {
+        Self {
+            name: task.name,
+            timer: task.timer,
+            count: task.count,
+            total_us: task.total_us,
+            max_us: task.max_us,
+            slow: task.slow,
+            p50_us: task.p50_us,
+            p95_us: task.p95_us,
+        }
+    }
+}
+
+/// How a camera's or a stream's uplink is doing, as its congestion
+/// controller says: the kbit/s it aims the encoder at and sent lately, what
+/// the server says it received and estimates the link carries (REMB), the
+/// packets its last receiver report said were lost since the one before,
+/// out of 256, and the round trips measured, the last and the lowest lately.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct Pacing {
+    pub target_kbps: u32,
+    pub sending_kbps: Option<u32>,
+    pub received_kbps: Option<u32>,
+    pub estimate_kbps: Option<u32>,
+    pub lost: Option<u8>,
+    pub round_trip_ms: Option<u32>,
+    pub lowest_ms: Option<u32>,
+}
+
+#[cfg(feature = "discord")]
+impl From<backcord_discord::congestion::Pacing> for Pacing {
+    fn from(pacing: backcord_discord::congestion::Pacing) -> Self {
+        Self {
+            target_kbps: pacing.target_kbps,
+            sending_kbps: pacing.sending_kbps,
+            received_kbps: pacing.received_kbps,
+            estimate_kbps: pacing.estimate_kbps,
+            lost: pacing.lost,
+            round_trip_ms: pacing.round_trip_ms,
+            lowest_ms: pacing.lowest_ms,
+        }
+    }
+}
+
+/// One speaker's audio coming in, whose (a Discord user id): the packets
+/// received, lost on the way, too late to play and duplicated; the cushion
+/// their jitter buffer keeps, in milliseconds; the frames concealed, and
+/// those rebuilt from forward error correction; and their audio's kbit/s.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpeakerAudio {
+    pub user: String,
+    pub received: u64,
+    pub lost: u64,
+    pub late: u64,
+    pub duplicates: u64,
+    pub cushion_ms: u32,
+    pub concealed: u64,
+    pub recovered: u64,
+    pub kbps: u32,
+    /// Their audio's bytes received, the audio waiting to play now in
+    /// milliseconds (`cushion_ms` is what the buffer aims to keep), and
+    /// how often the cushion grew for packets come late.
+    pub bytes: u64,
+    pub buffered_ms: u32,
+    pub rebuffers: u64,
+    /// Their audio's level as it plays, in dBFS, while it does.
+    pub level: Option<i16>,
+}
+
+#[cfg(feature = "discord")]
+impl From<&backcord_discord::call_stats::SpeakerStats> for SpeakerAudio {
+    fn from(speaker: &backcord_discord::call_stats::SpeakerStats) -> Self {
+        Self {
+            user: speaker.user.to_string(),
+            received: speaker.received,
+            lost: speaker.lost,
+            late: speaker.late,
+            duplicates: speaker.duplicates,
+            // Each frame waiting is 20 ms of audio.
+            cushion_ms: speaker.cushion * 20,
+            concealed: speaker.concealed,
+            recovered: speaker.recovered,
+            kbps: speaker.kbps,
+            bytes: speaker.bytes,
+            buffered_ms: speaker.queued * 20,
+            rebuffers: speaker.rebuffers,
+            level: speaker.level,
+        }
+    }
+}
+
+/// A camera or a stream coming in: whose (a Discord user id), its size as
+/// decoded, its frames a second and its kbit/s.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IncomingVideo {
+    pub user: String,
+    pub stream: bool,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub kbps: u32,
+    /// How it's decoded and shown, once measured.
+    pub decoded: Option<Decoded>,
+    /// What came of it before decoding, once measured.
+    pub inbound: Option<backcord_discord::inbound::InboundStats>,
+}
+
+/// How a video coming in is decoded and shown: the decoder (each on the
+/// CPU), frames shown a second, frames that wouldn't decode, and the
+/// times the picture froze and for how long in all.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Decoded {
+    pub decoder: String,
+    pub shown_fps: u32,
+    pub errors: u64,
+    pub freezes: u64,
+    pub freeze_ms: u64,
 }
 
 /// How this account's shared screen goes out, as its stream worker reports
@@ -301,6 +476,9 @@ pub struct StreamStats {
     pub sent_kbps: u32,
     pub keyframe_requests: u64,
     pub resent: u64,
+    /// How the stream's uplink is doing, once a receiver report came.
+    #[serde(default)]
+    pub pacing: Option<Pacing>,
 }
 
 /// Reads the call's [`LinkStats`], which the call measures all along and

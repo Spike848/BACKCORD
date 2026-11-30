@@ -586,7 +586,7 @@ pub(super) fn name_style_view<'a>(
 /// The choices' column: the fonts, the effects and the colours.
 fn style_choices<'a>(ctx: crate::ctx::Ctx<'a>, window: &'a Window) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let label = |words: &'static str| text(words).size(13).font(SEMIBOLD).color(theme.secondary);
+    let label = |words: &'static str| text(words).size(14).font(SEMIBOLD).color(theme.secondary);
     let faces = FACES.map(|(font, label)| {
         let face = text("Gg")
             .size(22)
@@ -621,7 +621,7 @@ fn style_choices<'a>(ctx: crate::ctx::Ctx<'a>, window: &'a Window) -> Element<'a
     });
     column![
         text(backcord_iced_kit::i18n::tr("Change Display Name Style"))
-            .size(22)
+            .size(20)
             .font(BOLD)
             .color(theme.text),
         label(backcord_iced_kit::i18n::tr("Font")),
@@ -875,7 +875,7 @@ fn style_previews<'a>(
         ));
     }
     let handle_ink = if inks.themed { inks.ink } else { Color::WHITE };
-    let mut handle = row![text(profile.handle.as_str()).size(13).color(handle_ink)]
+    let mut handle = row![text(profile.handle.as_str()).size(14).color(handle_ink)]
         .spacing(6)
         .height(26)
         .align_y(Alignment::Center);
@@ -920,14 +920,14 @@ fn style_previews<'a>(
         ),
         placed(
             text(name)
-                .size(17)
+                .size(18)
                 .font(name_font(family, 600))
                 .color(sample_ink)
                 .wrapping(text::Wrapping::None),
             72.0,
             20.0
         ),
-        placed(text(SAMPLE).size(15).color(sample_ink), 72.0, 46.0),
+        placed(text(SAMPLE).size(16).color(sample_ink), 72.0, 46.0),
     ])
     .style(move |_| container::Style {
         border: crate::style::edge(sample_edge, 12.0),

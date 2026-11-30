@@ -47,7 +47,7 @@ pub(super) fn quality_picker<'a>(
         button(
             container(
                 text(label)
-                    .size(13)
+                    .size(14)
                     .color(if chosen { on_accent } else { ink }),
             )
             .center_x(Length::Fill),

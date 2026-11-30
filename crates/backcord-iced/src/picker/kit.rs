@@ -200,7 +200,7 @@ pub fn search_input<'a>(
     // The field's ring while it has the keys.
     .ring(crate::style::faded(theme.accent, 0.8))
     .single()
-    .size(15.0)
+    .size(16.0)
     .padding(Padding::from([5, 10]))
 }
 
@@ -256,7 +256,7 @@ pub fn heading<'a>(
     }
     line = line.push(
         text(name.to_owned())
-            .size(13)
+            .size(14)
             .font(BOLD)
             .color(theme.secondary)
             .wrapping(text::Wrapping::None),
@@ -301,7 +301,7 @@ pub fn grid<'a>(rows: Rows<'a, Message>, theme: &Theme) -> Element<'a, Message> 
 pub fn note<'a>(words: String, theme: &Theme) -> Element<'a, Message> {
     container(
         text(words)
-            .size(15)
+            .size(16)
             .color(theme.muted)
             .align_x(Alignment::Center),
     )
@@ -332,7 +332,7 @@ pub fn foot<'a>(
 /// The foot's words: a name, bold, or a hint, muted.
 pub fn foot_words<'a>(words: String, named: bool, theme: &Theme) -> Element<'a, Message> {
     text(words)
-        .size(15)
+        .size(16)
         .font(if named { BOLD } else { crate::fonts::REGULAR })
         .color(if named { theme.text } else { theme.muted })
         .wrapping(text::Wrapping::None)

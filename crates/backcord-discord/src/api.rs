@@ -3103,10 +3103,20 @@ impl Api {
 
     async fn json(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.execute(request).await?;
+        let noted = response
+            .extensions()
+            .get::<crate::devtools::RequestId>()
+            .copied();
         let body = response
             .bytes()
             .await
             .context("could not read Discord's answer")?;
+        if let Some(crate::devtools::RequestId(noted)) = noted {
+            crate::devtools::answered(noted, |request| {
+                request.bytes = Some(body.len() as u64);
+                request.response_body = crate::devtools::body(&body);
+            });
+        }
         serde_json::from_slice(&body).context("could not understand Discord's answer")
     }
 
@@ -3143,10 +3153,63 @@ impl Api {
                 );
             }
             let again = if retried { None } else { request.try_clone() };
+            let noted = crate::devtools::request(crate::devtools::Request {
+                method: request.method().to_string(),
+                host: request.url().host_str().unwrap_or_default().to_owned(),
+                path: match request.url().query() {
+                    Some(query) => format!("{}?{query}", request.url().path()),
+                    None => request.url().path().to_owned(),
+                },
+                request_headers: crate::devtools::headers(
+                    request
+                        .headers()
+                        .iter()
+                        .map(|(name, value)| (name.as_str(), value.as_bytes())),
+                ),
+                request_body: request
+                    .body()
+                    .and_then(reqwest::Body::as_bytes)
+                    .and_then(crate::devtools::body),
+                ..crate::devtools::Request::default()
+            });
+            let started = std::time::Instant::now();
             let response = client
                 .execute(request)
                 .await
-                .context("Can't reach Discord.")?;
+                .context("Can't reach Discord.");
+            let mut response = match response {
+                Ok(response) => response,
+                Err(error) => {
+                    crate::devtools::answered(noted, |request| {
+                        request.millis = Some(started.elapsed().as_millis() as u64);
+                        request.error = Some(format!("{error:#}"));
+                    });
+                    return Err(error);
+                }
+            };
+            crate::devtools::answered(noted, |request| {
+                let header = |name: &str| {
+                    response
+                        .headers()
+                        .get(name)
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_owned)
+                };
+                request.status = Some(response.status().as_u16());
+                request.millis = Some(started.elapsed().as_millis() as u64);
+                request.bytes = response.content_length();
+                request.bucket = header("x-ratelimit-bucket");
+                request.remaining = header("x-ratelimit-remaining");
+                request.response_headers = crate::devtools::headers(
+                    response
+                        .headers()
+                        .iter()
+                        .map(|(name, value)| (name.as_str(), value.as_bytes())),
+                );
+            });
+            response
+                .extensions_mut()
+                .insert(crate::devtools::RequestId(noted));
             let status = response.status();
             let linked = !self.token().is_empty();
             if linked {

@@ -124,7 +124,7 @@ pub fn command_list_view<'a>(
     let theme = ctx.look.theme;
     let commands = ctx.state.command_draft().is_none();
     let list = column![
-        container(text(heading).size(11).font(BOLD).color(theme.muted))
+        container(text(heading).size(12).font(BOLD).color(theme.muted))
             .padding([0, 6])
             .height(24)
             .align_y(Alignment::Center)
@@ -226,7 +226,7 @@ fn command_row<'a>(
     } else if commands {
         let ground = theme.accent_soft;
         face = face.push(
-            container(text("/").size(13).font(BOLD).color(theme.accent))
+            container(text("/").size(14).font(BOLD).color(theme.accent))
                 .center(24)
                 .style(move |_| rounded(ground, 12)),
         );
@@ -325,12 +325,12 @@ pub fn command_pills<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         }
         face = face.push(
             text(format!("{}:", option.name))
-                .size(13)
+                .size(14)
                 .font(SEMIBOLD)
                 .color(theme.muted),
         );
         if !value.is_empty() {
-            face = face.push(text(value.clone()).size(13).color(theme.text));
+            face = face.push(text(value.clone()).size(14).color(theme.text));
         }
         if let Some(error) = &error {
             face = face.push(

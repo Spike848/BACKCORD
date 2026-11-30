@@ -667,7 +667,7 @@ impl<'a> View<'a> {
         let note = note.map(|note| {
             container(
                 text(backcord_iced_kit::i18n::t(note))
-                    .size(13)
+                    .size(14)
                     .color(self.cx.look.theme.muted)
                     .width(Length::Fill),
             )

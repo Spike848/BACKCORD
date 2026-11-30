@@ -141,6 +141,16 @@ impl Decoder {
         })
     }
 
+    /// The library that decodes, all of them on the CPU.
+    pub fn engine(&self) -> &'static str {
+        match self.codec {
+            Codec::Vp8 => "libvpx",
+            Codec::H264 => "FFmpeg H264",
+            Codec::H265 => "FFmpeg HEVC",
+            Codec::Av1 => "dav1d",
+        }
+    }
+
     pub fn codec(&self) -> Codec {
         self.codec
     }

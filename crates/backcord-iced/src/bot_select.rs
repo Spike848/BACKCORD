@@ -78,7 +78,7 @@ pub fn dropdown<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         shown += 1;
         let mut words = column![
             text(choice.label.clone())
-                .size(15)
+                .size(16)
                 .font(MEDIUM)
                 .color(theme.text)
                 .wrapping(text::Wrapping::None)
@@ -86,7 +86,7 @@ pub fn dropdown<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         if !choice.description.is_empty() {
             words = words.push(
                 text(choice.description.clone())
-                    .size(13)
+                    .size(14)
                     .color(theme.secondary)
                     .wrapping(text::Wrapping::None),
             );

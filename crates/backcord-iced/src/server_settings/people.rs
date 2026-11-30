@@ -442,7 +442,7 @@ impl<'a> View<'a> {
                     text(backcord_iced_kit::i18n::tr(
                         "No members match these search results.",
                     ))
-                    .size(15)
+                    .size(16)
                     .color(theme.secondary),
                 )
                 .center(Length::Fill),
@@ -490,13 +490,13 @@ impl<'a> View<'a> {
             .map_or(theme.text, crate::style::hex);
         let mut names = column![
             elide(person.name.as_str())
-                .size(15)
+                .size(16)
                 .font(SEMIBOLD)
                 .color(name_ink)
         ]
         .spacing(1);
         if let Some(username) = &person.username {
-            names = names.push(elide(username.as_str()).size(13).color(theme.secondary));
+            names = names.push(elide(username.as_str()).size(14).color(theme.secondary));
         }
         let created = person
             .id
@@ -784,11 +784,11 @@ impl<'a> View<'a> {
             container(
                 column![
                     elide(inviter)
-                        .size(15)
+                        .size(16)
                         .font(SEMIBOLD)
                         .color(ink(theme.text)),
                     elide(listed.channel.as_str())
-                        .size(13)
+                        .size(14)
                         .color(ink(theme.secondary)),
                 ]
                 .spacing(1)

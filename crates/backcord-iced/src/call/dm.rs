@@ -139,7 +139,7 @@ fn call_invite<'a>(app: &'a App, room: &'a ChatRoom) -> Element<'a, Message> {
         column![
             faces,
             text(note)
-                .size(15)
+                .size(16)
                 .color(theme.secondary)
                 .align_x(Alignment::Center),
             buttons,
@@ -185,7 +185,7 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
             .width(Length::Fill)
             .align_x(Alignment::Center),
         text(detail)
-            .size(15)
+            .size(16)
             .color(theme.secondary)
             .width(Length::Fill)
             .align_x(Alignment::Center),
@@ -298,7 +298,7 @@ pub fn switch_view(app: &App) -> Option<Element<'_, Message>> {
                 .size(18)
                 .font(BOLD)
                 .color(theme.text),
-                text(prompt).size(15).color(theme.secondary),
+                text(prompt).size(16).color(theme.secondary),
             ]
             .spacing(6)
             .width(Length::Fill),

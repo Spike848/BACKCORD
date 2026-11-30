@@ -7,7 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc as channel,
     },
     time::Duration,
@@ -37,19 +37,45 @@ pub struct Camera {
     pub(crate) keyframe: Arc<AtomicBool>,
     pub(crate) size: (u32, u32),
     pub(crate) fps: u32,
+    /// What the encoder says of itself, and the frames the queue dropped.
+    told: Arc<Told>,
+}
+
+/// What the encoder tells the call of itself: its name, the frames it
+/// gave, and those the full queue dropped.
+#[derive(Default)]
+struct Told {
+    engine: Mutex<String>,
+    encoded: AtomicU64,
+    dropped: AtomicU64,
 }
 
 /// Where the encoder sends the camera's frames.
 pub struct CameraSender {
     frames: mpsc::Sender<Frame>,
     keyframe: Arc<AtomicBool>,
+    told: Arc<Told>,
 }
 
 impl CameraSender {
     /// Queues a frame. A full queue drops it and asks for a keyframe.
     pub fn send(&self, frame: Frame) {
+        self.told.encoded.fetch_add(1, Ordering::Relaxed);
         if self.frames.try_send(frame).is_err() {
+            self.told.dropped.fetch_add(1, Ordering::Relaxed);
             self.keyframe.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Names the encoder, as `Encoder::engine` does, for the call's details.
+    pub fn set_engine(&self, engine: &str) {
+        let mut named = self
+            .told
+            .engine
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *named != engine {
+            engine.clone_into(&mut named);
         }
     }
 
@@ -66,16 +92,19 @@ pub fn camera(width: u32, height: u32, fps: u32) -> (CameraSender, Camera) {
     // A few frames of slack; beyond that the network can't keep up.
     let (frames, receiver) = mpsc::channel(4);
     let keyframe = Arc::new(AtomicBool::new(true));
+    let told = Arc::new(Told::default());
     (
         CameraSender {
             frames,
             keyframe: keyframe.clone(),
+            told: told.clone(),
         },
         Camera {
             frames: receiver,
             keyframe,
             size: (width, height),
             fps,
+            told,
         },
     )
 }
@@ -151,6 +180,20 @@ pub(crate) struct Sending {
     packets: u32,
     octets: u32,
     reported: Instant,
+    counted: Counted,
+}
+
+/// The camera's frames sent and the keyframes among them, the keyframes
+/// and packets viewers asked for, the packets resent, and the video's bytes
+/// and their rate.
+#[derive(Default)]
+struct Counted {
+    sent: u64,
+    keyframes: u64,
+    keyframe_requests: u64,
+    nacks: u64,
+    resent: u64,
+    rate: crate::call_stats::Rate,
 }
 
 impl Sending {
@@ -162,6 +205,7 @@ impl Sending {
             packets: 0,
             octets: 0,
             reported: Instant::now() - SENDER_REPORTS,
+            counted: Counted::default(),
         }
     }
 
@@ -195,25 +239,62 @@ impl Sending {
         .await
     }
 
+    /// How the camera goes out, for the call's details.
+    pub fn stats(&mut self) -> crate::call_stats::CameraOutStats {
+        let told = &self.camera.told;
+        let counted = &mut self.counted;
+        crate::call_stats::CameraOutStats {
+            codec: SEND_CODEC.name().to_owned(),
+            engine: told
+                .engine
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+            width: self.camera.size.0,
+            height: self.camera.size.1,
+            fps: self.camera.fps,
+            encoded: told.encoded.load(Ordering::Relaxed),
+            dropped: told.dropped.load(Ordering::Relaxed),
+            sent: counted.sent,
+            keyframes: counted.keyframes,
+            keyframe_requests: counted.keyframe_requests,
+            nacks: counted.nacks,
+            resent: counted.resent,
+            kbps: counted.rate.kbps(std::time::Instant::now()),
+        }
+    }
+
     /// The camera's next frame, waiting for it.
     pub async fn next(&mut self) -> Option<Frame> {
         self.camera.frames.recv().await
     }
 
     pub async fn send(&mut self, connection: &mut Connection, frame: Frame) -> Result<()> {
+        let encrypting = std::time::Instant::now();
         let Some(payload) = connection.dave.encrypt(SEND_CODEC, &frame.data) else {
             return Ok(());
         };
-        for mut packet in self
+        let packetizing = std::time::Instant::now();
+        crate::timing::record("camera: DAVE encrypt", packetizing - encrypting);
+        self.counted.sent += 1;
+        self.counted.keyframes += u64::from(frame.keyframe);
+        let packets = self
             .packetizer
-            .packets(&payload, frame.timestamp, frame.keyframe)
-        {
+            .packets(&payload, frame.timestamp, frame.keyframe);
+        let sending = std::time::Instant::now();
+        crate::timing::record("camera: packetize", sending - packetizing);
+        for mut packet in packets {
             self.history.remember(&packet);
             let clear = rtp::rtp_clear_len(&packet).unwrap_or(packet.len());
             self.packets = self.packets.wrapping_add(1);
             self.octets = self.octets.wrapping_add((packet.len() - clear) as u32);
+            self.counted.rate.bytes += (packet.len() - clear) as u64;
             connection.transport.seal(&mut packet, clear)?;
             crate::voice_connection::send(&connection.udp, &packet).await?;
+        }
+        crate::timing::record("camera: send", sending.elapsed());
+        if let Some(captured) = frame.captured {
+            crate::timing::spread("camera: picture to sent", captured.elapsed());
         }
         if self.reported.elapsed() >= SENDER_REPORTS {
             self.reported = Instant::now();
@@ -234,12 +315,12 @@ impl Sending {
     /// keyframe request to the encoder.
     pub async fn feedback(&mut self, connection: &mut Connection, rtcp: &[u8]) -> Result<()> {
         if rtp::wants_keyframe(rtcp) {
+            self.counted.keyframe_requests += 1;
             self.camera.keyframe.store(true, Ordering::Relaxed);
         }
-        for lost in rtp::nacked(rtcp, connection.video)
-            .into_iter()
-            .take(RESENDS)
-        {
+        let nacked = rtp::nacked(rtcp, connection.video);
+        self.counted.nacks += nacked.len() as u64;
+        for lost in nacked.into_iter().take(RESENDS) {
             let Some(mut again) = self
                 .history
                 .get(lost)
@@ -250,6 +331,7 @@ impl Sending {
             let clear = rtp::rtp_clear_len(&again).unwrap_or(again.len());
             connection.transport.seal(&mut again, clear)?;
             crate::voice_connection::send(&connection.udp, &again).await?;
+            self.counted.resent += 1;
         }
         Ok(())
     }
@@ -284,6 +366,8 @@ struct Incoming {
     wanted_at: Instant,
     /// What came and what became of it since the last report.
     counts: Counts,
+    /// What came of it since it was announced, for the call's details.
+    inbound: crate::inbound::Inbound,
 }
 
 /// A camera's packets and frames over a report's time, for the log.
@@ -374,9 +458,29 @@ impl Receiving {
                 awaiting_key: false,
                 wanted_at: Instant::now(),
                 counts: Counts::default(),
+                inbound: crate::inbound::Inbound::default(),
             },
         );
         true
+    }
+
+    /// What came of each camera announced, by Discord user id, for the
+    /// call's details.
+    pub fn stats(&mut self, now: std::time::Instant) -> Vec<(u64, crate::inbound::InboundStats)> {
+        let mut cameras: Vec<_> = self
+            .incoming
+            .values_mut()
+            .filter(|incoming| incoming.inbound.packets > 0)
+            .map(|incoming| {
+                let codec = incoming
+                    .assembler
+                    .as_ref()
+                    .map_or("", |assembler| assembler.codec().name());
+                (incoming.user, incoming.inbound.stats(now, codec))
+            })
+            .collect();
+        cameras.sort_by_key(|(user, _)| *user);
+        cameras
     }
 
     /// Who films, as the voice server announced them.
@@ -430,6 +534,7 @@ impl Receiving {
             if let Some(incoming) = self.incoming.get_mut(&ssrc) {
                 incoming.asked = Instant::now();
                 incoming.counts.keyframes_asked += 1;
+                incoming.inbound.plis += 1;
             }
             let mut request = rtp::picture_loss(connection.ssrc, ssrc);
             connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
@@ -444,6 +549,10 @@ impl Receiving {
         connection: &Connection,
         packet: &rtp::Packet<'_>,
     ) -> Result<bool> {
+        let resent = self
+            .incoming
+            .values()
+            .any(|incoming| incoming.rtx == Some(packet.ssrc));
         let held = if let Some((&video, _)) = self
             .incoming
             .iter()
@@ -475,7 +584,11 @@ impl Receiving {
             incoming.assembler = Some(Assembler::new(codec));
         }
         incoming.counts.packets += 1;
-        incoming.reorder.insert(held, std::time::Instant::now());
+        let now = std::time::Instant::now();
+        incoming
+            .inbound
+            .packet(now, held.timestamp, held.payload.len(), resent);
+        incoming.reorder.insert(held, now);
         Ok(true)
     }
 
@@ -518,6 +631,7 @@ impl Receiving {
                     if incoming.asked.elapsed() >= FIRST_KEYFRAME_EVERY {
                         incoming.asked = Instant::now();
                         incoming.counts.keyframes_asked += 1;
+                        incoming.inbound.plis += 1;
                         let mut request = rtp::picture_loss(connection.ssrc, ssrc);
                         connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
                         crate::voice_connection::send(&connection.udp, &request).await?;
@@ -529,7 +643,8 @@ impl Receiving {
             let codec = assembler.codec();
             // The decoder lost its place, or started over, and waits for one.
             let mut lost = self.keyframes.take(incoming.user) && incoming.wanted;
-            let (ready, _) = incoming.reorder.ready(now);
+            let (ready, skipped) = incoming.reorder.ready(now);
+            incoming.inbound.lost += skipped;
             for held in ready {
                 // It rides on a frame's last packet, so it's known by the
                 // time the frame is whole.
@@ -538,8 +653,10 @@ impl Receiving {
                 }
                 let pushed = assembler.push(&held.packet());
                 lost |= pushed.lost;
+                incoming.inbound.dropped += u64::from(pushed.lost);
                 let Some(frame) = pushed.frame else { continue };
                 incoming.counts.frames += 1;
+                incoming.inbound.frame(frame.keyframe);
                 if frame.keyframe {
                     incoming.counts.keyframes += 1;
                 }
@@ -547,6 +664,7 @@ impl Receiving {
                     // What follows needs this frame: it starts again from
                     // a keyframe.
                     incoming.counts.undecryptable += 1;
+                    incoming.inbound.undecryptable += 1;
                     assembler.wait_for_keyframe();
                     lost = true;
                     continue;
@@ -565,11 +683,14 @@ impl Receiving {
                     // Decoding is behind; what follows needs this frame.
                     assembler.wait_for_keyframe();
                     incoming.counts.behind += 1;
+                    incoming.inbound.dropped += 1;
                     lost = true;
                 }
             }
             let missing = incoming.reorder.to_ask(now);
             if !missing.is_empty() {
+                incoming.inbound.nacks += 1;
+                incoming.inbound.nacked += missing.len() as u64;
                 let mut request = rtp::nack(connection.ssrc, ssrc, &missing);
                 connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
                 crate::voice_connection::send(&connection.udp, &request).await?;
@@ -581,6 +702,7 @@ impl Receiving {
             if first || (lost && incoming.asked.elapsed() >= KEYFRAME_REQUESTS) {
                 incoming.asked = Instant::now();
                 incoming.counts.keyframes_asked += 1;
+                incoming.inbound.plis += 1;
                 let mut request = rtp::picture_loss(connection.ssrc, ssrc);
                 connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
                 crate::voice_connection::send(&connection.udp, &request).await?;

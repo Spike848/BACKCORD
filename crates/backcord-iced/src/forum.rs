@@ -673,7 +673,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             container(
                 column![
                     ctx.look.glyph(Icon::Thread, 48, theme.faint),
-                    text(words).size(17).font(BOLD).color(theme.text),
+                    text(words).size(18).font(BOLD).color(theme.text),
                 ]
                 .spacing(8)
                 .align_x(Alignment::Center),
@@ -722,7 +722,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             list = list.push(
                 container(
                     text(backcord_iced_kit::i18n::tr("Loading..."))
-                        .size(13)
+                        .size(14)
                         .color(theme.muted),
                 )
                 .padding(8)
@@ -782,7 +782,7 @@ fn filter_row<'a>(
             chip = chip.push(post_emoji(ctx, emoji, 14));
         }
         let ink = if lit { theme.on_accent } else { theme.text };
-        chip = chip.push(text(tag.name).size(13).font(SEMIBOLD).color(ink));
+        chip = chip.push(text(tag.name).size(14).font(SEMIBOLD).color(ink));
         let rest = if lit { theme.accent } else { theme.raised };
         line = line.push(
             button(
@@ -927,16 +927,16 @@ fn post_tile<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
     } else {
         theme.secondary
     };
-    words = words.push(elide(card.name.as_str()).size(15).font(BOLD).color(ink));
+    words = words.push(elide(card.name.as_str()).size(16).font(BOLD).color(ink));
     words = words.push(
         row![
             ctx.look.glyph(Icon::MessageCircle, 14, theme.muted),
             text(card.replies.to_string())
-                .size(13)
+                .size(14)
                 .font(SEMIBOLD)
                 .color(theme.muted),
-            text("•").size(13).color(theme.faint),
-            elide(card.time.as_str()).size(13).color(theme.muted),
+            text("•").size(14).color(theme.faint),
+            elide(card.time.as_str()).size(14).color(theme.muted),
         ]
         .spacing(6)
         .height(18)
@@ -969,7 +969,7 @@ fn tags_editor_view<'a>(
             ctx.look.glyph(Icon::Pencil, 18, theme.muted),
             container(
                 text(backcord_iced_kit::i18n::tr("Edit Tags"))
-                    .size(15)
+                    .size(16)
                     .font(BOLD)
                     .color(theme.text)
             )
@@ -1084,7 +1084,7 @@ fn tag_row<'a>(
         row![
             ctx.look.checkbox(tag.moderated, false),
             text(backcord_iced_kit::i18n::tr("Moderated"))
-                .size(13)
+                .size(14)
                 .color(theme.secondary),
         ]
         .spacing(6)
@@ -1215,7 +1215,7 @@ fn post_card<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
         if !count.is_empty() {
             chip = chip.push(
                 text(count.as_str())
-                    .size(13)
+                    .size(14)
                     .font(SEMIBOLD)
                     .color(theme.secondary),
             );
@@ -1233,12 +1233,12 @@ fn post_card<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
         .push(ctx.look.glyph(Icon::MessageCircle, 14, theme.muted))
         .push(
             text(card.replies.to_string())
-                .size(13)
+                .size(14)
                 .font(SEMIBOLD)
                 .color(theme.muted),
         )
-        .push(text("•").size(13).color(theme.faint))
-        .push(text(card.time.as_str()).size(13).color(theme.muted));
+        .push(text("•").size(14).color(theme.faint))
+        .push(text(card.time.as_str()).size(14).color(theme.muted));
     words = words.push(foot);
     let mut content = row![words].spacing(16).align_y(Alignment::Center);
     if let Some((url, spoiler)) = &card.picture {
@@ -1301,7 +1301,7 @@ fn new_post_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             ctx.look.glyph(Icon::Thread, 18, theme.muted),
             container(
                 text(backcord_iced_kit::i18n::tr("New Post"))
-                    .size(15)
+                    .size(16)
                     .font(BOLD)
                     .color(theme.text)
             )
@@ -1488,7 +1488,7 @@ fn chosen_tag<'a>(ctx: crate::ctx::Ctx<'a>, tag: &ForumTag, posting: bool) -> El
     chip = chip
         .push(
             text(tag.name.clone())
-                .size(13)
+                .size(14)
                 .font(SEMIBOLD)
                 .color(theme.text),
         )

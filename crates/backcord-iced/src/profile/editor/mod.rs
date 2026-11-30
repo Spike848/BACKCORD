@@ -818,7 +818,7 @@ fn heading<'a>(
     inks: &crate::profile::look::Inks,
 ) -> Element<'a, Message> {
     if main {
-        text(words).size(13).font(MEDIUM).color(inks.ink).into()
+        text(words).size(14).font(MEDIUM).color(inks.ink).into()
     } else {
         text(words.to_uppercase())
             .size(12)

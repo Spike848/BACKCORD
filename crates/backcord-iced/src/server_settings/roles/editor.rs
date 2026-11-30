@@ -165,7 +165,7 @@ impl<'a> View<'a> {
         // The line takes the tab's width: a stack is as wide as its first
         // layer, its name.
         button(iced::widget::stack![
-            container(text(label).size(15).font(SEMIBOLD))
+            container(text(label).size(16).font(SEMIBOLD))
                 .padding(Padding {
                     top: 6.0,
                     left: 4.0,

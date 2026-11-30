@@ -383,7 +383,7 @@ impl<'a> View<'a> {
             body.push(
                 boxed(
                     text(prompt.guild_name)
-                        .size(15)
+                        .size(16)
                         .color(theme.text)
                         .wrapping(text::Wrapping::None)
                         .into(),
@@ -413,7 +413,7 @@ impl<'a> View<'a> {
                     row![
                         container(
                             text(prompt.address)
-                                .size(15)
+                                .size(16)
                                 .color(theme.text)
                                 .wrapping(text::Wrapping::None)
                         )

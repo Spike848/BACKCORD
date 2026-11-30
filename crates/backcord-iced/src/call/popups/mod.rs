@@ -43,6 +43,14 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
         return Task::none();
     }
     close_popup(app);
+    if popup == Popup::Link {
+        backcord_core::backcord_discord::devtools::event(
+            backcord_core::backcord_discord::devtools::Kind::Impression,
+            "rtc_panel_viewed",
+            "Call",
+            &[],
+        );
+    }
     match popup {
         Popup::Input | Popup::Output => {
             app.client
@@ -106,6 +114,9 @@ pub fn close_popup(app: &mut App) {
     app.call.popup = None;
     if link {
         app.call.details.tab = super::LinkTab::Connection;
+        app.call.details.debug = false;
+        app.call.details.debug_tab = super::DebugTab::Overview;
+        app.call.details.filter.clear();
         crate::call::details::read_link(app);
     }
     app.call.share = None;

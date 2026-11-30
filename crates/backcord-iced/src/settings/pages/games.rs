@@ -142,7 +142,7 @@ impl<'a> Page<'a> {
                 column![
                     row![
                         text(name.as_str())
-                            .size(15)
+                            .size(16)
                             .color(theme.text)
                             .width(Length::Fill)
                             .wrapping(text::Wrapping::None),

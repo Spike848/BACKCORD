@@ -273,13 +273,58 @@ pub enum Icon {
     UserX,
     FolderPlus,
     CopyPlus,
+    /// An attachment's page, in its own colours, by the kind of file:
+    /// drawn for BACKCORD (a page with its corner folded and a mark of the
+    /// kind), after the shape Discord gives attachments.
+    FileArchive,
+    FileAudio,
+    FileCode,
+    FileDocument,
+    FileImage,
+    FilePdf,
+    FileSpreadsheet,
+    FileUnknown,
+    FileVideo,
 }
 
 impl Icon {
-    /// Its drawing, in every theme: Phoenix's where it redraws it, else
-    /// BACKCORD's.
+    /// Its drawing, in every theme: Discord's own for the call's buttons,
+    /// Phoenix's where it redraws it, else BACKCORD's.
     fn drawing(self) -> &'static str {
-        self.phoenix().unwrap_or_else(|| self.svg())
+        self.discord()
+            .or_else(|| self.phoenix())
+            .unwrap_or_else(|| self.svg())
+    }
+
+    /// Discord's own drawing of a button's icon, from `icons/discord/`,
+    /// taken from Discord Phoenix's executable (see
+    /// `icons/discord/README.md`).
+    fn discord(self) -> Option<&'static str> {
+        macro_rules! discord {
+            ($file:literal) => {
+                include_str!(concat!("../icons/discord/", $file))
+            };
+        }
+        Some(match self {
+            Icon::Mic => discord!("microphone.svg"),
+            Icon::MicOff => discord!("microphone-slash.svg"),
+            Icon::Headphones => discord!("headphones.svg"),
+            Icon::HeadphoneOff => discord!("headphones-slash.svg"),
+            Icon::Video => discord!("video.svg"),
+            Icon::VideoOff => discord!("video-slash.svg"),
+            Icon::ScreenShare => discord!("screen-arrow.svg"),
+            Icon::ScreenShareOff => discord!("screen-x.svg"),
+            Icon::PhoneOff => discord!("phone-hang-up.svg"),
+            Icon::Soundboard => discord!("soundboard.svg"),
+            Icon::Ellipsis => discord!("more-horizontal.svg"),
+            Icon::EllipsisVertical => discord!("more-vertical.svg"),
+            Icon::Maximize => discord!("fullscreen-enter.svg"),
+            Icon::Minimize => discord!("fullscreen-exit.svg"),
+            Icon::Eye => discord!("eye.svg"),
+            Icon::EyeOff => discord!("eye-slash.svg"),
+            Icon::Settings => discord!("settings.svg"),
+            _ => return None,
+        })
     }
 
     /// Phoenix's drawing of it, from `icons/phoenix/`: drawn for BACKCORD
@@ -447,6 +492,15 @@ impl Icon {
             Icon::Settings => icon!("settings.svg"),
             Icon::Community => icon!("community.svg"),
             Icon::Verified => icon!("verified.svg"),
+            Icon::FileArchive => icon!("file-type-archive.svg"),
+            Icon::FileAudio => icon!("file-type-audio.svg"),
+            Icon::FileCode => icon!("file-type-code.svg"),
+            Icon::FileDocument => icon!("file-type-document.svg"),
+            Icon::FileImage => icon!("file-type-image.svg"),
+            Icon::FilePdf => icon!("file-type-pdf.svg"),
+            Icon::FileSpreadsheet => icon!("file-type-spreadsheet.svg"),
+            Icon::FileUnknown => icon!("file-type-unknown.svg"),
+            Icon::FileVideo => icon!("file-type-video.svg"),
             Icon::Scallop => icon!("scallop.svg"),
             Icon::CircleInfoFilled => icon!("circle-info-filled.svg"),
             Icon::EllipsisVertical => icon!("ellipsis-vertical.svg"),
@@ -717,17 +771,73 @@ mod tests {
             .sum()
     }
 
+    /// The attachment pages draw, each in its own colours.
+    #[test]
+    fn the_attachment_pages_draw() {
+        for icon in [
+            Icon::FileArchive,
+            Icon::FileAudio,
+            Icon::FileCode,
+            Icon::FileDocument,
+            Icon::FileImage,
+            Icon::FilePdf,
+            Icon::FileSpreadsheet,
+            Icon::FileUnknown,
+            Icon::FileVideo,
+        ] {
+            let drawn = canvas::svg_drawn(icon.drawing(), 24);
+            let ink: u64 = drawn
+                .pixels
+                .chunks(4)
+                .map(|pixel| u64::from(pixel[3]))
+                .sum();
+            assert!(ink > 24 * 24 * 255 / 3, "{icon:?} draws");
+        }
+    }
+
     /// Every theme draws Phoenix's drawing of the icons it redraws, each
     /// one that draws, and BACKCORD's for the rest.
     #[test]
     fn every_theme_takes_phoenixs_drawings() {
         for icon in REDRAWN {
             let phoenix = icon.phoenix().expect("redrawn");
-            assert_eq!(icon.drawing(), phoenix, "{icon:?}");
             assert_ne!(phoenix, icon.svg(), "{icon:?}");
             assert!(ink(phoenix) > 24 * 24 * 255 / 20, "{icon:?} draws");
+            // Discord's own drawings go first.
+            let shown = icon.discord().unwrap_or(phoenix);
+            assert_eq!(icon.drawing(), shown, "{icon:?}");
         }
-        assert_eq!(Icon::Mic.drawing(), Icon::Mic.svg());
+        assert_eq!(Icon::Hash.drawing(), Icon::Hash.phoenix().expect("hash"));
+        assert_eq!(Icon::X.drawing(), Icon::X.svg());
+    }
+
+    /// Discord's own drawings each draw, and every theme
+    /// takes them.
+    #[test]
+    fn the_discord_drawings_draw() {
+        for icon in [
+            Icon::Mic,
+            Icon::MicOff,
+            Icon::Headphones,
+            Icon::HeadphoneOff,
+            Icon::Video,
+            Icon::VideoOff,
+            Icon::ScreenShare,
+            Icon::ScreenShareOff,
+            Icon::PhoneOff,
+            Icon::Soundboard,
+            Icon::Ellipsis,
+            Icon::EllipsisVertical,
+            Icon::Maximize,
+            Icon::Minimize,
+            Icon::Eye,
+            Icon::EyeOff,
+            Icon::Settings,
+        ] {
+            let drawing = icon.discord().expect("Discord's");
+            assert_eq!(icon.drawing(), drawing, "{icon:?}");
+            assert!(ink(drawing) > 24 * 24 * 255 / 25, "{icon:?} draws");
+        }
     }
 
     /// A play starts and ends as the icon is at rest, and moves it in

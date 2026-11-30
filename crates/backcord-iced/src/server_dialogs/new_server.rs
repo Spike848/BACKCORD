@@ -109,7 +109,7 @@ impl<'a> View<'a> {
                 body.push(
                     row![
                         text(tr("Have an invite already?"))
-                            .size(15)
+                            .size(16)
                             .font(BOLD)
                             .color(theme.text),
                         action(

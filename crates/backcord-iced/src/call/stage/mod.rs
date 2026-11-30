@@ -256,6 +256,9 @@ pub fn place_videos(app: &mut App) {
                 .then(|| shown_at(tiles[place], app.call.scrolled, height, scale))
                 .flatten()
         };
+        // Made at the tile's size, larger too, as Discord draws a camera;
+        // no larger than it comes while Upscale grows it.
+        feed.grow(!app.call.upscaled.contains(&person.id));
         feed.show_at(at);
         feed.show_large(shown && !in_corner && focused == Some(place));
         if at.is_some() {
@@ -335,6 +338,7 @@ pub fn frame<'a>(
     app: &'a App,
     key: &str,
     corners: Option<(u32, u32)>,
+    ringed: bool,
 ) -> Option<Element<'a, Message>> {
     app.video.has(key).then(|| {
         // Every picture shows whole, bars beside it where its shape isn't
@@ -342,7 +346,8 @@ pub fn frame<'a>(
         let camera = key != OWN_SCREEN && !key.starts_with("stream:") && !key.starts_with("clip:");
         let mut video = Video::new(&app.video, key, Color::BLACK)
             .scale(app.device_scale())
-            .upscale(app.call.upscaled.contains(key));
+            .upscale(app.call.upscaled.contains(key))
+            .ringed(ringed);
         // A camera's first picture fades in over its placeholder.
         if camera {
             video = video.fade_from(app.theme.raised);
@@ -488,7 +493,7 @@ fn voice_chat_view(app: &App) -> Element<'_, Message> {
         ctx.look.glyph(Icon::MessageCircle, 18, theme.muted),
         container(
             backcord_iced_kit::elide::elide(name)
-                .size(15)
+                .size(16)
                 .font(crate::fonts::BOLD)
                 .color(theme.text)
         )
@@ -623,7 +628,7 @@ fn join_view(app: &App) -> Element<'_, Message> {
     let mut panel = column![
         badge,
         text(app.header.name.as_str())
-            .size(26)
+            .size(24)
             .font(crate::fonts::BOLD)
             .color(theme.text)
             .wrapping(text::Wrapping::None),
@@ -643,7 +648,7 @@ fn join_view(app: &App) -> Element<'_, Message> {
             text(backcord_iced_kit::i18n::tr(
                 "This channel is unencrypted. BACKCORD only joins encrypted voice channels.",
             ))
-            .size(15)
+            .size(16)
             .color(theme.accent)
             .align_x(Alignment::Center),
         );
@@ -773,7 +778,7 @@ fn stage_tile(
             let sharing = voice.sharing.as_ref();
             let live = sharing.is_some_and(|sharing| sharing.phase == SharePhase::Live);
             let status = share_status(voice);
-            let framed = frame(app, OWN_SCREEN, corners);
+            let framed = frame(app, OWN_SCREEN, corners, false);
             let note = (!live && framed.is_some()).then_some(status);
             viewers = sharing.and_then(|sharing| stream_viewers(app, &sharing.viewers, None));
             let content =
@@ -795,17 +800,18 @@ fn stage_tile(
             let person = &voice.participants[index];
             let watched = watched_of(&person.id).is_some();
             right = Some(person.id.clone());
-            let content = if watched {
+            let (content, ground) = if watched {
                 viewers = watch_viewers(&person.id);
                 stop_user = Some(person.id.clone());
                 stream_right = Some(person.id.clone());
-                frame(app, &format!("stream:{}", person.id), corners)
-                    .unwrap_or_else(|| tile::note(app.look(), None, watch_status(app, &person.id)))
+                let content = frame(app, &format!("stream:{}", person.id), corners, false)
+                    .unwrap_or_else(|| tile::note(app.look(), None, watch_status(app, &person.id)));
+                (content, Color::BLACK)
             } else {
                 on_press = Message::Call(Event::WatchOnly(person.id.clone()));
                 stream_invite(app, &person.id, size)
             };
-            let base = Tile::new(size, content, Some(Color::BLACK));
+            let base = Tile::new(size, content, Some(ground));
             if app.video.zoomed(&format!("stream:{}", person.id)) {
                 base
             } else {
@@ -826,11 +832,11 @@ fn stage_tile(
             // mark at their name.
             let video_off = person.video.is_some()
                 && app.layout.voice.video_off_people.contains(&person.person);
-            let filmed = person
-                .video
-                .as_ref()
-                .filter(|_| !video_off)
-                .and_then(|_| frame(app, &person.id, corners));
+            let filmed = person.video.as_ref().filter(|_| !video_off).and_then(|_| {
+                // Speaking, its tile glows round its ring (below).
+                let ringed = speaking(person) && !app.video.zoomed(&person.id);
+                frame(app, &person.id, corners, ringed)
+            });
             let (content, ground) = if let Some(filmed) = filmed {
                 (filmed, Some(Color::BLACK))
             } else if person.video.is_some() && !video_off {
@@ -1150,7 +1156,7 @@ fn call_controls(app: &App) -> Element<'_, Message> {
         + usize::from(voice.soundboard.is_some())
         + usize::from(voice.can_film)
         + usize::from(can_share(app.ctx()) || sharing)
-        + usize::from(watching);
+        + 2 * usize::from(watching);
     let wides = 1 + usize::from(watching);
     let theatre = theatre_room(app);
     let space = stage_size(app).width;
@@ -1276,8 +1282,17 @@ fn call_controls(app: &App) -> Element<'_, Message> {
             Some(Message::Call(Event::Open(Popup::Room))),
         )));
     }
-    // Watching someone's stream: full screen, and stopping, as Discord's
-    // bar has them.
+    // Watching someone's stream: its menu ("..."), full screen, and
+    // stopping, as Discord's bar has them.
+    if let Some(watched) = voice.watching.first() {
+        controls = controls.push(controls::round_button(
+            face(Icon::Ellipsis),
+            backcord_iced_kit::i18n::tr("More Options"),
+            theme.raised,
+            theme,
+            Some(Message::Call(Event::StreamMenu(watched.user.clone()))),
+        ));
+    }
     if watching {
         controls = controls.push(controls::round_button(
             face(Icon::Maximize),
@@ -1394,7 +1409,7 @@ pub fn viewers<'a>(
     let mut face = row![
         ctx.look.glyph(Icon::Eye, 16, Color::WHITE),
         text(people.len().to_string())
-            .size(13)
+            .size(14)
             .font(crate::fonts::BOLD)
             .color(Color::WHITE),
         Space::new().width(2),
@@ -1405,7 +1420,7 @@ pub fn viewers<'a>(
     if people.len() > 3 {
         face = face.push(
             text(format!("+{}", people.len() - 3))
-                .size(13)
+                .size(14)
                 .font(crate::fonts::BOLD)
                 .color(Color::WHITE),
         );
@@ -1449,11 +1464,11 @@ pub fn can_share(ctx: crate::ctx::Ctx<'_>) -> bool {
         })
 }
 
-/// A stream not watched: its preview, blurred and darkened, behind Watch
-/// Stream, which watches it alone, and the eye that watches it beside
-/// the others.
-fn stream_invite<'a>(app: &'a App, user: &str, size: iced::Size) -> Element<'a, Message> {
-    let theme = &app.theme;
+/// A stream not watched, as Discord's: its preview, blurred and darkened,
+/// behind Watch Stream; with none, a plain grey tile with Watch Stream in
+/// the middle. Beside it, the eye that watches it beside the others. Its
+/// tile's ground comes back with it: the grey without a preview.
+fn stream_invite<'a>(app: &'a App, user: &str, size: iced::Size) -> (Element<'a, Message>, Color) {
     // Drawn from a picture a few dozen pixels wide, stretched: blurred.
     let preview = app
         .client
@@ -1462,70 +1477,88 @@ fn stream_invite<'a>(app: &'a App, user: &str, size: iced::Size) -> Element<'a, 
         .get(user)
         .and_then(|url| app.ctx().picture(url, 48, 27, true))
         .map(|picture| Element::from(crate::widgets::Pic::new(picture, size)));
-    let lit = crate::theme::mix(GLASS, theme.overlay, 0.9);
-    // A small tile's button is smaller, and its words cut with "…" to the
-    // room the eye beside it leaves, so both stay whole inside the tile.
+    // A small tile's buttons are smaller, and its words cut with "…" to
+    // the room the eye beside it leaves, so both stay whole inside the tile.
     let small = size.width < 260.0;
-    let (words, across) = if small { (13.0, 10.0) } else { (15.0, 18.0) };
-    let room = (size.width - 2.0 * 12.0 - tile::BUTTON - 10.0).max(0.0);
-    let watch = button(
-        container(
-            backcord_iced_kit::elide::elide(backcord_iced_kit::i18n::tr("Watch Stream"))
-                .size(words)
-                .font(crate::fonts::BOLD)
-                .color(Color::WHITE),
-        )
-        .center_y(Length::Fill),
+    let (words, across, high) = if small {
+        (12.0, 12.0, 32.0)
+    } else {
+        (14.0, 16.0, 40.0)
+    };
+    let room = (size.width - 2.0 * 12.0 - high - 10.0).max(0.0);
+    // As wide as its words where they fit, as Discord's; on a small
+    // tile, cut to its room.
+    let words = backcord_iced_kit::elide::elide(backcord_iced_kit::i18n::tr("Watch Stream"))
+        .size(words)
+        .font(backcord_iced_kit::fonts::MEDIUM)
+        .color(tile::WATCH_INK);
+    let words = if small { words } else { words.shrink() };
+    let watch = button(container(words).center_y(Length::Fill))
+        .padding([0.0, across])
+        .height(high)
+        .on_press(Message::Call(Event::WatchOnly(user.to_owned())))
+        .style(watch_style);
+    let eye = button(
+        app.look()
+            .glyph(Icon::Eye, if small { 18 } else { 20 }, tile::WATCH_INK)
+            .boxed(high),
     )
-    .padding([0.0, across])
-    .height(if small { 32 } else { 40 })
-    .on_press(Message::Call(Event::WatchOnly(user.to_owned())))
-    .style(move |_, status| iced::widget::button::Style {
-        background: Some(
-            if matches!(
-                status,
-                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
-            ) {
-                lit
-            } else {
-                GLASS
-            }
-            .into(),
+    .padding(0)
+    .width(high)
+    .height(high)
+    .on_press(Message::Call(Event::Watch(user.to_owned())))
+    .style(watch_style);
+    let eye = iced::widget::tooltip(
+        eye,
+        controls::tip(
+            &app.theme,
+            backcord_iced_kit::i18n::tr("Start watching multiple streams"),
         ),
-        border: iced::Border::default().rounded(8),
-        text_color: Color::WHITE,
-        ..Default::default()
-    });
-    let more = tile::glass_button(
-        app.look(),
-        Icon::Eye,
-        backcord_iced_kit::i18n::tr("Start watching multiple streams"),
-        Message::Call(Event::Watch(user.to_owned())),
-    );
-    let buttons = row![container(watch).max_width(room), more]
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(6);
+    let buttons = row![container(watch).max_width(room), eye]
         .spacing(10)
         .align_y(Alignment::Center);
     // A short tile keeps them above the name's chip at its foot.
     let above_chip = if size.height < 160.0 { 36.0 } else { 0.0 };
-    let veil = container(buttons)
-        .center(Length::Fill)
-        .padding(Padding {
-            bottom: above_chip,
-            ..Padding::ZERO
-        })
-        .style(|_| iced::widget::container::Style {
-            background: Some(
-                Color {
-                    a: 0.55,
-                    ..Color::BLACK
-                }
-                .into(),
-            ),
-            ..Default::default()
-        });
+    let middle = container(buttons).center(Length::Fill).padding(Padding {
+        bottom: above_chip,
+        ..Padding::ZERO
+    });
     match preview {
-        Some(preview) => stack![preview, veil].into(),
-        None => veil.into(),
+        Some(preview) => {
+            let veil = middle.style(|_| iced::widget::container::Style {
+                background: Some(
+                    Color {
+                        a: 0.55,
+                        ..Color::BLACK
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            });
+            (stack![preview, veil].into(), Color::BLACK)
+        }
+        None => (middle.into(), tile::STREAM_GROUND),
+    }
+}
+
+/// Watch Stream's button and the eye's beside it, as Discord's: grey in a
+/// thin lighter edge, lighter under the pointer.
+fn watch_style(
+    _: &iced::Theme,
+    status: iced::widget::button::Status,
+) -> iced::widget::button::Style {
+    let lit = matches!(
+        status,
+        iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+    );
+    iced::widget::button::Style {
+        background: Some(if lit { tile::WATCH_LIT } else { tile::WATCH }.into()),
+        border: backcord_iced_kit::style::edge(tile::WATCH_EDGE, 8),
+        text_color: tile::WATCH_INK,
+        ..Default::default()
     }
 }
 

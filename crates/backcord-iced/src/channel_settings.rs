@@ -389,7 +389,7 @@ impl<'a> View<'a> {
                         self.cx.look.icon_button(Icon::ChevronLeft, backcord_iced_kit::i18n::tr("Shorter slowmode"), Some(to(step.saturating_sub(1)))).size(STEP, STEP_GLYPH).fill(iced::Color::TRANSPARENT),
                         container(
                             text(backcord_iced_kit::i18n::tr(SLOWMODE_NAMES[step.min(SLOWMODE_NAMES.len() - 1)]))
-                                .size(15)
+                                .size(16)
                                 .color(theme.text)
                         )
                         .center_x(SLOWMODE_SHOWN),
@@ -778,7 +778,7 @@ impl<'a> View<'a> {
         }
         let body = column![
             text(title).size(20).font(BOLD).color(theme.text),
-            text(question).size(15).color(theme.secondary),
+            text(question).size(16).color(theme.secondary),
             answers
         ]
         .spacing(12)
@@ -818,7 +818,7 @@ impl<'a> View<'a> {
                     row![
                         dot(role_colour(role.color.unwrap_or(0))),
                         text(role.name)
-                            .size(15)
+                            .size(16)
                             .color(theme.text)
                             .wrapping(text::Wrapping::None)
                     ]
@@ -840,7 +840,7 @@ impl<'a> View<'a> {
         for member in members {
             let mut names = row![
                 text(member.name.as_str())
-                    .size(15)
+                    .size(16)
                     .font(SEMIBOLD)
                     .color(theme.text)
                     .wrapping(text::Wrapping::None)

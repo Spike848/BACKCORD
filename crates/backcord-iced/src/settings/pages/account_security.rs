@@ -312,7 +312,7 @@ impl<'a> Page<'a> {
         let label = |words: &'static str, value: String| {
             column![
                 text(tr(words)).size(12).font(BOLD).color(theme.muted),
-                text(value).size(15).color(theme.text),
+                text(value).size(16).color(theme.text),
             ]
             .spacing(2)
         };
@@ -439,11 +439,11 @@ impl<'a> Page<'a> {
         };
         let mut words = column![
             text(tr("AGE GROUP")).size(12).font(BOLD).color(theme.muted),
-            text(group).size(15).color(theme.text),
+            text(group).size(16).color(theme.text),
         ]
         .spacing(2);
         if let Some(said) = said {
-            words = words.push(text(said).size(13).color(theme.muted));
+            words = words.push(text(said).size(14).color(theme.muted));
         }
         let mut ends: Vec<Element<'a, Message>> = vec![
             action(
@@ -549,7 +549,7 @@ impl<'a> Page<'a> {
                 } else {
                     key.name.clone()
                 })
-                .size(15)
+                .size(16)
                 .color(theme.text)
             ];
             if let Some(used) = key.last_used {
@@ -558,7 +558,7 @@ impl<'a> Page<'a> {
                         "Last used {}",
                         backcord_core::clock::profile_day(used / 1000)
                     )))
-                    .size(13)
+                    .size(14)
                     .color(theme.muted),
                 );
             }
@@ -712,7 +712,7 @@ impl<'a> Page<'a> {
                      field_of: AccountField|
          -> Element<'a, Message> {
             let mut input = field(theme, id, tr(label), value, secure, open)
-                .size(15)
+                .size(16)
                 .padding([8, 10]);
             if open {
                 input = input
@@ -759,7 +759,7 @@ impl<'a> Page<'a> {
                 {
                     body.push(
                         text(tr("Username is available!"))
-                            .size(13)
+                            .size(14)
                             .color(theme.live)
                             .into(),
                     );
@@ -885,7 +885,7 @@ impl<'a> Page<'a> {
                         };
                         line = line.push(
                             text(words)
-                                .size(15)
+                                .size(16)
                                 .font(iced::Font::MONOSPACE)
                                 .color(ink)
                                 .width(Length::Fill),

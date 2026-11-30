@@ -1,5 +1,6 @@
 //! Discord voice: a call over BACKCORD's voice connection with its own audio, from asking
 //! Discord to join until leaving.
+use backcord_discord::devtools::Kind;
 use std::{future::Future, path::Path, pin::Pin, sync::Arc, time::Duration};
 
 use anyhow::{Result, bail, ensure};
@@ -105,6 +106,14 @@ impl Share {
             discord.end_stream(key);
         }
         drop(self.worker);
+        if state.sharing.is_some() {
+            backcord_discord::devtools::event(
+                backcord_discord::devtools::Kind::Event,
+                "video_stream_stopped",
+                "Voice",
+                &[],
+            );
+        }
         state.sharing = None;
     }
 }
@@ -395,6 +404,21 @@ pub(crate) async fn call(
         .clone_into(&mut state.name);
     snapshots.send_replace(state.clone());
 
+    backcord_discord::devtools::event(
+        backcord_discord::devtools::Kind::Event,
+        "join_voice_channel",
+        "Voice",
+        &[
+            ("kind", kind(guild).to_owned()),
+            ("channel_id", channel.to_owned()),
+        ],
+    );
+    backcord_discord::devtools::event(
+        backcord_discord::devtools::Kind::Network,
+        "voice_connection_connecting",
+        "Voice",
+        &[("channel_id", channel.to_owned())],
+    );
     let (ended, mut endings) = mpsc::unbounded_channel();
     let hearing = Arc::new(Hearing::new(ended));
     // From before joining, so that a move while connecting is heard.
@@ -415,6 +439,7 @@ pub(crate) async fn call(
             biased;
             command = commands.recv() => match command {
                 None | Some(Command::Leave) => {
+                    noted(Kind::Event, "leave_voice_channel", &[("while", "connecting".to_owned())]);
                     discord.leave(guild);
                     return Ok(());
                 }
@@ -510,18 +535,53 @@ pub(crate) async fn call(
 
     let on_server = Arc::new(std::sync::Mutex::new(server.endpoint.clone()));
     tracing::info!(server = %server.endpoint, "the call's voice server");
+    backcord_discord::devtools::event(
+        backcord_discord::devtools::Kind::Event,
+        "voice_region_chosen",
+        "Voice",
+        &[("endpoint", server.endpoint.clone())],
+    );
     let result = async {
         let mut speakers = Some(open_discord_speakers(state, &played, &hearing)?);
         Chosen::write(remembered, state);
         state.can_film = cfg!(any(target_os = "linux", windows));
         state.phase = Phase::Connected;
+        noted(Kind::Network, "voice_connection_success", &[("endpoint", server.endpoint.clone())]);
+        // The system's UDP failures since joining, where it counts them.
+        let udp_since = |joined: Option<(u64, u64)>| {
+            let (now, joined) = (crate::udp_health::udp_errors()?, joined?);
+            Some((now.0.saturating_sub(joined.0), now.1.saturating_sub(joined.1)))
+        };
         let link = call.stats();
         state.link = Some(Link::new({
             let (link, sending, on_server) = (link.clone(), sending.clone(), on_server.clone());
+            let meter = std::sync::Mutex::new(backcord_discord::traffic::Meter::default());
+            // What this process had sent and received as the call joined.
+            let joined = backcord_discord::traffic::totals();
+            let udp_joined = crate::udp_health::udp_errors();
             move || {
                 let read = link.read();
                 let sending = sending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                // This process's calls, and the streams' workers.
+                let totals = backcord_discord::traffic::totals();
+                let own = meter
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .rate(std::time::Instant::now(), totals);
+                let (workers_sent, workers_received) = crate::video_in::workers_traffic();
+                let mut timings: Vec<crate::voice::Timing> =
+                    backcord_discord::timing::read().into_iter().map(Into::into).collect();
+                timings.extend(crate::video_in::workers_timings());
                 LinkStats {
+                    sent_kbps: own.map(|rates| rates.sent_kbps + workers_sent),
+                    received_kbps: own.map(|rates| rates.received_kbps + workers_received),
+                    sections: crate::call_details::sections(&read, totals.since(&joined), own, (crate::audio_io::glitches(), udp_since(udp_joined)))
+                        .into_iter()
+                        .chain(crate::call_details::device_health(&crate::audio_io::health()))
+                        .collect(),
+                    timings,
+                    camera: read.camera.map(Into::into),
+                    speakers: read.speakers.iter().map(Into::into).collect(),
                     pings: read.pings.into(),
                     loss: read.loss,
                     privacy_code: read.privacy_code,
@@ -530,6 +590,7 @@ pub(crate) async fn call(
                         .as_ref()
                         .filter(|(said, _)| said.elapsed() < SENDING_STALE)
                         .map(|(_, stats)| stats.clone()),
+                    incoming: crate::video_in::read_with(&read.cameras_in),
                     server: Some(on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()),
                 }
             }
@@ -664,7 +725,10 @@ pub(crate) async fn call(
             tokio::select! {
                 command = commands.recv() => {
                     match command {
-                        None | Some(Command::Leave) => break,
+                        None | Some(Command::Leave) => {
+                            noted(Kind::Event, "leave_voice_channel", &[("while", "connected".to_owned())]);
+                            break;
+                        }
                         Some(Command::Join(_)) => state.error = Some("Leave your current voice channel before joining another.".into()),
                         Some(Command::Mute(true)) => {
                             capture = None;
@@ -739,6 +803,7 @@ pub(crate) async fn call(
                             Chosen::write(remembered, state);
                         }
                         Some(Command::Video(true)) => {
+                            noted(Kind::Event, "camera_toggled", &[("on", "true".to_owned())]);
                             if filming.is_none() {
                                 let started = filming.insert(Filming::start(&mut call, state.camera_quality));
                                 opening = Some(Box::pin(started.open(state.camera.as_deref())));
@@ -755,6 +820,7 @@ pub(crate) async fn call(
                             }
                         }
                         Some(Command::Video(false)) => {
+                            noted(Kind::Event, "camera_toggled", &[("on", "false".to_owned())]);
                             opening = None;
                             if let Some(stopped) = filming.take() {
                                 stopped.stop(&mut call);
@@ -927,12 +993,17 @@ pub(crate) async fn call(
                                 Some((std::time::Instant::now(), stats));
                             continue;
                         }
+                        Some(Report::Traffic { sent_kbps, received_kbps, tasks }) => {
+                            crate::video_in::worker_traffic("", sent_kbps, received_kbps, tasks);
+                            continue;
+                        }
                         // Only a video's worker reports these.
                         Some(
                             Report::Opened { .. }
                             | Report::Needs { .. }
                             | Report::Finished
                             | Report::Quality { .. }
+                            | Report::Receiving { .. }
                             | Report::Screen { .. },
                         ) => {}
                         Some(Report::Ended { error }) => {
@@ -957,6 +1028,7 @@ pub(crate) async fn call(
                     match result {
                         // The worker sends the video there, then reports it streaming.
                         Ok(server) => {
+                            noted(Kind::Event, "video_stream_started", &[("server", server.endpoint.clone())]);
                             if let Some(going) = share.as_mut()
                                 && let Err(error) = going.worker.send(&server)
                                 && let Some(stopped) = share.take()
@@ -967,6 +1039,7 @@ pub(crate) async fn call(
                         }
                         Err(error) => {
                             tracing::warn!(error = format!("{error:#}"), kind = kind(guild), "could not start the stream");
+                            noted(Kind::Event, "video_stream_failed", &[("error", format!("{error:#}"))]);
                             if let Some(stopped) = share.take() {
                                 stopped.stop(discord, state);
                             }
@@ -1016,6 +1089,7 @@ pub(crate) async fn call(
                     let user = watches[index].user.clone();
                     match event {
                         WatchEvent::Opened(Ok(server)) => {
+                            noted(Kind::Event, "stream_watch_started", &[("user_id", user.clone())]);
                             if let Err(error) = watches[index].open(&server, state)
                             {
                                 tracing::warn!(error = format!("{error:#}"), "could not watch the stream");
@@ -1040,6 +1114,12 @@ pub(crate) async fn call(
                             if let Some(watching) = state.watching.iter_mut().find(|watching| watching.user == user) {
                                 watching.quality = Some((height, fps));
                             }
+                        }
+                        WatchEvent::Report(Some(Report::Receiving { width, height, fps, kbps, decoded, inbound })) => {
+                            crate::video_in::stream_second(&user, (width, height, fps, kbps), decoded, inbound);
+                        }
+                        WatchEvent::Report(Some(Report::Traffic { sent_kbps, received_kbps, tasks })) => {
+                            crate::video_in::worker_traffic(&user, sent_kbps, received_kbps, tasks);
                         }
                         WatchEvent::Report(Some(Report::Ended { error })) => stop = Some(error),
                         WatchEvent::Report(Some(
@@ -1134,11 +1214,12 @@ pub(crate) async fn call(
                     Live::VoiceMoved { guild: moved, server: next } if moved == guild => {
                         if dropped || next.endpoint != server.endpoint || next.token != server.token {
                             tracing::info!("Discord moved the call to another voice server");
+                            noted(Kind::Network, "reconnect_attempt", &[("reason", "moved to another voice server".to_owned()), ("endpoint", next.endpoint.clone())]);
                             pending_move = None;
                             match tokio::time::timeout(MOVE_TIMEOUT, call.move_to(&next, &channel)).await {
                                 Ok(Ok(())) => {
                                     server = next;
-                                    on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
+on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
                                     dropped = false;
                                     was_moved = false;
                                 }
@@ -1156,7 +1237,7 @@ pub(crate) async fn call(
                                     match tokio::time::timeout(MOVE_TIMEOUT, again).await {
                                         Ok(Ok(next)) => {
                                             server = next;
-                                            on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
+on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
                                             dropped = false;
                                             was_moved = false;
                                             // Asking joins muted, as every join does.
@@ -1209,6 +1290,7 @@ pub(crate) async fn call(
                     // Discord ends the connection when it moves the call,
                     // perhaps before it says where to.
                     tracing::warn!(%reason, "Discord voice disconnected");
+                    noted(Kind::Network, "voice_connection_disconnected", &[("reason", reason.clone())]);
                     dropped = true;
                     lost.as_mut().reset(tokio::time::Instant::now() + MOVE_GRACE);
                     // Moved by someone such as a bot that makes rooms:
@@ -1232,7 +1314,7 @@ pub(crate) async fn call(
                             match tokio::time::timeout(MOVE_TIMEOUT, call.move_to(&next, &channel)).await {
                                 Ok(Ok(())) => {
                                     server = next;
-                                    on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
+on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
                                     dropped = false;
                                     was_moved = false;
                                     // Asking where the call is joins muted, as
@@ -1309,6 +1391,18 @@ fn open_discord_speakers(
         Err(error) => return Err(error),
     };
     hearing.set_output(Some(output));
+    backcord_discord::devtools::event(
+        backcord_discord::devtools::Kind::Event,
+        "audio_output_initialized",
+        "Voice",
+        &[(
+            "device",
+            state
+                .speaker
+                .clone()
+                .unwrap_or_else(|| "system default".to_owned()),
+        )],
+    );
     Ok(speakers)
 }
 
@@ -1339,14 +1433,28 @@ fn open_discord_microphone(
             track.clone(),
         )
     };
-    match open(state.microphone.as_deref()) {
-        Ok(capture) => Ok(capture),
+    let opened = match open(state.microphone.as_deref()) {
+        Ok(capture) => Ok((capture, state.microphone.clone())),
         Err(error) if state.microphone.is_some() => {
             tracing::warn!(%error, "using the default microphone");
-            open(None)
+            open(None).map(|capture| (capture, None))
         }
         Err(error) => Err(error),
-    }
+    };
+    let (capture, device) = opened?;
+    backcord_discord::devtools::event(
+        backcord_discord::devtools::Kind::Event,
+        "audio_input_initialized",
+        "Voice",
+        &[
+            (
+                "device",
+                device.unwrap_or_else(|| "system default".to_owned()),
+            ),
+            ("rate", backcord_discord::voice::SAMPLE_RATE.to_string()),
+        ],
+    );
+    Ok(capture)
 }
 
 /// Everyone in the Discord voice channel, this account first, with a feed
@@ -1542,4 +1650,9 @@ fn push_required(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> b
     server.channel_permissions(found, me, &server.marks.roles)
         & backcord_discord::ready::permission::USE_VAD
         == 0
+}
+
+/// One of the call's events, kept for DevTools.
+fn noted(kind: Kind, name: &'static str, properties: &[(&'static str, String)]) {
+    backcord_discord::devtools::event(kind, name, "Voice", properties);
 }

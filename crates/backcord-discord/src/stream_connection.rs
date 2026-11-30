@@ -95,6 +95,9 @@ pub struct Frame {
     pub codec: Codec,
     pub timestamp: u32,
     pub keyframe: bool,
+    /// When its picture was taken, as near as BACKCORD knows, for how long
+    /// a picture takes to leave.
+    pub captured: Option<std::time::Instant>,
 }
 
 /// One Opus frame of the stream's sound: 20 ms of stereo at 48 kHz, with
@@ -154,6 +157,11 @@ struct Shared {
     /// Receiving: the quality the streamer chose, as its height (0 at
     /// the screen's own size) and frames a second, once it said.
     quality: Mutex<Option<(u32, u32)>>,
+    /// Sending: how the uplink is doing, as the controller last said, at
+    /// each receiver report.
+    pacing: Mutex<Option<congestion::Pacing>>,
+    /// Receiving: what came of the streamer's video, each second.
+    inbound: Mutex<Option<crate::inbound::InboundStats>>,
 }
 
 impl Shared {
@@ -170,6 +178,8 @@ impl Shared {
             keyframe_requests: AtomicU64::new(0),
             resent: AtomicU64::new(0),
             quality: Mutex::new(None),
+            pacing: Mutex::new(None),
+            inbound: Mutex::new(None),
         })
     }
 }
@@ -306,6 +316,11 @@ impl StreamSender {
         }
     }
 
+    /// How the uplink is doing, as of the last receiver report.
+    pub fn pacing(&self) -> Option<congestion::Pacing> {
+        *lock(&self.shared.pacing)
+    }
+
     /// Stops offering `codec`, which the encoder can't produce any more:
     /// Discord then picks another, which [`Self::codec`] gives.
     pub fn withdraw(&self, codec: Codec) {
@@ -394,6 +409,11 @@ impl StreamReceiver {
     /// the screen's own size) and frames a second, once it said.
     pub fn quality(&self) -> Option<(u32, u32)> {
         *lock(&self.shared.quality)
+    }
+
+    /// What came of the streamer's video, as last measured, once some has.
+    pub fn inbound(&self) -> Option<crate::inbound::InboundStats> {
+        lock(&self.shared.inbound).clone()
     }
 }
 
@@ -563,6 +583,8 @@ async fn send(
     // are timed as they come, and the next frame waits until they're out.
     let mut pending: VecDeque<(Instant, Vec<u8>)> = VecDeque::new();
     let mut pending_timestamp = 0u32;
+    // When the picture of the frame going out was taken.
+    let mut pending_captured: Option<std::time::Instant> = None;
     loop {
         tokio::select! {
             frame = frames.recv(), if pending.is_empty() => {
@@ -598,12 +620,17 @@ async fn send(
                     continue;
                 }
                 packetizer.set_codec(frame.codec);
+                let encrypting = std::time::Instant::now();
                 let Some(payload) = connection.dave.encrypt(frame.codec, &frame.data) else {
                     continue;
                 };
+                let packetizing = std::time::Instant::now();
+                crate::timing::record("DAVE encrypt", packetizing - encrypting);
                 sent.frames += 1;
                 sent.keyframes += u32::from(frame.keyframe);
                 let packets_of_frame = packetizer.packets(&payload, frame.timestamp, frame.keyframe);
+                crate::timing::record("packetize", packetizing.elapsed());
+                pending_captured = frame.captured;
                 let bytes: usize = packets_of_frame.iter().map(Vec::len).sum();
                 let rate = pacing_rate(pacing.target(), bytes, fps);
                 pending.extend(schedule(Instant::now(), packets_of_frame, rate));
@@ -611,6 +638,7 @@ async fn send(
             }
             _ = tokio::time::sleep_until(pending.front().map_or_else(Instant::now, |&(due, _)| due)), if !pending.is_empty() => {
                 let now = Instant::now();
+                let sending = std::time::Instant::now();
                 while pending.front().is_some_and(|&(due, _)| due <= now)
                     && let Some((_, mut packet)) = pending.pop_front()
                 {
@@ -622,6 +650,12 @@ async fn send(
                     crate::voice_connection::send(&connection.udp, &packet).await?;
                     shared.video_bytes.fetch_add(packet.len() as u64, Ordering::Relaxed);
                     pacing.sent(std::time::Instant::now(), packet.len());
+                }
+                crate::timing::record("send", sending.elapsed());
+                if pending.is_empty()
+                    && let Some(captured) = pending_captured.take()
+                {
+                    crate::timing::spread("picture to sent", captured.elapsed());
                 }
                 if pending.is_empty() && reported.elapsed() >= SENDER_REPORTS {
                     reported = Instant::now();
@@ -738,6 +772,7 @@ async fn send(
                     if let Some(reason) = pacing.report(now, trip, &reception) {
                         retarget(shared, &pacing, reason, Some((trip, reception.fraction_lost)));
                     }
+                    *lock(&shared.pacing) = Some(pacing.pacing(now));
                 }
                 for lost in rtp::nacked(&rtcp, video).into_iter().take(RESENDS) {
                     let Some(mut again) = history.get(lost).and_then(|original| packetizer.retransmit(original, rtx)) else {
@@ -992,6 +1027,7 @@ async fn receive_stream(
     let mut last_report: Option<(u32, std::time::Instant)> = None;
     let mut datagram = vec![0u8; 2048];
     let mut received = Received::default();
+    let mut inbound = crate::inbound::Inbound::default();
     let mut log = tokio::time::interval_at(Instant::now() + LOG_EVERY, LOG_EVERY);
     // Frames handed to the decoder when the log last looked.
     let mut flowing = 0;
@@ -1017,6 +1053,10 @@ async fn receive_stream(
             _ = keyframes.tick() => {}
             _ = repairs.tick() => {}
             _ = reports.tick() => {
+                if inbound.packets > 0 {
+                    let codec = streamer.codec.map_or("", Codec::name);
+                    *lock(&shared.inbound) = Some(inbound.stats(std::time::Instant::now(), codec));
+                }
                 let Some(media) = streamer.video else { continue };
                 let Some(video) = incoming.get_mut(&media) else { continue };
                 let Some((highest, lost)) = video.reorder.counts() else { continue };
@@ -1055,6 +1095,7 @@ async fn receive_stream(
                 {
                     asked = Instant::now();
                     received.keyframe_requests += 1;
+                    inbound.plis += 1;
                     let mut request = rtp::picture_loss(connection.ssrc, media);
                     connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
                     crate::voice_connection::send(&connection.udp, &request).await?;
@@ -1134,7 +1175,9 @@ async fn receive_stream(
                     video.assembler = Assembler::new(codec);
                 }
                 let resent = Some(packet.ssrc) == streamer.rtx;
-                match video.reorder.insert(held, std::time::Instant::now()) {
+                let now = std::time::Instant::now();
+                inbound.packet(now, held.timestamp, held.payload.len(), resent);
+                match video.reorder.insert(held, now) {
                     rtp::Arrival::New if !resent => {}
                     rtp::Arrival::New | rtp::Arrival::Recovered if resent => received.recovered += 1,
                     rtp::Arrival::New | rtp::Arrival::Recovered => received.reordered += 1,
@@ -1147,13 +1190,17 @@ async fn receive_stream(
             let codec = video.assembler.codec();
             let (ready, skipped) = video.reorder.ready(now);
             received.given_up += skipped;
+            inbound.lost += skipped;
             for held in ready {
                 let pushed = video.assembler.push(&held.packet());
                 lost |= pushed.lost;
+                inbound.dropped += u64::from(pushed.lost);
                 let Some(frame) = pushed.frame else { continue };
                 received.frames += 1;
+                inbound.frame(frame.keyframe);
                 let Some(data) = connection.dave.decrypt(streamer_id, frame.data) else {
                     received.unreadable += 1;
+                    inbound.undecryptable += 1;
                     continue;
                 };
                 received.decoded += 1;
@@ -1167,6 +1214,7 @@ async fn receive_stream(
                     // The decoder is behind; the frames after this one
                     // need it, so wait for a keyframe.
                     received.behind += 1;
+                    inbound.dropped += 1;
                     video.assembler.wait_for_keyframe();
                     lost = true;
                 }
@@ -1174,6 +1222,8 @@ async fn receive_stream(
             let missing = video.reorder.to_ask(now);
             if !missing.is_empty() {
                 received.asked += missing.len() as u64;
+                inbound.nacks += 1;
+                inbound.nacked += missing.len() as u64;
                 let mut request = rtp::nack(connection.ssrc, ssrc, &missing);
                 connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
                 crate::voice_connection::send(&connection.udp, &request).await?;
@@ -1187,6 +1237,7 @@ async fn receive_stream(
             shared.keyframe.store(false, Ordering::Relaxed);
             asked = Instant::now();
             received.keyframe_requests += 1;
+            inbound.plis += 1;
             let mut request = rtp::picture_loss(connection.ssrc, media);
             connection.transport.seal(&mut request, rtp::RTCP_CLEAR)?;
             crate::voice_connection::send(&connection.udp, &request).await?;

@@ -221,7 +221,7 @@ impl<'a> View<'a> {
         };
         let mut parts = column![
             text(label)
-                .size(15)
+                .size(16)
                 .font(backcord_iced_kit::fonts::BOLD)
                 .color(theme.text)
         ]
@@ -365,14 +365,14 @@ impl<'a> View<'a> {
         }
         let mut words = column![
             text(option.title.as_str())
-                .size(15)
+                .size(16)
                 .font(backcord_iced_kit::fonts::BOLD)
                 .color(theme.text)
         ]
         .spacing(2)
         .width(Length::Fill);
         if let Some(description) = &option.description {
-            words = words.push(text(description.as_str()).size(13).color(theme.muted));
+            words = words.push(text(description.as_str()).size(14).color(theme.muted));
         }
         line = line.push(words);
         button(line)

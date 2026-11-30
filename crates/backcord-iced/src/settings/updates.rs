@@ -29,7 +29,7 @@ impl<'a> Page<'a> {
                     "Update available · {}",
                     shown.latest
                 )))
-                .size(13)
+                .size(14)
                 .font(crate::fonts::BOLD)
                 .color(accent)
                 .wrapping(text::Wrapping::None),

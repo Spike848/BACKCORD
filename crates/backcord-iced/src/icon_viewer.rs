@@ -299,7 +299,7 @@ pub fn view<'a>(shown: &'a Option<Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
         _ => container(
             container(
                 text(backcord_iced_kit::i18n::tr("Loading the full image..."))
-                    .size(13)
+                    .size(14)
                     .color(NOTE_INK),
             )
             .padding(Padding::from([6, 12]))

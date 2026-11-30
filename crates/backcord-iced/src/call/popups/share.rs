@@ -524,7 +524,7 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
                     resolution_name(quality.resolution),
                     quality.fps
                 )))
-                .size(13)
+                .size(14)
                 .color(theme.muted),
             ]
             .spacing(2)

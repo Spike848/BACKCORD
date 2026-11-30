@@ -185,7 +185,7 @@ impl<'a> View<'a> {
                 .height(20)
                 .style(move |_| rounded(line, 1.5)),
             text(forwarding.quote.clone())
-                .size(15)
+                .size(16)
                 .color(theme.secondary)
                 .wrapping(text::Wrapping::None),
         ]
@@ -310,7 +310,7 @@ impl<'a> View<'a> {
                     .color(theme.text)
                     .wrapping(text::Wrapping::None),
                 text(place)
-                    .size(13)
+                    .size(14)
                     .color(theme.muted)
                     .wrapping(text::Wrapping::None),
             ]

@@ -328,7 +328,7 @@ fn view<'a>(shown: &'a Shown, cx: Ctx<'a>) -> Element<'a, Message> {
     let count = |dot: iced::Color, words: String| {
         row![
             controls::bar(dot, 8, 8).style(move |_| rounded(dot, 4)),
-            text(words).size(13).color(theme.secondary),
+            text(words).size(14).color(theme.secondary),
         ]
         .spacing(6)
         .align_y(Alignment::Center)
@@ -348,7 +348,7 @@ fn view<'a>(shown: &'a Shown, cx: Ctx<'a>) -> Element<'a, Message> {
             body.push(controls::bar(raised, Length::Fill, 14).style(move |_| rounded(raised, 4)));
     }
     if let Some(established) = card.established.clone() {
-        body = body.push(text(established).size(13).color(theme.secondary));
+        body = body.push(text(established).size(14).color(theme.secondary));
     }
     if !card.description.is_empty() {
         body = body.push(text(card.description.clone()).size(14).color(theme.text));
@@ -357,7 +357,7 @@ fn view<'a>(shown: &'a Shown, cx: Ctx<'a>) -> Element<'a, Message> {
         // A failure's note tries again when clicked, as in Discord's client.
         let (rest, lit) = (theme.muted, theme.text);
         body = body.push(
-            button(text(card.note).size(13))
+            button(text(card.note).size(14))
                 .padding(0)
                 .on_press(Message::TagCard(Event::Retry))
                 .style(move |_, status| button::Style {
@@ -366,7 +366,7 @@ fn view<'a>(shown: &'a Shown, cx: Ctx<'a>) -> Element<'a, Message> {
                 }),
         );
     } else if !card.note.is_empty() {
-        body = body.push(text(card.note).size(13).color(theme.muted));
+        body = body.push(text(card.note).size(14).color(theme.muted));
     }
     if card.joined {
         body = body.push(

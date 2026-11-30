@@ -804,7 +804,7 @@ pub fn aside_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> 
         ctx.look.glyph(Icon::Thread, 18, theme.muted),
         container(
             elide(aside.name.as_str())
-                .size(15)
+                .size(16)
                 .font(BOLD)
                 .color(theme.text)
         )
@@ -978,7 +978,7 @@ fn new_thread_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>>
         ctx.look.glyph(Icon::Thread, 18, theme.muted),
         container(
             elide(backcord_iced_kit::i18n::tr("New Thread"))
-                .size(15)
+                .size(16)
                 .font(BOLD)
                 .color(theme.text)
         )
@@ -1097,7 +1097,7 @@ pub fn leave_question<'a>(
     let card = container(
         column![
             text(backcord_iced_kit::i18n::tr("Are you sure you want to go?"))
-                .size(17)
+                .size(18)
                 .font(BOLD)
                 .color(theme.text),
             text(backcord_iced_kit::i18n::tr(

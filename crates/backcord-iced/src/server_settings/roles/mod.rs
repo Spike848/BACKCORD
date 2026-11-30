@@ -296,7 +296,7 @@ impl<'a> View<'a> {
         };
         let body = column![
             text(title).size(20).font(BOLD).color(theme.text),
-            text(question).size(15).color(theme.secondary),
+            text(question).size(16).color(theme.secondary),
             row![
                 Space::new().width(Length::Fill),
                 action(

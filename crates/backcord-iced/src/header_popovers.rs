@@ -46,7 +46,7 @@ const PEOPLE_MOST: f32 = 520.0;
 const TOPIC_WIDTH: f32 = 440.0;
 const TOPIC_MOST: f32 = 400.0;
 /// The topic's text and its line.
-const TOPIC_TEXT: f32 = 15.0;
+const TOPIC_TEXT: f32 = 16.0;
 const TOPIC_LINE: f32 = 20.0;
 /// A thread's card in its slot, and a section's heading over its first.
 const THREAD_SLOT: f32 = 80.0;
@@ -553,7 +553,7 @@ impl<'a> View<'a> {
         let tall = detail.is_some();
         let mut words = column![heading].spacing(2);
         if let Some(detail) = detail {
-            words = words.push(elide(detail).size(13).color(theme.muted));
+            words = words.push(elide(detail).size(14).color(theme.muted));
         }
         let mut head = row![
             self.cx.look.glyph(icon, 20, theme.secondary),
@@ -825,7 +825,7 @@ impl<'a> View<'a> {
             let mut empty = column![
                 self.cx.look.glyph(Icon::Thread, 48, theme.faint),
                 text(backcord_iced_kit::i18n::tr("There are no threads."))
-                    .size(17)
+                    .size(18)
                     .font(BOLD)
                     .color(theme.text),
                 text(backcord_iced_kit::i18n::tr(
@@ -874,7 +874,7 @@ impl<'a> View<'a> {
                 rows = rows.push(
                     container(
                         text(backcord_iced_kit::i18n::tr("Loading..."))
-                            .size(13)
+                            .size(14)
                             .color(theme.muted),
                     )
                     .padding(8)
@@ -922,7 +922,7 @@ impl<'a> View<'a> {
         }
         name = name.push(
             elide(entry.name.as_str())
-                .size(15)
+                .size(16)
                 .font(SEMIBOLD)
                 .color(theme.text),
         );
@@ -940,13 +940,13 @@ impl<'a> View<'a> {
                 .push(Space::new().width(6));
         }
         if !entry.lead.is_empty() {
-            line = line.push(text(entry.lead).size(13).color(theme.muted));
+            line = line.push(text(entry.lead).size(14).color(theme.muted));
         }
         let mut said = row![].align_y(Alignment::Center);
         if let Some((person, _, color)) = &entry.person {
             said = said.push(
                 elide(person.as_str())
-                    .size(13)
+                    .size(14)
                     .font(SEMIBOLD)
                     .color(color.map_or(theme.secondary, hex))
                     .shrink(),
@@ -963,7 +963,7 @@ impl<'a> View<'a> {
             words.push_str(" • ");
         }
         words.push_str(&entry.time);
-        said = said.push(elide(words).size(13).color(theme.muted));
+        said = said.push(elide(words).size(14).color(theme.muted));
         line = line.push(container(said).width(Length::Fill));
         let mut content = row![column![name, line].spacing(6).width(Length::Fill)]
             .spacing(16)
@@ -985,7 +985,7 @@ impl<'a> View<'a> {
                 row![
                     faces,
                     text(entry.members.to_string())
-                        .size(13)
+                        .size(14)
                         .font(SEMIBOLD)
                         .color(theme.muted)
                 ]
@@ -1038,7 +1038,7 @@ impl<'a> View<'a> {
             false,
             true,
         )
-        .size(15)
+        .size(16)
         .padding([8, 10])
         .on_input(|query| Message::Popover(Event::PeopleQuery(query)));
         let field = if chosen > 0 && !picker.adding {

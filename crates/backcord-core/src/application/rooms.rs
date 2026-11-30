@@ -572,6 +572,12 @@ impl Application {
             return vec![];
         }
         self.state.switcher = Some(String::new());
+        backcord_discord::devtools::event(
+            backcord_discord::devtools::Kind::Impression,
+            "quick_switcher_opened",
+            "Quick switcher",
+            &[],
+        );
         // It ranks places by how much they're used, which Discord's
         // settings count.
         if self.state.discord_linked {
@@ -690,6 +696,12 @@ impl Application {
     /// as Discord's does, and one that can't be joined shows. Restoring a
     /// selection, for example on navigation, never joins.
     pub(super) fn select_room(&mut self, id: String) -> Vec<Effect> {
+        backcord_discord::devtools::event(
+            backcord_discord::devtools::Kind::Event,
+            "channel_opened",
+            "Sidebar",
+            &[("channel_id", id.clone())],
+        );
         let voice = &self.state.voice;
         let in_call = voice.active() && voice.room.as_ref() == Some(&id);
         let joins = self

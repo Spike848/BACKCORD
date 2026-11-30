@@ -1306,7 +1306,16 @@ impl CaptureRequest {
             // that pair still sends the first, and going by it would skip
             // the pause, leaving the ring lit.
             let was_open = self.talking.load(Ordering::Relaxed);
-            let sent = processing.pair(&mut blocks, lightly);
+            backcord_discord::level::MICROPHONE_IN
+                .note(backcord_discord::level::dbfs_i16(blocks.as_flattened()));
+            let sent = backcord_discord::timing::time("microphone processing", || {
+                processing.pair(&mut blocks, lightly)
+            });
+            if !sent.is_empty() {
+                backcord_discord::level::MICROPHONE_OUT.note(backcord_discord::level::dbfs(
+                    sent.as_flattened().iter().copied(),
+                ));
+            }
             // The gate sends while it's open.
             let open = !sent.is_empty();
             if open != was_open {

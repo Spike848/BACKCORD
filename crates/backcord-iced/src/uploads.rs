@@ -479,7 +479,7 @@ fn staged_tile<'a>(
     };
     let words = column![
         text(file.name.clone())
-            .size(13)
+            .size(14)
             .font(MEDIUM)
             .color(theme.text)
             .wrapping(text::Wrapping::None),
@@ -613,7 +613,7 @@ pub fn drop_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 text(backcord_iced_kit::i18n::tr(
                     "You can add comments before uploading.",
                 ))
-                .size(15)
+                .size(16)
                 .color(ink)
                 .align_x(Alignment::Center),
             );
@@ -628,7 +628,7 @@ pub fn drop_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             )
             .push(
                 text(help.clone())
-                    .size(15)
+                    .size(16)
                     .color(ink)
                     .align_x(Alignment::Center),
             )

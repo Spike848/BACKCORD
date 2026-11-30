@@ -59,6 +59,7 @@ impl App {
             zooms,
             crate::window_bar::history_keys(),
             Self::shell_subscription(),
+            crate::devtools::subscription(self),
         ];
         // The title bar pressed: the pointer anywhere may move the window.
         if self.bar_drag.armed.is_some() {

@@ -1044,16 +1044,16 @@ fn friend_alerts(app: &App) -> Option<Element<'_, Message>> {
         let words = column![
             row![
                 elide(alert.name.as_str())
-                    .size(15)
+                    .size(16)
                     .font(BOLD)
                     .color(theme.text)
                     .shrink(),
-                text(when).size(11).color(theme.muted),
+                text(when).size(12).color(theme.muted),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
             text(backcord_iced_kit::i18n::tr(alert.says()))
-                .size(13)
+                .size(14)
                 .color(theme.secondary),
         ]
         .spacing(2)
@@ -1099,7 +1099,7 @@ fn inbox_card<'a>(
     let theme = &app.theme;
     let mut names = column![
         elide(entry.name.as_str())
-            .size(15)
+            .size(16)
             .font(BOLD)
             .color(theme.text)
     ];
@@ -1195,7 +1195,7 @@ fn inbox_message<'a>(
                 .font(BOLD)
                 .color(theme.text)
                 .shrink(),
-            text(when).size(11).color(theme.muted),
+            text(when).size(12).color(theme.muted),
         ]
         .spacing(8)
         .align_y(Alignment::Center)

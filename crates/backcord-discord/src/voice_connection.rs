@@ -62,8 +62,16 @@ fn heartbeat(milliseconds: f64) -> Duration {
 pub(crate) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 pub(crate) async fn send_json(ws: &mut Socket, op: u8, data: Value) -> Result<()> {
-    ws.send(Message::text(json!({"op": op, "d": data}).to_string()))
-        .await?;
+    let text = json!({"op": op, "d": data}).to_string();
+    crate::devtools::message(
+        crate::devtools::Source::VoiceOut,
+        crate::devtools::voice_op(op.into()),
+        None,
+        Some(op.into()),
+        text.len(),
+        Some(&data),
+    );
+    ws.send(Message::text(text)).await?;
     Ok(())
 }
 
@@ -72,7 +80,19 @@ async fn send_out(ws: &mut Socket, out: Vec<Out>) -> Result<()> {
         let message = match out {
             Out::Json(event) => Message::text(serde_json::to_string(&event)?),
             Out::Binary(event) => {
-                Message::binary(serialize_binary_event(&event).map_err(|error| anyhow!("{error}"))?)
+                let bytes = serialize_binary_event(&event).map_err(|error| anyhow!("{error}"))?;
+                // DAVE's MLS messages: their op and size, never their keys.
+                if let Some(&op) = bytes.first() {
+                    crate::devtools::message(
+                        crate::devtools::Source::VoiceOut,
+                        crate::devtools::voice_op(op.into()),
+                        None,
+                        Some(op.into()),
+                        bytes.len(),
+                        None,
+                    );
+                }
+                Message::binary(bytes)
             }
         };
         ws.send(message).await?;
@@ -130,12 +150,33 @@ pub(crate) async fn receive(ws: &mut Socket, seq: &mut Option<u64>) -> Result<In
                     *seq = Some(number);
                 }
                 let op = value["op"].as_u64().unwrap_or(u64::MAX);
+                crate::devtools::message(
+                    crate::devtools::Source::VoiceIn,
+                    crate::devtools::voice_op(op),
+                    value["seq"].as_u64(),
+                    Some(op),
+                    text.len(),
+                    value.get("d"),
+                );
                 if let Some(event) = dave_json(op, &value["d"]) {
                     return Ok(Incoming::Dave(event));
                 }
                 return Ok(Incoming::Json(op, value["d"].clone()));
             }
             Message::Binary(bytes) => match binary(&bytes) {
+                Ok((number, event)) if bytes.len() > 2 => {
+                    // DAVE's MLS messages: their op and size, never their keys.
+                    crate::devtools::message(
+                        crate::devtools::Source::VoiceIn,
+                        crate::devtools::voice_op(bytes[2].into()),
+                        Some(number),
+                        Some(bytes[2].into()),
+                        bytes.len(),
+                        None,
+                    );
+                    *seq = Some(number);
+                    return Ok(Incoming::Dave(event));
+                }
                 Ok((number, event)) => {
                     *seq = Some(number);
                     return Ok(Incoming::Dave(event));
@@ -165,8 +206,12 @@ pub(crate) async fn receive(ws: &mut Socket, seq: &mut Option<u64>) -> Result<In
 /// they do one lost on the network.
 pub(crate) async fn send(udp: &UdpSocket, packet: &[u8]) -> std::io::Result<()> {
     match udp.send(packet).await {
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            crate::traffic::sent(packet.len());
+            Ok(())
+        }
         Err(error) if passing(&error) => {
+            crate::traffic::send_failed(full(&error));
             tracing::debug!(error = %error, size = packet.len(), "a datagram was dropped");
             Ok(())
         }
@@ -178,8 +223,12 @@ pub(crate) async fn send(udp: &UdpSocket, packet: &[u8]) -> std::io::Result<()> 
 /// ([`send`]'s), or the error that ends the connection.
 pub(crate) fn received(result: std::io::Result<usize>) -> std::io::Result<Option<usize>> {
     match result {
-        Ok(length) => Ok(Some(length)),
+        Ok(length) => {
+            crate::traffic::received(length);
+            Ok(Some(length))
+        }
         Err(error) if passing(&error) => {
+            crate::traffic::receive_failed();
             tracing::debug!(error = %error, "a receive failed and goes on");
             Ok(None)
         }
@@ -190,6 +239,15 @@ pub(crate) fn received(result: std::io::Result<usize>) -> std::io::Result<Option
 /// A socket failure that passes: buffers full or an ICMP error from earlier.
 fn passing(error: &std::io::Error) -> bool {
     use std::io::ErrorKind;
+    full(error)
+        || matches!(
+            error.kind(),
+            ErrorKind::Interrupted | ErrorKind::ConnectionReset | ErrorKind::ConnectionRefused
+        )
+}
+
+/// A send the socket refused for its buffers being full: it would block.
+fn full(error: &std::io::Error) -> bool {
     // ENOBUFS: WSAENOBUFS on Windows, 105 on Linux, 55 on macOS.
     const NO_BUFFERS: i32 = if cfg!(windows) {
         10055
@@ -198,13 +256,7 @@ fn passing(error: &std::io::Error) -> bool {
     } else {
         105
     };
-    matches!(
-        error.kind(),
-        ErrorKind::WouldBlock
-            | ErrorKind::Interrupted
-            | ErrorKind::ConnectionReset
-            | ErrorKind::ConnectionRefused
-    ) || error.raw_os_error() == Some(NO_BUFFERS)
+    error.kind() == std::io::ErrorKind::WouldBlock || error.raw_os_error() == Some(NO_BUFFERS)
 }
 
 /// DAVE's JSON ops, and who's connected, as the voice model knows them.
@@ -366,6 +418,10 @@ pub(crate) struct Connection {
     pub early: Vec<(u64, Value)>,
     /// The last sequence number the server sent, for heartbeats.
     pub seq: Option<u64>,
+    /// The transport encryption agreed, and where the voice server sees
+    /// this end, as its IP discovery said.
+    pub mode: String,
+    pub external: String,
 }
 
 impl Connection {
@@ -373,10 +429,17 @@ impl Connection {
     /// knowing `known` are in the call.
     pub async fn open(identity: &Identity, codecs: Value, known: &[u64]) -> Result<Self> {
         let url = gateway_url(&identity.endpoint)?;
-        let (mut ws, _) = timeout(HANDSHAKE, websocket::connect(url.as_str()))
+        let (noted, started) = crate::devtools::websocket(url.as_str());
+        let connected = timeout(HANDSHAKE, websocket::connect(url.as_str()))
             .await
-            .context("the voice server didn't answer")?
-            .context("couldn't reach the voice server")?;
+            .context("the voice server didn't answer")
+            .and_then(|connected| connected.context("couldn't reach the voice server"));
+        crate::devtools::opened(
+            noted,
+            started,
+            connected.as_ref().err().map(|error| format!("{error:#}")),
+        );
+        let (mut ws, _) = connected?;
         send_json(
             &mut ws,
             0,
@@ -410,6 +473,16 @@ impl Connection {
             let ssrc = ready["ssrc"]
                 .as_u64()
                 .context("the voice server sent no SSRC")? as u32;
+            crate::devtools::event(
+                crate::devtools::Kind::Network,
+                "media_session_joined",
+                "Voice gateway",
+                &[
+                    ("ssrc", ssrc.to_string()),
+                    ("server", url.host_str().unwrap_or_default().to_owned()),
+                    ("heartbeat_ms", format!("{interval:.0}")),
+                ],
+            );
             let ip: IpAddr = ready["ip"]
                 .as_str()
                 .context("the voice server sent no address")?
@@ -467,12 +540,16 @@ impl Connection {
                 .iter()
                 .filter_map(|byte| byte.as_u64().map(|byte| byte as u8))
                 .collect();
-            let transport = Transport::new(session["mode"].as_str().unwrap_or(mode), &key)?;
+            let mode = session["mode"].as_str().unwrap_or(mode).to_owned();
+            let transport = Transport::new(&mode, &key)?;
+            let external = std::net::SocketAddr::new(address, port).to_string();
             let version = session["dave_protocol_version"].as_u64().unwrap_or(0) as u16;
             let codec = session["video_codec"].as_str().and_then(Codec::from_name);
-            anyhow::Ok((interval, ssrc, video, rtx, udp, transport, version, codec))
+            anyhow::Ok((
+                interval, ssrc, video, rtx, udp, transport, version, codec, mode, external,
+            ))
         };
-        let (interval, ssrc, video, rtx, udp, transport, version, codec) =
+        let (interval, ssrc, video, rtx, udp, transport, version, codec, mode, external) =
             timeout(HANDSHAKE, handshake)
                 .await
                 .context("the voice server took too long to connect")??;
@@ -512,6 +589,8 @@ impl Connection {
             codec,
             early,
             seq,
+            mode,
+            external,
         })
     }
 

@@ -136,6 +136,26 @@ pub struct Controller {
     /// The report the bit/s received is measured from, and that bit/s.
     counted: Option<Received>,
     received: Option<u64>,
+    /// What the last receiver report said was lost since the one before,
+    /// out of 256, and the last round trip measured.
+    last_lost: Option<u8>,
+    last_trip: Option<Duration>,
+}
+
+/// What a controller knows of the uplink, for the call's details: the
+/// kbit/s it aims for and was sent lately, what the server received and
+/// estimates the link carries (REMB), the packets the last receiver report
+/// said were lost since the one before, out of 256, and the round trips
+/// measured, the last and the lowest lately.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pacing {
+    pub target_kbps: u32,
+    pub sending_kbps: Option<u32>,
+    pub received_kbps: Option<u32>,
+    pub estimate_kbps: Option<u32>,
+    pub lost: Option<u8>,
+    pub round_trip_ms: Option<u32>,
+    pub lowest_ms: Option<u32>,
 }
 
 impl Controller {
@@ -152,6 +172,23 @@ impl Controller {
             first: None,
             counted: None,
             received: None,
+            last_lost: None,
+            last_trip: None,
+        }
+    }
+
+    /// What it knows of the uplink `now`, for the call's details.
+    pub fn pacing(&self, now: Instant) -> Pacing {
+        let kbps = |bits: u64| (bits / 1000).min(u64::from(u32::MAX)) as u32;
+        let ms = |trip: Duration| trip.as_millis().min(u128::from(u32::MAX)) as u32;
+        Pacing {
+            target_kbps: kbps(self.target),
+            sending_kbps: self.sending(now).map(kbps),
+            received_kbps: self.received.map(kbps),
+            estimate_kbps: self.estimate.map(kbps),
+            lost: self.last_lost,
+            round_trip_ms: self.last_trip.map(ms),
+            lowest_ms: self.baseline().map(ms),
         }
     }
 
@@ -288,6 +325,10 @@ impl Controller {
     ) -> Option<Reason> {
         self.forget_sent(now);
         self.count_received(now, reception);
+        self.last_lost = Some(reception.fraction_lost);
+        if trip.is_some() {
+            self.last_trip = trip;
+        }
         if let Some(trip) = trip {
             self.trips.push_back((now, trip));
             while self
@@ -458,6 +499,32 @@ mod tests {
     /// [`PACKET`] measure it.
     fn near(rate: u64, wanted: u64) -> bool {
         rate.abs_diff(wanted) <= wanted / 100
+    }
+
+    #[test]
+    fn its_pacing_says_what_it_measured() {
+        let mut uplink = Uplink::new(CAP);
+        let empty = uplink.controller.pacing(uplink.at);
+        assert_eq!(empty.target_kbps, 2_500);
+        assert_eq!(
+            (empty.sending_kbps, empty.lost, empty.round_trip_ms),
+            (None, None, None)
+        );
+        uplink.controller.set_estimate(6_000_000);
+        uplink.seconds(2, 2_000_000, Some(ms(40)), 3);
+        uplink.seconds(1, 2_000_000, None, 0);
+        let pacing = uplink.controller.pacing(uplink.at);
+        assert_eq!(pacing.estimate_kbps, Some(6_000));
+        assert_eq!(pacing.lost, Some(0), "the last report's");
+        assert_eq!(pacing.round_trip_ms, Some(40), "the last measured");
+        assert_eq!(pacing.lowest_ms, Some(40));
+        assert!(
+            pacing
+                .sending_kbps
+                .is_some_and(|kbps| kbps.abs_diff(2_000) <= 20),
+            "{pacing:?}"
+        );
+        assert!(pacing.received_kbps.is_some(), "{pacing:?}");
     }
 
     #[test]

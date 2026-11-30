@@ -302,7 +302,7 @@ fn player<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Messag
     };
     let words = column![
         backcord_iced_kit::elide::elide(now.title.as_str())
-            .size(13)
+            .size(14)
             .font(BOLD)
             .color(ink),
         backcord_iced_kit::elide::elide(now.artists.as_str())
@@ -380,7 +380,7 @@ fn controls<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Mess
             ctx.look.glyph(Icon::Volume, 16, Color { a: 0.7, ..ink }),
             container(
                 backcord_iced_kit::elide::elide(voice.name.as_str())
-                    .size(13)
+                    .size(14)
                     .font(BOLD)
                     .color(ink)
             )
@@ -438,7 +438,7 @@ fn status<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Messag
             signal,
             column![
                 backcord_iced_kit::elide::elide(server)
-                    .size(13)
+                    .size(14)
                     .font(BOLD)
                     .color(ink),
                 backcord_iced_kit::elide::elide(voice.name.as_str())

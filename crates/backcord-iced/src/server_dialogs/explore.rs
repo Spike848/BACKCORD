@@ -77,7 +77,7 @@ impl<'a> View<'a> {
         };
         body.push(
             row![
-                text(tr("Sort by")).size(13).color(theme.muted),
+                text(tr("Sort by")).size(14).color(theme.muted),
                 sort("Members online", ExploreSort::Online),
                 sort("Name", ExploreSort::Name),
             ]
@@ -154,7 +154,7 @@ impl<'a> View<'a> {
         let expanded = explore.is_some_and(|explore| explore.expanded.contains(&server.guild));
         let mut words = column![
             text(server.name.as_str())
-                .size(15)
+                .size(16)
                 .font(backcord_iced_kit::fonts::BOLD)
                 .color(theme.text)
                 .width(Length::Fill)
@@ -172,7 +172,7 @@ impl<'a> View<'a> {
             let mut tags = row![].spacing(4);
             for tag in server.tags.iter().take(6) {
                 tags = tags.push(
-                    container(text(tag.as_str()).size(11).color(theme.secondary))
+                    container(text(tag.as_str()).size(12).color(theme.secondary))
                         .padding([2.0, 6.0])
                         .style(move |_| rounded(theme.raised, 4.0)),
                 );
@@ -197,7 +197,7 @@ impl<'a> View<'a> {
             };
             words = words.push(
                 text(shown)
-                    .size(13)
+                    .size(14)
                     .color(theme.secondary)
                     .width(Length::Fill),
             );

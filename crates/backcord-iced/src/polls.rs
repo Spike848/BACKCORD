@@ -210,7 +210,7 @@ fn card<'a>(
     let most = poll.answers.iter().map(|answer| answer.votes).max();
     let mut card = column![
         text(poll.question.as_str())
-            .size(17)
+            .size(18)
             .font(BOLD)
             .color(theme.text)
     ]
@@ -222,7 +222,7 @@ fn card<'a>(
         (false, false) => backcord_iced_kit::i18n::tr("Select one answer"),
     };
     if !prompt.is_empty() {
-        card = card.push(text(prompt).size(13).color(theme.muted));
+        card = card.push(text(prompt).size(14).color(theme.muted));
     }
     for answer in &poll.answers {
         let on = if results {
@@ -243,7 +243,7 @@ fn card<'a>(
         }
         line = line.push(
             text(answer.text.as_str())
-                .size(15)
+                .size(16)
                 .font(SEMIBOLD)
                 .color(theme.text)
                 .width(Length::Fill),
@@ -255,12 +255,12 @@ fn card<'a>(
             line = line
                 .push(
                     text(backcord_iced_kit::i18n::t(votes_text(answer.votes)))
-                        .size(13)
+                        .size(14)
                         .color(theme.secondary),
                 )
                 .push(
                     text(format!("{percent}%"))
-                        .size(15)
+                        .size(16)
                         .font(BOLD)
                         .color(theme.text)
                         .width(44)

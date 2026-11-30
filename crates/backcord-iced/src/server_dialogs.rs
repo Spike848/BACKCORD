@@ -682,7 +682,7 @@ impl<'a> View<'a> {
         );
         body.extend([
             text(tr("Or, send a server invite link to a friend"))
-                .size(15)
+                .size(16)
                 .font(backcord_iced_kit::fonts::BOLD)
                 .color(theme.text)
                 .width(Length::Fill)
@@ -695,7 +695,7 @@ impl<'a> View<'a> {
                 theme.danger,
             ));
         }
-        let edit = button(text(tr("Edit invite link.")).size(13).color(theme.link))
+        let edit = button(text(tr("Edit invite link.")).size(14).color(theme.link))
             .padding(0)
             .on_press(message(Event::EditInvite))
             .style(|_, _| button::Style::default());
@@ -727,7 +727,7 @@ impl<'a> View<'a> {
         let sending = invite.sending.contains(&person.id);
         let mut words = column![
             text(person.name.as_str())
-                .size(15)
+                .size(16)
                 .font(backcord_iced_kit::fonts::BOLD)
                 .color(theme.text)
                 .wrapping(text::Wrapping::None),
@@ -777,7 +777,7 @@ impl<'a> View<'a> {
         );
         container(
             row![
-                container(shown.size(15).wrapping(text::Wrapping::None))
+                container(shown.size(16).wrapping(text::Wrapping::None))
                     .width(Length::Fill)
                     .clip(true),
                 copy

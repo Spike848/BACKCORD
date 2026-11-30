@@ -537,7 +537,7 @@ impl<'a> View<'a> {
             let (rest, lit) = (theme.sunken, theme.hover);
             terms = terms.push(
                 button(
-                    container(text(term.clone()).size(13).font(MEDIUM).color(theme.text))
+                    container(text(term.clone()).size(14).font(MEDIUM).color(theme.text))
                         .height(Length::Fill)
                         .align_y(Alignment::Center),
                 )

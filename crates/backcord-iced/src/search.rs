@@ -758,13 +758,13 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
     let search = state.search_shown()?;
     let theme = cx.look.theme;
     let server = discord::parse_server(&search.place).is_some();
-    let mut title = row![elide(count(search)).size(15).font(BOLD).color(theme.text)]
+    let mut title = row![elide(count(search)).size(16).font(BOLD).color(theme.text)]
         .spacing(8)
         .align_y(Alignment::Center);
     if search.indexing_older && !search.loading {
         // Discord links its help on indexing; this says what it says.
         let indexing = elide(backcord_iced_kit::i18n::tr("Indexing"))
-            .size(13)
+            .size(14)
             .color(theme.link);
         title = title.push(
             iced::widget::tooltip(

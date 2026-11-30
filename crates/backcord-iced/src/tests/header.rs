@@ -706,3 +706,75 @@ fn the_filters_dialog_writes_the_box_in_discords_order_and_searches() {
         Some(want)
     );
 }
+
+/// Every text in the header band, the server's name and the conversation's
+/// title: inside the band, and none over another, at Phoenix's type scale,
+/// in a wide and a narrow window, with a long channel name.
+#[test]
+fn the_headers_texts_stay_in_their_band_at_the_type_scale() {
+    use iced::{Rectangle, Settings, Size};
+    use iced_test::{Simulator, selector::Candidate};
+    let band = crate::header::HEIGHT;
+    let check = |app: &crate::app::App, what: &str| {
+        let window = Rectangle::with_size(app.shell.frame);
+        let mut ui = Simulator::with_size(Settings::default(), window.size(), app.view());
+        let top = crate::window_bar::bar_height(app);
+        let mut texts: Vec<(String, Rectangle)> = Vec::new();
+        let _ = ui.find(|candidate: Candidate<'_>| {
+            if let Candidate::Text {
+                content,
+                visible_bounds: Some(bounds),
+                ..
+            } = candidate
+                && !content.trim().is_empty()
+                && bounds.y >= top - 0.5
+                && bounds.y < top + band
+                && bounds.width > 0.0
+            {
+                texts.push((content.to_owned(), bounds));
+            }
+            None::<()>
+        });
+        assert!(!texts.is_empty(), "{what}: texts in the header");
+        for (content, bounds) in &texts {
+            assert!(
+                bounds.y + bounds.height <= top + band + 0.5,
+                "{what}: {content:?} at {bounds:?} drops out of the {band} px header"
+            );
+            assert!(
+                bounds.x + bounds.width <= window.width + 0.5,
+                "{what}: {content:?} past the window"
+            );
+        }
+        for (index, (a, first)) in texts.iter().enumerate() {
+            for (b, second) in &texts[index + 1..] {
+                let overlap = first
+                    .intersection(second)
+                    .is_some_and(|both| both.width > 1.0 && both.height > 1.0);
+                assert!(!overlap, "{what}: {a:?} {first:?} over {b:?} {second:?}");
+            }
+        }
+    };
+    let (mut app, _folder) = in_general();
+    change(&mut app, |state| {
+        let room = state.selected.clone().expect("an open room");
+        if let Some(open) = state.rooms.iter_mut().find(|each| each.id == room) {
+            std::sync::Arc::make_mut(open).name =
+                "a-very-long-channel-name-that-has-to-end-somewhere-before-the-buttons".into();
+        }
+    });
+    for frame in [Size::new(1120.0, 760.0), Size::new(760.0, 600.0)] {
+        app.shell.frame = frame;
+        check(&app, &format!("a server channel at {frame:?}"));
+    }
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(backcord_core::application::Action::Navigate(
+            backcord_core::application::Navigation::DirectMessages,
+        ));
+    let _ = app.sync();
+    for frame in [Size::new(1120.0, 760.0), Size::new(760.0, 600.0)] {
+        app.shell.frame = frame;
+        check(&app, &format!("a DM at {frame:?}"));
+    }
+}

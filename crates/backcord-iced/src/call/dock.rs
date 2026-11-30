@@ -264,7 +264,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     } else if let Some(warning) = &voice.warning {
         dock = dock.push(indent(
             text(backcord_iced_kit::i18n::t(warning))
-                .size(13)
+                .size(14)
                 .line_height(text::LineHeight::Absolute(17.0.into()))
                 .color(theme.accent)
                 .into(),
@@ -349,7 +349,7 @@ fn detail_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     if let Some((_, since)) = &ctx.call.since {
         tip = tip.push(
             crate::widgets::live_text(Duration::from_secs(1), move || elapsed(since.elapsed()))
-                .size(13)
+                .size(14)
                 .color(theme.muted),
         );
     }
@@ -404,7 +404,7 @@ fn sharing_line<'a>(
                 .color(theme.text)
                 .wrapping(text::Wrapping::None),
             text(words)
-                .size(13)
+                .size(14)
                 .line_height(text::LineHeight::Absolute(16.0.into()))
                 .color(theme.muted)
                 .wrapping(text::Wrapping::None),

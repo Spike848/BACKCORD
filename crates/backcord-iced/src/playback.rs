@@ -797,7 +797,7 @@ pub fn clip_cell<'a>(
                 container(
                     container(
                         text(backcord_iced_kit::i18n::t(why))
-                            .size(13)
+                            .size(14)
                             .color(Color::WHITE)
                             .wrapping(text::Wrapping::None),
                     )
@@ -818,7 +818,7 @@ pub fn clip_cell<'a>(
                 container(
                     container(
                         text(backcord_iced_kit::i18n::tr("Loading..."))
-                            .size(13)
+                            .size(14)
                             .color(Color::WHITE),
                     )
                     .padding([0, 10])

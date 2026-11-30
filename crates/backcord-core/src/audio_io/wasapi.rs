@@ -366,6 +366,31 @@ impl Stream {
         }
     }
 
+    /// Tells the stream's device health it opened, as `name`.
+    fn opened(&self, name: &'static str, output: bool) {
+        let rate = self.format.rate.max(1);
+        // SAFETY: an initialized client.
+        let latency = unsafe { self.client.GetStreamLatency() }.unwrap_or(0);
+        // The rate the device's shared session mixes at, which the engine
+        // converts the stream's to.
+        // SAFETY: the engine allocates the format, which is freed once read.
+        let mixed = unsafe { self.client.GetMixFormat() }
+            .ok()
+            .filter(|format| !format.is_null())
+            .map(|format| unsafe {
+                let rate = (*format).nSamplesPerSec;
+                windows::Win32::System::Com::CoTaskMemFree(Some(format.cast_const().cast()));
+                rate
+            });
+        super::opened(
+            name,
+            output,
+            mixed.unwrap_or(self.format.rate),
+            (u64::from(self.buffer) * 1000 / u64::from(rate)) as u32,
+            (latency.max(0) / 10_000) as u32,
+        );
+    }
+
     /// Frames waiting in the engine's buffer.
     fn padding(&self) -> Result<u32> {
         // SAFETY: as above.
@@ -393,6 +418,9 @@ impl Drop for Stream {
 pub struct Output {
     stream: Stream,
     render: IAudioRenderClient,
+    /// Its name, and when it opened until the device first asks for sound.
+    name: &'static str,
+    opened: Option<Instant>,
     /// The most kept queued, in frames: what was asked, though the engine's
     /// buffer may be larger.
     queue: u32,
@@ -401,19 +429,23 @@ pub struct Output {
 impl Output {
     pub fn open(
         speaker: Option<&str>,
-        _name: &'static str,
+        name: &'static str,
         format: Format,
         queue: Option<Duration>,
     ) -> Result<Self> {
         let device = device(speaker, eRender).context("these speakers are no longer connected")?;
         let queue = queue.unwrap_or(DEFAULT_QUEUE);
+        let opened = Instant::now();
         let stream = Stream::open(&device, format, queue)?;
+        stream.opened(name, true);
         // SAFETY: an initialized client.
         let render = unsafe { stream.client.GetService::<IAudioRenderClient>() }?;
         let queue = ((format.bytes(queue) / format.frame_bytes()) as u32).clamp(1, stream.buffer);
         Ok(Self {
             stream,
             render,
+            name,
+            opened: Some(opened),
             queue,
         })
     }
@@ -422,13 +454,22 @@ impl Output {
         com();
         let frame_bytes = self.stream.format.frame_bytes();
         let mut rest = bytes;
+        let mut first = true;
         while rest.len() >= frame_bytes {
             let padding = self.stream.padding()?;
+            // Playing, and nothing left queued: the speakers played silence.
+            if first && padding == 0 && self.stream.running {
+                super::UNDERRUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            first = false;
             let room = self.queue.saturating_sub(padding);
             if room == 0 {
                 // Full: it plays once it has all it may queue.
                 self.stream.start()?;
                 self.stream.wait()?;
+                if let Some(opened) = self.opened.take() {
+                    super::first(self.name, opened.elapsed());
+                }
                 continue;
             }
             let count = room.min((rest.len() / frame_bytes) as u32);
@@ -491,6 +532,9 @@ pub struct Input {
     /// How often the engine said audio was lost, as when the reader fell
     /// so far behind that the buffer overflowed.
     gaps: u32,
+    /// Its name, and when it opened until the device first gives sound.
+    name: &'static str,
+    opened: Option<Instant>,
 }
 
 // SAFETY: as for `Stream`.
@@ -499,12 +543,13 @@ unsafe impl Send for Input {}
 impl Input {
     pub fn open(
         microphone: Option<&str>,
-        _name: &'static str,
+        name: &'static str,
         format: Format,
         fragment: Duration,
     ) -> Result<Self> {
         let device =
             device(microphone, eCapture).context("this microphone is no longer connected")?;
+        let opened = Instant::now();
         let buffer = (fragment * 4).max(RECORDING);
         let mut stream = if super::windows_effects() {
             Stream::open(&device, format, buffer)?
@@ -515,12 +560,15 @@ impl Input {
         let capture = unsafe { stream.client.GetService::<IAudioCaptureClient>() }?;
         let left = Vec::with_capacity(stream.buffer as usize * format.frame_bytes());
         stream.start()?;
+        stream.opened(name, false);
         Ok(Self {
             stream,
             capture,
             left,
             taken: 0,
             gaps: 0,
+            name,
+            opened: Some(opened),
         })
     }
 
@@ -538,6 +586,9 @@ impl Input {
                 self.stream.wait()?;
                 continue;
             }
+            if let Some(opened) = self.opened.take() {
+                super::first(self.name, opened.elapsed());
+            }
             let (mut data, mut count, mut flags) = (std::ptr::null_mut(), 0, 0);
             // SAFETY: the engine lends `count` frames at `data` until
             // ReleaseBuffer; they're copied out before that.
@@ -549,6 +600,7 @@ impl Input {
                 let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null();
                 if flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0 {
                     self.gaps += 1;
+                    super::OVERRUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     tracing::debug!(
                         gaps = self.gaps,
                         "the microphone lost audio before it was read"

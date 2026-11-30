@@ -73,7 +73,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         false,
         true,
     )
-    .size(15)
+    .size(16)
     .padding([8, 10])
     .on_input(|filter| Message::BrowseChannels(Event::Filter(filter)));
     let query = ctx.browse_filter.trim().to_lowercase();
@@ -146,7 +146,7 @@ fn browse_heading<'a>(
     row![
         container(
             elide(category.name.as_str())
-                .size(17)
+                .size(18)
                 .font(BOLD)
                 .color(ctx.look.theme.text)
         )
@@ -170,7 +170,7 @@ fn browse_row<'a>(ctx: crate::ctx::Ctx<'a>, channel: &'a BrowsedChannel) -> Elem
         BrowsedKind::Announcement => Icon::Announcement,
         BrowsedKind::Category | BrowsedKind::Text => Icon::Hash,
     };
-    let mut words = column![elide(channel.name.as_str()).size(15).font(SEMIBOLD).color(
+    let mut words = column![elide(channel.name.as_str()).size(16).font(SEMIBOLD).color(
         if channel.by_category {
             theme.muted
         } else {

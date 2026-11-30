@@ -31,15 +31,29 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.7.3
+## Novità della 1.7.4
 
-- **Server vocale e città**: nel pannello del segnale in chiamata, sotto il
-  ping, vedi a quale server vocale sei collegato e in che città si trova
-  (per esempio "Milano").
-- **Server più vicini**: all'avvio BACKCORD chiede a Discord quali regioni
-  vocali sono più vicine alla tua rete e, come il client di Discord, le indica
-  quando entri in vocale o avvii una stream. Una chiamata che parte da te,
-  in un canale con regione automatica, finisce così su un server vicino.
+- **Cam e dirette nitide come su Discord**: quando un video viene mostrato
+  più piccolo o più grande di come arriva, BACKCORD lo ridimensiona come fa
+  Discord, senza più l'effetto pixelato e "a quadretti". Una diretta arriva
+  anche alla dimensione del riquadro in cui la guardi.
+- **Bordi puliti quando qualcuno parla**: niente più angoli neri appena fuori
+  dalla luce verde intorno al riquadro di chi parla.
+- **Pannello di debug della chiamata**, come quello di Discord: trasporto,
+  rete, audio, video in uscita e in arrivo, crittografia end-to-end,
+  dispositivi audio, tempi del motore e traccia del percorso verso il server
+  vocale, con ricerca e "Copia statistiche".
+- **DevTools**: con F12 o Ctrl+Maiusc+I si apre a destra il pannello con
+  eventi, gateway, richieste di rete, dati dell'app ed esperimenti. Resta
+  tutto in memoria, non viene inviato né salvato niente, e token e chiavi
+  sono nascosti.
+- **Testi con le misure di Discord Phoenix**: dimensioni, interlinea e pesi
+  dei testi presi dalla scala tipografica di Phoenix.
+- **Icone dei file negli allegati**: archivi, audio, codice, documenti,
+  immagini, PDF, fogli di calcolo e video hanno ognuno la sua icona.
+- **Chiamate e dirette con la grafica di Discord**: nuovi pulsanti e nuova
+  disposizione, con le icone di Discord per microfono, cuffie, video,
+  condivisione schermo, riaggancio, schermo intero e altro.
 
 ## Cosa fa
 

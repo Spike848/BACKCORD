@@ -318,7 +318,7 @@ pub fn nav_row<'a, M: Clone + 'a>(
             row![
                 look.glyph(icon, 20, icon_ink),
                 text(label)
-                    .size(15)
+                    .size(16)
                     .font(MEDIUM)
                     .wrapping(text::Wrapping::None)
             ]
@@ -368,7 +368,7 @@ pub fn nav_branch<'a, M: Clone + 'a>(
                 look.glyph(icon, 20, ink),
                 container(
                     text(label)
-                        .size(15)
+                        .size(16)
                         .font(MEDIUM)
                         .wrapping(text::Wrapping::None)
                 )

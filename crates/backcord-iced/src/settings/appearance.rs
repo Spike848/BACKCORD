@@ -826,7 +826,7 @@ impl<'a> Page<'a> {
             Some(note) => column![
                 tiles,
                 text(backcord_iced_kit::i18n::t(note))
-                    .size(13)
+                    .size(14)
                     .color(Color {
                         a: 0.7,
                         ..theme.text
@@ -1022,7 +1022,7 @@ impl<'a> Page<'a> {
             words = words.push(
                 container(
                     text(backcord_iced_kit::i18n::tr(description))
-                        .size(11)
+                        .size(12)
                         .line_height(iced::Pixels(DESCRIPTION_LINE))
                         .color(theme.muted)
                         .wrapping(text::Wrapping::WordOrGlyph)
@@ -1662,7 +1662,7 @@ fn swatches<'a>(
         row = row.push(swatch(fill, chosen == Some(*colour), choose(Some(*colour))));
     }
     column![
-        text(label).size(13).font(MEDIUM).color(theme.secondary),
+        text(label).size(14).font(MEDIUM).color(theme.secondary),
         row
     ]
     .spacing(8)

@@ -244,14 +244,14 @@ impl<'a> View<'a> {
                 twelve,
             ))
         };
-        card = card.push(text(when).size(13).font(BOLD).color(if event.active {
+        card = card.push(text(when).size(14).font(BOLD).color(if event.active {
             theme.live
         } else {
             theme.muted
         }));
         card = card.push(
             text(event.name.as_str())
-                .size(17)
+                .size(18)
                 .font(BOLD)
                 .color(theme.text)
                 .width(Length::Fill),
@@ -400,7 +400,7 @@ impl<'a> View<'a> {
                         AVATAR / 2.0,
                         1.0
                     ),
-                    text(person.name.as_str()).size(15).color(theme.text),
+                    text(person.name.as_str()).size(16).color(theme.text),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),

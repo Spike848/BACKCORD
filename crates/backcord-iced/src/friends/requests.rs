@@ -255,7 +255,7 @@ pub(super) fn request_item<'a>(
             .font(if bold { BOLD } else { MEDIUM })
             .color(theme.text),
         text(under)
-            .size(13)
+            .size(14)
             .color(if spam { theme.loud } else { theme.muted })
             .wrapping(text::Wrapping::None),
     ]
@@ -370,7 +370,7 @@ pub(super) fn request_message<'a>(
         end = end.push(
             container(
                 text(backcord_iced_kit::i18n::tr("New"))
-                    .size(11)
+                    .size(12)
                     .font(BOLD)
                     .color(on_accent),
             )

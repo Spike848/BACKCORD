@@ -79,7 +79,7 @@ pub fn note_in<'a, M: Clone + 'a>(
     words: impl text::IntoFragment<'a>,
     ink: Color,
 ) -> Element<'a, M> {
-    text(words).size(13).color(ink).width(Length::Fill).into()
+    text(words).size(14).color(ink).width(Length::Fill).into()
 }
 
 /// What went wrong, on a form or a dialog: 14 px in the danger's ink.
@@ -206,7 +206,7 @@ impl<'a, M: Clone + 'a> Switch<'a, M> {
         let mut label =
             row![
                 text(self.label)
-                    .size(15)
+                    .size(16)
                     .color(if enabled { theme.text } else { theme.muted })
             ]
             .push(self.fresh.then(|| new_tag(theme)))
@@ -325,7 +325,7 @@ pub fn tri_line<'a, M: Clone + 'a>(
     let usable = on.is_some() && locked.is_none();
     let mut label = row![
         text(title)
-            .size(15)
+            .size(16)
             .color(if usable { theme.text } else { theme.muted })
     ]
     .spacing(6)
@@ -344,7 +344,7 @@ pub fn tri_line<'a, M: Clone + 'a>(
         ]
         .spacing(12)
         .align_y(Alignment::Center),
-        text(description).size(13).color(theme.secondary),
+        text(description).size(14).color(theme.secondary),
         rule(theme),
     ]
     .spacing(4)
@@ -615,11 +615,11 @@ pub fn options<'a, M: Clone + 'a>(
         });
         let words = column![
             text(choice.title)
-                .size(15)
+                .size(16)
                 .font(SEMIBOLD)
                 .color(faded(choice.colour.unwrap_or(theme.text))),
             text(choice.description)
-                .size(13)
+                .size(14)
                 .color(faded(theme.secondary))
                 .width(Length::Fill),
         ]
@@ -709,7 +709,7 @@ pub fn field<'a, M: Clone + 'a>(
     placeholder: &'a str,
     value: &'a str,
 ) -> text_input::TextInput<'a, M> {
-    controls::field(theme, id, placeholder, value, false, true).size(15)
+    controls::field(theme, id, placeholder, value, false, true).size(16)
 }
 
 /// A single-line field as a server's settings have them: 16 px text, 40 px

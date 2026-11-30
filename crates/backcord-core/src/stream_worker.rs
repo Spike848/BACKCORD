@@ -377,6 +377,19 @@ pub enum Report {
     /// Watching: the quality the streamer chose, as its height (0 at the
     /// screen's own size) and frames a second.
     Quality { height: u32, fps: u32 },
+    /// Watching: what comes in, once a second: the size decoded, frames a
+    /// second and kbit/s.
+    Receiving {
+        width: u32,
+        height: u32,
+        fps: u32,
+        kbps: u32,
+        /// How it's decoded and shown, and what came of it before.
+        #[serde(default)]
+        decoded: Option<crate::voice::Decoded>,
+        #[serde(default)]
+        inbound: Option<backcord_discord::inbound::InboundStats>,
+    },
     /// Sharing: a preview of the stream for Discord to show, a JPEG as a
     /// data URI. The first comes once a picture isn't black, then one every
     /// 5 minutes, as Discord's client sends them.
@@ -405,8 +418,32 @@ pub enum Report {
         #[serde(with = "base64_pixels")]
         rgba: Vec<u8>,
     },
+    /// The worker's UDP traffic, all its media each way, in kbit/s over the
+    /// last second: once a second while it sends or receives.
+    /// With how long its own work took ([`backcord_discord::timing`]).
+    Traffic {
+        sent_kbps: u32,
+        received_kbps: u32,
+        #[serde(default)]
+        tasks: Vec<backcord_discord::timing::Task>,
+    },
     /// The job ended: without an error when it was told to stop.
     Ended { error: Option<String> },
+}
+
+/// This worker's [`Report::Traffic`], once it has measured a second.
+fn traffic() -> Option<Report> {
+    static METER: std::sync::LazyLock<Mutex<backcord_discord::traffic::Meter>> =
+        std::sync::LazyLock::new(Mutex::default);
+    let mut meter = METER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let rates = meter.rate(Instant::now(), backcord_discord::traffic::totals())?;
+    Some(Report::Traffic {
+        sent_kbps: rates.sent_kbps,
+        received_kbps: rates.received_kbps,
+        tasks: backcord_discord::timing::read(),
+    })
 }
 
 /// Runs this process as a stream worker until its job ends.
@@ -654,6 +691,7 @@ impl Video {
             sent_kbps: (bits / milliseconds) as u32,
             keyframe_requests: sent.keyframe_requests,
             resent: sent.resent,
+            pacing: self.sender.pacing().map(Into::into),
         }
     }
 }
@@ -676,7 +714,7 @@ fn log_encoder(encoder: &Encoder) {
 impl Sink {
     /// Takes a frame at the size it's sent: the preview shows it, scaled
     /// down to fit, and Discord gets it once the stream has a server.
-    fn frame(&mut self, picture: &mut I420Buffer) -> Result<()> {
+    fn frame(&mut self, picture: &mut I420Buffer, captured: Instant) -> Result<()> {
         // Blurred before the preview and the encoder alike, so what's
         // hidden never leaves, and the preview shows it hidden.
         let mut hidden;
@@ -798,12 +836,16 @@ impl Sink {
         let pts = self.started.elapsed().as_micros() as u64 * encode::CLOCK / 1_000_000;
         let keyframe = video.sender.take_keyframe_request();
         let codec = video.encoder.codec();
-        match video.encoder.encode_i420(picture, pts, keyframe) {
+        let encoded = backcord_discord::timing::time("encode", || {
+            video.encoder.encode_i420(picture, pts, keyframe)
+        });
+        match encoded {
             Ok(Some(frame)) => video.sender.send(stream_connection::Frame {
                 data: frame.data.to_vec(),
                 codec,
                 timestamp: pts as u32,
                 keyframe: frame.keyframe,
+                captured: Some(captured),
             }),
             Ok(None) => {}
             // Only the GPU encodes AV1 and H265: Discord chooses another
@@ -944,6 +986,9 @@ impl Sink {
             && video.measured.0.elapsed() >= SENDING_EVERY
         {
             report(Report::Sending(video.sending(self.fps)));
+            if let Some(traffic) = traffic() {
+                report(traffic);
+            }
         }
         Ok(switch)
     }
@@ -1072,6 +1117,8 @@ fn watch(
     // last shown.
     let (mut limit_height, mut limit_fps) = (0u32, 0u32);
     let mut last_shown: Option<Instant> = None;
+    let mut second = crate::video_in::Second::default();
+    let mut viewing = crate::video_in::Viewing::default();
     while !stop.load(Ordering::Relaxed) {
         let quality = receiver.quality();
         if quality != told_quality {
@@ -1117,11 +1164,29 @@ fn watch(
         let Some(decoder) = decoder.as_mut() else {
             continue;
         };
+        let bytes = frame.data.len();
+        viewing.decoder(decoder.engine());
         let picture = match decoder.decode(&frame.data) {
-            Ok(Some(picture)) => picture,
+            Ok(Some(picture)) => {
+                if let Some((fps, kbps)) = second.frame(bytes) {
+                    report(Report::Receiving {
+                        width: picture.width,
+                        height: picture.height,
+                        fps,
+                        kbps,
+                        decoded: Some(viewing.decoded()),
+                        inbound: receiver.inbound(),
+                    });
+                    if let Some(traffic) = traffic() {
+                        report(traffic);
+                    }
+                }
+                picture
+            }
             Ok(None) => continue,
             Err(error) => {
                 failures += 1;
+                viewing.failed();
                 // The first of a run, and then now and again.
                 if failures == 1 || failures.is_multiple_of(100) {
                     tracing::warn!(
@@ -1146,6 +1211,7 @@ fn watch(
             continue;
         }
         last_shown = Some(Instant::now());
+        viewing.shown(Instant::now());
         let (width, height) = (picture.width, picture.height);
         // The colours Discord's client and BACKCORD send a stream of this
         // height in.
@@ -1158,12 +1224,20 @@ fn watch(
         } else {
             (max_width, max_height)
         };
-        let (width, height) =
-            if writer.fits(width, height) && width <= max_width && height <= max_height {
-                (width, height)
-            } else {
-                fit(width, height, max_width, max_height)
-            };
+        // At the size the UI shows it, smaller or larger, as Discord draws
+        // a stream; within a limit, or not shown yet, as it comes.
+        let made_at = writer
+            .shown()
+            .filter(|_| limit_height == 0)
+            .map(|(bounds, grow)| crate::picture::fit_shown(width, height, bounds, grow))
+            .filter(|&(width, height)| writer.fits(width, height));
+        let (width, height) = if let Some(made_at) = made_at {
+            made_at
+        } else if writer.fits(width, height) && width <= max_width && height <= max_height {
+            (width, height)
+        } else {
+            fit(width, height, max_width, max_height)
+        };
         writer.write(width, height, |pixels| {
             picture
                 .i420()
@@ -1225,7 +1299,7 @@ fn test_pattern(
             width as i32,
             height as i32,
         );
-        sink.frame(&mut picture)?;
+        sink.frame(&mut picture, Instant::now())?;
         // Colour bars are all it shares.
         let _switch = sink.check(report)?;
         frame += 1;
@@ -1499,11 +1573,14 @@ impl Capture {
             let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match result {
                 Ok(frame) => {
-                    let mut picture = picture_sent(&frame, max_width, max_height, &mut scratch);
+                    let captured = Instant::now();
+                    let mut picture = backcord_discord::timing::time("convert", || {
+                        picture_sent(&frame, max_width, max_height, &mut scratch)
+                    });
                     let taken = into
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .frame(&mut picture);
+                        .frame(&mut picture, captured);
                     match taken {
                         Ok(()) => seen.size = Some((picture.width(), picture.height())),
                         Err(error) => seen.failed = Some(format!("{error:#}")),
@@ -1538,6 +1615,7 @@ impl Capture {
             Some(id),
             (max_width, max_height, fps),
             Box::new(move |frame| {
+                let captured = Instant::now();
                 let size = (frame.width, frame.height);
                 if kept
                     .as_ref()
@@ -1553,12 +1631,14 @@ impl Capture {
                 let taken = if fitted == size {
                     into.lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .frame(picture)
+                        .frame(picture, captured)
                 } else {
-                    let mut scaled = picture.scale(fitted.0 as i32, fitted.1 as i32);
+                    let mut scaled = backcord_discord::timing::time("convert", || {
+                        picture.scale(fitted.0 as i32, fitted.1 as i32)
+                    });
                     into.lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .frame(&mut scaled)
+                        .frame(&mut scaled, captured)
                 };
                 let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 match taken {
@@ -2570,7 +2650,7 @@ mod tests {
         y.fill(126);
         u.fill(128);
         v.fill(128);
-        sink.frame(&mut picture).unwrap();
+        sink.frame(&mut picture, Instant::now()).unwrap();
         let (width, height, first) = frames
             .take(|width, height, pixels| (width, height, pixels[..4].to_vec()))
             .unwrap();
@@ -2647,10 +2727,10 @@ mod tests {
         y.fill(16);
         u.fill(128);
         v.fill(128);
-        sink.frame(&mut picture).unwrap();
+        sink.frame(&mut picture, Instant::now()).unwrap();
         assert_eq!(sink.thumbnail, None, "not while the screen is black");
         picture.data_mut().0.fill(126);
-        sink.frame(&mut picture).unwrap();
+        sink.frame(&mut picture, Instant::now()).unwrap();
         let thumbnail = sink.thumbnail.take().expect("a preview");
         let jpeg = thumbnail
             .strip_prefix("data:image/jpeg;base64,")
@@ -2663,7 +2743,7 @@ mod tests {
             .unwrap();
         let shown = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((shown.width(), shown.height()), (512, 288));
-        sink.frame(&mut picture).unwrap();
+        sink.frame(&mut picture, Instant::now()).unwrap();
         assert_eq!(sink.thumbnail, None, "the next one comes minutes later");
     }
 

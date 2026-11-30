@@ -25,14 +25,14 @@ impl<'a> Page<'a> {
         let build = self.cx.build;
         let mut channel = row![
             text(build.channel.as_str())
-                .size(13)
+                .size(14)
                 .font(BOLD)
                 .color(build_tint(theme, build.tone))
         ];
         if !build.details.is_empty() {
             channel = channel.push(
                 text(format!(" · {}", build.details))
-                    .size(13)
+                    .size(14)
                     .color(theme.muted)
                     .wrapping(text::Wrapping::None),
             );
@@ -112,7 +112,7 @@ impl<'a> Page<'a> {
         };
         if !note.is_empty() {
             let failed = !shown.installing && !shown.install_error.is_empty();
-            words = words.push(text(note).size(13).color(if failed {
+            words = words.push(text(note).size(14).color(if failed {
                 theme.danger
             } else {
                 theme.muted
@@ -156,7 +156,7 @@ impl<'a> Page<'a> {
         };
         let mut body = column![form::beside(words, button)].spacing(12);
         if shown.status == UpdateStatus::Available && !shown.notes.is_empty() {
-            body = body.push(text(shown.notes).size(13).color(theme.secondary));
+            body = body.push(text(shown.notes).size(14).color(theme.secondary));
         }
         let on = self.cx.layout.prefs.checks_updates();
         body = body.push(

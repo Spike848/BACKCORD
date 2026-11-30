@@ -7,9 +7,11 @@
 //! new image `Handle` over that memory. On the CPU the patched
 //! renderer offers every picture to [`draw`] (patch 13 in
 //! `vendor/iced_tiny_skia`), which recognises frames by their memory and
-//! copies or scales them into the window with libyuv, only inside the
-//! damaged part, swapping red and blue as it goes, since the core writes
-//! RGBA and the window is BGRA.
+//! copies them into the window with libyuv, or scales them as Discord
+//! samples a call's video (`backcord_core::picture_scale`), only inside
+//! the damaged part, swapping red and blue as it goes, since the core
+//! writes RGBA and the window is BGRA. Frames are made at the size their
+//! tile shows, smaller or larger, so they're mostly copied.
 //!
 //! Nothing polls the window. [`frames`] waits on the core's wake for each
 //! frame made (`set_frame_wake`): a camera's, from the thread that decodes
@@ -274,64 +276,47 @@ fn draw(draw: &mut iced_tiny_skia::video::Draw<'_>) -> bool {
     }
     let stride = draw.target_width as usize * 4;
     let source_stride = draw.width as usize * 4;
-    // The clip within the drawn rectangle.
-    let (inner_x, inner_y) = (clip_x as i32 - draw.x, clip_y as i32 - draw.y);
     let at = clip_y as usize * stride + clip_x as usize * 4;
     let end = at + (clip_height as usize - 1) * stride + clip_width as usize * 4;
-    if end > draw.target.len() {
+    if end > draw.target.len() || draw.source.len() < source_stride * draw.height as usize {
         return true;
     }
-    let target = draw.target.as_mut_ptr();
+    if (draw.width, draw.height) != (draw.to_width, draw.to_height) {
+        // Scaled (zoomed, or a frame made for another size), sampled as
+        // Discord samples a call's video; only the clip is written.
+        backcord_core::picture_scale::rgba_into_bgra(
+            draw.source,
+            (draw.width, draw.height),
+            draw.target,
+            stride,
+            (draw.to_width, draw.to_height),
+            (draw.x, draw.y),
+            draw.clip,
+        );
+        return true;
+    }
+    // The clip within the drawn rectangle.
+    let (inner_x, inner_y) = (clip_x as i32 - draw.x, clip_y as i32 - draw.y);
     // SAFETY: libyuv reads `clip_height` rows of `clip_width` pixels from
     // the source at the clip's place within the drawn rectangle, which the
-    // source covers whole (`height` rows of `width` pixels) when drawn one
-    // to one, or the whole source when scaled; it writes only the clip,
-    // which lies inside the target (checked above). Source and target
-    // don't overlap: the source is a frame's memory, the target the window.
+    // source covers whole (`height` rows of `width` pixels, checked above)
+    // when drawn one to one, and writes only the clip, which lies inside
+    // the target (checked above). Source and target don't overlap: the
+    // source is a frame's memory, the target the window.
     unsafe {
-        if (draw.width, draw.height) == (draw.to_width, draw.to_height) {
-            // One to one: the swap is the copy.
-            let from = draw
-                .source
-                .as_ptr()
-                .add(inner_y as usize * source_stride + inner_x as usize * 4);
-            yuv::ABGRToARGB(
-                from,
-                source_stride as _,
-                target.add(at),
-                stride as _,
-                clip_width as _,
-                clip_height as _,
-            );
-        } else {
-            // The scaled picture's corner, which may lie outside the target;
-            // libyuv only writes the clip.
-            let corner =
-                target.wrapping_offset(draw.y as isize * stride as isize + draw.x as isize * 4);
-            yuv::ARGBScaleClip(
-                draw.source.as_ptr(),
-                source_stride as _,
-                draw.width as _,
-                draw.height as _,
-                corner,
-                stride as _,
-                draw.to_width as _,
-                draw.to_height as _,
-                inner_x,
-                inner_y,
-                clip_width as _,
-                clip_height as _,
-                yuv::BOX,
-            );
-            yuv::ABGRToARGB(
-                target.add(at),
-                stride as _,
-                target.add(at),
-                stride as _,
-                clip_width as _,
-                clip_height as _,
-            );
-        }
+        // One to one: the swap is the copy.
+        let from = draw
+            .source
+            .as_ptr()
+            .add(inner_y as usize * source_stride + inner_x as usize * 4);
+        yuv::ABGRToARGB(
+            from,
+            source_stride as _,
+            draw.target.as_mut_ptr().add(at),
+            stride as _,
+            clip_width as _,
+            clip_height as _,
+        );
     }
     true
 }
@@ -587,6 +572,16 @@ impl Shared {
         self.newest.lock().expect("video frames").get(key).cloned()
     }
 
+    /// The window shows the frames of the mapped source `key` at `size`
+    /// (its tile, in the window's pixels), larger than they come too where
+    /// `grow`, or as they come (None); its worker makes them so.
+    fn show_at(&self, key: &str, size: Option<(u32, u32)>, grow: bool) {
+        let sources = self.sources.lock().expect("video sources");
+        if let Some((_, frames)) = sources.mapped.iter().find(|(id, _)| id == key) {
+            frames.show_at(size, grow);
+        }
+    }
+
     /// Notes whether the wheel has `key` zoomed; a change asks for a view.
     fn zoom(&self, key: &str, on: bool) {
         let mut zoomed = self.zoomed.lock().expect("video zoom");
@@ -754,6 +749,10 @@ pub struct Video {
     /// Upscale: drawn larger than it was made, each frame is made at the
     /// size drawn and sharpened first ([`upscaled`]).
     upscale: bool,
+    /// The tile has its speaking ring and glow: its corners are cut by
+    /// drawing nothing past them, not by painting what's behind over them,
+    /// which would cover the glow.
+    ringed: bool,
 }
 
 impl Video {
@@ -767,7 +766,14 @@ impl Video {
             scale: 1.0,
             fade: None,
             upscale: false,
+            ringed: false,
         }
+    }
+
+    /// The tile glows with its speaking ring; see [`Self::corners`].
+    pub fn ringed(mut self, ringed: bool) -> Self {
+        self.ringed = ringed;
+        self
     }
 
     /// Upscaled while it's drawn larger than its frames come, as a low
@@ -858,6 +864,44 @@ struct Zoom {
 }
 
 const MOST_ZOOM: f32 = 8.0;
+
+/// `tile` with its corners cut round at `radius`, as rectangles: a row a
+/// unit high at each corner, narrower by where the arc crosses its middle,
+/// and the band between them whole.
+fn rounded_rows(tile: Rectangle, radius: f32) -> Vec<Rectangle> {
+    let rows = radius.ceil() as usize;
+    let mut parts = Vec::with_capacity(rows * 2 + 1);
+    for row in 0..rows {
+        let top = row as f32;
+        let height = (radius - top).min(1.0);
+        let from_centre = radius - (top + height / 2.0);
+        let inset = radius
+            - (radius * radius - from_centre * from_centre)
+                .max(0.0)
+                .sqrt();
+        let width = tile.width - 2.0 * inset;
+        if width <= 0.0 {
+            continue;
+        }
+        let x = tile.x + inset;
+        parts.push(Rectangle::new(
+            iced::Point::new(x, tile.y + top),
+            Size::new(width, height),
+        ));
+        parts.push(Rectangle::new(
+            iced::Point::new(x, tile.y + tile.height - top - height),
+            Size::new(width, height),
+        ));
+    }
+    let middle = (tile.height - 2.0 * radius).max(0.0);
+    if middle > 0.0 {
+        parts.push(Rectangle::new(
+            iced::Point::new(tile.x, tile.y + radius),
+            Size::new(tile.width, middle),
+        ));
+    }
+    parts
+}
 
 impl<M> Widget<M, Theme, Renderer> for Video {
     fn tag(&self) -> tree::Tag {
@@ -979,6 +1023,15 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         let zoom = tree.state.downcast_ref::<Zoom>();
         self.shared.zoom(&self.key, zoom.level > 1.0);
         let tile = layout.bounds();
+        // A stream's worker makes its frames at the tile's size, as Discord
+        // draws them; zoomed in, as they come, so the wheel shows detail.
+        let shown = (zoom.level <= 1.0).then(|| {
+            (
+                (tile.width * self.scale).round() as u32,
+                (tile.height * self.scale).round() as u32,
+            )
+        });
+        self.shared.show_at(&self.key, shown, !self.upscale);
         // What of the tile shows: a card or a scrolled list around it may
         // cut it, and nothing it draws, the black bars included, goes past.
         let Some(shown) = tile.intersection(viewport) else {
@@ -1091,11 +1144,40 @@ impl<M> Widget<M, Theme, Renderer> for Video {
             .into_iter()
             .filter(|bar| bar.width >= 0.5 && bar.height >= 0.5)
             .filter_map(|bar| bar.intersection(&shown));
+        // Glowing, the radius the corners are cut at, nothing drawn past it.
+        let round = self
+            .corners
+            .filter(|_| self.ringed && !cut)
+            .map(|(radius, _)| radius.min((tile.width.min(tile.height) / 2.0) as u32) as f32)
+            .filter(|&radius| radius > 0.0);
         for bar in bars {
             if bar.width >= 0.5 && bar.height >= 0.5 {
+                // A bar at a tile's corner is rounded as the tile is.
+                let at = |x: f32, y: f32| {
+                    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+                    let inside = |a: f32, from: f32, to: f32| a >= from - 0.5 && a <= to + 0.5;
+                    let touches = inside(x, bar.x, bar.x + bar.width)
+                        && inside(y, bar.y, bar.y + bar.height)
+                        && (near(x, bar.x) || near(x, bar.x + bar.width))
+                        && (near(y, bar.y) || near(y, bar.y + bar.height));
+                    match round {
+                        Some(radius) if touches => radius,
+                        _ => 0.0,
+                    }
+                };
+                let border = iced::Border {
+                    radius: iced::border::Radius {
+                        top_left: at(tile.x, tile.y),
+                        top_right: at(tile.x + tile.width, tile.y),
+                        bottom_right: at(tile.x + tile.width, tile.y + tile.height),
+                        bottom_left: at(tile.x, tile.y + tile.height),
+                    },
+                    ..Default::default()
+                };
                 renderer.fill_quad(
                     renderer::Quad {
                         bounds: bar,
+                        border,
                         ..Default::default()
                     },
                     self.ground,
@@ -1119,22 +1201,30 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         if cut {
             renderer.start_layer(shown);
         }
-        renderer.draw_image(
-            raster::Image {
-                handle,
-                filter_method: raster::FilterMethod::Linear,
-                rotation: iced::Radians(0.0),
-                border_radius: Default::default(),
-                opacity,
-                snap: true,
-            },
-            picture,
-            clip,
-        );
+        let image = raster::Image {
+            handle,
+            filter_method: raster::FilterMethod::Linear,
+            rotation: iced::Radians(0.0),
+            border_radius: Default::default(),
+            opacity,
+            snap: true,
+        };
+        match round {
+            // Cut a row at a time at its corners' arcs, under the ring,
+            // which covers the cut's steps.
+            Some(radius) => {
+                for part in rounded_rows(tile, radius) {
+                    if let Some(part) = part.intersection(&clip) {
+                        renderer.draw_image(image.clone(), picture, part);
+                    }
+                }
+            }
+            None => renderer.draw_image(image, picture, clip),
+        }
         if cut {
             renderer.end_layer();
         }
-        if let Some((radius, behind)) = self.corners {
+        if let Some((radius, behind)) = self.corners.filter(|_| round.is_none()) {
             // No rounder than the renderers draw the tile's own corners
             // and its speaking ring: half its short side at most.
             let radius = radius.min((tile.width.min(tile.height) / 2.0) as u32);
@@ -1185,6 +1275,34 @@ impl<'a, M: 'a> From<Video> for Element<'a, M> {
 #[cfg(test)]
 mod frame_tests {
     use super::*;
+
+    /// A glowing tile's picture is cut round at its corners: nothing past
+    /// the arcs, all of the tile inside them, no row twice.
+    #[test]
+    fn a_glowing_tiles_picture_stops_at_its_round_corners() {
+        let tile = Rectangle::new(iced::Point::new(10.0, 20.0), Size::new(200.0, 100.0));
+        let radius = 12.0_f32;
+        let parts = rounded_rows(tile, radius);
+        let area: f32 = parts.iter().map(|part| part.width * part.height).sum();
+        let wanted = tile.width * tile.height - (4.0 - std::f32::consts::PI) * radius * radius;
+        assert!((area - wanted).abs() < 0.02 * wanted, "{area} for {wanted}");
+        // The corner pixel itself is left out; the middle of an edge isn't.
+        let has = |x: f32, y: f32| {
+            parts
+                .iter()
+                .any(|part| part.contains(iced::Point::new(x, y)))
+        };
+        assert!(!has(10.5, 20.5) && !has(209.5, 119.5));
+        assert!(has(110.0, 20.5) && has(10.5, 70.0));
+        for (index, part) in parts.iter().enumerate() {
+            for other in &parts[index + 1..] {
+                assert!(
+                    part.intersection(other)
+                        .is_none_or(|both| both.height < 0.01)
+                );
+            }
+        }
+    }
 
     /// Upscale's sharpening leaves a flat picture as it is and deepens an
     /// edge, the edge pixels and the fourth byte untouched.

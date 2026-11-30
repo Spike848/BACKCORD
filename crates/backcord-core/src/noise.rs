@@ -79,8 +79,8 @@ pub fn set_echo(level: u8) {
     ECHO.store(level.min(2), Ordering::Relaxed);
 }
 
-#[cfg(feature = "discord")]
-pub(crate) fn echo() -> u8 {
+/// How far echo is taken out, as [`set_echo`] set it.
+pub fn echo() -> u8 {
     ECHO.load(Ordering::Relaxed)
 }
 

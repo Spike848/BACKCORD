@@ -238,7 +238,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let chat = theme.chat;
     let words = container(
         text(line)
-            .size(13)
+            .size(14)
             .font(MEDIUM)
             .color(theme.text)
             .wrapping(text::Wrapping::None),

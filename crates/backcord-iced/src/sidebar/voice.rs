@@ -142,7 +142,7 @@ impl<'a> super::View<'a> {
         let styled = look.as_ref().and_then(crate::looks::NameLook::font);
         let mut name = row![
             elide(shown_name(person.name.as_str(), styled))
-                .size(15)
+                .size(16)
                 .font(match styled {
                     Some(_) => style_font(styled, 500),
                     None => MEDIUM,

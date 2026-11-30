@@ -98,3 +98,11 @@ signal-high, signal-medium and signal-low (a dot in a corner and three, two or
 one wave of its signal), explore (a disc with a compass needle and its pivot
 cut out) and stage (a person in front of a broadcast's waves). They are under
 the accompanying LICENSE (ISC) as the rest drawn for BACKCORD.
+
+- Drawn for BACKCORD: the attachment pages file-type-archive, -audio, -code,
+  -document, -image, -pdf, -spreadsheet, -unknown and -video (a page with its
+  corner folded and a mark of the kind, in their own colours).
+
+`discord/` holds Discord's own button icons, taken from Discord Phoenix's
+executable, which every theme draws in place of the ones above. They are
+Discord's artwork, not under the LICENSE here; see `discord/README.md`.

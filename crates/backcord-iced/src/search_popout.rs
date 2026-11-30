@@ -756,7 +756,7 @@ fn row_view<'a>(ctx: Ctx<'a>, row: &Row, index: usize, lit: bool) -> Element<'a,
                     .color(theme.secondary),
                 iced::widget::span(format!(" {hint}")).color(theme.muted),
             ])
-            .size(13)
+            .size(14)
             .wrapping(text::Wrapping::None),
         ]
         .spacing(8)
@@ -774,7 +774,7 @@ fn row_view<'a>(ctx: Ctx<'a>, row: &Row, index: usize, lit: bool) -> Element<'a,
             .width(Length::Fill)
             .clip(true),
             text(backcord_iced_kit::i18n::tr("dates, author type, and more"))
-                .size(13)
+                .size(14)
                 .color(theme.muted)
                 .wrapping(text::Wrapping::None),
         ]
@@ -848,7 +848,7 @@ fn face_view<'a>(ctx: Ctx<'a>, face: &Face, key: Option<&'static str>) -> Elemen
     if let Some(detail) = detail {
         line = line.push(
             text(detail)
-                .size(13)
+                .size(14)
                 .color(theme.muted)
                 .wrapping(text::Wrapping::None),
         );
@@ -945,7 +945,7 @@ pub(crate) fn calendar<'a>(
                 theme.faint
             };
             let label = text(day.day().to_string())
-                .size(13)
+                .size(14)
                 .font(if day == today { SEMIBOLD } else { MEDIUM })
                 .color(ink)
                 .width(Length::Fill)

@@ -145,7 +145,7 @@ impl<'a> View<'a> {
         let theme = self.cx.look.theme;
         let mut names = row![
             text(member.name.as_str())
-                .size(15)
+                .size(16)
                 .font(SEMIBOLD)
                 .color(theme.text)
                 .wrapping(text::Wrapping::None)

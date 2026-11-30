@@ -390,7 +390,7 @@ pub fn volumes_view<'a>(ctx: crate::ctx::Ctx<'a>, volumes: &'a Volumes) -> Eleme
     };
     let mut panel = column![
         text(volumes.name.as_str())
-            .size(15)
+            .size(16)
             .font(BOLD)
             .color(theme.text)
             .wrapping(text::Wrapping::None),

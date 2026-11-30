@@ -178,7 +178,7 @@ impl<'a> View<'a> {
         if let Some(code) = &ask.code {
             body.push(
                 text(backcord_iced_kit::i18n::tr("Check your email: we sent you a verification code. Enter it here to verify you’re really you."))
-                    .size(15)
+                    .size(16)
                     .color(theme.secondary)
                     .into(),
             );
@@ -202,7 +202,7 @@ impl<'a> View<'a> {
             }
             let resend: Element<'a, Message> = if ask.resent {
                 text(backcord_iced_kit::i18n::tr("Verification code sent."))
-                    .size(13)
+                    .size(14)
                     .color(theme.live)
                     .into()
             } else {
@@ -210,7 +210,7 @@ impl<'a> View<'a> {
                     text(backcord_iced_kit::i18n::tr(
                         "Didn’t receive a code or it expired? Resend it.",
                     ))
-                    .size(13),
+                    .size(14),
                 )
                 .padding(0)
                 .on_press_maybe(
@@ -257,7 +257,7 @@ impl<'a> View<'a> {
                 body.push(
                     container(
                         text(backcord_iced_kit::i18n::tr("Partnered or Verified servers must reach out to the Community team for ownership transfer requests. However, our Partner and Verified Server Programs are currently paused and not able to handle any requests."))
-                            .size(13)
+                            .size(14)
                             .color(theme.text),
                     )
                     .padding(10)

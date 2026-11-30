@@ -25,6 +25,7 @@ pub(crate) struct RawPicture {
 }
 
 unsafe extern "C" {
+    #[cfg(test)]
     fn backcord_i420_to_rgba(
         picture: *const RawPicture,
         scratch: *mut c_uchar,
@@ -169,6 +170,7 @@ impl<'a> I420<'a> {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn raw(&self) -> RawPicture {
         RawPicture {
             width: self.width as c_int,
@@ -192,14 +194,14 @@ impl<'a> I420<'a> {
     /// [`Self::to_rgba`], for a picture of `colours`.
     pub fn to_rgba_as(
         &self,
-        scratch: &mut Vec<u8>,
+        _scratch: &mut Vec<u8>,
         rgba: &mut [u8],
         width: u32,
         height: u32,
         colours: Colours,
     ) {
         assert!(rgba.len() >= width as usize * height as usize * 4);
-        // libyuv reads each plane at its stride, trusting it to be there.
+        // Read at each plane's stride, trusted to be there.
         let (w, h) = (self.width as usize, self.height as usize);
         let rows = [h, h.div_ceil(2), h.div_ceil(2)];
         let widths = [w, w.div_ceil(2), w.div_ceil(2)];
@@ -207,6 +209,24 @@ impl<'a> I420<'a> {
             let stride = self.strides[index] as usize;
             assert!(stride >= widths[index] && plane.len() >= stride * rows[index]);
         }
+        // As Discord draws a call's video, at any size; libyuv's fixed point
+        // colours were off (BT.709's blue clipped), and its box filter
+        // sampled differently. Nothing needs the scratch buffer any more.
+        crate::picture_scale::i420_to_rgba(self, rgba, width, height, colours);
+    }
+
+    /// libyuv's conversion, scaling first with its box filter (bilinear
+    /// growing) when the size differs: how BACKCORD drew pictures before,
+    /// kept to measure against.
+    #[cfg(test)]
+    pub(crate) fn libyuv_rgba(
+        &self,
+        scratch: &mut Vec<u8>,
+        rgba: &mut [u8],
+        width: u32,
+        height: u32,
+        colours: Colours,
+    ) {
         if (width, height) != (self.width, self.height) {
             let chroma = width.div_ceil(2) as usize * height.div_ceil(2) as usize;
             scratch.resize(width as usize * height as usize + 2 * chroma, 0);
@@ -226,6 +246,24 @@ impl<'a> I420<'a> {
             );
         }
     }
+}
+
+/// The size a `width` by `height` picture is drawn at to fit inside
+/// `bounds`, keeping its shape, as Discord draws a call's video: larger
+/// too where `grow`, rounded to whole pixels; else as [`fit`].
+pub fn fit_shown(width: u32, height: u32, bounds: (u32, u32), grow: bool) -> (u32, u32) {
+    if !grow {
+        return fit(width, height, bounds);
+    }
+    let scale = f64::min(
+        f64::from(bounds.0) / f64::from(width.max(1)),
+        f64::from(bounds.1) / f64::from(height.max(1)),
+    );
+    let round = |value: f64| (value.round() as u32).max(1);
+    (
+        round(f64::from(width) * scale),
+        round(f64::from(height) * scale),
+    )
 }
 
 /// The size a `width` by `height` picture takes to fit inside `bounds`,
@@ -375,6 +413,9 @@ struct Shared {
     shown_at: AtomicU64,
     /// Whether it shows large, as the call's focused tile.
     large: AtomicBool,
+    /// Made no larger than it comes, for the UI to grow (its Upscale);
+    /// else made at the size it shows, larger too.
+    kept_small: AtomicBool,
     buffers: Mutex<Buffers>,
     /// Told whenever the size shown changes, or whether it's large, for a
     /// sender to match.
@@ -455,6 +496,13 @@ impl Feed {
         }
     }
 
+    /// Whether pictures are made larger than they come where the feed
+    /// shows larger, as Discord draws them; not while the UI grows them
+    /// itself.
+    pub fn grow(&self, grow: bool) {
+        self.0.kept_small.store(!grow, Ordering::Relaxed);
+    }
+
     /// Whether the UI shows the feed large.
     pub fn shown_large(&self) -> bool {
         self.0.large.load(Ordering::Relaxed)
@@ -467,9 +515,12 @@ impl Feed {
     }
 
     /// The size a `width` by `height` picture is made at for this feed:
-    /// fitted inside where it shows. None while it isn't on screen.
+    /// fitted inside where it shows ([`fit_shown`]). None while it isn't
+    /// on screen.
     pub fn size_for(&self, width: u32, height: u32) -> Option<(u32, u32)> {
-        self.shown_at().map(|bounds| fit(width, height, bounds))
+        let grow = !self.0.kept_small.load(Ordering::Relaxed);
+        self.shown_at()
+            .map(|bounds| fit_shown(width, height, bounds, grow))
     }
 
     /// Makes the next frame, `width` by `height` RGBA pixels, with `fill`.
@@ -611,6 +662,14 @@ mod tests {
         assert_eq!(feed.size_for(1280, 720), None, "not on screen");
         feed.show_at(Some((320, 240)));
         assert_eq!(feed.size_for(1280, 720), Some((320, 180)));
+        // Shown larger than it comes, it's made larger, as Discord draws
+        // it; not while the UI grows it itself.
+        feed.show_at(Some((1920, 1200)));
+        assert_eq!(feed.size_for(1280, 720), Some((1920, 1080)));
+        feed.grow(false);
+        assert_eq!(feed.size_for(1280, 720), Some((1280, 720)));
+        feed.grow(true);
+        feed.show_at(Some((320, 240)));
         assert!(feed.take(first).is_none());
         feed.write(2, 2, |pixels| pixels.fill(1));
         feed.write(2, 2, |pixels| pixels.fill(2));
@@ -795,6 +854,8 @@ mod tests {
         };
         let shown = |turn: Turn| {
             let feed = Feed::new();
+            // Made no larger than it came, to see its pixels.
+            feed.grow(false);
             feed.show_at(Some((40, 40)));
             feed.turning_sink(false)(&picture, turn);
             feed.take(|buffer| {

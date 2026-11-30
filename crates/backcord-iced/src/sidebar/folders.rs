@@ -65,7 +65,7 @@ impl<'a> super::View<'a> {
                     .id(RENAME)
                     .on_input(|typed| Message::Side(Event::FolderName(typed)))
                     .on_submit(Message::Side(Event::FolderRenamed))
-                    .size(13)
+                    .size(14)
                     .padding([3, 6])
                     .style(move |_, _| text_input::Style {
                         background: ground.into(),

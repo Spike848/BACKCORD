@@ -313,13 +313,13 @@ impl<'a> View<'a> {
                     container(
                         column![
                             text(backcord_iced_kit::i18n::tr("No Emoji"))
-                                .size(17)
+                                .size(18)
                                 .font(BOLD)
                                 .color(theme.text),
                             text(backcord_iced_kit::i18n::tr(
                                 "Get the party started by uploading an emoji"
                             ))
-                            .size(15)
+                            .size(16)
                             .color(theme.secondary),
                         ]
                         .spacing(8)
@@ -853,7 +853,7 @@ impl<'a> View<'a> {
                                     "File should be APNG, JPG, PNG or GIF (512 KB max)",
                                 )
                             })
-                            .size(13)
+                            .size(14)
                             .color(if has_file {
                                 theme.text
                             } else {

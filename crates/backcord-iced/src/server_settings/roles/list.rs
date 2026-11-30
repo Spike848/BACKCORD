@@ -140,13 +140,13 @@ impl<'a> View<'a> {
                 .style(move |_| rounded(field, CARD_ICON / 2.0)),
             column![
                 text(backcord_iced_kit::i18n::tr("Default Permissions"))
-                    .size(15)
+                    .size(16)
                     .font(SEMIBOLD)
                     .color(theme.text),
                 text(backcord_iced_kit::i18n::t(format!(
                     "{name} • applies to all server members"
                 )))
-                .size(13)
+                .size(14)
                 .color(theme.secondary)
             ]
             .spacing(2)
@@ -192,7 +192,7 @@ impl<'a> View<'a> {
         }
         let mut name = row![
             text(role.name.as_str())
-                .size(15)
+                .size(16)
                 .font(SEMIBOLD)
                 .color(theme.text)
                 .wrapping(text::Wrapping::None)

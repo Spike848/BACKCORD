@@ -178,7 +178,7 @@ pub(super) fn device_menu<'a>(ctx: crate::ctx::Ctx<'a>, input: bool) -> Element<
                     "No speakers found. Connect one, then reopen this menu.",
                 )
             };
-            menu = menu.push(container(text(empty).size(13).color(theme.muted)).padding([0, 8]));
+            menu = menu.push(container(text(empty).size(14).color(theme.muted)).padding([0, 8]));
         } else {
             let mut list = column![];
             for (index, label) in rows.into_iter().enumerate() {
@@ -444,7 +444,7 @@ pub(super) fn input_level<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> 
     if let Some(note) = note {
         level = level.push(
             text(backcord_iced_kit::i18n::t(note))
-                .size(13)
+                .size(14)
                 .color(theme.muted),
         );
     }

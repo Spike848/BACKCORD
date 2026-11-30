@@ -303,7 +303,7 @@ impl<'a> View<'a> {
                 container(
                     container(
                         text(backcord_iced_kit::i18n::t(note))
-                            .size(13)
+                            .size(14)
                             .color(NOTE_INK),
                     )
                     .padding([0, 12])

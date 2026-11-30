@@ -37,6 +37,9 @@ pub struct Dave {
     users: HashSet<u64>,
     /// Why the last encrypted frame couldn't be read, for the stream's log.
     pub unreadable: Option<String>,
+    /// Frames that failed to encrypt, and to decrypt by audio and video.
+    encrypt_failures: u64,
+    decrypt_failures: [u64; 2],
 }
 
 impl Dave {
@@ -49,6 +52,8 @@ impl Dave {
             pending: HashMap::new(),
             users: HashSet::from([user_id]),
             unreadable: None,
+            encrypt_failures: 0,
+            decrypt_failures: [0; 2],
         }
     }
 
@@ -83,6 +88,7 @@ impl Dave {
                 Ok(encrypted) => Some(encrypted.into_owned()),
                 Err(error) => {
                     tracing::warn!(?error, "could not end-to-end encrypt a frame");
+                    self.encrypt_failures += 1;
                     None
                 }
             };
@@ -101,6 +107,7 @@ impl Dave {
                 Ok(encrypted) => Some(encrypted.into_owned()),
                 Err(error) => {
                     tracing::warn!(?error, "could not end-to-end encrypt sound");
+                    self.encrypt_failures += 1;
                     None
                 }
             };
@@ -129,17 +136,20 @@ impl Dave {
         if self.version == 0 {
             return Some(frame);
         }
+        let failed = usize::from(media != MediaType::AUDIO);
         let Some(session) = self.session.as_mut().filter(|session| session.is_ready()) else {
             if frame.len() < 11 || !frame.ends_with(&[0xfa, 0xfa]) {
                 return Some(frame);
             }
             self.unreadable = Some("not in the group yet".to_owned());
+            self.decrypt_failures[failed] += 1;
             return None;
         };
         match session.decrypt(sender, media, &frame) {
             Ok(decrypted) => Some(decrypted),
             Err(error) => {
                 self.unreadable = Some(format!("{error:?}"));
+                self.decrypt_failures[failed] += 1;
                 None
             }
         }
@@ -158,6 +168,24 @@ impl Dave {
             .as_ref()
             .filter(|_| self.encrypting())
             .and_then(DaveSession::voice_privacy_code)
+    }
+
+    /// The group as the call's details show it.
+    pub fn stats(&self) -> crate::call_stats::DaveStats {
+        crate::call_stats::DaveStats {
+            version: self.version,
+            ready: self.encrypting(),
+            epoch: self
+                .session
+                .as_ref()
+                .filter(|_| self.version != 0)
+                .and_then(DaveSession::epoch)
+                .map(|epoch| epoch.as_u64()),
+            members: self.users.len(),
+            encrypt_failures: self.encrypt_failures,
+            audio_decrypt_failures: self.decrypt_failures[0],
+            video_decrypt_failures: self.decrypt_failures[1],
+        }
     }
 
     /// Where the MLS handshake is, for the log: with the group's epoch and
@@ -214,6 +242,16 @@ impl Dave {
                     dave = self.status(),
                     "DAVE executed a transition"
                 );
+                crate::devtools::event(
+                    crate::devtools::Kind::Event,
+                    "secure_frames_transition",
+                    "DAVE",
+                    &[
+                        ("transition_id", event.transition_id.to_string()),
+                        ("protocol_version", self.version.to_string()),
+                        ("status", self.status()),
+                    ],
+                );
                 vec![]
             }
             Event::DavePrepareEpoch(event) if event.epoch == 1 => {
@@ -222,6 +260,15 @@ impl Dave {
                     "DAVE starts a new group; sending a new key package"
                 );
                 self.version = event.protocol_version;
+                crate::devtools::event(
+                    crate::devtools::Kind::Event,
+                    "secure_frames_epoch",
+                    "DAVE",
+                    &[
+                        ("epoch", event.epoch.to_string()),
+                        ("protocol_version", event.protocol_version.to_string()),
+                    ],
+                );
                 self.reinit()
             }
             Event::DaveMlsExternalSender(event) => {

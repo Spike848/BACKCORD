@@ -13,7 +13,7 @@ pub use backcord_discord;
 
 pub mod application;
 mod audio_io;
-pub use audio_io::{set_windows_effects, silence_audio};
+pub use audio_io::{Health, glitches, health, set_windows_effects, silence_audio, windows_effects};
 pub mod backend;
 pub mod badge_spoofer;
 pub mod blocks;
@@ -72,6 +72,7 @@ pub mod network;
 pub mod new_tags;
 pub mod noise;
 pub mod picture;
+pub mod picture_scale;
 /// Where each person is online; see `backcord_discord::platforms`.
 #[cfg(feature = "discord")]
 pub use backcord_discord::platforms;
@@ -100,8 +101,11 @@ pub mod stream_audio;
 pub mod stream_worker;
 pub mod studio;
 pub mod theme;
+pub mod trace_route;
+pub mod udp_health;
 #[cfg(feature = "discord")]
 pub mod video;
+mod video_in;
 #[cfg(feature = "discord")]
 pub mod video_player;
 pub mod voice;

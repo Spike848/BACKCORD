@@ -193,11 +193,11 @@ fn setting_card<'a>(
     description: Option<&'static str>,
     controls: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let mut body = column![text(title).size(15).font(BOLD).color(theme.text)].spacing(8);
+    let mut body = column![text(title).size(16).font(BOLD).color(theme.text)].spacing(8);
     if let Some(description) = description {
         body = body.push(
             text(description)
-                .size(13)
+                .size(14)
                 .color(theme.secondary)
                 .width(Length::Fill),
         );
@@ -641,7 +641,7 @@ impl<'a> Page<'a> {
             column![
                 top,
                 text(description)
-                    .size(13)
+                    .size(14)
                     .color(theme.secondary)
                     .width(Length::Fill)
             ]

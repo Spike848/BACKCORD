@@ -497,7 +497,7 @@ Microphone volume	Volume del microfono
 Modern	Moderno
 Monkey Bars	Monkey Bars
 More	Altro
-More Options	Altre opzioni
+More Options	Opzioni aggiuntive
 More actions	Altre azioni
 Move Down	Sposta giù
 Move Up	Sposta su
@@ -1423,7 +1423,7 @@ Stop streaming	Interrompi la diretta
 Stream settings	Impostazioni diretta
 Streaming	In streaming
 Join Voice	Entra nel vocale
-Watch Stream	Guarda la diretta
+Watch Stream	Guarda in diretta
 Import	Importa
 Export	Esporta
 Import theme	Importa un tema
@@ -4656,6 +4656,11 @@ Optional	Facoltativo
 Paste each picture's link, such as https://i.imgur.com/abc123.png.	Incolla il link di ogni immagine, per esempio https://i.imgur.com/abc123.png.
 Rejoin Voice	Rientro in vocale
 When BACKCORD restarts, crashes or is closed while you're in a server's voice channel, it joins that channel again as soon as Discord is connected. Leaving the channel yourself forgets it.	Se BACKCORD si riavvia, va in crash o viene chiuso mentre sei in un canale vocale di un server, ti ci rimette appena Discord è collegato. Se esci tu dal canale, se ne dimentica.
+Incoming	In arrivo
+stream	stream
+camera	videocamera
+{}×{} at {} fps, {}	{}×{} a {} fps, {}
+As it reaches you, measured each second: the size decoded, frames a second and the bitrate of the video alone.	Come ti arriva, misurato ogni secondo: risoluzione decodificata, fotogrammi al secondo e bitrate del solo video.
 Voice server:	Server vocale:
 Milan	Milano
 Rome	Roma
@@ -4673,3 +4678,246 @@ Athens	Atene
 Stockholm	Stoccolma
 Copenhagen	Copenaghen
 Moscow	Mosca
+Bandwidth	Banda
+Audio	Audio
+Trace route	Traccia percorso
+Copy stats	Copia statistiche
+Camera	Videocamera
+Total sent:	Totale inviato:
+Total received:	Totale ricevuto:
+Encoder target:	Obiettivo dell'encoder:
+Encoder output:	Uscita dell'encoder:
+Sent, with resends:	Inviato, con i rinvii:
+Server received:	Ricevuto dal server:
+Server estimate (REMB):	Stima del server (REMB):
+Loss in the last report:	Perdita nell'ultimo report:
+Round trip:	Andata e ritorno:
+Lowest round trip:	Andata e ritorno minima:
+Trace route to {}	Traccia percorso verso {}
+The encoder aims where the congestion controller says: lower when the server's receiver reports show loss or a growing round trip, or its estimate (REMB) is lower.	L'encoder punta dove dice il controllo della congestione: più in basso quando i report del server mostrano perdite o un'andata e ritorno che cresce, o quando la sua stima (REMB) è più bassa.
+Since each person was first heard on this connection. The buffer is the audio waiting to play, which grows when packets come late; concealed frames were made up for packets lost or late, some from the next packet's error correction (FEC).	Da quando ogni persona è stata sentita la prima volta su questa connessione. Il buffer è l'audio in attesa di essere riprodotto, che cresce quando i pacchetti arrivano in ritardo; i frame mascherati sono stati ricostruiti per pacchetti persi o in ritardo, alcuni dalla correzione d'errore del pacchetto successivo (FEC).
+Finds the routers between you and the voice server with tracert, then pings each a few times for its loss and round trips, as mtr does. It takes a minute or so.	Trova i router tra te e il server vocale con tracert, poi invia qualche ping a ciascuno per la perdita e i tempi di andata e ritorno, come fa mtr. Ci vuole circa un minuto.
+Running…	In corso…
+Run again	Esegui di nuovo
+Start	Avvia
+Copy report	Copia report
+Pinging each router…	Ping di ogni router…
+Finding the routers on the way…	Ricerca dei router sul percorso…
+Address	Indirizzo
+Loss	Perdita
+Last	Ultimo
+Avg	Media
+Best	Migliore
+Worst	Peggiore
+Trace route is only available on Windows.	La traccia del percorso è disponibile solo su Windows.
+Couldn't run tracert: {}	Impossibile eseguire tracert: {}
+tracert found no route to {}.	tracert non ha trovato un percorso verso {}.
+tracert gave no output	tracert non ha prodotto output
+Debug	Debug
+Measuring…	Misurazione…
+Region:	Regione:
+Encryption:	Crittografia:
+Person	Persona
+Recv.	Ricev.
+Lost	Persi
+Late	Ritardo
+Dup.	Dupl.
+Buffer	Buffer
+Conc.	Masch.
+FEC	FEC
+kbit/s	kbit/s
+Transport	Trasporto
+Network	Rete
+Failures	Errori
+Audio out	Audio in uscita
+Video out	Video in uscita
+End-to-end encryption	Crittografia end-to-end
+Audio devices	Dispositivi audio
+Engine	Motore
+Tasks	Attività
+Timers, how late	Timer, ritardo
+Task	Attività
+Timer	Timer
+Turns · mean · max · slow	Turni · media · max · lenti
+Audio in	Audio in entrata
+E2EE	E2EE
+Search fields and tables	Cerca campi e tabelle
+Protocol:	Protocollo:
+Local address:	Indirizzo locale:
+Address the server sees:	Indirizzo visto dal server:
+Transport encryption:	Crittografia del trasporto:
+Audio codec:	Codec audio:
+Audio SSRC:	SSRC audio:
+Packets out:	Pacchetti in uscita:
+Packets in:	Pacchetti in entrata:
+Packets sent:	Pacchetti inviati:
+Packets received:	Pacchetti ricevuti:
+Bytes sent:	Byte inviati:
+Bytes received:	Byte ricevuti:
+RTCP packets received:	Pacchetti RTCP ricevuti:
+Last receiver report:	Ultimo receiver report:
+Undecryptable packets:	Pacchetti non decifrabili:
+Audio DAVE dropped:	Audio scartato da DAVE:
+Send errors:	Errori di invio:
+Speaker underruns:	Svuotamenti altoparlanti:
+Microphone overruns:	Audio microfono perso:
+Encoder bitrate:	Bitrate dell'encoder:
+Speaking:	Parlando:
+Studio mode:	Modalità studio:
+Forward error correction:	Correzione d'errore (FEC):
+Frames encoded:	Fotogrammi codificati:
+Frames dropped:	Fotogrammi scartati:
+Frames sent:	Fotogrammi inviati:
+Keyframes sent:	Keyframe inviati:
+Keyframe requests (PLI/FIR):	Richieste di keyframe (PLI/FIR):
+NACKs received:	NACK ricevuti:
+Protocol version:	Versione del protocollo:
+Group ready:	Gruppo pronto:
+Epoch:	Epoca:
+People in the group:	Persone nel gruppo:
+Encrypt failures:	Errori di cifratura:
+Audio decrypt failures:	Errori di decifratura audio:
+Video decrypt failures:	Errori di decifratura video:
+Microphone:	Microfono:
+Speakers:	Altoparlanti:
+Sample rate:	Frequenza di campionamento:
+Noise suppression:	Soppressione del rumore:
+Echo cancellation:	Cancellazione dell'eco:
+Windows effects:	Effetti di Windows:
+Voice detected:	Voce rilevata:
+BACKCORD version:	Versione di BACKCORD:
+GPU encoding for streams:	Codifica GPU per le dirette:
+Buffered:	In buffer:
+Buffer target:	Obiettivo del buffer:
+Rebuffers:	Ribufferizzazioni:
+Bytes	Byte
+Buf.	Buf.
+Target	Obiettivo
+Rebuf.	Ribuf.
+Yes	Sì
+No	No
+On	Attivo
+Echo canceller	Cancellatore d'eco
+Echo canceller and leftover turned down	Cancellatore d'eco e residuo abbassato
+{} ms ago	{} ms fa
+{}/s	{}/s
+Over about the last ten seconds: how many turns each task took, their mean and longest time, and how many took 10 ms or more; for timers, how late they fired.	Negli ultimi dieci secondi circa: quanti turni ha fatto ogni attività, il tempo medio e il più lungo, e quanti hanno richiesto 10 ms o più; per i timer, quanto in ritardo sono scattati.
+Since each person was first heard on this connection. Buf. is the audio waiting to play and Target what the buffer aims to keep, which grows when packets come late (Rebuf.); concealed frames were made up for packets lost or late, some from the next packet's error correction (FEC).	Da quando ogni persona è stata sentita la prima volta su questa connessione. Buf. è l'audio in attesa di essere riprodotto e Obiettivo quanto il buffer cerca di tenere, che cresce quando i pacchetti arrivano in ritardo (Ribuf.); i fotogrammi mascherati sono stati ricostruiti per pacchetti persi o in ritardo, alcuni dalla correzione d'errore del pacchetto successivo (FEC).
+Decoder:	Decoder:
+Decoded:	Decodificati:
+Shown:	Mostrati:
+Freezes:	Blocchi dell'immagine:
+Decode errors:	Errori di decodifica:
+Video bitrate:	Bitrate del video:
+Received:	Ricevuti:
+Packets lost:	Pacchetti persi:
+Packets recovered (RTX):	Pacchetti recuperati (RTX):
+Jitter:	Jitter:
+Longest gap between packets:	Pausa più lunga tra pacchetti:
+Frames received:	Fotogrammi ricevuti:
+Keyframes received:	Keyframe ricevuti:
+Undecryptable frames:	Fotogrammi non decifrabili:
+Keyframe requests sent (PLI):	Richieste di keyframe inviate (PLI):
+NACKs sent:	NACK inviati:
+{} fps	{} fps
+{} ({} packets)	{} ({} pacchetti)
+Input level:	Livello in ingresso:
+Sent level:	Livello inviato:
+{} dBFS (peak {})	{} dBFS (picco {})
+Level:	Livello:
+dBFS	dBFS
+Sends refused, buffers full:	Invii rifiutati, buffer pieni:
+Receive errors:	Errori di ricezione:
+UDP dropped on receipt (whole system):	UDP scartati in ricezione (tutto il sistema):
+UDP to closed ports (whole system):	UDP verso porte chiuse (tutto il sistema):
+Device health	Stato dei dispositivi
+Playback:	Riproduzione:
+Capture:	Acquisizione:
+{} · {} Hz · buffer {} ms · latency {} ms · opened {}×	{} · {} Hz · buffer {} ms · latenza {} ms · aperto {} volte
+{} · {} Hz · buffer {} ms · latency {} ms · opened {}× · first sound after {} ms	{} · {} Hz · buffer {} ms · latenza {} ms · aperto {} volte · primo suono dopo {} ms
+Camera stages	Fasi della videocamera
+Stream stages	Fasi della diretta
+Stage	Fase
+As it reaches you, measured each second: the size decoded, frames a second and the bitrate of the video alone. A freeze is a picture shown 200 ms or more after the last, and three times the usual gap; packets lost are those given up on after asking again (NACK); counts are since the video was first seen.	Come ti arriva, misurato ogni secondo: la dimensione decodificata, i fotogrammi al secondo e il bitrate del solo video. Un blocco è un'immagine mostrata 200 ms o più dopo la precedente, e a tre volte la pausa abituale; i pacchetti persi sono quelli abbandonati dopo averli richiesti (NACK); i conteggi partono da quando il video è stato visto la prima volta.
+The encoder aims where the congestion controller says: lower when the server's receiver reports show loss or a growing round trip, or its estimate (REMB) is lower. The stages are timed over about the last ten seconds; picture to sent runs from when the picture reached BACKCORD to its frame's last packet sent.	L'encoder punta dove dice il controllo della congestione: più in basso quando i receiver report del server mostrano perdite o un round trip in crescita, o la sua stima (REMB) è più bassa. Le fasi sono cronometrate sugli ultimi dieci secondi circa; dall'immagine all'invio va da quando l'immagine raggiunge BACKCORD all'invio dell'ultimo pacchetto del suo fotogramma.
+DevTools	DevTools
+Nothing yet.	Ancora niente.
+The newest {} of {}	I più recenti {} di {}
+No properties.	Nessuna proprietà.
+Location	Posizione
+Time	Ora
+No payload: it came while DevTools was closed, or it's binary (DAVE's keys are never kept).	Nessun payload: è arrivato mentre DevTools era chiuso, o è binario (le chiavi DAVE non vengono mai conservate).
+Way	Verso
+Seq · op	Seq · op
+Size	Dimensione
+Error:	Errore:
+Rate limit bucket {}: {} left	Bucket del rate limit {}: ne restano {}
+Request headers	Header della richiesta
+Response headers	Header della risposta
+Request body	Corpo della richiesta
+Response body	Corpo della risposta
+Method	Metodo
+Route	Percorso
+Status	Stato
+Rate limit	Rate limit
+Session	Sessione
+Account:	Account:
+Connected to Discord:	Connesso a Discord:
+Preview:	Anteprima:
+Guilds and channels	Server e canali
+Servers:	Server:
+Server channels:	Canali dei server:
+Conversations:	Conversazioni:
+Direct messages:	Messaggi diretti:
+Unread conversations:	Conversazioni non lette:
+Open conversation:	Conversazione aperta:
+Messages in it:	Messaggi caricati:
+Members in it:	Membri caricati:
+Typing now:	Stanno scrivendo:
+People	Persone
+Friends:	Amici:
+Friend requests:	Richieste di amicizia:
+Blocked:	Bloccati:
+Pictures held:	Immagini in memoria:
+Call	Chiamata
+Phase:	Fase:
+Call:	Chiamata:
+People in it:	Persone presenti:
+Muted:	Silenziato:
+Deafened:	Audio disattivato:
+End-to-end encrypted:	Crittografia end-to-end:
+Streams watched:	Stream guardati:
+Sync read states:	Sincronizza i letti:
+Ping on reply:	Menziona nelle risposte:
+Strip tracking from links:	Rimuovi il tracciamento dai link:
+Show hidden channels:	Mostra i canali nascosti:
+Hide blocked:	Nascondi i bloccati:
+Anti-disconnect:	Anti-disconnessione:
+Auto unmute:	Riattiva il microfono in automatico:
+Events:	Eventi:
+Gateway messages:	Messaggi del gateway:
+Requests:	Richieste:
+Payloads held:	Payload in memoria:
+Memory in use:	Memoria in uso:
+DevTools and memory	DevTools e memoria
+Assigned in READY; {} server experiments came as well. Discord names them only by their hash.	Assegnati in READY; sono arrivati anche {} esperimenti dei server. Discord li indica solo con il loro hash.
+Hash	Hash
+Bucket	Bucket
+Revision	Revisione
+Population	Popolazione
+Override	Override
+Dispatcher	Dispatcher
+Stores	Store
+Experiments	Esperimenti
+Impressions	Visualizzazioni
+Resume	Riprendi
+Search by event name	Cerca per nome evento
+Search by route	Cerca per percorso
+Search the stores	Cerca negli store
+Search by hash	Cerca per hash
+Kept in memory only, never sent or saved; secrets are hidden.	Tenuto solo in memoria, mai inviato né salvato; i segreti sono nascosti.
+failed	fallita
+Playground	Playground
+Search by style or drawing	Cerca per stile o disegno
+Type scale	Scala tipografica
+Attachment pages	Pagine degli allegati

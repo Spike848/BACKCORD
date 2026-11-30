@@ -113,7 +113,7 @@ fn tile<'a>(
             // its tile.
             container(
                 text(label)
-                    .size(11)
+                    .size(12)
                     .line_height(1.2)
                     .color(theme.text)
                     .wrapping(text::Wrapping::WordOrGlyph)
@@ -195,7 +195,7 @@ fn preview_face<'a>(
     let profile = shown.look.profile();
     let none = || {
         text(backcord_iced_kit::i18n::tr("None"))
-            .size(13)
+            .size(14)
             .color(theme.muted)
             .into()
     };
@@ -213,7 +213,7 @@ fn preview_face<'a>(
                 .unwrap_or_else(|| {
                     if profile.effect.is_some() {
                         text(backcord_iced_kit::i18n::tr("Loading..."))
-                            .size(13)
+                            .size(14)
                             .color(theme.muted)
                             .into()
                     } else {
@@ -229,7 +229,7 @@ fn preview_face<'a>(
             let face = row![
                 ctx.avatar(profile.avatar.as_deref(), &profile.name, 35.0, 17.5, 1.0),
                 text(profile.name.as_str())
-                    .size(15)
+                    .size(16)
                     .font(BOLD)
                     .color(theme.text)
                     .wrapping(text::Wrapping::None),
@@ -263,13 +263,13 @@ pub(super) fn view<'a>(
     let height = HEIGHT.min(ctx.look.window.height - ROOM);
     let label = |words: &'static str| {
         text(backcord_iced_kit::i18n::tr(words))
-            .size(13)
+            .size(14)
             .font(SEMIBOLD)
             .color(theme.secondary)
     };
     let note = |words: &'static str| {
         text(backcord_iced_kit::i18n::tr(words))
-            .size(13)
+            .size(14)
             .color(theme.muted)
     };
     let core = ctx.state.profile_editor.as_ref();
@@ -341,7 +341,7 @@ pub(super) fn view<'a>(
             }
         }
         Wardrobe::Failed(error) => {
-            body = body.push(text(error.as_str()).size(13).color(theme.danger));
+            body = body.push(text(error.as_str()).size(14).color(theme.danger));
         }
         _ => body = body.push(note("Loading...")),
     }
@@ -377,7 +377,7 @@ pub(super) fn view<'a>(
                 move |_| rounded(sunken, 8)
             }),
         text(name)
-            .size(15)
+            .size(16)
             .font(SEMIBOLD)
             .color(theme.text)
             .wrapping(text::Wrapping::WordOrGlyph),
@@ -419,11 +419,11 @@ pub(super) fn view<'a>(
         .wide(38.0),
     });
     if let Some(error) = core.and_then(|core| core.wear_error.as_deref()) {
-        side = side.push(text(error).size(13).color(theme.danger));
+        side = side.push(text(error).size(14).color(theme.danger));
     } else if core.is_some_and(|core| core.wear_saved) {
         side = side.push(
             text(backcord_iced_kit::i18n::tr("Saved on your profile."))
-                .size(13)
+                .size(14)
                 .color(theme.secondary),
         );
     }
@@ -538,7 +538,7 @@ fn confirmation<'a>(
             text(backcord_iced_kit::i18n::tr(
                 "Discord saves it at once, and everyone sees it."
             ))
-            .size(13)
+            .size(14)
             .color(theme.muted),
             row![
                 Space::new().width(Length::Fill),

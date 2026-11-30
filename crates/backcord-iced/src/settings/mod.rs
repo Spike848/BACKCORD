@@ -837,7 +837,7 @@ impl<'a> Page<'a> {
         let header = column![
             row![
                 text(section.title())
-                    .size(15)
+                    .size(16)
                     .font(BOLD)
                     .color(theme.text)
                     .width(Length::Fill),
@@ -918,7 +918,7 @@ impl<'a> Page<'a> {
         let linked = self.linked();
         let mut names = column![
             text(account.name.as_str())
-                .size(15)
+                .size(16)
                 .font(BOLD)
                 .color(theme.text)
                 .wrapping(text::Wrapping::None)
@@ -929,7 +929,7 @@ impl<'a> Page<'a> {
             names = names.push(
                 button(
                     row![
-                        text(backcord_iced_kit::i18n::tr("Edit Profile")).size(13),
+                        text(backcord_iced_kit::i18n::tr("Edit Profile")).size(14),
                         self.cx.look.glyph(Icon::Pencil, 12, theme.muted)
                     ]
                     .spacing(4)

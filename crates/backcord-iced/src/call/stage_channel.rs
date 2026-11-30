@@ -159,7 +159,7 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
         let words: Element<'_, Message> = match &shown.topic {
             Some(topic) => column![
                 text(topic.clone())
-                    .size(15)
+                    .size(16)
                     .font(BOLD)
                     .color(ink)
                     .wrapping(text::Wrapping::None),

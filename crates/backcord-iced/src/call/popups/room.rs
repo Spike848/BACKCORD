@@ -158,7 +158,7 @@ pub(super) fn room_menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 ..Default::default()
             })
     };
-    let label = |words: &'static str| text(words).size(11).color(theme.muted);
+    let label = |words: &'static str| text(words).size(12).color(theme.muted);
     let mut square = stack![
         ground,
         controls::placed(bar(1.0, SIDE), SIDE / 2.0, 0.0),

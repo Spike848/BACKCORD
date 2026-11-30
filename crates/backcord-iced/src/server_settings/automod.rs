@@ -180,7 +180,7 @@ impl<'a> View<'a> {
                     .size(16)
                     .font(SEMIBOLD)
                     .color(theme.text),
-                text(tr(about(kind))).size(13).color(theme.secondary),
+                text(tr(about(kind))).size(14).color(theme.secondary),
             ]
             .spacing(2),
         )
@@ -204,7 +204,7 @@ impl<'a> View<'a> {
                     .color(theme.text)
                     .wrapping(text::Wrapping::None),
                 text(tr(rule.kind.words()))
-                    .size(13)
+                    .size(14)
                     .color(theme.secondary)
                     .wrapping(text::Wrapping::None),
             ]
@@ -533,7 +533,7 @@ impl<'a> View<'a> {
         button(
             row![
                 self.cx.look.checkbox(on, false),
-                text(label).size(15).color(theme.text)
+                text(label).size(16).color(theme.text)
             ]
             .spacing(10)
             .align_y(Alignment::Center),

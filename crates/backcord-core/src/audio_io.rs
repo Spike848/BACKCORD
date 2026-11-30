@@ -206,8 +206,103 @@ pub fn set_windows_effects(on: bool) {
     WINDOWS_EFFECTS.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-#[cfg(any(windows, feature = "discord"))]
-fn windows_effects() -> bool {
+/// The times the speakers' queue ran dry while playing, and the microphone
+/// lost audio before it was read, since BACKCORD started; only where the
+/// sound system says (Windows' WASAPI).
+pub fn glitches() -> Option<(u64, u64)> {
+    cfg!(windows).then(|| {
+        (
+            UNDERRUNS.load(std::sync::atomic::Ordering::Relaxed),
+            OVERRUNS.load(std::sync::atomic::Ordering::Relaxed),
+        )
+    })
+}
+
+/// How one of BACKCORD's sound streams finds its device, where the sound
+/// system says (Windows' WASAPI): whether it plays, how often it opened
+/// (more than once when it opened again, as on another device or after the
+/// device went away), the rate the device's session runs at, the engine's
+/// buffer and its own latency, and how long after the last opening the
+/// device first asked for sound or gave some.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Health {
+    pub output: bool,
+    pub opens: u64,
+    pub rate: u32,
+    pub buffer_ms: u32,
+    pub latency_ms: u32,
+    pub first_ms: Option<u32>,
+}
+
+type Healths = std::collections::BTreeMap<&'static str, Health>;
+static HEALTH: std::sync::LazyLock<std::sync::Mutex<Healths>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn healths() -> std::sync::MutexGuard<'static, Healths> {
+    HEALTH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Stream `name` opened on a device running at `rate`, with the engine's
+/// buffer and latency.
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only WASAPI says these")
+)]
+pub(crate) fn opened(name: &'static str, output: bool, rate: u32, buffer_ms: u32, latency_ms: u32) {
+    backcord_discord::devtools::event(
+        backcord_discord::devtools::Kind::Event,
+        "audio_device_opened",
+        "Audio",
+        &[
+            ("stream", name.to_owned()),
+            (
+                "direction",
+                if output { "output" } else { "input" }.to_owned(),
+            ),
+            ("rate", rate.to_string()),
+            ("buffer_ms", buffer_ms.to_string()),
+            ("latency_ms", latency_ms.to_string()),
+        ],
+    );
+    let mut healths = healths();
+    let health = healths.entry(name).or_default();
+    *health = Health {
+        output,
+        opens: health.opens + 1,
+        rate,
+        buffer_ms,
+        latency_ms,
+        first_ms: None,
+    };
+}
+
+/// Stream `name`'s device first asked for sound, or gave some, `after`
+/// it opened.
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only WASAPI says these")
+)]
+pub(crate) fn first(name: &'static str, after: std::time::Duration) {
+    if let Some(health) = healths().get_mut(name) {
+        health.first_ms.get_or_insert(after.as_millis() as u32);
+    }
+}
+
+/// Each sound stream's device health, by the stream's name.
+pub fn health() -> Vec<(&'static str, Health)> {
+    healths()
+        .iter()
+        .map(|(name, health)| (*name, health.clone()))
+        .collect()
+}
+
+static UNDERRUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static OVERRUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether Windows' microphone effects are let run ([`set_windows_effects`]).
+pub fn windows_effects() -> bool {
     WINDOWS_EFFECTS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -464,6 +559,33 @@ type Hear = Box<dyn FnMut(Heard<'_>) + Send>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_streams_health_counts_its_openings_and_first_sound() {
+        opened("health-test", false, 44_100, 30, 10);
+        first("health-test", std::time::Duration::from_millis(15));
+        first("health-test", std::time::Duration::from_millis(99));
+        opened("health-test", false, 48_000, 30, 10);
+        let health = health()
+            .into_iter()
+            .find(|(name, _)| *name == "health-test")
+            .map(|(_, health)| health)
+            .expect("kept");
+        assert_eq!(
+            (health.opens, health.rate, health.first_ms),
+            (2, 48_000, None)
+        );
+        first("health-test", std::time::Duration::from_millis(7));
+        let first_ms = health_of("health-test").and_then(|health| health.first_ms);
+        assert_eq!(first_ms, Some(7), "the first after the last opening");
+    }
+
+    fn health_of(name: &str) -> Option<Health> {
+        health()
+            .into_iter()
+            .find(|(named, _)| *named == name)
+            .map(|(_, health)| health)
+    }
 
     #[test]
     fn the_priority_switch_names_threads() {

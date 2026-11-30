@@ -354,7 +354,7 @@ impl<'a> View<'a> {
         } else {
             backcord_iced_kit::i18n::t(format!("Unlocks at Level {level}"))
         })
-        .size(13)
+        .size(14)
         .font(SEMIBOLD)
         .color(theme.muted);
         let mut buttons = column![action(

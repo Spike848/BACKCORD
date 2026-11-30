@@ -122,7 +122,8 @@ impl Filming {
         let (sender, started, quality) = (self.sender.clone(), self.started, self.quality);
         let mut encoder: Option<Encoder> = None;
         Box::new(move |picture: &I420<'_>| {
-            view(picture);
+            let captured = Instant::now();
+            backcord_discord::timing::time("camera: preview", || view(picture));
             // The encoder takes even sizes, and starts again at a new one.
             let size = (picture.width & !1, picture.height & !1);
             let fresh = encoder
@@ -146,14 +147,21 @@ impl Filming {
             let Some(encoder) = encoder.as_mut() else {
                 return;
             };
+            if fresh {
+                sender.set_engine(encoder.engine());
+            }
             let keyframe = sender.take_keyframe_request() || fresh;
             let pts = started.elapsed().as_micros() as u64 * CLOCK / 1_000_000;
-            match encoder.encode_picture(picture, pts, keyframe) {
+            let encoded = backcord_discord::timing::time("camera: encode", || {
+                encoder.encode_picture(picture, pts, keyframe)
+            });
+            match encoded {
                 Ok(Some(frame)) => sender.send(Frame {
                     data: frame.data.to_vec(),
                     codec: SEND_CODEC,
                     timestamp: pts as u32,
                     keyframe: frame.keyframe,
+                    captured: Some(captured),
                 }),
                 Ok(None) => {}
                 Err(error) => tracing::warn!(%error, "could not encode the camera"),
@@ -378,8 +386,17 @@ fn decode(
                     turns: frame.orientation.turns,
                     flip: frame.orientation.flip,
                 };
+                let bytes = frame.data.len();
+                let engine = decoder.engine();
                 match decoder.decode(&frame.data) {
                     Ok(Some(picture)) => {
+                        crate::video_in::camera_frame(
+                            &frame.user.to_string(),
+                            engine,
+                            bytes,
+                            picture.width,
+                            picture.height,
+                        );
                         // Each frame is decoded, building on the last, but
                         // one sooner than the limit's rate isn't shown.
                         let fps = crate::voice::receive_limit().fps;
@@ -392,11 +409,13 @@ fn decode(
                             last_shown.insert(frame.user, Instant::now());
                             count[3] += 1;
                             sink(&picture.i420(), turn);
+                            crate::video_in::camera_shown(&frame.user.to_string());
                         }
                     }
                     Ok(None) => {}
                     Err(error) => {
                         count[4] += 1;
+                        crate::video_in::camera_failed(&frame.user.to_string());
                         tracing::debug!(%error, "dropped a camera's decoder");
                         decoders.remove(&frame.user);
                         keyframes.ask(frame.user);
@@ -499,7 +518,12 @@ mod tests {
                 flip: false,
             },
         );
-        assert_eq!(feed.take(|buffer| buffer.size()), Some((4, 8)), "upright");
+        // Grown to the tile, as Discord draws it.
+        assert_eq!(
+            feed.take(|buffer| buffer.size()),
+            Some((169, 338)),
+            "upright"
+        );
         assert_eq!(
             feed.size_for(720, 1280),
             Some((190, 338)),

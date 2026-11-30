@@ -371,7 +371,7 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         text(backcord_iced_kit::i18n::tr(
             "Try the layout with sample conversations. Nothing leaves this computer."
         ))
-        .size(15)
+        .size(16)
         .color(theme.secondary)
         .align_x(Alignment::Center)
         .width(Length::Fill),
@@ -788,7 +788,7 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
                 text(backcord_iced_kit::i18n::tr(
                     "Anyone with your token can use your account. Paste it only here, and never share it."
                 ))
-                .size(13)
+                .size(14)
                 .color(theme.secondary)
                 .width(Length::Fill),
                 action(
@@ -836,7 +836,7 @@ fn qr_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         (None, Some(_), _) => column![
             cx.look.glyph(Icon::Check, 40, theme.live),
             text(backcord_iced_kit::i18n::tr("Scanned"))
-                .size(15)
+                .size(16)
                 .font(BOLD)
                 .color(theme.text),
         ]
@@ -977,7 +977,7 @@ fn saved_accounts<'a>(cx: Ctx<'a>, open: bool) -> Element<'a, Message> {
                 32.0
             )),
             text(saved.name.as_str())
-                .size(15)
+                .size(16)
                 .font(BOLD)
                 .color(theme.text)
                 .wrapping(text::Wrapping::None)
@@ -1093,7 +1093,7 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                             "Anyone with your token can use your account. Paste it only \
                              here, and never share it."
                         )
-                        .size(13)
+                        .size(14)
                         .color(theme.secondary)
                         .width(Length::Fill),
                     ]
@@ -1105,7 +1105,7 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         Some(DiscordLink::Mfa { error, .. }) => {
             let mut panel = column![
                 text("Codice di verifica")
-                    .size(17)
+                    .size(18)
                     .font(BOLD)
                     .color(theme.text),
                 text(
@@ -1140,14 +1140,14 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 .into()
         }
         Some(DiscordLink::Checking) => text("Accesso in corso...")
-            .size(15)
+            .size(16)
             .color(theme.secondary)
             .into(),
         Some(DiscordLink::Captcha(_)) => column![
             text(backcord_iced_kit::i18n::tr(
                 "Solve the captcha in your browser"
             ))
-            .size(17)
+            .size(18)
             .font(BOLD)
             .color(theme.text),
             text(
@@ -1182,7 +1182,7 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 (None, Some(_)) => column![
                     ctx.look.glyph(Icon::Check, 40, theme.live),
                     text(backcord_iced_kit::i18n::tr("Scanned"))
-                        .size(15)
+                        .size(16)
                         .font(BOLD)
                         .color(theme.text),
                 ]
@@ -1217,7 +1217,7 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             row![
                 square,
                 column![
-                    text(heading).size(17).font(BOLD).color(theme.text),
+                    text(heading).size(18).font(BOLD).color(theme.text),
                     text(words)
                         .size(14)
                         .color(theme.secondary)
@@ -1285,7 +1285,7 @@ fn matrix_form<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     if let Some(notice) = &state.notice {
         form = form.push(
             text(backcord_iced_kit::i18n::t(notice))
-                .size(15)
+                .size(16)
                 .color(theme.danger)
                 .width(Length::Fill),
         );
@@ -1305,7 +1305,7 @@ fn matrix_form<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         text(backcord_iced_kit::i18n::tr(
             "Sign in with your Matrix password. Single sign-on isn't available yet.",
         ))
-        .size(13)
+        .size(14)
         .color(theme.muted)
         .width(Length::Fill),
     )
@@ -1392,7 +1392,7 @@ pub fn verify_banner<'a>(cx: Ctx<'a>) -> Option<Element<'a, Message>> {
 /// The card's heading.
 fn title<'a>(theme: &Theme, words: &'a str) -> Element<'a, Message> {
     text(words)
-        .size(26)
+        .size(24)
         .font(BOLD)
         .color(theme.text)
         .align_x(Alignment::Center)

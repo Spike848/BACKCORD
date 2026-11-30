@@ -157,6 +157,8 @@ pub struct App {
     pub video: Arc<video::Shared>,
     /// The call's own state: what's large, what's open, the corner.
     pub call: crate::call::Call,
+    /// The DevTools panel, F12's (`devtools.rs`).
+    pub devtools: crate::devtools::DevTools,
     /// What the screens' updates asked of the root, and whether they
     /// changed what the window shows: `settle` takes them after each
     /// message.
@@ -359,6 +361,7 @@ impl App {
             person: Default::default(),
             video: Default::default(),
             call: Default::default(),
+            devtools: Default::default(),
             requests: Vec::new(),
             dirty: false,
             focus_asked: false,
@@ -485,6 +488,7 @@ impl App {
             Message::Control(command) => crate::control_file::control(self, &command),
             Message::Timeline(event) => crate::timeline::update(self, event),
             Message::DismissNotice => crate::banners::dismiss_notice(self),
+            Message::DevTools(event) => crate::devtools::update(self, event),
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),
             Message::Members(event) => crate::members::update(self, event),
             Message::Rail(event) => crate::rail::update(self, event),

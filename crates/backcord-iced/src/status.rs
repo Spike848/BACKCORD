@@ -486,7 +486,7 @@ impl<'a> View<'a> {
                 .font(BOLD)
                 .color(theme.secondary),
             crate::elide::elide(playing.name.as_str())
-                .size(15)
+                .size(16)
                 .font(crate::fonts::SEMIBOLD)
                 .color(theme.text),
         ]
@@ -534,7 +534,7 @@ impl<'a> View<'a> {
         let line = row![
             self.cx.look.glyph(Icon::Users, 18, theme.secondary),
             text(backcord_iced_kit::i18n::tr("Switch Accounts"))
-                .size(15)
+                .size(16)
                 .color(theme.secondary)
                 .width(Length::Fill),
             self.cx.look.glyph(
@@ -578,7 +578,7 @@ impl<'a> View<'a> {
                 24.0
             )),
             text(saved.name.as_str())
-                .size(15)
+                .size(16)
                 .color(theme.secondary)
                 .wrapping(text::Wrapping::None)
                 .width(Length::Fill),
@@ -611,7 +611,7 @@ impl<'a> View<'a> {
         line = line
             .push(
                 text(name)
-                    .size(15)
+                    .size(16)
                     .color(theme.secondary)
                     .width(Length::Fill),
             )
@@ -650,7 +650,7 @@ impl<'a> View<'a> {
         let theme = self.cx.look.theme;
         let mut words = column![
             text(name)
-                .size(15)
+                .size(16)
                 .font(if checked { BOLD } else { iced::Font::default() })
                 .color(if checked { theme.text } else { theme.secondary })
         ]

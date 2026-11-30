@@ -36,7 +36,9 @@ struct Header {
     capacity: u32,
     /// The middle slot's index, with [`FRESH`].
     middle: AtomicU32,
-    _reserved: u32,
+    /// The size the UI shows frames at, as [`shown_word`] packs it; 0
+    /// while it shows them as they come.
+    shown: AtomicU32,
     /// Each slot's frame size, as width and height in pixels.
     sizes: [[AtomicU32; 2]; SLOTS as usize],
     /// When each slot's frame shows in a video file, in milliseconds.
@@ -65,6 +67,21 @@ static TELL: OnceLock<fn()> = OnceLock::new();
 )]
 pub(crate) fn tell_each_frame(tell: fn()) {
     let _ = TELL.set(tell);
+}
+
+/// Set in [`Header::shown`] while frames shouldn't be made larger than
+/// they come.
+const KEPT_SMALL: u32 = 1 << 31;
+
+/// A size shown, packed: width in bits 16 to 30, height below.
+fn shown_word(size: Option<(u32, u32)>, grow: bool) -> u32 {
+    let Some((width, height)) = size
+        .filter(|&(width, height)| (1..=0x7fff).contains(&width) && (1..=0xffff).contains(&height))
+    else {
+        return 0;
+    };
+    let small = if grow { 0 } else { KEPT_SMALL };
+    small | width << 16 | height
 }
 
 /// The largest frame `width` by `height` RGBA pixels fit in.
@@ -237,6 +254,16 @@ impl Frames {
             .take();
     }
 
+    /// The UI shows the frames at `size` in the window's pixels, larger
+    /// than they come too where `grow`, so the worker makes them at that
+    /// size, as Discord draws a call's video; or as they come (None).
+    pub fn show_at(&self, size: Option<(u32, u32)>, grow: bool) {
+        self.mapping
+            .header()
+            .shown
+            .store(shown_word(size, grow), Ordering::Relaxed);
+    }
+
     /// Calls `show` with the newest frame's width, height and RGBA pixels,
     /// if one arrived since the last call.
     pub fn take<T>(&self, show: impl FnOnce(u32, u32, &[u8]) -> T) -> Option<T> {
@@ -285,6 +312,16 @@ impl Writer {
             mapping: Mapping::open(&file)?,
             back: 0,
         })
+    }
+
+    /// The size the UI shows frames at, and whether they may be made
+    /// larger than they come; none while it takes them as they come.
+    pub fn shown(&self) -> Option<((u32, u32), bool)> {
+        let word = self.mapping.header().shown.load(Ordering::Relaxed);
+        (word != 0).then_some((
+            ((word >> 16) & 0x7fff, word & 0xffff),
+            word & KEPT_SMALL == 0,
+        ))
     }
 
     /// The largest frame, in pixels, that fits.
@@ -358,6 +395,15 @@ mod tests {
         // A video's frames carry their time.
         writer.write_timed(1, 1, 1234, |pixels| pixels.fill(0));
         assert_eq!(frames.take_timed(|_, _, _| ()), Some(((), 1234)));
+
+        // The size the UI shows them at reaches the worker.
+        assert_eq!(writer.shown(), None);
+        frames.show_at(Some((1720, 968)), true);
+        assert_eq!(writer.shown(), Some(((1720, 968), true)));
+        frames.show_at(Some((640, 360)), false);
+        assert_eq!(writer.shown(), Some(((640, 360), false)));
+        frames.show_at(None, true);
+        assert_eq!(writer.shown(), None);
 
         drop((writer, frames));
         assert!(!path.exists(), "gone once both let go");

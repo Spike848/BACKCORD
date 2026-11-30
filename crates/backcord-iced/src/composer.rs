@@ -864,7 +864,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         if look.encrypted {
             line = line.push(ctx.look.glyph(Icon::Lock, 12, muted));
         }
-        line = line.push(text(look.hint).size(13).color(muted));
+        line = line.push(text(look.hint).size(14).color(muted));
         container(line)
             .height(HINT)
             .padding(Padding::ZERO.left(4))
@@ -1092,7 +1092,7 @@ pub fn reply_bar_for<'a>(
     let toggle = button(
         container(
             text(if reply.ping { "@ On" } else { "@ Off" })
-                .size(13)
+                .size(14)
                 .font(BOLD)
                 .color(ink),
         )
@@ -1176,7 +1176,7 @@ fn request_bar<'a>(ctx: crate::ctx::Ctx<'a>, title: &str) -> Element<'a, Message
     let ground = theme.field;
     let words = column![
         text(title.to_owned())
-            .size(15)
+            .size(16)
             .font(BOLD)
             .color(theme.text)
             .wrapping(text::Wrapping::None),

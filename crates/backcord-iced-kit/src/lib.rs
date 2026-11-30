@@ -27,6 +27,7 @@ pub mod style;
 pub mod theme;
 pub mod tile;
 pub mod timer;
+pub mod typography;
 pub mod viewer;
 pub mod widgets;
 

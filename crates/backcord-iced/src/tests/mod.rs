@@ -491,6 +491,7 @@ mod calls;
 mod cards;
 mod channel_settings;
 mod chat_export;
+mod devtools;
 mod dialogs;
 mod dm_folders;
 mod editor;

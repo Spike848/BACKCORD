@@ -2044,11 +2044,34 @@ impl Discord {
         options: crate::api::Sending<'_>,
         files: Vec<(String, Vec<u8>)>,
     ) -> Result<Message> {
-        let uploads = self.upload(channel, files).await?;
+        let started = std::time::Instant::now();
+        let attachments = files.len();
+        let uploads = self.upload(channel, files).await;
+        let uploads = match uploads {
+            Ok(uploads) => uploads,
+            Err(error) => {
+                message_failed(channel, &error);
+                return Err(error);
+            }
+        };
         let sent = self
             .api
             .send(server(guild), channel, content, options, &uploads)
             .await;
+        match &sent {
+            Ok(_) => crate::devtools::event(
+                crate::devtools::Kind::Event,
+                "message_sent",
+                "Composer",
+                &[
+                    ("channel_id", channel.to_owned()),
+                    ("length", content.chars().count().to_string()),
+                    ("attachments", attachments.to_string()),
+                    ("ms", started.elapsed().as_millis().to_string()),
+                ],
+            ),
+            Err(error) => message_failed(channel, error),
+        }
         if sent.is_err() {
             self.discard(&uploads).await;
         }
@@ -5652,4 +5675,17 @@ async fn follow_spotify(
             changed = accounts.changed() => if changed.is_err() { return },
         }
     }
+}
+
+/// A message to `channel` that Discord didn't take, for DevTools.
+fn message_failed(channel: &str, error: &anyhow::Error) {
+    crate::devtools::event(
+        crate::devtools::Kind::Event,
+        "message_failed",
+        "Composer",
+        &[
+            ("channel_id", channel.to_owned()),
+            ("error", format!("{error:#}")),
+        ],
+    );
 }

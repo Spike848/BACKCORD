@@ -411,7 +411,7 @@ impl<'a> View<'a> {
                 .wrapping(text::Wrapping::None),
             column![
                 text(backcord_iced_kit::i18n::tr("Ban Reason"))
-                    .size(15)
+                    .size(16)
                     .font(MEDIUM)
                     .color(theme.text),
                 text(
@@ -419,7 +419,7 @@ impl<'a> View<'a> {
                         .as_deref()
                         .unwrap_or(backcord_iced_kit::i18n::tr("No reason provided")),
                 )
-                .size(13)
+                .size(14)
                 .color(theme.muted),
             ]
             .spacing(4),
@@ -634,7 +634,7 @@ impl<'a> View<'a> {
                     .width(Length::Fill)
                     .clip(true),
                 text(time)
-                    .size(13)
+                    .size(14)
                     .color(theme.muted)
                     .wrapping(text::Wrapping::None),
             ]
@@ -682,7 +682,7 @@ impl<'a> View<'a> {
                 );
                 for item in &line.items {
                     lines = lines.push(
-                        container(text(item.as_str()).size(13).color(theme.muted)).padding(
+                        container(text(item.as_str()).size(14).color(theme.muted)).padding(
                             Padding {
                                 left: ITEM_INDENT,
                                 ..Padding::ZERO
@@ -738,7 +738,7 @@ fn empty<'a>(theme: &Theme, heading: &'a str, words: &'a str) -> Element<'a, Mes
     container(
         column![
             text(heading)
-                .size(17)
+                .size(18)
                 .font(BOLD)
                 .color(theme.text)
                 .width(Length::Fill)

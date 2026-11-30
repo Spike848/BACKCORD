@@ -430,11 +430,11 @@ pub fn view<'a>(
         for &style in styles {
             let cell = column![
                 text(style.face())
-                    .size(15)
+                    .size(16)
                     .font(crate::fonts::BOLD)
                     .color(theme.text),
                 backcord_iced_kit::elide::elide(style.label())
-                    .size(11)
+                    .size(12)
                     .color(theme.secondary),
             ]
             .spacing(3)

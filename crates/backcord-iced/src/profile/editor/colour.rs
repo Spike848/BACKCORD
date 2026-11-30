@@ -89,7 +89,7 @@ pub(super) fn banner_colour<'a>(
     if wrong {
         head = head.push(
             text(backcord_iced_kit::i18n::tr("Not a colour"))
-                .size(13)
+                .size(14)
                 .color(theme.danger),
         );
     }

@@ -385,9 +385,64 @@ fn someones_tile_right_clicked_sets_their_volume_and_keeps_it() {
     assert!(stored().is_empty());
 }
 
+/// The call's details are at most `width` wide and inside the window, and
+/// every text in them inside them: none spills past their edge, however
+/// long.
+fn assert_texts_inside(app: &App, width: f32) {
+    use iced_test::{Simulator, selector::Candidate};
+    let window = Rectangle::with_size(app.shell.frame);
+    let mut ui = Simulator::with_size(iced::Settings::default(), window.size(), app.view());
+    let (debug, popout) = (
+        iced::widget::Id::new(crate::call::details::DEBUG_CARD),
+        iced::widget::Id::new(crate::call::details::LINK_CARD),
+    );
+    let mut card = None;
+    let mut texts: Vec<(String, Rectangle)> = Vec::new();
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        match candidate {
+            Candidate::Container {
+                id: Some(id),
+                bounds,
+                ..
+            } if *id == debug || *id == popout => card = Some(bounds),
+            Candidate::Text {
+                content, bounds, ..
+            } if card.is_some() => texts.push((content.to_owned(), bounds)),
+            _ => {}
+        }
+        None::<()>
+    });
+    let card = card.expect("the call's details");
+    assert!(
+        card.width <= width + 0.5,
+        "{} wide, at most {width}",
+        card.width
+    );
+    assert!(
+        card.x >= window.x && card.x + card.width <= window.width + 0.5,
+        "{card:?} in {window:?}"
+    );
+    let inside = |bounds: &Rectangle| {
+        bounds.x >= card.x - 0.5 && bounds.x + bounds.width <= card.x + card.width + 0.5
+    };
+    // The card's own texts come after it, and lie where it does.
+    let mine: Vec<_> = texts
+        .iter()
+        .filter(|(_, bounds)| bounds.y >= card.y && bounds.y < card.y + card.height)
+        .filter(|(_, bounds)| bounds.x < card.x + card.width && bounds.x + bounds.width > card.x)
+        .collect();
+    assert!(!mine.is_empty(), "texts in the card");
+    for (content, bounds) in mine {
+        assert!(
+            inside(bounds),
+            "{content:?} at {bounds:?} spills out of {card:?}"
+        );
+    }
+}
+
 #[test]
 fn the_signal_opens_the_connections_details_with_their_tabs() {
-    use crate::call::{LinkEvent, LinkTab};
+    use crate::call::{DebugTab, LinkEvent, LinkTab};
     let (mut app, _folder, _) = in_call();
     assert!(
         !crate::call::details::link_measured(app.ctx()),
@@ -407,8 +462,133 @@ fn the_signal_opens_the_connections_details_with_their_tabs() {
             sent_kbps: 3812,
             keyframe_requests: 2,
             resent: 5,
+            pacing: Some(voice::Pacing {
+                target_kbps: 4000,
+                sending_kbps: Some(3900),
+                received_kbps: Some(3700),
+                estimate_kbps: Some(6000),
+                lost: Some(3),
+                round_trip_ms: Some(48),
+                lowest_ms: Some(40),
+            }),
         }),
+        incoming: vec![voice::IncomingVideo {
+            user: "8".into(),
+            stream: false,
+            width: 1280,
+            height: 720,
+            fps: 30,
+            kbps: 2100,
+            decoded: Some(voice::Decoded {
+                decoder: "FFmpeg H264".into(),
+                shown_fps: 24,
+                errors: 1,
+                freezes: 2,
+                freeze_ms: 650,
+            }),
+            inbound: Some(backcord_core::backcord_discord::inbound::InboundStats {
+                codec: "H264".into(),
+                packets: 990,
+                lost: 10,
+                jitter_ms: 4,
+                gap_ms: 180,
+                nacks: 3,
+                nacked: 12,
+                ..Default::default()
+            }),
+        }],
         server: Some("c-mxp06-1a2b3c4d.discord.media:443".into()),
+        sent_kbps: Some(4200),
+        received_kbps: Some(2300),
+        camera: Some(voice::Pacing {
+            target_kbps: 900,
+            sending_kbps: Some(850),
+            ..voice::Pacing::default()
+        }),
+        speakers: vec![voice::SpeakerAudio {
+            user: "8".into(),
+            received: 998,
+            lost: 2,
+            late: 1,
+            duplicates: 0,
+            cushion_ms: 60,
+            concealed: 7,
+            recovered: 2,
+            kbps: 40,
+            bytes: 120_000,
+            buffered_ms: 40,
+            rebuffers: 3,
+            level: Some(-24),
+        }],
+        sections: vec![
+            voice::Section {
+                title: "Transport",
+                place: voice::Place::Overview,
+                lines: vec![
+                    ("Protocol:", "UDP".into()),
+                    ("Transport encryption:", "aead_aes256_gcm_rtpsize".into()),
+                    ("Audio SSRC:", "424242".into()),
+                ],
+            },
+            voice::Section {
+                title: "Failures",
+                place: voice::Place::Overview,
+                lines: vec![("Send errors:", "0".into())],
+            },
+            voice::Section {
+                title: "Audio out",
+                place: voice::Place::AudioOut,
+                lines: vec![("Encoder bitrate:", "128 kbit/s".into())],
+            },
+            voice::Section {
+                title: "Video out",
+                place: voice::Place::VideoOut,
+                lines: vec![
+                    ("Keyframes sent:", "17".into()),
+                    ("NACKs received:", "5".into()),
+                ],
+            },
+            voice::Section {
+                title: "End-to-end encryption",
+                place: voice::Place::Encryption,
+                lines: vec![("Epoch:", "4".into()), ("People in the group:", "3".into())],
+            },
+        ],
+        timings: vec![
+            voice::Timing {
+                name: "receive packet".into(),
+                count: 2_000,
+                total_us: 400_000,
+                max_us: 12_000,
+                slow: 1,
+                ..voice::Timing::default()
+            },
+            voice::Timing {
+                name: "20 ms audio tick".into(),
+                timer: true,
+                count: 500,
+                total_us: 200_000,
+                max_us: 3_000,
+                slow: 0,
+                ..voice::Timing::default()
+            },
+            voice::Timing {
+                name: "camera: encode".into(),
+                count: 300,
+                total_us: 1_500_000,
+                max_us: 9_000,
+                ..voice::Timing::default()
+            },
+            voice::Timing {
+                name: "camera: picture to sent".into(),
+                count: 300,
+                total_us: 3_000_000,
+                max_us: 25_000,
+                p50_us: Some(9_000),
+                p95_us: Some(20_000),
+                ..voice::Timing::default()
+            },
+        ],
     };
     app.client.app.state.voice.link = Some(voice::Link::new(move || stats.clone()));
     let _ = app.sync();
@@ -421,16 +601,31 @@ fn the_signal_opens_the_connections_details_with_their_tabs() {
         "Average ping:",
         "60 ms",
         "Last ping:",
-        "80 ms",
         "Voice server:",
         "Milan (c-mxp06-1a2b3c4d)",
+        "80 ms",
         "1.5%",
         "100 ms",
         "50 ms",
         "Connection",
+        "Stream",
+        "Debug",
         "Secure connection",
     ] {
         assert!(shows(&app, words), "{words}");
+    }
+    // What only the debug panel shows.
+    let debugging = [
+        "Total sent:",
+        "Bandwidth",
+        "Audio",
+        "Incoming",
+        "Trace route",
+        "Copy stats",
+        "Overview",
+    ];
+    for words in debugging {
+        assert!(!shows(&app, words), "{words} behind Debug");
     }
     assert!(!shows(&app, "Privacy"), "alone, no code to compare");
     // Someone else joins to compare it with.
@@ -459,6 +654,244 @@ fn the_signal_opens_the_connections_details_with_their_tabs() {
     ] {
         assert!(shows(&app, words), "{words}");
     }
+    assert_texts_inside(&app, crate::call::details::WIDTH);
+    // The Debug button opens the debug panel in the popout's place.
+    interact(&mut app, |ui| {
+        ui.click("Debug").expect("the debug button");
+    });
+    assert!(app.call.details.debug);
+    for words in debugging {
+        assert!(shows(&app, words), "{words} in the debug panel");
+    }
+    for words in [
+        "Total received:",
+        "4.2 Mbit/s",
+        "2.3 Mbit/s",
+        "c-mxp06-1a2b3c4d.discord.media:443",
+        "Region:",
+        "Milan",
+        "Encryption:",
+        "Back",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert!(!shows(&app, "Average ping:") || shows(&app, "Overview"));
+    assert_texts_inside(&app, crate::call::details::DEBUG_WIDTH);
+    let _ = crate::call::update(
+        &mut app,
+        Event::Link(LinkEvent::DebugTab(DebugTab::Bandwidth)),
+    );
+    for words in [
+        "Camera",
+        "Encoder target:",
+        "900 kbit/s",
+        "Sent, with resends:",
+        "850 kbit/s",
+        "Encoder output:",
+        "Server estimate (REMB):",
+        "6.0 Mbit/s",
+        "Loss in the last report:",
+        "1.2%",
+        "Lowest round trip:",
+        "40 ms",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert_texts_inside(&app, crate::call::details::DEBUG_WIDTH);
+    // The camera's stages, found by the search.
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter("stages".into())));
+    for words in [
+        "Camera stages",
+        "encode",
+        "300 · 5.0 ms · 9.0 ms · 0 slow",
+        "picture to sent",
+        "300 · 10.0 ms · 25.0 ms · 0 slow · p50 9.0 ms · p95 20.0 ms",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert!(!shows(&app, "Encoder target:"), "the rest filtered out");
+    assert_texts_inside(&app, crate::call::details::DEBUG_WIDTH);
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter(String::new())));
+    // The microphone measured lately shows its level.
+    backcord_core::backcord_discord::level::MICROPHONE_IN.note((-30.0, -20.0));
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::DebugTab(DebugTab::Audio)));
+    for words in [
+        "Input level:",
+        "-30.0 dBFS (peak -20.0)",
+        "dBFS",
+        "-24 dBFS",
+        "Person",
+        "Recv.",
+        "998",
+        "2 (0.2%)",
+        "60 ms",
+        "40 kbit/s",
+        "120.0 kB",
+        "Rebuf.",
+        "Audio out",
+        "Encoder bitrate:",
+        "128 kbit/s",
+        "Audio devices",
+        "Noise suppression:",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert_texts_inside(&app, crate::call::details::DEBUG_WIDTH);
+    let _ = crate::call::update(
+        &mut app,
+        Event::Link(LinkEvent::DebugTab(DebugTab::Encryption)),
+    );
+    for words in [
+        "End-to-end encryption",
+        "Epoch:",
+        "4",
+        "People in the group:",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert_texts_inside(&app, crate::call::details::DEBUG_WIDTH);
+    // Each video coming in, all that's measured of it.
+    let _ = crate::call::update(
+        &mut app,
+        Event::Link(LinkEvent::DebugTab(DebugTab::Incoming)),
+    );
+    for words in [
+        "Codec:",
+        "H264",
+        "Decoder:",
+        "FFmpeg H264 on the CPU",
+        "Shown:",
+        "24 fps",
+        "Freezes:",
+        "2 (650 ms)",
+        "Decode errors:",
+        "Packets lost:",
+        "10 (1.0%)",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert_texts_inside(&app, crate::call::details::DEBUG_WIDTH);
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter("nack".into())));
+    assert!(shows(&app, "NACKs sent:") && shows(&app, "3 (12 packets)"));
+    assert!(!shows(&app, "Freezes:") && !shows(&app, "Codec:"));
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter("jitter".into())));
+    assert!(shows(&app, "Jitter:") && shows(&app, "4 ms"));
+    assert!(!shows(&app, "NACKs sent:"));
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter(String::new())));
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::DebugTab(DebugTab::Engine)));
+    for words in [
+        "BACKCORD version:",
+        "Tasks",
+        "receive packet",
+        "2000 · 0.2 ms · 12.0 ms · 1 slow",
+        "Timers, how late",
+        "20 ms audio tick",
+        "500 · 0.4 ms · 3.0 ms · 0 slow",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert_texts_inside(&app, crate::call::details::DEBUG_WIDTH);
+    // The search keeps the rows whose label holds it, whatever the case,
+    // on every tab, and a section whole when its title does.
+    let _ = crate::call::update(
+        &mut app,
+        Event::Link(LinkEvent::DebugTab(DebugTab::Overview)),
+    );
+    assert!(shows(&app, "Audio SSRC:") && shows(&app, "Voice server:"));
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter("ssrc".into())));
+    assert!(shows(&app, "Audio SSRC:") && shows(&app, "424242"));
+    for gone in [
+        "Voice server:",
+        "Protocol:",
+        "Send errors:",
+        "Average ping:",
+    ] {
+        assert!(!shows(&app, gone), "{gone} filtered out");
+    }
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter("TRANSPORT".into())));
+    assert!(shows(&app, "Protocol:") && shows(&app, "Audio SSRC:"));
+    assert!(!shows(&app, "Send errors:"));
+    let _ = crate::call::update(
+        &mut app,
+        Event::Link(LinkEvent::DebugTab(DebugTab::Bandwidth)),
+    );
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter("nack".into())));
+    assert!(shows(&app, "NACKs received:") && !shows(&app, "Keyframes sent:"));
+    assert!(!shows(&app, "Encoder target:"));
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::DebugTab(DebugTab::Engine)));
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter("tick".into())));
+    assert!(shows(&app, "20 ms audio tick") && !shows(&app, "receive packet"));
+    assert_texts_inside(&app, crate::call::details::DEBUG_WIDTH);
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::DebugTab(DebugTab::Audio)));
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter("rebuf".into())));
+    assert!(shows(&app, "998"), "the table holds a column searched");
+    assert!(!shows(&app, "Encoder bitrate:"));
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter("zzz".into())));
+    assert!(!shows(&app, "998") && !shows(&app, "Encoder bitrate:"));
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter(String::new())));
+    assert!(shows(&app, "998") && shows(&app, "Encoder bitrate:"));
+    let _ = crate::call::update(
+        &mut app,
+        Event::Link(LinkEvent::DebugTab(DebugTab::TraceRoute)),
+    );
+    for words in ["Trace route to c-mxp06-1a2b3c4d.discord.media", "Start"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    // A trace's progress shows as it comes, but not an earlier trace's.
+    let mut hops = Vec::new();
+    for number in 1..=30 {
+        let mut hop = backcord_core::trace_route::Hop::new(
+            number,
+            Some(format!("2001:db8:85a3:8d3:1319:8a2e:370:{number}")),
+        );
+        hop.take(&[Some(3), None]);
+        hop.pinged = true;
+        hops.push(hop);
+    }
+    hops[0].address = Some("192.168.1.1".into());
+    let traced = backcord_core::trace_route::Trace {
+        host: "c-mxp06-1a2b3c4d.discord.media".into(),
+        hops,
+        done: true,
+        ..Default::default()
+    };
+    app.call.details.traces = 2;
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Traced(1, traced.clone())));
+    assert!(app.call.details.trace.is_none(), "an earlier trace's");
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Traced(2, traced)));
+    for words in ["192.168.1.1", "50%", "Run again", "Copy report"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    // Thirty routers scroll inside the panel, which stays in the window.
+    assert_texts_inside(&app, crate::call::details::DEBUG_WIDTH);
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::CopyStats));
+    assert!(app.call.details.stats_copied);
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::CopiedDone));
+    assert!(!app.call.details.stats_copied);
+    // In a narrow window the panel narrows, its texts still inside it.
+    let frame = app.shell.frame;
+    app.shell.frame = Size::new(420.0, frame.height);
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::DebugTab(DebugTab::Audio)));
+    assert_texts_inside(&app, 420.0 - 16.0);
+    app.shell.frame = frame;
+    // Back returns to the popout.
+    interact(&mut app, |ui| {
+        ui.click("Back").expect("the back button");
+    });
+    assert!(!app.call.details.debug);
+    assert!(shows(&app, "Debug"));
+    assert!(!shows(&app, "Copy stats"));
+    // Closing the popout leaves the debug panel too.
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Debug(true)));
+    let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter("ping".into())));
+    let _ = crate::call::update(&mut app, Event::Close);
+    assert!(!app.call.details.debug);
+    assert!(
+        app.call.details.filter.is_empty(),
+        "the search goes with it"
+    );
+    let _ = crate::call::update(&mut app, Event::Open(Popup::Link));
+    assert!(shows(&app, "Debug") && !shows(&app, "Copy stats"));
     // Closed with the pointer gone, nothing is copied out of the call.
     let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Pointed(false)));
     let _ = crate::call::update(&mut app, Event::Close);

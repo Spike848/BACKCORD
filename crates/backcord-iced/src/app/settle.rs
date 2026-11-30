@@ -79,6 +79,12 @@ impl App {
     /// Opens Settings on a section, or shows the section in Settings
     /// already open.
     pub fn open_settings(&mut self, section: Section) -> Task<Message> {
+        backcord_core::backcord_discord::devtools::event(
+            backcord_core::backcord_discord::devtools::Kind::Impression,
+            "settings_opened",
+            "Settings",
+            &[("section", format!("{section:?}"))],
+        );
         let mut cx = cx!(self);
         let settings = self.win.settings.open(|| Settings::open(&mut cx));
         let task = settings.show(section, &mut cx);
@@ -106,6 +112,21 @@ impl App {
         }
         if let Event::Reopen = event {
             return self.open_settings(self.win.settings_section);
+        }
+        if let Event::Pref(pref) = &event {
+            // The preference's name, not what it was set to.
+            let key = format!("{pref:?}");
+            let key = key
+                .split(['(', ' ', '{'])
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            backcord_core::backcord_discord::devtools::event(
+                backcord_core::backcord_discord::devtools::Kind::Event,
+                "settings_changed",
+                "Settings",
+                &[("key", key)],
+            );
         }
         let mut cx = cx!(self);
         let Some(settings) = self.win.settings.get_mut() else {

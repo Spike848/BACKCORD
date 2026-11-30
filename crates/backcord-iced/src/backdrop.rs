@@ -1131,7 +1131,7 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .into(),
         None => container(
             text(backcord_iced_kit::i18n::tr("Loading..."))
-                .size(13)
+                .size(14)
                 .color(theme.muted),
         )
         .center(Length::Fill)

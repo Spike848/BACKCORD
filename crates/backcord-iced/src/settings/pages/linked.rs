@@ -179,7 +179,7 @@ impl<'a> Page<'a> {
         let service = service_name(&found.kind);
         let mut name = row![
             text(found.name.as_str())
-                .size(15)
+                .size(16)
                 .font(BOLD)
                 .color(theme.text)
                 .wrapping(text::Wrapping::None)
@@ -193,7 +193,7 @@ impl<'a> Page<'a> {
             iced::widget::image(logo(self, &found.kind, 32))
                 .width(32)
                 .height(32),
-            container(column![name, text(service).size(13).color(theme.muted)].spacing(2))
+            container(column![name, text(service).size(14).color(theme.muted)].spacing(2))
                 .width(Length::Fill)
                 .clip(true),
             action(
@@ -311,7 +311,7 @@ impl<'a> Page<'a> {
         let t = backcord_iced_kit::i18n::t;
         let mut words = column![
             text(app.name.as_str())
-                .size(15)
+                .size(16)
                 .font(BOLD)
                 .color(theme.text)
                 .wrapping(text::Wrapping::None)
@@ -323,7 +323,7 @@ impl<'a> Page<'a> {
                     "Authorized on {}",
                     backcord_core::clock::profile_day(at / 1000)
                 )))
-                .size(13)
+                .size(14)
                 .color(theme.muted),
             );
         }

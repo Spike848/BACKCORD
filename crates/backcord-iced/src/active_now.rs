@@ -513,7 +513,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 text(backcord_iced_kit::i18n::tr(
                     "When a friend starts an activity \u{2014} like playing a game or hanging out on voice \u{2014} we'll show it here!"
                 ))
-                .size(13)
+                .size(14)
                 .color(theme.muted)
                 .width(Length::Fill)
                 .align_x(Alignment::Center),
@@ -566,11 +566,11 @@ fn active_card<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card, now: u64) -> Elemen
         face,
         column![
             elide(card.title.as_str())
-                .size(15)
+                .size(16)
                 .font(BOLD)
                 .color(theme.text),
             elide(format!("{}{since}", card.doing))
-                .size(13)
+                .size(14)
                 .color(theme.muted),
         ]
         .width(Length::Fill)
@@ -683,7 +683,7 @@ fn row_icon<'a>(
     let ground = hex(tint(named));
     container(
         text(initials(named))
-            .size(13)
+            .size(14)
             .font(BOLD)
             .color(iced::Color::WHITE),
     )

@@ -82,6 +82,7 @@ async fn cameras_in_call(
             codec: Codec::H264,
             timestamp: index as u32 * 9000,
             keyframe: index == 0,
+            captured: None,
         });
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -365,6 +366,7 @@ async fn streams_gpu_codec_until_a_viewer_cant_decode_it(
                 codec,
                 timestamp: (from + index) as u32 * 3000,
                 keyframe: index == 0,
+                captured: None,
             });
         }
     };
@@ -481,6 +483,7 @@ async fn send_recording(sender: &StreamSender, codec: Codec, from: usize, count:
             codec,
             timestamp: (from + index) as u32 * 3000,
             keyframe: index == 0,
+            captured: None,
         });
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
@@ -952,6 +955,7 @@ async fn calls_and_goes_live() {
             codec: SEND_CODEC,
             timestamp: index as u32 * 3000,
             keyframe: index == 0,
+            captured: None,
         });
         // Opus's 20 ms of silence.
         sound.send(Sound {

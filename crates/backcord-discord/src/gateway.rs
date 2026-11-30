@@ -272,10 +272,17 @@ async fn open(url: &str) -> Result<Socket> {
         header::ORIGIN,
         HeaderValue::from_static("https://discord.com"),
     );
-    let (socket, _) = timeout(IO_TIMEOUT, websocket::connect(request))
+    let (noted, started) = crate::devtools::websocket(url);
+    let opened = timeout(IO_TIMEOUT, websocket::connect(request))
         .await
-        .context("Discord's gateway didn't answer")?
-        .context("could not reach Discord's gateway")?;
+        .context("Discord's gateway didn't answer")
+        .and_then(|opened| opened.context("could not reach Discord's gateway"));
+    crate::devtools::opened(
+        noted,
+        started,
+        opened.as_ref().err().map(|error| format!("{error:#}")),
+    );
+    let (socket, _) = opened?;
     Ok(socket)
 }
 
@@ -773,6 +780,20 @@ impl Connection {
         if let Some(sequence) = message["s"].as_u64() {
             self.sequence = Some(sequence);
         }
+        if let Some(op) = message["op"].as_u64() {
+            let name = match message["t"].as_str() {
+                Some(name) if op == DISPATCH => name.to_owned(),
+                _ => crate::devtools::gateway_op(op),
+            };
+            crate::devtools::message(
+                crate::devtools::Source::Gateway,
+                name,
+                message["s"].as_u64(),
+                Some(op),
+                self.json as usize,
+                message.get("d"),
+            );
+        }
         match message["op"].as_u64() {
             Some(DISPATCH) => {
                 let event = Event::parse(message["t"].as_str().unwrap_or_default());
@@ -780,10 +801,24 @@ impl Connection {
                 match event {
                     Event::Ready => {
                         crate::startup::ready(self.wire, self.json);
+                        crate::devtools::ready(&data);
                         if let Some(token) = crate::ready::auth_token(&data) {
                             token.clone_into(&mut self.token);
                         }
                         self.session_id = data["session_id"].as_str().map(str::to_owned);
+                        crate::devtools::event(
+                            crate::devtools::Kind::Network,
+                            "gateway_ready",
+                            "Gateway",
+                            &[
+                                ("session_id", self.session_id.clone().unwrap_or_default()),
+                                (
+                                    "guilds",
+                                    data["guilds"].as_array().map_or(0, Vec::len).to_string(),
+                                ),
+                                ("bytes", self.json.to_string()),
+                            ],
+                        );
                         self.resume_url = data["resume_gateway_url"]
                             .as_str()
                             .filter(|url| secure(url))
@@ -791,6 +826,12 @@ impl Connection {
                     }
                     Event::Resumed => {
                         tracing::info!("resumed the Discord gateway session");
+                        crate::devtools::event(
+                            crate::devtools::Kind::Network,
+                            "gateway_resumed",
+                            "Gateway",
+                            &[("tries", (self.resumes + 1).to_string())],
+                        );
                         self.resumes = 0;
                     }
                     _ => {}
@@ -820,6 +861,14 @@ impl Connection {
             self.limiter.sent.push_back(Instant::now());
         }
         let payload = json!({"op": op, "d": data}).to_string();
+        crate::devtools::message(
+            crate::devtools::Source::GatewayOut,
+            crate::devtools::gateway_op(op),
+            None,
+            Some(op),
+            payload.len(),
+            Some(data),
+        );
         timeout(IO_TIMEOUT, self.socket.send(Message::text(payload)))
             .await
             .context("Discord's gateway stopped taking commands")?
@@ -862,6 +911,12 @@ impl Connection {
             return Err(lost);
         };
         tracing::info!(error = %lost, "resuming the Discord gateway session");
+        crate::devtools::event(
+            crate::devtools::Kind::Network,
+            "reconnect_attempt",
+            "Gateway",
+            &[("reason", format!("{lost:#}"))],
+        );
         let url = format!("{}{QUERY}", resume_url.trim_end_matches('/'));
         loop {
             if self.resumes >= RESUME_TRIES {

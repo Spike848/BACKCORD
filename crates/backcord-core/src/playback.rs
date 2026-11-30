@@ -177,6 +177,8 @@ impl Playback {
                 | Report::Streaming
                 | Report::Preview { .. }
                 | Report::Quality { .. }
+                | Report::Receiving { .. }
+                | Report::Traffic { .. }
                 | Report::Screen { .. },
             )) => {}
         }

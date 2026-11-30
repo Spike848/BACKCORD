@@ -197,9 +197,9 @@ impl<'a> Page<'a> {
                 violation.description
             )),
         };
-        let mut card = column![text(headline).size(15).font(BOLD).color(theme.text)].spacing(6);
+        let mut card = column![text(headline).size(16).font(BOLD).color(theme.text)].spacing(6);
         if let Some(at) = violation.at {
-            card = card.push(text(day(at)).size(13).color(theme.muted));
+            card = card.push(text(day(at)).size(14).color(theme.muted));
         }
         if !violation.actions.is_empty() {
             card = card.push(

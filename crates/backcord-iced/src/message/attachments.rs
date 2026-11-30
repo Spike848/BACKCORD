@@ -353,7 +353,9 @@ pub fn file_card<'a>(
             if !detail.is_empty() {
                 words = words.push(text(detail).size(12).color(theme.muted));
             }
-            ctx.look.glyph(Icon::File, FILE_ICON, theme.accent).into()
+            ctx.look
+                .drawn(file_icon(&attachment.name), FILE_ICON)
+                .into()
         }
     };
     let card = row![
@@ -380,4 +382,46 @@ pub fn file_card<'a>(
         .max_width(FILE_CARD_WIDTH)
         .style(move |_| crate::style::outlined(ground, edge, 8.0))
         .into()
+}
+
+/// An attachment's page, by the kind its name's extension says.
+pub(crate) fn file_icon(name: &str) -> Icon {
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" => Icon::FileArchive,
+        "pdf" => Icon::FilePdf,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "svg" | "avif"
+        | "heic" | "psd" | "ai" => Icon::FileImage,
+        "mp4" | "mkv" | "mov" | "webm" | "avi" | "wmv" | "flv" | "m4v" => Icon::FileVideo,
+        "xls" | "xlsx" | "ods" | "csv" | "tsv" | "numbers" => Icon::FileSpreadsheet,
+        "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "pages" | "log" => Icon::FileDocument,
+        "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "c" | "h" | "cpp" | "hpp" | "cs" | "java"
+        | "kt" | "go" | "rb" | "php" | "sh" | "ps1" | "bat" | "lua" | "json" | "toml" | "yaml"
+        | "yml" | "xml" | "html" | "css" | "sql" | "swift" | "zig" | "nix" => Icon::FileCode,
+        _ if chat::is_audio_file(name) => Icon::FileAudio,
+        "mid" | "midi" | "wma" | "aiff" => Icon::FileAudio,
+        _ => Icon::FileUnknown,
+    }
+}
+
+#[cfg(test)]
+mod file_icon_tests {
+    use super::*;
+
+    #[test]
+    fn a_files_page_says_its_kind() {
+        assert_eq!(file_icon("notes.PDF"), Icon::FilePdf);
+        assert_eq!(file_icon("backup.tar.gz"), Icon::FileArchive);
+        assert_eq!(file_icon("song.opus"), Icon::FileAudio);
+        assert_eq!(file_icon("main.rs"), Icon::FileCode);
+        assert_eq!(file_icon("clip.mkv"), Icon::FileVideo);
+        assert_eq!(file_icon("budget.xlsx"), Icon::FileSpreadsheet);
+        assert_eq!(file_icon("letter.docx"), Icon::FileDocument);
+        assert_eq!(file_icon("photo.jpeg"), Icon::FileImage);
+        assert_eq!(file_icon("README"), Icon::FileUnknown);
+        assert_eq!(file_icon("thing.xyz"), Icon::FileUnknown);
+    }
 }

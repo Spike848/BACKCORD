@@ -476,7 +476,7 @@ impl<'a> View<'a> {
             ));
         }
         if !found.detail.is_empty() {
-            named = named.push(elide(found.detail.as_str()).size(13).color(theme.muted));
+            named = named.push(elide(found.detail.as_str()).size(14).color(theme.muted));
         }
         let mut line = row![
             container(face).width(24).center_x(24),
@@ -486,7 +486,7 @@ impl<'a> View<'a> {
         .align_y(Alignment::Center);
         if !where_.is_empty() {
             line = line.push(
-                container(elide(where_).size(13).color(theme.muted)).width(Length::FillPortion(1)),
+                container(elide(where_).size(14).color(theme.muted)).width(Length::FillPortion(1)),
             );
         }
         if mentions > 0 {
@@ -619,7 +619,7 @@ impl<'a> View<'a> {
                     .color(theme.text)
                     .wrapping(text::Wrapping::None),
                 text(person.detail.as_str())
-                    .size(13)
+                    .size(14)
                     .color(theme.muted)
                     .wrapping(text::Wrapping::None),
             ]
@@ -732,7 +732,7 @@ impl<'a> View<'a> {
                 row![
                     tick,
                     text(backcord_iced_kit::i18n::tr("Allow Multiple Answers"))
-                        .size(15)
+                        .size(16)
                         .color(theme.text)
                 ]
                 .spacing(10)
@@ -816,7 +816,7 @@ impl<'a> View<'a> {
             true,
         )
         .id(iced::widget::Id::from(format!("poll-answer-{}", answer.id)))
-        .size(15)
+        .size(16)
         .padding(10)
         .on_input(move |text| message(Event::Poll(PollEdit::Answer { index, text })));
         let mut line = row![emoji, field].spacing(8).align_y(Alignment::Center);

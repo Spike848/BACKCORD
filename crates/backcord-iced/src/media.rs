@@ -300,7 +300,7 @@ impl<'a> crate::ctx::Ctx<'a> {
         container(
             container(
                 text(backcord_iced_kit::i18n::tr("SPOILER"))
-                    .size(13)
+                    .size(14)
                     .font(BOLD)
                     .color(Color::WHITE),
             )

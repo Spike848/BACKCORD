@@ -1420,7 +1420,7 @@ impl<'a> Page<'a> {
             }
             .to_owned()
         })
-        .size(13)
+        .size(14)
         .font(SEMIBOLD)
         .ink(move || if sending() { live } else { muted });
         let knob = theme.text;
@@ -1471,13 +1471,13 @@ impl<'a> Page<'a> {
             column![
                 row![
                     text(backcord_iced_kit::i18n::tr("Input sensitivity"))
-                        .size(13)
+                        .size(14)
                         .font(SEMIBOLD)
                         .color(theme.secondary)
                         .width(Length::Fill),
                     sending_line,
                     text(format!("{decibels} dB"))
-                        .size(13)
+                        .size(14)
                         .font(SEMIBOLD)
                         .color(theme.text),
                 ]

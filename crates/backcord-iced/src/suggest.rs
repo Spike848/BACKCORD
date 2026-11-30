@@ -387,7 +387,7 @@ pub fn suggestion_pictures(app: &App) -> Vec<String> {
 
 /// A list's heading.
 fn heading<'a>(theme: &crate::theme::Theme, label: String) -> Element<'a, Message> {
-    container(text(label).size(11).font(BOLD).color(theme.muted))
+    container(text(label).size(12).font(BOLD).color(theme.muted))
         .padding([0, 6])
         .height(HEADING)
         .align_y(Alignment::Center)
@@ -596,7 +596,7 @@ fn mention_row<'a>(
             ctx.look.glyph(Icon::Volume, 14, theme.secondary).into()
         } else {
             text(candidate.sigil().to_string())
-                .size(13)
+                .size(14)
                 .font(BOLD)
                 .color(ink)
                 .into()
@@ -630,7 +630,7 @@ fn mention_row<'a>(
                 .color(color.unwrap_or(theme.text))
                 .wrapping(text::Wrapping::None),
             text(detail)
-                .size(13)
+                .size(14)
                 .color(theme.muted)
                 .wrapping(text::Wrapping::None),
         ],

@@ -636,7 +636,7 @@ impl crate::look::Look<'_> {
             container(self.glyph(icon, 36, theme.secondary))
                 .center(80)
                 .style(move |_| rounded(raised, 40)),
-            text(heading).size(22).font(BOLD).color(theme.text),
+            text(heading).size(20).font(BOLD).color(theme.text),
             text(words)
                 .size(14)
                 .color(theme.secondary)
@@ -1224,7 +1224,7 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
             typed,
         } = self;
         let label = text(label)
-            .size(13)
+            .size(14)
             .font(MEDIUM)
             .color(theme.secondary)
             .width(Length::Fill);
@@ -1242,7 +1242,7 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
                             .collect();
                         typed(digits.parse::<u32>().unwrap_or(0).min(maximum))
                     })
-                    .size(13)
+                    .size(14)
                     .font(MEDIUM)
                     .padding([2, 6])
                     .width(48)
@@ -1264,7 +1264,7 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
                 row![
                     label,
                     input,
-                    text("%").size(13).font(MEDIUM).color(theme.text)
+                    text("%").size(14).font(MEDIUM).color(theme.text)
                 ]
                 .spacing(4)
                 .align_y(iced::Alignment::Center)
@@ -1273,7 +1273,7 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
             None => row![
                 label,
                 text(shown.unwrap_or_else(|| format!("{value}%")))
-                    .size(13)
+                    .size(14)
                     .font(MEDIUM)
                     .color(theme.text),
             ]
@@ -1393,7 +1393,7 @@ pub fn call_button<'a, M: Clone + 'a>(
     column![
         pill,
         text(label)
-            .size(13)
+            .size(14)
             .color(crate::style::faded(theme.secondary, opacity))
     ]
     .spacing(6)

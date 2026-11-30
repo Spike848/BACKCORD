@@ -191,7 +191,7 @@ pub fn message_content<'a>(
     for before in &message.history {
         content = content.push(
             text(before.as_str())
-                .size(13)
+                .size(14)
                 .font(ITALIC)
                 .color(theme.muted),
         );
@@ -663,7 +663,7 @@ fn reply_line<'a>(
             &look.body.reply,
             &reply.emoji,
             Look {
-                size: 13.0,
+                size: 14.0,
                 line_height: 18.0,
                 ink: theme.text,
             },
@@ -1021,7 +1021,7 @@ fn delivery_line<'a>(
     let mut line =
         row![
             text(words)
-                .size(13)
+                .size(14)
                 .color(if failed { theme.danger } else { theme.muted })
         ]
         .spacing(4)

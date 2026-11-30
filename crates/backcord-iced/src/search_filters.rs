@@ -619,7 +619,7 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
             pinned,
             container(
                 text(backcord_iced_kit::i18n::tr("ex. True"))
-                    .size(15)
+                    .size(16)
                     .color(theme.muted)
             )
             .padding(Padding::ZERO.left(12))
@@ -709,7 +709,7 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
         text(backcord_iced_kit::i18n::tr(
             "You have reached the maximum length for a search query."
         ))
-        .size(15)
+        .size(16)
         .color(theme.secondary),
         crate::dialog::buttons([action(
             theme,
@@ -745,7 +745,7 @@ fn labelled<'a>(
     let theme = ctx.look.theme;
     column![
         text(label).size(16).font(SEMIBOLD).color(theme.text),
-        text(sublabel).size(13).color(theme.secondary),
+        text(sublabel).size(14).color(theme.secondary),
         Space::new().height(4),
         control,
     ]
@@ -774,7 +774,7 @@ fn chooser<'a>(
         ));
     }
     if chosen.is_empty() && !open {
-        chips = chips.push(text(placeholder.clone()).size(15).color(theme.muted));
+        chips = chips.push(text(placeholder.clone()).size(16).color(theme.muted));
     }
     let chips = chips.wrap();
     let (sunken, line, accent) = (theme.sunken, theme.line, theme.accent);
@@ -814,7 +814,7 @@ fn chooser<'a>(
     )
     .on_input(|query| message(FiltersEvent::Query(query)))
     .on_submit(message(FiltersEvent::Add(0)))
-    .size(15);
+    .size(16);
     let mut list = column![search].spacing(2);
     let options = filters.options(ctx.state, server);
     if options.is_empty() {
@@ -832,7 +832,7 @@ fn chooser<'a>(
         let face: Element<'a, Message> = match &option.face {
             Some(face @ (Face::Person { .. } | Face::Channel { .. })) => option_face(ctx, face),
             _ => text(option.label.clone())
-                .size(15)
+                .size(16)
                 .font(MEDIUM)
                 .color(theme.text)
                 .into(),
@@ -899,15 +899,15 @@ fn option_face<'a>(ctx: Ctx<'a>, face: &Face) -> Element<'a, Message> {
             avatar,
         } => row![
             ctx.avatar(avatar.as_deref(), name, 20.0, 10.0, 1.0),
-            text(name.clone()).size(15).font(MEDIUM).color(theme.text),
-            text(username.clone()).size(13).color(theme.muted),
+            text(name.clone()).size(16).font(MEDIUM).color(theme.text),
+            text(username.clone()).size(14).color(theme.muted),
         ]
         .spacing(8)
         .align_y(Alignment::Center)
         .into(),
         Face::Channel { icon, name } => row![
             ctx.look.glyph(*icon, 16, theme.secondary),
-            text(name.clone()).size(15).font(MEDIUM).color(theme.text),
+            text(name.clone()).size(16).font(MEDIUM).color(theme.text),
         ]
         .spacing(8)
         .align_y(Alignment::Center)
@@ -943,7 +943,7 @@ fn dates<'a>(ctx: Ctx<'a>, filters: &'a Filters) -> Element<'a, Message> {
         let day_box = button(
             row![
                 text(day.format("%Y-%m-%d").to_string())
-                    .size(15)
+                    .size(16)
                     .color(theme.text)
                     .width(Length::Fill),
                 ctx.look.glyph(Icon::Calendar, 16, theme.secondary),

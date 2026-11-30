@@ -92,7 +92,7 @@ pub fn found_view<'a>(
         container(
             row![
                 elide(message.author.clone())
-                    .size(15)
+                    .size(16)
                     .font(SEMIBOLD)
                     .color(name_ink),
                 elide(found.when.as_str()).size(12).color(theme.muted),
@@ -110,7 +110,7 @@ pub fn found_view<'a>(
             NO_ROW,
             FIRST_PART,
             Look {
-                size: 15.0,
+                size: 16.0,
                 line_height: LINE_HEIGHT,
                 ink: theme.text,
             },
@@ -167,7 +167,7 @@ pub fn found_view<'a>(
         words = words.push(
             row![
                 ctx.look.glyph(Icon::File, 14, theme.muted),
-                elide(files.join(", ")).size(13).color(theme.muted),
+                elide(files.join(", ")).size(14).color(theme.muted),
             ]
             .spacing(6)
             .align_y(Alignment::Center),

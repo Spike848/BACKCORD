@@ -125,7 +125,7 @@ pub fn activity_card_view<'a>(
         if !line.is_empty() {
             lines = lines.push(
                 text(line.as_str())
-                    .size(13)
+                    .size(14)
                     .color(inks.ink2)
                     .wrapping(text::Wrapping::None),
             );

@@ -471,7 +471,7 @@ impl<'a> View<'a> {
             .spacing(12)
             .padding(20);
         if !prompt.text.is_empty() {
-            body = body.push(text(prompt.text).size(15).color(theme.secondary));
+            body = body.push(text(prompt.text).size(16).color(theme.secondary));
         }
         if !prompt.options.is_empty() {
             let mut options =
@@ -493,7 +493,7 @@ impl<'a> View<'a> {
                     false,
                     true,
                 )
-                .size(15)
+                .size(16)
                 .padding(10)
                 .on_input(|length| Message::Person(Event::Length(length)))
                 .on_submit(Message::Person(Event::Answer)),
@@ -514,7 +514,7 @@ impl<'a> View<'a> {
                 false,
                 !loading,
             )
-            .size(15)
+            .size(16)
             .padding(10);
             if !loading {
                 input = input

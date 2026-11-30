@@ -89,7 +89,7 @@ pub fn delete_view(focus: bool, cx: Ctx<'_>) -> Option<Element<'_, Message>> {
     };
     let mut body = column![
         text(title).size(20).font(BOLD).color(theme.text),
-        text(question).size(15).color(theme.secondary),
+        text(question).size(16).color(theme.secondary),
     ]
     .spacing(12)
     .padding(16);
@@ -155,10 +155,10 @@ pub fn leaving_view<'a>(link: Option<&'a str>, cx: Ctx<'a>) -> Option<Element<'a
             .font(BOLD)
             .color(theme.text),
         text(backcord_iced_kit::i18n::tr("This link goes to"))
-            .size(15)
+            .size(16)
             .color(theme.secondary),
         text(backcord_core::links::host(link))
-            .size(17)
+            .size(18)
             .font(BOLD)
             .color(theme.text),
         container(

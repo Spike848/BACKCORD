@@ -176,7 +176,7 @@ fn list<'a>(shown: &'a PermissionsView, cx: Ctx<'a>) -> Element<'a, Message> {
                 row![
                     mark,
                     column![
-                        text(tr(permission.title)).size(15).color(theme.text),
+                        text(tr(permission.title)).size(16).color(theme.text),
                         text(source_words(&permission.source, permission.held))
                             .size(12)
                             .color(theme.muted),

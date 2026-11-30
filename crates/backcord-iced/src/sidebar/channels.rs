@@ -449,7 +449,7 @@ impl<'a> super::View<'a> {
         let mut face = row![
             self.cx.look.glyph(icon, 20, icon_ink),
             text(label)
-                .size(15)
+                .size(16)
                 .font(MEDIUM)
                 .color(ink)
                 .width(Length::Fill)
@@ -699,7 +699,7 @@ impl<'a> super::View<'a> {
             };
             face = face.push(self.cx.look.glyph(room.icon, 20, faded(icon_ink, opacity)));
         }
-        let name = elide(room.name.as_str()).size(15).font(MEDIUM).color(ink);
+        let name = elide(room.name.as_str()).size(16).font(MEDIUM).color(ink);
         face = face.push(column![name].width(Length::Fill));
         // Someone else typing in it, as dots before its counts.
         if !room.voice && crate::typing::typing_in(&self.cx, &room.id) {
@@ -720,7 +720,7 @@ impl<'a> super::View<'a> {
             face = face.push(
                 container(
                     text(format!("{}/{limit}", room.people.len()))
-                        .size(11)
+                        .size(12)
                         .font(crate::fonts::SEMIBOLD)
                         .color(ink),
                 )
@@ -734,7 +734,7 @@ impl<'a> super::View<'a> {
             // The forum's unread posts, a bold number in the nav grey.
             face = face.push(
                 text(room.posts.as_str())
-                    .size(11)
+                    .size(12)
                     .font(BOLD)
                     .color(theme.nav_read),
             );

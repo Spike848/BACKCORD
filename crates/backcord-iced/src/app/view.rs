@@ -399,6 +399,10 @@ impl App {
         if let Some(bar) = crate::window_bar::window_bar(self) {
             layers = layers.push(column![bar, Space::new().height(Length::Fill)]);
         }
+        // DevTools over everything but the edges that resize the window.
+        if let Some(panel) = crate::devtools::view(self) {
+            layers = layers.push(panel);
+        }
         if let Some(edges) = crate::window_bar::resize_edges(self) {
             layers = layers.push(edges);
         }
@@ -412,7 +416,7 @@ impl App {
         let tip = theme.tooltip;
         let note = container(
             iced::widget::text(format!("{:.0}%", self.shell.zoom * 100.0))
-                .size(15)
+                .size(16)
                 .font(fonts::BOLD)
                 .color(theme.text),
         )
