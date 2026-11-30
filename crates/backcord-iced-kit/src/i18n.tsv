@@ -1311,6 +1311,13 @@ Until I turn it back on	Finché non lo riattivo
 Update	Aggiorna
 Update checks are turned off.	I controlli degli aggiornamenti sono disattivati.
 Upload a File	Carica un file
+Upload your message as a file	Carica il tuo messaggio come file
+Upload as File	Carica come file
+Your message is too long.	Il tuo messaggio è troppo lungo.
+Please make your message of {} characters shorter. We've set the limit at {} characters to be courteous to others.	Accorcia il tuo messaggio di {} caratteri. Abbiamo fissato il limite a {} caratteri per rispetto verso gli altri.
+{} characters remaining	{} caratteri rimanenti
+Message is too long	Messaggio troppo lungo
+Message is too long. Split Long Messages sends it in parts.	Messaggio troppo lungo. Dividi messaggi lunghi lo invia in più parti.
 Uploading...	Caricamento...
 Use permissions to customize who can do what in this category.	Usa i permessi per personalizzare chi può fare cosa in questa categoria.
 User can't talk in server until they change their member name	L'utente non può parlare nel server finché non cambia il nome del membro

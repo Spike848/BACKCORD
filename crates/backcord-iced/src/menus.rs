@@ -197,8 +197,9 @@ pub enum MenuAct {
     /// Message Logger: a deleted message kept in the chat goes from it.
     Forget,
     Field(crate::composer::Writing, MenuEdit),
-    /// The composer's + menu.
+    /// The composer's + menu; its "Upload your message as a file".
     Upload,
+    UploadText,
     /// Create Thread, from the composer's + or a message; View Thread.
     NewThread,
     ViewThread,
@@ -1007,6 +1008,7 @@ pub fn act(
         }
         MenuAct::Field(which, edit) => crate::composer::field_menu(app, which, edit),
         MenuAct::Upload => Task::batch([focus, crate::uploads::attach(app)]),
+        MenuAct::UploadText => crate::composer::upload_draft_as_file(app),
         MenuAct::NewThread if item.is_empty() => {
             app.client
                 .dispatch(crate::thread::start_from(ThreadFrom::PlusButton));

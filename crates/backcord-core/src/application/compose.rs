@@ -531,7 +531,7 @@ impl Application {
     /// How many characters a message in `room` may have: Discord's 2,000,
     /// or 4,000 with Nitro (not Nitro Basic); none for Matrix, whose limit
     /// is in bytes.
-    fn message_limit(&self, room: &str) -> Option<usize> {
+    pub fn message_limit(&self, room: &str) -> Option<usize> {
         if Network::of(room) != Network::Discord {
             return None;
         }

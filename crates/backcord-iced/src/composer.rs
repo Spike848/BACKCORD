@@ -62,6 +62,9 @@ pub struct Composer {
     pub writing_last: Writing,
     /// A voice message being recorded, or waiting to go.
     pub voice: Option<crate::voice_note::VoiceNote>,
+    /// "Your message is too long.", over the window: the draft's length
+    /// and Discord's limit.
+    pub too_long: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -115,6 +118,8 @@ pub enum Event {
     CommandsScrolled(f32),
     /// The voice message's button and bar.
     Voice(crate::voice_note::Event),
+    /// "Your message is too long.": Upload as File (true), or Back.
+    TooLong(bool),
 }
 
 /// What the composer shows for the open room, from the core's state.
@@ -132,7 +137,34 @@ pub struct Look {
     pub attach: bool,
     /// The + opens a menu (threads or polls can start here).
     pub plus: bool,
+    /// The draft's characters against Discord's limit, near it or past it.
+    pub count: Option<Count>,
 }
+
+/// The composer's character counter, as Discord's: shown from
+/// [`COUNT_FROM`] characters before the limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Count {
+    pub length: usize,
+    pub limit: usize,
+}
+
+impl Count {
+    /// Characters left, below zero past the limit.
+    pub fn remaining(self) -> i64 {
+        self.limit as i64 - self.length as i64
+    }
+
+    pub fn over(self) -> bool {
+        self.length > self.limit
+    }
+}
+
+/// How near the limit the counter starts to show.
+pub const COUNT_FROM: usize = 200;
+
+/// The file a long text goes as, Discord's name for it.
+pub const TEXT_FILE: &str = "message.txt";
 
 /// What the reply bar over a composer shows: whom it replies to, the first
 /// line's text and custom emoji, and whether it mentions them.
@@ -170,7 +202,8 @@ pub fn composer_buttons_top(app: &App) -> f32 {
 
 /// The room under the composer's box: its hint, or the gutter.
 fn composer_foot(app: &App) -> f32 {
-    if composer_look(app.ctx()).hint.is_empty() {
+    let look = composer_look(app.ctx());
+    if look.hint.is_empty() && look.count.is_none() {
         GUTTER
     } else {
         HINT
@@ -190,7 +223,19 @@ pub fn composer_top(app: &App) -> f32 {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Field(which, event) => field_event(app, which, event),
-        Event::Pasted(which, pasted, _plain) => {
+        Event::Pasted(which, pasted, plain) => {
+            // A text past Discord's limit goes as message.txt, as
+            // Discord's composer makes it, unless Split Long Messages
+            // would send it in parts.
+            if let Some(text) = &pasted
+                && which == Writing::Draft
+                && !plain
+                && !backcord_core::extras::split_long()
+                && app.client.state().can_attach()
+                && draft_limit(app).is_some_and(|limit| text.chars().count() > limit)
+            {
+                return stage_text(app, text, false);
+            }
             if pasted.is_some() {
                 let draft = writing(app.ctx(), which);
                 draft.act(MenuEdit::Paste, pasted);
@@ -260,7 +305,68 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Voice(event) => crate::voice_note::update(app, event),
+        Event::TooLong(upload) => {
+            app.composer.too_long = None;
+            if upload {
+                return upload_draft_as_file(app);
+            }
+            refocus(app)
+        }
     }
+}
+
+/// Discord's limit on the open channel's messages: 2,000 characters, 4,000
+/// with Nitro; none elsewhere.
+fn draft_limit(app: &App) -> Option<usize> {
+    let room = app.client.state().selected.as_deref()?;
+    app.client.app.message_limit(room)
+}
+
+/// The draft goes as message.txt with the next message, as Discord's
+/// "Upload your message as a file" and "Upload as File" send it, and the
+/// composer empties; it stays when the file can't go, and the core says
+/// why.
+pub fn upload_draft_as_file(app: &mut App) -> Task<Message> {
+    let text = app.client.state().draft().to_owned();
+    if text.trim().is_empty() {
+        return Task::none();
+    }
+    stage_text(app, &text, true)
+}
+
+/// `text` written to message.txt in a folder of its own in the system's
+/// temporary folder and staged; with `empties`, the composer empties once
+/// it's staged.
+fn stage_text(app: &mut App, text: &str, empties: bool) -> Task<Message> {
+    let path = match text_file(text) {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::warn!(%error, "could not write a long message to a file");
+            return Task::none();
+        }
+    };
+    let before = app.client.state().staged().len();
+    app.client.dispatch(Action::Stage(vec![path]));
+    if empties && app.client.state().staged().len() > before {
+        replace_text(app, Writing::Draft, String::new(), 0);
+        app.composer.suggest.clear(&mut app.client);
+    }
+    Task::batch([app.sync(), refocus(app)])
+}
+
+/// Writes `text` to [`TEXT_FILE`] in a new folder of the system's
+/// temporary folder.
+fn text_file(text: &str) -> std::io::Result<std::path::PathBuf> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let folder = std::env::temp_dir()
+        .join("backcord-text-files")
+        .join(stamp.to_string());
+    std::fs::create_dir_all(&folder)?;
+    let path = folder.join(TEXT_FILE);
+    std::fs::write(&path, text)?;
+    Ok(path)
 }
 
 /// The keys go back to the field being written in: the edit while one
@@ -572,7 +678,8 @@ fn paste_plain(which: Writing) -> Task<Message> {
 /// file dialog elsewhere.
 fn plus(app: &mut App) -> Task<Message> {
     let look = composer_look(app.ctx());
-    if !look.plus {
+    let too_long = look.count.is_some_and(Count::over);
+    if !look.plus && !too_long {
         return crate::uploads::attach(app);
     }
     let mut rows = vec![MenuRow {
@@ -585,6 +692,19 @@ fn plus(app: &mut App) -> Task<Message> {
             Icon::File,
         )
     }];
+    // Past the limit, Discord's menu offers the text as a file.
+    if too_long && look.attach {
+        rows.push(MenuRow {
+            disabled: false,
+            subtitle: None,
+            check: crate::controls::Check::None,
+            ..MenuRow::new(
+                MenuAct::UploadText,
+                backcord_iced_kit::i18n::tr("Upload your message as a file"),
+                Icon::File,
+            )
+        });
+    }
     if app.client.app.can_start_threads() {
         rows.push(MenuRow {
             disabled: false,
@@ -630,6 +750,15 @@ fn send(app: &mut App) -> Task<Message> {
     if !commanding {
         app.client
             .dispatch(Action::SetDraft(app.composer.draft.text()));
+        // Past Discord's limit without Split Long Messages: Discord's
+        // "Your message is too long.", which offers it as a file.
+        let length = app.client.state().draft().chars().count();
+        if !backcord_core::extras::split_long()
+            && let Some(limit) = draft_limit(app).filter(|limit| length > *limit)
+        {
+            app.composer.too_long = Some((length, limit));
+            return operation::focus(NOBODY);
+        }
     }
     // Sending goes to the newest message, as Discord does, so the sent
     // one shows; from a window of older messages, once the newest have
@@ -820,6 +949,21 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         backcord_iced_kit::i18n::tr("Unencrypted room. Reading only in this build.")
     }
     .to_owned();
+    // Discord's counter, near the limit and past it; not for a command.
+    let count = state
+        .selected
+        .as_deref()
+        .filter(|_| enabled && !locked && request.is_none() && state.command_draft().is_none())
+        .and_then(|room| ctx.app.message_limit(room))
+        .and_then(|limit| {
+            let draft = state.draft();
+            // No need to count a draft too short to be near it.
+            if draft.len() + COUNT_FROM < limit {
+                return None;
+            }
+            let length = draft.chars().count();
+            (length + COUNT_FROM >= limit).then_some(Count { length, limit })
+        });
     Look {
         enabled,
         locked,
@@ -828,6 +972,7 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         request,
         attach: state.can_attach(),
         plus: ctx.app.can_start_threads() || ctx.app.can_create_polls(),
+        count,
     }
 }
 
@@ -876,7 +1021,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             composer_box(ctx, &look)
         });
     }
-    let foot: Element<'a, Message> = if look.hint.is_empty() {
+    let foot: Element<'a, Message> = if look.hint.is_empty() && look.count.is_none() {
         Space::new().height(GUTTER).into()
     } else {
         let muted = ctx.look.theme.muted;
@@ -884,7 +1029,14 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         if look.encrypted {
             line = line.push(ctx.look.glyph(Icon::Lock, 12, muted));
         }
-        line = line.push(text(look.hint).size(14).color(muted));
+        line = line.push(
+            container(text(look.hint).size(14).color(muted))
+                .width(Length::Fill)
+                .clip(true),
+        );
+        if let Some(count) = look.count {
+            line = line.push(counter(ctx, count));
+        }
         container(line)
             .height(HINT)
             .padding(Padding::ZERO.left(4))
@@ -894,6 +1046,42 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     container(compose.push(foot))
         .padding(Padding::ZERO.left(GUTTER).right(GUTTER))
         .into()
+}
+
+/// Discord's character counter: the characters left, and past the limit
+/// how many too many, in red unless Split Long Messages sends it in parts.
+fn counter<'a>(ctx: crate::ctx::Ctx<'a>, count: Count) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let split = backcord_core::extras::split_long();
+    let (ink, tip) = if !count.over() {
+        (
+            theme.muted,
+            backcord_iced_kit::i18n::t(format!("{} characters remaining", count.remaining())),
+        )
+    } else if split {
+        (
+            theme.muted,
+            backcord_iced_kit::i18n::tr(
+                "Message is too long. Split Long Messages sends it in parts.",
+            )
+            .to_owned(),
+        )
+    } else {
+        (
+            theme.danger,
+            backcord_iced_kit::i18n::tr("Message is too long").to_owned(),
+        )
+    };
+    tooltip(
+        text(count.remaining().to_string())
+            .size(12)
+            .font(BOLD)
+            .color(ink),
+        controls::tip(theme, tip),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
 }
 
 /// The box with the field and its buttons, and the suggestions over it.

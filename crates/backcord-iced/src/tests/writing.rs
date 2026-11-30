@@ -489,6 +489,25 @@ fn the_composer_sends_on_enter() {
 /// The window on #general of a Discord server whose app, Status Bot, has
 /// `ping` (no options), `echo` (a text option) and `extra` more commands
 /// named `cmd0`, `cmd1`…, with `/` typed in the composer.
+/// #general of Discord server "Test", where Alice holds `extra` too.
+fn in_general(extra: u64) -> (crate::app::App, tempfile::TempDir) {
+    use backcord_core::{
+        application::{Action, Navigation},
+        chat::Event,
+    };
+    let (mut app, folder) = super::server::discord_server(extra, |_, _| {});
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:11".into()));
+    app.client.apply(Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: Vec::new(),
+    });
+    let _ = app.sync();
+    (app, folder)
+}
+
 fn with_commands(extra: usize) -> (crate::app::App, tempfile::TempDir) {
     use backcord_core::{
         application::{Action, Navigation},
@@ -846,6 +865,42 @@ fn ctrl_b_i_and_u_wrap_the_selection_in_markdown() {
         ctrl_letter(ui, "u");
     });
     assert_eq!(app.composer.draft.text(), "__***hi***__");
+}
+
+/// Near Discord's limit the composer counts what's left, and past it, with
+/// Split Long Messages off, Enter asks as Discord does and Upload as File
+/// sends the text as message.txt.
+#[test]
+fn a_message_past_the_limit_is_counted_and_goes_as_a_file() {
+    let (mut app, _folder) =
+        in_general(backcord_core::backcord_discord::ready::permission::ATTACH_FILES);
+    let long = "a".repeat(1_900);
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, long, 1_900);
+    assert!(shows(&app, "100"), "the characters left");
+    let longer = "a".repeat(2_005);
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Draft,
+        longer.clone(),
+        2_005,
+    );
+    assert!(shows(&app, "-5"), "how many too many");
+    backcord_core::extras::set_split_long(false);
+    let _ = app.update(Message::Write(crate::composer::Event::Field(
+        crate::composer::Writing::Draft,
+        crate::field::Event::Send,
+    )));
+    backcord_core::extras::set_split_long(true);
+    assert_eq!(app.composer.too_long, Some((2_005, 2_000)));
+    assert!(shows(&app, "Your message is too long."));
+    let _ = app.update(Message::Write(crate::composer::Event::TooLong(true)));
+    assert!(app.composer.too_long.is_none());
+    let staged = app.client.state().staged();
+    assert_eq!(staged.len(), 1, "the text waits as a file");
+    assert_eq!(staged[0].name, "message.txt");
+    assert_eq!(std::fs::read_to_string(&staged[0].path).ok(), Some(longer));
+    assert_eq!(app.client.state().draft(), "", "the composer emptied");
+    assert_eq!(app.composer.draft.text(), "");
 }
 
 /// A word picked with a double click, as the pointer selects one, is all

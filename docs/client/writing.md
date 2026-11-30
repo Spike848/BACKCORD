@@ -201,8 +201,19 @@ inside a word only when nothing else does; a mention, emoji or channel
 (`<...>`) and a link are never cut, and a code block cut in two is closed
 and opened again with its language. The reply goes with the first part, the
 files with the last, and the composer clears once the last is sent. A
-channel's sends go to Discord one after another, in order. With the feature
-off, a longer message isn't sent, and the notice says why.
+channel's sends go to Discord one after another, in order.
+
+From 200 characters before the limit, the composer's foot shows Discord's
+counter at its right: the characters left, and past the limit how many too
+many, in red when the feature is off (its tooltip says "Message is too
+long"). Past the limit the + menu offers "Upload your message as a file".
+With the feature off, Enter opens Discord's "Your message is too long."
+with its length and the limit, Back and Upload as File (Enter), and a text
+pasted past the limit goes as a file at once, as Discord's composer makes
+it (Ctrl+Shift+V keeps it text). As a file, the text is written to
+`message.txt` in a folder of its own under the system's temporary folder
+(`backcord-text-files`) and waits with the message's files; the
+composer empties once it's staged.
 
 ## Apps' forms and commands
 
