@@ -145,6 +145,14 @@ pub struct Call {
     pub screen_maximized: bool,
     /// Whose face is held on room mode's square, by Discord user id.
     pub room_drag: Option<String>,
+    /// When the pointer last moved over the call full screen, whose
+    /// controls show until it has been still a while, as in Discord's
+    /// client; none while they're hidden.
+    pub stirred: Option<std::time::Instant>,
+    /// Those controls folded away by their arrow, which alone shows then.
+    pub folded: bool,
+    /// The pointer is on them, which keeps them.
+    pub on_controls: bool,
 }
 
 /// What opens from a control, above it.
@@ -200,6 +208,15 @@ pub enum Event {
     Full(bool),
     /// The call over the whole screen, or back.
     Theatre(bool),
+    /// The pointer moved over the call full screen: its controls show.
+    Stir,
+    /// A beat while those controls show: they go once the pointer has
+    /// been still long enough.
+    Rest,
+    /// Their arrow folded them away, or brought them back.
+    Fold(bool),
+    /// The pointer came on them, or left them.
+    OnControls(bool),
     /// Fake mute (the microphone's menu) or fake deafen (the speaker's)
     /// on or off: others see this account muted or deafened, and it still
     /// talks or hears.
@@ -355,6 +372,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Full(full) => {
             app.call.full = full && app.call.focus.is_some();
+            crate::call::stage::wake_controls(app);
             app.call.pointed = None;
             crate::call::stage::place_videos(app);
             return Task::none();
@@ -376,9 +394,28 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Theatre(on) => {
             app.call.theatre = on;
+            crate::call::stage::wake_controls(app);
             app.call.theatre_chat = false;
             app.call.pointed = None;
             crate::call::stage::place_videos(app);
+            return Task::none();
+        }
+        Event::Stir => {
+            crate::call::stage::stir_controls(app);
+            return Task::none();
+        }
+        Event::Rest => {
+            crate::call::stage::rest_controls(app);
+            return Task::none();
+        }
+        Event::Fold(folded) => {
+            app.call.folded = folded;
+            app.call.on_controls = false;
+            app.call.stirred = Some(std::time::Instant::now());
+            return Task::none();
+        }
+        Event::OnControls(on) => {
+            app.call.on_controls = on;
             return Task::none();
         }
         Event::Scrolled(scrolled) => {

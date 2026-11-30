@@ -397,8 +397,8 @@ pub fn stage_full_view(app: &App) -> Option<Element<'_, Message>> {
         Message::Nothing,
     )
     .view(app.look());
-    // Blurring the stream and leaving at hand, as over the call full
-    // screen.
+    // The call's controls over it while the pointer moves, as over the
+    // call full screen, the button back at their right.
     let theme = &app.theme;
     let exit = crate::controls::round_button(
         app.look()
@@ -408,18 +408,7 @@ pub fn stage_full_view(app: &App) -> Option<Element<'_, Message>> {
         theme,
         Some(Message::Call(Event::Full(false))),
     );
-    Some(
-        iced::widget::stack![
-            viewer,
-            container(crate::call::stage::full_screen_buttons(app, exit))
-                .padding(16)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(iced::Alignment::End)
-                .align_y(iced::Alignment::End),
-        ]
-        .into(),
-    )
+    Some(iced::widget::stack![viewer, crate::call::stage::full_screen_controls(app, exit),].into())
 }
 
 /// A message's video full screen: its name, Save and Exit full screen

@@ -686,6 +686,52 @@ fn a_waiting_file_without_a_preview_shows_its_spoiler_cover() {
     assert!(shows(&app, "SPOILER"), "its icon is covered");
 }
 
+/// Files waiting in the composer go on Enter with no text written, as in
+/// Discord's client: the message is the files alone.
+#[test]
+fn files_alone_send_on_enter_without_text() {
+    use backcord_core::application::{Action, Navigation};
+    let (mut app, folder) = super::server::discord_server(0, |_, _| {});
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:11".into()));
+    app.client.apply(backcord_core::chat::Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: Vec::new(),
+    });
+    let _ = app.sync();
+    let picture = folder.path().join("cat.png");
+    std::fs::write(&picture, "not really a picture").expect("a file");
+    let _ = app.update(Message::Write(crate::composer::Event::Uploads(
+        crate::uploads::Event::Chosen(vec![picture]),
+    )));
+    assert_eq!(app.client.state().staged().len(), 1, "the file waits");
+    assert!(app.composer.draft.is_empty(), "nothing written");
+    assert!(app.client.state().can_send(), "the file alone can go");
+    app.client.sent.clear();
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ui.tap_key(keyboard::Key::Named(key::Named::Enter));
+    });
+    let sent: Vec<_> = app
+        .client
+        .sent
+        .iter()
+        .filter_map(|command| match command {
+            backcord_core::chat::Command::Send {
+                room, body, files, ..
+            } => Some((room.as_str(), body.as_str(), files.len())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [("discord:10:11", "", 1)],
+        "Enter sends the file without text"
+    );
+}
+
 #[test]
 fn the_typing_lines_words_breathe_while_animations_play_and_hold_still_otherwise() {
     use iced::{Settings, window};
