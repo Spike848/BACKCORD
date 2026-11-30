@@ -14,7 +14,12 @@ draft for the open room, which
 also tells the room this account is typing; its outline lightens while
 it has the keys. Enter sends, Shift+Enter breaks the line, Up in an
 empty composer edits the last message of one's own, Ctrl+E opens the
-emoji picker, Ctrl+G the GIFs. In a field built on `field.rs` (the
+emoji picker, Ctrl+G the GIFs, Ctrl+Shift+V pastes the clipboard's text
+alone (Paste as Plain Text). In a field that shows Markdown, Ctrl+B,
+Ctrl+I and Ctrl+U put `**`, `*` and `__` round the selection, or at the
+caret, and take them off again, as the formatting panel's first row does;
+a one-letter mark counts in its run, so italic goes round bold
+(`***hi***`) rather than taking one of its stars. In a field built on `field.rs` (the
 composer, the edit, a thread's and a post's, the searches) a click with
 Shift held extends the selection, text selected with the pointer becomes
 the desktop's primary selection, and a middle click pastes it at the

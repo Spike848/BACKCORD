@@ -81,8 +81,9 @@ pub enum Writing {
 pub enum Event {
     /// A field's keys and text.
     Field(Writing, field::Event),
-    /// The clipboard's text, for a field's paste.
-    Pasted(Writing, Option<String>),
+    /// The clipboard's text, for a field's paste; with `true`, Paste as
+    /// Plain Text's, which a long text doesn't turn into a file.
+    Pasted(Writing, Option<String>, bool),
     /// A suggestion clicked, by its place.
     Suggestion(usize),
     CancelReply,
@@ -189,7 +190,7 @@ pub fn composer_top(app: &App) -> f32 {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Field(which, event) => field_event(app, which, event),
-        Event::Pasted(which, pasted) => {
+        Event::Pasted(which, pasted, _plain) => {
             if pasted.is_some() {
                 let draft = writing(app.ctx(), which);
                 draft.act(MenuEdit::Paste, pasted);
@@ -483,6 +484,11 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
                 Icon::Paste,
             ));
             rows.push(row(
+                MenuAct::Field(which, MenuEdit::PastePlain),
+                backcord_iced_kit::i18n::tr("Paste as Plain Text"),
+                Icon::Paste,
+            ));
+            rows.push(row(
                 MenuAct::Field(which, MenuEdit::SelectAll),
                 backcord_iced_kit::i18n::tr("Select All"),
                 Icon::TextSelect,
@@ -501,6 +507,10 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
         }
         field::Event::UpToMessages => crate::timeline::keys::step_into_messages(app),
         field::Event::Paste => paste(app, which),
+        field::Event::PastePlain => paste_plain(which),
+        field::Event::Format(format) => {
+            crate::format::format_writing(app, which, crate::format::key_style(format))
+        }
         field::Event::Focus(focused) => {
             if which == Writing::Draft {
                 app.composer.focused = focused;
@@ -548,7 +558,14 @@ fn paste(app: &App, which: Writing) -> Task<Message> {
             },
         );
     }
-    iced::clipboard::read().map(move |text| Message::Write(Event::Pasted(which, text)))
+    iced::clipboard::read().map(move |text| Message::Write(Event::Pasted(which, text, false)))
+}
+
+/// Ctrl+Shift+V and the menu's Paste as Plain Text, as Discord's: the
+/// clipboard's text alone, never its files or picture, and a long text
+/// stays text.
+fn paste_plain(which: Writing) -> Task<Message> {
+    iced::clipboard::read().map(move |text| Message::Write(Event::Pasted(which, text, true)))
 }
 
 /// The + opens Discord's menu where threads or polls can start, and the
@@ -636,6 +653,9 @@ pub fn field_menu(app: &mut App, which: Writing, edit: MenuEdit) -> Task<Message
     let focus = operation::focus(crate::thread::field_id(which));
     if edit == MenuEdit::Paste {
         return Task::batch([focus, paste(app, which)]);
+    }
+    if edit == MenuEdit::PastePlain {
+        return Task::batch([focus, paste_plain(which)]);
     }
     let draft = writing(app.ctx(), which);
     let copied = draft.act(edit, None);

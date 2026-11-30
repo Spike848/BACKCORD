@@ -444,7 +444,9 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   selection. A right click in the
   composer opens Discord's menu for the field, without its spelling
   suggestions: Cut and Copy while text is selected, Paste, which pastes as
-  Ctrl+V does, and Select All, which Discord's lacks. A thread's composer
+  Ctrl+V does, Paste as Plain Text, which pastes as Ctrl+Shift+V does (the
+  clipboard's text alone, never its files or picture, and a long text stays
+  text), and Select All, which Discord's lacks. A thread's composer
   has the menu too, and pastes text only, as it holds no files. In Matrix the SDK encrypts
   and uploads each file through its send queue, up to 50 MB, then sends the
   text after them. Images show a decoded preview of up to

@@ -180,7 +180,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
         Event::Clipboard(None) => iced::clipboard::read()
-            .map(|text| Message::Write(Write::Pasted(composer::Writing::Draft, text))),
+            .map(|text| Message::Write(Write::Pasted(composer::Writing::Draft, text, false))),
         Event::ChosenAside(files) | Event::ClipboardAside(Some(files)) => {
             if !files.is_empty() {
                 app.client.dispatch(Action::StageAside(files));
@@ -191,7 +191,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             ])
         }
         Event::ClipboardAside(None) => iced::clipboard::read()
-            .map(|text| Message::Write(Write::Pasted(composer::Writing::Aside, text))),
+            .map(|text| Message::Write(Write::Pasted(composer::Writing::Aside, text, false))),
         Event::UnstageAside(index) => {
             app.client.dispatch(Action::UnstageAside(index));
             app.sync()

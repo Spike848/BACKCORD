@@ -518,6 +518,10 @@ impl Editor {
                         text,
                     });
                 }
+                // Ctrl+B, Ctrl+I and Ctrl+U, as the composer's.
+                field::Event::Format(format) => {
+                    return editor.update(Event::Format(crate::format::key_style(format)), cx);
+                }
                 // Enter breaks the line; Escape comes as a key, which
                 // `editor_escape` takes.
                 _ => return Task::none(),

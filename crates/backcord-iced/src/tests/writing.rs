@@ -802,6 +802,52 @@ fn the_formatting_buttons_bold_wraps_the_selected_words() {
     assert_eq!(app.client.state().draft(), "say **hi** now");
 }
 
+/// A letter pressed and let go with Ctrl held.
+fn ctrl_letter(ui: &mut Simulator<'_, Message>, letter: &str) {
+    let key = keyboard::Key::Character(letter.into());
+    ui.simulate([
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key.clone(),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::CTRL,
+            repeat: false,
+            text: None,
+        }),
+        iced::Event::Keyboard(keyboard::Event::KeyReleased {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::CTRL,
+        }),
+    ]);
+}
+
+/// Ctrl+B, Ctrl+I and Ctrl+U put Discord's Markdown round the selection,
+/// as Discord's composer does, and take it off again.
+#[test]
+fn ctrl_b_i_and_u_wrap_the_selection_in_markdown() {
+    let (mut app, _folder) = preview();
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ui.typewrite("hi");
+        ctrl_letter(ui, "a");
+        ctrl_letter(ui, "b");
+        ctrl_letter(ui, "i");
+    });
+    assert_eq!(app.composer.draft.text(), "***hi***");
+    assert_eq!(app.client.state().draft(), "***hi***");
+    assert_eq!(app.composer.draft.selected(), Some(3..5), "still selected");
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ctrl_letter(ui, "a");
+        ctrl_letter(ui, "u");
+    });
+    assert_eq!(app.composer.draft.text(), "__***hi***__");
+}
+
 /// A word picked with a double click, as the pointer selects one, is all
 /// the formatting panel changes.
 #[test]
