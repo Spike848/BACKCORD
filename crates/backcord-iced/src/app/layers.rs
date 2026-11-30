@@ -513,7 +513,7 @@ impl App {
         };
         let taker = self.layers().find(|layer| layer.takes_keys());
         if let Some(layer) = taker {
-            return self.layer_key(layer, named, modifiers);
+            return self.layer_key(layer, &key, named, modifiers);
         }
         if let Some(task) = crate::picker::gifs_key(self, &key, modifiers) {
             return task;
@@ -544,6 +544,7 @@ impl App {
     fn layer_key(
         &mut self,
         layer: Layer,
+        pressed: &keyboard::Key,
         named: Option<key::Named>,
         modifiers: keyboard::Modifiers,
     ) -> Task<Message> {
@@ -551,7 +552,7 @@ impl App {
             (Layer::ConfirmDelete, _) => crate::dialogs::confirm_key(self, named),
             (Layer::Viewer, _) => {
                 let mut cx = crate::ctx::cx!(self);
-                self.viewer.key(named, &mut cx)
+                self.viewer.key(pressed, &mut cx)
             }
             (Layer::Switcher, _) => {
                 let mut cx = crate::ctx::cx!(self);

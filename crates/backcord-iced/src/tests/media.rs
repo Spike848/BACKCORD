@@ -63,6 +63,41 @@ fn closing_the_viewer_lets_go_of_its_picture() {
 }
 
 #[test]
+fn the_viewer_zooms_with_its_keys_buttons_wheel_and_a_click_and_pans() {
+    use crate::{app::Message, image_viewer::Event};
+    let (mut app, _folder) = preview();
+    viewing(&mut app);
+    let key = |app: &mut crate::app::App, character: &str| {
+        let _ = app.update(Message::Key(
+            keyboard::Key::Character(character.into()),
+            keyboard::Modifiers::default(),
+        ));
+    };
+    key(&mut app, "+");
+    assert_eq!(app.viewer.zoom().0, 1.25);
+    key(&mut app, "-");
+    key(&mut app, "-");
+    assert_eq!(app.viewer.zoom().0, 1.0, "never smaller than fitting");
+    // A click zooms in where it was, and keeps that point under it.
+    let _ = app.update(Message::Image(Event::ZoomClick(iced::Vector::new(
+        10.0, 0.0,
+    ))));
+    let (level, pan) = app.viewer.zoom();
+    assert_eq!(level, 2.0);
+    assert!(pan.x <= 0.0, "{pan:?}");
+    // The wheel zooms further; a drag moves it, held to its edges.
+    let _ = app.update(Message::Image(Event::Wheel(3.0, iced::Vector::ZERO)));
+    assert!(app.viewer.zoom().0 > 2.0);
+    let _ = app.update(Message::Image(Event::Pan(iced::Vector::new(-5.0, 0.0))));
+    assert_eq!(app.viewer.zoom().1, iced::Vector::new(-5.0, 0.0));
+    key(&mut app, "0");
+    assert_eq!(app.viewer.zoom(), (1.0, iced::Vector::ZERO));
+    let _ = app.update(Message::Image(Event::ZoomIn));
+    let _ = app.update(Message::Image(Event::Step(1)));
+    assert_eq!(app.viewer.zoom().0, 1.0, "another picture starts fitted");
+}
+
+#[test]
 fn the_viewer_closes_when_its_message_goes_and_gives_the_keys_back() {
     let (mut app, _folder) = preview();
     viewing(&mut app);

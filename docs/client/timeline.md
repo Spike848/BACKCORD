@@ -108,10 +108,18 @@ slash command, where one may write, is written in the composer
   picture clicked shows large (`image_viewer.rs`):
   the core's full picture once it
   comes, the preview until then at the size it opened at, fitted beside
-  its bars; its name and place among the message's pictures, Save and
-  Close above, round buttons and the arrow keys stepping through them, a
-  note while the full one loads or why it can't; Escape, Close or a click
-  outside closes it, and the core lets go of it. A right click on a
+  its bars; its name and place among the message's pictures, Zoom Out,
+  Zoom In, Save and Close above, round buttons and the arrow keys
+  stepping through them, a note while the full one loads or why it
+  can't; Escape, Close or a click outside closes it, and the core lets go
+  of it. It zooms as Discord's does: + and - (and the buttons) by a
+  quarter about the middle, the wheel at the pointer, a click on the
+  fitted picture to twice at that point and a click on a zoomed one back
+  to fitting, 0 back to fitting, up to eight times; zoomed, it takes the
+  room between the bars, a drag moves it, held against its edges, and the
+  picture already loaded is drawn larger by the renderer
+  (`widgets::Zoomed`), with no copy made at each size, a moving picture
+  held at its first frame. Stepping to another picture fits it again. A right click on a
   picture or video, there or in the timeline, offers Copy Image, Save
   Image or Video, Copy Link and Open Link, after the message's own rows
   (alone when the message has none).

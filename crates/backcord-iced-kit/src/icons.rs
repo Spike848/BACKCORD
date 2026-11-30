@@ -251,6 +251,9 @@ pub enum Icon {
     ArrowLeft,
     ArrowRight,
     Minus,
+    /// The picture viewer's zoom.
+    ZoomIn,
+    ZoomOut,
     Restore,
     Refresh,
     LogOut,
@@ -326,6 +329,8 @@ impl Icon {
             Icon::EyeOff => discord!("eye-slash.svg"),
             Icon::Settings => discord!("settings.svg"),
             Icon::Chat => discord!("chat.svg"),
+            Icon::ZoomIn => discord!("magnifying-glass-plus.svg"),
+            Icon::ZoomOut => discord!("magnifying-glass-minus.svg"),
             _ => return None,
         })
     }
@@ -524,6 +529,8 @@ impl Icon {
             Icon::ArrowLeft => icon!("arrow-left.svg"),
             Icon::ArrowRight => icon!("arrow-right.svg"),
             Icon::Minus => icon!("minus.svg"),
+            Icon::ZoomIn => icon!("zoom-in.svg"),
+            Icon::ZoomOut => icon!("zoom-out.svg"),
             Icon::Restore => icon!("restore.svg"),
             Icon::Refresh => icon!("refresh-cw.svg"),
             Icon::LogOut => icon!("log-out.svg"),
