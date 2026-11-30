@@ -721,48 +721,48 @@ impl<'a> Page<'a> {
         // Beside the speakers, the microphone: its device and volume, how
         // it sends, and how Discord calls process it.
         let push = voice.input_mode == InputMode::PushToTalk;
-        let mut microphone_side = vec![
-            form::group([
-                form::heading(theme, backcord_iced_kit::i18n::tr("MICROPHONE")),
-                device(Drop::Microphone, microphones, microphone),
-                slider(
-                    backcord_iced_kit::i18n::tr("Microphone volume"),
-                    mic_volume,
-                    backcord_core::volume::MOST,
-                    |value| voice_message(Event::Volume(true, value, false)),
-                )
-                .on_release(voice_message(Event::Volume(true, mic_volume, true)))
-                .typed(|value| voice_message(Event::Volume(true, value, true)))
-                .view(theme),
-            ]),
-            form::group([
-                form::heading(theme, backcord_iced_kit::i18n::tr("INPUT MODE")),
-                choices(
-                    theme,
-                    &[
-                        backcord_iced_kit::i18n::tr("Voice activity"),
-                        backcord_iced_kit::i18n::tr("Push to talk"),
-                    ],
-                    usize::from(push),
-                    |index| voice_message(Event::InputMode(index)),
-                ),
-                form::note(
-                    theme,
-                    if push {
-                        backcord_iced_kit::i18n::tr(
-                            "BACKCORD sends your microphone only while you hold a key.",
-                        )
-                    } else {
-                        backcord_iced_kit::i18n::tr(
-                            "BACKCORD sends your voice when it hears you speak.",
-                        )
-                    },
-                ),
-            ]),
-        ];
-        if linked {
-            microphone_side.extend(self.discord_processing(advanced));
-        }
+        let microphone_group = form::group([
+            form::heading(theme, backcord_iced_kit::i18n::tr("MICROPHONE")),
+            device(Drop::Microphone, microphones, microphone),
+            slider(
+                backcord_iced_kit::i18n::tr("Microphone volume"),
+                mic_volume,
+                backcord_core::volume::MOST,
+                |value| voice_message(Event::Volume(true, value, false)),
+            )
+            .on_release(voice_message(Event::Volume(true, mic_volume, true)))
+            .typed(|value| voice_message(Event::Volume(true, value, true)))
+            .view(theme),
+        ]);
+        let input_mode = form::group([
+            form::heading(theme, backcord_iced_kit::i18n::tr("INPUT MODE")),
+            choices(
+                theme,
+                &[
+                    backcord_iced_kit::i18n::tr("Voice activity"),
+                    backcord_iced_kit::i18n::tr("Push to talk"),
+                ],
+                usize::from(push),
+                |index| voice_message(Event::InputMode(index)),
+            ),
+            form::note(
+                theme,
+                if push {
+                    backcord_iced_kit::i18n::tr(
+                        "BACKCORD sends your microphone only while you hold a key.",
+                    )
+                } else {
+                    backcord_iced_kit::i18n::tr(
+                        "BACKCORD sends your voice when it hears you speak.",
+                    )
+                },
+            ),
+        ]);
+        let mut processing = if linked {
+            self.discord_processing(advanced)
+        } else {
+            Vec::new()
+        };
         // The speakers: their device and volume, then, in advanced mode,
         // what BACKCORD does to the others' voices.
         let mut speaker_side = vec![
@@ -877,8 +877,22 @@ impl<'a> Page<'a> {
                 "Off, the page is simplified: it shows only the voice settings Discord has. On, it also shows BACKCORD's own audio extras. Hiding them doesn't turn them off: they keep working as set.",
             ))
             .view(self.cx.look),
-            form::halves(form::page(microphone_side), form::group(speaker_side)),
         ];
+        // Advanced, the microphone's column holds how it sends and how it's
+        // processed. Simplified, as in Discord, the test comes right under
+        // the two volumes, and the rest follows it.
+        let mut after_test = Vec::new();
+        if advanced {
+            let mut microphone_side = vec![microphone_group, input_mode];
+            microphone_side.append(&mut processing);
+            parts.push(form::halves(
+                form::page(microphone_side),
+                form::group(speaker_side),
+            ));
+        } else {
+            parts.push(form::halves(microphone_group, form::group(speaker_side)));
+            after_test.push(input_mode);
+        }
         if state.microphones.is_empty() && state.speakers.is_empty() {
             parts.push(form::note(
                 theme,
@@ -890,11 +904,14 @@ impl<'a> Page<'a> {
         }
         // Under the test: push to talk's keys or the sensitivity, then the
         // soundboard.
+        parts.append(&mut after_test);
         if push {
             parts.extend(self.push_to_talk());
         } else if linked {
             parts.push(self.sensitivity());
         }
+        // Simplified, what processes the microphone comes after its test.
+        parts.append(&mut processing);
         if linked {
             parts.push(self.soundboard());
         }
