@@ -1983,6 +1983,8 @@ fn the_docks_share_button_stops_a_stream_at_a_press() {
         )),
         "and none opens the share menu or the call"
     );
+}
+
 /// The call's picture in the corner, while its panel is left, has its
 /// corners cut round as the call's tiles have theirs, on the chat's
 /// ground under it.
