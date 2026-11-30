@@ -845,6 +845,34 @@ fn the_inbox_lists_bookmarks_until_they_are_removed() {
     ));
 }
 
+/// The inbox's Mark all as read asks Discord's question first: Escape
+/// takes the question away and leaves the inbox; Mark As Read marks.
+#[test]
+fn the_inbox_asks_before_marking_everything_read() {
+    let (mut app, _folder) = preview();
+    own_bar(&mut app);
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    let _ = app.update(Message::Bar(window_bar::Event::AskMarkAllRead));
+    assert!(shows(&app, "Mark all as read?"));
+    let _ = app.update(Message::Key(
+        Key::Named(key::Named::Escape),
+        iced::keyboard::Modifiers::default(),
+    ));
+    assert!(!shows(&app, "Mark all as read?"));
+    assert!(app.inbox.is_some(), "the inbox stays");
+    let _ = app.update(Message::Bar(window_bar::Event::AskMarkAllRead));
+    let _ = app.update(Message::Bar(window_bar::Event::AnswerMarkAllRead(true)));
+    assert!(!shows(&app, "Mark all as read?"));
+    assert!(
+        app.client
+            .state()
+            .rooms
+            .iter()
+            .all(|room| room.direct || room.unread == 0 || room.muted),
+        "marked read"
+    );
+}
+
 /// Stream Proof's button is on the own title bar, before the Inbox, unless
 /// Extra Features put it elsewhere; under the desktop's title bar it's on
 /// the header.

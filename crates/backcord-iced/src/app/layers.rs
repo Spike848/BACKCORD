@@ -596,8 +596,12 @@ impl App {
     /// Closes `layer` as Escape does.
     fn shut(&mut self, layer: Layer) -> Task<Message> {
         match layer {
+            // Its question goes first, then the inbox.
             Layer::Inbox => {
-                self.inbox = None;
+                match &mut self.inbox {
+                    Some(inbox) if inbox.asking_read => inbox.asking_read = false,
+                    _ => self.inbox = None,
+                }
                 Task::none()
             }
             Layer::IconViewer => {

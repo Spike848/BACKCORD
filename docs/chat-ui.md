@@ -547,7 +547,10 @@ Inbox opens a popout with Discord's tabs: Unreads, the channels and
 conversations with unread messages, muted ones only for a mention,
 Mentions, those that mention this account, each with its count (Discord's own
 Mentions tab lists the messages themselves), and Bookmarks, the messages
-bookmarked from their menu ([Bookmarks](discord/messages.md#bookmarks)). Unreads lists at most 20
+bookmarked from their menu ([Bookmarks](discord/messages.md#bookmarks)).
+Its Mark all as read asks Discord's "Mark all as read?" first, with Cancel
+and Mark As Read, Escape or a click outside cancelling; the title bar's own
+check, BACKCORD's, marks at once. Unreads lists at most 20
 (`chat::INBOX_ROOMS`), a Discord one with its newest unread messages, up to
 five: the newest page of the channel, less what was read. A row opens
 its conversation, and

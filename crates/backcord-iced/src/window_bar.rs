@@ -83,6 +83,10 @@ pub enum Event {
     Forward,
     /// Mark everything read, in every server and DM.
     MarkAllRead,
+    /// The inbox's Mark all as read: Discord's question first, then its
+    /// answer, yes or no.
+    AskMarkAllRead,
+    AnswerMarkAllRead(bool),
     Inbox,
     InboxTab(Tab),
     InboxOpen(String),
@@ -138,6 +142,8 @@ pub struct Inbox {
     /// one's text, by its id.
     pub messages: Vec<backcord_core::chat::InboxMessage>,
     pub bodies: std::collections::HashMap<String, crate::markdown::Body>,
+    /// Discord's "Mark all as read?" asked over it.
+    pub asking_read: bool,
 }
 
 /// One line of the inbox: a channel or conversation with something waiting.
@@ -272,6 +278,21 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     .dispatch(backcord_core::application::Action::MarkAllRead);
             }
             app.sync()
+        }
+        Event::AskMarkAllRead => {
+            if let Some(inbox) = &mut app.inbox {
+                inbox.asking_read = true;
+            }
+            Task::none()
+        }
+        Event::AnswerMarkAllRead(yes) => {
+            if let Some(inbox) = &mut app.inbox {
+                inbox.asking_read = false;
+            }
+            if yes {
+                return update(app, Event::MarkAllRead);
+            }
+            Task::none()
         }
         Event::Inbox => {
             app.inbox = match app.inbox.take() {
@@ -1029,7 +1050,7 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
             .push(tool(
                 Icon::Check,
                 backcord_iced_kit::i18n::tr("Mark everything as read"),
-                Event::MarkAllRead,
+                Event::AskMarkAllRead,
             ))
     };
     let head = head
@@ -1143,12 +1164,56 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         (app.window.width - INBOX_WIDTH - 8.0).max(0.0),
         HEIGHT + 4.0,
     );
-    Some(
-        stack![
-            controls::outside(Message::Bar(Event::CloseInbox), false),
-            controls::placed(mouse_area(panel).on_press(Message::Nothing), at.x, at.y),
+    let mut layers = stack![
+        controls::outside(Message::Bar(Event::CloseInbox), false),
+        controls::placed(mouse_area(panel).on_press(Message::Nothing), at.x, at.y),
+    ];
+    if inbox.asking_read {
+        layers = layers.push(mark_all_read_question(app));
+    }
+    Some(layers.into())
+}
+
+/// Discord's question before the inbox marks everything read, over the
+/// dimmed window: Cancel, and Mark As Read. A click outside, or Escape,
+/// cancels.
+fn mark_all_read_question(app: &App) -> Element<'_, Message> {
+    use crate::controls::{Kind, action};
+    let theme = &app.theme;
+    let body = column![
+        text(backcord_iced_kit::i18n::tr("Mark all as read?"))
+            .size(20)
+            .font(BOLD)
+            .color(theme.text),
+        text(backcord_iced_kit::i18n::tr(
+            "This will mark all your unmuted channels as read. Are you sure you want to continue?"
+        ))
+        .size(16)
+        .color(theme.secondary),
+        row![
+            Space::new().width(Length::Fill),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Cancel"),
+                Kind::Ghost,
+                Some(Message::Bar(Event::AnswerMarkAllRead(false)))
+            ),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Mark As Read"),
+                Kind::Primary,
+                Some(Message::Bar(Event::AnswerMarkAllRead(true)))
+            ),
         ]
-        .into(),
+        .spacing(8),
+    ]
+    .spacing(12)
+    .padding(16);
+    crate::dialog::dialog(
+        theme,
+        body.into(),
+        crate::dialog::CONFIRM_WIDTH,
+        Message::Bar(Event::AnswerMarkAllRead(false)),
     )
 }
 
