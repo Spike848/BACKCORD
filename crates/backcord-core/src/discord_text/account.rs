@@ -963,6 +963,12 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::ViewServer { room }) = &command {
+        if let (Ok(discord), Some((guild, _))) = (discord, discord::parse_room(room)) {
+            discord.view(guild, None);
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::ViewForum { room }) = &command {
         if let (Ok(discord), Some((guild, forum))) = (discord, discord::parse_room(room)) {
             // Its posts come with the server's threads; it has no member list.

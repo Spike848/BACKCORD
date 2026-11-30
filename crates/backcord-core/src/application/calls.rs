@@ -138,7 +138,9 @@ impl Application {
             }
             vec![]
         } else {
-            self.voice_command(voice::Command::Join(id))
+            let mut effects = self.voice_command(voice::Command::Join(id.clone()));
+            effects.extend(self.peek_channel_server(&id));
+            effects
         }
     }
 

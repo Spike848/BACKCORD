@@ -1178,6 +1178,7 @@ impl Application {
             }
         } else if voice_room {
             effects.push(Effect::Backend(Command::CloseRoom));
+            effects.extend(self.view_server(&id));
         } else if forum && !locked {
             // Its posts show in place of messages, which it has none of.
             self.state.room_ready = true;
@@ -1191,6 +1192,7 @@ impl Application {
             self.state.notice =
                 Some("Your roles on this Discord server don't let you read this channel.".into());
             effects.push(Effect::Backend(Command::CloseRoom));
+            effects.extend(self.view_server(&id));
         } else {
             effects.push(Effect::Backend(Command::Open(id.clone())));
             if !self.state.room_ready {
@@ -1213,6 +1215,47 @@ impl Application {
             }
         }
         effects
+    }
+
+    /// The Discord server of `room`, one of its channels listed; none for a
+    /// DM, another network's room or the preview.
+    fn channel_server<'a>(&self, room: &'a str) -> Option<&'a str> {
+        let listed = self
+            .state
+            .rooms
+            .iter()
+            .any(|listed| listed.id == room && !listed.direct);
+        if !listed || self.state.preview || Network::of(room) != Network::Discord {
+            return None;
+        }
+        discord::parse_room(room).map(|(guild, _)| guild)
+    }
+
+    /// Tells Discord the server of `room`, a channel that opens no messages,
+    /// is on screen: without it, a server only ever shown with a voice
+    /// channel's call heard of its calls now and then, summed up, so a
+    /// voice channel a bot made or deleted showed late, empty or without
+    /// its status.
+    fn view_server(&self, room: &str) -> Option<Effect> {
+        self.channel_server(room)?;
+        Some(Effect::Backend(Command::Discord(
+            DiscordCommand::ViewServer {
+                room: room.to_owned(),
+            },
+        )))
+    }
+
+    /// Hears of the calls of `room`'s server live, as one pointed at on the
+    /// rail does, for a call joined there: Discord's client subscribes to
+    /// the server of a voice channel as it's selected, even when the call
+    /// starts from elsewhere, and what's on screen stays.
+    pub(super) fn peek_channel_server(&self, room: &str) -> Option<Effect> {
+        let guild = self.channel_server(room)?;
+        Some(Effect::Backend(Command::Discord(
+            DiscordCommand::PeekServer {
+                server: discord::server_id(guild),
+            },
+        )))
     }
 
     pub(super) fn restore_selection(&mut self) -> Vec<Effect> {

@@ -404,9 +404,14 @@ fn discord_channels_join_unless_locked_and_hidden_ones_show_on_request() {
             .is_empty()
     );
     let effects = app.dispatch(Action::RequestJoinVoice("discord:10:11".into()));
+    // Its server's calls come live from then on, as Discord's client
+    // subscribes to the server of a voice channel selected.
     assert!(matches!(
         effects.as_slice(),
-        [Effect::Backend(Command::Voice(voice::Command::Join(id)))] if id == "discord:10:11"
+        [
+            Effect::Backend(Command::Voice(voice::Command::Join(id))),
+            Effect::Backend(Command::Discord(DiscordCommand::PeekServer { server })),
+        ] if id == "discord:10:11" && server == "discord:10"
     ));
 }
 
