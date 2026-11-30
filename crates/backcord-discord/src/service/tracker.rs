@@ -943,6 +943,9 @@ impl Tracker {
                     server.remove_channel(id);
                     self.voice_start(id, None);
                     self.voice_status_set(id, None);
+                    // Those still in it, whose leaving may come after, go
+                    // with it rather than show in voice somewhere unlisted.
+                    self.voice.retain(|_, entry| entry.channel != id);
                 } else {
                     server.put_channel(data);
                 }
@@ -4041,6 +4044,84 @@ mod tests {
             &json!({"id": "11", "guild_id": "10", "type": 0}),
         );
         assert!(threads(&mut tracker).is_empty());
+    }
+
+    #[test]
+    fn a_voice_channel_a_bot_makes_and_deletes_shows_and_goes_at_once() {
+        // A join to create bot: Dave joins Create, the bot makes his room,
+        // moves him there and gives it a status; once he leaves, it goes.
+        let ready = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "properties": {"name": "Test"},
+                "roles": [{"id": "10", "name": "@everyone", "position": 0,
+                           "permissions": (ready::permission::VIEW_CHANNEL
+                                           | ready::permission::CONNECT).to_string()}],
+                "channels": [
+                    {"id": "100", "name": "Voice", "type": 4, "position": 0},
+                    {"id": "101", "name": "Create", "type": 2, "position": 0, "parent_id": "100"},
+                ]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let dave = |channel: Value| {
+            json!({"guild_id": "10", "user_id": "4", "channel_id": channel, "session_id": "s",
+                   "member": {"user": {"id": "4", "username": "dave"}, "roles": []}})
+        };
+        let shown = |tracker: &mut Tracker| {
+            let snapshot = tracker.snapshot();
+            let rooms: Vec<(String, ready::Access, Vec<String>, Option<String>)> = snapshot.servers
+                [0]
+            .voice_channels()
+            .map(|channel| {
+                (
+                    channel.name.clone(),
+                    channel.marks.access,
+                    snapshot
+                        .voice
+                        .get(&channel.id)
+                        .into_iter()
+                        .flatten()
+                        .map(|member| member.user_id.clone())
+                        .collect(),
+                    snapshot
+                        .voice_status
+                        .get(&channel.id)
+                        .map(|status| status.to_string()),
+                )
+            })
+            .collect();
+            rooms
+        };
+        assert!(tracker.apply(&Event::VoiceStateUpdate, &dave(json!("101"))));
+        let made = json!({"id": "102", "guild_id": "10", "name": "Dave's Channel", "type": 2,
+            "position": 1, "parent_id": "100", "user_limit": 0, "permission_overwrites": [
+                {"id": "4", "type": 1, "allow": ready::permission::MANAGE_CHANNELS.to_string(),
+                 "deny": "0"}]});
+        assert!(tracker.apply(&Event::ChannelCreate, &made));
+        assert!(tracker.apply(&Event::VoiceStateUpdate, &dave(json!("102"))));
+        assert!(tracker.apply(
+            &Event::VoiceChannelStatusUpdate,
+            &json!({"id": "102", "guild_id": "10", "status": "Chilling"}),
+        ));
+        use ready::Access::Join;
+        assert_eq!(
+            shown(&mut tracker),
+            [
+                ("Create".into(), Join, vec![], None),
+                (
+                    "Dave's Channel".into(),
+                    Join,
+                    vec!["4".into()],
+                    Some("Chilling".into())
+                ),
+            ]
+        );
+        // Deleted with Dave still in it, it takes him and its status along,
+        // before his voice state says he left.
+        assert!(tracker.apply(&Event::ChannelDelete, &made));
+        assert_eq!(shown(&mut tracker), [("Create".into(), Join, vec![], None)]);
+        let snapshot = tracker.snapshot();
+        assert!(snapshot.voice_status.is_empty());
+        assert!(snapshot.voice.is_empty());
     }
 
     #[test]

@@ -499,3 +499,69 @@ async fn runs_a_stage() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_voice_channel_made_and_deleted_shows_and_goes_at_once() {
+    let Fixture {
+        _fake,
+        discord,
+        guild,
+        lounge,
+        ..
+    } = Fixture::start("a_voice_channel_made_and_deleted_shows_and_goes_at_once").await;
+    // As a join to create bot does: a voice channel made for Dave, him
+    // moved into it, then the channel deleted with him still there. Each
+    // shows in the snapshot that follows its event, who is in it included.
+    let dave = snapshot_where(&discord, |snapshot| {
+        snapshot
+            .voice
+            .get(&lounge)
+            .is_some_and(|members| members.iter().any(|member| member.name == "Dave"))
+    })
+    .await
+    .voice[&lounge]
+        .iter()
+        .find(|member| member.name == "Dave")
+        .unwrap()
+        .user_id
+        .clone();
+    use backcord_discord::service::ChannelSettings;
+    let room = discord
+        .create_channel(
+            &guild,
+            2,
+            None,
+            None,
+            &ChannelSettings {
+                name: "Dave's Channel".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let listed = |snapshot: &Snapshot, room: &str| {
+        snapshot.servers[0]
+            .voice_channels
+            .iter()
+            .any(|channel| channel.id == room && channel.name == "Dave's Channel")
+    };
+    snapshot_where(&discord, |snapshot| listed(snapshot, &room)).await;
+    discord
+        .move_member(&guild, &dave, Some(&room))
+        .await
+        .unwrap();
+    snapshot_where(&discord, |snapshot| {
+        snapshot
+            .voice
+            .get(&room)
+            .is_some_and(|members| members.iter().any(|member| member.user_id == dave))
+    })
+    .await;
+    discord.delete_channel(&room).await.unwrap();
+    let snapshot = snapshot_where(&discord, |snapshot| !listed(snapshot, &room)).await;
+    assert!(
+        !snapshot.voice.contains_key(&room),
+        "Dave goes with the channel"
+    );
+}

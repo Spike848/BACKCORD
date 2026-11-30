@@ -629,3 +629,117 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
     }));
     assert!(!app.menu_choices("discord:10:11").contains(&EditChannel));
 }
+
+#[test]
+#[cfg(feature = "discord")]
+fn a_voice_channel_made_or_deleted_shows_or_goes_with_the_next_snapshot() {
+    use backcord_discord::service::VoiceMember;
+    let mut app = discord_server();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    let listed = |app: &Application| -> Vec<(String, Vec<String>, Option<String>)> {
+        app.state
+            .scoped_rooms()
+            .filter(|room| room.voice)
+            .map(|room| {
+                (
+                    room.name.clone(),
+                    room.people.iter().map(|person| person.id.clone()).collect(),
+                    room.voice_status.as_deref().map(str::to_owned),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(listed(&app), [("Lounge".into(), vec![], None)]);
+    let changes = app.state.list_changes;
+    // A bot makes a room as Dave joins, moves him there and gives it a
+    // status: the snapshot that has it lists it, with him and its status.
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    let server = &mut snapshot.servers[0];
+    Arc::make_mut(&mut server.server).put_channel(&serde_json::json!({
+        "id": "15", "type": 2, "name": "Dave's Channel", "position": 4, "parent_id": "4",
+    }));
+    let channels = server.channels().map(|_| ChannelMarks::default()).collect();
+    Arc::make_mut(&mut server.marks).channels = channels;
+    snapshot.voice.insert(
+        "15".into(),
+        vec![VoiceMember {
+            user_id: "4".into(),
+            name: "Dave".into(),
+            avatar: String::new(),
+            muted: false,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            streaming: false,
+            video: false,
+            suppressed: false,
+            requested_to_speak: None,
+            elsewhere: false,
+            tag: None,
+            style: None,
+        }],
+    );
+    Arc::make_mut(&mut snapshot.voice_status).insert("15".into(), Arc::from("Chilling"));
+    app.apply(discord_event(snapshot.clone()));
+    assert_eq!(
+        listed(&app),
+        [
+            ("Lounge".into(), vec![], None),
+            (
+                "Dave's Channel".into(),
+                vec!["4".into()],
+                Some("Chilling".into())
+            ),
+        ]
+    );
+    assert_ne!(app.state.list_changes, changes, "the lists are made again");
+    // Deleted, it goes with the next.
+    let changes = app.state.list_changes;
+    let server = &mut snapshot.servers[0];
+    Arc::make_mut(&mut server.server).remove_channel("15");
+    let channels = server.channels().map(|_| ChannelMarks::default()).collect();
+    Arc::make_mut(&mut server.marks).channels = channels;
+    snapshot.voice.remove("15");
+    Arc::make_mut(&mut snapshot.voice_status).remove("15");
+    app.apply(discord_event(snapshot));
+    assert_eq!(listed(&app), [("Lounge".into(), vec![], None)]);
+    assert_ne!(app.state.list_changes, changes);
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn a_voice_channel_shown_tells_discord_its_server_is_on_screen() {
+    // A server shown only with a voice channel's call hears of its voice
+    // channels live, as Discord's client subscribes to the server of each
+    // channel selected: one a bot makes or deletes shows at once.
+    let mut app = discord_server();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    // Joining its call, from its row or elsewhere, hears of its server's
+    // calls live, leaving what's on screen as it is.
+    app.state.discord_online = true;
+    let effects = app.dispatch(Action::SelectRoom("discord:10:14".into()));
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::Discord(DiscordCommand::PeekServer { server }))
+                if server == "discord:10"
+        )),
+        "joining a voice channel's call"
+    );
+    // Its call shown, without joining it.
+    let effects = app.dispatch(Action::Open("discord:10:14".into()));
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::Discord(DiscordCommand::ViewServer { room }))
+                if room == "discord:10:14"
+        )),
+        "the server of a voice channel shown is on screen"
+    );
+    // A text channel opens, which tells Discord already.
+    let effects = app.dispatch(Action::SelectRoom("discord:10:11".into()));
+    assert!(!effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::ViewServer { .. }))
+    )));
+}

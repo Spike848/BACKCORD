@@ -3568,6 +3568,14 @@ pub enum DiscordCommand {
     PeekServer {
         server: String,
     },
+    /// A Discord server channel that opens no messages shows, by its room
+    /// id: a voice channel's call, or a channel this account may not read.
+    /// Its server is on screen all the same, so the voice channels made and
+    /// deleted there, who is in them and their statuses come live, as
+    /// Discord's client subscribes to the server of each channel selected.
+    ViewServer {
+        room: String,
+    },
     /// A Discord forum, by its room id, shows: hear of its posts as they
     /// come.
     ViewForum {
