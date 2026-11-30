@@ -139,6 +139,8 @@ pub enum Request {
     Changed(Pref),
     /// The window's title bar: the system's, or BACKCORD's own.
     TitleBar(bool),
+    /// Appearance's window corners changed: the window rounded again.
+    WindowCorners,
     /// A look at the releases, telling of a newer one if `true`.
     LookForUpdates(bool),
     /// The pictures in view are asked for, as a list scrolls.

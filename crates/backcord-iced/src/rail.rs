@@ -255,6 +255,13 @@ const EXPLORE: &str = "explore";
 const ADD_DISC: f32 = 18.0;
 const ADD_PLUS: u32 = 14;
 const FOLDER_RADIUS: f32 = 16.0;
+
+/// A server icon's or folder's corner `radius` as Appearance's roundness of
+/// avatars and icons draws it: as Discord's at 100, square at 0. The
+/// renderers scale it again by the corner roundness, as every corner.
+pub(crate) fn icon_radius(radius: f32) -> f32 {
+    radius * backcord_iced_kit::renderer::rounds() as f32 / 100.0
+}
 /// Room left above each tile for the call speaker, which stands 3 px above
 /// it, and below it for the badge, 4 px past it.
 const ABOVE: f32 = 3.0;
@@ -1231,7 +1238,7 @@ impl<'a> View<'a> {
         crate::widgets::motion::ground(
             self.cx.look.glyph(icon, 24, ink).boxed(TILE),
             ground,
-            RADIUS,
+            icon_radius(RADIUS),
         )
     }
 
@@ -1260,7 +1267,7 @@ impl<'a> View<'a> {
             )
             .center(TILE),
             ground,
-            RADIUS,
+            icon_radius(RADIUS),
         )
     }
 
@@ -1279,7 +1286,7 @@ impl<'a> View<'a> {
         crate::widgets::motion::ground(
             container(self.cx.look.glyph(Icon::Explore, 22, ink)).center(TILE),
             ground,
-            RADIUS,
+            icon_radius(RADIUS),
         )
     }
 
@@ -1295,7 +1302,7 @@ impl<'a> View<'a> {
             .and_then(|url| self.cx.picture(url, side, side, true))
         {
             return Pic::square(picture, TILE)
-                .radius(RADIUS)
+                .radius(icon_radius(RADIUS))
                 .opacity(opacity)
                 .into();
         }
@@ -1311,7 +1318,7 @@ impl<'a> View<'a> {
         crate::widgets::motion::ground(
             container(text(tile_initials(item)).size(16).font(MEDIUM).color(ink)).center(TILE),
             ground,
-            RADIUS,
+            icon_radius(RADIUS),
         )
     }
 
@@ -1341,8 +1348,8 @@ impl<'a> View<'a> {
         let mut faces = stack![Space::new().width(FOLDER).height(FOLDER)];
         for (index, (initial, icon)) in preview.iter().enumerate() {
             // Each one's outer corner is round, as the folder's.
-            let mut radius = [4.0; 4];
-            radius[[0, 1, 3, 2][index]] = 13.0;
+            let mut radius = [icon_radius(4.0); 4];
+            radius[[0, 1, 3, 2][index]] = icon_radius(13.0);
             let face: Element<'a, Message> = match icon
                 .as_deref()
                 .and_then(|url| self.cx.picture(url, SMALL as u32, SMALL as u32, true))
@@ -1371,7 +1378,7 @@ impl<'a> View<'a> {
         container(faces)
             .width(FOLDER)
             .height(FOLDER)
-            .style(move |_| rounded(ground, FOLDER_RADIUS))
+            .style(move |_| rounded(ground, icon_radius(FOLDER_RADIUS)))
             .into()
     }
 
@@ -1449,11 +1456,11 @@ impl<'a> View<'a> {
         // Picked with others, a ring in the accent round it.
         let face: Element<'a, Message> = if self.s.picked.contains(&item.id) {
             let accent = self.cx.look.theme.accent;
-            let radius = if side == FOLDER {
+            let radius = icon_radius(if side == FOLDER {
                 FOLDER_RADIUS
             } else {
                 RADIUS
-            };
+            });
             stack![
                 face,
                 container(Space::new())

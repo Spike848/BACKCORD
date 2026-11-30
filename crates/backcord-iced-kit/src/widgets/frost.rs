@@ -35,6 +35,12 @@ pub struct Glass {
 type Shown = (Arc<Glass>, Rectangle, Size);
 
 static GLASS: Mutex<Option<Shown>> = Mutex::new(None);
+thread_local! {
+    /// The glass profile cards show, blurred as their own slider says: on
+    /// the thread that makes the window's view and draws it, so each
+    /// test's window has its own.
+    static PROFILE_GLASS: RefCell<Option<Shown>> = const { RefCell::new(None) };
+}
 
 /// The glass frosted panels show, or none (no background, or no blur).
 pub fn set_glass(glass: Option<(Arc<Glass>, Rectangle, Size)>) {
@@ -43,7 +49,15 @@ pub fn set_glass(glass: Option<(Arc<Glass>, Rectangle, Size)>) {
     }
 }
 
-fn shown() -> Option<Shown> {
+/// The glass frosted profile cards show, or none (no blur).
+pub fn set_profile_glass(glass: Option<(Arc<Glass>, Rectangle, Size)>) {
+    PROFILE_GLASS.set(glass);
+}
+
+fn shown(profile: bool) -> Option<Shown> {
+    if profile {
+        return PROFILE_GLASS.with_borrow(Clone::clone);
+    }
     GLASS.lock().ok()?.clone()
 }
 
@@ -51,6 +65,8 @@ fn shown() -> Option<Shown> {
 /// `radius`: it takes the panel's size and passes everything else to it.
 pub struct Frost<'a, M> {
     radius: [f32; 4],
+    /// The profile cards' glass rather than the menus'.
+    profile: bool,
     content: Element<'a, M, Theme, Renderer>,
 }
 
@@ -58,7 +74,16 @@ impl<'a, M> Frost<'a, M> {
     pub fn new(radius: [f32; 4], content: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
         Self {
             radius,
+            profile: false,
             content: content.into(),
+        }
+    }
+
+    /// A profile card with its own glass under it ([`set_profile_glass`]).
+    pub fn profile(radius: [f32; 4], content: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
+        Self {
+            profile: true,
+            ..Self::new(radius, content)
         }
     }
 }
@@ -218,7 +243,7 @@ impl<M> Widget<M, Theme, Renderer> for Frost<'_, M> {
 
 impl<M> Frost<'_, M> {
     fn draw_glass(&self, tree: &Tree, renderer: &mut Renderer, layout: Layout<'_>) {
-        let Some((glass, crop, window)) = shown() else {
+        let Some((glass, crop, window)) = shown(self.profile) else {
             return;
         };
         let bounds = layout.bounds();

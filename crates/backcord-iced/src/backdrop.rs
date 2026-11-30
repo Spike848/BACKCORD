@@ -50,6 +50,8 @@ pub struct Backdrop {
     grab: Option<(Point, (f32, f32))>,
     /// The blurred copy frosted menus show, and how many were made.
     glass: Option<Arc<Glass>>,
+    /// The copy profile cards show, blurred as their own slider says.
+    profile_glass: Option<Arc<Glass>>,
     made_glass: u64,
     /// The window's size the glass was taken at, in the window's units.
     glass_window: Size,
@@ -92,6 +94,10 @@ pub enum Event {
     MenuOpacity(u32, bool),
     MenuBlur(u32, bool),
     Glassed(u8, Option<Made>, Size),
+    /// Profile cards' blur, and whether let go of; their copy made for a
+    /// blur, its size and pixels.
+    ProfileBlur(u32, bool),
+    ProfileGlassed(u8, Option<(u32, u32, Vec<u8>)>),
     /// The window as drawn without what's over it, for the glass.
     Shot(iced::window::Screenshot),
     /// The DM home's picture: Choose image, the file copied in, Reset.
@@ -153,6 +159,52 @@ fn frosted(prefs: &crate::layout::Prefs) -> bool {
     menu_blur(prefs) > 0 && prefs.menu_opacity.unwrap_or(100) < 100
 }
 
+/// Profile cards' blur, 0 for none.
+fn profile_blur(prefs: &crate::layout::Prefs) -> u8 {
+    prefs.profile_blur.unwrap_or(0).min(100)
+}
+
+/// Whether profile cards show the window frosted under them: their blur,
+/// and grounds not fully opaque (they're as see-through as the menus).
+fn profile_frosted(prefs: &crate::layout::Prefs) -> bool {
+    profile_blur(prefs) > 0 && prefs.menu_opacity.unwrap_or(100) < 100
+}
+
+/// A profile card, its corners `radius`, on its frosted glass while
+/// Appearance's profile blur shows; as it is otherwise.
+pub fn profile_frost<'a>(
+    ctx: crate::ctx::Ctx<'_>,
+    radius: f32,
+    card: Element<'a, Message>,
+) -> Element<'a, Message> {
+    if profile_frosted(&ctx.layout.prefs) {
+        backcord_iced_kit::widgets::frost::Frost::profile([radius; 4], card).into()
+    } else {
+        card
+    }
+}
+
+/// The kept sample blurred anew for profile cards, off the UI thread.
+fn profile_reblur(app: &App) -> Task<Message> {
+    let blur = profile_blur(&app.layout.prefs);
+    let Some((width, height, sample)) = app.backdrop.sample.clone() else {
+        return Task::none();
+    };
+    if !profile_frosted(&app.layout.prefs) {
+        return Task::none();
+    }
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                (width, height, blurred(width, height, &sample, blur))
+            })
+            .await
+            .ok()
+        },
+        move |made| message(Event::ProfileGlassed(blur, made)),
+    )
+}
+
 /// After each message: as something first opens over the window (a menu,
 /// Settings, a popup), the window under it is taken, without it, and
 /// blurred, for the glass menus show under their see-through grounds.
@@ -163,11 +215,13 @@ pub fn follow_layers(app: &mut App) -> Task<Message> {
     app.backdrop.covered = covered;
     if !covered {
         app.backdrop.glass = None;
+        app.backdrop.profile_glass = None;
         app.backdrop.sample = None;
     }
     // Settings is taken even without a blur, so turning it on there shows
     // at once, with nothing taken again.
-    if opened && (frosted(&app.layout.prefs) || app.win.settings.is_open()) {
+    let prefs = &app.layout.prefs;
+    if opened && (frosted(prefs) || profile_frosted(prefs) || app.win.settings.is_open()) {
         return capture(app);
     }
     Task::none()
@@ -436,6 +490,22 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
                 (glass, all, app.backdrop.glass_window)
             }),
     );
+    let full = |glass: &Arc<Glass>| {
+        Rectangle::new(
+            Point::ORIGIN,
+            Size::new(glass.width as f32, glass.height as f32),
+        )
+    };
+    backcord_iced_kit::widgets::frost::set_profile_glass(
+        app.backdrop
+            .profile_glass
+            .clone()
+            .filter(|_| !app.backdrop.capturing && profile_frosted(&app.layout.prefs))
+            .map(|glass| {
+                let all = full(&glass);
+                (glass, all, app.backdrop.glass_window)
+            }),
+    );
     let chosen = chosen(&app.layout.prefs)?;
     let shown = app
         .backdrop
@@ -542,6 +612,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 crate::layout::store(&root, "menu_opacity", opacity);
             }
             refresh(app);
+            // See-through now, profile cards take their glass at once.
+            if app.backdrop.covered && app.backdrop.profile_glass.is_none() {
+                return profile_reblur(app);
+            }
         }
         Event::MenuBlur(value, done) => {
             let blur = value.min(100) as u8;
@@ -567,14 +641,47 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             };
             app.backdrop.sample = Some((width, height, sample));
             app.backdrop.glass_window = window;
+            // Profile cards' own, from the same sample, once it's new.
+            let profile = if app.backdrop.profile_glass.is_none() {
+                profile_reblur(app)
+            } else {
+                Task::none()
+            };
             // The slider moved on while it was made: made again for where
             // it is now, the glass shown kept till then.
-            let now = menu_blur(prefs);
+            let now = menu_blur(&app.layout.prefs);
             if now != blur {
-                return reblur(app, now);
+                return Task::batch([reblur(app, now), profile]);
             }
             app.backdrop.made_glass += 1;
             app.backdrop.glass = Some(Arc::new(Glass {
+                pixels: Arc::new(pixels),
+                width,
+                height,
+                generation: app.backdrop.made_glass,
+            }));
+            return profile;
+        }
+        Event::ProfileBlur(value, done) => {
+            let blur = value.min(100) as u8;
+            prefs.profile_blur = Some(blur);
+            if done {
+                crate::layout::store(&root, "profile_blur", blur);
+            }
+            if app.backdrop.covered && blur > 0 {
+                return profile_reblur(app);
+            }
+        }
+        Event::ProfileGlassed(blur, made) => {
+            let Some((width, height, pixels)) = made.filter(|_| app.backdrop.covered) else {
+                return Task::none();
+            };
+            // As the menus': made again while the slider moved on.
+            if profile_blur(prefs) != blur {
+                return profile_reblur(app);
+            }
+            app.backdrop.made_glass += 1;
+            app.backdrop.profile_glass = Some(Arc::new(Glass {
                 pixels: Arc::new(pixels),
                 width,
                 height,
@@ -671,6 +778,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 (&mut prefs.backdrop_opacity, "backdrop_opacity"),
                 (&mut prefs.menu_opacity, "menu_opacity"),
                 (&mut prefs.menu_blur, "menu_blur"),
+                (&mut prefs.profile_blur, "profile_blur"),
             ] {
                 *slot = None;
                 crate::layout::store(&root, key, None::<u8>);
@@ -839,6 +947,7 @@ pub fn look_export(prefs: &crate::layout::Prefs) -> serde_json::Value {
         "backdrop_y": prefs.backdrop_y,
         "menu_opacity": prefs.menu_opacity,
         "menu_blur": prefs.menu_blur,
+        "profile_blur": prefs.profile_blur,
         "backdrop": picture(&prefs.backdrop),
         "home_icon": picture(&prefs.home_icon),
     })
@@ -888,6 +997,7 @@ pub fn look_import(root: &Path, look: &serde_json::Value) -> Task<Message> {
         ("backdrop_blur", Event::Blur),
         ("menu_opacity", Event::MenuOpacity),
         ("menu_blur", Event::MenuBlur),
+        ("profile_blur", Event::ProfileBlur),
     ] {
         if let Some(value) = number(key) {
             tasks.push(Task::done(message(event(value.min(100), true))));
@@ -977,6 +1087,7 @@ pub fn menu_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let prefs = &ctx.layout.prefs;
     let opacity = u32::from(prefs.menu_opacity.unwrap_or(100).min(100));
     let blur = u32::from(menu_blur(prefs));
+    let profile = u32::from(profile_blur(prefs));
     column![
         form::heading(theme, backcord_iced_kit::i18n::tr("MENUS AND DIALOGS")),
         crate::controls::slider(
@@ -1003,6 +1114,22 @@ pub fn menu_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             theme,
             backcord_iced_kit::i18n::tr(
                 "Settings, the soundboard, the call's menus and right-click menus: how see-through they are, and how blurred what's behind them shows. The blur shows when they're not fully opaque.",
+            ),
+        ),
+        crate::controls::slider(
+            backcord_iced_kit::i18n::tr("Profile card blur (0 off)"),
+            profile,
+            100,
+            |value| message(Event::ProfileBlur(value, false)),
+        )
+        .mark(false)
+        .on_release(message(Event::ProfileBlur(profile, true)))
+        .typed(|value| message(Event::ProfileBlur(value, true)))
+        .view(theme),
+        form::note(
+            theme,
+            backcord_iced_kit::i18n::tr(
+                "The cards that open on a click on someone, and their full profile: how blurred what's behind them shows, apart from the menus. Like the menus' blur, it shows when the menu opacity is under 100.",
             ),
         ),
     ]

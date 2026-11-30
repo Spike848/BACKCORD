@@ -1715,3 +1715,26 @@ fn each_built_in_themes_description_fits_its_card() {
         }
     }
 }
+
+/// Appearance's window corners come to the nearest of the three Windows
+/// 11 draws, and a built-in theme gives them back to Windows.
+#[test]
+fn the_window_corners_slider_takes_what_windows_draws() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Appearance);
+    let pref = |value, done| {
+        Message::Settings(Event::Pref(crate::settings::Pref::WindowCorners(
+            value, done,
+        )))
+    };
+    for (value, corners) in [(0, 0), (1, 0), (3, 4), (5, 4), (6, 8), (8, 8)] {
+        let _ = app.update(pref(value, true));
+        assert_eq!(app.layout.prefs.window_corners, Some(corners), "{value}");
+    }
+    assert_eq!(stored(&folder)["window_corners"], 8);
+    let _ = app.update(crate::settings::appearance_event(
+        crate::settings::ThemeEvent::Choose("backdoor".into()),
+    ));
+    assert_eq!(app.layout.prefs.window_corners, None);
+    assert_eq!(stored(&folder)["window_corners"], serde_json::Value::Null);
+}

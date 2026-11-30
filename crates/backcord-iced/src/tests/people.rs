@@ -1528,3 +1528,54 @@ fn a_full_profiles_plain_name_selects_and_a_styled_one_doesnt() {
     assert!(copied.is_empty(), "{copied:?}");
     assert_eq!(status, iced::event::Status::Ignored);
 }
+
+/// Appearance's profile card blur: the card frosts what's behind it with
+/// its own glass, over grounds as see-through as the menus', and shows
+/// nothing of it at 0.
+#[test]
+fn the_profile_card_blur_frosts_what_is_behind_the_card() {
+    use backcord_iced_kit::widgets::frost::{Glass, set_profile_glass};
+    let (mut app, _folder) = preview();
+    interact(&mut app, |ui| {
+        let line = last(ui, "Riley");
+        ui.point_at(line);
+        ui.simulate(click());
+    });
+    assert!(app.profiles.card.is_some(), "Riley's card");
+    let backdrop = |event| Message::Backdrop(event);
+    let _ = app.update(backdrop(crate::backdrop::Event::MenuOpacity(50, true)));
+    // Magenta glass, so the window's byte order doesn't matter.
+    let (side, window) = (8u32, app.window);
+    let magenta: Vec<u8> = (0..side * side).flat_map(|_| [255, 0, 255, 255]).collect();
+    set_profile_glass(Some((
+        Arc::new(Glass {
+            pixels: Arc::new(magenta),
+            width: side,
+            height: side,
+            generation: 1,
+        }),
+        iced::Rectangle::new(Point::ORIGIN, iced::Size::new(side as f32, side as f32)),
+        window,
+    )));
+    // As the window draws what opens over it: in the menus' theme.
+    app.solid_look.set(true);
+    let frosted = |app: &App| {
+        let mut ui = Simulator::with_size(
+            iced::Settings::default(),
+            app.window,
+            crate::profile::card_view(app.ctx()).expect("the card"),
+        );
+        // Drawn twice, as the window draws frame after frame: the glass's
+        // cut is made in the first.
+        let _ = super::drawn(&mut ui);
+        let (_, _, rgba) = super::drawn(&mut ui);
+        rgba.chunks(4)
+            .filter(|pixel| pixel[0].min(pixel[2]) > pixel[1].saturating_add(40))
+            .count()
+    };
+    assert_eq!(frosted(&app), 0, "no blur, no glass");
+    let _ = app.update(backdrop(crate::backdrop::Event::ProfileBlur(40, true)));
+    assert_eq!(app.layout.prefs.profile_blur, Some(40));
+    assert!(frosted(&app) > 1000, "the glass under the card");
+    set_profile_glass(None);
+}

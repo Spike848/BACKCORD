@@ -255,7 +255,13 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
         }
     };
     let theme = &app.theme;
-    let content = crate::call::stage::frame(app, &key, None, false).unwrap_or_else(|| {
+    // Its picture's corners cut round as its frame's, as the call's tiles'
+    // are (Appearance's corner roundness), on the chat's ground under it.
+    let corners = Some((
+        RADIUS as u32,
+        backcord_iced_kit::theme::rgb(app.theme_solid.chat),
+    ));
+    let content = crate::call::stage::frame(app, &key, corners, false).unwrap_or_else(|| {
         container(text(status).size(14).color(NOTE).align_x(Alignment::Center))
             .padding([0, 16])
             .center(Length::Fill)

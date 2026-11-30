@@ -745,6 +745,11 @@ fn reset_look(cx: &mut Cx<'_>, look: palette::Look) {
     prefs.neon_glow = None;
     prefs.corners = None;
     prefs.round = None;
+    // The window's corners back to Windows' own, if they were set.
+    if prefs.window_corners.take().is_some() {
+        cx.request(Request::WindowCorners);
+    }
+    let prefs = &mut cx.layout.prefs;
     backcord_iced_kit::style::set_glow(backcord_iced_kit::style::DEFAULT_GLOW);
     backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
     backcord_iced_kit::renderer::set_rounds(100);
@@ -760,6 +765,7 @@ fn reset_look(cx: &mut Cx<'_>, look: palette::Look) {
         "neon_glow",
         "corners",
         "round",
+        "window_corners",
         "island_style",
         "island_opacity",
         "island_glow",
@@ -885,6 +891,7 @@ impl<'a> Page<'a> {
                 self.neon_glow_slider(),
                 self.corners_slider(),
                 self.round_slider(),
+                self.window_corners_slider(),
                 crate::backdrop::icon_settings(self.cx),
                 crate::backdrop::menu_settings(self.cx),
                 crate::backdrop::settings(self.cx),
@@ -1446,6 +1453,42 @@ impl<'a> Page<'a> {
                 theme,
                 backcord_iced_kit::i18n::tr(
                     "Like the corners, for what's round: avatars, status dots, pills, switches, and server icons in the list and in folders. 0 square, 100 round.",
+                ),
+            ),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    /// Appearance's window corners: how round Windows 11 draws the
+    /// window's own, as the nearest of its square, small and round. Unset,
+    /// as Windows draws them: round with its title bar, square without.
+    pub(super) fn window_corners_slider(self) -> Element<'a, Message> {
+        if !cfg!(windows) {
+            return Space::new().into();
+        }
+        let theme = self.cx.look.theme;
+        let drawn = if self.cx.own_title_bar { 0 } else { 8 };
+        let value = u32::from(self.cx.layout.prefs.window_corners.unwrap_or(drawn));
+        let pref = |value, done| {
+            Message::Settings(SettingsEvent::Pref(super::pages::Pref::WindowCorners(
+                value, done,
+            )))
+        };
+        column![
+            crate::controls::slider(
+                backcord_iced_kit::i18n::tr("Window corner roundness"),
+                value,
+                8,
+                move |value| pref(value, false),
+            )
+            .on_release(pref(value, true))
+            .typed(move |value| pref(value, true))
+            .view(theme),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "How round the window's own corners are, as Windows 11 draws them: 0 square, 4 a little round, 8 round. Windows 10 draws windows square.",
                 ),
             ),
         ]
