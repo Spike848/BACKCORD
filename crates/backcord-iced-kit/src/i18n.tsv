@@ -4926,3 +4926,5 @@ Profile card blur (0 off)	Sfocatura delle schede profilo (0 disattivata)
 The cards that open on a click on someone, and their full profile: how blurred what's behind them shows, apart from the menus. Like the menus' blur, it shows when the menu opacity is under 100.	Le schede che si aprono cliccando su qualcuno e il loro profilo completo: quanto appare sfocato ciò che sta dietro, a parte i menu. Come la sfocatura dei menu, si vede quando l'opacità dei menu è sotto 100.
 Window corner roundness	Arrotondamento degli angoli della finestra
 How round the window's own corners are, as Windows 11 draws them: 0 square, 4 a little round, 8 round. Windows 10 draws windows square.	Quanto sono arrotondati gli angoli della finestra stessa, come li disegna Windows 11: 0 squadrati, 4 poco arrotondati, 8 arrotondati. Windows 10 disegna le finestre squadrate.
+Hide controls	Nascondi controlli
+Show controls	Mostra controlli

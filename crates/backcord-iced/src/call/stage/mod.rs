@@ -398,10 +398,11 @@ pub fn call_view(app: &App) -> Element<'_, Message> {
     }
 }
 
-/// The voice channel's call over the whole screen: only its tiles, the
-/// button back at their bottom right and, while the chat is closed, its
-/// button at their top right; the chat beside them when it's open, as
-/// beside the call.
+/// The voice channel's call over the whole screen: only its tiles, with
+/// the call's controls along their bottom (the button back at their
+/// right) and, while the chat is closed, its button at their top right
+/// while the pointer moves; the chat beside them when it's open, as beside
+/// the call.
 pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
     if !theatre_shown(app) {
         return None;
@@ -410,19 +411,14 @@ pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
     let size = stage_size(app);
     let mut stage = stack![
         stage_view(app),
-        container(full_screen_buttons(app, theatre_button(app)))
-            .padding(16)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(Alignment::End)
-            .align_y(Alignment::End),
+        full_screen_controls(app, theatre_button(app)),
     ];
     let has_chat = app
         .client
         .state()
         .selected_room()
         .is_some_and(|room| room.direct || room.voice_chat());
-    if has_chat && !theatre_chat(app) {
+    if has_chat && !theatre_chat(app) && controls_awake(app) {
         let open = if voice_panel(app) {
             Message::Side(crate::sidebar::Event::VoiceChat(true))
         } else {
@@ -1100,46 +1096,139 @@ pub fn blur_button(app: &App, compact: bool) -> Option<Element<'_, Message>> {
     )
 }
 
-/// Over the call full screen, at its bottom right: blurring the stream
-/// while sharing, leaving, and `exit`, the button back.
-pub fn full_screen_buttons<'a>(app: &'a App, exit: Element<'a, Message>) -> Element<'a, Message> {
-    let theme = &app.theme;
-    let voice = &app.client.state().voice;
-    let mut buttons = row![].spacing(12).align_y(Alignment::Center);
-    if let Some(blur) = blur_button(app, false) {
-        buttons = buttons.push(blur);
+/// How long the pointer stays still over the call full screen before its
+/// controls go, as in Discord's client.
+const CONTROLS_STILL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How often the window looks whether they should go, while they show.
+pub const REST_BEAT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The call is full screen, its tiles alone or its large one: its controls
+/// show over it while the pointer moves.
+fn full_screen(app: &App) -> bool {
+    full_shown(app) || theatre_shown(app)
+}
+
+/// The call full screen's controls show: the pointer moved lately, or a
+/// popup from one of them is open.
+pub fn controls_awake(app: &App) -> bool {
+    app.call.stirred.is_some() || app.call.popup.is_some()
+}
+
+/// They show and may go: the window looks every [`REST_BEAT`].
+pub fn controls_resting(app: &App) -> bool {
+    full_screen(app) && app.call.stirred.is_some()
+}
+
+/// The call just went full screen, or back: its controls show, unfolded,
+/// until the pointer has been still a while.
+pub fn wake_controls(app: &mut App) {
+    app.call.stirred = Some(std::time::Instant::now());
+    app.call.folded = false;
+    app.call.on_controls = false;
+}
+
+/// The pointer moved over the call full screen: its controls show, and
+/// stay while it keeps moving.
+pub fn stir_controls(app: &mut App) {
+    if full_screen(app) {
+        app.call.stirred = Some(std::time::Instant::now());
     }
-    let leaving = voice.phase == voice::Phase::Leaving;
-    let leave = button(
-        container(
-            app.look()
-                .lively(Icon::PhoneOff, ROUND_GLYPH, theme.on_danger),
-        )
-        .center(Length::Fill),
-    )
-    .width(64)
-    .height(ROUND)
-    .padding(0)
-    .on_press_maybe((!leaving).then_some(Message::Call(Event::Leave)))
-    .style(controls::lit_style(
-        Some(theme.danger),
-        theme.danger_hover,
-        ROUND / 2.0,
-    ));
-    buttons = buttons.push(
-        iced::widget::tooltip(
-            leave,
-            controls::tip(theme, backcord_iced_kit::i18n::tr("Leave voice")),
+}
+
+/// The controls go once the pointer has been still for
+/// [`CONTROLS_STILL`], unless it's on them or one of their popups is open.
+pub fn rest_controls(app: &mut App) {
+    let still = app
+        .call
+        .stirred
+        .is_some_and(|at| at.elapsed() >= CONTROLS_STILL);
+    if still && !app.call.on_controls && app.call.popup.is_none() {
+        app.call.stirred = None;
+    }
+}
+
+/// Over the call full screen, as in Discord's client: nothing while the
+/// pointer is still; once it moves, the call's controls along the bottom
+/// over a shade, `exit` at their right, with a small arrow over them that
+/// folds them away, and brings them back pointing up. Laid over the whole
+/// stage, it hears the pointer move there.
+pub fn full_screen_controls<'a>(app: &'a App, exit: Element<'a, Message>) -> Element<'a, Message> {
+    let theme = &app.theme;
+    let mut layer = column![Space::new().height(Length::Fill)].width(Length::Fill);
+    if controls_awake(app) {
+        let folded = app.call.folded;
+        let (icon, label) = if folded {
+            (
+                Icon::ChevronUp,
+                backcord_iced_kit::i18n::tr("Show controls"),
+            )
+        } else {
+            (
+                Icon::ChevronDown,
+                backcord_iced_kit::i18n::tr("Hide controls"),
+            )
+        };
+        let arrow =
+            button(container(app.look().glyph(icon, 20, Color::WHITE)).center(Length::Fill))
+                .width(40)
+                .height(24)
+                .padding(0)
+                .on_press(Message::Call(Event::Fold(!folded)))
+                .style(controls::lit_style(
+                    Some(faded(Color::BLACK, 0.45)),
+                    faded(Color::BLACK, 0.7),
+                    12.0,
+                ));
+        let arrow = iced::widget::tooltip(
+            arrow,
+            controls::tip(theme, label),
             iced::widget::tooltip::Position::Top,
         )
-        .gap(6),
-    );
-    buttons.push(exit).into()
+        .gap(6);
+        let mut foot = column![container(arrow).center_x(Length::Fill)].width(Length::Fill);
+        foot = if folded {
+            foot.push(Space::new().height(16))
+        } else {
+            foot.push(controls_bar(app, Some(exit)))
+        };
+        let shade = iced::Background::Gradient(
+            iced::gradient::Linear::new(std::f32::consts::PI)
+                .add_stop(0.0, Color::TRANSPARENT)
+                .add_stop(1.0, tile::SHADE)
+                .into(),
+        );
+        let foot = container(foot)
+            .padding(Padding {
+                top: 32.0,
+                ..Padding::ZERO
+            })
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(shade),
+                ..Default::default()
+            });
+        layer = layer.push(
+            mouse_area(foot)
+                .on_enter(Message::Call(Event::OnControls(true)))
+                .on_exit(Message::Call(Event::OnControls(false))),
+        );
+    }
+    mouse_area(layer.height(Length::Fill))
+        .on_move(|_| Message::Call(Event::Stir))
+        .into()
 }
 
 /// The call's controls under the stage: mute, deafen, the soundboard, the
-/// camera, share the screen, and leave.
+/// camera, share the screen, and leave; a call that may go over the whole
+/// screen has its button at their right.
 fn call_controls(app: &App) -> Element<'_, Message> {
+    controls_bar(app, theatre_room(app).then(|| theatre_button(app)))
+}
+
+/// The call's controls in a row, centred, with `side` at their right
+/// when there's room for it: under the stage, or over it full screen.
+fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element<'a, Message> {
     let theme = &app.theme;
     let voice = &app.client.state().voice;
     // How tight the bar must go to fit the stage's width beside the
@@ -1157,7 +1246,7 @@ fn call_controls(app: &App) -> Element<'_, Message> {
         + usize::from(can_share(app.ctx()) || sharing)
         + 2 * usize::from(watching);
     let wides = 1 + usize::from(watching);
-    let theatre = theatre_room(app);
+    let beside = side.is_some();
     let space = stage_size(app).width;
     let needs = |tight: u8| {
         let gap = if tight >= 1 { 8.0 } else { 12.0 };
@@ -1168,7 +1257,7 @@ fn call_controls(app: &App) -> Element<'_, Message> {
             (true, false) => 170.0,
         };
         let count = rounds + wides + usize::from(sharing);
-        let side = if theatre && tight < 3 {
+        let side = if beside && tight < 3 {
             2.0 * (ROUND + 16.0)
         } else {
             0.0
@@ -1292,7 +1381,8 @@ fn call_controls(app: &App) -> Element<'_, Message> {
             Some(Message::Call(Event::StreamMenu(watched.user.clone()))),
         ));
     }
-    if watching {
+    // Full screen, the button back is at the bar's right.
+    if watching && !full_shown(app) {
         controls = controls.push(controls::round_button(
             face(Icon::Maximize),
             backcord_iced_kit::i18n::tr("Full screen"),
@@ -1360,13 +1450,13 @@ fn call_controls(app: &App) -> Element<'_, Message> {
         .center_x(Length::Fill)
         .height(CONTROLS_HEIGHT);
     // A voice channel's call goes over the whole screen from its bottom
-    // right.
-    if !theatre || tight >= 3 {
+    // right, and back.
+    let Some(side) = side.filter(|_| tight < 3) else {
         return bar.into();
-    }
+    };
     stack![
         bar,
-        container(theatre_button(app))
+        container(side)
             .padding(Padding {
                 top: 8.0,
                 right: 16.0,

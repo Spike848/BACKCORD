@@ -1237,6 +1237,93 @@ fn a_voice_channels_call_goes_full_screen_with_its_chat_beside_it() {
     assert_eq!(app.call.screen, None);
 }
 
+/// Over the call full screen, its controls show while the pointer moves,
+/// as in Discord's client: they go once it has been still a while (not
+/// while a popup of theirs is open), come back as it moves again, and
+/// their small arrow folds them away and brings them back.
+#[test]
+fn the_full_screen_calls_controls_show_while_the_pointer_moves() {
+    use crate::app::Message;
+    use crate::call::stage::controls_awake;
+    use iced::{Settings, mouse};
+    use iced_test::Simulator;
+    use std::time::{Duration, Instant};
+    let (mut app, _folder, _) = in_call();
+    let _ = app.update(Message::Call(Event::Theatre(true)));
+    assert!(controls_awake(&app), "they show as it goes full screen");
+    // Still for a while, they go.
+    let still = || Some(Instant::now() - Duration::from_secs(4));
+    let _ = app.update(Message::Call(Event::Rest));
+    assert!(controls_awake(&app), "not at once");
+    app.call.stirred = still();
+    let _ = app.update(Message::Call(Event::Rest));
+    assert!(!controls_awake(&app), "gone once the pointer is still");
+    // The pointer moving over the call brings them back.
+    let frame = app.shell.frame;
+    interact(&mut app, |ui| {
+        let at = Point::new(frame.width / 2.0, frame.height / 2.0);
+        ui.point_at(at);
+        ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved {
+            position: at,
+        })]);
+    });
+    assert!(controls_awake(&app), "back as the pointer moves");
+    // The arrow over the bar, at the bottom's middle, folds them away.
+    let arrow = Point::new(frame.width / 2.0, frame.height - (8.0 + 52.0 + 16.0) - 12.0);
+    let pressed = |app: &App| -> Vec<Message> {
+        let mut ui = Simulator::with_size(Settings::default(), app.shell.frame, app.view());
+        ui.point_at(arrow);
+        ui.simulate([
+            iced::Event::Mouse(mouse::Event::CursorMoved { position: arrow }),
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ]);
+        ui.into_messages().collect()
+    };
+    let messages = pressed(&app);
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::Call(Event::Fold(true)))),
+        "the arrow folds them"
+    );
+    for message in messages {
+        let _ = app.update(message);
+    }
+    assert!(app.call.folded);
+    // Folded, the arrow alone shows, at the bottom: it brings them back.
+    let arrow = Point::new(frame.width / 2.0, frame.height - 16.0 - 12.0);
+    let mut ui = Simulator::with_size(Settings::default(), app.shell.frame, app.view());
+    ui.point_at(arrow);
+    ui.simulate([
+        iced::Event::Mouse(mouse::Event::CursorMoved { position: arrow }),
+        iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+    ]);
+    let messages: Vec<Message> = ui.into_messages().collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::Call(Event::Fold(false)))),
+        "pointing up, it unfolds them"
+    );
+    for message in messages {
+        let _ = app.update(message);
+    }
+    assert!(!app.call.folded);
+    // A popup of theirs open keeps them.
+    app.call.popup = Some(Popup::Input);
+    app.call.stirred = still();
+    let _ = app.update(Message::Call(Event::Rest));
+    assert!(app.call.stirred.is_some(), "kept while a popup is open");
+    app.call.popup = None;
+    // The large tile full screen has them too.
+    let _ = app.update(Message::Call(Event::Theatre(false)));
+    let _ = app.update(Message::Call(Event::Focus(Some(0))));
+    let _ = app.update(Message::Call(Event::Full(true)));
+    assert!(crate::call::stage::controls_resting(&app));
+}
+
 /// Disable Video in someone's voice menu stops showing their camera and
 /// asking the call for it, says Enable Video until it's chosen again, and
 /// is kept for when the window opens again.

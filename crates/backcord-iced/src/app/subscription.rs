@@ -154,6 +154,14 @@ impl App {
                     .map(|_| Message::Call(crate::call::Event::Second)),
             );
         }
+        // The call full screen's controls, while they show: they go once
+        // the pointer has been still a while.
+        if shown && crate::call::stage::controls_resting(self) {
+            subscriptions.push(
+                iced::time::every(crate::call::stage::REST_BEAT)
+                    .map(|_| Message::Call(crate::call::Event::Rest)),
+            );
+        }
         subscriptions.extend(crate::arrange::arrange_subscription(self));
         subscriptions.extend(crate::uploads::follow_subscription(self));
         subscriptions.extend(crate::voice_note::subscription(self));
