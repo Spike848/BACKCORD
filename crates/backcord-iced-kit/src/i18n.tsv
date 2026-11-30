@@ -4928,3 +4928,5 @@ Window corner roundness	Arrotondamento degli angoli della finestra
 How round the window's own corners are, as Windows 11 draws them: 0 square, 4 a little round, 8 round. Windows 10 draws windows square.	Quanto sono arrotondati gli angoli della finestra stessa, come li disegna Windows 11: 0 squadrati, 4 poco arrotondati, 8 arrotondati. Windows 10 disegna le finestre squadrate.
 Hide controls	Nascondi controlli
 Show controls	Mostra controlli
+Advanced mode	Modalità avanzata
+Off, the page is simplified: it shows only the voice settings Discord has. On, it also shows BACKCORD's own audio extras. Hiding them doesn't turn them off: they keep working as set.	Disattivata, la pagina è semplificata: mostra solo le impostazioni vocali che ha Discord. Attivata, mostra anche le funzioni audio aggiuntive di BACKCORD. Nasconderle non le disattiva: continuano a funzionare come impostate.

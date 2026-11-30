@@ -1158,6 +1158,8 @@ fn the_voice_limiter_starts_off_and_keeps_its_level() {
     let (mut app, folder) = preview();
     // Other tests' windows play their volumes as they open.
     let _volumes = crate::layout::tests::hold_volumes();
+    // BACKCORD's own, shown in advanced mode.
+    app.layout.prefs.voice_advanced = Some(true);
     open(&mut app, Section::Voice);
     assert!(shows(&app, "Voice limiter"));
     assert_eq!(app.layout.voice.voice_limit, None, "off unless set");
@@ -1180,6 +1182,8 @@ fn the_voice_limiter_starts_off_and_keeps_its_level() {
 fn the_voice_compressor_starts_off_and_is_kept() {
     let (mut app, folder) = preview();
     let _volumes = crate::layout::tests::hold_volumes();
+    // BACKCORD's own, shown in advanced mode.
+    app.layout.prefs.voice_advanced = Some(true);
     open(&mut app, Section::Voice);
     assert!(shows(&app, "VOICE COMPRESSOR"));
     assert!(shows(&app, "Strong"));
@@ -1288,6 +1292,8 @@ fn the_stereo_widener_and_panning_start_off_and_centred_and_are_kept() {
 fn the_high_pass_and_the_voice_gate_start_off_and_are_kept() {
     let (mut app, folder) = preview();
     let _volumes = crate::layout::tests::hold_volumes();
+    // BACKCORD's own, shown in advanced mode.
+    app.layout.prefs.voice_advanced = Some(true);
     open(&mut app, Section::Voice);
     assert!(shows(&app, "HIGH-PASS FILTER"));
     assert!(shows(&app, "150 Hz"));
@@ -1601,6 +1607,77 @@ fn show_cursor_hides_the_pointer_from_the_stream_and_shows_it_again() {
         ui.click("Show cursor").expect("the switch");
     });
     assert!(app.client.state().voice.quality.cursor);
+}
+
+/// Voice & video's advanced mode: off unless turned on, the page keeps to
+/// Discord's own settings (noise suppression and echo reduction standing
+/// in for Krisp and echo cancellation), BACKCORD's audio extras hidden but
+/// still working as set; on, they show, and it's kept.
+#[test]
+fn voice_advanced_mode_shows_backcords_audio_extras_and_hiding_keeps_them() {
+    let (mut app, folder) = preview();
+    let _volumes = crate::layout::tests::hold_volumes();
+    change(&mut app, |state| state.discord_linked = true);
+    open(&mut app, Section::Voice);
+    let extras = [
+        "Studio mode",
+        "NOISE SUPPRESSION STRENGTH",
+        "Stereo widener",
+        "Panning",
+        "Bit depth",
+        "Sample rate",
+        "Voice pitch (semitones)",
+        "Voice limiter",
+        "HIGH-PASS FILTER",
+        "Voice gate",
+        "VOICE COMPRESSOR",
+    ];
+    let discords = [
+        "Advanced mode",
+        "MICROPHONE",
+        "SPEAKERS",
+        "Microphone volume",
+        "Speaker volume",
+        "INPUT MODE",
+        "NOISE SUPPRESSION IN DISCORD CALLS",
+        "ECHO REDUCTION",
+        "Soundboard volume",
+        "CAMERA",
+    ];
+    assert!(!app.layout.prefs.voice_advanced(), "off unless turned on");
+    for words in extras {
+        assert!(!shows(&app, words), "hidden: {words}");
+    }
+    for words in discords {
+        assert!(shows(&app, words), "Discord's: {words}");
+    }
+    let voice = |event| Message::Settings(Event::Voice(event));
+    // Set while shown, then hidden: they keep working.
+    let _ = app.update(voice(VoiceEvent::Advanced(true)));
+    assert!(app.layout.prefs.voice_advanced());
+    for words in extras {
+        assert!(shows(&app, words), "shown: {words}");
+    }
+    let _ = app.update(voice(VoiceEvent::VoiceCompressor(true)));
+    let _ = app.update(voice(VoiceEvent::Studio(true)));
+    let _ = app.update(voice(VoiceEvent::MicWide(true)));
+    let _ = app.update(voice(VoiceEvent::VoiceLimit(28, true)));
+    assert_eq!(stored(&folder)["voice_advanced"], true);
+    interact(&mut app, |ui| {
+        ui.click("Advanced mode").expect("the switch");
+    });
+    assert!(!app.layout.prefs.voice_advanced());
+    assert_eq!(stored(&folder)["voice_advanced"], false);
+    assert!(!shows(&app, "VOICE COMPRESSOR"));
+    assert!(backcord_core::volume::voice_compressor(), "still on");
+    assert!(backcord_core::volume::voice_limit().is_some(), "still on");
+    let kept = crate::layout::Layout::read(folder.path());
+    assert!(kept.voice.voice_compressor && kept.voice.studio_voice && kept.voice.microphone_wide);
+    assert_eq!(kept.voice.voice_limit, Some(-12));
+    assert!(!kept.prefs.voice_advanced());
+    // Kept across a restart.
+    let _ = app.update(voice(VoiceEvent::Advanced(true)));
+    assert!(start(&folder, true).layout.prefs.voice_advanced());
 }
 
 /// Advanced shows what the pictures kept on disk take, the sizes they may

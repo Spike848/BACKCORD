@@ -278,6 +278,10 @@ pub struct Prefs {
     /// On unless turned off: a newer release is told of in a notification.
     pub check_for_updates: Option<bool>,
     pub update_nightlies: bool,
+    /// Voice & video's advanced mode: BACKCORD's own audio extras show
+    /// beside Discord's settings (off unless turned on); hidden, they
+    /// still work as set.
+    pub voice_advanced: Option<bool>,
     /// Extra features: hiding others' typing (Silent Typing; one's own is
     /// `share_typing`), and ignoring a channel's push to talk.
     pub hide_others_typing: Option<bool>,
@@ -415,6 +419,12 @@ impl Prefs {
             boost: level(self.badge_spoofer_boost, &BOOSTS),
             keep_real: self.badge_spoofer_real.unwrap_or(true),
         }
+    }
+
+    /// Whether Voice & video shows BACKCORD's own audio extras: off unless
+    /// turned on.
+    pub fn voice_advanced(&self) -> bool {
+        self.voice_advanced.unwrap_or(false)
     }
 
     /// Whether BACKCORD looks for newer releases: on unless turned off.
