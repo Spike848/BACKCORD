@@ -183,7 +183,12 @@ pub(super) struct Tracker {
     pub(super) show_game: bool,
     /// The settings' `status`, as Discord last sent it: what a change to the
     /// status, custom status or game sharing starts from.
-    status_settings: Option<Arc<[u8]>>,
+    pub(super) status_settings: Option<Arc<[u8]>>,
+    /// When the status ends by itself, in Unix milliseconds, from the
+    /// settings.
+    pub(super) status_until: Option<u64>,
+    /// The privacy and safety settings.
+    privacy: Arc<crate::privacy::Privacy>,
     /// Whether Discord lets the account see age-restricted content, and
     /// whether its settings offer age-restricted commands in DMs.
     nsfw_allowed: bool,
@@ -379,6 +384,8 @@ impl Tracker {
             // As in Discord's apps, until the settings say otherwise.
             show_game: true,
             status_settings: None,
+            status_until: None,
+            privacy: Arc::default(),
             playing: None,
             here: Vec::new(),
             elsewhere: Vec::new(),
@@ -1658,6 +1665,14 @@ impl Tracker {
         if let Some(status) = settings::status_field(encoded) {
             self.status_settings = Some(status.into());
         }
+        if let Some(until) = settings::status_until(encoded) {
+            self.status_until = until;
+        }
+        if crate::privacy::Privacy::in_settings(encoded) {
+            let mut privacy = (*self.privacy).clone();
+            privacy.update(encoded);
+            self.privacy = Arc::new(privacy);
+        }
         let read = settings::read(encoded);
         if let Some(status) = read.status.filter(|status| !status.is_empty()) {
             self.status = status;
@@ -2376,6 +2391,8 @@ impl Tracker {
                 .filter(|custom| !custom.expired(now_ms())),
             show_game: self.show_game,
             status_settings: self.status_settings.clone(),
+            status_until: self.status_until,
+            privacy: self.privacy.clone(),
             soundboard_volume: self.soundboard_volume,
             join_sounds: self.join_sounds.clone(),
             playing: self.playing.clone(),

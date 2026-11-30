@@ -613,7 +613,11 @@ BACKCORD is back, rather than showing an error.
   or the last update brought, never from a GET, and joins the changes still
   on their way, each PATCH carrying all of them, so changes made quickly
   keep the order they were made in. A new status drops the old one's
-  `status_expires_at_ms`, so it stays until changed, and sets
+  `status_expires_at_ms`, so it stays until changed, unless it's chosen
+  for a while (For 15 Minutes to For 3 Days, as in Discord), which sets
+  `status_expires_at_ms` to its end; when that comes, the session shows
+  Online and writes it back to the settings, as Discord's client does,
+  including when BACKCORD starts after the end. It sets
   `status_created_at_ms` to now, or keeps it for the same status; a new
   custom status says when it was set in its `created_at_ms`. A cleared one
   is left out, and an update whose `status` has no custom status clears it,

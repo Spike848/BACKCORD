@@ -559,6 +559,10 @@ impl Application {
                     expires_at_ms: custom.expires_at_ms,
                 });
         self.state.discord_show_game = snapshot.show_game;
+        self.state.discord_status_until = snapshot.status_until;
+        if changed(|a, b| Arc::ptr_eq(&a.privacy, &b.privacy)) {
+            self.state.discord_privacy = snapshot.privacy.clone();
+        }
         self.state.soundboard_volume = snapshot
             .soundboard_volume
             .unwrap_or(backcord_discord::soundboard::DEFAULT_VOLUME);
@@ -812,10 +816,76 @@ impl Application {
         self.state.people_changed();
         self.state.custom_status = None;
         self.state.discord_show_game = false;
+        self.state.discord_status_until = None;
+        self.state.discord_privacy = Arc::default();
         self.state.discord_playing = None;
         self.state.discord_activities = Default::default();
         self.state.join_sounds.clear();
         self.state.sound_catalog = None;
         self.show_lists()
+    }
+}
+
+impl Application {
+    /// A change to the privacy settings: shown at once, and sent. A
+    /// server's change names it by its room id or its Discord id.
+    pub(super) fn change_privacy(&mut self, change: chat::PrivacyChange) -> Vec<Effect> {
+        if self.state.preview || self.state.discord_user.is_none() {
+            return vec![];
+        }
+        #[cfg(feature = "discord")]
+        {
+            use backcord_discord::privacy::Change;
+            let guild = |server: String| {
+                discord::parse_server(&server)
+                    .map(str::to_owned)
+                    .unwrap_or(server)
+            };
+            let change = match change {
+                Change::DmsInNewServers {
+                    allowed,
+                    existing: Some(_),
+                } => Change::DmsInNewServers {
+                    allowed,
+                    existing: Some(
+                        self.state
+                            .servers
+                            .iter()
+                            .filter(|server| server.discord)
+                            .filter_map(|server| discord::parse_server(&server.id))
+                            .map(str::to_owned)
+                            .collect(),
+                    ),
+                },
+                Change::DmsIn { server, allowed } => Change::DmsIn {
+                    server: guild(server),
+                    allowed,
+                },
+                Change::ActivityIn { server, shared } => Change::ActivityIn {
+                    server: guild(server),
+                    shared,
+                },
+                Change::JoiningIn { server, allowed } => Change::JoiningIn {
+                    server: guild(server),
+                    allowed,
+                },
+                other => other,
+            };
+            Arc::make_mut(&mut self.state.discord_privacy).apply(&change);
+            vec![Effect::Backend(Command::Discord(DiscordCommand::Privacy(
+                change,
+            )))]
+        }
+        #[cfg(not(feature = "discord"))]
+        match change {}
+    }
+
+    /// Discord refused a change: the settings show as Discord last sent
+    /// them.
+    pub(super) fn privacy_refused(&mut self) {
+        #[cfg(feature = "discord")]
+        if let Some(snapshot) = self.discord.as_deref() {
+            self.state.discord_privacy = snapshot.privacy.clone();
+        }
     }
 }

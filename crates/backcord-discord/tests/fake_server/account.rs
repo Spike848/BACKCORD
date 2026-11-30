@@ -1063,3 +1063,84 @@ async fn changes_connections_and_revokes_an_authorized_app() {
     assert_eq!(state["connections"][0]["metadata_visibility"], 1);
     assert_eq!(state["tokens"], serde_json::json!([]));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_status_set_for_a_while_goes_back_to_online() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        ..
+    } = Fixture::start("a_status_set_for_a_while_goes_back_to_online").await;
+    snapshot_where(&discord, |snapshot| snapshot.status_settings.is_some()).await;
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 1500;
+    discord.set_status_until("dnd", Some(until)).await.unwrap();
+    let answer: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/settings", "")).unwrap();
+    let kept = answer["settings"].as_str().unwrap();
+    assert_eq!(settings::read(kept).status.as_deref(), Some("dnd"));
+    assert_eq!(settings::status_until(kept), Some(Some(until)));
+    snapshot_where(&discord, |snapshot| {
+        snapshot.presence == "dnd" && snapshot.status_until == Some(until)
+    })
+    .await;
+    presence_where(server, |presence| presence["status"] == "dnd").await;
+    // Then it ends by itself, there and in the settings.
+    presence_where(server, |presence| presence["status"] == "online").await;
+    snapshot_where(&discord, |snapshot| {
+        snapshot.presence == "online" && snapshot.status_until.is_none()
+    })
+    .await;
+    for _ in 0..50 {
+        if status_settings(server).status.as_deref() == Some("online") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the settings still hold the status that ended");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn privacy_settings_are_kept_by_discord() {
+    use backcord_discord::privacy::{Change, MediaFrom, Redaction, SpamFilter};
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        ..
+    } = Fixture::start("privacy_settings_are_kept_by_discord").await;
+    snapshot_where(&discord, |snapshot| snapshot.status_settings.is_some()).await;
+    for change in [
+        Change::DmsIn {
+            server: "100".into(),
+            allowed: false,
+        },
+        Change::FriendSources(backcord_discord::privacy::FROM_SERVER_MEMBERS),
+        Change::Spam(SpamFilter::All),
+        Change::Media(MediaFrom::FriendDms, Redaction::Blur),
+        Change::ActivityIn {
+            server: "100".into(),
+            shared: false,
+        },
+    ] {
+        discord.set_privacy(change).await.unwrap();
+    }
+    // The settings update brings each back to this session.
+    snapshot_where(&discord, |snapshot| {
+        let privacy = &snapshot.privacy;
+        !privacy.dms_allowed_in("100")
+            && privacy.friend_sources == backcord_discord::privacy::FROM_SERVER_MEMBERS
+            && privacy.spam == SpamFilter::All
+            && privacy.media[MediaFrom::FriendDms as usize] == Redaction::Blur
+            && !privacy.activity_shared_in("100")
+    })
+    .await;
+    // And the status, in another field, is as it was.
+    assert!(status_settings(server).custom.flatten().is_some());
+}

@@ -540,6 +540,18 @@ pub fn write_custom(current: &[u8], custom: Option<&CustomStatus>, now_ms: u64) 
 /// changed, the old one's end going with it, and says when it was set,
 /// `now_ms`, or keeps when the same status was.
 pub fn write_status(current: &[u8], status: &str, now_ms: u64) -> Vec<u8> {
+    write_status_until(current, status, None, now_ms)
+}
+
+/// As [`write_status`], the status ending by itself at `until`, in Unix
+/// milliseconds, as Discord's "For 1 Hour" and the like set it; none to
+/// keep it until changed.
+pub fn write_status_until(
+    current: &[u8],
+    status: &str,
+    until: Option<u64>,
+    now_ms: u64,
+) -> Vec<u8> {
     let mut wrapper = Vec::new();
     put_bytes(&mut wrapper, 1, status.as_bytes());
     let created = fields(current).find_map(|(number, value)| match value {
@@ -562,7 +574,25 @@ pub fn write_status(current: &[u8], status: &str, now_ms: u64) -> Vec<u8> {
         Some(&wrapper),
         &[STATUS_EXPIRES, STATUS_CREATED],
     );
-    with_status_field(&status, STATUS_CREATED, Some(&created), &[])
+    let mut status = with_status_field(&status, STATUS_CREATED, Some(&created), &[]);
+    if let Some(until) = until {
+        put_fixed64(&mut status, STATUS_EXPIRES, until);
+    }
+    status
+}
+
+/// When the status base64 settings hold ends by itself, in Unix
+/// milliseconds: `Some(None)` when it stays until changed, none when the
+/// settings don't carry the status.
+pub fn status_until(encoded: &str) -> Option<Option<u64>> {
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    let status = message(&data, STATUS)?;
+    Some(fields(status).find_map(|(number, value)| match value {
+        Field::Fixed64(at) if number == STATUS_EXPIRES && at != 0 => Some(at),
+        _ => None,
+    }))
 }
 
 /// The status `status`, the settings' field, holds, if any.
@@ -963,6 +993,18 @@ mod tests {
             "a status without a custom status clears it, as another device's clearing does"
         );
         assert_eq!(super::read("not base64!"), StatusSettings::default());
+    }
+
+    #[test]
+    fn a_status_set_for_a_while_says_when_it_ends() {
+        let dnd = write_status_until(&[], "dnd", Some(5_000), 1_000);
+        let encoded = encode_status(&dnd);
+        assert_eq!(read(&encoded).status.as_deref(), Some("dnd"));
+        assert_eq!(status_until(&encoded), Some(Some(5_000)));
+        // A new status, for good, takes the end away.
+        let online = write_status(&dnd, "online", 2_000);
+        assert_eq!(status_until(&encode_status(&online)), Some(None));
+        assert_eq!(status_until(""), None);
     }
 
     #[test]

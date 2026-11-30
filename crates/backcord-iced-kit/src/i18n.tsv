@@ -1771,6 +1771,13 @@ This is the start of the {} thread. No messages here yet.	Questo è l'inizio del
 This is the start of #{}. No messages here yet.	Questo è l'inizio di #{}. Ancora nessun messaggio.
 NEW	NUOVO
 For 15 minutes	Per 15 minuti
+For 15 Minutes	Per 15 minuti
+For 1 Hour	Per 1 ora
+For 8 Hours	Per 8 ore
+For 24 Hours	Per 24 ore
+For 3 Days	Per 3 giorni
+Forever	Per sempre
+Until {}	Fino a {}
 For 1 hour	Per 1 ora
 For {} hours	Per {} ore
 For {} minutes	Per {} minuti
