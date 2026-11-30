@@ -369,6 +369,29 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     }
 }
 
+/// Appearance's window corners, in pixels, as the nearest of the three
+/// Windows 11 draws: 0 square, 4 small, 8 round.
+pub fn window_corners(pixels: u32) -> u8 {
+    match pixels {
+        0..=1 => 0,
+        2..=5 => 4,
+        _ => 8,
+    }
+}
+
+/// The window's corners as Appearance says (as the desktop draws them
+/// while unset), given to the window by the desktop.
+pub fn round_window(app: &App) -> Task<Message> {
+    let Some(id) = app.shell.window else {
+        return Task::none();
+    };
+    let corners = app.layout.prefs.window_corners;
+    iced::window::run(id, move |window| {
+        crate::desktop::desktop().round_window(window, corners);
+    })
+    .discard()
+}
+
 /// Appearance's switch: the window is made again with the desktop's
 /// frame or without it, where it was.
 pub fn choose_title_bar(app: &mut App, system: bool) -> Task<Message> {

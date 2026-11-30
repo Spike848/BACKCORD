@@ -91,6 +91,8 @@ pub enum Pref {
     Corners(u32, bool),
     /// Circles' and pills' roundness, 0 to 100, and whether let go of.
     Round(u32, bool),
+    /// The window's corners in pixels, 0 to 8, and whether let go of.
+    WindowCorners(u32, bool),
     /// The Dynamic Island: on, its style (0 glass, 1 OLED), its sliders
     /// (and whether let go of), its glow's and text's colours.
     Island(bool),
@@ -430,6 +432,18 @@ impl Settings {
                 backcord_iced_kit::renderer::set_rounds(u32::from(percent));
                 if done {
                     cx.keep("round", percent);
+                }
+            }
+            Pref::WindowCorners(value, done) => {
+                let corners = crate::window_bar::window_corners(value);
+                // Windows takes it at once; told again only as it changes.
+                let changed = prefs.window_corners != Some(corners);
+                prefs.window_corners = Some(corners);
+                if done {
+                    cx.keep("window_corners", corners);
+                }
+                if changed {
+                    cx.request(Request::WindowCorners);
                 }
             }
             Pref::Island(on) => {

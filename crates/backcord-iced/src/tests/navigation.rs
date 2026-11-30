@@ -1167,3 +1167,51 @@ fn the_account_card_lines_up_with_the_sidebar_over_it() {
         }
     }
 }
+
+/// The servers' icons in the rail are as round as Appearance's corner
+/// roundness says, and its roundness of avatars and icons: square at 0
+/// on either, Discord's rounded square as drawn.
+#[test]
+fn the_server_icons_follow_both_roundness_sliders() {
+    let _corners = super::CORNERS_LOCK.lock();
+    let (app, _folder) = preview();
+    // The tile's ground at its middle's left, and at its corner, as far in
+    // along the diagonal as `d`.
+    let check = |percent: u32| {
+        backcord_iced_kit::renderer::set_corners(percent);
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let tile = ui
+            .find("CC")
+            .expect("Co-op crew's tile")
+            .visible_bounds()
+            .expect("in view")
+            .center();
+        // Again just before it's drawn: choosing a theme elsewhere puts
+        // the corners back.
+        backcord_iced_kit::renderer::set_corners(percent);
+        let (width, _height, rgba) = super::drawn(&mut ui);
+        let scale = width as f32 / app.shell.frame.width;
+        let pixel = |x: f32, y: f32| {
+            let at = (((y * scale) as usize) * width as usize + (x * scale) as usize) * 4;
+            [rgba[at], rgba[at + 1], rgba[at + 2]]
+        };
+        let half = crate::rail::TILE / 2.0;
+        let (left, top) = (tile.x - half, tile.y - half);
+        let ground = pixel(left + 2.0, tile.y);
+        let corner = pixel(left + 1.5, top + 1.5);
+        (ground, corner)
+    };
+    let (ground, corner) = check(0);
+    assert_eq!(corner, ground, "square at 0");
+    let (ground, corner) = check(100);
+    assert_ne!(corner, ground, "Discord's rounded square as drawn");
+    let (ground, corner) = check(200);
+    assert_ne!(corner, ground, "rounder still");
+    // Icons' roundness at 0 squares them, whatever the corners say.
+    backcord_iced_kit::renderer::set_rounds(0);
+    let (ground, corner) = check(200);
+    backcord_iced_kit::renderer::set_rounds(100);
+    assert_eq!(corner, ground, "square with the icons' roundness at 0");
+    backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
+}

@@ -579,8 +579,9 @@ pub(crate) fn account_card<'a>(
     let card = container(column![body, below])
         .width(width)
         .style(frame_style(inks, theme.line, 8.0, true));
+    let card = crate::backdrop::profile_frost(ctx, 8.0, card.into());
     let since = ctx.profiles.effect.account;
-    cosmetic::dressed_since(ctx, shown, Mode::Card, width, card.into(), since)
+    cosmetic::dressed_since(ctx, shown, Mode::Card, width, card, since)
 }
 
 /// The card's frame: its ground (a theme's gradient, or plain), corners and
@@ -675,7 +676,9 @@ pub fn card_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let content = container(scroll_view(body).style(scrollbar(ctx.look.theme)))
         .width(WIDTH)
         .max_height(limit);
-    let content = crate::profile::cosmetic::dressed(ctx, shown, Mode::Card, WIDTH, content.into());
+    // The card's frosted glass, as round as its frame (`profile_body`).
+    let content = crate::backdrop::profile_frost(ctx, 12.0, content.into());
+    let content = crate::profile::cosmetic::dressed(ctx, shown, Mode::Card, WIDTH, content);
     let pointer = mouse_area(content)
         .on_enter(Message::Profile(Event::Pointed(true)))
         .on_exit(Message::Profile(Event::Pointed(false)));
@@ -702,6 +705,7 @@ pub fn full_profile_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
         .clamp(520.0, 760.0)
         .min(window_height - 2.0 * (above + 8.0).max(16.0));
     let modal = crate::profile::full::full_view(ctx, shown, width, height);
+    let modal = crate::backdrop::profile_frost(ctx, 8.0, modal);
     // Over the window dimmed as under a settings card.
     Some(opaque(stack![
         crate::controls::dimmed(Message::Profile(Event::Close), crate::sheet::DIM),

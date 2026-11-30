@@ -250,6 +250,12 @@ pub struct Prefs {
     /// frosted background's blur (0, the default, off): `backdrop.rs`.
     pub menu_opacity: Option<u8>,
     pub menu_blur: Option<u8>,
+    /// Profile cards' frosted background's blur (0, the default, off),
+    /// under grounds as see-through as the menus': `backdrop.rs`.
+    pub profile_blur: Option<u8>,
+    /// The window's corners on Windows 11, in pixels (0 square, 4 small,
+    /// 8 round): as Windows draws them unless set (`shell::round_window`).
+    pub window_corners: Option<u8>,
     /// Desktop notifications, shown unless turned off.
     pub notifications: Option<bool>,
     /// Advanced: rendering with the GPU from the next start (on unless

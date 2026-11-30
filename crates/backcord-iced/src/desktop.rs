@@ -178,6 +178,10 @@ pub trait Desktop: Send + Sync {
     /// Gives a window just made what iced can't: its icon on Windows; and
     /// on Wayland follows files dragged over it.
     fn decorate(&self, _window: &dyn iced::window::Window, _tell: Tell) {}
+    /// Rounds the window's corners as Appearance says, in pixels (0
+    /// square, 4 small, 8 round), or as the desktop draws them with none:
+    /// on Windows 11, whose window manager draws them.
+    fn round_window(&self, _window: &dyn iced::window::Window, _corners: Option<u8>) {}
     /// Asks where the pointer is over `window`, whose physical pixels are
     /// `scale` of its logical ones; none where the platform says itself
     /// (Wayland) or won't.

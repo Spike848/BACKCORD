@@ -202,6 +202,43 @@ impl backcord_iced::Desktop for Shell {
         let _ = window;
     }
 
+    fn round_window(&self, window: &dyn backcord_iced::Window, corners: Option<u8>) {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            use windows_sys::Win32::Graphics::Dwm::{
+                DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+                DWMWCP_ROUNDSMALL, DwmSetWindowAttribute,
+            };
+            // Windows 11 rounds a window by one of three: square, small
+            // (4 px) or round (8 px), antialiased, kept as it's resized
+            // and dropped while it's maximized. A region cut round would
+            // take any radius, but jagged, and on Windows 10 too.
+            let preference = match corners {
+                None => DWMWCP_DEFAULT,
+                Some(0..=1) => DWMWCP_DONOTROUND,
+                Some(2..=5) => DWMWCP_ROUNDSMALL,
+                Some(_) => DWMWCP_ROUND,
+            };
+            // SAFETY: the handle is the window's, alive while iced runs
+            // this; the attribute is read from the i32 passed, of its size.
+            let result = unsafe {
+                DwmSetWindowAttribute(
+                    window,
+                    DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                    (&raw const preference).cast(),
+                    std::mem::size_of_val(&preference) as u32,
+                )
+            };
+            // Before Windows 11 there's no such attribute: square, as
+            // Windows 10 draws every window.
+            if result != 0 {
+                tracing::debug!(result, "Windows did not take the window's corners");
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = (window, corners);
+    }
+
     fn window_place(&self, window: &dyn backcord_iced::Window) -> Option<[i32; 2]> {
         #[cfg(windows)]
         {

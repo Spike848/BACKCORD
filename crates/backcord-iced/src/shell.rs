@@ -520,6 +520,12 @@ impl App {
             self.activate(id, token),
             self.open_pending_link(),
             crate::window_bar::read_window_state(self),
+            // Rounded as Appearance says; unset, left as the desktop draws it.
+            if self.layout.prefs.window_corners.is_some() {
+                crate::window_bar::round_window(self)
+            } else {
+                Task::none()
+            },
             window::scale_factor(id).map(move |scale| Message::Shell(Event::Scaled(id, scale))),
             Self::read_monitor_scale(id),
         ];

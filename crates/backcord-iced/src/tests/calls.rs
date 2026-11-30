@@ -1842,3 +1842,61 @@ fn enter_in_the_soundboards_search_plays_the_first_match() {
     app.client.app.state.voice.deafened = true;
     assert_eq!(first_match(app.ctx()), None, "deafened, none plays");
 }
+
+/// The call's picture in the corner, while its panel is left, has its
+/// corners cut round as the call's tiles have theirs, on the chat's
+/// ground under it.
+#[test]
+fn the_corners_picture_is_cut_round_as_the_tiles_are() {
+    let _corners = super::CORNERS_LOCK.lock();
+    let (mut app, _folder) = preview();
+    // Joined from the list, the window stays on the text channel.
+    app.client.dispatch(Action::SelectRoom("lounge".into()));
+    let _ = app.sync();
+    super::change(&mut app, |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.video = Some(backcord_core::picture::Feed::new());
+        state.voice.participants.push(bob);
+    });
+    app.video.put("preview-bob", (160, 90));
+    let behind = backcord_iced_kit::theme::rgb(app.theme_solid.chat).to_be_bytes();
+    let behind = [behind[1], behind[2], behind[3]];
+    for percent in [100, 200] {
+        backcord_iced_kit::renderer::set_corners(percent);
+        let at = crate::call::corner::placed(&app);
+        let corner = crate::call::corner::corner_view(&app).expect("the corner's picture");
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), app.window, corner);
+        // Drawn again once the camera's first picture has faded in.
+        let _ = super::drawn(&mut ui);
+        std::thread::sleep(
+            backcord_iced_kit::widgets::tile_motion::VIDEO_FADE
+                + std::time::Duration::from_millis(30),
+        );
+        let (width, _height, rgba) = super::drawn(&mut ui);
+        let scale = width as f32 / app.window.width;
+        let pixel = |x: f32, y: f32| {
+            let at = (((y * scale) as usize) * width as usize + (x * scale) as usize) * 4;
+            [rgba[at], rgba[at + 1], rgba[at + 2]]
+        };
+        assert_eq!(
+            pixel(at.x + at.width / 2.0, at.y + at.height / 2.0),
+            [255, 255, 255],
+            "{percent}%: the picture in the middle"
+        );
+        assert_eq!(
+            pixel(at.x + 0.5, at.y + 0.5),
+            behind,
+            "{percent}%: the chat's ground past the top left corner's arc"
+        );
+        assert_eq!(
+            pixel(at.x + at.width - 0.5, at.y + 0.5),
+            behind,
+            "{percent}%: past the top right one"
+        );
+    }
+    backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
+}
