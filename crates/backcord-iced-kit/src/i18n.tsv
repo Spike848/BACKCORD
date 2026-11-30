@@ -469,6 +469,11 @@ Make Group Owner	Rendi proprietario del gruppo
 Make unique profiles for each server	Crea profili diversi per ogni server
 Making a link...	Creazione del link...
 Mark Unread	Segna come non letto
+Bookmark Message	Aggiungi ai segnalibri
+Remove Bookmark	Rimuovi segnalibro
+Bookmarks	Segnalibri
+A message you bookmarked could not be found.	Impossibile trovare un messaggio che hai aggiunto ai segnalibri.
+Right-click any message and pick Bookmark Message. Find it here, for your eyes only.	Fai clic destro su un messaggio e scegli Aggiungi ai segnalibri. Lo ritroverai qui, visibile solo a te.
 Mark as read	Segna come letto
 Mark everything as read	Segna tutto come letto
 Mark messages read on Discord	Segna i messaggi come letti su Discord
@@ -1864,6 +1869,8 @@ Connecting to Discord...	Connessione a Discord...
 You can have up to {} favourite emoji.	Puoi avere fino a {} emoji preferite.
 This voice channel is full.	Questo canale vocale è pieno.
 Keep messages under 16 KB.	I messaggi devono restare sotto i 16 KB.
+Couldn't bookmark the message. Try again.	Impossibile aggiungere il messaggio ai segnalibri. Riprova.
+Couldn't remove the bookmark. Try again.	Impossibile rimuovere il segnalibro. Riprova.
 You	Tu
 Local preview	Anteprima locale
 A message carries up to {} files.	Un messaggio può contenere fino a {} file.

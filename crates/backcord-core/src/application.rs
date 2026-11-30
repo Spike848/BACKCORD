@@ -20,6 +20,7 @@ use crate::{
 mod activity_panel;
 mod arrange;
 mod aside;
+mod bookmarks;
 mod browse;
 mod calls;
 mod channel_settings;
@@ -72,6 +73,7 @@ mod stickers;
 mod threads;
 
 pub use arrange::{Landing, MoveSync};
+pub use bookmarks::Bookmarks;
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use channel_settings::{
     ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm, OverwriteRules,
@@ -548,6 +550,8 @@ pub struct AppState {
     pub pending_server_voice: Vec<(String, String, crate::chat::MemberChange)>,
     /// The inbox's messages, for its tab, as Discord last gave them.
     pub inbox: Inbox,
+    /// The account's bookmarked messages, as the inbox's Bookmarks lists them.
+    pub bookmarks: Bookmarks,
     /// Relationship Notifier's alerts, the newest first, as the inbox's
     /// Friend Alerts lists them.
     pub relationship_alerts: Vec<crate::relationship_alerts::RelationshipAlert>,
@@ -2534,6 +2538,13 @@ pub enum Action {
     },
     /// Empty the inbox's Friend Alerts.
     ClearRelationshipAlerts,
+    /// Ask Discord for the bookmarks, as the inbox's Bookmarks opens.
+    LoadBookmarks,
+    /// Bookmark a message, by its item, or take its bookmark away.
+    Bookmark {
+        item: String,
+        saved: bool,
+    },
     /// Ask before leaving a Discord server, by its server id, or a group
     /// DM, by its room id; tick or untick leaving the group without telling
     /// its other members; leave the one asked about; or stay.
@@ -4754,6 +4765,8 @@ impl Application {
             Action::GroupIcon(icon) => self.group_icon(icon),
             Action::LoadInbox { mentions } => self.load_inbox(mentions),
             Action::ClearRelationshipAlerts => self.clear_relationship_alerts(),
+            Action::LoadBookmarks => self.load_bookmarks(),
+            Action::Bookmark { item, saved } => self.bookmark(item, saved),
             Action::CloseChannelDialog => {
                 self.state.channel_dialog = None;
                 vec![]
@@ -5519,6 +5532,7 @@ impl Application {
             #[cfg(feature = "discord")]
             Event::Discord(snapshot) => {
                 let mut effects = self.show_snapshot(snapshot);
+                effects.extend(self.ask_bookmarks());
                 effects.extend(self.send_pending_voice());
                 return effects;
             }
@@ -5862,6 +5876,9 @@ impl Application {
                 if restart {
                     return self.start(chat::Start::Restore);
                 }
+            }
+            event @ (Event::Bookmarks(_) | Event::Bookmarked { .. }) => {
+                return self.bookmarks_event(event);
             }
             Event::Inbox { mentions, result } => {
                 if self.state.inbox.mentions == mentions {

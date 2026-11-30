@@ -543,10 +543,11 @@ buttons. A place is a conversation, a screen of the direct messages (Friends,
 or the requests) or a server's Browse Channels, as in Discord's client; the
 settings open over the window and are not one. A thread beside a channel isn't
 one either. Help opens Discord's support site.
-Inbox opens a popout with Discord's first two tabs: Unreads, the channels and
-conversations with unread messages, muted ones only for a mention, and
-Mentions, those that mention this account, each with its count; Discord's own
-Mentions tab lists the messages themselves. Unreads lists at most 20
+Inbox opens a popout with Discord's tabs: Unreads, the channels and
+conversations with unread messages, muted ones only for a mention,
+Mentions, those that mention this account, each with its count (Discord's own
+Mentions tab lists the messages themselves), and Bookmarks, the messages
+bookmarked from their menu ([Bookmarks](discord/messages.md#bookmarks)). Unreads lists at most 20
 (`chat::INBOX_ROOMS`), a Discord one with its newest unread messages, up to
 five: the newest page of the channel, less what was read. A row opens
 its conversation, and

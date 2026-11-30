@@ -2256,6 +2256,17 @@ impl Discord {
         self.api.pin(channel, id, pinned).await
     }
 
+    /// This account's saved messages, bookmarks and reminders, each with
+    /// its message, if it's still there, and its `save_data`.
+    pub async fn saved_messages(&self) -> Result<Vec<Value>> {
+        self.api.saved_messages().await
+    }
+
+    /// Bookmarks a message, or takes its bookmark away.
+    pub async fn bookmark(&self, channel: &str, id: &str, saved: bool) -> Result<()> {
+        self.api.bookmark(channel, id, saved).await
+    }
+
     /// A user's profile, in a server or with [`PRIVATE`] outside any. One
     /// fetched in the last few minutes is given again. Otherwise `kept` gets
     /// the one fetched last, if there's one, even before BACKCORD started,

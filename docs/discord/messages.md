@@ -1025,11 +1025,8 @@ Discord's client.
 
 Discord's client also marks a thread it isn't in, or an archived one, after
 joining it or opening it again; BACKCORD offers Mark Unread only in threads
-this account is in that aren't archived. Its Bookmark Message, which saves a
-message to the inbox's "For Later" list with `PUT
-/users/@me/saved-messages/{channel}/{message}`, isn't here: it needs that
-list to be useful, and Discord's client offers it only where a switch
-Discord controls turns it on.
+this account is in that aren't archived. Bookmark Message follows Mark
+Unread; see [Bookmarks](#bookmarks).
 
 ### Message link cards
 
@@ -1059,6 +1056,29 @@ channel this account can't read, which Discord refuses (a grey "Message not
 available" card). Extra Features' Message Link Previews, on by default,
 turns the cards off (`Action::HideMessageLinks`): then none shows and none
 is looked up.
+
+## Bookmarks
+
+A message's menu offers Bookmark Message after Mark Unread, as Discord's
+client does, on any sent message of a Discord channel, thread or DM, and
+Remove Bookmark on one already bookmarked. Discord keeps them for the
+account, so they're the same on its other devices: `PUT
+/users/@me/saved-messages/{channel}/{message}` with `{}` saves one and
+`DELETE` on the same path takes it away; Discord answers with
+SAVED_MESSAGE_CREATE and SAVED_MESSAGE_DELETE, which BACKCORD doesn't
+follow. `GET /users/@me/saved-messages` lists them, each with its message
+(null once it's deleted or can't be seen) and its `save_data`; those with a
+`due_at` are Discord's reminders, which Bookmarks leaves out. BACKCORD
+asks for the list once Discord connects, so a menu knows which messages are
+bookmarked, and again each time the inbox's Bookmarks tab opens or reloads.
+A bookmark made or removed shows at once; if Discord says no, a notice says
+so and the list is fetched again.
+
+The inbox's Bookmarks tab lists them, the newest bookmarked first, each with
+its channel and server, Remove Bookmark, and the message as the inbox shows
+messages; a click shows it in its channel. One whose message is gone says
+"A message you bookmarked could not be found.", as Discord's does, and can
+be removed. With none, it says what Discord's empty tab says.
 
 ## Stickers
 

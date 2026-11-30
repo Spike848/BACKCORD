@@ -189,6 +189,8 @@ pub enum MenuAct {
     /// Pin, or unpin.
     Pin,
     MarkUnread,
+    /// Bookmark Message, or Remove Bookmark.
+    Bookmark,
     CopyLink,
     CopyId,
     Delete,
@@ -572,6 +574,22 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             backcord_iced_kit::i18n::tr("Mark Unread"),
             Icon::MessageCircle,
         ));
+    }
+    // After Mark Unread, as Discord's Bookmark Message is.
+    if state.bookmarks_message(&message.item) {
+        rows.push(if state.bookmarked(&message.item) {
+            row(
+                MenuAct::Bookmark,
+                backcord_iced_kit::i18n::tr("Remove Bookmark"),
+                Icon::BookmarkFilled,
+            )
+        } else {
+            row(
+                MenuAct::Bookmark,
+                backcord_iced_kit::i18n::tr("Bookmark Message"),
+                Icon::Bookmark,
+            )
+        });
     }
     let link = state.message_link(&message.item);
     if link.is_some() {
@@ -998,6 +1016,11 @@ pub fn act(
         }
         MenuAct::MarkUnread => {
             app.client.dispatch(Action::MarkUnread(item));
+            Task::batch([app.sync(), focus])
+        }
+        MenuAct::Bookmark => {
+            let saved = !app.client.state().bookmarked(&item);
+            app.client.dispatch(Action::Bookmark { item, saved });
             Task::batch([app.sync(), focus])
         }
         MenuAct::CopyLink | MenuAct::CopyId => {

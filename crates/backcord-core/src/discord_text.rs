@@ -41,6 +41,7 @@ mod account;
 mod app_commands;
 mod audit_log;
 mod automod;
+mod bookmarks;
 mod channels;
 mod commands;
 mod delete_all;

@@ -1284,3 +1284,50 @@ async fn sends_a_voice_message() {
     assert_eq!(echoed.attachments[0].name, "voice-message.ogg");
     assert!(echoed.content.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn bookmarks_messages_as_discords_client_does() {
+    let fixture = Fixture::start("bookmarks_messages_as_discords_client_does").await;
+    let discord = &fixture.discord;
+    let server = fixture.server;
+    let (guild, general) = (fixture.guild.as_str(), fixture.general.as_str());
+    assert!(discord.saved_messages().await.unwrap().is_empty());
+    // Alice's own message, which she then deletes, and someone else's.
+    let nonce = backcord_discord::message::nonce();
+    let mine = discord
+        .send(guild, general, "keep this", sending(&nonce, None), vec![])
+        .await
+        .unwrap()
+        .id;
+    let latest = discord.history(guild, general, Span::Latest).await.unwrap();
+    let theirs = latest
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.id != mine)
+        .expect("the fixture's history")
+        .id
+        .clone();
+    discord.bookmark(general, &theirs, true).await.unwrap();
+    discord.bookmark(general, &mine, true).await.unwrap();
+    assert_eq!(
+        self::control(server, "GET", "/_control/saved-messages", ""),
+        format!(r#"["{general}/{mine}","{general}/{theirs}"]"#)
+    );
+    let saved = discord.saved_messages().await.unwrap();
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[0]["save_data"]["message_id"], mine.as_str());
+    assert_eq!(saved[0]["save_data"]["guild_id"], guild);
+    assert!(saved[0]["save_data"]["due_at"].is_null());
+    assert_eq!(saved[0]["message"]["content"], "keep this");
+
+    // Deleted, it stays saved without its message.
+    discord.delete(general, &mine).await.unwrap();
+    let saved = discord.saved_messages().await.unwrap();
+    assert!(saved[0]["message"].is_null(), "{saved:?}");
+
+    discord.bookmark(general, &mine, false).await.unwrap();
+    discord.bookmark(general, &theirs, false).await.unwrap();
+    assert!(discord.saved_messages().await.unwrap().is_empty());
+}

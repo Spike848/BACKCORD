@@ -807,6 +807,7 @@ impl Application {
         self.state.browse = None;
         self.state.mfa.clear();
         self.state.linked = Linked::default();
+        self.state.bookmarks = Bookmarks::default();
         self.state.friends.clear();
         self.state.friend_requests.clear();
         self.state.people_changed();

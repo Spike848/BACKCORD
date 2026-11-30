@@ -796,6 +796,55 @@ fn the_inbox_lists_friend_alerts_until_they_are_cleared() {
     ));
 }
 
+/// The inbox's Bookmarks lists the bookmarked messages, the newest first,
+/// one gone with Discord's word for it; Remove Bookmark takes one away.
+#[test]
+fn the_inbox_lists_bookmarks_until_they_are_removed() {
+    use backcord_core::chat::{Bookmark, InboxMessage};
+    let (mut app, _folder) = preview();
+    own_bar(&mut app);
+    let room = app.client.state().rooms[0].id.clone();
+    app.client.app.state.bookmarks.list = vec![
+        Bookmark {
+            room: room.clone(),
+            item: "d:7".into(),
+            saved_at: 2,
+            message: Some(InboxMessage {
+                id: "7".into(),
+                room: room.clone(),
+                author: "Annie".into(),
+                text: "Concert tickets go on sale Friday".into(),
+                ..InboxMessage::default()
+            }),
+        },
+        Bookmark {
+            room,
+            item: "d:5".into(),
+            saved_at: 1,
+            message: None,
+        },
+    ];
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    assert!(shows(&app, "Bookmarks"));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxTab(
+        window_bar::Tab::Bookmarks,
+    )));
+    assert!(shows(&app, "Annie"));
+    assert!(shows(&app, "A message you bookmarked could not be found."));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxUnbookmark(
+        "d:5".into(),
+    )));
+    assert!(!shows(&app, "A message you bookmarked could not be found."));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxUnbookmark(
+        "d:7".into(),
+    )));
+    assert!(app.client.state().bookmarks.list.is_empty());
+    assert!(shows(
+        &app,
+        "Right-click any message and pick Bookmark Message. Find it here, for your eyes only."
+    ));
+}
+
 /// Stream Proof's button is on the own title bar, before the Inbox, unless
 /// Extra Features put it elsewhere; under the desktop's title bar it's on
 /// the header.

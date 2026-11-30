@@ -826,6 +826,19 @@ pub struct InboxMessage {
     pub files: usize,
 }
 
+/// A message bookmarked with Bookmark Message, as the inbox's Bookmarks
+/// lists it: Discord keeps them for the account, across its devices.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Bookmark {
+    /// Its room's id, and its item there.
+    pub room: String,
+    pub item: String,
+    /// When it was bookmarked, in Unix milliseconds.
+    pub saved_at: u64,
+    /// The message; none once it was deleted, or can't be seen any more.
+    pub message: Option<InboxMessage>,
+}
+
 /// A folder of servers on the rail, as Discord's server list keeps them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ServerFolder {
@@ -3521,6 +3534,16 @@ pub enum DiscordCommand {
         mentions: bool,
         rooms: Vec<(String, Option<String>)>,
     },
+    /// Fetches this account's bookmarked messages; [`Event::Bookmarks`]
+    /// follows.
+    Bookmarks,
+    /// Bookmarks the message `item` of `room`, or takes its bookmark
+    /// away; [`Event::Bookmarked`] follows.
+    Bookmark {
+        room: String,
+        item: String,
+        saved: bool,
+    },
     /// Set this account's note on a Discord user, or the nickname it gives a
     /// friend; empty clears it. [`Event::PersonSaved`] follows.
     SetNote {
@@ -5708,6 +5731,16 @@ pub enum Event {
     Inbox {
         mentions: bool,
         result: Result<Vec<InboxMessage>, String>,
+    },
+    /// [`DiscordCommand::Bookmarks`]'s bookmarks, the newest first, or why
+    /// they didn't come.
+    Bookmarks(Result<Vec<Bookmark>, String>),
+    /// Whether [`DiscordCommand::Bookmark`] bookmarked `item` (or took its
+    /// bookmark away, as `saved` says), or why not.
+    Bookmarked {
+        item: String,
+        saved: bool,
+        result: Result<(), String>,
     },
     /// Whether [`DiscordCommand::SetNote`] or [`DiscordCommand::SetNickname`]
     /// saved it, or why not.
