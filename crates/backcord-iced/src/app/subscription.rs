@@ -106,7 +106,8 @@ impl App {
         // Ctrl+K opens the quick switcher wherever the keys are, Ctrl+F
         // or Ctrl+Shift+F goes to the conversation's search, as Discord's
         // binds are: Ctrl+F fills in a server channel's `in:` first, and
-        // Ctrl+Shift+Alt+V shows the call this account is in.
+        // Ctrl+Shift+Alt+V shows the call this account is in. Ctrl+T,
+        // Ctrl+W, Ctrl+Shift+P and Ctrl+Tab are the channel tabs'.
         if crate::signin::workspace(self) {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
@@ -130,8 +131,24 @@ impl App {
                     repeat: false,
                     ..
                 }) if modifiers.control() && !modifiers.alt() => {
+                    // Channel tabs' keys, as Discord binds them.
+                    let tabs = |event| Some(Message::Bar(crate::window_bar::Event::Tabs(event)));
                     if is_letter(&key, physical_key, "k", key::Code::KeyK) && !modifiers.shift() {
                         Some(Message::Switcher(crate::switcher::Event::Toggle))
+                    } else if is_letter(&key, physical_key, "t", key::Code::KeyT)
+                        && !modifiers.shift()
+                    {
+                        tabs(crate::tabs::Event::NewFromCurrent)
+                    } else if is_letter(&key, physical_key, "w", key::Code::KeyW)
+                        && !modifiers.shift()
+                    {
+                        tabs(crate::tabs::Event::CloseActive)
+                    } else if is_letter(&key, physical_key, "p", key::Code::KeyP)
+                        && modifiers.shift()
+                    {
+                        tabs(crate::tabs::Event::TogglePinActive)
+                    } else if key == keyboard::Key::Named(key::Named::Tab) {
+                        tabs(crate::tabs::Event::Cycle(!modifiers.shift()))
                     } else if is_letter(&key, physical_key, "f", key::Code::KeyF) {
                         Some(Message::Search(crate::search::Event::Focus {
                             channel: !modifiers.shift(),

@@ -101,6 +101,9 @@ pub enum Icon {
     Thread,
     Bell,
     Pin,
+    /// Discord's bookmark, outlined and filled.
+    Bookmark,
+    BookmarkFilled,
     Users,
     X,
     Scissors,
@@ -424,6 +427,8 @@ impl Icon {
             Icon::Thread => icon!("thread.svg"),
             Icon::Bell => icon!("bell.svg"),
             Icon::Pin => icon!("pin.svg"),
+            Icon::Bookmark => include_str!("../icons/discord/bookmark.svg"),
+            Icon::BookmarkFilled => include_str!("../icons/discord/bookmark-filled.svg"),
             Icon::Users => icon!("users.svg"),
             Icon::X => icon!("x.svg"),
             Icon::Scissors => icon!("scissors.svg"),

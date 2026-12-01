@@ -652,3 +652,96 @@ fn the_thread_beside_highlights_new_replies_from_its_own_read_point() {
     show(&mut app, &["d:4", "d:5", "d:6", "d:7", "d:8", "d:9"]);
     assert_eq!(highlighted(&app, true), ["d:4", "d:9"]);
 }
+
+#[test]
+#[cfg(feature = "discord")]
+fn bookmarks_are_fetched_as_discord_connects_and_change_at_once() {
+    let general = "discord:10:21";
+    let bookmarks = |effects: &[Effect]| {
+        effects
+            .iter()
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    Effect::Backend(Command::Discord(DiscordCommand::Bookmarks))
+                )
+            })
+            .count()
+    };
+    let mut app = connected();
+    // Asked for once, as Discord connects.
+    assert_eq!(bookmarks(&app.apply(unread_channel(false, 110))), 1);
+    assert_eq!(bookmarks(&app.apply(unread_channel(false, 110))), 0);
+    assert!(app.state.bookmarks.loading);
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom(general.into()));
+    app.apply(window(general, chat::Direction::Latest, true));
+    app.apply(Event::Timeline {
+        room: general.into(),
+        messages: timeline(discord_messages(100..=105, &[])),
+    });
+    app.apply(Event::Bookmarks(Ok(vec![chat::Bookmark {
+        room: general.into(),
+        item: "d:42".into(),
+        saved_at: 1,
+        message: None,
+    }])));
+    assert!(!app.state.bookmarks.loading);
+    assert!(app.state.bookmarks_message("d:103"));
+    assert!(!app.state.bookmarked("d:103"));
+
+    // Bookmarked, it shows first at once.
+    assert!(matches!(
+        app.dispatch(Action::Bookmark { item: "d:103".into(), saved: true }).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Bookmark { room, item, saved: true }))]
+            if room == general && item == "d:103"
+    ));
+    assert!(app.state.bookmarked("d:103"));
+    assert_eq!(app.state.bookmarks.list[0].item, "d:103");
+    assert_eq!(
+        app.state.bookmarks.list[0]
+            .message
+            .as_ref()
+            .map(|message| message.id.as_str()),
+        Some("103")
+    );
+    // One whose message is gone is taken away by its room.
+    assert!(matches!(
+        app.dispatch(Action::Bookmark { item: "d:42".into(), saved: false }).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Bookmark { room, saved: false, .. }))]
+            if room == general
+    ));
+    assert!(!app.state.bookmarked("d:42"));
+    // Discord said no: it says so, and asks for them again.
+    let effects = app.apply(Event::Bookmarked {
+        item: "d:42".into(),
+        saved: false,
+        result: Err("no".into()),
+    });
+    assert_eq!(bookmarks(&effects), 1);
+    assert!(app.state.notice.is_some());
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn reaction_notifications_go_to_discord_once_changed() {
+    let mut app = connected();
+    app.apply(unread_channel(false, 110));
+    app.state.discord_user = Some("1".into());
+    assert_eq!(app.state.reaction_notifications, 0);
+    assert!(matches!(
+        app.dispatch(Action::ReactionNotifications(1)).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::ReactionNotifications(1)
+        ))]
+    ));
+    assert_eq!(app.state.reaction_notifications, 1);
+    assert!(
+        app.dispatch(Action::ReactionNotifications(1)).is_empty(),
+        "no change"
+    );
+    assert!(
+        app.dispatch(Action::ReactionNotifications(7)).is_empty(),
+        "no such kind"
+    );
+}

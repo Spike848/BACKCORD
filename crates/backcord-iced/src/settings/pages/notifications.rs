@@ -99,7 +99,7 @@ impl<'a> Page<'a> {
             );
         }
         group.push(buttons.into());
-        let mut parts = vec![
+        let mut parts: Vec<Element<'a, Message>> = vec![
             form::title(theme, tr("Notifications")),
             switch(
                 tr("Show desktop notifications"),
@@ -110,6 +110,21 @@ impl<'a> Page<'a> {
                 "For new messages while BACKCORD isn't in front. {rules} which: usually DMs and mentions. Clicking one opens the conversation."
             )))
             .view(self.cx.look),
+        ];
+        // Discord's own, kept with the account, which notifies here too.
+        if self.linked() {
+            parts.push(form::group(vec![
+                form::heading(theme, tr("Someone reacts to my messages")),
+                crate::controls::choices_within(
+                    theme,
+                    &[tr("All Messages"), tr("Only Direct Messages"), tr("Never")],
+                    usize::from(self.cx.state.reaction_notifications.min(2)),
+                    520.0,
+                    |index| pref(Pref::ReactionNotifications(index as u8)),
+                ),
+            ]));
+        }
+        parts.extend([
             form::heading(theme, tr("SOUNDS")),
             form::note(
                 theme,
@@ -123,7 +138,7 @@ impl<'a> Page<'a> {
             .on_release(pref(Pref::SoundVolume(volume, true)))
             .view(theme),
             form::group(group),
-        ];
+        ]);
         if let Some(why) = &self.s.sound_note {
             parts.push(form::error(theme, why.as_str()).into());
         }

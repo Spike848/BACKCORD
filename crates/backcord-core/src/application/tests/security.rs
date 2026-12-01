@@ -24,6 +24,7 @@ fn linked(verified: bool) -> Application {
         has_email: true,
         nsfw_allowed: false,
         nsfw_commands_in_dms: false,
+        reaction_notifications: 0,
         email_verified: verified,
         auth_session: Some("this".into()),
     });

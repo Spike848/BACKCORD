@@ -1025,11 +1025,8 @@ Discord's client.
 
 Discord's client also marks a thread it isn't in, or an archived one, after
 joining it or opening it again; BACKCORD offers Mark Unread only in threads
-this account is in that aren't archived. Its Bookmark Message, which saves a
-message to the inbox's "For Later" list with `PUT
-/users/@me/saved-messages/{channel}/{message}`, isn't here: it needs that
-list to be useful, and Discord's client offers it only where a switch
-Discord controls turns it on.
+this account is in that aren't archived. Bookmark Message follows Mark
+Unread; see [Bookmarks](#bookmarks).
 
 ### Message link cards
 
@@ -1059,6 +1056,29 @@ channel this account can't read, which Discord refuses (a grey "Message not
 available" card). Extra Features' Message Link Previews, on by default,
 turns the cards off (`Action::HideMessageLinks`): then none shows and none
 is looked up.
+
+## Bookmarks
+
+A message's menu offers Bookmark Message after Mark Unread, as Discord's
+client does, on any sent message of a Discord channel, thread or DM, and
+Remove Bookmark on one already bookmarked. Discord keeps them for the
+account, so they're the same on its other devices: `PUT
+/users/@me/saved-messages/{channel}/{message}` with `{}` saves one and
+`DELETE` on the same path takes it away; Discord answers with
+SAVED_MESSAGE_CREATE and SAVED_MESSAGE_DELETE, which BACKCORD doesn't
+follow. `GET /users/@me/saved-messages` lists them, each with its message
+(null once it's deleted or can't be seen) and its `save_data`; those with a
+`due_at` are Discord's reminders, which Bookmarks leaves out. BACKCORD
+asks for the list once Discord connects, so a menu knows which messages are
+bookmarked, and again each time the inbox's Bookmarks tab opens or reloads.
+A bookmark made or removed shows at once; if Discord says no, a notice says
+so and the list is fetched again.
+
+The inbox's Bookmarks tab lists them, the newest bookmarked first, each with
+its channel and server, Remove Bookmark, and the message as the inbox shows
+messages; a click shows it in its channel. One whose message is gone says
+"A message you bookmarked could not be found.", as Discord's does, and can
+be removed. With none, it says what Discord's empty tab says.
 
 ## Stickers
 
@@ -1301,6 +1321,27 @@ Discord's do, built alike in `crates/backcord-iced/src/place_menus.rs`
   heading names its first channel, and BACKCORD finds the channel's category
   (`Application::category_of`); an empty category's heading names the
   category itself.
+
+## Reaction notifications
+
+Notifications offer Discord's "Someone reacts to my messages": All
+Messages, Only Direct Messages or Never. Discord keeps it in the account's
+settings, `PreloadedUserSettings.notifications` (field 7), as
+`reaction_notifications` (its field 7, `ReactionNotificationType`: 0 all,
+the default, 1 only DMs, 2 never). Choosing one reads the settings with
+`GET /users/@me/settings-proto/1` and PATCHes the whole `notifications`
+back with it changed, since a PATCH replaces each top-level field whole;
+USER_SETTINGS_PROTO_UPDATE brings it back, and another device's change
+too.
+
+BACKCORD's desktop notifications follow it: a MESSAGE_REACTION_ADD whose
+`message_author_id` is this account, from someone else, notifies as
+"Reacted 🎉 to your message", titled with who reacted (their server
+nickname, or the name the reaction's `member` carries) and opening the
+conversation; in a server only with All Messages, in a DM unless Never.
+Nobody blocked, no message request or spam, and nothing in Do Not
+Disturb notifies. Discord's client lists these in its inbox and pushes
+them to phones; BACKCORD shows only the desktop notification.
 
 ## Writing without permission
 

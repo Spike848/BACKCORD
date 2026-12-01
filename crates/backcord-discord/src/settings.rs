@@ -27,6 +27,17 @@ const STATUS_SHOW_GAME: u64 = 3;
 /// a `BoolValue`: age-restricted commands are offered in DMs.
 const TEXT_AND_IMAGES: u64 = 6;
 const VIEW_NSFW_COMMANDS: u64 = 23;
+/// `PreloadedUserSettings.notifications`, and in it
+/// `reaction_notifications`, a `ReactionNotificationType`: whether
+/// reactions to this account's messages notify it, as
+/// [`REACTIONS_ALL`], [`REACTIONS_ONLY_DMS`] or [`REACTIONS_NEVER`].
+const NOTIFICATIONS: u64 = 7;
+const REACTION_NOTIFICATIONS: u64 = 7;
+/// `ReactionNotificationType`'s values: all messages (the default), only
+/// those in DMs, never.
+pub const REACTIONS_ALL: u8 = 0;
+pub const REACTIONS_ONLY_DMS: u8 = 1;
+pub const REACTIONS_NEVER: u8 = 2;
 /// `StatusSettings.status_expires_at_ms`, a `fixed64`, and
 /// `status_created_at_ms`, a `UInt64Value`: when a status set for a while
 /// ends, and when it was set.
@@ -96,6 +107,8 @@ pub struct StatusSettings {
     pub show_game: Option<bool>,
     /// Whether apps' age-restricted commands are offered in DMs.
     pub nsfw_commands_in_dms: Option<bool>,
+    /// Which reactions to this account's messages notify it.
+    pub reaction_notifications: Option<u8>,
 }
 
 /// The status in base64 settings, as READY's `user_settings_proto` or a
@@ -118,9 +131,22 @@ pub fn read(encoded: &str) -> StatusSettings {
     let nsfw_commands_in_dms = message(&data, TEXT_AND_IMAGES)
         .and_then(|text| message(text, VIEW_NSFW_COMMANDS))
         .map(bool_value);
+    // `notifications` comes whole: without the field, it's the default.
+    let reaction_notifications = message(&data, NOTIFICATIONS).map(|notifications| {
+        fields(notifications)
+            .filter_map(|(number, value)| match value {
+                Field::Varint(kind) if number == REACTION_NOTIFICATIONS => u8::try_from(kind)
+                    .ok()
+                    .filter(|&kind| kind <= REACTIONS_NEVER),
+                _ => None,
+            })
+            .last()
+            .unwrap_or(REACTIONS_ALL)
+    });
     let mut settings = StatusSettings {
         afk_timeout,
         nsfw_commands_in_dms,
+        reaction_notifications,
         ..StatusSettings::default()
     };
     let Some(status) = message(&data, STATUS) else {
@@ -591,6 +617,57 @@ pub fn write_show_game(current: &[u8], shown: bool) -> Vec<u8> {
     with_status_field(current, STATUS_SHOW_GAME, Some(&wrapper), &[])
 }
 
+/// Base64 settings holding the whole of `notifications` from `current`,
+/// the account's settings in base64, with `reaction_notifications` set to
+/// `kind`, as Discord's Notifications settings write it: the default left
+/// out. A PATCH puts each top-level field it carries in place of the old
+/// one, so the rest of it comes along.
+pub fn write_reaction_notifications(current: &str, kind: u8) -> String {
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(current)
+        .unwrap_or_default();
+    let mut notifications = Vec::new();
+    if let Some(old) = message(&data, NOTIFICATIONS) {
+        // Each field as it was, but the one set here.
+        let mut rest = old;
+        while !rest.is_empty() {
+            let Some((number, length)) = field_length(rest) else {
+                break;
+            };
+            if number != REACTION_NOTIFICATIONS {
+                notifications.extend_from_slice(&rest[..length]);
+            }
+            rest = &rest[length..];
+        }
+    }
+    if kind != REACTIONS_ALL {
+        put_varint(&mut notifications, REACTION_NOTIFICATIONS << 3 | VARINT);
+        put_varint(&mut notifications, u64::from(kind));
+    }
+    let mut settings = Vec::new();
+    put_bytes(&mut settings, NOTIFICATIONS, &notifications);
+    base64::engine::general_purpose::STANDARD.encode(settings)
+}
+
+/// The number of the field `data` starts with, and how many bytes it takes,
+/// tag and all.
+fn field_length(data: &[u8]) -> Option<(u64, usize)> {
+    let mut rest = data;
+    let key = varint(&mut rest)?;
+    let skip = match key & 7 {
+        VARINT => {
+            varint(&mut rest)?;
+            0
+        }
+        FIXED64 => 8,
+        BYTES => usize::try_from(varint(&mut rest)?).ok()?,
+        FIXED32 => 4,
+        _ => return None,
+    };
+    let length = data.len() - rest.len() + skip;
+    (length <= data.len()).then_some((key >> 3, length))
+}
+
 /// The presence a session sends the gateway, in IDENTIFY or opcode 3: the
 /// status, and the custom status as an activity unless it has ended.
 /// `away` marks the session AFK, so Discord sends this account's
@@ -930,6 +1007,7 @@ mod tests {
                 afk_timeout: None,
                 show_game: None,
                 nsfw_commands_in_dms: None,
+                reaction_notifications: None,
             }
         );
         assert_eq!(read(&custom_only(None)).custom, Some(None));
@@ -941,6 +1019,7 @@ mod tests {
                 afk_timeout: None,
                 show_game: None,
                 nsfw_commands_in_dms: None,
+                reaction_notifications: None,
             },
             "the status comes whole: none in it is none"
         );
@@ -995,6 +1074,7 @@ mod tests {
             afk_timeout: None,
             show_game: None,
             nsfw_commands_in_dms: None,
+            reaction_notifications: None,
         };
         assert_eq!(read(&encode_status(&written)), expected);
         let data = base64::engine::general_purpose::STANDARD
@@ -1176,6 +1256,34 @@ mod tests {
             (&json!("online"), &json!(0))
         );
         assert_eq!(presence("dnd", None, 0, idle)["status"], "dnd");
+    }
+
+    #[test]
+    fn reads_and_writes_which_reactions_notify() {
+        let decode = |encoded: &str| {
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .unwrap()
+        };
+        // notifications { show_in_app_notifications { value: true } }
+        let mut notifications = Vec::new();
+        put_bytes(&mut notifications, 1, b"\x08\x01");
+        let mut settings = Vec::new();
+        put_bytes(&mut settings, NOTIFICATIONS, &notifications);
+        let current = base64::engine::general_purpose::STANDARD.encode(&settings);
+        assert_eq!(read(&current).reaction_notifications, Some(REACTIONS_ALL));
+        assert_eq!(read(&status_only("dnd")).reaction_notifications, None);
+
+        let dms = write_reaction_notifications(&current, REACTIONS_ONLY_DMS);
+        assert_eq!(read(&dms).reaction_notifications, Some(REACTIONS_ONLY_DMS));
+        let written = decode(&dms);
+        let kept = message(&written, NOTIFICATIONS).unwrap();
+        assert_eq!(message(kept, 1), Some(&b"\x08\x01"[..]), "the rest stays");
+        let never = write_reaction_notifications(&dms, REACTIONS_NEVER);
+        assert_eq!(read(&never).reaction_notifications, Some(REACTIONS_NEVER));
+        // Back to the default, the field is left out.
+        let all = write_reaction_notifications(&never, REACTIONS_ALL);
+        assert_eq!(decode(&all), settings);
     }
 
     #[test]

@@ -39,6 +39,7 @@ fn export_chat_asks_how_then_exports_to_the_file_chosen() {
         "a server has no chat of its own"
     );
     let _ = crate::place_menus::open_place_menu(&mut app, GENERAL, Point::new(80.0, 120.0), false);
+    crate::menu_folds::unfold_all(&mut app);
     let at = labels(&app)
         .iter()
         .position(|label| label == "Export chat…")

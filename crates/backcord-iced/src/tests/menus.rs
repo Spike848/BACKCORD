@@ -263,7 +263,7 @@ fn the_bell_and_a_channels_menu_offer_the_same_notification_choices() {
     );
 
     // Its own menu has the same, the levels in a submenu.
-    let _ = crate::place_menus::open_place_menu(&mut app, GENERAL, Point::new(100.0, 100.0), false);
+    open_place(&mut app, GENERAL, Point::new(100.0, 100.0), false);
     let at = index(&app, "Notification settings");
     assert_eq!(rows(&app)[at].1, "Only @mentions");
     assert_eq!(submenu(&app, "Notification settings").len(), 4);

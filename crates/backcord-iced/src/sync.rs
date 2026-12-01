@@ -192,6 +192,8 @@ impl App {
         crate::sidebar::folders::keep_listed(self);
         // The open inbox follows the rooms' unread marks.
         crate::window_bar::inbox_sync(self);
+        // The tab in front follows the room on screen.
+        crate::tabs::follow(self);
     }
 
     /// Takes in what changed in the client's state; returns the work that

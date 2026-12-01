@@ -139,6 +139,10 @@ pub struct Account {
     /// Its settings offer apps' age-restricted commands in DMs.
     #[serde(default)]
     pub nsfw_commands_in_dms: bool,
+    /// Which reactions to its messages notify it, as its settings say:
+    /// `settings::REACTIONS_ALL`, `REACTIONS_ONLY_DMS` or `REACTIONS_NEVER`.
+    #[serde(default)]
+    pub reaction_notifications: u8,
 }
 
 /// A DM or group DM, as the DM list shows it.
@@ -666,6 +670,17 @@ pub enum Live {
         message: Message,
     },
     Updated(Message),
+    /// Someone reacted to this account's message, which notifies it by its
+    /// settings' reaction notifications: in a server or, with none, a DM.
+    ReactionNotify {
+        guild: Option<String>,
+        channel: String,
+        user: String,
+        /// Their name as the reaction's `member` carries it, if it does.
+        name: Option<String>,
+        /// The emoji as text: itself, or a custom one's `:name:`.
+        emoji: String,
+    },
     Deleted {
         channel: String,
         id: String,
@@ -2254,6 +2269,17 @@ impl Discord {
     /// Pins a message, or unpins it. The gateway's MESSAGE_UPDATE says so too.
     pub async fn pin(&self, channel: &str, id: &str, pinned: bool) -> Result<()> {
         self.api.pin(channel, id, pinned).await
+    }
+
+    /// This account's saved messages, bookmarks and reminders, each with
+    /// its message, if it's still there, and its `save_data`.
+    pub async fn saved_messages(&self) -> Result<Vec<Value>> {
+        self.api.saved_messages().await
+    }
+
+    /// Bookmarks a message, or takes its bookmark away.
+    pub async fn bookmark(&self, channel: &str, id: &str, saved: bool) -> Result<()> {
+        self.api.bookmark(channel, id, saved).await
     }
 
     /// A user's profile, in a server or with [`PRIVATE`] outside any. One
@@ -5505,6 +5531,17 @@ impl Discord {
     pub async fn set_favorite_sounds(&self, favorites: &[String]) -> Result<()> {
         self.api
             .set_frecency_settings(&soundboard::write_favorites(favorites))
+            .await
+    }
+
+    /// Sets which reactions to this account's messages notify it, for every
+    /// client of the account: `settings::REACTIONS_ALL`, `REACTIONS_ONLY_DMS`
+    /// or `REACTIONS_NEVER`. The settings come back in
+    /// USER_SETTINGS_PROTO_UPDATE.
+    pub async fn set_reaction_notifications(&self, kind: u8) -> Result<()> {
+        let current = self.api.user_settings().await?;
+        self.api
+            .set_user_settings(&settings::write_reaction_notifications(&current, kind))
             .await
     }
 

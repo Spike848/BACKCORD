@@ -873,6 +873,23 @@ impl Session<'_> {
             let guild = data["guild_id"].as_str().map(str::to_owned);
             let _ = self.shared.live.send(Live::Notify { guild, message });
         }
+        if *event == Event::MessageReactionAdd
+            && self.tracker.notifies_reaction(data)
+            && let Some((key, _)) = message::emoji(&data["emoji"])
+        {
+            let member = &data["member"];
+            let _ = self.shared.live.send(Live::ReactionNotify {
+                guild: data["guild_id"].as_str().map(str::to_owned),
+                channel: data["channel_id"].as_str().unwrap_or_default().to_owned(),
+                user: data["user_id"].as_str().unwrap_or_default().to_owned(),
+                name: member["nick"]
+                    .as_str()
+                    .or_else(|| member["user"]["global_name"].as_str())
+                    .or_else(|| member["user"]["username"].as_str())
+                    .map(str::to_owned),
+                emoji: key,
+            });
+        }
         if applied.unwrap_or_else(|| self.tracker.apply(event, data)) {
             self.publisher.changed();
             self.ask_previews();

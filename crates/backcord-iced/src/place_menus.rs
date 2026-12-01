@@ -160,6 +160,17 @@ fn place_menu(
         choices.insert(0, MenuChoice::MarkRead);
         unread = false;
     }
+    // A channel's or DM's menu opens it in a new tab first, as Discord's
+    // does.
+    if !header
+        && !state.preview
+        && state
+            .rooms
+            .iter()
+            .any(|room| room.id == id && room.has_text())
+    {
+        choices.insert(0, MenuChoice::OpenInNewTab);
+    }
     let developer = app.layout.developer_mode;
     let twelve = app.layout.prefs.twelve_hour_clock;
     let server_notifications = if server {
@@ -329,6 +340,9 @@ pub fn open_bell(app: &mut App, at: Point) -> Task<Message> {
 /// A place's menu row was chosen.
 pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Message> {
     let action = match choice {
+        MenuChoice::OpenInNewTab => {
+            return crate::tabs::update(app, crate::tabs::Event::OpenNew(place));
+        }
         MenuChoice::MarkRead => Action::MarkRead(place),
         MenuChoice::JoinVoice => Action::RequestJoinVoice(place),
         MenuChoice::OpenChat => Action::OpenChat(place),
@@ -829,6 +843,7 @@ pub fn group_of(choice: MenuChoice) -> u8 {
 pub fn icon(choice: MenuChoice) -> Icon {
     use MenuChoice as C;
     match choice {
+        C::OpenInNewTab => Icon::Link,
         C::MarkRead => Icon::Check,
         C::DeleteAll | C::StopDeleteAll => Icon::Trash,
         C::ExportChat => Icon::Download,
@@ -895,6 +910,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
 /// What a menu row says for a choice.
 pub fn label(choice: MenuChoice) -> &'static str {
     match choice {
+        MenuChoice::OpenInNewTab => backcord_iced_kit::i18n::tr("Open in New Tab"),
         MenuChoice::MarkRead => backcord_iced_kit::i18n::tr("Mark as read"),
         MenuChoice::JoinVoice => backcord_iced_kit::i18n::tr("Join voice"),
         MenuChoice::OpenChat => backcord_iced_kit::i18n::tr("Open chat"),

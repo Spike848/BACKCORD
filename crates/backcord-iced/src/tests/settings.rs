@@ -311,6 +311,23 @@ fn preferences_are_kept_across_a_restart() {
     assert_eq!(layout["notifications"], false);
 }
 
+/// Notifications offer which reactions to the account's messages notify
+/// it, Discord's own setting, once Discord is linked.
+#[test]
+fn reaction_notifications_show_for_the_discord_account() {
+    let (mut app, _folder) = preview();
+    app.client.app.state.discord_linked = false;
+    app.client.app.state.servers.clear();
+    open(&mut app, Section::Notifications);
+    assert!(shows(&app, "Show desktop notifications"));
+    assert!(!shows(&app, "Someone reacts to my messages"));
+    let _ = app.update(Message::Settings(Event::Close));
+    app.client.app.state.discord_linked = true;
+    open(&mut app, Section::Notifications);
+    assert!(shows(&app, "Someone reacts to my messages"));
+    assert!(shows(&app, "Only Direct Messages"));
+}
+
 /// A file chosen for a sound under Discord's makes a preset that plays it
 /// for that sound alone, kept across a restart; deleting the preset plays
 /// Discord's again and lets go of its copy.

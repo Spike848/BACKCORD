@@ -396,6 +396,9 @@ impl App {
         if let Some(inbox) = crate::window_bar::inbox_view(self) {
             layers = layers.push(inbox);
         }
+        if let Some(closed) = crate::tabs::popout_view(self) {
+            layers = layers.push(closed);
+        }
         if let Some(bar) = crate::window_bar::window_bar(self) {
             layers = layers.push(column![bar, Space::new().height(Length::Fill)]);
         }

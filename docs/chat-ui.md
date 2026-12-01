@@ -543,14 +543,34 @@ buttons. A place is a conversation, a screen of the direct messages (Friends,
 or the requests) or a server's Browse Channels, as in Discord's client; the
 settings open over the window and are not one. A thread beside a channel isn't
 one either. Help opens Discord's support site.
-Inbox opens a popout with Discord's first two tabs: Unreads, the channels and
-conversations with unread messages, muted ones only for a mention, and
-Mentions, those that mention this account, each with its count; Discord's own
-Mentions tab lists the messages themselves. Unreads lists at most 20
+Inbox opens a popout with Discord's tabs: Unreads, the channels and
+conversations with unread messages, muted ones only for a mention,
+Mentions, those that mention this account, each with its count (Discord's own
+Mentions tab lists the messages themselves), and Bookmarks, the messages
+bookmarked from their menu ([Bookmarks](discord/messages.md#bookmarks)).
+Its Mark all as read asks Discord's "Mark all as read?" first, with Cancel
+and Mark As Read, Escape or a click outside cancelling; the title bar's own
+check, BACKCORD's, marks at once. Unreads lists at most 20
 (`chat::INBOX_ROOMS`), a Discord one with its newest unread messages, up to
 five: the newest page of the channel, less what was read. A row opens
 its conversation, and
 clicking outside or Escape closes it. Its rows exist only while it shows.
+Channel tabs, as Discord's, keep several channels and DMs open across the
+title bar's middle while two or more are open, in place of the place's name
+(`tabs.rs`). "Open in New Tab", first in a channel's or DM's menu, a middle
+click on one in the sidebar, or Ctrl+T (the conversation on screen again)
+opens one after the tab in front; going anywhere puts it in the tab in front,
+or a tab already showing it comes forward, and a pinned tab keeps its room,
+a new tab opening after it. A tab's x, a middle click on it or its menu's
+Close Tab closes it, Ctrl+W the one in front; its menu's Pin Tab or Unpin
+Tab, or Ctrl+Shift+P, pins it, pinned tabs standing first. Ctrl+Tab and
+Ctrl+Shift+Tab go round them. At most 10 open, as Discord's "You can have up
+to 10 tabs open. Close one to open another." says; closing down to one
+unpinned tab leaves none. The + after them opens Recently Closed, the last
+10 tabs closed, a click opening one again. A tab is only its room's id:
+nothing loads for it until it's in front. `layout.json` keeps them, under
+`channel_tabs`, and those whose rooms are gone are dropped once Discord's
+lists are in.
 Pressing on it and
 moving moves the window, a double click maximizes it, and close does what
 the desktop's close button did. Without the desktop's frame, the window's

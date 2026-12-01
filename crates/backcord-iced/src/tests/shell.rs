@@ -796,6 +796,155 @@ fn the_inbox_lists_friend_alerts_until_they_are_cleared() {
     ));
 }
 
+/// The inbox's Bookmarks lists the bookmarked messages, the newest first,
+/// one gone with Discord's word for it; Remove Bookmark takes one away.
+#[test]
+fn the_inbox_lists_bookmarks_until_they_are_removed() {
+    use backcord_core::chat::{Bookmark, InboxMessage};
+    let (mut app, _folder) = preview();
+    own_bar(&mut app);
+    let room = app.client.state().rooms[0].id.clone();
+    app.client.app.state.bookmarks.list = vec![
+        Bookmark {
+            room: room.clone(),
+            item: "d:7".into(),
+            saved_at: 2,
+            message: Some(InboxMessage {
+                id: "7".into(),
+                room: room.clone(),
+                author: "Annie".into(),
+                text: "Concert tickets go on sale Friday".into(),
+                ..InboxMessage::default()
+            }),
+        },
+        Bookmark {
+            room,
+            item: "d:5".into(),
+            saved_at: 1,
+            message: None,
+        },
+    ];
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    assert!(shows(&app, "Bookmarks"));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxTab(
+        window_bar::Tab::Bookmarks,
+    )));
+    assert!(shows(&app, "Annie"));
+    assert!(shows(&app, "A message you bookmarked could not be found."));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxUnbookmark(
+        "d:5".into(),
+    )));
+    assert!(!shows(&app, "A message you bookmarked could not be found."));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxUnbookmark(
+        "d:7".into(),
+    )));
+    assert!(app.client.state().bookmarks.list.is_empty());
+    assert!(shows(
+        &app,
+        "Right-click any message and pick Bookmark Message. Find it here, for your eyes only."
+    ));
+}
+
+/// The inbox's Mark all as read asks Discord's question first: Escape
+/// takes the question away and leaves the inbox; Mark As Read marks.
+#[test]
+fn the_inbox_asks_before_marking_everything_read() {
+    let (mut app, _folder) = preview();
+    own_bar(&mut app);
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    let _ = app.update(Message::Bar(window_bar::Event::AskMarkAllRead));
+    assert!(shows(&app, "Mark all as read?"));
+    let _ = app.update(Message::Key(
+        Key::Named(key::Named::Escape),
+        iced::keyboard::Modifiers::default(),
+    ));
+    assert!(!shows(&app, "Mark all as read?"));
+    assert!(app.inbox.is_some(), "the inbox stays");
+    let _ = app.update(Message::Bar(window_bar::Event::AskMarkAllRead));
+    let _ = app.update(Message::Bar(window_bar::Event::AnswerMarkAllRead(true)));
+    assert!(!shows(&app, "Mark all as read?"));
+    assert!(
+        app.client
+            .state()
+            .rooms
+            .iter()
+            .all(|room| room.direct || room.unread == 0 || room.muted),
+        "marked read"
+    );
+}
+
+/// Channel tabs open from a channel's menu across the own title bar, follow
+/// where one goes, and close back to the place's name; Recently Closed
+/// opens one again, and `layout.json` keeps them.
+#[test]
+fn channel_tabs_open_follow_and_close_in_the_title_bar() {
+    use crate::tabs::Event as Tabs;
+    let (mut app, folder) = preview();
+    own_bar(&mut app);
+    let texts: Vec<(String, String)> = app
+        .client
+        .state()
+        .rooms
+        .iter()
+        .filter(|room| room.has_text() && !room.direct)
+        .map(|room| (room.id.clone(), room.name.clone()))
+        .take(3)
+        .collect();
+    let [
+        (first, first_name),
+        (second, second_name),
+        (third, third_name),
+    ] = &texts[..]
+    else {
+        panic!("three channels in the preview");
+    };
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::OpenNew(
+        first.clone(),
+    ))));
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::OpenNew(
+        second.clone(),
+    ))));
+    assert_eq!(
+        app.client.state().selected.as_deref(),
+        Some(second.as_str())
+    );
+    let tabs = &app.layout.channel_tabs;
+    assert!(tabs.shown());
+    assert!(shows(&app, first_name) && shows(&app, second_name));
+    // Going somewhere puts it in the tab in front.
+    app.client
+        .dispatch(backcord_core::application::Action::SwitchTo(third.clone()));
+    let _ = app.sync();
+    assert!(shows(&app, third_name));
+    assert!(
+        app.layout
+            .channel_tabs
+            .open
+            .iter()
+            .all(|tab| tab.room != *second)
+    );
+    // Ctrl+W closes it; the tab before comes to the front.
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::CloseActive)));
+    assert!(!app.layout.channel_tabs.shown(), "one tab is none");
+    assert_eq!(app.layout.channel_tabs.closed.first(), Some(third));
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::Popout)));
+    assert!(!app.tabs_popout || !app.layout.channel_tabs.shown());
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::Reopen(0))));
+    assert!(app.layout.channel_tabs.shown());
+    assert_eq!(app.client.state().selected.as_deref(), Some(third.as_str()));
+    let layout = {
+        crate::layout::flush(folder.path());
+        serde_json::from_slice::<serde_json::Value>(
+            &std::fs::read(folder.path().join("layout.json")).expect("the layout"),
+        )
+        .expect("JSON")
+    };
+    assert_eq!(
+        layout["channel_tabs"]["open"].as_array().map(Vec::len),
+        Some(2)
+    );
+}
+
 /// Stream Proof's button is on the own title bar, before the Inbox, unless
 /// Extra Features put it elsewhere; under the desktop's title bar it's on
 /// the header.

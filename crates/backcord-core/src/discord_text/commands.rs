@@ -147,6 +147,12 @@ pub fn command(
     let Some(command) = super::stage::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::bookmarks::command(command, discord, events) else {
+        return;
+    };
+    let Some(command) = super::reaction_notices::command(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::events::command(command, discord, events) else {
         return;
     };
@@ -782,6 +788,24 @@ pub fn live(
     }
     if let Ok(Live::Emojis(emojis)) = &event {
         let _ = events.send(Event::DiscordEmojis(account::emojis(emojis.clone())));
+        return;
+    }
+    if let Ok(Live::ReactionNotify {
+        guild,
+        channel,
+        user,
+        name,
+        emoji,
+    }) = &event
+    {
+        let _ = events.send(Event::Notify(super::reaction_notices::notification(
+            discord,
+            guild.as_deref(),
+            channel,
+            user,
+            name.as_deref(),
+            emoji,
+        )));
         return;
     }
     if let Ok(Live::Notify { guild, message }) = &event {

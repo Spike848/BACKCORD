@@ -192,6 +192,8 @@ pub enum MenuAct {
     /// Pin, or unpin.
     Pin,
     MarkUnread,
+    /// Bookmark Message, or Remove Bookmark.
+    Bookmark,
     CopyLink,
     CopyId,
     Delete,
@@ -260,6 +262,10 @@ pub enum MenuAct {
     /// A section's header (`menu_folds.rs`): its rows unfold under it, or
     /// fold away.
     Fold,
+    /// A channel tab's menu (`tabs.rs`), the tab's place in the row's
+    /// `key`: Pin Tab or Unpin Tab, and Close Tab.
+    TogglePinTab,
+    CloseTab,
 }
 
 #[derive(Clone)]
@@ -576,6 +582,22 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             Icon::MessageCircle,
         ));
     }
+    // After Mark Unread, as Discord's Bookmark Message is.
+    if state.bookmarks_message(&message.item) {
+        rows.push(if state.bookmarked(&message.item) {
+            row(
+                MenuAct::Bookmark,
+                backcord_iced_kit::i18n::tr("Remove Bookmark"),
+                Icon::BookmarkFilled,
+            )
+        } else {
+            row(
+                MenuAct::Bookmark,
+                backcord_iced_kit::i18n::tr("Bookmark Message"),
+                Icon::Bookmark,
+            )
+        });
+    }
     let link = state.message_link(&message.item);
     if link.is_some() {
         rows.push(row(
@@ -853,6 +875,15 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             ])
         }
         MenuAct::CopyTextLink => Task::batch([focus, iced::clipboard::write(row.key.clone())]),
+        MenuAct::TogglePinTab | MenuAct::CloseTab => {
+            let index = row.key.parse().unwrap_or(usize::MAX);
+            let event = if row.act == MenuAct::CloseTab {
+                crate::tabs::Event::Close(index)
+            } else {
+                crate::tabs::Event::TogglePin(index)
+            };
+            Task::batch([focus, crate::tabs::update(app, event)])
+        }
         MenuAct::SearchSort => {
             let sort = crate::search::sort_of(&row.key);
             app.client
@@ -1004,6 +1035,11 @@ pub fn act(
             app.client.dispatch(Action::MarkUnread(item));
             Task::batch([app.sync(), focus])
         }
+        MenuAct::Bookmark => {
+            let saved = !app.client.state().bookmarked(&item);
+            app.client.dispatch(Action::Bookmark { item, saved });
+            Task::batch([app.sync(), focus])
+        }
         MenuAct::CopyLink | MenuAct::CopyId => {
             let (link, id) = app.client.state().message_link(&item).unwrap_or_default();
             let copied = if act == MenuAct::CopyLink { link } else { id };
@@ -1086,7 +1122,9 @@ pub fn act(
         | MenuAct::CopyTextLink
         | MenuAct::OpenTextLink
         // A section's header, which `choose` unfolds.
-        | MenuAct::Fold => focus,
+        | MenuAct::Fold
+        | MenuAct::TogglePinTab
+        | MenuAct::CloseTab => focus,
     }
 }
 

@@ -2474,7 +2474,7 @@ fn inbox(
 }
 
 /// A message as the inbox shows it, in `room` or the room of its channel.
-fn inbox_message(
+pub(super) fn inbox_message(
     discord: &Discord,
     value: &serde_json::Value,
     room: Option<&str>,

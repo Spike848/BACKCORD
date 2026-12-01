@@ -64,6 +64,8 @@ pub struct Layout {
     /// DMs pinned to the top of the list, by room id, the first pinned
     /// first.
     pub pinned: Vec<String>,
+    /// The channel tabs open, and those closed lately (`tabs.rs`).
+    pub channel_tabs: crate::tabs::Tabs,
     /// The DM list's folders, in order.
     pub dm_folders: Vec<backcord_core::application::DmFolder>,
     /// A one-to-one DM's profile beside it is hidden; messages from people

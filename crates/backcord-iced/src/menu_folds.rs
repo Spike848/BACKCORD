@@ -69,7 +69,8 @@ impl Fold {
 fn choice_fold(choice: MenuChoice, kind: &str) -> Fold {
     use MenuChoice as C;
     match choice {
-        C::MarkRead
+        C::OpenInNewTab
+        | C::MarkRead
         | C::Invite
         | C::JoinVoice
         | C::OpenChat

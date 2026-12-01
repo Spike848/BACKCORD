@@ -140,7 +140,9 @@ recording. Each change is kept at once in
   folding, boost gems in the member list, sharing that this account types
   (off, the core's typing commands go nowhere), mentioning those replied
   to and tracking taken out of links.
-- Notifications (desktop notifications on or off, then the sounds: the
+- Notifications (desktop notifications on or off; with Discord linked,
+  Discord's "Someone reacts to my messages": All Messages, Only Direct
+  Messages or Never; then the sounds: the
   volume, the preset playing, which plays a sound when chosen, New preset,
   and for a preset its name and Delete preset; each sound's own volume with
   its play button, a button choosing a file for it, one going back to

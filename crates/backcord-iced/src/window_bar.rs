@@ -83,6 +83,10 @@ pub enum Event {
     Forward,
     /// Mark everything read, in every server and DM.
     MarkAllRead,
+    /// The inbox's Mark all as read: Discord's question first, then its
+    /// answer, yes or no.
+    AskMarkAllRead,
+    AnswerMarkAllRead(bool),
     Inbox,
     InboxTab(Tab),
     InboxOpen(String),
@@ -93,10 +97,16 @@ pub enum Event {
     InboxReload,
     /// Empty Friend Alerts.
     InboxClearAlerts,
+    /// A bookmarked message, by its room and item: shown where it is.
+    InboxJump(String, String),
+    /// Remove Bookmark, by the message's item.
+    InboxUnbookmark(String),
     CloseInbox,
     Help,
     /// Stream Proof's button, by the Inbox.
     StreamProof,
+    /// The channel tabs across the middle (`tabs.rs`).
+    Tabs(crate::tabs::Event),
     /// The bar pressed, the pointer moved on it, the button let go.
     Press,
     Moved(Point),
@@ -111,13 +121,14 @@ pub enum Event {
     State(bool, bool, u32),
 }
 
-/// The inbox's tabs, as Discord's first two, then Relationship Notifier's
-/// Friend Alerts.
+/// The inbox's tabs, as Discord's: Unreads, Mentions and Bookmarks, then
+/// Relationship Notifier's Friend Alerts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
     Unreads,
     Mentions,
+    Bookmarks,
     FriendAlerts,
 }
 
@@ -133,6 +144,8 @@ pub struct Inbox {
     /// one's text, by its id.
     pub messages: Vec<backcord_core::chat::InboxMessage>,
     pub bodies: std::collections::HashMap<String, crate::markdown::Body>,
+    /// Discord's "Mark all as read?" asked over it.
+    pub asking_read: bool,
 }
 
 /// One line of the inbox: a channel or conversation with something waiting.
@@ -268,6 +281,21 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             app.sync()
         }
+        Event::AskMarkAllRead => {
+            if let Some(inbox) = &mut app.inbox {
+                inbox.asking_read = true;
+            }
+            Task::none()
+        }
+        Event::AnswerMarkAllRead(yes) => {
+            if let Some(inbox) = &mut app.inbox {
+                inbox.asking_read = false;
+            }
+            if yes {
+                return update(app, Event::MarkAllRead);
+            }
+            Task::none()
+        }
         Event::Inbox => {
             app.inbox = match app.inbox.take() {
                 Some(_) => None,
@@ -302,6 +330,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .dispatch(backcord_core::application::Action::MarkRead(room));
             app.sync()
         }
+        Event::InboxJump(room, item) => {
+            app.inbox = None;
+            app.client
+                .dispatch(backcord_core::application::Action::JumpInRoom { room, item });
+            app.sync()
+        }
+        Event::InboxUnbookmark(item) => {
+            app.client
+                .dispatch(backcord_core::application::Action::Bookmark { item, saved: false });
+            inbox_sync(app);
+            app.sync()
+        }
         Event::InboxOpen(room) => {
             app.inbox = None;
             app.client
@@ -323,6 +363,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::StreamProof => app.stream_proof_event(crate::stream_proof::Event::Toggle),
+        Event::Tabs(_) if !crate::signin::workspace(app) || app.win.settings.is_open() => {
+            Task::none()
+        }
+        Event::Tabs(event) => crate::tabs::update(app, event),
         Event::Press => {
             app.bar_drag.armed = Some(None);
             Task::none()
@@ -426,6 +470,11 @@ fn load_inbox(app: &mut App) {
     else {
         return;
     };
+    if inbox.tab == Tab::Bookmarks {
+        app.client
+            .dispatch(backcord_core::application::Action::LoadBookmarks);
+        return;
+    }
     let mentions = inbox.tab == Tab::Mentions;
     app.client
         .dispatch(backcord_core::application::Action::LoadInbox { mentions });
@@ -496,15 +545,45 @@ pub fn inbox_sync(app: &mut App) {
     };
     let feed = &state.inbox;
     let alerts = inbox.tab == Tab::FriendAlerts;
-    let messages: Vec<backcord_core::chat::InboxMessage> =
-        if feed.mentions == mentions_only && !alerts {
-            feed.messages.clone()
-        } else {
-            Vec::new()
-        };
+    let messages: Vec<backcord_core::chat::InboxMessage> = if inbox.tab == Tab::Bookmarks {
+        state
+            .bookmarks
+            .list
+            .iter()
+            .filter_map(|bookmark| bookmark.message.clone())
+            .collect()
+    } else if feed.mentions == mentions_only && !alerts {
+        feed.messages.clone()
+    } else {
+        Vec::new()
+    };
     let rows: Vec<InboxRow> = if alerts {
         // Friend Alerts list no channels.
         Vec::new()
+    } else if inbox.tab == Tab::Bookmarks {
+        // One for each bookmark, the newest first, which its card shows.
+        state
+            .bookmarks
+            .list
+            .iter()
+            .map(
+                |bookmark| match state.rooms.iter().find(|room| room.id == bookmark.room) {
+                    Some(room) => InboxRow {
+                        id: bookmark.item.clone(),
+                        ..row(room)
+                    },
+                    None => InboxRow {
+                        id: bookmark.item.clone(),
+                        name: String::new(),
+                        avatar_name: String::new(),
+                        place: String::new(),
+                        picture: None,
+                        mentions: 0,
+                        direct: false,
+                    },
+                },
+            )
+            .collect()
     } else if mentions_only {
         // The conversations the mentions are in, newest first.
         let mut seen = std::collections::HashSet::new();
@@ -694,9 +773,15 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
         .on_release(Message::Bar(Event::Release))
         .on_double_click(Message::Bar(Event::Maximize));
     let rail = theme.rail;
+    // Two channel tabs or more take the place's name.
+    let middle: Element<'_, Message> = if workspace && !settings_open {
+        crate::tabs::bar_tabs(app).unwrap_or_else(|| middle.into())
+    } else {
+        middle.into()
+    };
     let bar = stack![
         ground,
-        container(middle)
+        container(container(middle).clip(true))
             .center_x(Length::Fill)
             .height(HEIGHT)
             .align_y(Alignment::Center)
@@ -970,12 +1055,14 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
             backcord_iced_kit::i18n::tr("Clear alerts"),
             Event::InboxClearAlerts,
         ))
+    } else if inbox.tab == Tab::Bookmarks {
+        head.push(tool(Icon::Refresh, "Aggiorna", Event::InboxReload))
     } else {
         head.push(tool(Icon::Refresh, "Aggiorna", Event::InboxReload))
             .push(tool(
                 Icon::Check,
                 backcord_iced_kit::i18n::tr("Mark everything as read"),
-                Event::MarkAllRead,
+                Event::AskMarkAllRead,
             ))
     };
     let head = head
@@ -986,6 +1073,7 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
     let tabs = row![
         tab(backcord_iced_kit::i18n::tr("Unreads"), Tab::Unreads),
         tab(backcord_iced_kit::i18n::tr("Mentions"), Tab::Mentions),
+        tab(backcord_iced_kit::i18n::tr("Bookmarks"), Tab::Bookmarks),
         tab(
             backcord_iced_kit::i18n::tr("Friend Alerts"),
             Tab::FriendAlerts
@@ -1015,6 +1103,32 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
                 .to_owned(),
             )
         })
+    } else if inbox.tab == Tab::Bookmarks {
+        let bookmarks = &app.client.state().bookmarks;
+        if !inbox.rows.is_empty() {
+            let mut cards = column![].spacing(12).padding(12);
+            for (entry, bookmark) in inbox.rows.iter().zip(&bookmarks.list) {
+                cards = cards.push(bookmark_card(app, inbox, entry, bookmark));
+            }
+            scroll_view(cards)
+                .on_scroll(|viewport| {
+                    Message::Bar(Event::InboxScrolled(crate::sync::Scroll::of(viewport)))
+                })
+                .style(scrollbar(theme))
+                .height(Length::Fill)
+                .into()
+        } else if bookmarks.loading {
+            note("Caricamento…".to_owned())
+        } else if let Some(error) = &bookmarks.error {
+            note(error.clone())
+        } else {
+            note(
+                backcord_iced_kit::i18n::tr(
+                    "Right-click any message and pick Bookmark Message. Find it here, for your eyes only.",
+                )
+                .to_owned(),
+            )
+        }
     } else if inbox.rows.is_empty() {
         if feed.loading && inbox.tab == Tab::Mentions {
             note("Caricamento…".to_owned())
@@ -1026,7 +1140,7 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
                     Tab::Unreads => backcord_iced_kit::i18n::tr(
                         "Unread messages from your unmuted channels show up here.",
                     ),
-                    Tab::Mentions | Tab::FriendAlerts => {
+                    Tab::Mentions | Tab::Bookmarks | Tab::FriendAlerts => {
                         backcord_iced_kit::i18n::tr("Nothing mentions you right now.")
                     }
                 }
@@ -1062,12 +1176,56 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         (app.window.width - INBOX_WIDTH - 8.0).max(0.0),
         HEIGHT + 4.0,
     );
-    Some(
-        stack![
-            controls::outside(Message::Bar(Event::CloseInbox), false),
-            controls::placed(mouse_area(panel).on_press(Message::Nothing), at.x, at.y),
+    let mut layers = stack![
+        controls::outside(Message::Bar(Event::CloseInbox), false),
+        controls::placed(mouse_area(panel).on_press(Message::Nothing), at.x, at.y),
+    ];
+    if inbox.asking_read {
+        layers = layers.push(mark_all_read_question(app));
+    }
+    Some(layers.into())
+}
+
+/// Discord's question before the inbox marks everything read, over the
+/// dimmed window: Cancel, and Mark As Read. A click outside, or Escape,
+/// cancels.
+fn mark_all_read_question(app: &App) -> Element<'_, Message> {
+    use crate::controls::{Kind, action};
+    let theme = &app.theme;
+    let body = column![
+        text(backcord_iced_kit::i18n::tr("Mark all as read?"))
+            .size(20)
+            .font(BOLD)
+            .color(theme.text),
+        text(backcord_iced_kit::i18n::tr(
+            "This will mark all your unmuted channels as read. Are you sure you want to continue?"
+        ))
+        .size(16)
+        .color(theme.secondary),
+        row![
+            Space::new().width(Length::Fill),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Cancel"),
+                Kind::Ghost,
+                Some(Message::Bar(Event::AnswerMarkAllRead(false)))
+            ),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Mark As Read"),
+                Kind::Primary,
+                Some(Message::Bar(Event::AnswerMarkAllRead(true)))
+            ),
         ]
-        .into(),
+        .spacing(8),
+    ]
+    .spacing(12)
+    .padding(16);
+    crate::dialog::dialog(
+        theme,
+        body.into(),
+        crate::dialog::CONFIRM_WIDTH,
+        Message::Bar(Event::AnswerMarkAllRead(false)),
     )
 }
 
@@ -1223,12 +1381,90 @@ fn inbox_card<'a>(
         .into()
 }
 
+/// A bookmark in the inbox's Bookmarks: where it is, Remove Bookmark, and
+/// the message, a click showing it where it is; or, once it's gone,
+/// Discord's word that it could not be found.
+fn bookmark_card<'a>(
+    app: &'a App,
+    inbox: &'a Inbox,
+    entry: &'a InboxRow,
+    bookmark: &'a backcord_core::chat::Bookmark,
+) -> Element<'a, Message> {
+    let theme = &app.theme;
+    let mut names = column![].spacing(2);
+    if !entry.name.is_empty() {
+        names = names.push(
+            elide(entry.name.as_str())
+                .size(14)
+                .font(BOLD)
+                .color(theme.text),
+        );
+    }
+    if !entry.place.is_empty() {
+        names = names.push(elide(entry.place.as_str()).size(12).color(theme.muted));
+    }
+    let remove = tooltip(
+        button(
+            container(
+                app.look()
+                    .glyph(Icon::BookmarkFilled, 16, theme.secondary)
+                    .boxed(16.0),
+            )
+            .center(Length::Fill),
+        )
+        .padding(0)
+        .width(32)
+        .height(32)
+        .on_press(Message::Bar(Event::InboxUnbookmark(bookmark.item.clone())))
+        .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0)),
+        controls::tip(theme, backcord_iced_kit::i18n::tr("Remove Bookmark")),
+        tooltip::Position::Bottom,
+    )
+    .gap(4);
+    let top = row![container(names).width(Length::Fill).clip(true), remove]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    let shown: Element<'_, Message> = match &bookmark.message {
+        Some(message) => inbox_message_to(
+            app,
+            inbox,
+            message,
+            Event::InboxJump(bookmark.room.clone(), bookmark.item.clone()),
+        ),
+        None => container(
+            text(backcord_iced_kit::i18n::tr(
+                "A message you bookmarked could not be found.",
+            ))
+            .size(14)
+            .color(theme.muted),
+        )
+        .padding([6, 8])
+        .into(),
+    };
+    let (ground, edge) = (theme.wash(0.03), theme.line);
+    container(column![top, shown].spacing(4))
+        .padding(8)
+        .width(Length::Fill)
+        .style(move |_| crate::style::outlined(ground, edge, 10.0))
+        .into()
+}
+
 /// A message in the inbox: its author's picture and name, when, its text
 /// formatted as in the chat, and its first picture.
 fn inbox_message<'a>(
     app: &'a App,
     inbox: &'a Inbox,
     message: &'a backcord_core::chat::InboxMessage,
+) -> Element<'a, Message> {
+    inbox_message_to(app, inbox, message, Event::InboxOpen(message.room.clone()))
+}
+
+/// A message in the inbox, a click on it doing `open`.
+fn inbox_message_to<'a>(
+    app: &'a App,
+    inbox: &'a Inbox,
+    message: &'a backcord_core::chat::InboxMessage,
+    open: Event,
 ) -> Element<'a, Message> {
     let theme = &app.theme;
     let ctx = app.ctx();
@@ -1330,7 +1566,7 @@ fn inbox_message<'a>(
     button(line)
         .padding([6, 8])
         .width(Length::Fill)
-        .on_press(Message::Bar(Event::InboxOpen(message.room.clone())))
+        .on_press(Message::Bar(open))
         .style(lit_style(None, theme.wash(0.04), 6.0))
         .into()
 }

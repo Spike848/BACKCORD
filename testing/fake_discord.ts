@@ -134,6 +134,12 @@
 // GET /_control/manual-acks lists her manual ones, Mark Unread's, oldest
 // first: each one's channel_id, message_id and mention_count, which
 // MESSAGE_ACK sends back with `manual`.
+// GET /users/@me/saved-messages lists Alice's saved messages in `results`,
+// each its message (null once deleted) and `save_data`; PUT and DELETE
+// /users/@me/saved-messages/{channel}/{message} save one (a bookmark, or a
+// reminder with `due_at`) and take it away, with SAVED_MESSAGE_CREATE and
+// SAVED_MESSAGE_DELETE. GET /_control/saved-messages lists them as
+// "channel/message", the newest saved first.
 // POST /_control/react makes Carol add or take back a reaction on the newest
 // message in #general.
 // POST /_control/poll makes Bob post a poll in #general that Carol and Dave
@@ -7788,6 +7794,48 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     return empty();
   }
 
+  if (method === "GET" && path === "/users/@me/saved-messages") {
+    // Discord's `results`: each save's message, or none once it's gone.
+    const results = saved.map((save) => {
+      const message = byId.get(save.message_id);
+      return {
+        message: message ? wireMessage(message, origin) : null,
+        save_data: { ...save, saved_at: iso(save.at), at: undefined },
+      };
+    });
+    return json({ results });
+  }
+
+  if ((m = path.match(/^\/users\/@me\/saved-messages\/(\d+)\/(\d+)$/)) && (method === "PUT" || method === "DELETE")) {
+    const [channel, id] = [m[1]!, m[2]!];
+    const at = saved.findIndex((save) => save.channel_id === channel && save.message_id === id);
+    if (method === "PUT") {
+      const message = byId.get(id);
+      if (!message || message.channel !== channel) return notFound("Unknown Message", 10008);
+      const body = (await req.json().catch(() => ({}))) ?? {};
+      const save = {
+        channel_id: channel,
+        message_id: id,
+        guild_id: guildOf(channel).guild_id ?? null,
+        at: Date.now(),
+        author_summary: "",
+        channel_summary: "",
+        message_summary: "",
+        notes: "",
+        due_at: body.due_at ?? null,
+      };
+      if (at >= 0) saved.splice(at, 1);
+      saved.unshift(save);
+      const saveData = { ...save, saved_at: iso(save.at), at: undefined };
+      dispatch("SAVED_MESSAGE_CREATE", { message: wireMessage(message, origin), save_data: saveData });
+      return json({ message: wireMessage(message, origin), save_data: saveData });
+    }
+    if (at < 0) return notFound("Unknown Saved Message", 10008);
+    saved.splice(at, 1);
+    dispatch("SAVED_MESSAGE_DELETE", { channel_id: channel, message_id: id });
+    return empty();
+  }
+
   if (method === "GET" && (m = path.match(/^\/channels\/(\d+)\/messages\/pins$/))) {
     if (!messages.has(m[1]!)) return notFound("Unknown Channel", 10003);
     const items = (pins.get(m[1]!) ?? []).map((pin) => ({ pinned_at: iso(pin.at), message: wireMessage(pin.message, origin) }));
@@ -10007,6 +10055,19 @@ const typed: string[] = [];
 const acks: string[][] = [];
 /** Alice's manual acknowledgements, Mark Unread's, oldest first. */
 const manualAcks: { channel_id: string; message_id: string; mention_count: number }[] = [];
+/** Alice's saved messages, the newest saved first, as PUT and DELETE
+ *  /users/@me/saved-messages/{channel}/{message} leave them. */
+const saved: {
+  channel_id: string;
+  message_id: string;
+  guild_id: string | null;
+  at: number;
+  author_summary: string;
+  channel_summary: string;
+  message_summary: string;
+  notes: string;
+  due_at: string | null;
+}[] = [];
 let chatCount = 0;
 
 function chatTick(origin: string) {
@@ -10953,6 +11014,9 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/manual-acks") {
       return Response.json(manualAcks);
+    }
+    if (req.method === "GET" && path === "/_control/saved-messages") {
+      return Response.json(saved.map((save) => `${save.channel_id}/${save.message_id}`));
     }
     if (req.method === "GET" && path === "/_control/invites") {
       return Response.json(invites);

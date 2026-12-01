@@ -20,6 +20,7 @@ use crate::{
 mod activity_panel;
 mod arrange;
 mod aside;
+mod bookmarks;
 mod browse;
 mod calls;
 mod channel_settings;
@@ -72,6 +73,7 @@ mod stickers;
 mod threads;
 
 pub use arrange::{Landing, MoveSync};
+pub use bookmarks::Bookmarks;
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use channel_settings::{
     ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm, OverwriteRules,
@@ -548,6 +550,8 @@ pub struct AppState {
     pub pending_server_voice: Vec<(String, String, crate::chat::MemberChange)>,
     /// The inbox's messages, for its tab, as Discord last gave them.
     pub inbox: Inbox,
+    /// The account's bookmarked messages, as the inbox's Bookmarks lists them.
+    pub bookmarks: Bookmarks,
     /// Relationship Notifier's alerts, the newest first, as the inbox's
     /// Friend Alerts lists them.
     pub relationship_alerts: Vec<crate::relationship_alerts::RelationshipAlert>,
@@ -676,6 +680,9 @@ pub struct AppState {
     /// Whether the Discord account shares the game it plays, and the game
     /// it shows.
     pub discord_show_game: bool,
+    /// Which reactions to this account's messages notify it, as Discord's
+    /// settings keep it: 0 for all, 1 for those in DMs, 2 for none.
+    pub reaction_notifications: u8,
     pub discord_playing: Option<chat::Playing>,
     /// What the linked Spotify plays, paused or not, and whether a Spotify
     /// sharing what it plays is linked.
@@ -2534,6 +2541,13 @@ pub enum Action {
     },
     /// Empty the inbox's Friend Alerts.
     ClearRelationshipAlerts,
+    /// Ask Discord for the bookmarks, as the inbox's Bookmarks opens.
+    LoadBookmarks,
+    /// Bookmark a message, by its item, or take its bookmark away.
+    Bookmark {
+        item: String,
+        saved: bool,
+    },
     /// Ask before leaving a Discord server, by its server id, or a group
     /// DM, by its room id; tick or untick leaving the group without telling
     /// its other members; leave the one asked about; or stay.
@@ -2761,6 +2775,9 @@ pub enum Action {
     /// Set how loud the Discord account's soundboard plays, on its slider
     /// from 0 to 100.
     SoundboardVolume(f32),
+    /// Set which reactions to this account's messages notify it: 0 for
+    /// all, 1 for those in DMs, 2 for none, as Discord's settings keep it.
+    ReactionNotifications(u8),
     /// List the sounds the Discord account may join calls with.
     LoadSoundCatalog,
     /// Set the Discord account's join sound for `server`, or for every
@@ -4754,6 +4771,8 @@ impl Application {
             Action::GroupIcon(icon) => self.group_icon(icon),
             Action::LoadInbox { mentions } => self.load_inbox(mentions),
             Action::ClearRelationshipAlerts => self.clear_relationship_alerts(),
+            Action::LoadBookmarks => self.load_bookmarks(),
+            Action::Bookmark { item, saved } => self.bookmark(item, saved),
             Action::CloseChannelDialog => {
                 self.state.channel_dialog = None;
                 vec![]
@@ -5054,6 +5073,19 @@ impl Application {
                 vec![Effect::Backend(Command::Discord(DiscordCommand::Spotify(
                     control,
                 )))]
+            }
+            Action::ReactionNotifications(kind) => {
+                if self.state.preview
+                    || self.state.discord_user.is_none()
+                    || self.state.reaction_notifications == kind
+                    || kind > 2
+                {
+                    return vec![];
+                }
+                self.state.reaction_notifications = kind;
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::ReactionNotifications(kind),
+                ))]
             }
             Action::SoundboardVolume(slider) => {
                 // Discord keeps the volume on its slider's curve.
@@ -5519,6 +5551,7 @@ impl Application {
             #[cfg(feature = "discord")]
             Event::Discord(snapshot) => {
                 let mut effects = self.show_snapshot(snapshot);
+                effects.extend(self.ask_bookmarks());
                 effects.extend(self.send_pending_voice());
                 return effects;
             }
@@ -5862,6 +5895,9 @@ impl Application {
                 if restart {
                     return self.start(chat::Start::Restore);
                 }
+            }
+            event @ (Event::Bookmarks(_) | Event::Bookmarked { .. }) => {
+                return self.bookmarks_event(event);
             }
             Event::Inbox { mentions, result } => {
                 if self.state.inbox.mentions == mentions {

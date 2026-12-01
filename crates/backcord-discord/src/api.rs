@@ -1592,6 +1592,36 @@ impl Api {
         self.empty(self.request(method, &path)).await
     }
 
+    /// This account's saved messages, as Discord's client lists them for
+    /// its inbox's Bookmarks and Reminders: `GET /users/@me/saved-messages`,
+    /// whose `results` each hold the message (none once it was deleted, or
+    /// can't be seen any more) and its `save_data`: `channel_id`,
+    /// `message_id`, `guild_id`, `saved_at` and `due_at`, set for a
+    /// reminder.
+    pub async fn saved_messages(&self) -> Result<Vec<Value>> {
+        let mut answer = self
+            .json(self.request(Method::GET, "/users/@me/saved-messages"))
+            .await?;
+        match answer["results"].take() {
+            Value::Array(results) => Ok(results),
+            _ => bail!("could not understand Discord's answer"),
+        }
+    }
+
+    /// Bookmarks a message, as Discord's Bookmark Message does: `PUT
+    /// /users/@me/saved-messages/{channel}/{message}` with no `due_at`; or
+    /// takes the bookmark away with `DELETE` on the same path. Discord
+    /// answers with SAVED_MESSAGE_CREATE or SAVED_MESSAGE_DELETE.
+    pub async fn bookmark(&self, channel: &str, message: &str, saved: bool) -> Result<()> {
+        let path = format!("/users/@me/saved-messages/{channel}/{message}");
+        if saved {
+            self.empty(with_json(self.request(Method::PUT, &path), &json!({})))
+                .await
+        } else {
+            self.empty(self.request(Method::DELETE, &path)).await
+        }
+    }
+
     /// A channel's pinned messages, the latest pinned first: up to [`PAGE`].
     pub async fn pins(&self, channel: &str) -> Result<Vec<Value>> {
         let path = format!("/channels/{channel}/messages/pins?limit={PAGE}");

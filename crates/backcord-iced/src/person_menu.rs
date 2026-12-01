@@ -924,7 +924,10 @@ pub(crate) fn submenu(
 /// conversation comes before them all.
 pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
     match choice {
-        MenuChoice::MarkRead | MenuChoice::JoinVoice | MenuChoice::OpenChat => 0,
+        MenuChoice::OpenInNewTab
+        | MenuChoice::MarkRead
+        | MenuChoice::JoinVoice
+        | MenuChoice::OpenChat => 0,
         MenuChoice::Profile => 1,
         MenuChoice::Mention => 2,
         MenuChoice::Message => 3,
