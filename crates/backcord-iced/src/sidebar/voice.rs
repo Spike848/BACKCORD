@@ -189,22 +189,16 @@ impl<'a> super::View<'a> {
                 face = face.push(controls::live_pill(theme, watch));
             }
             // Each mark as Discord's voice state says, so muted, deafened
-            // and both tell apart.
-            if person.muted {
-                let ink = if person.server_muted {
-                    theme.danger
-                } else {
-                    theme.muted
-                };
-                face = face.push(self.cx.look.glyph(Icon::MicOff, 16, ink));
-            }
-            if person.deafened {
-                let ink = if person.server_deafened {
-                    theme.danger
-                } else {
-                    theme.muted
-                };
-                face = face.push(self.cx.look.glyph(Icon::HeadphoneOff, 16, ink));
+            // and both tell apart, named in its tooltip.
+            for (icon, ink, label) in person_marks(theme, person) {
+                face = face.push(
+                    tooltip(
+                        self.cx.look.glyph(icon, 16, ink),
+                        controls::tip(theme, label),
+                        tooltip::Position::Top,
+                    )
+                    .gap(4),
+                );
             }
         }
         // Picked with others, its row stays lit as a selected one.
@@ -271,4 +265,21 @@ impl<'a> super::View<'a> {
         .gap(4)
         .into()
     }
+}
+
+/// Someone's muted and deafened marks under a voice channel, as Phoenix's
+/// list draws them: grey where they set them, red where a server's
+/// moderator did, with each one's tooltip.
+pub(crate) fn person_marks(
+    theme: &crate::theme::Theme,
+    person: &VoicePerson,
+) -> impl Iterator<Item = (Icon, iced::Color, &'static str)> {
+    let (danger, grey) = (theme.danger, theme.muted);
+    crate::call::voice_marks(
+        person.muted,
+        person.server_muted,
+        person.deafened,
+        person.server_deafened,
+    )
+    .map(move |(icon, server, label)| (icon, if server { danger } else { grey }, label))
 }

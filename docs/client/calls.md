@@ -31,7 +31,9 @@ The call's views and what they do are in `call/`.
   the theme's corners. At its foot, as Phoenix's, the name sits in a pill
   of dark glass as wide as it (`tile::chip`), on every tile, camera and
   stream too: first the marks, muted and deafened in light grey (red when
-  a server's moderator chose them), a phone while Discord's presences say
+  a server's moderator chose them, which wins when both did, each named in
+  its tooltip as the voice channel's list's are: `stage::person_marks`,
+  `call::voice_marks`), a phone while Discord's presences say
   they're only on mobile, a gamepad on a console or a VR headset, the
   camera turned off here; then the name, their server nickname, in the
   font of their display name style when styles show. Beside it, a second

@@ -242,7 +242,10 @@ runs. The call's
 dock is described with [calls](calls.md).
 
 In a voice channel someone is in, each person's row shows them speaking
-(a green ring), muted or deafened, and LIVE while they stream, which
+(a green ring), muted or deafened (grey where they did it themselves, red
+where a server's moderator did, which wins when both did, each mark named
+in its tooltip: Muted, Server Muted, Deafened, Server Deafened, as
+Phoenix's; `sidebar::voice::person_marks`), and LIVE while they stream, which
 watches the stream on a click, joining the call first. A click on the
 row opens their card at the pointer, and a right click their voice menu.
 

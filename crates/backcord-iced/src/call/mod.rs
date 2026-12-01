@@ -51,6 +51,47 @@ pub use stage::{Focus, speaking};
 
 use crate::app::{App, Message};
 
+/// Someone's muted and deafened marks, in a voice channel's list and on
+/// their call tile, as Phoenix's: the crossed-out microphone, then the
+/// crossed-out headphones, each with whether a server's moderator set it
+/// (the voice state's `mute` and `deaf`, drawn red, against their own
+/// `self_mute` and `self_deaf`, grey; the server's wins when both are)
+/// and Discord's tooltip for it.
+pub(crate) fn voice_marks(
+    muted: bool,
+    server_muted: bool,
+    deafened: bool,
+    server_deafened: bool,
+) -> impl Iterator<Item = (crate::pictures::Icon, bool, &'static str)> {
+    use crate::pictures::Icon;
+    use backcord_iced_kit::i18n::tr;
+    [
+        (
+            muted || server_muted,
+            Icon::MicOff,
+            server_muted,
+            if server_muted {
+                tr("Server Muted")
+            } else {
+                tr("Muted")
+            },
+        ),
+        (
+            deafened || server_deafened,
+            Icon::HeadphoneOff,
+            server_deafened,
+            if server_deafened {
+                tr("Server Deafened")
+            } else {
+                tr("Deafened")
+            },
+        ),
+    ]
+    .into_iter()
+    .filter(|mark| mark.0)
+    .map(|(_, icon, server, label)| (icon, server, label))
+}
+
 /// The stage's tiles as last placed: how many, which was large, and each
 /// one's place by what it shows, with the offset it slides home from and
 /// since when.

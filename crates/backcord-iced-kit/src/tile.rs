@@ -284,13 +284,14 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
 }
 
 /// A tile's name at its foot, as Phoenix's: a pill of dark glass as wide
-/// as what it says, its marks (muted, deafened, on a phone...) before the
+/// as what it says, its marks (muted, deafened, on a phone...), each with
+/// its tooltip when it has one, before the
 /// name in white in `font` (their display name style's, else the usual
 /// one), LIVE while it's a stream, and a note of what may be wrong in the
 /// accent.
 pub fn chip<'a, M: Clone + 'a>(
     look: Look<'a>,
-    marks: Vec<(Icon, Color)>,
+    marks: Vec<(Icon, Color, Option<&'a str>)>,
     name: impl Into<std::borrow::Cow<'a, str>>,
     font: iced::Font,
     live: bool,
@@ -301,8 +302,13 @@ pub fn chip<'a, M: Clone + 'a>(
         .spacing(6)
         .width(Length::Shrink)
         .align_y(Alignment::Center);
-    for (icon, ink) in marks {
-        face = face.push(look.glyph(icon, 16, ink));
+    for (icon, ink, tip) in marks {
+        let glyph = look.glyph(icon, 16, ink);
+        face = match tip {
+            Some(label) => face
+                .push(tooltip(glyph, controls::tip(theme, label), tooltip::Position::Top).gap(4)),
+            None => face.push(glyph),
+        };
     }
     // Cut with "…" where the tile is too narrow for it: the row, as wide
     // as what it holds, lays its parts out in order, so the name leaves
