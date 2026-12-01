@@ -73,14 +73,16 @@ pub(super) fn embed<'a>(
     }
     if !embed.author.is_empty() {
         card = card.push(
-            text(embed.author.as_str())
+            text(crate::markdown::shortcodes(&embed.author).into_owned())
                 .size(14)
                 .font(MEDIUM)
                 .color(theme.text),
         );
     }
     if !embed.title.is_empty() {
-        let title = text(embed.title.as_str()).size(16).font(SEMIBOLD);
+        let title = text(crate::markdown::shortcodes(&embed.title).into_owned())
+            .size(16)
+            .font(SEMIBOLD);
         card = card.push(
             container(if embed.url.is_empty() {
                 Element::from(title.color(theme.text))
@@ -152,7 +154,11 @@ pub(super) fn embed<'a>(
         );
     }
     if !embed.footer.is_empty() {
-        card = card.push(text(embed.footer.as_str()).size(12).color(theme.text));
+        card = card.push(
+            text(crate::markdown::shortcodes(&embed.footer).into_owned())
+                .size(12)
+                .color(theme.text),
+        );
     }
     let mut beside = row![card].spacing(16);
     if let Some(at) = thumbnail {
