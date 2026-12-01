@@ -598,6 +598,64 @@ fn a_channels_threads_list_as_discords_client_lists_them() {
     assert_eq!(app.state.threads_channel(), None);
 }
 
+/// A reply that continues a long chain of replies suggests a thread from
+/// the message replied to, as Discord's composer does; a short chain, or a
+/// channel no thread can start in, doesn't.
+#[test]
+#[cfg(feature = "discord")]
+fn a_long_chain_of_replies_suggests_a_thread() {
+    use backcord_discord::{
+        ready::{self, permission},
+        service::{Snapshot, Status},
+    };
+    let threads = permission::CREATE_PUBLIC_THREADS;
+    let server = |allowed: u64| {
+        let server = ready::server(&serde_json::json!({
+            "id": "10", "owner_id": "99", "properties": {"name": "Test"},
+            "roles": [{"id": "10", "name": "@everyone", "position": 0, "permissions": (
+                permission::VIEW_CHANNEL | permission::SEND_MESSAGES
+                    | permission::READ_MESSAGE_HISTORY | allowed).to_string()}],
+            "channels": [{"id": "11", "type": 0, "name": "general", "position": 0}],
+        }))
+        .unwrap();
+        Event::Discord(Arc::new(Snapshot {
+            status: Status::Online,
+            user_id: Some("1".into()),
+            servers: vec![MarkedServer::from(server)],
+            ..Default::default()
+        }))
+    };
+    let mut app = Application::default();
+    app.apply(server(threads));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    let general = "discord:10:11".to_owned();
+    app.dispatch(Action::SelectRoom(general.clone()));
+    // d:2 answers d:1, d:3 answers d:2, d:4 answers d:3.
+    let answering = |item: &str, to: Option<&str>| ChatMessage {
+        reply: to.map(|to| chat::Reply {
+            item: Some(to.into()),
+            ..Default::default()
+        }),
+        ..message(item, false)
+    };
+    app.apply(Event::Timeline {
+        room: general,
+        messages: timeline(vec![
+            answering("d:1", None),
+            answering("d:2", Some("d:1")),
+            answering("d:3", Some("d:2")),
+            answering("d:4", Some("d:3")),
+        ]),
+    });
+    app.dispatch(Action::Reply("d:2".into()));
+    assert_eq!(app.thread_suggestion(), None, "two replies with this one");
+    app.dispatch(Action::Reply("d:4".into()));
+    assert_eq!(app.thread_suggestion(), Some(("d:4", 4)));
+    // Where no thread can start, no suggestion.
+    app.apply(server(0));
+    assert_eq!(app.thread_suggestion(), None);
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn a_thread_starts_from_discords_new_thread_form() {

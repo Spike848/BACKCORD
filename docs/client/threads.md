@@ -75,3 +75,11 @@ found card
 Private Thread switch where the server allows one, and the first
 message's composer, Create Thread sending both. Leaving it with something
 written asks first (`thread::leave_question`).
+
+A reply that continues a long chain of replies (four or more with it,
+followed back through the messages loaded:
+`Application::thread_suggestion`) shows Discord's "Want to make it easier
+to follow this chain of N replies?" over the reply bar, where a thread
+could start from the message replied to; its Create Thread drops the reply
+and opens the New Thread form from that message. Discord keeps its own
+count out of its strings, so the four is BACKCORD's.

@@ -107,6 +107,9 @@ pub enum Event {
     Suggestion(usize),
     CancelReply,
     TogglePing,
+    /// Discord's "Create Thread" over a long chain of replies: a thread
+    /// from the message replied to.
+    ThreadFromReply(String),
     /// The message request's Accept (true) or Ignore.
     Answer(bool),
     /// The +.
@@ -283,6 +286,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client
                 .dispatch(Action::ToggleReplyPing { aside: false });
             Task::batch([app.sync(), refocus(app)])
+        }
+        Event::ThreadFromReply(item) => {
+            app.client.dispatch(Action::CancelCompose);
+            app.client.dispatch(Action::NewThread {
+                message: Some(item),
+                from: backcord_core::application::ThreadFrom::Message,
+            });
+            app.sync()
         }
         Event::Answer(accept) => {
             app.client.dispatch(Action::AnswerRequest(accept));
@@ -1064,6 +1075,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     if let Some(title) = &look.request {
         compose = compose.push(request_bar(ctx, title));
     } else {
+        if let Some((item, replies)) = ctx.app.thread_suggestion() {
+            compose = compose.push(thread_suggestion(ctx, item, replies));
+        }
         if let Some(reply) = reply_bar_info(ctx.state.compose()) {
             compose = compose.push(reply_bar(ctx, reply));
         }
@@ -1384,6 +1398,44 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         crate::suggest::suggestions_view(ctx, Writing::Draft),
         Side::Above,
     )
+    .into()
+}
+
+/// Discord's suggestion over a reply that continues a long chain: a thread
+/// would be easier to follow, and its Create Thread.
+fn thread_suggestion<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    item: &str,
+    replies: usize,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let ground = theme.sidebar;
+    container(
+        row![
+            ctx.look.glyph(Icon::Thread, 16, theme.muted),
+            text(backcord_iced_kit::i18n::t(format!(
+                "Want to make it easier to follow this chain of {replies} replies?"
+            )))
+            .size(14)
+            .color(theme.secondary)
+            .width(Length::Fill),
+            button(
+                text(backcord_iced_kit::i18n::tr("Create Thread"))
+                    .size(14)
+                    .font(BOLD)
+                    .color(theme.accent),
+            )
+            .padding([4, 8])
+            .on_press(Message::Write(Event::ThreadFromReply(item.to_owned())))
+            .style(lit_style(None, theme.hover, 6.0)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::ZERO.left(14).right(4))
+    .height(BAR)
+    .align_y(Alignment::Center)
+    .style(move |_| rounded(ground, corners([10.0, 10.0, 0.0, 0.0])))
     .into()
 }
 
