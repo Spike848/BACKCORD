@@ -3,6 +3,8 @@
 //! viewers never hear the call echoed back, as Discord's client and Vesktop
 //! do, and so are other Discord clients': their sound is a call too, which a
 //! stream would echo back. [`crate::audio_io::others`] hears the applications.
+//! The videos and voice messages BACKCORD plays join the mix all the same,
+//! handed over as they play ([`crate::stream_media`]).
 //! Watching: the streamer's Opus, decoded and played ([`Player`]).
 
 use std::{
@@ -21,7 +23,10 @@ use backcord_discord::{
     stream_connection::{Sound, SoundSender},
 };
 
-use crate::audio_io::{Heard, LastingOutput, RATE};
+use crate::{
+    audio_io::{Heard, LastingOutput, RATE},
+    stream_media,
+};
 
 const CHANNELS: usize = 2;
 /// Samples of every channel in one 20 ms frame.
@@ -71,11 +76,16 @@ impl Input {
 /// Each monitored application's sound, by the system's number for it.
 type Inputs = Arc<Mutex<HashMap<u32, Input>>>;
 
-/// Mixes the next frame from every application with enough waiting into
-/// `out`, interleaved stereo. False when none had any, so nothing plays.
-fn mix(inputs: &mut HashMap<u32, Input>, out: &mut [f32]) -> bool {
+/// Mixes the next frame from every application with enough waiting, and
+/// BACKCORD's own media, into `out`, interleaved stereo. False when none had
+/// any, so nothing plays.
+fn mix(
+    inputs: &mut HashMap<u32, Input>,
+    media: Option<&mut stream_media::Reader>,
+    out: &mut [f32],
+) -> bool {
     out.fill(0.0);
-    let mut heard = false;
+    let mut heard = media.is_some_and(|media| media.mix_into(out, PRIMED, BACKLOG));
     for input in inputs.values_mut() {
         input.primed |= input.samples.len() >= PRIMED;
         if !input.primed {
@@ -142,11 +152,32 @@ pub struct Capture {
 
 impl Capture {
     /// Starts capturing other applications' sound, or a shared window's
-    /// application's alone, and sending it as Opus.
-    pub fn start(sound: SoundSender, window: Option<u64>) -> Result<Self> {
+    /// application's alone, and sending it as Opus, with what BACKCORD's
+    /// players write into `media`.
+    pub fn start(
+        sound: SoundSender,
+        window: Option<u64>,
+        media: Option<Arc<stream_media::Mix>>,
+    ) -> Result<Self> {
         let inputs = Inputs::default();
         let stop = Arc::new(AtomicBool::new(false));
-        let capture = listen(inputs.clone(), stop.clone(), window)?;
+        // On Windows a shared window's application alone is heard, and
+        // BACKCORD's own windows can't be shared there; elsewhere every
+        // application is.
+        let media = media.filter(|_| window.is_none() || !cfg!(windows));
+        let capture = match listen(inputs.clone(), stop.clone(), window) {
+            Ok(capture) => Some(capture),
+            // BACKCORD's media still plays in the stream.
+            Err(error) if media.is_some() => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "sharing BACKCORD's media without other applications' sound"
+                );
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        let mut media = media.map(stream_media::Reader::new);
         let mut encoder = opus::Encoder::new(2, opus::Application::Audio, BITRATE)?;
         let stopping = stop.clone();
         let mixer = std::thread::Builder::new()
@@ -167,6 +198,7 @@ impl Capture {
                         &mut inputs
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                        media.as_mut(),
                         &mut frame,
                     );
                     if heard {
@@ -186,7 +218,7 @@ impl Capture {
             .context("could not start mixing the stream's sound")?;
         Ok(Self {
             stop,
-            threads: vec![capture, mixer],
+            threads: capture.into_iter().chain([mixer]).collect(),
         })
     }
 }
@@ -343,29 +375,29 @@ mod tests {
         let mut late = Input::default();
         late.push(std::iter::repeat_n(0.5, FRAME));
         inputs.insert(2, late);
-        assert!(mix(&mut inputs, &mut out));
+        assert!(mix(&mut inputs, None, &mut out));
         assert_eq!(out[0], 0.25, "the late one waits to fill up");
         inputs
             .get_mut(&2)
             .unwrap()
             .push(std::iter::repeat_n(0.5, FRAME));
-        assert!(mix(&mut inputs, &mut out));
+        assert!(mix(&mut inputs, None, &mut out));
         assert_eq!(out[0], 0.75);
         // The first ran dry: it waits again, and loud sums clip.
         inputs
             .get_mut(&2)
             .unwrap()
             .push(std::iter::repeat_n(0.9, FRAME * 3));
-        assert!(mix(&mut inputs, &mut out));
+        assert!(mix(&mut inputs, None, &mut out));
         assert_eq!(out[0], 0.5);
         inputs
             .get_mut(&1)
             .unwrap()
             .push(std::iter::repeat_n(0.9, PRIMED));
-        assert!(mix(&mut inputs, &mut out));
+        assert!(mix(&mut inputs, None, &mut out));
         assert_eq!(out[0], 1.0);
         inputs.clear();
-        assert!(!mix(&mut inputs, &mut out), "silence sends nothing");
+        assert!(!mix(&mut inputs, None, &mut out), "silence sends nothing");
     }
 
     /// Plays a quiet tone with paplay and hears it through the monitor:
@@ -502,6 +534,43 @@ mod tests {
         .unwrap();
         player.thread.take().unwrap().join().unwrap();
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    /// A video BACKCORD plays, in its worker, and a voice message, in
+    /// BACKCORD itself, reach the stream with another application's sound;
+    /// the call's voices, played on the same speakers, don't.
+    #[test]
+    fn mixes_backcords_media_but_not_the_call() {
+        let _sharing = stream_media::tests::sharing();
+        let published = stream_media::Published::create().unwrap();
+        let mut media = stream_media::Reader::new(Arc::new(
+            stream_media::Mix::open(&published.path()).unwrap(),
+        ));
+        let mut inputs = HashMap::new();
+        let mut out = vec![0.0; FRAME];
+        let mut music = Input::default();
+        music.push(std::iter::repeat_n(0.125, PRIMED));
+        inputs.insert(1, music);
+        // The call plays a voice: on the speakers, never to the stream.
+        let mut call =
+            crate::audio_io::Output::<i16>::open(None, "Discord voice", RATE, 2, None).unwrap();
+        call.write(&[8000; FRAME]).unwrap();
+        let video = stream_media::Mix::open(&published.path()).unwrap();
+        video.push(stream_media::Lane::Video, std::iter::repeat_n(0.25, PRIMED));
+        stream_media::feed(
+            stream_media::Lane::VoiceMessage,
+            std::iter::repeat_n(0.5, PRIMED),
+        );
+        assert!(mix(&mut inputs, Some(&mut media), &mut out));
+        assert!(out.iter().all(|&sample| sample == 0.875), "{}", out[0]);
+        // The application ends; the video goes on alone.
+        inputs.clear();
+        assert!(mix(&mut inputs, Some(&mut media), &mut out));
+        assert_eq!(out[0], 0.75);
+        assert!(
+            !mix(&mut inputs, Some(&mut media), &mut out),
+            "silence sends nothing"
+        );
     }
 
     #[test]

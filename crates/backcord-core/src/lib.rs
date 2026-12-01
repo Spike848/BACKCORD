@@ -99,6 +99,8 @@ pub mod spoiler;
 #[cfg(feature = "discord")]
 pub mod stream_audio;
 #[cfg(feature = "discord")]
+pub mod stream_media;
+#[cfg(feature = "discord")]
 pub mod stream_worker;
 pub mod studio;
 pub mod theme;

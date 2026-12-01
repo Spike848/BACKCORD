@@ -42,7 +42,7 @@ use crate::{
     decode::Decoder,
     encode::{self, Colours, Effort, Encoder},
     frames::{Frames, Writer},
-    stream_audio,
+    stream_audio, stream_media,
     voice::{Resolution, StreamQuality, StreamStats},
 };
 
@@ -105,6 +105,10 @@ pub enum Job {
         /// The pointer drawn into a screen's or window's frames.
         #[serde(default = "cursor_shown")]
         cursor: bool,
+        /// Where BACKCORD's players write their sound for the stream; see
+        /// [`crate::stream_media`].
+        #[serde(default)]
+        media: Option<PathBuf>,
     },
     /// Receives and decodes the stream at `server`, writing pictures that
     /// fit `width` by `height` to the frames file at `frames`.
@@ -136,6 +140,9 @@ pub enum Job {
         height: u32,
         speakers: Option<String>,
         volume: f32,
+        /// Where its sound goes to a screen BACKCORD shares, while it does.
+        #[serde(default)]
+        media: Option<PathBuf>,
     },
     /// Takes a picture of each screen in `screens`, by the ids [`shareable`]
     /// listed them with, scaled down to fit `width` by `height`, for the
@@ -339,6 +346,9 @@ pub enum Control {
     Pause,
     /// Move to this many milliseconds into the video.
     Seek(u64),
+    /// Play the video's sound into the stream of a screen BACKCORD shares,
+    /// through the lanes at this path ([`crate::stream_media`]), or no more.
+    Media(Option<PathBuf>),
     /// Draw the video's pictures to fit this.
     Size {
         width: u32,
@@ -520,8 +530,20 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             effort,
             hardware,
             cursor,
+            media,
         } => {
             let fps = fps.clamp(1, 60);
+            let media = media.and_then(|path| {
+                stream_media::Mix::open(&path)
+                    .inspect_err(|error| {
+                        tracing::warn!(
+                            error = format!("{error:#}"),
+                            "sharing without BACKCORD's own media"
+                        );
+                    })
+                    .ok()
+                    .map(Arc::new)
+            });
             let sink = Sink {
                 writer: Writer::open(&frames)?,
                 controls: received,
@@ -543,6 +565,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 blur: false,
                 cursor,
                 recapture: false,
+                media,
             };
             report(Report::Ready);
             match source {
@@ -578,6 +601,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             height,
             speakers,
             volume,
+            media,
         } => {
             let writer = Writer::open(&frames)?;
             report(Report::Ready);
@@ -589,6 +613,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 sound: true,
                 speakers,
                 volume,
+                media,
             };
             crate::video_player::play(job, writer, received, &stop, report)
         }
@@ -648,6 +673,8 @@ struct Sink {
     cursor: bool,
     /// [`Sink::cursor`] changed: what's shared is captured again.
     recapture: bool,
+    /// What BACKCORD's own players play, for the stream's sound.
+    media: Option<Arc<stream_media::Mix>>,
 }
 
 /// `picture` blurred past reading: scaled down to a few dozen pixels
@@ -756,7 +783,7 @@ impl Sink {
             let (offers, encoder) = self.offers(width, height)?;
             let sender = StreamSender::start(server, width, height, self.fps, offers)?;
             let sound = if self.sound && crate::volume::share_stream_sound() {
-                stream_audio::Capture::start(sender.sound(), self.window)
+                stream_audio::Capture::start(sender.sound(), self.window, self.media.clone())
                     .inspect_err(|error| {
                         tracing::warn!(error = format!("{error:#}"), "sharing without sound");
                     })
@@ -778,11 +805,15 @@ impl Sink {
             if wanted != video._sound.is_some() {
                 video._sound = None;
                 if wanted {
-                    video._sound = stream_audio::Capture::start(video.sender.sound(), self.window)
-                        .inspect_err(|error| {
-                            tracing::warn!(error = format!("{error:#}"), "sharing without sound");
-                        })
-                        .ok();
+                    video._sound = stream_audio::Capture::start(
+                        video.sender.sound(),
+                        self.window,
+                        self.media.clone(),
+                    )
+                    .inspect_err(|error| {
+                        tracing::warn!(error = format!("{error:#}"), "sharing without sound");
+                    })
+                    .ok();
                     self.sound = video._sound.is_some();
                 }
             }
@@ -927,11 +958,12 @@ impl Sink {
         {
             // The old capture stops before the new one starts.
             video._sound = None;
-            video._sound = stream_audio::Capture::start(video.sender.sound(), window)
-                .inspect_err(|error| {
-                    tracing::warn!(error = format!("{error:#}"), "sharing without sound");
-                })
-                .ok();
+            video._sound =
+                stream_audio::Capture::start(video.sender.sound(), window, self.media.clone())
+                    .inspect_err(|error| {
+                        tracing::warn!(error = format!("{error:#}"), "sharing without sound");
+                    })
+                    .ok();
         }
     }
 
@@ -1883,7 +1915,13 @@ fn effort(quality: StreamQuality) -> Effort {
 }
 
 /// The job sharing `source` at `quality`, its frames for the UI at `frames`.
-fn share_job(source: Source, frames: PathBuf, quality: StreamQuality, hardware: bool) -> Job {
+fn share_job(
+    source: Source,
+    frames: PathBuf,
+    quality: StreamQuality,
+    hardware: bool,
+    media: Option<PathBuf>,
+) -> Job {
     let (width, height) = bounds(quality.resolution);
     Job::Share {
         source,
@@ -1894,6 +1932,7 @@ fn share_job(source: Source, frames: PathBuf, quality: StreamQuality, hardware: 
         effort: effort(quality),
         hardware,
         cursor: quality.cursor,
+        media,
     }
 }
 
@@ -1917,6 +1956,8 @@ pub struct Worker {
     /// Where its controls go: the worker's input, or the pipe the job in
     /// this process reads.
     stdin: Option<Box<dyn Write + Send>>,
+    /// A share's lanes for BACKCORD's own media, kept while it shares.
+    _media: Option<stream_media::Published>,
 }
 
 impl Worker {
@@ -1927,13 +1968,24 @@ impl Worker {
     ) -> Result<(Self, Frames, mpsc::UnboundedReceiver<Report>)> {
         let source = picked(source);
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT)?;
+        // Without them the stream shares other applications' sound alone.
+        let media = stream_media::Published::create()
+            .inspect_err(|error| {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "sharing without BACKCORD's own media"
+                );
+            })
+            .ok();
         let job = share_job(
             source,
             frames.path().context("the video frames file has no name")?,
             quality,
             HARDWARE.load(Ordering::Relaxed),
+            media.as_ref().map(stream_media::Published::path),
         );
-        let (worker, reports) = Self::start(&job)?;
+        let (mut worker, reports) = Self::start(&job)?;
+        worker._media = media;
         Ok((worker, frames, reports))
     }
 
@@ -2001,6 +2053,7 @@ impl Worker {
             height: height.min(WATCH_HEIGHT),
             speakers,
             volume,
+            media: stream_media::place(),
         };
         let (worker, reports) = Self::start(&job)?;
         Ok((worker, frames, reports))
@@ -2105,6 +2158,7 @@ impl Worker {
             Self {
                 child: None,
                 stdin: Some(Box::new(writer)),
+                _media: None,
             },
             receiver,
         ))
@@ -2183,6 +2237,7 @@ impl Worker {
             Self {
                 child: Some(child),
                 stdin,
+                _media: None,
             },
             receiver,
         ))
@@ -2509,13 +2564,20 @@ mod tests {
             cursor: false,
             ..StreamQuality::default()
         };
-        let job = share_job(Source::TestPattern, PathBuf::from("frames"), hidden, false);
+        let job = share_job(
+            Source::TestPattern,
+            PathBuf::from("frames"),
+            hidden,
+            false,
+            None,
+        );
         assert!(matches!(job, Job::Share { cursor: false, .. }));
         let shown = share_job(
             Source::TestPattern,
             PathBuf::from("frames"),
             StreamQuality::default(),
             false,
+            None,
         );
         assert!(matches!(shown, Job::Share { cursor: true, .. }));
         assert!(matches!(
@@ -2560,6 +2622,7 @@ mod tests {
             blur: false,
             cursor: true,
             recapture: false,
+            media: None,
         };
         // The same quality again changes nothing.
         controls
@@ -2603,6 +2666,7 @@ mod tests {
             blur: false,
             cursor: true,
             recapture: false,
+            media: None,
         };
         let (offers, encoder) = sink.offers(320, 180).unwrap();
         eprintln!("offering {offers:?}, encoding with {}", encoder.engine());
@@ -2643,6 +2707,7 @@ mod tests {
             blur: false,
             cursor: true,
             recapture: false,
+            media: None,
         };
         // A 1080p picture, mid-grey: luma and chroma halfway.
         let mut picture = I420Buffer::new(SHARE_WIDTH, SHARE_HEIGHT);
@@ -2687,6 +2752,7 @@ mod tests {
             blur: false,
             cursor: true,
             recapture: false,
+            media: None,
         };
         let mut report = |_| {};
         assert_eq!(sink.check(&mut report).unwrap(), None);
@@ -2721,6 +2787,7 @@ mod tests {
             blur: false,
             cursor: true,
             recapture: false,
+            media: None,
         };
         let mut picture = I420Buffer::new(SHARE_WIDTH, SHARE_HEIGHT);
         let (y, u, v) = picture.data_mut();
@@ -2759,6 +2826,7 @@ mod tests {
             effort: Effort::Light,
             hardware: false,
             cursor: true,
+            media: None,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -2809,6 +2877,7 @@ mod tests {
             effort: Effort::Light,
             hardware: false,
             cursor: true,
+            media: None,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -2948,6 +3017,7 @@ mod tests {
                 effort: Effort::Light,
                 hardware: false,
                 cursor: true,
+                media: None,
             };
             let (input, mut feed) = std::io::pipe().unwrap();
             writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -3002,6 +3072,7 @@ mod tests {
             effort: Effort::Light,
             hardware: false,
             cursor: true,
+            media: None,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -3038,6 +3109,7 @@ mod tests {
             effort: Effort::Light,
             hardware: false,
             cursor: true,
+            media: None,
         };
         let mut reports = Vec::new();
         let input = format!("{}\n", serde_json::to_string(&gone).unwrap());

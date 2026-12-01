@@ -3,7 +3,8 @@
 //! a thread of its own as it plays on the speakers chosen for calls, as
 //! fast and loud as the person chose, from wherever they move it to. At its
 //! end it goes back to the start, kept to play again. One plays at a time;
-//! dropping it stops it and lets its recording go.
+//! dropping it stops it and lets its recording go. A screen BACKCORD shares
+//! with its sound hears it too ([`crate::stream_media`]).
 
 use std::{
     future::Future,
@@ -246,6 +247,13 @@ trait Speakers {
 
 impl Speakers for Output<i16> {
     fn write(&mut self, samples: &[i16]) -> Result<()> {
+        // A screen shared hears it too.
+        crate::stream_media::feed(
+            crate::stream_media::Lane::VoiceMessage,
+            samples
+                .iter()
+                .map(|&sample| f32::from(sample) / -f32::from(i16::MIN)),
+        );
         Output::write(self, samples)
     }
 

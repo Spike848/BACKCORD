@@ -210,7 +210,8 @@ stopping the share cancels it.
 A shared screen carries the sound every other application plays, as Discord's
 client and Vesktop share it; BACKCORD's own sound stays out, so viewers never hear
 the call echoed back (`stream_audio`, with `audio_io::others` hearing the
-applications). On Linux, PulseAudio or PipeWire's
+applications), except the videos and voice messages it plays, which it
+mixes in itself (below). On Linux, PulseAudio or PipeWire's
 PulseAudio server monitors each application's playback stream on its own
 (`pa_stream_set_monitor_stream`, as pavucontrol's level meters do), and
 streams from BACKCORD's processes are skipped by process id. So are other Discord
@@ -237,6 +238,33 @@ start and stop. Other systems share
 video only for now, and so does the test pattern. Two ignored tests check the capture against the
 machine's sound server with a quiet tone: another process's is heard, and
 BACKCORD's own is not.
+
+What BACKCORD plays as media goes into the stream all the same: a video
+playing in the conversation view (its worker, `video_player`) and a voice
+message (`voice_message`), but not the call's voices, its soundboard, a
+watched stream or BACKCORD's notification sounds. Leaving out BACKCORD's processes
+leaves those out too, so each player hands what it plays to the stream as it
+writes it to the speakers, at the volume it plays (`stream_media`): when
+sharing starts, BACKCORD creates a small memory-mapped file beside the
+frames' (`backcord-mix-*`) with a ring buffer for each player, 250 ms of
+48 kHz stereo, about 190 kB in all, and gives its path to the sharing worker
+(`Job::Share`'s `media`) and to a video's worker (`Job::Play`, or
+`Control::Media` when sharing starts or stops while it plays); voice messages
+play in BACKCORD itself, which writes into the file directly. Each ring has
+one writer and one reader and neither waits. The players write only while
+the stream mixes its sound in (a flag the sharing worker sets), and not
+silence; the worker mixes each ring in every 20 ms as it does an
+application, once 40 ms wait and keeping at most 200 ms, so the sound
+reaches the stream about 40 ms after the player writes it, about when it's
+heard from the speakers, whose queue is 100 ms. Every player already plays
+at the stream's rate, 48 kHz stereo, so nothing is resampled on the way. A
+whole screen gets BACKCORD's media on every system; a shared window does on
+Linux, where the stream hears every application anyway, but not on Windows,
+where it hears the window's application alone and BACKCORD's windows can't be
+shared. When the system's sound can't be captured, as before Windows 10's
+2004 update, the stream carries BACKCORD's media alone. The file goes when
+sharing stops. `its_sound_reaches_a_shared_screen` and
+`mixes_backcords_media_but_not_the_call` check it.
 
 Each video packet carries the one-byte extensions a Discord client sends: a
 transport-wide sequence number (id 5), playout delay (6), screen content
