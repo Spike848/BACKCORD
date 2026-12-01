@@ -43,6 +43,7 @@ cifrata.
   - push to talk e attivazione vocale con priorità, che abbassa gli altri mentre parli.
 - **Interruttore per ogni scorciatoia**: puoi disattivarla senza cancellarla.
 - **Vai alla chiamata in corso** con Ctrl+Maiusc+Alt+V.
+- **Riquadri della chiamata colorati come su Discord Phoenix**: chi non ha la cam ha lo sfondo del colore del suo avatar, con la forma scelta nel tema, e il nome su un'etichetta scura leggibile.
 - **Finestra separata**: una diretta o la videocamera di qualcuno si apre in una finestra a parte, che può restare **sopra le altre app**.
 - **Cam e dirette stabili** quando qualcuno entra o esce dal vocale: niente più lampeggi, zoom scambiati o cam che si spengono.
 - **Modalità avanzata** in Voce e video, spenta di base; senza di essa il test del microfono sta sotto i volumi.
@@ -106,6 +107,8 @@ cifrata.
   - privacy del profilo.
 - **Privacy delle attività**, anche per server, e "gli amici possono unirsi".
 - **Stato a tempo**: Inattivo, Non disturbare o Invisibile per 15 minuti, 1 ora, 8 ore, 24 ore, 3 giorni o per sempre.
+- **Scheda dei badge come su Discord**: clic su un badge del profilo per vedere tutti i badge della persona, le date, come si ottiene e i livelli (Nitro, boost e altri) con quelli ancora da raggiungere; "Visualizza i tuoi badge" mostra i tuoi.
+- **Pagina Temi più semplice**: impostazioni raggruppate in sezioni con "Ripristina" ciascuna, opzioni rare in "Altre opzioni" e un'**anteprima dal vivo** che cambia mentre muovi i cursori.
 - **Notifiche**:
   - rispondi a un messaggio direttamente dalla notifica;
   - accetta o ignora una richiesta d'amicizia.
