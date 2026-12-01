@@ -1022,6 +1022,18 @@ async fn calls_and_goes_live() {
         previews["previews"],
         serde_json::json!([{"stream": mine.stream_key, "bytes": 4, "jpeg": true}])
     );
+    // Telling friends in the server: only the streamer's own stream.
+    discord.notify_stream(&mine.stream_key).await.unwrap();
+    assert!(
+        discord.notify_stream(&bob_stream).await.is_err(),
+        "only the streamer tells friends"
+    );
+    let body = discord
+        .download(&format!("{server}/_control/video"), 1 << 16)
+        .await
+        .unwrap();
+    let told: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(told["notified"], serde_json::json!([mine.stream_key]));
     assert_eq!(video["senderReports"], 1, "one report in the first second");
     assert!(video["reportedPackets"].as_u64() >= Some(1));
     assert_eq!(

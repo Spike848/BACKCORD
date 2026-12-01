@@ -153,6 +153,9 @@ pub struct Call {
     /// Something went live from the share window in this run, which
     /// Toggle Screen Share's keybind goes live with again.
     pub shared_before: bool,
+    /// Go Live's "Notify my friends in the server", as last ticked in this
+    /// run; Toggle Screen Share's keybind goes live with it too.
+    pub notify_friends: bool,
     pub listings: u64,
     /// Where the corner picture was left and how large, once moved or
     /// resized; how far it's dragged, and the edges a resize holds.

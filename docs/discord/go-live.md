@@ -205,7 +205,17 @@ then every 5 minutes: the picture scaled down to fit 512 by 288, a JPEG at
 quality 92. The worker reports it as a data URI, and BACKCORD uploads it with
 `POST /streams/{stream key}/preview`. A failed upload is tried again a minute
 later, up to three times; a newer still replaces an upload not done yet, and
-stopping the share cancels it.
+stopping the share cancels it. None is uploaded while the account hides its
+stream previews: `disable_stream_previews` in its settings' `voice_and_video`
+(field 10), which Settings › Voice & video › Show Stream Previews and the
+share window gear's "Hide stream preview" both set, as Discord's client does,
+for every client of the account; the worker still makes its stills.
+
+The gear's "Notify my friends in the server", shown only in a server's call
+and remembered for the run (the Toggle Screen Share keybind goes live with
+it), has BACKCORD send `POST /streams/{stream key}/notify` once Discord
+answers the stream's start; Discord tells the account's friends in that
+server who want stream notifications.
 
 A shared screen carries the sound every other application plays, as Discord's
 client and Vesktop share it; BACKCORD's own sound stays out, so viewers never hear

@@ -93,6 +93,10 @@ pub struct Share {
     pub tab: ShareTab,
     /// The gear's menu, open on this page.
     pub gear: Option<GearPage>,
+    /// "Notify my friends in the server", ticked.
+    pub notify: bool,
+    /// The call is a server's, where Discord tells friends of a stream.
+    pub in_server: bool,
 }
 
 impl Share {
@@ -144,6 +148,10 @@ pub enum ShareEvent {
     HighQuality,
     /// Show the cursor in what's shared, or not.
     Cursor,
+    /// "Hide stream preview", ticked or not: the account's setting.
+    HidePreview,
+    /// "Notify my friends in the server", ticked or not.
+    Notify,
     Go,
 }
 
@@ -245,7 +253,14 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 .chain(dialog.then_some(Source::Screen))
                 .chain(cameras.iter().map(|listed| listed.source.clone()))
                 .collect();
-            let voice = &app.client.state().voice;
+            let state = app.client.state();
+            let voice = &state.voice;
+            let in_server = voice.room.as_ref().is_some_and(|room| {
+                state
+                    .rooms
+                    .iter()
+                    .any(|found| &found.id == room && !found.direct)
+            });
             let mut share = Share {
                 screens: screens
                     .iter()
@@ -263,6 +278,8 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 switching: voice.sharing.is_some(),
                 tab: ShareTab::Applications,
                 gear: None,
+                notify: app.call.notify_friends,
+                in_server,
             };
             // The first tab with something in it, its first chosen.
             share.tab = [ShareTab::Applications, ShareTab::Screens, ShareTab::Devices]
@@ -354,6 +371,19 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 share.quality.cursor = !share.quality.cursor;
             }
         }
+        ShareEvent::HidePreview => {
+            let hidden = app.client.state().stream_previews_hidden;
+            app.client
+                .dispatch(backcord_core::application::Action::HideStreamPreviews(
+                    !hidden,
+                ));
+            return app.sync();
+        }
+        ShareEvent::Notify => {
+            if let Some(share) = &mut app.call.share {
+                share.notify = !share.notify;
+            }
+        }
         ShareEvent::Go => {
             let Some(share) = app.call.share.take() else {
                 return Task::none();
@@ -367,7 +397,8 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
             } else {
                 backcord_core::stream_worker::pick(picked.unwrap_or(Source::Screen));
                 app.call.shared_before = true;
-                Command::GoLive(share.quality)
+                app.call.notify_friends = share.notify;
+                Command::GoLive(share.quality, share.notify && share.in_server)
             };
             crate::call::popups::close_popup(app);
             app.client
@@ -626,7 +657,7 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
     };
     stack![
         body,
-        container(iced::widget::opaque(gear_menu(ctx, share.quality, page)))
+        container(iced::widget::opaque(gear_menu(ctx, share, page)))
             .width(width)
             .height(height)
             .padding(Padding {
@@ -642,12 +673,9 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
 
 /// The gear's menu: the stream's mode, its resolution and frame rate (each
 /// a page of its own), and the encoder's effort.
-fn gear_menu<'a>(
-    ctx: crate::ctx::Ctx<'a>,
-    quality: StreamQuality,
-    page: GearPage,
-) -> Element<'a, Message> {
+fn gear_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &Share, page: GearPage) -> Element<'a, Message> {
     let theme = ctx.look.theme;
+    let quality = share.quality;
     let mut rows = column![].spacing(2);
     match page {
         GearPage::Main => {
@@ -695,6 +723,27 @@ fn gear_menu<'a>(
                 Check::Box(quality.cursor),
                 Some(share_message(ShareEvent::Cursor)),
             ));
+            // Discord's stream options: the account's preview setting, and
+            // telling friends, which only a server's stream can.
+            rows = rows.push(controls::menu_separator(theme));
+            rows = rows.push(crate::call::popups::popup_row(
+                ctx,
+                tr("Hide stream preview"),
+                None,
+                None,
+                Check::Box(ctx.state.stream_previews_hidden),
+                Some(share_message(ShareEvent::HidePreview)),
+            ));
+            if share.in_server {
+                rows = rows.push(crate::call::popups::popup_row(
+                    ctx,
+                    tr("Notify my friends in the server"),
+                    None,
+                    None,
+                    Check::Box(share.notify),
+                    Some(share_message(ShareEvent::Notify)),
+                ));
+            }
         }
     }
     // The frosted window under its see-through ground, as the menus'.

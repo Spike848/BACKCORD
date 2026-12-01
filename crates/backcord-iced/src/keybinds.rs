@@ -261,7 +261,7 @@ fn toggle_go_live(app: &mut App) -> Task<Message> {
         let quality = voice.quality;
         app.client
             .dispatch(backcord_core::application::Action::Voice(
-                backcord_core::voice::Command::GoLive(quality),
+                backcord_core::voice::Command::GoLive(quality, app.call.notify_friends),
             ));
         return app.sync();
     }

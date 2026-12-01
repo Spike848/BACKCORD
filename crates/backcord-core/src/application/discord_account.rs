@@ -571,6 +571,7 @@ impl Application {
         self.state.soundboard_volume = snapshot
             .soundboard_volume
             .unwrap_or(backcord_discord::soundboard::DEFAULT_VOLUME);
+        self.state.stream_previews_hidden = snapshot.stream_previews_hidden;
         if changed(|a, b| Arc::ptr_eq(&a.join_sounds, &b.join_sounds)) {
             self.state.join_sounds = snapshot
                 .join_sounds

@@ -74,7 +74,9 @@
 // each call connection sent and asked for.
 // A Go Live stream's video is decrypted and its frames and keyframes
 // counted, and AV1's RTP aggregation and OBU framing are checked too. GET
-// /_control/video lists what each stream received.
+// /_control/video lists what each stream received, the previews Alice
+// uploaded (POST /streams/{key}/preview) and the streams she told her friends
+// of (`notified`, POST /streams/{key}/notify, a server's only).
 // /_control/voice-move moves Alice's call in the server to another voice
 // server, or with ?channel=ID moves her to that channel on another voice
 // server, as a member who drags her there does; POST /_control/voice-kick
@@ -4751,6 +4753,8 @@ const receivedAudio = new Map<number, Received>();
 const receivedRtx = new Map<number, Received>();
 /** Previews streamers uploaded: their size, and whether they were JPEGs. */
 const previews: { stream: string; bytes: number; jpeg: boolean }[] = [];
+/** The streams whose streamer told friends in the server, in order. */
+const streamNotifications: string[] = [];
 
 // --- Watching: Bob's recorded stream --------------------------------------------
 
@@ -7418,6 +7422,16 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     const thumbnail = String(body.thumbnail ?? "");
     const jpeg = thumbnail.startsWith(prefix) ? Buffer.from(thumbnail.slice(prefix.length), "base64") : Buffer.alloc(0);
     previews.push({ stream, bytes: jpeg.length, jpeg: jpeg[0] === 0xff && jpeg[1] === 0xd8 });
+    return new Response(null, { status: 204 });
+  }
+
+  // A live stream told to the streamer's friends in its server, as "Notify
+  // my friends in the server" does: only the streamer, only in a server.
+  if (method === "POST" && (m = path.match(/^\/streams\/([^/]+)\/notify$/))) {
+    const stream = decodeURIComponent(m[1]!);
+    if (!stream.endsWith(`:${ALICE}`)) return json({ message: "Missing Access", code: 50001 }, 403);
+    if (!stream.startsWith("guild:")) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    streamNotifications.push(stream);
     return new Response(null, { status: 204 });
   }
 
@@ -11132,6 +11146,7 @@ const server = Bun.serve<SocketData>({
         watchers: [...watchers.values()].map(({ timer: _, resend: _resend, repairs: _repairs, ...watcher }) => watcher),
         repairs,
         previews,
+        notified: streamNotifications,
       });
     }
     if (req.method === "POST" && path === "/_control/stream-codec") {

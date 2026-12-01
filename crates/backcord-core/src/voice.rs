@@ -722,8 +722,10 @@ pub enum Command {
     /// remembered for next time.
     CameraQuality(CameraQuality),
     /// Share a screen or window with Discord's Go Live, at this quality,
-    /// which is remembered for next time.
-    GoLive(StreamQuality),
+    /// which is remembered for next time; and whether to tell the account's
+    /// friends in the server once it's live ("Notify my friends in the
+    /// server", which a DM's call leaves out).
+    GoLive(StreamQuality, bool),
     /// Share the screen or window picked last in place of the one shared,
     /// keeping the stream; in a Wayland session, what the system's dialog picks.
     SwitchLive,

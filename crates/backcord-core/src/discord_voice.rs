@@ -39,12 +39,14 @@ struct Share {
     key: Option<String>,
     /// Uploading the stream's latest preview.
     preview: Option<tokio::task::JoinHandle<()>>,
+    /// Tell the account's friends in the server once it's live.
+    notify: bool,
 }
 
 impl Share {
     /// Starts the worker; Discord hears of the stream once there's something
     /// to show, so a cancelled dialog shares nothing.
-    fn start(state: &mut State, quality: StreamQuality) -> Result<Self> {
+    fn start(state: &mut State, quality: StreamQuality, notify: bool) -> Result<Self> {
         // Tests and screenshots share colour bars instead of a screen.
         let source = if std::env::var_os("BACKCORD_STREAM_TEST_PATTERN").is_some() {
             stream_worker::Source::TestPattern
@@ -63,6 +65,7 @@ impl Share {
             reports,
             key: None,
             preview: None,
+            notify,
         })
     }
 
@@ -834,11 +837,11 @@ pub(crate) async fn call(
                             }
                             state.camera_phase = CameraPhase::Off;
                         }
-                        Some(Command::GoLive(quality)) => {
+                        Some(Command::GoLive(quality, notify)) => {
                             if share.is_none() {
                                 state.quality = quality;
                                 Chosen::write(remembered, state);
-                                match Share::start(state, quality) {
+                                match Share::start(state, quality, notify) {
                                     Ok(started) => {
                                         share = Some(started);
                                         state.error = None;
@@ -987,8 +990,11 @@ pub(crate) async fn call(
                                 sharing.phase = SharePhase::Live;
                             }
                         }
+                        // None while the account hides its stream previews.
                         Some(Report::Preview { thumbnail }) => {
-                            if let Some(going) = share.as_mut() {
+                            if let Some(going) = share.as_mut()
+                                && !discord_states.borrow().stream_previews_hidden
+                            {
                                 going.show_preview(discord, thumbnail);
                             }
                         }
@@ -1041,6 +1047,20 @@ pub(crate) async fn call(
                             {
                                 stopped.stop(discord, state);
                                 state.error = Some(error.to_string());
+                            }
+                            // "Notify my friends in the server": Discord tells
+                            // only a server's stream.
+                            if let Some(going) = share.as_ref()
+                                && going.notify
+                                && guild != PRIVATE
+                                && let Some(key) = going.key.clone()
+                            {
+                                let discord = discord.clone();
+                                tokio::spawn(async move {
+                                    if let Err(error) = discord.notify_stream(&key).await {
+                                        tracing::warn!(error = format!("{error:#}"), "could not tell friends of the stream");
+                                    }
+                                });
                             }
                         }
                         Err(error) => {

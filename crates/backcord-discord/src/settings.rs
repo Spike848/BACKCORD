@@ -17,6 +17,9 @@ const STATUS: u64 = 11;
 /// Voice and video settings, and in them the AFK timeout.
 const VOICE_AND_VIDEO: u64 = 5;
 const VOICE_AFK_TIMEOUT: u64 = 6;
+/// `VoiceAndVideoSettings.disable_stream_previews`, a `BoolValue`: this
+/// account's streams send no preview (Discord's Show Stream Previews, off).
+const DISABLE_STREAM_PREVIEWS: u64 = 10;
 /// `StatusSettings.status`, a `StringValue`, and `StatusSettings.custom_status`.
 const STATUS_STATUS: u64 = 1;
 const STATUS_CUSTOM: u64 = 2;
@@ -685,6 +688,46 @@ pub fn write_reaction_notifications(current: &str, kind: u8) -> String {
     }
     let mut settings = Vec::new();
     put_bytes(&mut settings, NOTIFICATIONS, &notifications);
+    base64::engine::general_purpose::STANDARD.encode(settings)
+}
+
+/// Whether the settings hide this account's stream previews; none where
+/// they don't say. `voice_and_video` comes whole, so without the field
+/// previews show, Discord's default.
+pub fn stream_previews_hidden(encoded: &str) -> Option<bool> {
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    let voice = message(&data, VOICE_AND_VIDEO)?;
+    Some(message(voice, DISABLE_STREAM_PREVIEWS).is_some_and(bool_value))
+}
+
+/// Base64 settings holding the whole of `voice_and_video` from `current`,
+/// the account's settings in base64, with `disable_stream_previews` set to
+/// `hidden`, a false one left out as Discord's client leaves it.
+pub fn write_stream_previews_hidden(current: &str, hidden: bool) -> String {
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(current)
+        .unwrap_or_default();
+    let mut voice = Vec::new();
+    let mut rest = message(&data, VOICE_AND_VIDEO).unwrap_or_default();
+    while !rest.is_empty() {
+        let Some((number, length)) = field_length(rest) else {
+            break;
+        };
+        if number != DISABLE_STREAM_PREVIEWS {
+            voice.extend_from_slice(&rest[..length]);
+        }
+        rest = &rest[length..];
+    }
+    if hidden {
+        let mut wrapper = Vec::new();
+        put_varint(&mut wrapper, 1 << 3 | VARINT);
+        put_varint(&mut wrapper, 1);
+        put_bytes(&mut voice, DISABLE_STREAM_PREVIEWS, &wrapper);
+    }
+    let mut settings = Vec::new();
+    put_bytes(&mut settings, VOICE_AND_VIDEO, &voice);
     base64::engine::general_purpose::STANDARD.encode(settings)
 }
 
@@ -1372,5 +1415,24 @@ mod tests {
         let encoded = base64::engine::general_purpose::STANDARD.encode(settings);
         assert_eq!(read(&encoded).afk_timeout, Some(300));
         assert_eq!(read(&status_only("dnd")).afk_timeout, None);
+    }
+
+    #[test]
+    fn reads_and_writes_whether_stream_previews_hide() {
+        // voice_and_video { afk_timeout { value: 300 } }
+        let mut voice = Vec::new();
+        put_bytes(&mut voice, VOICE_AFK_TIMEOUT, &[1 << 3, 0xac, 0x02]);
+        let mut settings = Vec::new();
+        put_bytes(&mut settings, VOICE_AND_VIDEO, &voice);
+        let current = base64::engine::general_purpose::STANDARD.encode(&settings);
+        assert_eq!(stream_previews_hidden(&current), Some(false));
+        assert_eq!(stream_previews_hidden(&status_only("dnd")), None);
+
+        let hidden = write_stream_previews_hidden(&current, true);
+        assert_eq!(stream_previews_hidden(&hidden), Some(true));
+        assert_eq!(read(&hidden).afk_timeout, Some(300), "the rest stays");
+        // Shown again, the field is left out.
+        let shown = write_stream_previews_hidden(&hidden, false);
+        assert_eq!(shown, current);
     }
 }

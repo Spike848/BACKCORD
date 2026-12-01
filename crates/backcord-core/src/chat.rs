@@ -4250,6 +4250,9 @@ pub enum DiscordCommand {
     /// Set how loud the soundboard plays, as Discord keeps it, from 0 to
     /// 100; [`Event::SoundboardVolumeSet`] follows.
     SoundboardVolume(f32),
+    /// Hide this account's stream previews, or show them again, as its
+    /// settings keep it; [`Event::StreamPreviewsSet`] follows.
+    HideStreamPreviews(bool),
     /// Set which reactions to this account's messages notify it, as its
     /// settings keep it (`backcord_discord::settings::REACTIONS_ALL` and
     /// the others); the next snapshot follows.
@@ -6331,6 +6334,8 @@ pub enum Event {
     PrivacySet(Result<(), String>),
     /// Whether [`DiscordCommand::SoundboardVolume`] changed it, or why not.
     SoundboardVolumeSet(Result<(), String>),
+    /// Whether [`DiscordCommand::HideStreamPreviews`] changed it, or why not.
+    StreamPreviewsSet(Result<(), String>),
     /// [`DiscordCommand::SoundCatalog`]'s sounds, in groups as the
     /// soundboard shows them, or why they didn't come.
     SoundCatalog(Result<Arc<[crate::voice::SoundGroup]>, String>),

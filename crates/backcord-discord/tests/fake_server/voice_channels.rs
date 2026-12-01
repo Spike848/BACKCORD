@@ -137,6 +137,14 @@ async fn keeps_the_soundboards_settings() {
         .unwrap();
     let snapshot = snapshot_where(&discord, |snapshot| snapshot.join_sounds.len() == 2).await;
     assert_eq!(snapshot.soundboard_volume, Some(42.5));
+    // Stream previews hidden, beside the soundboard's volume in the same
+    // voice settings, and shown again.
+    assert!(!snapshot.stream_previews_hidden);
+    discord.set_stream_previews_hidden(true).await.unwrap();
+    let hidden = snapshot_where(&discord, |snapshot| snapshot.stream_previews_hidden).await;
+    assert_eq!(hidden.soundboard_volume, Some(42.5));
+    discord.set_stream_previews_hidden(false).await.unwrap();
+    snapshot_where(&discord, |snapshot| !snapshot.stream_previews_hidden).await;
     assert_eq!(
         snapshot
             .custom_status

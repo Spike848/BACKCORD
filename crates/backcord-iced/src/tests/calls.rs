@@ -1274,6 +1274,8 @@ fn switching_with_only_the_systems_dialog_opens_it_with_no_menu() {
         switching,
         tab: crate::call::popups::share::ShareTab::Screens,
         gear: None,
+        notify: false,
+        in_server: true,
     };
     assert!(share(true, true, &[]).dialog_alone());
     assert!(
@@ -1310,6 +1312,44 @@ fn switching_with_only_the_systems_dialog_opens_it_with_no_menu() {
     } else {
         assert_eq!(app.call.popup, Some(Popup::Share));
     }
+}
+
+/// Go Live's gear has Discord's stream options: "Hide stream preview", the
+/// account's own setting, and in a server's call "Notify my friends in the
+/// server", which a DM's call leaves out.
+#[test]
+fn go_lives_gear_offers_hiding_the_preview_and_telling_friends() {
+    use crate::call::ShareEvent;
+    use crate::call::popups::{Share, share::GearPage};
+    let (mut app, _folder, _) = in_call();
+    let open = |app: &mut App, in_server| {
+        app.call.share = Some(Share {
+            screens: vec![],
+            windows: vec![],
+            cameras: vec![],
+            sources: vec![],
+            dialog: false,
+            pick: 0,
+            quality: Default::default(),
+            switching: false,
+            tab: crate::call::popups::share::ShareTab::Screens,
+            gear: Some(GearPage::Main),
+            notify: false,
+            in_server,
+        });
+        app.call.popup = Some(Popup::Share);
+    };
+    open(&mut app, true);
+    assert!(shows(&app, "Hide stream preview"));
+    assert!(shows(&app, "Notify my friends in the server"));
+    let _ = crate::call::update(&mut app, Event::Share(ShareEvent::Notify));
+    assert!(app.call.share.as_ref().is_some_and(|share| share.notify));
+    open(&mut app, false);
+    assert!(shows(&app, "Hide stream preview"));
+    assert!(
+        !shows(&app, "Notify my friends in the server"),
+        "a DM's stream tells nobody"
+    );
 }
 
 #[test]
