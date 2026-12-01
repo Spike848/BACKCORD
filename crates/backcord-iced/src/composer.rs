@@ -65,6 +65,22 @@ pub struct Composer {
     /// "Your message is too long.", over the window: the draft's length
     /// and Discord's limit.
     pub too_long: Option<(usize, usize)>,
+    /// When this account may send again in the slowed channels it sent in
+    /// last, by room; each goes once it's passed.
+    pub slow_until: Vec<(String, std::time::Instant)>,
+}
+
+impl Composer {
+    /// How long until this account may send in `room` again, while its
+    /// slowmode holds it back.
+    pub fn cooling(&self, room: &str) -> Option<std::time::Duration> {
+        let now = std::time::Instant::now();
+        self.slow_until
+            .iter()
+            .find(|(slowed, _)| slowed == room)
+            .and_then(|(_, until)| until.checked_duration_since(now))
+            .filter(|left| !left.is_zero())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -120,6 +136,8 @@ pub enum Event {
     Voice(crate::voice_note::Event),
     /// "Your message is too long.": Upload as File (true), or Back.
     TooLong(bool),
+    /// A second of a slowmode's countdown.
+    SlowTick,
 }
 
 /// What the composer shows for the open room, from the core's state.
@@ -139,6 +157,9 @@ pub struct Look {
     pub plus: bool,
     /// The draft's characters against Discord's limit, near it or past it.
     pub count: Option<Count>,
+    /// The channel's slowmode, where this account waits it out: the
+    /// seconds between messages, and how long until it may send again.
+    pub slow: Option<(u32, Option<std::time::Duration>)>,
 }
 
 /// The composer's character counter, as Discord's: shown from
@@ -203,7 +224,7 @@ pub fn composer_buttons_top(app: &App) -> f32 {
 /// The room under the composer's box: its hint, or the gutter.
 fn composer_foot(app: &App) -> f32 {
     let look = composer_look(app.ctx());
-    if look.hint.is_empty() && look.count.is_none() {
+    if look.hint.is_empty() && look.count.is_none() && look.slow.is_none() {
         GUTTER
     } else {
         HINT
@@ -305,6 +326,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Voice(event) => crate::voice_note::update(app, event),
+        Event::SlowTick => {
+            let now = std::time::Instant::now();
+            app.composer.slow_until.retain(|(_, until)| *until > now);
+            Task::none()
+        }
         Event::TooLong(upload) => {
             app.composer.too_long = None;
             if upload {
@@ -760,6 +786,19 @@ fn send(app: &mut App) -> Task<Message> {
             return operation::focus(NOBODY);
         }
     }
+    // A slowmode this account waits out: nothing goes until its countdown
+    // ends, as Discord's composer holds it, and a message sent starts it.
+    let slowed = app
+        .client
+        .state()
+        .selected_room()
+        .filter(|room| room.slowmode > 0 && !commanding)
+        .map(|room| (room.id.clone(), room.slowmode));
+    if let Some((room, _)) = &slowed
+        && app.composer.cooling(room).is_some()
+    {
+        return Task::none();
+    }
     // Sending goes to the newest message, as Discord does, so the sent
     // one shows; from a window of older messages, once the newest have
     // replaced it.
@@ -772,6 +811,15 @@ fn send(app: &mut App) -> Task<Message> {
         }
     }
     app.client.dispatch(Action::Send);
+    if let Some((room, every)) = slowed
+        && app.client.state().sending.as_deref() == Some(room.as_str())
+    {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(every.into());
+        app.composer
+            .slow_until
+            .retain(|(slowed, _)| *slowed != room);
+        app.composer.slow_until.push((room, until));
+    }
     app.composer.suggest.clear(&mut app.client);
     Task::batch([to_end, app.sync()])
 }
@@ -964,7 +1012,11 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
             let length = draft.chars().count();
             (length + COUNT_FROM >= limit).then_some(Count { length, limit })
         });
+    let slow = room
+        .filter(|room| enabled && room.slowmode > 0)
+        .map(|room| (room.slowmode, ctx.composer.cooling(&room.id)));
     Look {
+        slow,
         enabled,
         locked,
         encrypted: room.is_some_and(|room| room.encrypted),
@@ -1021,28 +1073,32 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             composer_box(ctx, &look)
         });
     }
-    let foot: Element<'a, Message> = if look.hint.is_empty() && look.count.is_none() {
-        Space::new().height(GUTTER).into()
-    } else {
-        let muted = ctx.look.theme.muted;
-        let mut line = row![].spacing(6).align_y(Alignment::Center);
-        if look.encrypted {
-            line = line.push(ctx.look.glyph(Icon::Lock, 12, muted));
-        }
-        line = line.push(
-            container(text(look.hint).size(14).color(muted))
-                .width(Length::Fill)
-                .clip(true),
-        );
-        if let Some(count) = look.count {
-            line = line.push(counter(ctx, count));
-        }
-        container(line)
-            .height(HINT)
-            .padding(Padding::ZERO.left(4))
-            .align_y(Alignment::Center)
-            .into()
-    };
+    let foot: Element<'a, Message> =
+        if look.hint.is_empty() && look.count.is_none() && look.slow.is_none() {
+            Space::new().height(GUTTER).into()
+        } else {
+            let muted = ctx.look.theme.muted;
+            let mut line = row![].spacing(6).align_y(Alignment::Center);
+            if look.encrypted {
+                line = line.push(ctx.look.glyph(Icon::Lock, 12, muted));
+            }
+            line = line.push(
+                container(text(look.hint).size(14).color(muted))
+                    .width(Length::Fill)
+                    .clip(true),
+            );
+            if let Some(count) = look.count {
+                line = line.push(counter(ctx, count));
+            }
+            if let Some((every, left)) = look.slow {
+                line = line.push(slowmode(ctx, every, left));
+            }
+            container(line)
+                .height(HINT)
+                .padding(Padding::ZERO.left(4))
+                .align_y(Alignment::Center)
+                .into()
+        };
     container(compose.push(foot))
         .padding(Padding::ZERO.left(GUTTER).right(GUTTER))
         .into()
@@ -1082,6 +1138,65 @@ fn counter<'a>(ctx: crate::ctx::Ctx<'a>, count: Count) -> Element<'a, Message> {
     )
     .gap(6)
     .into()
+}
+
+/// Discord's slowmode mark: a clock and "Slowmode is enabled.", or the
+/// countdown until this account may send again; the tooltip says how often
+/// members may send.
+fn slowmode<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    every: u32,
+    left: Option<std::time::Duration>,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let words = match left {
+        Some(left) => {
+            let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+            format!("{}:{:02}", secs / 60, secs % 60)
+        }
+        None => backcord_iced_kit::i18n::tr("Slowmode is enabled.").to_owned(),
+    };
+    let ink = theme.muted;
+    tooltip(
+        row![
+            ctx.look.glyph(Icon::Clock, 14, ink),
+            text(words)
+                .size(14)
+                .color(ink)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+        controls::tip(theme, slowmode_description(every)),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
+/// Discord's description of a channel's slowmode of `every` seconds.
+pub fn slowmode_description(every: u32) -> String {
+    let (hours, minutes, seconds) = (every / 3600, every / 60 % 60, every % 60);
+    let mut parts = Vec::new();
+    if hours > 0 {
+        parts.push(plural(hours, "{} hour", "{} hours"));
+    }
+    if minutes > 0 {
+        parts.push(plural(minutes, "{} minute", "{} minutes"));
+    }
+    if seconds > 0 || parts.is_empty() {
+        parts.push(plural(seconds, "{} second", "{} seconds"));
+    }
+    backcord_iced_kit::i18n::t(format!(
+        "Slowmode is enabled. Members can send one message every {}.",
+        parts.join(" ")
+    ))
+}
+
+/// `count` in the table's words for one (`one`) or more (`many`).
+fn plural(count: u32, one: &'static str, many: &'static str) -> String {
+    backcord_iced_kit::i18n::tr(if count == 1 { one } else { many })
+        .replace("{}", &count.to_string())
 }
 
 /// The box with the field and its buttons, and the suggestions over it.

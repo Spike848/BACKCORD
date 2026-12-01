@@ -491,11 +491,18 @@ fn the_composer_sends_on_enter() {
 /// named `cmd0`, `cmd1`…, with `/` typed in the composer.
 /// #general of Discord server "Test", where Alice holds `extra` too.
 fn in_general(extra: u64) -> (crate::app::App, tempfile::TempDir) {
+    in_general_slowed(extra, 0)
+}
+
+/// #general, with a slowmode of `slowmode` seconds.
+fn in_general_slowed(extra: u64, slowmode: u32) -> (crate::app::App, tempfile::TempDir) {
     use backcord_core::{
         application::{Action, Navigation},
         chat::Event,
     };
-    let (mut app, folder) = super::server::discord_server(extra, |_, _| {});
+    let (mut app, folder) = super::server::discord_server(extra, |server, _| {
+        server.text_channels[0].slowmode = slowmode;
+    });
     app.client
         .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
     app.client
@@ -901,6 +908,48 @@ fn a_message_past_the_limit_is_counted_and_goes_as_a_file() {
     assert_eq!(std::fs::read_to_string(&staged[0].path).ok(), Some(longer));
     assert_eq!(app.client.state().draft(), "", "the composer emptied");
     assert_eq!(app.composer.draft.text(), "");
+}
+
+/// In a slowed channel the composer says so, and once a message goes, counts
+/// down until the next may, holding Enter until then; those who may manage
+/// messages aren't slowed.
+#[test]
+fn slowmode_shows_and_counts_down_after_a_message() {
+    use backcord_core::backcord_discord::ready::permission;
+    let (mut app, _folder) = in_general_slowed(0, 10);
+    assert!(shows(&app, "Slowmode is enabled."));
+    let send = |app: &mut crate::app::App| {
+        let _ = app.update(Message::Write(crate::composer::Event::Field(
+            crate::composer::Writing::Draft,
+            crate::field::Event::Send,
+        )));
+    };
+    // Here no session sends it, so no countdown starts.
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, "hi".into(), 2);
+    send(&mut app);
+    assert!(app.composer.cooling("discord:10:11").is_none());
+    // As once a message has gone.
+    app.composer.slow_until.push((
+        "discord:10:11".into(),
+        std::time::Instant::now() + std::time::Duration::from_millis(9_500),
+    ));
+    assert!(shows(&app, "0:10"));
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, "again".into(), 5);
+    send(&mut app);
+    assert_eq!(
+        app.client.state().draft(),
+        "again",
+        "held until the countdown ends"
+    );
+    assert_eq!(
+        crate::composer::slowmode_description(90),
+        "Slowmode is enabled. Members can send one message every 1 minute 30 seconds."
+    );
+    let (app, _folder) = in_general_slowed(permission::MANAGE_MESSAGES, 10);
+    assert!(
+        !shows(&app, "Slowmode is enabled."),
+        "managers aren't slowed"
+    );
 }
 
 /// A word picked with a double click, as the pointer selects one, is all

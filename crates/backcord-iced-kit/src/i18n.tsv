@@ -1751,6 +1751,9 @@ The last {} days	Gli ultimi {} giorni
 {} seconds	{} secondi
 {} minutes	{} minuti
 {} hours	{} ore
+{} hour	{} ora
+Slowmode is enabled.	La modalità lenta è attiva.
+Slowmode is enabled. Members can send one message every {}.	La modalità lenta è attiva. I membri possono inviare un messaggio ogni {}.
 {} days	{} giorni
 {} weeks	{} settimane
 {}, {}, and 1 other	{}, {} e un altro

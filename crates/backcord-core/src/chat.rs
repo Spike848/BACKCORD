@@ -98,6 +98,9 @@ pub struct ChatRoom {
     /// A Discord channel or thread whose slowmode this account waits out
     /// between messages.
     pub slowed: bool,
+    /// The seconds between this account's messages in a room it's `slowed`
+    /// in, as the channel's `rate_limit_per_user` says; 0 elsewhere.
+    pub slowmode: u32,
     /// When this account's timeout in the room's Discord server ends, in
     /// Unix milliseconds, while it lasts.
     pub timed_out_until: Option<u64>,

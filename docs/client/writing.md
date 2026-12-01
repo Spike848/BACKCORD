@@ -203,6 +203,16 @@ and opened again with its language. The reply goes with the first part, the
 files with the last, and the composer clears once the last is sent. A
 channel's sends go to Discord one after another, in order.
 
+In a Discord channel or thread whose slowmode this account waits out
+(`ChatRoom::slowmode`, the channel's `rate_limit_per_user` unless it holds
+Bypass Slowmode, Manage Messages or Manage Channels, as Discord decides),
+the composer's foot shows a clock and "Slowmode is enabled.", its tooltip
+Discord's "Members can send one message every …". A message sent there
+starts the countdown in its place (`m:ss`, a second at a time from the
+window's subscription), and Enter sends nothing until it ends, as Discord's
+composer holds it; app commands aren't held. The countdown is the window's
+(`Composer::slow_until`) and starts only for the channel's own composer.
+
 From 200 characters before the limit, the composer's foot shows Discord's
 counter at its right: the characters left, and past the limit how many too
 many, in red when the feature is off (its tooltip says "Message is too
