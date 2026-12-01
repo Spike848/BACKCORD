@@ -1289,6 +1289,7 @@ fn server_rooms(
                     cover: event.cover.clone(),
                     creator_id: event.creator_id.clone(),
                     creator: event.creator.clone(),
+                    repeat: event.repeat.into(),
                 }
             })
             .collect(),

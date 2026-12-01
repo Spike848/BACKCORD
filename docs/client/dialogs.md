@@ -73,8 +73,8 @@ Escape closes it.
   (`server_dialogs/events.rs`): a card per event, its cover the only
   picture, with Interested, "N interested" (Who's interested, with
   avatars), Share, and Edit, Start or End, Cancel and Delete for those who
-  may; Create Event's form, every field the core's, Upload Image for the
-  cover; and a question before deleting. Escape closes it.
+  may; Create Event's form, every field the core's, Event Frequency a
+  dropdown worded by the core, Upload Image for the cover; and a question before deleting. Escape closes it.
 - Join a Server, from Create Your Server or a clicked invite link: the
   field (Join's alone; Enter finds the invite), the server once found
   with its icon and who is online, how joining goes (looking up, joining,

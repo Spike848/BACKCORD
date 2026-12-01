@@ -76,6 +76,8 @@ pub struct Dialogs {
     leave_shown: bool,
     /// Whether Explore servers showed at the last sync.
     explore_shown: bool,
+    /// Whether the event form's Event Frequency is open.
+    frequency: bool,
 }
 
 struct InviteChoice {
@@ -159,6 +161,8 @@ pub enum Event {
     /// file and the one chosen, and copying an event's link.
     Events(backcord_core::application::EventsAction),
     PickCover,
+    /// Open or close the event form's Event Frequency.
+    Frequency,
     CoverPicked(Option<String>),
     CopyEventLink(String),
     /// Create a server: what's done in it, and choosing its icon.
@@ -471,7 +475,14 @@ impl Dialogs {
             Event::DeleteAll => Action::DeleteAll,
             Event::CloseDeleteAll => Action::CloseDeleteAll,
             Event::MoveSync(sync) => Action::AnswerMoveSync(sync),
-            Event::Events(action) => Action::Events(action),
+            Event::Frequency => {
+                local.frequency = !local.frequency;
+                return Task::none();
+            }
+            Event::Events(action) => {
+                local.frequency = false;
+                Action::Events(action)
+            }
             Event::PickCover => {
                 return pick_picture("Copertina dell'evento", |picked| {
                     message(Event::CoverPicked(picked))

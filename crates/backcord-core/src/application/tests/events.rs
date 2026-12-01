@@ -170,6 +170,24 @@ fn events_are_made_and_changed_by_those_who_may() {
         Some("The end time must be after the start time.")
     );
     field(&mut app, EventField::EndTime("23:00".into()));
+    // Event Frequency's words go by the start's day, Thursday the 1st.
+    let EventsPage::Form(form) = &app.state.events_dialog.as_ref().unwrap().page else {
+        panic!("expected the form");
+    };
+    let words: Vec<String> = chat::EventRepeat::ALL
+        .iter()
+        .map(|&repeat| form.repeat_words(repeat))
+        .collect();
+    assert_eq!(
+        words[1..5],
+        [
+            "Weekly on Thursday",
+            "Every other Thursday",
+            "Monthly on the first Thursday",
+            "Annually on May 1"
+        ]
+    );
+    field(&mut app, EventField::Repeat(chat::EventRepeat::Monthly));
     let effects = app.dispatch(Action::Events(EventsAction::Save));
     let EventsCommand::Save {
         guild,
@@ -183,6 +201,7 @@ fn events_are_made_and_changed_by_those_who_may() {
     assert_eq!(draft.location.as_deref(), Some("Ann's place"));
     assert_eq!(draft.end.unwrap() - draft.start, 3 * 3600);
     assert_eq!(draft.channel, None);
+    assert_eq!(draft.repeat, chat::EventRepeat::Monthly);
     app.apply(Event::Events(EventsAnswer::Changed {
         guild: "10".into(),
         event: None,

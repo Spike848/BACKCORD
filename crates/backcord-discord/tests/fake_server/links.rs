@@ -424,14 +424,26 @@ async fn lists_makes_and_changes_scheduled_events() {
     })
     .await;
 
-    // Another, in the Lounge, deleted.
+    // Another, in the Lounge, every other Sunday, then not repeating, then
+    // deleted.
+    use backcord_discord::scheduled_event::Repeat;
+    let sunday = chrono::NaiveDate::from_ymd_opt(2030, 6, 2);
     let voice = EventForm {
         kind: backcord_discord::ready::EVENT_VOICE,
         channel: Some(lounge.clone()),
         name: "Movie".into(),
         start: "2030-06-02T20:00:00Z".into(),
+        repeat: Repeat::EveryOtherWeek,
+        day: sunday,
         ..EventForm::default()
     };
+    let monthly = EventForm {
+        repeat: Repeat::Monthly,
+        ..voice.clone()
+    };
+    let mut wrong = monthly.body();
+    wrong["recurrence_rule"]["by_n_weekday"] = serde_json::json!([{"n": 9, "day": 6}]);
+    assert!(discord.save_event(&guild, None, &wrong).await.is_err());
     discord
         .save_event(&guild, None, &voice.body())
         .await
@@ -447,6 +459,21 @@ async fn lists_makes_and_changes_scheduled_events() {
         .find(|event| event.name == "Movie")
         .cloned()
         .unwrap();
+    assert_eq!(movie.repeat, Repeat::EveryOtherWeek);
+    let once = EventForm {
+        repeat: Repeat::Never,
+        ..voice
+    };
+    discord
+        .save_event(&guild, Some(&movie.id), &once.body())
+        .await
+        .unwrap();
+    snapshot_where(&discord, |snapshot| {
+        events_of(snapshot)
+            .iter()
+            .any(|event| event.id == movie.id && event.repeat == Repeat::Never)
+    })
+    .await;
     discord.delete_event(&guild, &movie.id).await.unwrap();
     snapshot_where(&discord, |snapshot| {
         !events_of(snapshot).iter().any(|event| event.id == movie.id)

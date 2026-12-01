@@ -10,7 +10,7 @@ use backcord_core::{
         AppState, EVENT_EXTERNAL, EVENT_STAGE, EVENT_VOICE, EventField, EventForm, EventsAction,
         EventsDialog, EventsPage,
     },
-    chat::ServerEvent,
+    chat::{EventRepeat, ServerEvent},
 };
 use backcord_iced_kit::{
     i18n::{t, tr},
@@ -507,6 +507,24 @@ impl<'a> View<'a> {
             ]
             .spacing(8)
             .into(),
+            form::heading(theme, tr("EVENT FREQUENCY")),
+            form::dropdown(
+                EventRepeat::ALL
+                    .iter()
+                    .map(|&repeat| t(form_.repeat_words(repeat)))
+                    .collect(),
+                EventRepeat::ALL
+                    .iter()
+                    .position(|&repeat| repeat == form_.repeat),
+                self.s.frequency,
+                message(Event::Frequency),
+                |index| {
+                    act(EventsAction::Field(EventField::Repeat(
+                        EventRepeat::ALL[index],
+                    )))
+                },
+            )
+            .view(self.cx.look),
             form::heading(
                 theme,
                 if form_.kind == EVENT_EXTERNAL {

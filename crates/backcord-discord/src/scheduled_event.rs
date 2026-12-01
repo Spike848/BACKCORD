@@ -147,6 +147,99 @@ pub fn users(answer: &Value) -> Vec<EventUser> {
         .collect()
 }
 
+/// How an event repeats, as Discord's Event Frequency offers it: never,
+/// weekly or every other week on its weekday, monthly on its weekday's
+/// place in the month (the second Tuesday), yearly on its date, every day,
+/// every weekday, or every weekend; a `recurrence_rule` Discord's client
+/// doesn't offer reads as never.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Repeat {
+    #[default]
+    Never,
+    Weekly,
+    EveryOtherWeek,
+    Monthly,
+    Yearly,
+    Daily,
+    Weekdays,
+    Weekends,
+}
+
+/// Discord's `frequency`s.
+const YEARLY: u64 = 0;
+const MONTHLY: u64 = 1;
+const WEEKLY: u64 = 2;
+const DAILY: u64 = 3;
+/// Discord's weekdays, 0 Monday to 6 Sunday.
+const WEEKDAYS: [u8; 5] = [0, 1, 2, 3, 4];
+const WEEKENDS: [u8; 2] = [5, 6];
+
+impl Repeat {
+    /// How an event's `recurrence_rule` repeats.
+    pub fn parse(rule: &Value) -> Self {
+        let days: Vec<u64> = rule["by_weekday"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .collect();
+        let is = |set: &[u8]| {
+            days.iter()
+                .copied()
+                .eq(set.iter().map(|&day| u64::from(day)))
+        };
+        match (
+            rule["frequency"].as_u64(),
+            rule["interval"].as_u64().unwrap_or(1),
+        ) {
+            (Some(WEEKLY), 2) => Self::EveryOtherWeek,
+            (Some(WEEKLY), _) => Self::Weekly,
+            (Some(MONTHLY), _) => Self::Monthly,
+            (Some(YEARLY), _) => Self::Yearly,
+            (Some(DAILY), _) if is(&WEEKDAYS) => Self::Weekdays,
+            (Some(DAILY), _) if is(&WEEKENDS) => Self::Weekends,
+            (Some(DAILY), _) => Self::Daily,
+            _ => Self::Never,
+        }
+    }
+
+    /// The `recurrence_rule` of an event starting at `start` (Discord's
+    /// ISO 8601 time) on `day`, as the person's calendar has it; null for
+    /// one that doesn't repeat.
+    pub fn rule(self, start: &str, day: chrono::NaiveDate) -> Value {
+        use chrono::Datelike;
+        let weekday = day.weekday().num_days_from_monday();
+        let (frequency, interval) = match self {
+            Self::Never => return Value::Null,
+            Self::Weekly => (WEEKLY, 1),
+            Self::EveryOtherWeek => (WEEKLY, 2),
+            Self::Monthly => (MONTHLY, 1),
+            Self::Yearly => (YEARLY, 1),
+            Self::Daily | Self::Weekdays | Self::Weekends => (DAILY, 1),
+        };
+        let by_weekday = match self {
+            Self::Weekly | Self::EveryOtherWeek => serde_json::json!([weekday]),
+            Self::Weekdays => serde_json::json!(WEEKDAYS),
+            Self::Weekends => serde_json::json!(WEEKENDS),
+            _ => Value::Null,
+        };
+        let yearly = self == Self::Yearly;
+        serde_json::json!({
+            "start": start,
+            "end": null,
+            "frequency": frequency,
+            "interval": interval,
+            "by_weekday": by_weekday,
+            "by_n_weekday": (self == Self::Monthly)
+                .then(|| serde_json::json!([{"n": (day.day() - 1) / 7 + 1, "day": weekday}])),
+            "by_month": yearly.then(|| [day.month()]),
+            "by_month_day": yearly.then(|| [day.day()]),
+            "by_year_day": null,
+            "count": null,
+        })
+    }
+}
+
 /// What the event form sends: where (`kind`, one of
 /// [`crate::ready::EVENT_STAGE`], `EVENT_VOICE` or `EVENT_EXTERNAL`,
 /// with its channel or location), what, and when, as ISO 8601 times.
@@ -161,6 +254,9 @@ pub struct EventForm {
     pub end: Option<String>,
     /// A new cover as a data URI; none keeps the one it has.
     pub image: Option<String>,
+    /// How it repeats, from its start's day on the person's calendar.
+    pub repeat: Repeat,
+    pub day: Option<chrono::NaiveDate>,
 }
 
 impl EventForm {
@@ -186,6 +282,9 @@ impl EventForm {
         });
         if let Some(image) = &self.image {
             body["image"] = Value::String(image.clone());
+        }
+        if let Some(day) = self.day {
+            body["recurrence_rule"] = self.repeat.rule(&self.start, day);
         }
         body
     }
@@ -233,6 +332,7 @@ mod tests {
             start: "2030-01-01T10:00:00Z".into(),
             end: Some("2030-01-01T12:00:00Z".into()),
             image: None,
+            ..EventForm::default()
         };
         let body = form.body();
         assert_eq!(body["name"], "Picnic");
@@ -250,6 +350,42 @@ mod tests {
         );
         assert_eq!(body["entity_metadata"], Value::Null);
         assert_eq!(body["image"], "data:image/png;base64,AA==");
+    }
+
+    #[test]
+    fn a_repeat_becomes_discords_rule_and_back() {
+        // Tuesday the 10th of December 2030, the second in its month.
+        let day = chrono::NaiveDate::from_ymd_opt(2030, 12, 10).unwrap();
+        let start = "2030-12-10T18:00:00Z";
+        assert_eq!(Repeat::Never.rule(start, day), Value::Null);
+        let weekly = Repeat::EveryOtherWeek.rule(start, day);
+        assert_eq!(
+            (
+                &weekly["frequency"],
+                &weekly["interval"],
+                &weekly["by_weekday"]
+            ),
+            (&json!(2), &json!(2), &json!([1]))
+        );
+        let monthly = Repeat::Monthly.rule(start, day);
+        assert_eq!(monthly["by_n_weekday"], json!([{"n": 2, "day": 1}]));
+        let yearly = Repeat::Yearly.rule(start, day);
+        assert_eq!(
+            (&yearly["by_month"], &yearly["by_month_day"]),
+            (&json!([12]), &json!([10]))
+        );
+        for repeat in [
+            Repeat::Never,
+            Repeat::Weekly,
+            Repeat::EveryOtherWeek,
+            Repeat::Monthly,
+            Repeat::Yearly,
+            Repeat::Daily,
+            Repeat::Weekdays,
+            Repeat::Weekends,
+        ] {
+            assert_eq!(Repeat::parse(&repeat.rule(start, day)), repeat);
+        }
     }
 
     fn event(status: u64) -> Value {

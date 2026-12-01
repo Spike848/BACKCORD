@@ -641,6 +641,71 @@ pub struct ServerEvent {
     /// Who made it: their Discord id, and their name when Discord gave it.
     pub creator_id: Option<String>,
     pub creator: Option<String>,
+    pub repeat: EventRepeat,
+}
+
+/// How an event repeats, as Discord's Event Frequency offers it: never,
+/// weekly or every other week on its weekday, monthly on its weekday's
+/// place in the month, yearly on its date, every day, every weekday, or
+/// every weekend.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EventRepeat {
+    #[default]
+    Never,
+    Weekly,
+    EveryOtherWeek,
+    Monthly,
+    Yearly,
+    Daily,
+    Weekdays,
+    Weekends,
+}
+
+impl EventRepeat {
+    /// Each, in the order Discord's Event Frequency lists them.
+    pub const ALL: [Self; 8] = [
+        Self::Never,
+        Self::Weekly,
+        Self::EveryOtherWeek,
+        Self::Monthly,
+        Self::Yearly,
+        Self::Daily,
+        Self::Weekdays,
+        Self::Weekends,
+    ];
+}
+
+#[cfg(feature = "discord")]
+impl From<backcord_discord::scheduled_event::Repeat> for EventRepeat {
+    fn from(repeat: backcord_discord::scheduled_event::Repeat) -> Self {
+        use backcord_discord::scheduled_event::Repeat;
+        match repeat {
+            Repeat::Never => Self::Never,
+            Repeat::Weekly => Self::Weekly,
+            Repeat::EveryOtherWeek => Self::EveryOtherWeek,
+            Repeat::Monthly => Self::Monthly,
+            Repeat::Yearly => Self::Yearly,
+            Repeat::Daily => Self::Daily,
+            Repeat::Weekdays => Self::Weekdays,
+            Repeat::Weekends => Self::Weekends,
+        }
+    }
+}
+
+#[cfg(feature = "discord")]
+impl From<EventRepeat> for backcord_discord::scheduled_event::Repeat {
+    fn from(repeat: EventRepeat) -> Self {
+        match repeat {
+            EventRepeat::Never => Self::Never,
+            EventRepeat::Weekly => Self::Weekly,
+            EventRepeat::EveryOtherWeek => Self::EveryOtherWeek,
+            EventRepeat::Monthly => Self::Monthly,
+            EventRepeat::Yearly => Self::Yearly,
+            EventRepeat::Daily => Self::Daily,
+            EventRepeat::Weekdays => Self::Weekdays,
+            EventRepeat::Weekends => Self::Weekends,
+        }
+    }
 }
 
 /// Where a Discord channel or category goes in its server's channel list.
@@ -3136,6 +3201,8 @@ pub struct EventDraft {
     pub end: Option<i64>,
     /// A picture file to make its cover; none keeps the one it has.
     pub cover: Option<String>,
+    /// How it repeats, from its start's day on this computer's calendar.
+    pub repeat: EventRepeat,
 }
 
 /// What Discord answered an [`EventsCommand`].

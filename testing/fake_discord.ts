@@ -6320,6 +6320,23 @@ function eventSubscription(response = 1) {
 const madeEvents = new Map<string, any>();
 const eventWrites: Record<string, unknown>[] = [];
 
+/** Whether a `recurrence_rule` is one Discord takes: none, or weekly or
+ * every other week on one weekday, monthly on one weekday's place in the
+ * month, yearly on one date, or daily, on every day, the weekdays or the
+ * weekend. Weekdays go 0 Monday to 6 Sunday. */
+function recurrenceValid(rule: any): boolean {
+  if (rule === undefined || rule === null) return true;
+  if (typeof rule.start !== "string") return false;
+  const days = JSON.stringify(rule.by_weekday ?? null);
+  switch (rule.frequency) {
+    case 2: return [1, 2].includes(rule.interval) && /^\[[0-6]\]$/.test(days);
+    case 1: return rule.interval === 1 && rule.by_n_weekday?.length === 1 && rule.by_n_weekday[0].n >= 1 && rule.by_n_weekday[0].n <= 5;
+    case 0: return rule.interval === 1 && rule.by_month?.length === 1 && rule.by_month_day?.length === 1;
+    case 3: return rule.interval === 1 && ["null", "[0,1,2,3,4]", "[5,6]"].includes(days);
+    default: return false;
+  }
+}
+
 /** A made event as Discord gives it, counted when asked. */
 function madeEvent(event: any, counted = false) {
   const { count, alice, ...wire } = event;
@@ -9037,7 +9054,9 @@ async function api(req: Request, path: string, origin: string): Promise<Response
 
   // "Server"'s events: the list with their counts, who's interested, and
   // making, changing and deleting the ones Alice made, each sending the
-  // gateway event Discord sends; see "madeEvents".
+  // gateway event Discord sends; see "madeEvents". A `recurrence_rule`
+  // repeats one, in the shapes Discord takes (see recurrenceValid), or null
+  // stops it.
   if (method === "GET" && (m = path.match(/^\/guilds\/(\d+)\/scheduled-events$/))) {
     if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
     const counted = url.searchParams.get("with_user_count") === "true";
@@ -9062,6 +9081,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       return invalid("entity_metadata", "An event somewhere else needs a location and an end time");
     }
     if (body.entity_type !== 3 && !body.channel_id) return invalid("channel_id", "This field is required");
+    if (!recurrenceValid(body.recurrence_rule)) return invalid("recurrence_rule", "Invalid recurrence rule");
     const id = nextId(Date.now());
     const event = {
       id, guild_id: GUILD, channel_id: body.entity_type === 3 ? null : body.channel_id, creator_id: ALICE,
@@ -9069,7 +9089,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       scheduled_start_time: body.scheduled_start_time, scheduled_end_time: body.scheduled_end_time ?? null,
       privacy_level: body.privacy_level ?? 2, status: 1, entity_type: body.entity_type, entity_id: null,
       entity_metadata: body.entity_metadata ?? null, image: body.image ? `cover${id}` : null,
-      recurrence_rule: null, guild_scheduled_event_exceptions: [], count: 1, alice: true,
+      recurrence_rule: body.recurrence_rule ?? null, guild_scheduled_event_exceptions: [], count: 1, alice: true,
     };
     madeEvents.set(id, event);
     eventWrites.push({ method, event: id, body });
@@ -9092,7 +9112,10 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       const allowed = (event.status === 1 && [2, 4].includes(body.status)) || (event.status === 2 && body.status === 3);
       if (!allowed) return json({ message: "Cannot update event status", code: 180002 }, 400);
     }
-    for (const key of ["name", "description", "scheduled_start_time", "scheduled_end_time", "entity_type", "channel_id", "entity_metadata", "status", "privacy_level"]) {
+    if (body && !recurrenceValid(body.recurrence_rule)) {
+      return json({ message: "Invalid Form Body", code: 50035, errors: { recurrence_rule: { _errors: [{ code: "BASE_TYPE_INVALID", message: "Invalid recurrence rule" }] } } }, 400);
+    }
+    for (const key of ["name", "description", "scheduled_start_time", "scheduled_end_time", "entity_type", "channel_id", "entity_metadata", "status", "privacy_level", "recurrence_rule"]) {
       if (key in body) event[key] = body[key];
     }
     if (body.image) event.image = `cover${event.id}e`;

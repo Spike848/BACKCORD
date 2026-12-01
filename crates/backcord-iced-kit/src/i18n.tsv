@@ -5055,3 +5055,17 @@ Receive notifications for DM or join activity that exceeds usual numbers for you
 Select a channel to turn on Activity Alerts.	Seleziona un canale per attivare gli avvisi di attività.
 SAFETY NOTIFICATIONS CHANNEL	CANALE DELLE NOTIFICHE DI SICUREZZA
 Anyone with access to this text channel will be able to see the notifications.	Chiunque abbia accesso a questo canale testuale potrà vedere le notifiche.
+EVENT FREQUENCY	FREQUENZA DELL'EVENTO
+Does not repeat	Non si ripete
+Weekly on {}	Ogni settimana di {}
+Every other {}	A settimane alterne di {}
+Monthly on the {} {}	Ogni mese il {} {}
+Annually on {}	Ogni anno il {}
+Every day	Ogni giorno
+Every weekday (Monday to Friday)	Ogni giorno feriale (da lunedì a venerdì)
+Every weekend (Saturday and Sunday)	Ogni fine settimana (sabato e domenica)
+first	primo
+second	secondo
+third	terzo
+fourth	quarto
+fifth	quinto
