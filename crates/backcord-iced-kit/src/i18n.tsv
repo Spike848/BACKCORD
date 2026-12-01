@@ -3688,12 +3688,14 @@ Push to Mute	Premi per silenziare
 Toggle Mute	Attiva/disattiva microfono
 Toggle Deafen	Attiva/disattiva audio
 Toggle VAD	Attiva/disattiva VAD
+Toggle Stream Proof	Attiva/disattiva protezione stream
 This action doesn't do anything! Please choose one from the drop down.	Questa azione non fa nulla! Scegline una dal menu a tendina.
 Hold to temporarily enable your microphone while in Push to Talk mode.	Tieni premuto per attivare temporaneamente il microfono in modalità Push to Talk.
 Hold to temporarily disable your microphone while in Voice Activity mode.	Tieni premuto per disattivare temporaneamente il microfono in modalità Attività vocale.
 Toggle your microphone's transmission on and off.	Attiva o disattiva la trasmissione del microfono.
 Toggle your speaker's playback on and off. Also disables your microphone while deafened.	Attiva o disattiva la riproduzione degli altoparlanti. Disattiva anche il microfono quando l'audio è disattivato.
 Toggle to switch between Push To Talk and Voice Activity mode.	Passa dalla modalità Push to Talk a quella Attività vocale e viceversa.
+Toggle to enable/disable Stream Proof.	Attiva o disattiva la protezione stream.
 Push to Talk (Priority)	Push to Talk (priorità)
 Voice Activity Priority	Priorità attività vocale
 Toggle Voice Channel Chat	Attiva/disattiva chat del canale vocale

@@ -168,6 +168,8 @@ pub enum Action {
     ToggleDeafen,
     /// Switches between push to talk and voice activity.
     ToggleVoiceMode,
+    /// Stream Proof turned on or off, as Discord's Toggle Streamer Mode.
+    ToggleStreamProof,
     /// Push to talk that sends with Priority Speaker, which lowers the
     /// others while it holds.
     PushToTalkPriority,
@@ -193,7 +195,7 @@ pub enum Action {
 
 impl Action {
     /// The actions settings offer, in Discord's order.
-    pub const OFFERED: [Action; 14] = [
+    pub const OFFERED: [Action; 15] = [
         Action::Unassigned,
         Action::PushToTalk,
         Action::PushToTalkPriority,
@@ -202,6 +204,7 @@ impl Action {
         Action::ToggleMute,
         Action::ToggleDeafen,
         Action::ToggleVoiceMode,
+        Action::ToggleStreamProof,
         Action::ToggleVoiceChannelChat,
         Action::ToggleCamera,
         Action::ToggleGoLive,
@@ -219,6 +222,7 @@ impl Action {
             Action::ToggleMute => "Toggle Mute",
             Action::ToggleDeafen => "Toggle Deafen",
             Action::ToggleVoiceMode => "Toggle VAD",
+            Action::ToggleStreamProof => "Toggle Stream Proof",
             Action::PushToTalkPriority => "Push to Talk (Priority)",
             Action::VoiceActivityPriority => "Voice Activity Priority",
             Action::ToggleVoiceChannelChat => "Toggle Voice Channel Chat",
@@ -255,6 +259,7 @@ impl Action {
             Action::VoiceActivityPriority => {
                 "Hold to transmit your voice with priority in Voice Activity mode. Other speakers who are not also transmitting with priority will temporarily have their volume lowered while you are speaking."
             }
+            Action::ToggleStreamProof => "Toggle to enable/disable Stream Proof.",
             Action::ToggleVoiceChannelChat => {
                 "Toggle the text chat panel for the voice channel you are connected to."
             }
@@ -564,6 +569,7 @@ mod tests {
             (Action::ToggleVoiceChannelChat, "toggle_voice_channel_chat"),
             (Action::ToggleCamera, "toggle_camera"),
             (Action::ToggleGoLive, "toggle_go_live"),
+            (Action::ToggleStreamProof, "toggle_stream_proof"),
             (Action::DisconnectVoice, "disconnect_voice"),
             (Action::Soundboard, "soundboard"),
             (Action::SoundboardHold, "soundboard_hold"),

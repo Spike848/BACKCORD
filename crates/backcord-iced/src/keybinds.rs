@@ -205,6 +205,8 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
             app.requests.push(Request::Changed(Pref::Keybinds));
             Task::none()
         }
+        // Anywhere, in a call or not, as Discord's Toggle Streamer Mode.
+        Action::ToggleStreamProof => app.stream_proof_event(crate::stream_proof::Event::Toggle),
         // The call's own: out of one, they do nothing, as Discord's.
         Action::ToggleCamera if in_call(app) => {
             crate::call::update(app, crate::call::Event::Camera)
