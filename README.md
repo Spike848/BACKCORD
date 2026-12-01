@@ -31,29 +31,88 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.7.4
+## Novità della 1.7.5
 
-- **Cam e dirette nitide come su Discord**: quando un video viene mostrato
-  più piccolo o più grande di come arriva, BACKCORD lo ridimensiona come fa
-  Discord, senza più l'effetto pixelato e "a quadretti". Una diretta arriva
-  anche alla dimensione del riquadro in cui la guardi.
-- **Bordi puliti quando qualcuno parla**: niente più angoli neri appena fuori
-  dalla luce verde intorno al riquadro di chi parla.
-- **Pannello di debug della chiamata**, come quello di Discord: trasporto,
-  rete, audio, video in uscita e in arrivo, crittografia end-to-end,
-  dispositivi audio, tempi del motore e traccia del percorso verso il server
-  vocale, con ricerca e "Copia statistiche".
-- **DevTools**: con F12 o Ctrl+Maiusc+I si apre a destra il pannello con
-  eventi, gateway, richieste di rete, dati dell'app ed esperimenti. Resta
-  tutto in memoria, non viene inviato né salvato niente, e token e chiavi
-  sono nascosti.
-- **Testi con le misure di Discord Phoenix**: dimensioni, interlinea e pesi
-  dei testi presi dalla scala tipografica di Phoenix.
-- **Icone dei file negli allegati**: archivi, audio, codice, documenti,
-  immagini, PDF, fogli di calcolo e video hanno ognuno la sua icona.
-- **Chiamate e dirette con la grafica di Discord**: nuovi pulsanti e nuova
-  disposizione, con le icone di Discord per microfono, cuffie, video,
-  condivisione schermo, riaggancio, schermo intero e altro.
+**Voce e video**
+- **Più scorciatoie globali**, come su Discord:
+  - accendi e spegni la videocamera;
+  - avvia o ferma la condivisione schermo;
+  - esci dal canale vocale;
+  - apri la soundboard, anche "tenendo premuto";
+  - apri e chiudi la chat del canale vocale;
+  - push to talk e attivazione vocale con priorità, che abbassa gli altri mentre parli.
+- **Interruttore per ogni scorciatoia**: puoi disattivarla senza cancellarla.
+- **Vai alla chiamata in corso** con Ctrl+Maiusc+Alt+V.
+- **Finestra separata**: una diretta o la videocamera di qualcuno si apre in una finestra a parte, che può restare **sopra le altre app**.
+- **Cam e dirette stabili** quando qualcuno entra o esce dal vocale: niente più lampeggi, zoom scambiati o cam che si spengono.
+- **Modalità avanzata** in Voce e video, spenta di base; senza di essa il test del microfono sta sotto i volumi.
+- I canali vocali creati o eliminati compaiono subito, con chi c'è dentro.
+- **Schermo intero della chiamata** con i controlli di Discord che appaiono quando muovi il mouse.
+- **Stream Proof** nella barra del titolo.
+
+**Chat**
+- **Messaggi salvati** (segnalibri) nell'inbox, sincronizzati con Discord.
+- **Schede dei canali**: tieni aperti più canali e DM.
+  - Apri in nuova scheda, anche con il clic centrale.
+  - Fissa e chiudi le schede.
+  - Riapri quelle chiuse di recente.
+  - Ctrl+T, Ctrl+W, Ctrl+Tab.
+- **Zoom nel visualizzatore di immagini**: tasti + / - / 0, rotellina e trascinamento.
+- **Modifica allegato** prima dell'invio: rinomina il file e aggiungi il testo alternativo. Le immagini ricevute con una descrizione mostrano **ALT**.
+- **Contatore dei caratteri** vicino al limite, e "Carica come file" (message.txt) per i testi lunghi.
+- **Ctrl+B / Ctrl+I / Ctrl+U** per grassetto, corsivo e sottolineato. **Incolla come testo semplice** con Ctrl+Maiusc+V.
+- Suggerimento dei **timestamp** quando scrivi `<t:`.
+- Le faccine come :) diventano emoji, seguendo l'impostazione di Discord.
+- **Slowmode visibile** nel compositore, con il conto alla rovescia.
+- **Comandi slash usati spesso** in cima.
+- **Codice colorato** per linguaggio e pulsante **Copia** nei blocchi di codice.
+- **Anteprima dei file di testo e di codice** allegati.
+- **Moderatori**: rimuovi tutte le reazioni, o quelle di una sola emoji.
+- **Togli gli embed** da un messaggio.
+- Selettore del **tono della pelle** delle emoji.
+- **Nascondi reazioni**.
+- **Visualizzazione compatta**.
+- **Spoiler**: mostrali al clic, nei server che moderi o sempre.
+- **"Fidati dei link di questo dominio"** nell'avviso dei link.
+- Conferma prima di **"Segna tutto come letto"**.
+- **Notifiche delle reazioni** ai tuoi messaggi: Tutte, Solo DM o Mai.
+
+**Server e canali**
+- **Impostazioni dei canali vocali**: limite utenti, bitrate, regione e qualità video.
+- Avvisi di Discord quando provi a riordinare un canale fissato, o canali con "Mostra tutti i canali" spento.
+- **Comprimi tutte le categorie** e **Chiudi tutte le cartelle**.
+- **Visualizza il server come ruolo**.
+- **Canali annunci**:
+  - Pubblica e Segui;
+  - attiva o disattiva il canale annunci.
+- **Membri**:
+  - filtri per ruolo, data d'ingresso ed età dell'account;
+  - selezione multipla con ban, kick, timeout e ruoli in blocco;
+  - "Seleziona da lista";
+  - motivi di ban predefiniti.
+- **Pulizia dei membri inattivi**, **inviti temporanei**, **eventi ricorrenti**.
+- **Webhook**: crea, rinomina, sposta, copia l'URL ed elimina.
+- **Suoni della soundboard del server**: carica, modifica ed elimina.
+- **Avvisi di attività sospetta** (raid) e il loro canale.
+- **Candidature per entrare**: approva o rifiuta.
+- Durata di archiviazione predefinita dei thread.
+
+**App e utente**
+- **Privacy e sicurezza**:
+  - DM dai membri dei server, anche per singolo server;
+  - chi può mandarti richieste d'amicizia;
+  - filtro spam dei DM;
+  - filtro dei contenuti sensibili;
+  - privacy del profilo.
+- **Privacy delle attività**, anche per server, e "gli amici possono unirsi".
+- **Stato a tempo**: Inattivo, Non disturbare o Invisibile per 15 minuti, 1 ora, 8 ore, 24 ore, 3 giorni o per sempre.
+- **Notifiche**:
+  - rispondi a un messaggio direttamente dalla notifica;
+  - accetta o ignora una richiesta d'amicizia.
+- **Menu della tray**: stato, muto, cuffie e impostazioni.
+- **Rispondi allo stato** di un amico dal suo profilo.
+- Impostazioni → Avanzate: apri le cartelle dei **dati**, della **cache** e dei **log**.
+- Nuovi temi e ritocchi: sfocatura della scheda profilo, angolo della chiamata arrotondato, icone e angoli della finestra.
 
 ## Cosa fa
 
