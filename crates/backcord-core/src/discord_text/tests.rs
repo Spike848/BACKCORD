@@ -1796,6 +1796,8 @@ async fn a_sent_text_file_previews_its_start() {
             files: vec![OutgoingFile {
                 path,
                 spoiler: false,
+                name: None,
+                description: None,
                 voice: None,
             }],
         },
