@@ -838,7 +838,7 @@ fn stage_tile(
                 let (name, font) = tile_name(app, person);
                 base.chip(tile::chip(
                     app.look(),
-                    vec![(Icon::ScreenShare, tile::MARK)],
+                    vec![(Icon::ScreenShare, tile::MARK, None)],
                     name,
                     font,
                     true,
@@ -909,23 +909,7 @@ fn stage_tile(
                     Some(avatar_ground(app, person.avatar.as_deref())),
                 )
             };
-            let mut marks = Vec::new();
-            // Each mark as Discord's voice state says, so muted, deafened
-            // and both tell apart, as the voice channel's list does: in
-            // light grey, red where a server's moderator chose it.
-            let ink = |server: bool| if server { theme.danger } else { tile::MARK };
-            if person.muted {
-                marks.push((Icon::MicOff, ink(person.server_muted)));
-            }
-            if person.deafened {
-                marks.push((Icon::HeadphoneOff, ink(person.server_deafened)));
-            }
-            if let Some(platform) = platform_mark(&person.id) {
-                marks.push((platform, tile::MARK));
-            }
-            if video_off {
-                marks.push((Icon::VideoOff, tile::MARK));
-            }
+            let marks = person_marks(app, person, video_off);
             let said = status(person);
             let note = (![
                 "Muted",
@@ -1107,6 +1091,34 @@ fn tile_name<'a>(
         crate::fonts::shown_name(&person.user, styled),
         crate::fonts::style_font(styled, 500),
     )
+}
+
+/// The marks before someone's name on their tile: muted and deafened as
+/// Discord's voice state says, so they tell apart as the voice channel's
+/// list does, in light grey or red where a server's moderator chose them,
+/// each named in its tooltip; where they're in the call from; their camera
+/// turned off here.
+pub fn person_marks(
+    app: &App,
+    person: &voice::Participant,
+    video_off: bool,
+) -> Vec<(Icon, Color, Option<&'static str>)> {
+    let danger = app.theme.danger;
+    let mut marks: Vec<_> = super::voice_marks(
+        person.muted,
+        person.server_muted,
+        person.deafened,
+        person.server_deafened,
+    )
+    .map(|(icon, server, label)| (icon, if server { danger } else { tile::MARK }, Some(label)))
+    .collect();
+    if let Some(platform) = platform_mark(&person.id) {
+        marks.push((platform, tile::MARK, None));
+    }
+    if video_off {
+        marks.push((Icon::VideoOff, tile::MARK, None));
+    }
+    marks
 }
 
 /// The mark of where someone is in the call from, when Discord's presences

@@ -26,7 +26,7 @@ mod dms;
 pub mod folders;
 mod rows;
 mod top;
-mod voice;
+pub(crate) mod voice;
 
 pub use rows::{
     Room, SideHeader, SideRow, channel_name, lead_rows, room_icon, side_header, sidebar,

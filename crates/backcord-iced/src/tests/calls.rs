@@ -2286,6 +2286,54 @@ fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
     assert!(app.win.pictures.grounds.borrow().is_empty(), "let go of");
 }
 
+/// A tile's muted and deafened marks are as the voice channel's list's:
+/// light grey where the person set them, red where a server's moderator
+/// did, which wins when both did, each named in its tooltip as Discord's.
+#[test]
+fn a_tile_tells_a_server_mute_from_ones_own() {
+    use crate::pictures::Icon;
+    let (mut app, _folder, _) = in_call();
+    let set = |app: &mut App, muted, server_muted, deafened, server_deafened| {
+        super::change(app, |state| {
+            let person = &mut state.voice.participants[0];
+            person.muted = muted;
+            person.server_muted = server_muted;
+            person.deafened = deafened;
+            person.server_deafened = server_deafened;
+        });
+        let person = app.client.state().voice.participants[0].clone();
+        crate::call::stage::person_marks(app, &person, false)
+            .into_iter()
+            .filter(|(icon, ..)| matches!(icon, Icon::MicOff | Icon::HeadphoneOff))
+            .collect::<Vec<_>>()
+    };
+    let (grey, red) = (crate::tile::MARK, app.theme.danger);
+    assert_eq!(set(&mut app, false, false, false, false), []);
+    assert_eq!(
+        set(&mut app, true, false, true, false),
+        [
+            (Icon::MicOff, grey, Some("Muted")),
+            (Icon::HeadphoneOff, grey, Some("Deafened"))
+        ],
+        "self_mute and self_deaf"
+    );
+    assert_eq!(
+        set(&mut app, true, true, true, true),
+        [
+            (Icon::MicOff, red, Some("Server Muted")),
+            (Icon::HeadphoneOff, red, Some("Server Deafened"))
+        ],
+        "mute and deaf win over their own"
+    );
+    assert_eq!(
+        set(&mut app, true, false, true, true),
+        [
+            (Icon::MicOff, grey, Some("Muted")),
+            (Icon::HeadphoneOff, red, Some("Server Deafened"))
+        ]
+    );
+}
+
 /// Phoenix's foot of a tile: the name in a pill with the person's marks
 /// before it (a phone while they're only on mobile), what they play in a
 /// pill beside it. Someone whose fetched profile has a theme gets its

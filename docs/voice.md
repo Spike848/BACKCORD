@@ -18,7 +18,10 @@ The voice view shows the participants and their mute, deafen and speaking state:
 the channel list and their tile in the call both show the crossed-out
 microphone when Discord's voice state says muted, and the crossed-out
 headphones when it says deafened, so only muted, only deafened and both tell
-apart. Deafening in BACKCORD or Discord's client also mutes, so it shows both. MatrixRTC doesn't share deafening, so in
+apart. Deafening in BACKCORD or Discord's client also mutes, so it shows both.
+Each mark is grey when the person set it (`self_mute`, `self_deaf`) and red
+when a server's moderator did (`mute`, `deaf`), which wins when both are, with
+Phoenix's tooltip (Muted, Server Muted, Deafened, Server Deafened). MatrixRTC doesn't share deafening, so in
 BACKCORD calls only your own shows. Clicking a voice channel joins it and leaves
 what's on screen as it was, as Discord's client does: the call shows in the
 dock, and clicking the channel again, or the channel's line in the dock, opens

@@ -392,6 +392,87 @@ fn this_account_in_a_call_on_another_client_says_so_under_its_channel() {
     assert!(tip_above(&mut app), "Connected on another client");
 }
 
+/// Someone muted or deafened under a voice channel shows it as Phoenix's
+/// list does: grey where they did it themselves, red where a server's
+/// moderator did (and red when both did), each mark named in a tooltip.
+#[test]
+fn a_voice_channels_list_tells_a_server_mute_from_ones_own() {
+    use crate::pictures::Icon;
+    let ann = |muted, server_muted, deafened, server_deafened| backcord_core::chat::VoicePerson {
+        id: "ann".into(),
+        name: "Ann".into(),
+        muted,
+        server_muted,
+        deafened,
+        server_deafened,
+        ..Default::default()
+    };
+    let (mut app, _folder) = preview();
+    let theme = app.theme.clone();
+    let (grey, red) = (theme.muted, theme.danger);
+    let marks = |person| crate::sidebar::voice::person_marks(&theme, &person).collect::<Vec<_>>();
+    assert_eq!(marks(ann(false, false, false, false)), []);
+    assert_eq!(
+        marks(ann(true, false, true, false)),
+        [
+            (Icon::MicOff, grey, "Muted"),
+            (Icon::HeadphoneOff, grey, "Deafened")
+        ],
+        "self_mute and self_deaf"
+    );
+    assert_eq!(
+        marks(ann(true, true, true, true)),
+        [
+            (Icon::MicOff, red, "Server Muted"),
+            (Icon::HeadphoneOff, red, "Server Deafened")
+        ],
+        "mute and deaf win over their own"
+    );
+    assert_eq!(
+        marks(ann(false, true, true, false)),
+        [
+            (Icon::MicOff, red, "Server Muted"),
+            (Icon::HeadphoneOff, grey, "Deafened")
+        ],
+        "server muted, deafened themselves"
+    );
+    // Pointing along the end of Ann's row draws a tooltip above it only
+    // over a mark.
+    let tip_above = |app: &mut App| {
+        let mut drawn = false;
+        let right = crate::conversation::navigation(&app.layout);
+        interact(app, |ui| {
+            let name = ui.find("Ann").expect("Ann under the Lounge");
+            let row = name.visible_bounds().expect("in view");
+            let above = iced::Rectangle {
+                x: right - 120.0,
+                y: row.y - 24.0,
+                width: 120.0,
+                height: 16.0,
+            };
+            drawn = (0..10).any(|step| {
+                let at = iced::Point::new(right - 10.0 - 4.0 * step as f32, row.center_y());
+                super::hover_draws(ui, at, above)
+            });
+        });
+        drawn
+    };
+    let put = |app: &mut App, person| {
+        change(app, |state| {
+            let lounge = state
+                .rooms
+                .iter_mut()
+                .find(|room| room.id == "lounge")
+                .expect("the preview's Lounge");
+            Arc::make_mut(lounge).people = vec![person];
+        });
+    };
+    put(&mut app, ann(false, false, false, false));
+    assert!(!tip_above(&mut app), "no mark, no tooltip");
+    put(&mut app, ann(true, true, false, false));
+    assert!(tip_above(&mut app), "Server Muted");
+}
+
 /// How tall the account card's test window is: room for the call's dock
 /// over the account's row.
 const CARD_ROOM: f32 = 240.0;
