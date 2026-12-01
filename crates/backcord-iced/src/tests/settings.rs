@@ -1934,10 +1934,10 @@ fn each_built_in_themes_description_fits_its_card() {
     }
 }
 
-/// Appearance's window corners come to the nearest of the three Windows
-/// 11 draws, and a built-in theme gives them back to Windows.
+/// Appearance's window corners keep their radius, up to 16 px, and a
+/// built-in theme gives them back to Windows.
 #[test]
-fn the_window_corners_slider_takes_what_windows_draws() {
+fn the_window_corners_slider_keeps_its_radius() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Appearance);
     let pref = |value, done| {
@@ -1945,11 +1945,11 @@ fn the_window_corners_slider_takes_what_windows_draws() {
             value, done,
         )))
     };
-    for (value, corners) in [(0, 0), (1, 0), (3, 4), (5, 4), (6, 8), (8, 8)] {
+    for (value, corners) in [(0, 0), (1, 1), (3, 3), (12, 12), (16, 16), (40, 16), (6, 6)] {
         let _ = app.update(pref(value, true));
         assert_eq!(app.layout.prefs.window_corners, Some(corners), "{value}");
     }
-    assert_eq!(stored(&folder)["window_corners"], 8);
+    assert_eq!(stored(&folder)["window_corners"], 6);
     let _ = app.update(crate::settings::appearance_event(
         crate::settings::ThemeEvent::Choose("backdoor".into()),
     ));
