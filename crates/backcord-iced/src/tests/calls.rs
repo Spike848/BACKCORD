@@ -952,6 +952,65 @@ fn a_camera_without_a_frame_yet_shows_a_placeholder_and_their_name() {
     assert!(shows(&app, "Bob"));
 }
 
+/// Someone joining, sorted before a camera in the list, or leaving moves
+/// its tile: its last frame stays, it doesn't fade in again, and it's
+/// still made for its tile.
+#[test]
+fn a_camera_stays_steady_as_people_come_and_go() {
+    let (mut app, _folder, _) = in_call();
+    let feed = backcord_core::picture::Feed::new();
+    let camera = feed.clone();
+    super::change(&mut app, move |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.video = Some(camera);
+        state.voice.participants.push(bob);
+    });
+    app.video.put("preview-bob", (64, 36));
+    let mut first = app.video.first("preview-bob").expect("his first frame");
+    let template = app.client.state().voice.participants[1].clone();
+    let person = move |id: String| {
+        let mut person = template.clone();
+        (person.id, person.person, person.user) = (id.clone(), id.clone(), id);
+        person.video = None;
+        person
+    };
+    let al = person("al".into());
+    super::change(&mut app, move |state| {
+        state.voice.participants.insert(1, al);
+    });
+    let steady = |app: &App, first| {
+        app.video.has("preview-bob")
+            && app.video.first("preview-bob") == Some(first)
+            && feed.shown_at().is_some()
+    };
+    assert!(steady(&app, first), "Al joined before him");
+    // A crowd before him that scrolls, scrolled down to him; then they
+    // leave, and the rest fits.
+    let crowd: Vec<_> = (0..12).map(|at| person(format!("crowd-{at}"))).collect();
+    super::change(&mut app, move |state| {
+        state.voice.participants.splice(1..1, crowd);
+    });
+    let (_, _, _, content) = crate::call::stage::stage(&app);
+    let bottom = content - crate::call::stage::stage_size(&app).height;
+    assert!(bottom > 0.0, "the crowd scrolls");
+    let _ = app.update(crate::app::Message::Call(Event::Scrolled(bottom)));
+    app.video.put("preview-bob", (64, 36));
+    first = app.video.first("preview-bob").expect("his frame, in sight");
+    assert!(steady(&app, first));
+    super::change(&mut app, |state| {
+        state
+            .voice
+            .participants
+            .retain(|person| !person.id.starts_with("crowd-"));
+    });
+    assert!(steady(&app, first), "the crowd left while scrolled");
+    assert_eq!(app.call.scrolled, 0.0, "nothing to scroll");
+}
+
 /// Whether a camera's placeholder shows on the stage.
 fn loading(app: &App) -> bool {
     let mut ui =

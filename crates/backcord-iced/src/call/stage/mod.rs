@@ -216,8 +216,18 @@ pub fn keep_focus(app: &mut App) {
 /// video. With the call off screen, the corner's shows there.
 pub fn place_videos(app: &mut App) {
     let shown = stage_shown(app);
-    let (slots, focused, tiles, _) = stage(app);
+    let (slots, focused, tiles, content) = stage(app);
     let height = stage_size(app).height;
+    // Where the stage is scrolled to now: with fewer tiles it scrolls less
+    // far, or not at all, and off screen its scroll starts again at the
+    // top; its view says nothing of either. A tile in sight is then never
+    // taken for one scrolled away, its last frame dropped and its camera
+    // stopped.
+    app.call.scrolled = if !shown || content <= height + 0.5 {
+        0.0
+    } else {
+        app.call.scrolled.clamp(0.0, content - height)
+    };
     let corner = corner(app);
     let voice = &app.client.state().voice;
     let mut sources = video::Sources::default();

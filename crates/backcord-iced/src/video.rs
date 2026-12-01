@@ -492,8 +492,23 @@ impl Sources {
     }
 }
 
-/// A source's newest frame and its size in pixels.
-type Newest = (Handle, (u32, u32));
+/// A source's newest frame, and what its tile shows of it, kept by the
+/// source rather than by the widget drawing it: a tile moves to another
+/// place in the grid when someone joins or leaves, the grid starts or
+/// stops scrolling, or a tile goes full screen, and iced gives a widget
+/// the state of whatever stood where it now stands. Kept here, its picture
+/// doesn't fade in again from its placeholder, nor take another's zoom.
+struct Newest {
+    handle: Handle,
+    /// In pixels.
+    size: (u32, u32),
+    /// When its first frame came, which fades in from then.
+    first: std::time::Instant,
+    /// How far the wheel zoomed it: 1 is the whole picture in its tile.
+    level: f32,
+    /// The picture's shift from the tile's middle, in app units.
+    pan: (f32, f32),
+}
 
 /// What the window and [`frames`] share.
 #[derive(Default)]
@@ -510,9 +525,8 @@ pub struct Shared {
     /// the window taking that one in looks again.
     skipped: AtomicBool,
     changed: Notify,
-    /// The sources the wheel has zoomed, and whether that changed since a
-    /// view was made, so the tile drops its ring and name meanwhile.
-    zoomed: Mutex<std::collections::HashSet<String>>,
+    /// Whether a source was zoomed in or out since a view was made, so its
+    /// tile drops its ring and name meanwhile, or shows them again.
     zoom_changed: AtomicBool,
 }
 
@@ -569,7 +583,30 @@ impl Shared {
 
     /// A source's newest frame and its size.
     pub fn frame(&self, key: &str) -> Option<(Handle, (u32, u32))> {
-        self.newest.lock().expect("video frames").get(key).cloned()
+        self.newest
+            .lock()
+            .expect("video frames")
+            .get(key)
+            .map(|newest| (newest.handle.clone(), newest.size))
+    }
+
+    /// When a source's first frame came, while it has one.
+    pub fn first(&self, key: &str) -> Option<std::time::Instant> {
+        self.newest
+            .lock()
+            .expect("video frames")
+            .get(key)
+            .map(|newest| newest.first)
+    }
+
+    /// How far the wheel zoomed a source, and where it was dragged to: 1
+    /// and none while it isn't.
+    fn zoom_of(&self, key: &str) -> (f32, (f32, f32)) {
+        self.newest
+            .lock()
+            .expect("video frames")
+            .get(key)
+            .map_or((1.0, (0.0, 0.0)), |newest| (newest.level, newest.pan))
     }
 
     /// The window shows the frames of the mapped source `key` at `size`
@@ -582,13 +619,17 @@ impl Shared {
         }
     }
 
-    /// Notes whether the wheel has `key` zoomed; a change asks for a view.
-    fn zoom(&self, key: &str, on: bool) {
-        let mut zoomed = self.zoomed.lock().expect("video zoom");
-        let changed = if on {
-            zoomed.insert(key.to_owned())
-        } else {
-            zoomed.remove(key)
+    /// The wheel zoomed `key` to `level`, dragged to `pan`; zoomed in
+    /// or back out, it asks for a view.
+    fn zoom_to(&self, key: &str, level: f32, pan: (f32, f32)) {
+        let changed = {
+            let mut newest = self.newest.lock().expect("video frames");
+            let Some(newest) = newest.get_mut(key) else {
+                return;
+            };
+            let was = newest.level > 1.0;
+            (newest.level, newest.pan) = (level, pan);
+            was != (level > 1.0)
         };
         if changed {
             self.zoom_changed.store(true, Ordering::Relaxed);
@@ -598,7 +639,7 @@ impl Shared {
 
     /// Whether the wheel has `key` zoomed in.
     pub fn zoomed(&self, key: &str) -> bool {
-        self.zoomed.lock().expect("video zoom").contains(key)
+        self.zoom_of(key).0 > 1.0
     }
 
     /// Whether a source has a frame to show.
@@ -613,9 +654,26 @@ impl Shared {
         let mut asked = Found::Redraw;
         for fresh in found {
             let clip = fresh.key.starts_with("clip:");
-            let first = newest
-                .insert(fresh.key, (fresh.handle, fresh.size))
-                .is_none();
+            // Its zoom and when it first came stay with it.
+            let first = match newest.get_mut(&fresh.key) {
+                Some(newest) => {
+                    (newest.handle, newest.size) = (fresh.handle, fresh.size);
+                    false
+                }
+                None => {
+                    newest.insert(
+                        fresh.key,
+                        Newest {
+                            handle: fresh.handle,
+                            size: fresh.size,
+                            first: std::time::Instant::now(),
+                            level: 1.0,
+                            pan: (0.0, 0.0),
+                        },
+                    );
+                    true
+                }
+            };
             if clip {
                 asked = Found::View(fresh.time);
             } else if first && asked == Found::Redraw {
@@ -850,17 +908,11 @@ fn corner(radius: u32, behind: u32, which: u8) -> Handle {
     })
 }
 
-/// How far the wheel has zoomed the picture, and where it was dragged to.
+/// A zoomed picture being dragged: the cursor's last place. How far it's
+/// zoomed, and where to, is its source's (`Shared::zoom_of`).
 #[derive(Default)]
 struct Zoom {
-    /// 1 is the whole picture fitted in its tile; 0 not yet set.
-    level: f32,
-    /// The picture's shift from the tile's middle, in app units.
-    pan: (f32, f32),
-    /// The cursor's last place while the picture is being dragged.
     dragging: Option<iced::Point>,
-    /// When its first picture was drawn, which fades in from then.
-    first: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 const MOST_ZOOM: f32 = 8.0;
@@ -925,17 +977,15 @@ impl<M> Widget<M, Theme, Renderer> for Video {
     ) {
         let tile = layout.bounds();
         let state = tree.state.downcast_mut::<Zoom>();
-        let level = state.level.max(1.0);
+        let (level, pan) = self.shared.zoom_of(&self.key);
+        let level = level.max(1.0);
         if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event
             && self.fade.is_some()
-            && self.shared.has(&self.key)
-        {
-            let first = *state.first.get_mut().get_or_insert(*now);
-            if now.saturating_duration_since(first)
+            && let Some(first) = self.shared.first(&self.key)
+            && now.saturating_duration_since(first)
                 < backcord_iced_kit::widgets::tile_motion::VIDEO_FADE
-            {
-                shell.request_redraw();
-            }
+        {
+            shell.request_redraw();
         }
         match event {
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
@@ -956,15 +1006,12 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                     at.y - (tile.y + tile.height / 2.0),
                 );
                 let ratio = next / level;
-                state.pan = if next <= 1.0 {
+                let pan = if next <= 1.0 {
                     (0.0, 0.0)
                 } else {
-                    (
-                        cx - (cx - state.pan.0) * ratio,
-                        cy - (cy - state.pan.1) * ratio,
-                    )
+                    (cx - (cx - pan.0) * ratio, cy - (cy - pan.1) * ratio)
                 };
-                state.level = next;
+                self.shared.zoom_to(&self.key, next, pan);
                 if next <= 1.0 {
                     state.dragging = None;
                 }
@@ -979,8 +1026,8 @@ impl<M> Widget<M, Theme, Renderer> for Video {
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 if let Some(last) = state.dragging {
-                    state.pan.0 += position.x - last.x;
-                    state.pan.1 += position.y - last.y;
+                    let pan = (pan.0 + position.x - last.x, pan.1 + position.y - last.y);
+                    self.shared.zoom_to(&self.key, level, pan);
                     state.dragging = Some(*position);
                     shell.capture_event();
                     shell.request_redraw();
@@ -1011,7 +1058,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
 
     fn draw(
         &self,
-        tree: &Tree,
+        _tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
         _style: &renderer::Style,
@@ -1020,12 +1067,11 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         viewport: &Rectangle,
     ) {
         use iced::advanced::{Renderer as _, image::Renderer as _};
-        let zoom = tree.state.downcast_ref::<Zoom>();
-        self.shared.zoom(&self.key, zoom.level > 1.0);
+        let (level, pan) = self.shared.zoom_of(&self.key);
         let tile = layout.bounds();
         // A stream's worker makes its frames at the tile's size, as Discord
         // draws them; zoomed in, as they come, so the wheel shows detail.
-        let shown = (zoom.level <= 1.0).then(|| {
+        let shown = (level <= 1.0).then(|| {
             (
                 (tile.width * self.scale).round() as u32,
                 (tile.height * self.scale).round() as u32,
@@ -1053,8 +1099,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         let now = std::time::Instant::now();
         let opacity = match self.fade {
             Some(ground) => {
-                let first = zoom.first.get().unwrap_or(now);
-                zoom.first.set(Some(first));
+                let first = self.shared.first(&self.key).unwrap_or(now);
                 let opacity = backcord_iced_kit::widgets::motion::shown(
                     first,
                     now,
@@ -1095,16 +1140,16 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         );
         // Zoomed by the wheel: the picture grows round the tile's middle,
         // shifted by the drag, and never leaves the tile bare inside it.
-        let cut = zoom.level > 1.0;
+        let cut = level > 1.0;
         let mut clip = picture.intersection(&shown).unwrap_or_default();
-        let picture = if zoom.level > 1.0 {
+        let picture = if cut {
             clip = shown;
-            let (width, height) = (picture.width * zoom.level, picture.height * zoom.level);
+            let (width, height) = (picture.width * level, picture.height * level);
             let reach = |size: f32, tile: f32| ((size - tile).max(0.0)) / 2.0;
             let (reach_x, reach_y) = (reach(width, tile.width), reach(height, tile.height));
             let (pan_x, pan_y) = (
-                zoom.pan.0.clamp(-reach_x, reach_x),
-                zoom.pan.1.clamp(-reach_y, reach_y),
+                pan.0.clamp(-reach_x, reach_x),
+                pan.1.clamp(-reach_y, reach_y),
             );
             Rectangle::new(
                 iced::Point::new(
@@ -1399,5 +1444,26 @@ mod frame_tests {
         // What no longer shows goes.
         shared.set(Sources::default());
         assert!(!shared.has("bob") && shared.frame("clip:i/0").is_none());
+    }
+
+    /// A picture's fade and zoom are its source's, not its widget's: a tile
+    /// made again elsewhere (someone joined, the grid reflowed) doesn't fade
+    /// in again from its placeholder, nor lose or swap its zoom.
+    #[test]
+    fn a_pictures_fade_and_zoom_stay_with_its_source() {
+        let shared = Shared::default();
+        let _ = shared.found(vec![fresh("bob", None)]);
+        let first = shared.first("bob").expect("its first frame came");
+        shared.zoom_to("bob", 2.0, (5.0, -3.0));
+        assert!(shared.zoomed("bob"));
+        // More frames, at another size as its tile changes.
+        let _ = shared.found(vec![fresh("bob", None), fresh("alice", None)]);
+        assert_eq!(shared.first("bob"), Some(first), "no fade again");
+        assert_eq!(shared.zoom_of("bob"), (2.0, (5.0, -3.0)));
+        assert_eq!(shared.zoom_of("alice"), (1.0, (0.0, 0.0)), "hers is hers");
+        // Gone from sight and back, it starts again whole.
+        shared.set(Sources::default());
+        let _ = shared.found(vec![fresh("bob", None)]);
+        assert!(!shared.zoomed("bob"));
     }
 }
