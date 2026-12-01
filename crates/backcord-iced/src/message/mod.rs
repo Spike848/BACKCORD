@@ -163,17 +163,28 @@ pub fn message_content<'a>(
         return veiled_row(ctx, index, message, look);
     }
     let theme = ctx.look.theme;
+    let compact = ctx.layout.prefs.compact;
     let header = message.reply.is_some() || message.used.is_some();
     let mut content = column![].width(Length::Fill);
+    // Compact puts the author before what follows, rather than over it.
+    let mut lead = None;
     if let Some(reply) = &message.reply {
         content = content.push(reply_line(ctx, look, reply));
     } else if let Some(used) = &message.used {
         content = content.push(used_line(ctx, index, used));
     }
     if look.first && message.notice.is_none() {
-        content = content.push(
-            container(author_line(ctx, index, message)).padding(Padding::ZERO.bottom(AUTHOR_GAP)),
-        );
+        if compact {
+            lead = Some((
+                std::mem::replace(&mut content, column![].width(Length::Fill)),
+                author_line(ctx, index, message, false),
+            ));
+        } else {
+            content = content.push(
+                container(author_line(ctx, index, message, true))
+                    .padding(Padding::ZERO.bottom(AUTHOR_GAP)),
+            );
+        }
     }
     if message.forwarded {
         // Who wrote the original and where, as far as known, after the
@@ -356,7 +367,22 @@ pub fn message_content<'a>(
     if message.flags & EPHEMERAL != 0 {
         content = content.push(ephemeral_line(ctx, message));
     }
-    let gutter = gutter(ctx, index, message, look, header);
+    let gutter = gutter(ctx, index, message, look, header && !compact);
+    let content: Element<'a, Message> = match lead {
+        Some((above, author)) => column![
+            above,
+            row![
+                container(author)
+                    .height(LINE_HEIGHT)
+                    .align_y(Alignment::Center),
+                content
+            ]
+            .spacing(8)
+        ]
+        .width(Length::Fill)
+        .into(),
+        None => content.into(),
+    };
     let shown = container(row![gutter, content].spacing(16))
         .width(Length::Fill)
         .padding(Padding {
@@ -365,7 +391,7 @@ pub fn message_content<'a>(
             left: (GUTTER - AVATAR) / 2.0,
             right: if editing { 21.0 } else { END_PAD },
         });
-    if !header {
+    if !header || compact {
         return shown.into();
     }
     // The spine from the line above down to the avatar, over the
@@ -540,16 +566,14 @@ fn gutter<'a>(
     header: bool,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let mut layers =
-        stack![
-            Space::new()
-                .width(AVATAR)
-                .height(if look.first && message.notice.is_none() {
-                    if header { 64.0 } else { AVATAR }
-                } else {
-                    0.0
-                })
-        ];
+    let compact = ctx.layout.prefs.compact;
+    let mut layers = stack![Space::new().width(AVATAR).height(
+        if look.first && message.notice.is_none() && !compact {
+            if header { 64.0 } else { AVATAR }
+        } else {
+            0.0
+        }
+    )];
     if let Some(notice) = &message.notice {
         let (icon, ink) = match notice.kind {
             NoticeKind::Pinned(_) => (Icon::Pin, theme.muted),
@@ -563,7 +587,7 @@ fn gutter<'a>(
             12.0,
             (text_size(ctx) * 1.375 - 16.0) / 2.0 + 1.0,
         ));
-    } else if look.first {
+    } else if look.first && !compact {
         let decoration = ctx
             .state
             .cosmetics
@@ -584,8 +608,11 @@ fn gutter<'a>(
             0.0,
             if header { 24.0 } else { 2.0 },
         ));
-    } else if ctx.pointed.message.as_deref() == Some(message.item.as_str()) {
-        // Right-aligned to the avatar's edge.
+    } else if (compact && look.first)
+        || ctx.pointed.message.as_deref() == Some(message.item.as_str())
+    {
+        // Right-aligned to the avatar's edge; in Compact, always on the
+        // first of a group, as Discord's.
         let clock = sent_time(ctx, index, message)
             .split_whitespace()
             .find(|word| word.contains(':'))
@@ -787,6 +814,7 @@ fn author_line<'a>(
     ctx: crate::ctx::Ctx<'a>,
     index: usize,
     message: &'a ChatMessage,
+    timed: bool,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let cosmetics = ctx.state.cosmetics;
@@ -885,6 +913,9 @@ fn author_line<'a>(
         .is_some_and(|author| author == message.sender)
     {
         line = line.push(ctx.blurple_tag("OP", 1.0));
+    }
+    if !timed {
+        return line.height(AUTHOR_LINE).into();
     }
     let time = Piece::new(
         vec![span(sent_time(ctx, index, message))],

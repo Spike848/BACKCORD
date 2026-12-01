@@ -206,6 +206,10 @@ pub struct Prefs {
     /// The emoji picker's skin tone, 0 none then 1 light to 5 dark, as
     /// Discord's `diversity_surrogate` names one.
     pub skin_tone: u8,
+    /// Chat Message Display: Compact, each message's time in the gutter and
+    /// its author before its text, no avatars, as Discord's
+    /// `message_display_compact`; else Default.
+    pub compact: bool,
     pub boost_gems: Option<bool>,
     pub reply_ping: Option<bool>,
     pub strip_tracking: Option<bool>,

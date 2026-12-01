@@ -1392,6 +1392,7 @@ Stream Proof	Protezione stream
 Hides messages on your screen while you stream, until you show one. Turn it on and off with its button.	Nasconde i messaggi sul tuo schermo mentre sei in diretta, finché non ne mostri uno. Si accende e spegne col suo pulsante.
 BUTTON LOCATION	POSIZIONE DEL PULSANTE
 Chat bar	Barra della chat
+CHAT MESSAGE DISPLAY	VISUALIZZAZIONE DEI MESSAGGI
 Header bar	Barra in alto
 Title bar	Barra del titolo
 Disabled	Nessuno
@@ -4511,6 +4512,7 @@ Your account is suspended	Il tuo account è sospeso
 Due to serious policy violations, your account is permanently suspended. You can no longer use Discord.	A causa di gravi violazioni delle regole, il tuo account è sospeso definitivamente. Non puoi più usare Discord.
 Terms of Service	Termini di servizio
 Community Guidelines	Linee guida della community
+Compact	Compatta
 ACTIVE VIOLATIONS — {}	VIOLAZIONI ATTIVE — {}
 These affect your account status until they expire.	Influiscono sullo stato del tuo account finché non scadono.
 Your account doesn't have any active violations. If you break Discord's rules, we'll let you know about it here.	Il tuo account non ha violazioni attive. Se infrangi le regole di Discord, te lo diremo qui.

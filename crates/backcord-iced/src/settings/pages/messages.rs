@@ -72,6 +72,12 @@ impl<'a> Page<'a> {
             form::title(theme, backcord_iced_kit::i18n::tr("Messages")),
             preview.into(),
             form::group([
+                form::heading(theme, backcord_iced_kit::i18n::tr("CHAT MESSAGE DISPLAY")),
+                choices(theme, &[backcord_iced_kit::i18n::tr("Default"), backcord_iced_kit::i18n::tr("Compact")], usize::from(prefs.compact), |index| {
+                    pref(Pref::Compact(index == 1))
+                }),
+            ]),
+            form::group([
                 form::heading(theme, backcord_iced_kit::i18n::tr("TEXT SIZE")),
                 choices(theme, &[backcord_iced_kit::i18n::tr("Small"), backcord_iced_kit::i18n::tr("Default"), backcord_iced_kit::i18n::tr("Large")], text_size, |index| {
                     pref(Pref::TextSize(index))

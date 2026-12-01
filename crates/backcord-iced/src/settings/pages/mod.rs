@@ -51,6 +51,7 @@ pub enum Pref {
     Animate(usize),
     LinkPreviews(bool),
     Reactions(bool),
+    Compact(bool),
     Spoilers(usize),
     CollapseLong(bool),
     BoostGems(bool),
@@ -244,6 +245,11 @@ impl Settings {
             Pref::LinkPreviews(on) => {
                 prefs.link_previews = Some(on);
                 cx.keep("link_previews", on);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::Compact(on) => {
+                prefs.compact = on;
+                cx.keep("compact", on);
                 cx.request(Request::Changed(Shown::Rows));
             }
             Pref::Reactions(on) => {

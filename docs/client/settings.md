@@ -132,7 +132,11 @@ recording. Each change is kept at once in
   the page's as one list, started again as they change; a toggle's press
   comes as a message and mutes, deafens or switches the input mode as
   its button does. [Keybinds](../keybinds.md) has the rest.
-- Messages: a message as the clock and text size show it; the text size
+- Messages: a message as the clock and text size show it; Discord's Chat
+  Message Display, Default or Compact (`compact` in `layout.json`:
+  no avatars, the first message of a group with its time in the gutter
+  and its author's name before its text, the rest with their time under
+  the pointer, as `message::message_content` lays them); the text size
   (which the timeline's text takes), the clock and its seconds, the date's
   order (message times are worked out again for each), when GIFs and emoji
   play, Discord's "Show spoiler content" (On click, On servers I moderate,
