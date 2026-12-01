@@ -19,7 +19,9 @@ order:
 - Push to Talk (Normal) and Push to Talk (Priority), which do something
   only in push to talk and are watched only then; Push to Mute; Voice
   Activity Priority, watched only in voice activity.
-- Toggle Mute, Toggle Deafen, Toggle VAD (push to talk or voice activity).
+- Toggle Mute, Toggle Deafen, Toggle VAD (push to talk or voice activity),
+  Toggle Stream Proof (BACKCORD's [Stream Proof](client/settings.md), in
+  Discord's place for Toggle Streamer Mode), in a call or not.
 - In a call (out of one they do nothing, as Discord's): Toggle Voice
   Channel Chat (the chat beside the call's voice channel, which shows),
   Toggle Camera, Toggle Screen Share, Disconnect From Voice Channel, Open

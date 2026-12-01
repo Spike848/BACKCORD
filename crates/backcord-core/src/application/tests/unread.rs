@@ -745,3 +745,24 @@ fn reaction_notifications_go_to_discord_once_changed() {
         "no such kind"
     );
 }
+
+#[test]
+#[cfg(feature = "discord")]
+fn hiding_stream_previews_goes_to_discord_once_changed() {
+    let mut app = connected();
+    app.state.discord_user = Some("1".into());
+    assert!(!app.state.stream_previews_hidden);
+    assert!(matches!(
+        app.dispatch(Action::HideStreamPreviews(true)).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::HideStreamPreviews(true)
+        ))]
+    ));
+    assert!(app.state.stream_previews_hidden);
+    assert!(
+        app.dispatch(Action::HideStreamPreviews(true)).is_empty(),
+        "no change"
+    );
+    app.apply(Event::StreamPreviewsSet(Err("no".into())));
+    assert!(app.state.notice.is_some(), "a failure says so");
+}

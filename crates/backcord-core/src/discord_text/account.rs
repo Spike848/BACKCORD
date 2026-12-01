@@ -627,6 +627,31 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::HideStreamPreviews(hidden)) = command {
+        match discord {
+            Ok(discord) => {
+                let (discord, events) = (discord.clone(), events.clone());
+                tokio::spawn(async move {
+                    let result =
+                        discord
+                            .set_stream_previews_hidden(hidden)
+                            .await
+                            .map_err(|error| {
+                                tracing::warn!(
+                                    error = format!("{error:#}"),
+                                    "could not change whether stream previews show"
+                                );
+                                error.to_string()
+                            });
+                    let _ = events.send(Event::StreamPreviewsSet(result));
+                });
+            }
+            Err(why) => {
+                let _ = events.send(Event::StreamPreviewsSet(Err(why.into())));
+            }
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::SoundCatalog) = command {
         match discord {
             Ok(discord) => {

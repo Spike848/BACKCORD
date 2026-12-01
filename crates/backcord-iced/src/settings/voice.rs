@@ -268,6 +268,9 @@ pub enum Event {
     TestCamera,
     /// Go Live's "Show cursor", on or off.
     StreamCursor(bool),
+    /// Show Stream Previews, on or off: whether this account's streams send
+    /// Discord a preview.
+    StreamPreviews(bool),
     /// Advanced mode, showing BACKCORD's own audio extras, on or off.
     Advanced(bool),
     MicTest,
@@ -461,6 +464,10 @@ impl Settings {
                     ..cx.state().voice.quality
                 };
                 cx.dispatch(Action::Voice(Command::StreamQuality(quality)));
+                return;
+            }
+            Event::StreamPreviews(shown) => {
+                cx.dispatch(Action::HideStreamPreviews(!shown));
                 return;
             }
             Event::TestCamera => {
@@ -974,6 +981,20 @@ impl<'a> Page<'a> {
                 )
             })
             .view(self.cx.look),
+            // Discord's own, kept in the account's settings; Go Live's
+            // "Hide stream preview" is the same choice.
+            {
+                let previews = !self.cx.state.stream_previews_hidden;
+                form::switch(
+                    backcord_iced_kit::i18n::tr("Show Stream Previews"),
+                    previews,
+                    Some(voice_message(Event::StreamPreviews(!previews))),
+                )
+                .description(backcord_iced_kit::i18n::tr(
+                    "Allows others to see a preview of your stream before they join.",
+                ))
+                .view(self.cx.look)
+            },
         ]));
         parts.push(form::buttons([action(
             theme,

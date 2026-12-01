@@ -722,6 +722,9 @@ pub struct AppState {
     pub soundboard_volume: f32,
     /// How loud the Discord account's Soundmoji play, the same way.
     pub soundmoji_volume: f32,
+    /// The Discord account's streams send no preview (Show Stream Previews
+    /// off, or Go Live's "Hide stream preview"), as its settings keep it.
+    pub stream_previews_hidden: bool,
     /// The Discord account's join sounds: each one's server, none for
     /// every server without its own, then its sound's id and its sound's
     /// own server.
@@ -2899,6 +2902,8 @@ pub enum Action {
         name: String,
         path: std::path::PathBuf,
     },
+    /// Hide the Discord account's stream previews, or show them again.
+    HideStreamPreviews(bool),
     /// Set which reactions to this account's messages notify it: 0 for
     /// all, 1 for those in DMs, 2 for none, as Discord's settings keep it.
     ReactionNotifications(u8),
@@ -5330,6 +5335,18 @@ impl Application {
                     DiscordCommand::SaveSound { id, name, path },
                 ))]
             }
+            Action::HideStreamPreviews(hidden) => {
+                if self.state.preview
+                    || self.state.discord_user.is_none()
+                    || self.state.stream_previews_hidden == hidden
+                {
+                    return vec![];
+                }
+                self.state.stream_previews_hidden = hidden;
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::HideStreamPreviews(hidden),
+                ))]
+            }
             Action::LoadSoundCatalog => {
                 if self.state.preview || self.state.discord_user.is_none() {
                     return vec![];
@@ -6256,9 +6273,15 @@ impl Application {
                     Err(error) => format!("Couldn't download {name}: {error}"),
                 });
             }
+            Event::StreamPreviewsSet(Err(error)) => {
+                self.state.notice = Some(format!(
+                    "Couldn't change whether your stream previews show: {error}"
+                ));
+            }
             Event::SoundboardVolumeSet(Ok(()))
             | Event::SoundmojiVolumeSet(Ok(()))
-            | Event::JoinSoundSet(Ok(())) => {}
+            | Event::JoinSoundSet(Ok(()))
+            | Event::StreamPreviewsSet(Ok(())) => {}
             Event::SoundCatalog(result) => match result {
                 Ok(groups) => {
                     // The sounds' custom emoji, for the chooser.

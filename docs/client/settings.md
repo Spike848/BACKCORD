@@ -109,7 +109,9 @@ recording. Each change is kept at once in
   Windows' own effects. After the camera, Screen share's Show cursor, Go
   Live's own choice (`StreamQuality::cursor`, see
   [calls](calls.md)), which the core takes at once
-  (`Command::StreamQuality`), the stream live too. Where no global key works
+  (`Command::StreamQuality`), the stream live too; and Show Stream
+  Previews, Discord's account setting (`Action::HideStreamPreviews`; see
+  [Go Live](../discord/go-live.md)). Where no global key works
   (the root crate's `keybinds` says why), the window's own key events
   hold it while the window has the focus: an event
   filter hands each key's scan code to the root crate with no message.

@@ -995,3 +995,22 @@ fn stream_proofs_button_sits_on_the_title_bar_by_the_inbox() {
     app.layout.prefs.stream_proof = Some(false);
     assert_eq!(location(&app.layout.prefs, true), None);
 }
+
+/// Toggle Stream Proof's keybind turns it on and off, in a call or not, as
+/// Discord's Toggle Streamer Mode.
+#[test]
+fn stream_proofs_keybind_turns_it_on_and_off() {
+    let (mut app, _folder) = preview();
+    let toggle = |app: &mut App| {
+        let count = app.keybinds.count;
+        let _ = app.update(Message::Keybinds(
+            count,
+            crate::keybinds::Told::Toggled(backcord_core::keybinds::Action::ToggleStreamProof),
+        ));
+    };
+    assert!(!app.stream_proof.active);
+    toggle(&mut app);
+    assert!(app.stream_proof.active, "on, out of a call");
+    toggle(&mut app);
+    assert!(!app.stream_proof.active, "and off");
+}

@@ -574,6 +574,10 @@ pub struct Snapshot {
     /// How loud Soundmoji play, as the soundboard's volume.
     #[serde(skip)]
     pub soundmoji_volume: Option<f32>,
+    /// This account's streams send no preview, as its settings'
+    /// `disable_stream_previews` says (Show Stream Previews off).
+    #[serde(skip)]
+    pub stream_previews_hidden: bool,
     #[serde(skip)]
     pub join_sounds: Arc<[soundboard::JoinSound]>,
     /// Friend requests waiting for an answer: those sent to this account
@@ -5519,6 +5523,12 @@ impl Discord {
         self.api.stream_preview(stream_key, thumbnail).await
     }
 
+    /// Tells this account's friends in the stream's server that it went
+    /// live; see [`Api::notify_stream`].
+    pub async fn notify_stream(&self, stream_key: &str) -> Result<()> {
+        self.api.notify_stream(stream_key).await
+    }
+
     /// The address of someone's live stream's preview; none before the first.
     pub async fn stream_preview_url(&self, stream_key: &str) -> Result<Option<String>> {
         self.api.stream_preview_url(stream_key).await
@@ -6058,6 +6068,16 @@ impl Discord {
         let current = self.api.user_settings().await?;
         self.api
             .set_user_settings(&soundboard::write_soundmoji_volume(&current, volume))
+            .await
+    }
+
+    /// Hides this account's stream previews, or shows them again, for every
+    /// client of the account (`disable_stream_previews`). The settings come
+    /// back in USER_SETTINGS_PROTO_UPDATE.
+    pub async fn set_stream_previews_hidden(&self, hidden: bool) -> Result<()> {
+        let current = self.api.user_settings().await?;
+        self.api
+            .set_user_settings(&settings::write_stream_previews_hidden(&current, hidden))
             .await
     }
 

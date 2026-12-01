@@ -3098,6 +3098,15 @@ impl Api {
             .await
     }
 
+    /// Tells this account's friends in the stream's server, those who want
+    /// stream notifications, that it went live, as Discord's client does when
+    /// "Notify my friends in the server" is ticked. Only the streamer, and only
+    /// in a server.
+    pub async fn notify_stream(&self, stream_key: &str) -> Result<()> {
+        let path = format!("/streams/{stream_key}/notify");
+        self.empty(self.request(Method::POST, &path)).await
+    }
+
     /// The address of someone's live stream's preview, as Discord's client
     /// asks for it beside their profile: `{url}`; none before the first.
     pub async fn stream_preview_url(&self, stream_key: &str) -> Result<Option<String>> {

@@ -4267,6 +4267,9 @@ pub enum DiscordCommand {
         name: String,
         path: std::path::PathBuf,
     },
+    /// Hide this account's stream previews, or show them again, as its
+    /// settings keep it; [`Event::StreamPreviewsSet`] follows.
+    HideStreamPreviews(bool),
     /// Set which reactions to this account's messages notify it, as its
     /// settings keep it (`backcord_discord::settings::REACTIONS_ALL` and
     /// the others); the next snapshot follows.
@@ -6355,6 +6358,8 @@ pub enum Event {
         name: String,
         result: Result<(), String>,
     },
+    /// Whether [`DiscordCommand::HideStreamPreviews`] changed it, or why not.
+    StreamPreviewsSet(Result<(), String>),
     /// [`DiscordCommand::SoundCatalog`]'s sounds, in groups as the
     /// soundboard shows them, or why they didn't come.
     SoundCatalog(Result<Arc<[crate::voice::SoundGroup]>, String>),
