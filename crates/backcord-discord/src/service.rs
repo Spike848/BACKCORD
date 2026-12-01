@@ -202,6 +202,10 @@ pub struct Conversation {
     /// The snowflake of the last message this account read here, or 0.
     #[serde(default)]
     pub last_read: u64,
+    /// The snowflake of the last message here, or 0 when none was ever
+    /// sent: Clean Up Inactive Group DMs reads how long it has been quiet.
+    #[serde(default)]
+    pub last_message: u64,
     /// Muted in this account's notification settings, for now or for good.
     #[serde(default)]
     pub muted: bool,
@@ -3680,6 +3684,24 @@ impl Discord {
         Ok((crate::security::account_info(&user?), keys))
     }
 
+    /// Renames a security key, 1 to 32 characters. Discord may hold it
+    /// back for two-factor authentication: see [`Self::stepping_up`].
+    pub async fn rename_security_key(&self, id: &str, name: &str) -> Result<()> {
+        self.api.rename_webauthn_credential(id, name).await
+    }
+
+    /// Finds the login another device's QR code started, by the
+    /// fingerprint in its link; the handshake token that answers it.
+    pub async fn remote_login(&self, fingerprint: &str) -> Result<String> {
+        self.api.remote_auth_session(fingerprint).await
+    }
+
+    /// Approves the login a handshake token stands for, signing the other
+    /// device in, or turns it down.
+    pub async fn answer_remote_login(&self, handshake: &str, approve: bool) -> Result<()> {
+        self.api.remote_auth_answer(handshake, approve).await
+    }
+
     /// Removes a security key. Discord may hold it back for two-factor
     /// authentication: see [`Self::stepping_up`].
     pub async fn remove_security_key(&self, id: &str) -> Result<()> {
@@ -5485,6 +5507,22 @@ impl Discord {
     /// Snapshots drop it once its CHANNEL_DELETE comes.
     pub async fn leave_group(&self, channel: &str, silent: bool) -> Result<()> {
         self.api.leave_group(channel, silent).await
+    }
+
+    /// Leaves group DMs silently, as Clean Up Inactive Group DMs does, a
+    /// thousand at most at a time; see [`Api::bulk_leave_groups`].
+    /// Snapshots drop each once its CHANNEL_DELETE comes.
+    pub async fn bulk_leave_groups(&self, channels: &[String]) -> Result<()> {
+        for batch in channels.chunks(crate::api::BULK_LEAVE_MOST) {
+            self.api.bulk_leave_groups(batch).await?;
+        }
+        Ok(())
+    }
+
+    /// Makes an invite link to a group DM; its code. See
+    /// [`Api::create_group_invite`].
+    pub async fn create_group_invite(&self, channel: &str) -> Result<String> {
+        self.api.create_group_invite(channel).await
     }
 
     /// Removes someone from a group DM this account owns; see

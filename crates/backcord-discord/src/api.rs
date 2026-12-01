@@ -177,6 +177,12 @@ pub const MAX_FILES: usize = 10;
 
 /// The most channels one bulk read acknowledgement carries.
 pub const ACK_BULK_LIMIT: usize = 100;
+/// The most group DMs one bulk leave takes, as Clean Up Inactive Group DMs
+/// says.
+pub const BULK_LEAVE_MOST: usize = 1000;
+/// How long a group DM's invite link lasts, in seconds: a day, as Discord's
+/// client asks.
+pub const GROUP_INVITE_AGE: u32 = 86_400;
 
 const MIB: u64 = 1024 * 1024;
 
@@ -748,6 +754,53 @@ impl Api {
     /// The account's security keys and passkeys.
     pub async fn webauthn_credentials(&self) -> Result<Value> {
         self.json(self.request(Method::GET, "/users/@me/mfa/webauthn/credentials"))
+            .await
+    }
+
+    /// Renames a security key, as its Options' Rename does: 1 to 32
+    /// characters.
+    pub async fn rename_webauthn_credential(&self, id: &str, name: &str) -> Result<()> {
+        let path = format!("/users/@me/mfa/webauthn/credentials/{}", encode(id));
+        self.json(with_json(
+            self.request(Method::PATCH, &path),
+            &json!({ "name": name }),
+        ))
+        .await
+        .map(drop)
+    }
+
+    /// `POST /users/@me/remote-auth`: the login another device's QR code
+    /// started, by the fingerprint its link carries; the handshake token
+    /// that approves or cancels it.
+    pub async fn remote_auth_session(&self, fingerprint: &str) -> Result<String> {
+        let answer = self
+            .json(with_json(
+                self.request(Method::POST, "/users/@me/remote-auth"),
+                &json!({ "fingerprint": fingerprint }),
+            ))
+            .await?;
+        answer["handshake_token"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| anyhow!("Discord found no login for that link."))
+    }
+
+    /// Approves the login a handshake token stands for, which signs the
+    /// other device in (`/finish`, with a token that doesn't expire, as
+    /// Discord's apps ask), or turns it down (`/cancel`).
+    pub async fn remote_auth_answer(&self, handshake: &str, approve: bool) -> Result<()> {
+        let (path, body) = if approve {
+            (
+                "/users/@me/remote-auth/finish",
+                json!({ "handshake_token": handshake, "temporary_token": false }),
+            )
+        } else {
+            (
+                "/users/@me/remote-auth/cancel",
+                json!({ "handshake_token": handshake }),
+            )
+        };
+        self.empty(with_json(self.request(Method::POST, path), &body))
             .await
     }
 
@@ -2096,6 +2149,28 @@ impl Api {
         self.json(self.request(Method::DELETE, &path))
             .await
             .map(drop)
+    }
+
+    /// Leaves up to [`BULK_LEAVE_MOST`] group DMs at once, telling none of
+    /// their members, as Clean Up Inactive Group DMs does. Discord sends
+    /// a CHANNEL_DELETE for each.
+    pub async fn bulk_leave_groups(&self, channels: &[String]) -> Result<()> {
+        let body = json!({ "channel_ids": channels });
+        self.empty(with_json(
+            self.request(Method::POST, "/users/@me/channels/bulk-leave"),
+            &body,
+        ))
+        .await
+    }
+
+    /// Makes an invite link to a group DM, as its Add Friends popout's "Or,
+    /// send an invite link" does: a group's invite takes only `max_age`,
+    /// and lasts [`GROUP_INVITE_AGE`]; its code.
+    pub async fn create_group_invite(&self, channel: &str) -> Result<String> {
+        let path = format!("/channels/{channel}/invites");
+        let body = json!({ "max_age": GROUP_INVITE_AGE });
+        self.invite(with_json(self.request(Method::POST, &path), &body))
+            .await
     }
 
     /// Changes this account's notification settings for a server, or with

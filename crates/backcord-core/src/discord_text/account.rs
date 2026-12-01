@@ -1232,17 +1232,21 @@ pub(super) fn command(
         match (discord, channel) {
             (Ok(discord), Some(channel)) => {
                 let (discord, events) = (discord.clone(), events.clone());
+                // A group DM's invite takes its age alone.
+                let group =
+                    discord::parse_room(&room).is_some_and(|(guild, _)| guild == discord::DM_GUILD);
                 tokio::spawn(async move {
-                    let result = discord
-                        .create_invite(&channel, max_age, max_uses, temporary)
-                        .await
-                        .map_err(|error| {
-                            tracing::warn!(
-                                error = format!("{error:#}"),
-                                "could not make an invite"
-                            );
-                            format!("Could not make an invite: {error}")
-                        });
+                    let made = if group {
+                        discord.create_group_invite(&channel).await
+                    } else {
+                        discord
+                            .create_invite(&channel, max_age, max_uses, temporary)
+                            .await
+                    };
+                    let result = made.map_err(|error| {
+                        tracing::warn!(error = format!("{error:#}"), "could not make an invite");
+                        format!("Could not make an invite: {error}")
+                    });
                     let _ = events.send(Event::InviteMade { room, result });
                 });
             }
@@ -1610,6 +1614,10 @@ pub(super) fn command(
         leave(command, discord, events);
         return None;
     }
+    if let Command::Discord(DiscordCommand::LeaveGroups { rooms }) = command {
+        leave_groups(rooms, discord, events);
+        return None;
+    }
     if let Command::Discord(
         command @ (DiscordCommand::RemoveFromGroup { .. } | DiscordCommand::MakeGroupOwner { .. }),
     ) = command
@@ -1675,6 +1683,38 @@ fn from_dialog(change: &MemberChange) -> bool {
 
 /// Carries out a choice from a Discord server's, category's or channel's
 /// menu that makes, reads, changes or deletes a channel, and says how it went.
+/// Leaves Discord group DMs silently, as Clean Up Inactive Group DMs
+/// does, answering with [`Event::GroupsLeft`].
+fn leave_groups(
+    rooms: Vec<String>,
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+) {
+    let channels: Vec<String> = rooms
+        .iter()
+        .filter_map(|room| discord::parse_room(room))
+        .filter(|(guild, _)| *guild == discord::DM_GUILD)
+        .map(|(_, channel)| channel.to_owned())
+        .collect();
+    let discord = match discord {
+        Ok(discord) if !channels.is_empty() => discord.clone(),
+        discord => {
+            let why = discord.err().unwrap_or(NOT_DISCORD);
+            let _ = events.send(Event::GroupsLeft(Err(why.into())));
+            return;
+        }
+    };
+    let events = events.clone();
+    tokio::spawn(async move {
+        let result = discord
+            .bulk_leave_groups(&channels)
+            .await
+            .map(|()| channels.len())
+            .map_err(|error| format!("{error:#}"));
+        let _ = events.send(Event::GroupsLeft(result));
+    });
+}
+
 /// Leaves a Discord server or group DM, answering with [`Event::Left`].
 fn leave(
     command: DiscordCommand,

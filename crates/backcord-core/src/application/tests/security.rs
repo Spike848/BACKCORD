@@ -530,3 +530,101 @@ fn a_review_takes_a_reason_and_the_age_check_opens_its_page() {
     ));
     assert!(app.state.security.editor.is_none());
 }
+
+#[test]
+fn a_security_key_is_renamed_from_its_name() {
+    let mut app = linked(true);
+    app.apply(Event::AccountInfo(Ok(AccountInfo {
+        keys: vec![crate::chat::SecurityKey {
+            id: "k1".into(),
+            name: "YubiKey".into(),
+            last_used: None,
+        }],
+        ..AccountInfo::default()
+    })));
+    input(
+        &mut app,
+        SecurityInput::EditFor(AccountDialog::RenameKey, "k1".into()),
+    );
+    let editor = app.state.security.editor.as_ref().unwrap();
+    assert_eq!(editor.name, "YubiKey", "it starts from the key's name");
+    write(&mut app, AccountField::Name, &"k".repeat(33));
+    assert!(
+        input(&mut app, SecurityInput::Submit).is_empty(),
+        "too long"
+    );
+    write(&mut app, AccountField::Name, " Desk key ");
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::Submit)),
+        Some(AccountChange::RenameKey { id, name }) if id == "k1" && name == "Desk key"
+    ));
+    let effects = app.apply(Event::AccountChanged(Ok(AccountAnswer::Done)));
+    assert!(matches!(sent(effects), Some(DiscordCommand::AccountInfo)));
+    assert_eq!(
+        app.state.security.notice.as_deref(),
+        Some("The security key was renamed.")
+    );
+}
+
+#[test]
+fn a_login_is_approved_by_its_qr_codes_link_or_turned_down() {
+    let mut app = linked(true);
+    input(
+        &mut app,
+        SecurityInput::Edit(Some(AccountDialog::ApproveLogin)),
+    );
+    write(&mut app, AccountField::Name, "https://example.org/ra/nope");
+    let editor = app.state.security.editor.as_ref().unwrap();
+    assert!(editor.problem().is_some(), "not a login link");
+    assert!(input(&mut app, SecurityInput::Submit).is_empty());
+    write(
+        &mut app,
+        AccountField::Name,
+        "https://discord.com/ra/AbCdEf0123456789xyz",
+    );
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::Submit)),
+        Some(AccountChange::FindLogin(print)) if print == "AbCdEf0123456789xyz"
+    ));
+    app.apply(Event::AccountChanged(Ok(AccountAnswer::LoginFound(
+        "hand".into(),
+    ))));
+    assert_eq!(
+        app.state.security.editor.as_ref().unwrap().step,
+        Some(AccountStep::Code),
+        "Log in on a new device?"
+    );
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::Submit)),
+        Some(AccountChange::AnswerLogin { handshake, approve: true }) if handshake == "hand"
+    ));
+    let effects = app.apply(Event::AccountChanged(Ok(AccountAnswer::Done)));
+    assert!(effects.is_empty(), "nothing of the account to read again");
+    assert!(app.state.security.editor.is_none());
+
+    // Closed before approving, the login found is turned down.
+    input(
+        &mut app,
+        SecurityInput::Edit(Some(AccountDialog::ApproveLogin)),
+    );
+    write(
+        &mut app,
+        AccountField::Name,
+        "discord.com/ra/AbCdEf0123456789xyz",
+    );
+    input(&mut app, SecurityInput::Submit);
+    app.apply(Event::AccountChanged(Ok(AccountAnswer::LoginFound(
+        "other".into(),
+    ))));
+    assert!(matches!(
+        change(input(&mut app, SecurityInput::Edit(None))),
+        Some(AccountChange::AnswerLogin { handshake, approve: false }) if handshake == "other"
+    ));
+    // Its answer leaves the next dialog as it is.
+    input(&mut app, SecurityInput::Edit(Some(AccountDialog::Password)));
+    app.apply(Event::AccountChanged(Ok(AccountAnswer::LoginTurnedDown)));
+    assert_eq!(
+        app.state.security.editor.as_ref().unwrap().editing,
+        Some(AccountDialog::Password)
+    );
+}

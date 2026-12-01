@@ -4163,6 +4163,12 @@ pub enum DiscordCommand {
         room: String,
         silent: bool,
     },
+    /// Leave Discord group DMs, by their room ids, telling none of their
+    /// members, as Clean Up Inactive Group DMs does; [`Event::GroupsLeft`]
+    /// follows, and their CHANNEL_DELETEs take them out of the DM list.
+    LeaveGroups {
+        rooms: Vec<String>,
+    },
     /// As a group DM's owner, take someone out of it, by its room id and
     /// their user id; [`Event::GroupMemberChanged`] follows, and its
     /// CHANNEL_RECIPIENT_REMOVE takes them off its member list.
@@ -5146,6 +5152,20 @@ pub enum AccountChange {
     },
     /// Remove a security key, by its id.
     RemoveKey(String),
+    /// Rename a security key, by its id.
+    RenameKey {
+        id: String,
+        name: String,
+    },
+    /// Find the login another device's QR code started, by the fingerprint
+    /// its link carries; [`AccountAnswer::LoginFound`] follows.
+    FindLogin(String),
+    /// Approve the login a handshake token stands for, signing the other
+    /// device in, or turn it down.
+    AnswerLogin {
+        handshake: String,
+        approve: bool,
+    },
     /// Disable the account, or delete it.
     RemoveAccount {
         delete: bool,
@@ -5183,6 +5203,9 @@ impl std::fmt::Debug for AccountChange {
             Self::RemovePhone(_) => "RemovePhone",
             Self::Sms { .. } => "Sms",
             Self::RemoveKey(_) => "RemoveKey",
+            Self::RenameKey { .. } => "RenameKey",
+            Self::FindLogin(_) => "FindLogin",
+            Self::AnswerLogin { .. } => "AnswerLogin",
             Self::RemoveAccount { .. } => "RemoveAccount",
             Self::RequestReview { .. } => "RequestReview",
             Self::VerifyAge => "VerifyAge",
@@ -5208,6 +5231,11 @@ pub enum AccountAnswer {
     PhoneToken(String),
     /// A page to open in the browser, which goes on there.
     Page(String),
+    /// The login a QR code started, found: the handshake token that
+    /// approves it or turns it down.
+    LoginFound(String),
+    /// A login found was turned down.
+    LoginTurnedDown,
 }
 
 impl std::fmt::Debug for AccountAnswer {
@@ -5220,6 +5248,8 @@ impl std::fmt::Debug for AccountAnswer {
             Self::BackupNonce(_) => "BackupNonce",
             Self::PhoneToken(_) => "PhoneToken",
             Self::Page(_) => "Page",
+            Self::LoginFound(_) => "LoginFound",
+            Self::LoginTurnedDown => "LoginTurnedDown",
         })
     }
 }
@@ -6694,6 +6724,9 @@ pub enum Event {
         place: String,
         result: Result<(), String>,
     },
+    /// How many Discord group DMs [`DiscordCommand::LeaveGroups`] left, or
+    /// why it didn't.
+    GroupsLeft(Result<usize, String>),
     /// Whether Discord took a [`DiscordCommand::RemoveFromGroup`] or
     /// [`DiscordCommand::MakeGroupOwner`], by the group's room id and the
     /// user's id, or why not.

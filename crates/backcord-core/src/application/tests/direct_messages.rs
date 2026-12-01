@@ -1251,3 +1251,114 @@ fn cancella_tutto_asks_first_counts_and_stops() {
     app.state.discord_online = false;
     assert!(!app.state.may_delete_all(&dm));
 }
+
+#[test]
+#[cfg(feature = "discord")]
+fn a_group_invite_link_is_made_once_and_lasts_a_day() {
+    let mut app = discord_dms(vec![]);
+    let group = "discord:@me:31".to_owned();
+    app.dispatch(Action::SelectRoom(group.clone()));
+    app.dispatch(Action::OpenAddPeople);
+    assert!(matches!(
+        app.dispatch(Action::GroupInviteLink).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::CreateInvite {
+            room, max_age: 86_400, max_uses: 0, temporary: false
+        }))] if *room == group
+    ));
+    assert!(
+        app.dispatch(Action::GroupInviteLink).is_empty(),
+        "one at a time"
+    );
+    app.apply(Event::InviteMade {
+        room: group,
+        result: Ok("abc".into()),
+    });
+    let picker = app.state.add_people.as_ref().unwrap();
+    assert_eq!(picker.link.as_deref(), Some("https://discord.gg/abc"));
+    assert!(!picker.making_link);
+    assert!(app.dispatch(Action::GroupInviteLink).is_empty(), "made");
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn inactive_groups_are_left_silently_in_one_go() {
+    use crate::application::CleanUpInput;
+    use backcord_discord::service::Conversation;
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let snowflake = |ms: u64| (ms - 1_420_070_400_000) << 22;
+    let now = crate::clock::now_ms();
+    let conversation = |id: &str, quiet_days: u64, group: bool, request: bool| Conversation {
+        id: id.into(),
+        name: format!("Group {id}"),
+        group,
+        request,
+        people: 3,
+        last_message: snowflake(now - quiet_days * DAY),
+        ..Default::default()
+    };
+    let mut app = discord_dms(vec![
+        conversation("60", 400, true, false),
+        conversation("61", 10, true, false),
+        conversation("62", 400, true, true),
+        conversation("63", 400, false, false),
+        conversation("64", 200, true, false),
+    ]);
+    app.dispatch(Action::CleanUp(CleanUpInput::Open));
+    let listed = |app: &Application| -> Vec<String> {
+        let dialog = app.state.clean_up.as_ref().unwrap();
+        dialog
+            .groups
+            .iter()
+            .map(|group| group.room.clone())
+            .filter(|room| room.ends_with(":60") || room.ends_with(":64") || room.ends_with(":61"))
+            .collect()
+    };
+    assert_eq!(
+        listed(&app),
+        ["discord:@me:60", "discord:@me:64"],
+        "quiet for six months, oldest first; no request or DM"
+    );
+    assert!(
+        !app.state
+            .clean_up
+            .as_ref()
+            .unwrap()
+            .groups
+            .iter()
+            .any(|group| group.room.ends_with(":62") || group.room.ends_with(":63"))
+    );
+    app.dispatch(Action::CleanUp(CleanUpInput::Newest(true)));
+    assert_eq!(listed(&app), ["discord:@me:64", "discord:@me:60"]);
+    assert!(
+        app.dispatch(Action::CleanUp(CleanUpInput::Leave))
+            .is_empty(),
+        "none ticked"
+    );
+    app.dispatch(Action::CleanUp(CleanUpInput::Pick("discord:@me:60".into())));
+    app.dispatch(Action::CleanUp(CleanUpInput::Pick("discord:@me:61".into())));
+    assert_eq!(
+        app.state.clean_up.as_ref().unwrap().picked,
+        ["discord:@me:60"],
+        "only those listed"
+    );
+    assert!(matches!(
+        app.dispatch(Action::CleanUp(CleanUpInput::Leave)).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::LeaveGroups { rooms }))]
+            if rooms == &["discord:@me:60"]
+    ));
+    app.dispatch(Action::CleanUp(CleanUpInput::Close));
+    assert!(app.state.clean_up.is_some(), "stays while leaving");
+    app.apply(Event::GroupsLeft(Err("429".into())));
+    let dialog = app.state.clean_up.as_ref().unwrap();
+    assert!(!dialog.leaving);
+    assert_eq!(
+        dialog.error.as_deref(),
+        Some("Couldn't leave those Group DMs. Please try again.")
+    );
+    app.dispatch(Action::CleanUp(CleanUpInput::All(true)));
+    assert!(app.state.clean_up.as_ref().unwrap().picked.len() >= 2);
+    app.dispatch(Action::CleanUp(CleanUpInput::Leave));
+    app.apply(Event::GroupsLeft(Ok(2)));
+    assert!(app.state.clean_up.is_none());
+    assert_eq!(app.state.notice.as_deref(), Some("Left 2 Group DMs"));
+}

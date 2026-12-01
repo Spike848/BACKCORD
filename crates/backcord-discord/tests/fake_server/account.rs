@@ -945,6 +945,20 @@ async fn reads_and_changes_the_phone_and_security_keys() {
         "texted codes need 2FA on"
     );
 
+    // Renamed as its Options' Rename does, 1 to 32 characters.
+    assert!(
+        discord
+            .rename_security_key(&keys[0].id, &"k".repeat(33))
+            .await
+            .is_err()
+    );
+    discord
+        .rename_security_key(&keys[0].id, "Desk key")
+        .await
+        .unwrap();
+    let (_, renamed) = discord.account_info().await.unwrap();
+    assert_eq!(renamed[0].name, "Desk key");
+
     discord.remove_security_key(&keys[0].id).await.unwrap();
     discord.remove_phone("password").await.unwrap();
     discord.resend_verification().await.unwrap();
@@ -1143,4 +1157,35 @@ async fn privacy_settings_are_kept_by_discord() {
     .await;
     // And the status, in another field, is as it was.
     assert!(status_settings(server).custom.flatten().is_some());
+}
+
+/// Approve a Login: another device's QR code link gives its fingerprint,
+/// which Discord trades for a handshake token that approves the login
+/// (with a token that doesn't expire) or turns it down; an expired code's
+/// is refused.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn approves_and_turns_down_another_devices_login() {
+    let fixture = Fixture::start("approves_and_turns_down_another_devices_login").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let link = "https://discord.com/ra/AbCdEf0123456789_-xyz";
+    let fingerprint = remote_auth::fingerprint(link).unwrap();
+    let approved = discord.remote_login(fingerprint).await.unwrap();
+    discord.answer_remote_login(&approved, true).await.unwrap();
+    assert!(
+        discord.answer_remote_login(&approved, true).await.is_err(),
+        "answered once"
+    );
+    let declined = discord.remote_login(fingerprint).await.unwrap();
+    discord.answer_remote_login(&declined, false).await.unwrap();
+    assert!(discord.remote_login("gone0123456789abcdef").await.is_err());
+    let logins: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/remote-logins", "")).unwrap();
+    assert_eq!(
+        logins,
+        serde_json::json!([
+            {"fingerprint": fingerprint, "handshake": approved, "answer": "finished", "temporary": false},
+            {"fingerprint": fingerprint, "handshake": declined, "answer": "cancelled"},
+        ])
+    );
 }

@@ -459,6 +459,17 @@ Leave server	Esci dal server
 Leave thread	Esci dal thread
 Leave voice	Esci dalla vocale
 Leave without notifying other members	Esci senza avvisare gli altri membri
+Clean Up Inactive Group DMs	Pulisci i gruppi inattivi
+Leave up to 1,000 Group DMs at once without notifying anyone. Only Group DMs inactive for ~6 months are shown.	Esci da un massimo di 1.000 gruppi alla volta senza avvisare nessuno. Sono mostrati solo i gruppi inattivi da circa 6 mesi.
+No Group DMs to Clean Up	Nessun gruppo da pulire
+Looks like everything is tidy already.	Sembra che sia già tutto in ordine.
+Unselect All	Deseleziona tutto
+Leave Group DMs Silently	Esci dai gruppi in silenzio
+Leave 1 Group DM Silently	Esci da 1 gruppo in silenzio
+Leave {} Group DMs Silently	Esci da {} gruppi in silenzio
+Left 1 Group DM	Sei uscito da 1 gruppo
+Left {} Group DMs	Sei uscito da {} gruppi
+Couldn't leave those Group DMs. Please try again.	Impossibile uscire da quei gruppi. Riprova.
 Leaves them out entirely, rather than showing a line you can open.	Li esclude del tutto, invece di mostrare una riga che puoi aprire.
 Leaving BACKCORD	Chiusura di BACKCORD
 Leaving voice...	Uscita dalla vocale...
@@ -1409,6 +1420,9 @@ The bitrate follows what Discord estimates your connection carries. Fast motion 
 The call stays connected while you browse other conversations.	La chiamata resta connessa mentre sfogli altre conversazioni.
 The last hour	L'ultima ora
 This group has no room for more.	Questo gruppo è al completo.
+Or, send an invite link	Oppure, invia un link di invito
+Your invite link expires in 1 day.	Il tuo link di invito scade tra 1 giorno.
+The preview can't make invite links.	L'anteprima non può creare link di invito.
 This option is not available for Community Servers.	Questa opzione non è disponibile per i server Community.
 This role is automatically managed by Discord for Server Boosting. It cannot be manually assigned to members or deleted.	Questo ruolo è gestito automaticamente da Discord per i boost del server. Non può essere assegnato manualmente né eliminato.
 Time to impress them with your taste...drop an invite link to your favorite server	È ora di stupirli con il tuo gusto... incolla il link d'invito del tuo server preferito
@@ -4706,6 +4720,14 @@ OTHER DEVICES	ALTRI DISPOSITIVI
 LOG OUT OF ALL KNOWN DEVICES	DISCONNETTI TUTTI I DISPOSITIVI NOTI
 You'll have to log back in on all logged out devices.	Dovrai accedere di nuovo su tutti i dispositivi disconnessi.
 Log out all known devices	Disconnetti tutti i dispositivi noti
+Logging in on another device? Paste the link from its QR code to approve the login from here.	Accedi da un altro dispositivo? Incolla il link del suo codice QR per approvare l'accesso da qui.
+Approve a Login	Approva un accesso
+Paste the link from the QR code shown on the device you're logging in to.	Incolla il link del codice QR mostrato sul dispositivo a cui stai accedendo.
+QR code link	Link del codice QR
+Never scan a login QR code from another user, and only approve logins you started.	Non scansionare mai il codice QR di accesso di un altro utente e approva solo gli accessi che hai avviato tu.
+That isn't a login QR code's link. It looks like discord.com/ra/ and a code.	Non è il link di un codice QR di accesso. Ha la forma discord.com/ra/ seguito da un codice.
+Log in on a new device?	Accedere su un nuovo dispositivo?
+Yes, log me in	Sì, fammi accedere
 Log out of device?	Disconnettere il dispositivo?
 You'll have to log back in on this device.	Dovrai accedere di nuovo su questo dispositivo.
 Log out of all known devices?	Disconnettere tutti i dispositivi noti?
@@ -4800,6 +4822,10 @@ Enable	Attiva
 Remove SMS Authentication	Rimuovi autenticazione via SMS
 This removes the ability to log in with an authentication code through SMS. Are you sure you want to remove this?	Così non potrai più accedere con un codice di autenticazione via SMS. Vuoi davvero rimuoverla?
 Remove security key	Rimuovi chiave di sicurezza
+Rename	Rinomina
+Rename your security key	Rinomina la chiave di sicurezza
+New Key Name	Nuovo nome della chiave
+Must be between 1 and 32 in length.	Deve essere lungo tra 1 e 32 caratteri.
 Remove {} from your account? You won't be able to log in with it anymore.	Rimuovere {} dal tuo account? Non potrai più usarla per accedere.
 I didn't violate the policy	Non ho violato la regola
 The policy is too strict or unfair	La regola è troppo severa o ingiusta
@@ -4859,6 +4885,8 @@ Your phone number was removed.	Il tuo numero di telefono è stato rimosso.
 SMS authentication is on.	L'autenticazione via SMS è attiva.
 SMS authentication is off.	L'autenticazione via SMS è disattivata.
 The security key was removed.	La chiave di sicurezza è stata rimossa.
+The security key was renamed.	La chiave di sicurezza è stata rinominata.
+The login was approved. The other device is signing in.	L'accesso è stato approvato. L'altro dispositivo sta accedendo.
 Your review request was sent.	La tua richiesta di revisione è stata inviata.
 Couldn't read your account: {}	Impossibile leggere il tuo account: {}
 Couldn't read your account status: {}	Impossibile leggere lo stato del tuo account: {}

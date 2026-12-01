@@ -2100,7 +2100,7 @@ impl Tracker {
         }
         let ringing = self.calls.get(&private.id);
         ringing.is_some().hash(&mut hasher);
-        (self.unreads.last_message(&private.id) == 0).hash(&mut hasher);
+        self.unreads.last_message(&private.id).hash(&mut hasher);
         for user in ringing.into_iter().flatten() {
             (user, names.user_name(user), names.avatar_hash(user)).hash(&mut hasher);
         }
@@ -2208,6 +2208,7 @@ impl Tracker {
             unread: unread && !private.spam,
             mentions: if private.request { 0 } else { mentions },
             last_read,
+            last_message: self.unreads.last_message(&private.id),
             muted,
             call,
             ringing,

@@ -23,7 +23,8 @@ headings, older ones loading as a scroll nears the end, Enter in its
 search finding threads by name, Create starting one, and a thread clicked
 opening in its place (with Shift beside the channel). Select Friends
 picks friends to add to a DM, saying how many more the group can take,
-Create Group DM or Add to Group adding them. A thread open in its place
+Create Group DM or Add to Group adding them; a group's ends with "Or,
+send an invite link", Create and then the link with Copy. A thread open in its place
 has the header's More, its menu as the sidebar's.
 
 The search box (`search.rs`, `header_search`) is Discord's 244 by 32 px, in the

@@ -48,12 +48,14 @@ recording. Each change is kept at once in
   (`pages/account_security.rs`).
 - Password & Security (`pages/account_security.rs`, `pages/devices.rs`):
   Change Password; Multi-factor Authentication's security keys, each with
-  when it was last used and Remove, and Open Discord for adding one, which
-  only Discord's own apps do; the authenticator app's state with Enable
+  when it was last used, Rename and Remove, and Open Discord for adding
+  one, which only Discord's own apps do; the authenticator app's state with Enable
   Authenticator App or Remove 2FA; with 2FA on, SMS Authentication (the
   phone's last four digits and Remove, Enable SMS Authentication with an
   email and a phone, or what's missing, with a link to Account Info) and
-  Backup Codes' View Backup Codes; then Devices, listed again each time
+  Backup Codes' View Backup Codes; then Devices, with Approve a Login for
+  another device's QR code link (see [account
+  security](../discord/README.md#account-security)), listed again each time
   the page shows, this one under Current Device, the rest under Other
   Devices, each with its system and client, its place and how long ago it
   was used, and an X that signs it out; then Log out all known devices.

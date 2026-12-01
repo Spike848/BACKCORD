@@ -21,6 +21,8 @@ use crate::chat::{
 pub const PASSWORD_LENGTH: std::ops::RangeInclusive<usize> = 8..=72;
 /// The longest note a review request takes.
 pub const REVIEW_NOTE_LENGTH: usize = 1000;
+/// The longest name a security key takes.
+pub const KEY_NAME_LENGTH: usize = 32;
 /// The shortest and longest username Discord takes.
 pub const USERNAME_LENGTH: std::ops::RangeInclusive<usize> = 2..=32;
 
@@ -66,6 +68,12 @@ pub enum Dialog {
     DisableSms,
     /// Removes the security key [`AccountEditor::target`] names.
     RemoveKey,
+    /// Renames the security key [`AccountEditor::target`] names.
+    RenameKey,
+    /// Approves a login another device's QR code started, by the link the
+    /// code carries pasted: the link, then whether it's this account's
+    /// login to approve (`Step::Code`).
+    ApproveLogin,
     /// Asks Discord to review the violation [`AccountEditor::target`]
     /// names.
     Review,
@@ -81,7 +89,11 @@ impl Dialog {
     fn changes_info(self) -> bool {
         !matches!(
             self,
-            Self::Review | Self::VerifyAge | Self::DisableAccount | Self::DeleteAccount
+            Self::Review
+                | Self::VerifyAge
+                | Self::DisableAccount
+                | Self::DeleteAccount
+                | Self::ApproveLogin
         )
     }
 }
@@ -217,6 +229,14 @@ impl AccountEditor {
             }
             (Dialog::Review, Step::Details) => (self.name.chars().count() > REVIEW_NOTE_LENGTH)
                 .then_some("Must be 1000 or fewer in length."),
+            (Dialog::RenameKey, Step::Details) => (self.name.trim().chars().count()
+                > KEY_NAME_LENGTH)
+                .then_some("Must be between 1 and 32 in length."),
+            (Dialog::ApproveLogin, Step::Details) => {
+                (!self.name.trim().is_empty() && login_fingerprint(&self.name).is_none()).then_some(
+                    "That isn't a login QR code's link. It looks like discord.com/ra/ and a code.",
+                )
+            }
             _ => None,
         }
     }
@@ -256,6 +276,9 @@ impl AccountEditor {
             (Dialog::Phone, Step::Details) => !self.name.trim().is_empty(),
             (Dialog::Phone, Step::Code) => !self.code.trim().is_empty(),
             (Dialog::Review, Step::Details) => self.signal.is_some(),
+            (Dialog::RenameKey, Step::Details) => !self.name.trim().is_empty(),
+            (Dialog::ApproveLogin, Step::Details) => login_fingerprint(&self.name).is_some(),
+            (Dialog::ApproveLogin, Step::Code) => self.token.is_some(),
             (Dialog::RemoveKey | Dialog::VerifyAge | Dialog::VerifyEmail, Step::Details) => true,
             _ => false,
         }
@@ -318,6 +341,17 @@ impl AccountEditor {
                 password: self.password.clone(),
             },
             (Dialog::RemoveKey, Step::Details) => AccountChange::RemoveKey(self.target.clone()),
+            (Dialog::RenameKey, Step::Details) => AccountChange::RenameKey {
+                id: self.target.clone(),
+                name: self.name.trim().to_owned(),
+            },
+            (Dialog::ApproveLogin, Step::Details) => {
+                AccountChange::FindLogin(login_fingerprint(&self.name)?.to_owned())
+            }
+            (Dialog::ApproveLogin, Step::Code) => AccountChange::AnswerLogin {
+                handshake: self.token.clone()?,
+                approve: true,
+            },
             (Dialog::DisableAccount | Dialog::DeleteAccount, Step::Password) => {
                 AccountChange::RemoveAccount {
                     delete: self.editing? == Dialog::DeleteAccount,
@@ -332,6 +366,18 @@ impl AccountEditor {
             (Dialog::VerifyAge, Step::Details) => AccountChange::VerifyAge,
             _ => return None,
         })
+    }
+}
+
+/// The fingerprint in a login QR code's link, as Approve a Login takes it
+/// pasted.
+fn login_fingerprint(link: &str) -> Option<&str> {
+    #[cfg(feature = "discord")]
+    return backcord_discord::remote_auth::fingerprint(link);
+    #[cfg(not(feature = "discord"))]
+    {
+        let _ = link;
+        None
     }
 }
 
@@ -625,10 +671,23 @@ impl Application {
             SecurityInput::LoadStanding => self.load_standing(),
             SecurityInput::EditFor(dialog, target) => {
                 let effects = self.edit_account(Some(dialog));
+                // Renaming starts from the key's name.
+                let name = self
+                    .state
+                    .security
+                    .info
+                    .value
+                    .as_ref()
+                    .and_then(|info| info.keys.iter().find(|key| key.id == target))
+                    .filter(|_| dialog == Dialog::RenameKey)
+                    .map(|key| key.name.clone());
                 if let Some(editor) = self.state.security.editor.as_mut()
                     && editor.editing == Some(dialog)
                 {
                     editor.target = target;
+                    if let Some(name) = name {
+                        editor.name = name;
+                    }
                 }
                 effects
             }
@@ -770,8 +829,24 @@ impl Application {
     fn edit_account(&mut self, editing: Option<Dialog>) -> Vec<Effect> {
         let security = &mut self.state.security;
         let Some(editing) = editing else {
-            security.editor = None;
-            return vec![];
+            // A login found and not approved is turned down, as Discord's
+            // "Not me, start over" does.
+            let found = security
+                .editor
+                .take()
+                .filter(|editor| editor.editing == Some(Dialog::ApproveLogin))
+                .and_then(|editor| editor.token);
+            return found
+                .map(|handshake| {
+                    Effect::Backend(Command::Discord(DiscordCommand::ChangeAccount(
+                        AccountChange::AnswerLogin {
+                            handshake,
+                            approve: false,
+                        },
+                    )))
+                })
+                .into_iter()
+                .collect();
         };
         if security.editor.as_ref().is_some_and(|editor| editor.busy) {
             return vec![];
@@ -785,6 +860,8 @@ impl Application {
             | Dialog::VerifyEmail
             | Dialog::Phone
             | Dialog::RemoveKey
+            | Dialog::RenameKey
+            | Dialog::ApproveLogin
             | Dialog::Review
             | Dialog::VerifyAge => Step::Details,
             Dialog::Email if verified => Step::Code,
@@ -858,7 +935,7 @@ impl Application {
         let Some(editor) = security.editor.as_mut() else {
             return vec![];
         };
-        editor.busy = false;
+        let was_busy = std::mem::replace(&mut editor.busy, false);
         let answer = match result {
             Ok(answer) => answer,
             Err(error) => {
@@ -888,6 +965,13 @@ impl Application {
                 editor.secret = secret;
                 editor.step = Some(Step::Code);
             }
+            (Some(Dialog::ApproveLogin), _, AccountAnswer::LoginFound(handshake)) => {
+                editor.token = Some(handshake);
+                editor.step = Some(Step::Code);
+            }
+            // A login turned down as its dialog closed: the next dialog's
+            // own answer is still to come.
+            (_, _, AccountAnswer::LoginTurnedDown) => editor.busy = was_busy,
             (Some(Dialog::BackupCodes), _, AccountAnswer::BackupNonce(nonce)) => {
                 editor.token = Some(nonce);
                 editor.step = Some(Step::Code);
@@ -952,6 +1036,8 @@ fn done_notice(editing: Dialog) -> Option<&'static str> {
         Dialog::EnableSms => "SMS authentication is on.",
         Dialog::DisableSms => "SMS authentication is off.",
         Dialog::RemoveKey => "The security key was removed.",
+        Dialog::RenameKey => "The security key was renamed.",
+        Dialog::ApproveLogin => "The login was approved. The other device is signing in.",
         Dialog::Review => "Your review request was sent.",
         Dialog::EnableTwoFactor
         | Dialog::BackupCodes
