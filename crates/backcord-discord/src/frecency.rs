@@ -12,6 +12,10 @@ use crate::settings::{Field, fields, varint};
 
 const FAVORITE_EMOJIS: u64 = 5;
 const EMOJI_FRECENCY: u64 = 6;
+/// `application_command_frecency`: an `ApplicationCommandFrecency`, whose
+/// `application_commands` (1) maps a command's key to its uses.
+const APPLICATION_COMMAND_FRECENCY: u64 = 7;
+const APPLICATION_COMMANDS: u64 = 1;
 const GUILD_AND_CHANNEL_FRECENCY: u64 = 12;
 const EMOJI_REACTION_FRECENCY: u64 = 13;
 const GUILD_AND_CHANNELS: u64 = 1;
@@ -96,6 +100,39 @@ pub struct Emojis {
     pub favorites: Option<Vec<String>>,
     pub used: Option<Vec<(String, Uses)>>,
     pub reactions: Option<Vec<(String, Uses)>>,
+}
+
+/// The app commands used, by Discord's key for each (the command's id,
+/// which a subcommand's name or a server's id may follow), in base64
+/// `FrecencyUserSettings` as for [`read_places`]; `None` when it doesn't
+/// say.
+pub fn read_commands(encoded: &str) -> Option<Vec<(String, Uses)>> {
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    let commands = fields(&data).find_map(|(number, value)| match value {
+        Field::Bytes(bytes) if number == APPLICATION_COMMAND_FRECENCY => Some(bytes),
+        _ => None,
+    })?;
+    let mut read = Vec::new();
+    for (number, value) in fields(commands) {
+        let (APPLICATION_COMMANDS, Field::Bytes(entry)) = (number, value) else {
+            continue;
+        };
+        let mut key = None;
+        let mut uses = Uses::default();
+        for (number, value) in fields(entry) {
+            match (number, value) {
+                (KEY, Field::Bytes(bytes)) => key = String::from_utf8(bytes.to_vec()).ok(),
+                (VALUE, Field::Bytes(item)) => uses = read_uses(item),
+                _ => {}
+            }
+        }
+        if let Some(key) = key.filter(|key| !key.is_empty()) {
+            read.push((key, uses));
+        }
+    }
+    Some(read)
 }
 
 /// An `EmojiFrecency`'s emoji and their uses.
@@ -187,6 +224,31 @@ mod tests {
             .decode(write_favorite_emojis(&[]))
             .unwrap();
         assert_eq!(none, [(FAVORITE_EMOJIS << 3 | 2) as u8, 0]);
+    }
+
+    #[test]
+    fn reads_the_commands_used() {
+        let item = vec![(TOTAL_USES << 3) as u8, 3, (RECENT_USES << 3) as u8, 9];
+        let key = b"1100000000000000001";
+        let mut entry = Vec::new();
+        put_bytes(&mut entry, KEY, key);
+        put_bytes(&mut entry, VALUE, &item);
+        let mut frecency = Vec::new();
+        put_bytes(&mut frecency, APPLICATION_COMMANDS, &entry);
+        let mut settings = Vec::new();
+        put_bytes(&mut settings, APPLICATION_COMMAND_FRECENCY, &frecency);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(settings);
+        assert_eq!(
+            read_commands(&encoded),
+            Some(vec![(
+                "1100000000000000001".to_owned(),
+                Uses {
+                    total: 3,
+                    recent: vec![9]
+                }
+            )])
+        );
+        assert_eq!(read_commands(""), None);
     }
 
     #[test]

@@ -5668,6 +5668,7 @@ impl Application {
             Event::FavoriteGifs(result) => return self.favorite_gifs_came(result),
             Event::KeptFavoriteGifs(favorites) => self.kept_favorite_gifs_came(favorites),
             Event::PlacesUsed(result) => self.state.places_used.came(result),
+            Event::CommandsUsed(result) => self.state.slash.used.came(result),
             Event::DiscordEmojis(emojis) => {
                 let (known, now) = (&mut self.state.discord_emojis, crate::clock::now_ms());
                 if let Some(favorites) = emojis.favorites {

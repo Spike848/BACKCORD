@@ -53,6 +53,85 @@ pub struct Slash {
     command: Option<CommandDraft>,
     /// Commands sent, until their answers come.
     sent: Vec<SentCommand>,
+    /// The commands this account used, which come first in the picker.
+    pub(super) used: CommandsUsed,
+}
+
+/// The app commands this account used, as Discord's `FrecencyUserSettings`
+/// counts them, with this session's added: the picker lists the most used
+/// lately first, as Discord's "Frequently Used".
+#[derive(Default)]
+pub(super) struct CommandsUsed {
+    /// By command id, as Discord's clients counted them (each command's
+    /// keys, for its subcommands and servers, together), with this
+    /// session's uses added.
+    uses: std::collections::HashMap<String, crate::chat::PlaceUses>,
+    /// This session's uses, added again to each count that comes.
+    pending: Vec<(String, u64)>,
+    /// Discord's counts came, or were asked for.
+    fresh: bool,
+    asked: bool,
+}
+
+/// The most commands the picker lists first as frequently used.
+const FREQUENT_COMMANDS: usize = 5;
+
+impl CommandsUsed {
+    /// Asks for Discord's counts once, the first time the picker opens.
+    fn ask(&mut self) -> bool {
+        let ask = !self.fresh && !self.asked;
+        self.asked |= ask;
+        ask
+    }
+
+    /// Counts a use of the command `id` at `now`.
+    fn used(&mut self, id: &str, now: u64) {
+        self.pending.push((id.to_owned(), now));
+        super::place_search::track(&mut self.uses, id, now);
+    }
+
+    /// Takes Discord's counts in place of the old, with this session's uses
+    /// added again.
+    pub(super) fn came(&mut self, result: Result<Vec<(String, crate::chat::PlaceUses)>, String>) {
+        self.asked = false;
+        match result {
+            Ok(commands) => {
+                self.fresh = true;
+                self.uses.clear();
+                for (key, uses) in commands {
+                    // Discord's key starts with the command's id.
+                    let id: String = key.chars().take_while(char::is_ascii_digit).collect();
+                    if id.is_empty() {
+                        continue;
+                    }
+                    let known = self.uses.entry(id).or_default();
+                    known.total += uses.total;
+                    known.recent.extend(uses.recent);
+                    known.recent.sort_unstable();
+                    let over = known.recent.len().saturating_sub(10);
+                    known.recent.drain(..over);
+                }
+                for (id, at) in std::mem::take(&mut self.pending) {
+                    super::place_search::track(&mut self.uses, &id, at);
+                    self.pending.push((id, at));
+                }
+            }
+            Err(error) => tracing::debug!(%error, "could not fetch the commands used"),
+        }
+    }
+
+    /// The most used commands' ids at `now`, the most used lately first.
+    pub(super) fn frequent(&self, now: u64) -> Vec<&str> {
+        let mut ranked: Vec<(&str, u32)> = self
+            .uses
+            .iter()
+            .map(|(id, uses)| (id.as_str(), super::place_search::frecency(uses, now)))
+            .filter(|(_, frecency)| *frecency > 0)
+            .collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        ranked.truncate(FREQUENT_COMMANDS);
+        ranked.into_iter().map(|(id, _)| id).collect()
+    }
 }
 
 /// A command sent, which its channel shows as "Sending command…" until the
@@ -589,7 +668,14 @@ impl Application {
     /// way.
     fn follow_slash(&mut self, room: String, query: String) -> Vec<Effect> {
         self.state.slash.query = Some((room, query));
-        self.ask_command_index().into_iter().collect()
+        let mut effects: Vec<Effect> = self.ask_command_index().into_iter().collect();
+        // The commands used come first, as Discord's settings count them.
+        if self.state.discord_linked && self.state.slash.used.ask() {
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::CommandsUsed,
+            )));
+        }
+        effects
     }
 
     /// [`Action::SlashQuery`]: as typing `/` and `query` would.
@@ -962,6 +1048,9 @@ impl Application {
     ) -> Vec<Effect> {
         if self.state.preview {
             return vec![];
+        }
+        if let Some(id) = run.command["id"].as_str() {
+            self.state.slash.used.used(id, crate::clock::now_ms());
         }
         self.state.slash.sent.push(SentCommand {
             run,

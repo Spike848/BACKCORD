@@ -3450,6 +3450,9 @@ pub enum DiscordCommand {
     /// Fetch which servers and channels the account used, and when, as
     /// Discord's clients count them; [`Event::PlacesUsed`] follows.
     PlacesUsed,
+    /// Fetch which app commands the account used, and when, as Discord's
+    /// clients count them; [`Event::CommandsUsed`] follows.
+    CommandsUsed,
     /// Keep these as the account's favourite GIFs, in place of the old.
     SetFavoriteGifs(Vec<FavoriteGif>),
     /// Keep these as the account's favourite emoji, in place of the old: each
@@ -5556,6 +5559,10 @@ pub enum Event {
     /// The Discord servers and channels the account used, by id, as fetched
     /// or as another client counted them; or why they couldn't be fetched.
     PlacesUsed(Result<Vec<(String, PlaceUses)>, String>),
+    /// The app commands the account used, by Discord's key for each, as
+    /// fetched or as another client counted them; or why they couldn't be
+    /// fetched.
+    CommandsUsed(Result<Vec<(String, PlaceUses)>, String>),
     /// The account's favourite emoji and the emoji it uses, as fetched or as
     /// another client changed them.
     DiscordEmojis(DiscordEmojis),

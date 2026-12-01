@@ -400,8 +400,19 @@ impl Application {
                     .collect::<Vec<_>>()
             })
             .collect();
-        // The closest first, each kind in the index's order.
+        // The closest first, each kind in the index's order; with nothing
+        // typed, the most used lately before the rest, as Discord's
+        // "Frequently Used".
         found.sort_by_key(|(fit, _)| *fit);
+        if query.is_empty() {
+            let frequent = self.state.slash.used.frequent(crate::clock::now_ms());
+            found.sort_by_key(|(_, command)| {
+                frequent
+                    .iter()
+                    .position(|id| *id == command.command)
+                    .unwrap_or(usize::MAX)
+            });
+        }
         found.into_iter().map(|(_, command)| command).collect()
     }
 

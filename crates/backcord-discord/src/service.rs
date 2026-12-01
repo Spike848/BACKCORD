@@ -723,6 +723,9 @@ pub enum Live {
     /// The servers and channels this account used, as another client counted
     /// them; see [`crate::frecency`].
     PlacesUsed(Vec<(String, crate::frecency::Uses)>),
+    /// The app commands this account used, as another client counted them;
+    /// see [`crate::frecency::read_commands`].
+    CommandsUsed(Vec<(String, crate::frecency::Uses)>),
     /// The account's favourite emoji and the emoji it uses, as another
     /// client changed them; see [`crate::frecency::Emojis`].
     Emojis(crate::frecency::Emojis),
@@ -3794,6 +3797,13 @@ impl Discord {
     pub async fn places_used(&self) -> Result<Vec<(String, crate::frecency::Uses)>> {
         let settings = self.api.frecency_settings().await?;
         Ok(crate::frecency::read_places(&settings).unwrap_or_default())
+    }
+
+    /// The app commands this account used, and when, as Discord's clients
+    /// count them.
+    pub async fn commands_used(&self) -> Result<Vec<(String, crate::frecency::Uses)>> {
+        let settings = self.api.frecency_settings().await?;
+        Ok(crate::frecency::read_commands(&settings).unwrap_or_default())
     }
 
     /// Keeps `favorites` as the account's favourite GIFs, in place of the old.
