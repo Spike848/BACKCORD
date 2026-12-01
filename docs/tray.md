@@ -3,8 +3,12 @@
 Closing the window leaves BACKCORD running in the system tray: the session, a call, notifications, ringing and sounds go on. The
 tray icon is BACKCORD's logo in Yap's marigold, with a red dot cut into its
 corner while a mention or a DM waits unread, as Discord counts them. Clicking
-it opens the window. Its menu has Open BACKCORD, Disconnect during a call, and
-Quit.
+it opens the window. Its menu, as Discord's, has Open BACKCORD; with Discord
+online, Online, Idle, Do Not Disturb and Invisible, the status ticked (they set
+it as the account panel's menu does, Forever); Mute and Deafen, ticked while on,
+which toggle as the account panel's buttons do (in a call, or for the next one
+out of one); Disconnect during a call; Settings, which opens the window on
+Settings; and Quit. The labels follow BACKCORD's language.
 
 Settings → Advanced has "Close to tray", on unless turned off
 (`close_to_tray` in `layout.json`). Off, or with no tray to show the icon,
@@ -178,8 +182,9 @@ The bar is a cross-build and Wine (`scripts/build-windows`, see
 - the icon is crisp at 100%, 125%, 150% and 200% scaling, and its dot shows
   for an unread DM or a mention;
 - a left click opens the window, at its size and place, on the same
-  conversation; a right click shows Open BACKCORD, Disconnect in a call, and
-  Quit, which closes when clicking elsewhere;
+  conversation; a right click shows Open BACKCORD, the statuses with the
+  current one ticked, Mute, Deafen, Disconnect in a call, Settings and Quit,
+  which closes when clicking elsewhere;
 - a call keeps going with the window closed, and Disconnect ends it;
 - Task Manager's Memory column drops when the window closes, and stays down
   for a minute;

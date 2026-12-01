@@ -25,6 +25,65 @@ pub enum TrayChoice {
     Quit,
     /// A tray came or went, which decides what closing the window does.
     Available,
+    /// Mute or Deafen, toggled as the account panel's buttons toggle them.
+    Mute,
+    Deafen,
+    /// Open the window on Settings.
+    Settings,
+    /// Set the account's status.
+    Status(TrayStatus),
+}
+
+/// A status the tray's menu sets, as Discord's own tray offers them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayStatus {
+    Online,
+    Idle,
+    DoNotDisturb,
+    Invisible,
+}
+
+impl TrayStatus {
+    pub const ALL: [Self; 4] = [
+        Self::Online,
+        Self::Idle,
+        Self::DoNotDisturb,
+        Self::Invisible,
+    ];
+
+    /// Its name in Discord's presence, which `Action::SetStatus` takes.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Online => "online",
+            Self::Idle => "idle",
+            Self::DoNotDisturb => "dnd",
+            Self::Invisible => "invisible",
+        }
+    }
+
+    /// Its label, in the language BACKCORD shows.
+    pub fn label(self) -> &'static str {
+        backcord_iced_kit::i18n::tr(match self {
+            Self::Online => "Online",
+            Self::Idle => "Idle",
+            Self::DoNotDisturb => "Do Not Disturb",
+            Self::Invisible => "Invisible",
+        })
+    }
+}
+
+/// What the tray's icon and menu show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrayShown {
+    /// A mention or a DM waits unread: the icon has a dot.
+    pub unread: bool,
+    /// In a call: the menu offers Disconnect.
+    pub call: bool,
+    /// Mute and Deafen are on, in a call or for the next one.
+    pub muted: bool,
+    pub deafened: bool,
+    /// The account's status, with Discord online; the menu offers the others.
+    pub status: Option<TrayStatus>,
 }
 
 /// What the desktop said, for the window to act on.
@@ -83,8 +142,8 @@ pub const ABOUT: &str = "backcord:about";
 pub trait Tray {
     /// A tray shows the icon now, so the window can close into it.
     fn available(&self) -> bool;
-    /// The unread dot, and Disconnect in its menu during a call.
-    fn show(&self, unread: bool, call: bool);
+    /// The unread dot, and its menu's Disconnect, Mute, Deafen and status.
+    fn show(&self, shown: TrayShown);
 }
 
 /// Shows desktop notifications.

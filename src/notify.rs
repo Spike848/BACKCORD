@@ -195,11 +195,15 @@ mod linux {
             }
             let mut actions = vec!["default", "Open"];
             if buttons && alert.friend.is_some() {
-                actions.extend(["accept", "Accept", "ignore", "Ignore"]);
+                let tr = backcord_iced::tr;
+                actions.extend(["accept", tr("Accept"), "ignore", tr("Ignore")]);
             }
             if inline_reply && super::replies(&alert) {
-                actions.extend(["inline-reply", "Reply"]);
-                hints.insert("x-kde-reply-placeholder-text", Value::from("Reply"));
+                actions.extend(["inline-reply", backcord_iced::tr("Reply")]);
+                hints.insert(
+                    "x-kde-reply-placeholder-text",
+                    Value::from(backcord_iced::tr("Reply")),
+                );
             }
             let request = (
                 "BACKCORD",
@@ -322,13 +326,21 @@ mod linux {
 /// A toast's buttons: a friend request's Accept and Ignore, or a message's
 /// reply field with Reply, each brought to the running BACKCORD.
 #[cfg(any(windows, test))]
-fn toast_actions(alert: &Alert) -> &'static str {
+fn toast_actions(alert: &Alert) -> String {
+    let tr = |label| xml_text(backcord_iced::tr(label));
     if alert.friend.is_some() {
-        r#"<actions><action content="Accept" arguments="accept" activationType="foreground"/><action content="Ignore" arguments="ignore" activationType="foreground"/></actions>"#
+        format!(
+            r#"<actions><action content="{}" arguments="accept" activationType="foreground"/><action content="{}" arguments="ignore" activationType="foreground"/></actions>"#,
+            tr("Accept"),
+            tr("Ignore"),
+        )
     } else if replies(alert) {
-        r#"<actions><input id="reply" type="text" placeHolderContent="Reply"/><action content="Reply" arguments="reply" hint-inputId="reply" activationType="foreground"/></actions>"#
+        let reply = tr("Reply");
+        format!(
+            r#"<actions><input id="reply" type="text" placeHolderContent="{reply}"/><action content="{reply}" arguments="reply" hint-inputId="reply" activationType="foreground"/></actions>"#
+        )
     } else {
-        ""
+        String::new()
     }
 }
 

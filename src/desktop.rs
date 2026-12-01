@@ -118,8 +118,8 @@ impl backcord_iced::Tray for Tray {
         self.0.available()
     }
 
-    fn show(&self, unread: bool, call: bool) {
-        self.0.show(crate::tray::Shown { unread, call });
+    fn show(&self, shown: backcord_iced::TrayShown) {
+        self.0.show(shown);
     }
 }
 
@@ -156,6 +156,10 @@ impl backcord_iced::Desktop for Shell {
                 crate::tray::Choice::Disconnect => TrayChoice::Disconnect,
                 crate::tray::Choice::Quit => TrayChoice::Quit,
                 crate::tray::Choice::Available => TrayChoice::Available,
+                crate::tray::Choice::Mute => TrayChoice::Mute,
+                crate::tray::Choice::Deafen => TrayChoice::Deafen,
+                crate::tray::Choice::Settings => TrayChoice::Settings,
+                crate::tray::Choice::Status(status) => TrayChoice::Status(status),
             }));
         }))?;
         Some(Box::new(Tray(tray)))

@@ -401,6 +401,27 @@ impl App {
                 self.sync()
             }
             Heard::Tray(TrayChoice::Quit) => self.quit(),
+            Heard::Tray(TrayChoice::Mute) => {
+                let toggled = crate::account::update(self, crate::account::Event::Mute);
+                Task::batch([toggled, self.sync()])
+            }
+            Heard::Tray(TrayChoice::Deafen) => {
+                let toggled = crate::account::update(self, crate::account::Event::Deafen);
+                Task::batch([toggled, self.sync()])
+            }
+            Heard::Tray(TrayChoice::Status(status)) => {
+                self.client
+                    .dispatch(Action::SetStatus(status.key().to_owned()));
+                self.sync()
+            }
+            Heard::Tray(TrayChoice::Settings) => {
+                self.shell.token = desktop::desktop().tray_token();
+                let open = self.open_window();
+                Task::batch([
+                    open,
+                    self.update(Message::Settings(crate::settings::Event::Reopen)),
+                ])
+            }
             Heard::Tray(TrayChoice::Available) => {
                 let available = self
                     .shell
@@ -701,13 +722,26 @@ impl App {
             return;
         };
         let state = self.client.state();
-        tray.show(
-            state
+        let join = (
+            self.layout.unmute_on_join.unwrap_or(true),
+            self.layout.deafen_on_join,
+        );
+        tray.show(desktop::TrayShown {
+            unread: state
                 .rooms
                 .iter()
                 .any(|room| room.mentions > 0 || (room.direct && !room.muted && room.unread > 0)),
-            state.voice.active(),
-        );
+            call: state.voice.active(),
+            muted: self.account.shown_muted(join),
+            deafened: self.account.shown_deafened(join),
+            status: (state.discord_online && !state.preview && !cfg!(feature = "matrix"))
+                .then_some(match state.discord_presence.as_deref() {
+                    Some("idle") => desktop::TrayStatus::Idle,
+                    Some("dnd") => desktop::TrayStatus::DoNotDisturb,
+                    Some("invisible") => desktop::TrayStatus::Invisible,
+                    _ => desktop::TrayStatus::Online,
+                }),
+        });
     }
 
     /// After each change: the tray's icon, the alerts the core raised, and a
