@@ -3143,6 +3143,24 @@ impl Discord {
         self.api.remove_reaction(channel, id, emoji, user).await
     }
 
+    /// Removes every reaction to a message, or every one of `emoji`, in
+    /// the API's form, as a moderator.
+    pub async fn remove_reactions(
+        &self,
+        channel: &str,
+        id: &str,
+        emoji: Option<&str>,
+    ) -> Result<()> {
+        self.api.remove_reactions(channel, id, emoji).await
+    }
+
+    /// Removes a message's embeds for everyone, keeping its other flags.
+    pub async fn suppress_embeds(&self, channel: &str, id: &str, flags: u64) -> Result<()> {
+        self.api
+            .set_message_flags(channel, id, flags | crate::message::SUPPRESS_EMBEDS)
+            .await
+    }
+
     /// Adds or removes this account's reaction; `emoji` is in the API's form.
     pub async fn react(&self, channel: &str, id: &str, emoji: &str, add: bool) -> Result<()> {
         self.api.react(channel, id, emoji, add).await

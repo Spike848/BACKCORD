@@ -24,6 +24,8 @@ pub enum Layer {
     Inbox,
     Mfa,
     ConfirmDelete,
+    /// The question before removing a message's reactions or embeds.
+    AskMessage,
     /// A bot's select menu, over the app's form it may be on.
     SelectMenu,
     /// An app's form, unless its select menu is open over it.
@@ -83,10 +85,11 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 47] = [
+const LAYERS: [Layer; 48] = [
     Layer::Inbox,
     Layer::Mfa,
     Layer::ConfirmDelete,
+    Layer::AskMessage,
     Layer::SelectMenu,
     Layer::Modal,
     Layer::Viewer,
@@ -313,6 +316,7 @@ impl App {
             Layer::Inbox => self.inbox.is_some(),
             Layer::Mfa => self.client.app.mfa_prompt().is_some(),
             Layer::ConfirmDelete => state.confirm_delete.is_some(),
+            Layer::AskMessage => state.asked.is_some(),
             Layer::SelectMenu => state.select_menu.is_some(),
             Layer::Modal => state.interaction_modal.is_some() && state.select_menu.is_none(),
             Layer::Viewer => state.viewer.is_some() && self.win.menu.is_none(),
@@ -550,6 +554,10 @@ impl App {
     ) -> Task<Message> {
         match (layer, named) {
             (Layer::ConfirmDelete, _) => crate::dialogs::confirm_key(self, named),
+            (Layer::AskMessage, Some(key::Named::Escape | key::Named::Enter)) => {
+                let yes = named == Some(key::Named::Enter);
+                self.update(Message::Dialog(crate::dialogs::Event::Answer(yes)))
+            }
             (Layer::Viewer, _) => {
                 let mut cx = crate::ctx::cx!(self);
                 self.viewer.key(pressed, &mut cx)
@@ -701,6 +709,7 @@ impl App {
             Layer::AsideReply => crate::thread::update(self, crate::thread::Event::CancelReply),
             // These take Escape in their own key handlers (`layer_key`).
             Layer::ConfirmDelete
+            | Layer::AskMessage
             | Layer::Viewer
             | Layer::Switcher
             | Layer::LinkDialog

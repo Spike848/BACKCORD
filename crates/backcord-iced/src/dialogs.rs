@@ -25,6 +25,9 @@ pub enum Event {
     CancelDelete,
     /// The question before a masked link: visit it, or go back.
     Leave(bool),
+    /// The question before removing a message's reactions or embeds:
+    /// yes, or no.
+    Answer(bool),
 }
 
 /// What each answer does.
@@ -39,6 +42,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
         Event::Leave(visit) => leave(app, visit),
+        Event::Answer(yes) => {
+            app.client.dispatch(Action::AnswerAboutMessage(yes));
+            Task::batch([app.sync(), crate::composer::refocus(app)])
+        }
     }
 }
 
@@ -139,6 +146,77 @@ pub fn delete_view(focus: bool, cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         body.into(),
         CONFIRM_WIDTH,
         Message::Dialog(Event::CancelDelete),
+    ))
+}
+
+/// The question before removing a message's reactions or embeds for
+/// everyone, in Discord's words: Yes and No for reactions, Cancel and
+/// Remove All Embeds for embeds, with the tip that Shift skips it. Escape
+/// says no, Enter yes; a click on the dimmed window says no.
+pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
+    use backcord_core::application::MessageAsk;
+    use backcord_iced_kit::i18n::tr;
+    let asked = cx.state.asked.as_ref()?;
+    let theme = cx.look.theme;
+    let (title, question, no, yes) = match &asked.ask {
+        MessageAsk::RemoveAllReactions => (
+            tr("Remove All Reactions"),
+            tr("Are you sure you want to remove all reactions from this message?"),
+            tr("No"),
+            tr("Yes"),
+        ),
+        MessageAsk::RemoveReactions(_) => (
+            tr("Remove Reactions for Emoji"),
+            tr(
+                "Are you sure you want to remove all of the reactions for this emoji from this message?",
+            ),
+            tr("No"),
+            tr("Yes"),
+        ),
+        MessageAsk::RemoveEmbeds => (
+            tr("Remove All Embeds"),
+            tr("This will remove all embeds on this message for everyone."),
+            tr("Cancel"),
+            tr("Remove All Embeds"),
+        ),
+    };
+    let mut body = column![
+        text(title).size(20).font(BOLD).color(theme.text),
+        text(question).size(16).color(theme.secondary),
+    ]
+    .spacing(12)
+    .padding(16);
+    if asked.ask == MessageAsk::RemoveEmbeds {
+        body = body.push(
+            text(tr("Hold shift when clearing embeds to skip this modal."))
+                .size(14)
+                .color(theme.faint),
+        );
+    }
+    body = body.push(
+        row![
+            Space::new().width(Length::Fill),
+            action(
+                theme,
+                no,
+                Kind::Ghost,
+                Some(Message::Dialog(Event::Answer(false)))
+            ),
+            action(
+                theme,
+                yes,
+                Kind::Danger,
+                Some(Message::Dialog(Event::Answer(true)))
+            )
+            .ring(true),
+        ]
+        .spacing(8),
+    );
+    Some(dialog(
+        theme,
+        body.into(),
+        CONFIRM_WIDTH,
+        Message::Dialog(Event::Answer(false)),
     ))
 }
 

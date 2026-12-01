@@ -1110,6 +1110,7 @@ impl Application {
         self.state.voice_chat = chat;
         self.state.confirm_delete = None;
         self.state.confirm_end_poll = None;
+        self.state.asked = None;
         self.state.poll_draft = None;
         self.state.forwarding = None;
         self.state.viewer = None;
@@ -1299,6 +1300,7 @@ impl Application {
         self.state.selected = None;
         self.state.confirm_delete = None;
         self.state.confirm_end_poll = None;
+        self.state.asked = None;
         self.state.poll_draft = None;
         self.state.forwarding = None;
         self.state.viewer = None;

@@ -192,13 +192,36 @@ pub(super) fn embed<'a>(
     });
     let shown = row![controls::bar(bar_ink, EMBED_BAR, Length::Fill), body].height(Length::Shrink);
     let edge = line.unwrap_or(ground);
+    let card: Element<'a, Message> = container(shown)
+        .max_width(EMBED_WIDTH)
+        .clip(true)
+        .style(move |_| rounded(edge, 4))
+        .into();
+    // The author, or a moderator, may remove its embeds: an X at its top
+    // right while the pointer is on it, as in Discord.
+    let pointed = ctx.pointed.message.as_deref() == Some(message.item.as_str());
+    let card = if pointed && ctx.app.removes_embeds(&message.item) {
+        let remove = ctx
+            .look
+            .icon_button(
+                crate::pictures::Icon::X,
+                backcord_iced_kit::i18n::tr("Remove All Embeds"),
+                Message::Timeline(crate::timeline::Event::RemoveEmbeds(message.item.clone())),
+            )
+            .size(24.0, 14);
+        iced::widget::hover(
+            card,
+            container(remove)
+                .max_width(EMBED_WIDTH)
+                .width(Length::Fill)
+                .align_x(iced::Alignment::End)
+                .padding(4),
+        )
+    } else {
+        card
+    };
     // Discord leaves 3px under an embed, measured against its next message.
-    container(
-        container(shown)
-            .max_width(EMBED_WIDTH)
-            .clip(true)
-            .style(move |_| rounded(edge, 4)),
-    )
-    .padding(Padding::ZERO.top(4).bottom(3))
-    .into()
+    container(card)
+        .padding(Padding::ZERO.top(4).bottom(3))
+        .into()
 }

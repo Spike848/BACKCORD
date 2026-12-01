@@ -202,7 +202,13 @@ slash command, where one may write, is written in the composer
 - A message's menu, on a right click or More: the
   four reactions used most, Add reaction, View Reactions, Edit, Reply,
   Forward, Copy text, Copy selection, End Poll Now (asked about in the poll's card), Pin or
-  Unpin, Mark Unread, Copy Message Link, Delete and Copy Message ID.
+  Unpin, Mark Unread, Copy Message Link, for a moderator Remove
+  Reactions (a submenu of its reactions) and Remove All Reactions, Delete
+  and Copy Message ID. Removing reactions, and the X at the top right of
+  an embed under the pointer (its author's or a moderator's, which
+  removes the message's embeds), ask first over the dimmed window in
+  Discord's words (`dialogs::ask_view`), Yes and No or Cancel and Remove
+  All Embeds; Escape says no, Enter yes, and Shift on the X skips it.
   A right click on a link in its text adds Copy Link and Open Link, with
   the web address the link goes to, which a masked link's words don't say;
   a mention or one of BACKCORD's own links adds none.

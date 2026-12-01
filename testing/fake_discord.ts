@@ -136,6 +136,12 @@
 // MESSAGE_ACK sends back with `manual`.
 // POST /_control/react makes Carol add or take back a reaction on the newest
 // message in #general.
+// A moderator's DELETE of a message's reactions, all or one emoji's, sends
+// MESSAGE_REACTION_REMOVE_ALL or _EMOJI; GET /_control/reaction-clears lists
+// each, as "message emoji" ("all" for every one). A PATCH of a message's
+// flags alone (Remove All Embeds) is its author's or a moderator's, and
+// takes only SUPPRESS_EMBEDS, which empties its embeds; GET
+// /_control/flag-edits lists each, as "message flags".
 // POST /_control/poll makes Bob post a poll in #general that Carol and Dave
 // voted in, for one answer, or with ?multi several; with ?alice it's Alice's,
 // and with ?closed its time ran out. It answers with the message's id. POST
@@ -1597,7 +1603,7 @@ function wireMessage(message: Message, origin: string, nested = false): Record<s
     channel_id: message.channel,
     author: wireUser(message.author),
     attachments: message.files.map((file) => wireAttachment(file, origin)),
-    embeds: message.embeds?.(origin) ?? [],
+    embeds: (message.flags ?? 0) & 4 ? [] : message.embeds?.(origin) ?? [],
     mentions,
     mention_roles: mayMention ? [...message.content.matchAll(/<@&(\d+)>/g)].map((match) => match[1]) : [],
     pinned: pins.get(message.channel)?.some((pin) => pin.message === message) ?? false,
@@ -2226,6 +2232,12 @@ const polls: unknown[] = [];
 /** Each reaction a moderator removed, as GET /_control/reactor-removals lists
  *  them: the message, the emoji and the user. */
 const reactorRemovals: string[] = [];
+/** Each clearing of a message's reactions, as GET /_control/reaction-clears
+ *  lists them: the message and the emoji, or "all". */
+const reactionClears: string[] = [];
+/** Each PATCH of a message's flags alone, as GET /_control/flag-edits lists
+ *  them: the message and its flags then. */
+const flagEdits: string[] = [];
 /** Each search of a channel's threads, as GET /_control/thread-searches lists them. */
 const threadSearches: string[] = [];
 /** Each time Alice joined or left a thread, as GET /_control/thread-members
@@ -7531,11 +7543,22 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (method === "DELETE" && (message.type === 3 || message.type === 21)) {
       return json({ message: "Cannot execute action on a system message", code: 50021 }, 400);
     }
-    const others = method === "DELETE" && !privates.has(message.channel) && aliceMay(13);
+    // A PATCH of its flags alone removes its embeds: its author's or a
+    // moderator's to make.
+    const patch: any = method === "PATCH" ? await req.clone().json().catch(() => ({})) : {};
+    const flagsOnly = method === "PATCH" && Object.keys(patch).length === 1 && "flags" in patch;
+    const others = (method === "DELETE" || flagsOnly) && !privates.has(message.channel) && aliceMay(13);
     if (message.author.id !== ALICE && !others) {
       return method === "PATCH"
         ? json({ message: "Cannot edit a message authored by another user", code: 50005 }, 403)
         : json({ message: "Missing Permissions", code: 50013 }, 403);
+    }
+    if (flagsOnly) {
+      // Only SUPPRESS_EMBEDS may change.
+      message.flags = ((message.flags ?? 0) & ~4) | (Number(patch.flags) & 4);
+      flagEdits.push(`${message.id} ${message.flags}`);
+      dispatch("MESSAGE_UPDATE", dispatched(message, origin));
+      return json(wireMessage(message, origin));
     }
     if (method === "PATCH") {
       const body: any = await req.json();
@@ -7562,6 +7585,27 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       dispatch("MESSAGE_DELETE", { id: message.id, channel_id: message.channel, ...guildOf(message.channel) });
       return empty();
     }
+  }
+
+  // A moderator removing every reaction, or every one of an emoji.
+  if (method === "DELETE" && (m = path.match(/^\/channels\/(\d+)\/messages\/(\d+)\/reactions(?:\/([^/]+))?$/))) {
+    const message = byId.get(m[2]!);
+    if (!message || message.channel !== m[1]) return notFound("Unknown Message", 10008);
+    if (privates.has(message.channel) || !aliceMay(13)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    const where = { channel_id: message.channel, message_id: message.id, ...guildOf(message.channel) };
+    if (m[3]) {
+      const [name, id = null] = decodeURIComponent(m[3]).split(":");
+      const reaction = message.reactions.find((r) => r.name === name && r.id === id);
+      if (!reaction) return notFound("Unknown Emoji", 10014);
+      message.reactions.splice(message.reactions.indexOf(reaction), 1);
+      reactionClears.push(`${message.id} ${name}`);
+      dispatch("MESSAGE_REACTION_REMOVE_EMOJI", { ...where, emoji: { id, name } });
+    } else {
+      message.reactions = [];
+      reactionClears.push(`${message.id} all`);
+      dispatch("MESSAGE_REACTION_REMOVE_ALL", where);
+    }
+    return empty();
   }
 
   // A moderator removing someone's reaction: /{emoji}/{type}/{user}.
@@ -9591,7 +9635,7 @@ const GENERIC_CONTROLS = new Set([
   "voice-identifies", "voice-changes", "call-audio", "call-video", "voice-link", "voice-drop", "voice-move", "voice-kick",
   "stream-move", "sessions", "other-session", "cookies", "list-requests", "audit-log", "slow", "gateway-reconnect", "qr-scan",
   "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
-  "reactor-removals", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
+  "reactor-removals", "reaction-clears", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds",
   "devices", "account-changes", "account-state", "totp-code", "linked-state",
 ]);
@@ -10775,6 +10819,12 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/reactor-removals") {
       return Response.json(reactorRemovals);
+    }
+    if (req.method === "GET" && path === "/_control/reaction-clears") {
+      return Response.json(reactionClears);
+    }
+    if (req.method === "GET" && path === "/_control/flag-edits") {
+      return Response.json(flagEdits);
     }
     if (req.method === "GET" && path === "/_control/searches") {
       return Response.json(searches);

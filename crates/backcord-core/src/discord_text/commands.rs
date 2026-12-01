@@ -166,6 +166,8 @@ pub fn command(
         | Command::EndPoll { room, .. }
         | Command::Voters { room, .. }
         | Command::RemoveReactor { room, .. }
+        | Command::RemoveReactions { room, .. }
+        | Command::SuppressEmbeds { room, .. }
         | Command::Delete { room, .. }
         | Command::Pin { room, .. }
         | Command::Retry { room, .. }
@@ -350,6 +352,10 @@ pub fn command(
         Command::RemoveReactor {
             item, key, user, ..
         } => channel.remove_reactor(discord, done, &item, &key, user),
+        Command::RemoveReactions { item, key, .. } => {
+            channel.remove_reactions(discord, done, &item, key.as_deref());
+        }
+        Command::SuppressEmbeds { item, .. } => channel.suppress_embeds(discord, done, &item),
         Command::Delete { item, .. } => channel.delete(discord, done, &item),
         Command::Pin { item, pinned, .. } => channel.pin(discord, done, &item, pinned),
         Command::Retry { item, .. } => {

@@ -1135,6 +1135,70 @@ impl OpenChannel {
         });
     }
 
+    /// Removes every reaction to `item`, or every one with `key`, as a
+    /// moderator.
+    pub fn remove_reactions(
+        &self,
+        discord: &Discord,
+        done: &UnboundedSender<Done>,
+        item: &str,
+        key: Option<&str>,
+    ) {
+        let Some(message) =
+            sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
+        else {
+            return;
+        };
+        let emoji = match key {
+            Some(key) => match message
+                .reactions
+                .iter()
+                .find(|reaction| reaction.key == key)
+            {
+                Some(reaction) => Some(reaction.emoji.clone()),
+                None => return,
+            },
+            None => None,
+        };
+        let (discord, done) = (discord.clone(), done.clone());
+        let (room, channel, id) = (self.room.clone(), self.channel.clone(), message.id.clone());
+        tokio::spawn(async move {
+            if let Err(error) = discord
+                .remove_reactions(&channel, &id, emoji.as_deref())
+                .await
+            {
+                let _ = done.send(Done::Failed {
+                    room,
+                    message: format!("Couldn't remove the reactions: {error}"),
+                });
+            }
+        });
+    }
+
+    /// Removes `item`'s embeds for everyone.
+    pub fn suppress_embeds(&self, discord: &Discord, done: &UnboundedSender<Done>, item: &str) {
+        let Some(message) =
+            sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
+        else {
+            return;
+        };
+        let (discord, done) = (discord.clone(), done.clone());
+        let (room, channel, id, flags) = (
+            self.room.clone(),
+            self.channel.clone(),
+            message.id.clone(),
+            message.flags,
+        );
+        tokio::spawn(async move {
+            if let Err(error) = discord.suppress_embeds(&channel, &id, flags).await {
+                let _ = done.send(Done::Failed {
+                    room,
+                    message: format!("Couldn't remove the embeds: {error}"),
+                });
+            }
+        });
+    }
+
     /// Who reacted to `item` with `key`: a page of them, as
     /// [`Event::Reactors`].
     pub fn reactors(

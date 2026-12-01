@@ -574,3 +574,38 @@ fn a_store_button_on_a_bots_message_without_its_app_opens_the_bots_store() {
         "the bot's store"
     );
 }
+
+#[test]
+fn the_question_before_removing_reactions_or_embeds_says_discords_words() {
+    use backcord_core::application::{Asked, MessageAsk};
+    let (mut app, _folder) = preview();
+    let ask = |app: &mut crate::app::App, ask: MessageAsk| {
+        change(app, |state| {
+            state.asked = Some(Asked {
+                item: "i0".into(),
+                ask,
+            });
+        });
+    };
+    ask(&mut app, MessageAsk::RemoveAllReactions);
+    assert!(shows(
+        &app,
+        "Are you sure you want to remove all reactions from this message?"
+    ));
+    assert!(shows(&app, "Yes") && shows(&app, "No"));
+    // Escape says no.
+    let _ = app.update(crate::app::Message::Key(
+        keyboard::Key::Named(key::Named::Escape),
+        keyboard::Modifiers::default(),
+    ));
+    assert!(app.client.state().asked.is_none());
+    ask(&mut app, MessageAsk::RemoveEmbeds);
+    assert!(shows(
+        &app,
+        "This will remove all embeds on this message for everyone."
+    ));
+    assert!(shows(
+        &app,
+        "Hold shift when clearing embeds to skip this modal."
+    ));
+}

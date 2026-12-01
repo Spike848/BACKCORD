@@ -2744,6 +2744,18 @@ pub enum Command {
         key: String,
         user: String,
     },
+    /// Remove every reaction to a Discord message, or with `key` every one
+    /// of that reaction, as a moderator.
+    RemoveReactions {
+        room: String,
+        item: String,
+        key: Option<String>,
+    },
+    /// Remove a Discord message's embeds for everyone.
+    SuppressEmbeds {
+        room: String,
+        item: String,
+    },
     Delete {
         room: String,
         item: String,
@@ -5433,6 +5445,8 @@ impl Command {
             | Command::EndPoll { room, .. }
             | Command::Voters { room, .. }
             | Command::RemoveReactor { room, .. }
+            | Command::RemoveReactions { room, .. }
+            | Command::SuppressEmbeds { room, .. }
             | Command::Delete { room, .. }
             | Command::Pin { room, .. }
             | Command::Retry { room, .. }

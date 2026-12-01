@@ -361,6 +361,9 @@ pub enum Event {
     RowLink(String),
     /// A code block's Copy: its code to the clipboard.
     CopyCode(String),
+    /// The X over a message's embeds, by its item: asked first, unless
+    /// Shift is held.
+    RemoveEmbeds(String),
     /// The pointer came onto a reaction chip or left it, and its tooltip
     /// fell due.
     PointReaction(String, String, bool),
@@ -443,6 +446,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             None => Task::none(),
         },
         Event::CopyCode(code) => iced::clipboard::write(code),
+        Event::RemoveEmbeds(item) => {
+            let ask = backcord_core::application::MessageAsk::RemoveEmbeds;
+            app.client.dispatch(if app.modifiers.shift() {
+                Action::ActOnMessage { item, ask }
+            } else {
+                Action::AskAboutMessage { item, ask }
+            });
+            Task::batch([
+                app.sync(),
+                iced::widget::operation::focus(crate::app::NOBODY),
+            ])
+        }
         Event::RowLink(link) => {
             app.timeline.pressed_link = Some((link, app.pressed.get()));
             Task::none()

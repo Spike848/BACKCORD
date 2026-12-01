@@ -202,7 +202,11 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::OpenMediaLink => Fold::Media,
         MenuAct::CopyTextLink | MenuAct::OpenTextLink => Fold::Link,
         MenuAct::CopyLink | MenuAct::CopyId => Fold::Copy,
-        MenuAct::Delete | MenuAct::DeleteNow | MenuAct::Forget => Fold::Bottom,
+        MenuAct::Delete
+        | MenuAct::DeleteNow
+        | MenuAct::Forget
+        | MenuAct::RemoveReactions
+        | MenuAct::RemoveAllReactions => Fold::Bottom,
         _ => Fold::More,
     }
 }

@@ -604,7 +604,9 @@ impl Matrix {
                 });
             }
             // BACKCORD removes others' Matrix reactions only as Discord's.
-            Command::RemoveReactor { .. } => {}
+            Command::RemoveReactor { .. }
+            | Command::RemoveReactions { .. }
+            | Command::SuppressEmbeds { .. } => {}
             // BACKCORD shows only Discord's polls.
             Command::Vote { .. }
             | Command::SendPoll { .. }

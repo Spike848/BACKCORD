@@ -119,6 +119,8 @@ Are you sure you want to delete 	Vuoi davvero eliminare
 Are you sure you want to delete this message?	Vuoi davvero eliminare questo messaggio?
 Are you sure you want to go?	Vuoi davvero andare via?
 Are you sure you want to make {name} the owner of {group}? You will no longer be able to remove people from it or give it away.	Vuoi davvero rendere {name} proprietario di {group}? Non potrai più rimuovere persone dal gruppo né cederlo.
+Are you sure you want to remove all of the reactions for this emoji from this message?	Vuoi davvero rimuovere da questo messaggio tutte le reazioni con questa emoji?
+Are you sure you want to remove all reactions from this message?	Vuoi davvero rimuovere tutte le reazioni da questo messaggio?
 Are you sure you want to remove {name} from {group}?	Vuoi davvero rimuovere {name} da {group}?
 As BACKCORD starts, what changed while it was closed.	All'avvio di BACKCORD, ciò che è cambiato mentre era chiuso.
 Attach files	Allega file
@@ -676,6 +678,8 @@ Remove From Group	Rimuovi dal gruppo
 Remove Icon	Rimuovi icona
 Remove Keybind	Rimuovi scorciatoia
 Remove Reaction	Rimuovi reazione
+Remove Reactions	Rimuovi reazioni
+Remove Reactions for Emoji	Rimuovi le reazioni per l'emoji
 Remove answer	Rimuovi risposta
 Remove friend	Rimuovi amico
 Remove from channel list	Rimuovi dall'elenco dei canali
@@ -885,6 +889,7 @@ This one only shows in Discord for now.	Per ora questo si vede solo su Discord.
 This progress bar will display in your channel list, attached to your server name (or server banner if you have one set).	Questa barra di avanzamento comparirà nell'elenco dei canali, sotto il nome del server (o il banner del server, se ne hai uno).
 This role is automatically managed by an integration.	Questo ruolo è gestito automaticamente da un'integrazione.
 This will determine whether members who have not explicitly set their notification settings receive a notification for every message sent in this server or not.	Questo stabilisce se i membri che non hanno impostato le notifiche ricevono una notifica per ogni messaggio inviato in questo server.
+This will remove all embeds on this message for everyone.	Questa azione rimuoverà tutti gli embed da questo messaggio per tutti.
 This will transfer ownership of 	Questo trasferirà la proprietà di 
 This wishlist is private.	Questa lista dei desideri è privata.
 Threads	Thread
@@ -2852,6 +2857,7 @@ Set the gradient to [{}]	Ha impostato il gradiente su [{}]
 Set the gradient to [{}] 	Ha impostato il gradiente su [{}] 
 Hoisted	Mostrato separatamente
 Hoisted 	Mostrato separatamente 
+Hold shift when clearing embeds to skip this modal.	Tieni premuto Maiusc mentre rimuovi gli embed per saltare questa finestra.
 Not hoisted	Non mostrato separatamente
 Not hoisted 	Non mostrato separatamente 
 Mentionable	Menzionabile
@@ -4329,6 +4335,8 @@ PASSWORD AND AUTHENTICATION	PASSWORD E AUTENTICAZIONE
 Change Password	Cambia password
 View Backup Codes	Mostra codici di backup
 Remove 2FA	Rimuovi 2FA
+Remove All Embeds	Rimuovi tutti gli embed
+Remove All Reactions	Rimuovi tutte le reazioni
 Two-factor authentication is on: signing in and changing what Discord protects asks for a code from your authenticator app.	L'autenticazione a due fattori è attiva: per accedere e per cambiare ciò che Discord protegge serve un codice della tua app di autenticazione.
 Enable Authenticator App	Attiva app di autenticazione
 Two-factor authentication is off. An authenticator app adds a code to your password, so your account stays yours if your password leaks.	L'autenticazione a due fattori è disattivata. Un'app di autenticazione aggiunge un codice alla password, così il tuo account resta tuo anche se la password viene scoperta.
