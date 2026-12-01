@@ -175,8 +175,16 @@ The sections:
   intensity, which the preview's speaking ring and tile glow with. Reset
   puts the theme's own neon back and Phoenix animations on.
 - **Window**: on Windows, **Window corner roundness** (the preview's own
-  frame takes it), and the **Dynamic Island**'s switch, with its style,
-  sliders and colours under More options while it's on; the island's
+  frame takes it), a radius of 0 to 16 px. While BACKCORD draws its own
+  title bar the window's corners are cut to it by a window region
+  (`src/window_corners.rs`), made again as the window changes size, state
+  or monitor scale, and square while it's maximized or full screen:
+  Windows 11 leaves a window without its frame square, takes no radius of
+  its own, and can have its rounding turned off for the whole desktop.
+  The region's edge isn't smoothed. With Windows' title bar, Windows 11
+  rounds the window by the nearest it draws: square, 4 px or 8 px. And
+  the **Dynamic Island**'s switch, with its style, sliders and colours
+  under More options while it's on; the island's
   corners and border read in px. Reset puts the window's corners and the
   island's look back; whether it shows stays. Glow speed moves only on the
   island itself, and says so.

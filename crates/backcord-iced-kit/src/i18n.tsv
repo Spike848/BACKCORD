@@ -5265,6 +5265,7 @@ Profile card blur (0 off)	Sfocatura delle schede profilo (0 disattivata)
 The same, behind profile cards.	Lo stesso, dietro le schede profilo.
 Window corner roundness	Arrotondamento degli angoli della finestra
 As Windows 11 draws them: 0 square, 4 a little round, 8 round.	Come li disegna Windows 11: 0 squadrati, 4 poco arrotondati, 8 arrotondati.
+0 square, 16 roundest. Square while the window is maximized or full screen.	0 squadrati, 16 i più arrotondati. Squadrati quando la finestra è ingrandita o a schermo intero.
 Hide controls	Nascondi controlli
 Show controls	Mostra controlli
 Advanced mode	Modalità avanzata

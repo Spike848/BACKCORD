@@ -417,25 +417,26 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     }
 }
 
-/// Appearance's window corners, in pixels, as the nearest of the three
-/// Windows 11 draws: 0 square, 4 small, 8 round.
+/// The roundest Appearance's window corners go, in pixels.
+pub const WINDOW_CORNERS: u32 = 16;
+
+/// Appearance's window corners: their radius in pixels, up to
+/// [`WINDOW_CORNERS`].
 pub fn window_corners(pixels: u32) -> u8 {
-    match pixels {
-        0..=1 => 0,
-        2..=5 => 4,
-        _ => 8,
-    }
+    pixels.min(WINDOW_CORNERS) as u8
 }
 
 /// The window's corners as Appearance says (as the desktop draws them
-/// while unset), given to the window by the desktop.
+/// while unset), given to the window by the desktop, which cuts them to
+/// the radius while BACKCORD draws its own title bar.
 pub fn round_window(app: &App) -> Task<Message> {
     let Some(id) = app.shell.window else {
         return Task::none();
     };
     let corners = app.layout.prefs.window_corners;
+    let own_title_bar = app.shell.own_title_bar;
     iced::window::run(id, move |window| {
-        crate::desktop::desktop().round_window(window, corners);
+        crate::desktop::desktop().round_window(window, corners, own_title_bar);
     })
     .discard()
 }

@@ -216,23 +216,31 @@ impl backcord_iced::Desktop for Shell {
         let _ = window;
     }
 
-    fn round_window(&self, window: &dyn backcord_iced::Window, corners: Option<u8>) {
+    fn round_window(
+        &self,
+        window: &dyn backcord_iced::Window,
+        corners: Option<u8>,
+        own_title_bar: bool,
+    ) {
         #[cfg(windows)]
         if let Some(window) = win32(window) {
             use windows_sys::Win32::Graphics::Dwm::{
                 DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND, DWMWCP_ROUND,
                 DWMWCP_ROUNDSMALL, DwmSetWindowAttribute,
             };
-            // Windows 11 rounds a window by one of three: square, small
-            // (4 px) or round (8 px), antialiased, kept as it's resized
-            // and dropped while it's maximized. A region cut round would
-            // take any radius, but jagged, and on Windows 10 too.
-            let preference = match corners {
-                None => DWMWCP_DEFAULT,
-                Some(0..=1) => DWMWCP_DONOTROUND,
-                Some(2..=5) => DWMWCP_ROUNDSMALL,
-                Some(_) => DWMWCP_ROUND,
+            // Without its frame Windows 11 leaves the window square, and
+            // it rounds none where its rounding is turned off: a region
+            // cuts the corners to any radius there (src/window_corners.rs),
+            // with Windows' own rounding off so they aren't rounded twice.
+            // With its frame, Windows 11 rounds it by one of three:
+            // square, small (4 px) or round (8 px), antialiased.
+            let preference = match (corners, own_title_bar) {
+                (None, _) => DWMWCP_DEFAULT,
+                (Some(_), true) | (Some(0..=1), false) => DWMWCP_DONOTROUND,
+                (Some(2..=5), false) => DWMWCP_ROUNDSMALL,
+                (Some(_), false) => DWMWCP_ROUND,
             };
+            crate::window_corners::round(window, corners.filter(|_| own_title_bar));
             // SAFETY: the handle is the window's, alive while iced runs
             // this; the attribute is read from the i32 passed, of its size.
             let result = unsafe {
@@ -250,7 +258,7 @@ impl backcord_iced::Desktop for Shell {
             }
         }
         #[cfg(not(windows))]
-        let _ = (window, corners);
+        let _ = (window, corners, own_title_bar);
     }
 
     fn window_place(&self, window: &dyn backcord_iced::Window) -> Option<[i32; 2]> {

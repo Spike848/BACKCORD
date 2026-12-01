@@ -1788,9 +1788,10 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// Appearance's window corners: how round Windows 11 draws the
-    /// window's own, as the nearest of its square, small and round. Unset,
-    /// as Windows draws them: round with its title bar, square without.
+    /// Appearance's window corners: their radius, cut by the desktop while
+    /// BACKCORD draws its own title bar, and as the nearest of Windows 11's
+    /// square, small and round with Windows' frame. Unset, as Windows draws
+    /// them: round with its title bar, square without.
     pub(super) fn window_corners_slider(self) -> Element<'a, Message> {
         if !cfg!(windows) {
             return Space::new().into();
@@ -1807,7 +1808,7 @@ impl<'a> Page<'a> {
             crate::controls::slider(
                 backcord_iced_kit::i18n::tr("Window corner roundness"),
                 value,
-                8,
+                crate::window_bar::WINDOW_CORNERS,
                 move |value| pref(value, false),
             )
             .on_release(pref(value, true))
@@ -1816,9 +1817,15 @@ impl<'a> Page<'a> {
             .view(theme),
             form::note(
                 theme,
-                backcord_iced_kit::i18n::tr(
-                    "As Windows 11 draws them: 0 square, 4 a little round, 8 round.",
-                ),
+                if self.cx.own_title_bar {
+                    backcord_iced_kit::i18n::tr(
+                        "0 square, 16 roundest. Square while the window is maximized or full screen.",
+                    )
+                } else {
+                    backcord_iced_kit::i18n::tr(
+                        "As Windows 11 draws them: 0 square, 4 a little round, 8 round.",
+                    )
+                },
             ),
         ]
         .spacing(8)
