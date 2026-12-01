@@ -164,6 +164,22 @@ asks the gateway for. It saves with:
   the member's roles, and refuses, "BACKCORD doesn't know that member's
   roles yet. Try again.", if it still doesn't know them.
 
+### View Server As Role
+
+A role's More menu has View Server As Role (`RoleInput::ViewAs`), for
+someone with Manage Roles and nothing unsaved. The settings close and the
+server shows as someone holding only that role would see it (only
+@everyone's permissions, for @everyone): its channels, what may be sent,
+dragged and managed, worked out as ever but with this account holding
+that role alone and not owning the server (`Application::viewed_as`,
+`core/application/view_as.rs`). A bar over the conversation says "You are
+viewing this server as 1 role." (or "as @everyone."), and Back to Roles
+Settings stops it and opens Roles again. As in Discord's client nothing is
+sent: it's this computer's alone, and snapshots that come meanwhile are
+viewed the same way. Unlike Discord's, the bar has no Select Roles to view
+as several roles at once, and this account's own overwrites on a channel
+still apply.
+
 ## Emoji
 
 Emoji lists the server's custom emoji from `GET /guilds/{id}/emojis`, in

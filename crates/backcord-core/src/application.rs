@@ -51,6 +51,7 @@ mod oauth;
 mod permissions_viewer;
 mod picks;
 mod place_search;
+mod view_as;
 pub use picks::Picked;
 mod new_server;
 mod places;
@@ -156,6 +157,7 @@ pub use threads::{
     NewThread, THREAD_NAME_LIMIT, ThreadFrom, ThreadList, ThreadSearch, ThreadSections,
     default_thread_name,
 };
+pub use view_as::ViewAs;
 
 use calls::call_sounds;
 use compose::has_markdown;
@@ -652,6 +654,9 @@ pub struct AppState {
     /// Asks about a channel that can't be dragged, as Discord's client
     /// does for a pinned one or while only the channels followed show.
     pub reorder_ask: Option<ReorderAsk>,
+    /// The Discord server viewed as some of its roles, from a role's menu
+    /// on Roles, until the bar's Back to Roles Settings.
+    pub view_as: Option<ViewAs>,
     /// The editor of this account's Discord profile, its main one or one
     /// server's, while it's open; its pictures go when it closes.
     pub profile_editor: Option<ProfileEditor>,
@@ -2406,6 +2411,9 @@ pub enum Action {
     /// Take Me There.
     AskReorder(String),
     AnswerReorder(bool),
+    /// Stop viewing a Discord server as some of its roles and go back to
+    /// Roles in its settings.
+    StopViewingAs,
     /// Add a Discord server's channel or category, by its room id, to the
     /// channel list that shows only those this account follows, or remove
     /// it with `follow` false.
@@ -3041,6 +3049,10 @@ pub struct Application {
     matrix_servers: Vec<Arc<ChatServer>>,
     #[cfg(feature = "discord")]
     discord: Option<Arc<backcord_discord::service::Snapshot>>,
+    /// Discord's latest snapshot as it came, before `AppState::view_as`
+    /// changed what `discord` holds.
+    #[cfg(feature = "discord")]
+    discord_real: Option<Arc<backcord_discord::service::Snapshot>>,
     /// Discord's lists, made from `discord`.
     #[cfg(feature = "discord")]
     discord_index: discord::Index,
@@ -4680,6 +4692,7 @@ impl Application {
             Action::AnswerMoveSync(sync) => self.answer_move_sync(sync),
             Action::AskReorder(room) => self.ask_reorder(room),
             Action::AnswerReorder(go) => self.answer_reorder(go),
+            Action::StopViewingAs => self.stop_viewing_as(),
             Action::FollowChannel { room, follow } => self.follow_channel(room, follow),
             Action::ShowAllChannels { server, show } => self.show_all_channels(server, show),
             Action::JoinThread {
@@ -5544,6 +5557,8 @@ impl Application {
             }
             #[cfg(feature = "discord")]
             Event::Discord(snapshot) => {
+                self.discord_real = Some(Arc::clone(&snapshot));
+                let snapshot = self.viewed_as(snapshot);
                 let mut effects = self.show_snapshot(snapshot);
                 effects.extend(self.send_pending_voice());
                 return effects;

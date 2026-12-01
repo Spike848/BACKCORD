@@ -653,3 +653,25 @@ fn a_channel_that_cant_be_dragged_says_why_as_discords_client_does() {
     });
     assert!(app.client.state().reorder_ask.is_none());
 }
+
+#[test]
+fn viewing_a_server_as_a_role_says_so_until_back_to_roles_settings() {
+    use backcord_core::application::ViewAs;
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    super::change(&mut app, |state| {
+        state.view_as = Some(ViewAs {
+            server: "discord:10".into(),
+            roles: vec!["20".into()],
+        });
+    });
+    assert!(super::shows(&app, "You are viewing this server as 1 role."));
+    super::interact(&mut app, |ui| {
+        ui.click("Back to Roles Settings")
+            .expect("the bar's button");
+    });
+    assert!(app.client.state().view_as.is_none());
+    assert!(!super::shows(
+        &app,
+        "You are viewing this server as 1 role."
+    ));
+}

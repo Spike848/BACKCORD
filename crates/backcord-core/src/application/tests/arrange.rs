@@ -327,3 +327,49 @@ fn a_pinned_channel_asks_to_be_unpinned_before_it_moves() {
     let app = server("2", &[]);
     assert_eq!(app.reorder_refusal(&room("11")), None);
 }
+
+#[test]
+fn viewing_the_server_as_a_role_moves_only_what_that_role_may() {
+    let mut app = server("1", &[]);
+    assert!(app.draggable(&room("11")), "the owner moves everything");
+    app.dispatch(Action::OpenServerSettings("discord:10".into()));
+    assert!(app.state.server_settings.is_some());
+    app.dispatch(Action::Roles(RoleInput::ViewAs("20".into())));
+    assert!(app.state.server_settings.is_none(), "settings close");
+    assert_eq!(
+        app.state.view_as,
+        Some(ViewAs {
+            server: "discord:10".into(),
+            roles: vec!["20".into()],
+        })
+    );
+    let draggable: Vec<_> = SHOWN.iter().map(|room| app.draggable(room)).collect();
+    assert_eq!(
+        draggable,
+        [false, false, false, false, false, false, true, true, false]
+    );
+
+    // Back to Roles Settings: everything moves again, and Roles shows.
+    app.dispatch(Action::StopViewingAs);
+    assert!(app.state.view_as.is_none());
+    assert!(app.draggable(&room("11")));
+    assert_eq!(
+        app.state
+            .server_settings
+            .as_ref()
+            .map(|settings| settings.section),
+        Some(chat::SettingsSection::Roles)
+    );
+
+    // As @everyone, nothing moves; someone without Manage Roles can't.
+    app.dispatch(Action::Roles(RoleInput::ViewAs("10".into())));
+    assert_eq!(
+        app.state.view_as.as_ref().map(|view| view.roles.len()),
+        Some(0)
+    );
+    assert!(SHOWN.iter().all(|room| !app.draggable(room)));
+    let mut app = server("2", &["20"]);
+    app.dispatch(Action::OpenServerSettings("discord:10".into()));
+    app.dispatch(Action::Roles(RoleInput::ViewAs("10".into())));
+    assert!(app.state.view_as.is_none());
+}

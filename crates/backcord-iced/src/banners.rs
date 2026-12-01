@@ -29,6 +29,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Me
         gpu_banner(ctx),
         crate::signin::verify_banner(ctx),
         update_banner(ctx),
+        view_as_banner(ctx),
         notice_banner(ctx),
     ]
     .into_iter()
@@ -44,6 +45,7 @@ pub fn height(ctx: crate::ctx::Ctx<'_>) -> f32 {
         gpu_banner(ctx).is_some(),
         crate::signin::verify_banner(ctx).is_some(),
         update_banner(ctx).is_some(),
+        view_as_banner(ctx).is_some(),
         notice_banner(ctx).is_some(),
     ]
     .into_iter()
@@ -98,6 +100,48 @@ pub fn update_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
                     backcord_iced_kit::i18n::tr("Dismiss"),
                     Kind::Ghost,
                     Some(Message::Updates(crate::updates::Event::Dismiss)),
+                )
+                .small(),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        )
+        .padding(iced::Padding {
+            top: 6.0,
+            bottom: 6.0,
+            left: 16.0,
+            right: 8.0,
+        })
+        .width(Length::Fill)
+        .style(move |_| fill(raised))
+        .into(),
+    )
+}
+
+/// While a Discord server is viewed as some of its roles
+/// (`AppState::view_as`), as Discord's client says so, with Back to Roles
+/// Settings, which stops it.
+pub fn view_as_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    let view = ctx.state.view_as.as_ref()?;
+    let theme = ctx.look.theme;
+    let raised = theme.raised;
+    let words = match view.roles.len() {
+        0 => backcord_iced_kit::i18n::tr("You are viewing this server as @everyone.").to_owned(),
+        1 => backcord_iced_kit::i18n::tr("You are viewing this server as 1 role.").to_owned(),
+        roles => {
+            backcord_iced_kit::i18n::t(format!("You are viewing this server as {roles} roles."))
+        }
+    };
+    Some(
+        container(
+            row![
+                ctx.look.glyph(Icon::Eye, 18, theme.accent),
+                text(words).size(16).color(theme.text).width(Length::Fill),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Back to Roles Settings"),
+                    Kind::Primary,
+                    Some(Message::StopViewingAs),
                 )
                 .small(),
             ]

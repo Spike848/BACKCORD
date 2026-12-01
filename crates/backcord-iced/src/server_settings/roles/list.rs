@@ -347,7 +347,8 @@ impl<'a> View<'a> {
         .into()
     }
 
-    /// A role's More menu: Move Up, Move Down, Duplicate Role, Delete.
+    /// A role's More menu: Move Up, Move Down, Duplicate Role, View Server
+    /// As Role, Delete.
     pub(super) fn role_menu(
         self,
         role: &'a RoleDetail,
@@ -388,6 +389,15 @@ impl<'a> View<'a> {
                 item(backcord_iced_kit::i18n::tr("Duplicate Role"), false, true),
                 Light::Pointer,
                 input(RoleInput::Duplicate(id())),
+            ),
+            self.cx.look.menu_item(
+                item(
+                    backcord_iced_kit::i18n::tr("View Server As Role"),
+                    false,
+                    true
+                ),
+                Light::Pointer,
+                input(RoleInput::ViewAs(id())),
             ),
             self.cx.look.menu_item(
                 item(backcord_iced_kit::i18n::tr("Delete"), true, true),

@@ -286,6 +286,11 @@ Do Not Disturb	Non disturbare
 Done	Fatto
 Drop-down lists and scroll bars draw dark to match.	Gli elenchi a discesa e le barre di scorrimento diventano scuri per abbinarsi.
 Duplicate Role	Duplica ruolo
+View Server As Role	Visualizza server come ruolo
+You are viewing this server as @everyone.	Stai visualizzando questo server come @everyone.
+You are viewing this server as 1 role.	Stai visualizzando questo server come 1 ruolo.
+You are viewing this server as {} roles.	Stai visualizzando questo server come {} ruoli.
+Back to Roles Settings	Torna alle impostazioni dei ruoli
 Duplicate channel	Duplica canale
 EDIT THEME	MODIFICA TEMA
 ENCODING	CODIFICA

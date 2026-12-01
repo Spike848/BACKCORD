@@ -45,6 +45,9 @@ pub enum Message {
     Timeline(crate::timeline::Event),
     /// The core's notice over the conversation, dismissed.
     DismissNotice,
+    /// The bar's Back to Roles Settings, while a Discord server is viewed
+    /// as some of its roles.
+    StopViewingAs,
     /// The DevTools panel (`devtools.rs`).
     DevTools(crate::devtools::Event),
     /// A link in the timeline's text, and where the pointer is.
