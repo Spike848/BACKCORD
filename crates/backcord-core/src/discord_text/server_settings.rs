@@ -171,6 +171,11 @@ pub(super) fn command(
                             (_, Err(error)) => Err(error),
                         }
                     }
+                    SettingsSection::Webhooks => discord.webhooks(&guild).await.map(|hooks| {
+                        ServerSettingsPage::Webhooks(
+                            hooks.into_iter().map(super::people::webhook).collect(),
+                        )
+                    }),
                     SettingsSection::Bans => discord
                         .bans(&guild, None)
                         .await

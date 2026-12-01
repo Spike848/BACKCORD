@@ -20,6 +20,7 @@ pub(crate) mod people;
 mod profile;
 pub(crate) mod roles;
 mod selection;
+mod webhooks;
 
 use std::path::PathBuf;
 
@@ -27,7 +28,7 @@ use backcord_core::{
     application::{
         Action, AppState, AuditInput, AutomodInput, BanInput, EmojiInput, InviteInput, MemberInput,
         OwnershipInput, RoleInput, ServerSettings, SettingsChoice, SettingsPage, SettingsText,
-        SettingsToggle, StickerInput,
+        SettingsToggle, StickerInput, WebhookInput,
     },
     chat::{ServerPicture, SettingsSection},
 };
@@ -67,6 +68,7 @@ pub enum Drop {
     BulkTime,
     BulkHistory,
     PruneDays,
+    WebhookChannel,
     InviteAge,
     InviteUses,
     PauseHours,
@@ -121,6 +123,9 @@ pub enum Event {
     Member(MemberInput),
     MemberLocal(people::Event),
     Invite(InviteInput),
+    Webhook(WebhookInput),
+    /// Copy Webhook URL.
+    CopyWebhook(String),
     Ban(BanInput),
     Automod(AutomodInput),
     /// One of AutoMod's form's lists.
@@ -285,6 +290,11 @@ impl Screen {
                 self.open = None;
                 Action::Invites(input)
             }
+            Event::Webhook(input) => {
+                self.open = None;
+                Action::Webhooks(input)
+            }
+            Event::CopyWebhook(url) => return iced::clipboard::write(url),
             Event::Ban(input) => Action::Bans(input),
             Event::Automod(input) => {
                 self.open = None;
@@ -379,6 +389,7 @@ fn dialog_cancel(core: Option<&ServerSettings>) -> Option<Event> {
         SettingsPage::Members(page) if page.prune.is_some() => {
             Some(Event::Member(MemberInput::PruneCancel))
         }
+        SettingsPage::Webhooks(page) if page.deleting => Some(Event::Webhook(WebhookInput::Cancel)),
         SettingsPage::Invites(page) if page.security.is_some() => {
             Some(Event::Invite(InviteInput::CloseSecurity))
         }
@@ -431,6 +442,7 @@ impl<'a> View<'a> {
                 SettingsPage::Invites(page) => (self.invites_page(core, page, screen), true),
                 SettingsPage::Emoji(page) => (self.emoji_page(core, page, screen), true),
                 SettingsPage::Stickers(page) => (self.stickers_page(core, page), false),
+                SettingsPage::Webhooks(page) => (self.webhooks_page(core, page), true),
             };
             fill = fills;
             page = page.push(view);
@@ -485,6 +497,7 @@ impl<'a> View<'a> {
             Some(SettingsPage::Members(page)) => dialogs.extend(self.members_dialogs(core, page)),
             Some(SettingsPage::Emoji(page)) => dialogs.extend(self.emoji_dialog(page)),
             Some(SettingsPage::Stickers(page)) => dialogs.extend(self.sticker_dialog(core, page)),
+            Some(SettingsPage::Webhooks(page)) => dialogs.extend(self.webhook_dialog(page)),
             _ => {}
         }
         if let Some(ownership) = &core.ownership {
@@ -521,6 +534,7 @@ impl<'a> View<'a> {
                 | SettingsSection::AutoMod
                 | SettingsSection::AuditLog
                 | SettingsSection::Bans => backcord_iced_kit::i18n::tr("MODERATION"),
+                SettingsSection::Webhooks => backcord_iced_kit::i18n::tr("APPS"),
                 _ => "",
             };
             if heading != group {
@@ -583,6 +597,7 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
         SettingsSection::Bans => (backcord_iced_kit::i18n::tr("Bans"), Icon::Gavel),
         SettingsSection::Emoji => (backcord_iced_kit::i18n::tr("Emoji"), Icon::Smile),
         SettingsSection::Stickers => (backcord_iced_kit::i18n::tr("Stickers"), Icon::StickyNote),
+        SettingsSection::Webhooks => (backcord_iced_kit::i18n::tr("Integrations"), Icon::Chain),
     }
 }
 

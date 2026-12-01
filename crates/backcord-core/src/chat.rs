@@ -728,6 +728,8 @@ pub enum Permission {
     RequestToSpeak,
     /// Change, start, end, cancel and delete anyone's scheduled events.
     ManageEvents,
+    /// Make, change and delete the server's webhooks.
+    ManageWebhooks,
 }
 
 /// Which messages notify, in a Discord server or channel.
@@ -4195,6 +4197,12 @@ pub enum DiscordCommand {
         server: String,
         entries: Vec<String>,
     },
+    /// What Webhooks asks of Discord; [`Event::WebhooksLoaded`] follows,
+    /// with the list again.
+    Webhooks {
+        server: String,
+        action: WebhooksAction,
+    },
     /// What Invites asks of Discord; [`Event::InvitesLoaded`],
     /// [`Event::InviteRevoked`] or [`Event::ServerPaused`] follows.
     Invites {
@@ -4902,6 +4910,8 @@ pub enum SettingsSection {
     AutoMod,
     AuditLog,
     Bans,
+    /// Discord's Integrations, its Webhooks.
+    Webhooks,
 }
 
 /// A picture of a Discord server's.
@@ -4953,6 +4963,7 @@ pub enum ServerSettingsPage {
         stickers: Vec<ServerSticker>,
         settings: GuildSettings,
     },
+    Webhooks(Vec<Webhook>),
 }
 
 /// A page of a Discord server's audit log, as Discord sends it: its
@@ -5268,6 +5279,40 @@ pub struct ServerSticker {
     pub user: Option<RoleMember>,
     /// Its picture's address; none for Lottie, which isn't drawn.
     pub picture: Option<String>,
+}
+
+/// A server's webhook, as Discord's Integrations lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Webhook {
+    pub id: String,
+    pub name: String,
+    /// The channel it posts in, by Discord id.
+    pub channel: String,
+    /// 1 for an incoming webhook, 2 for a followed channel's, 3 for an
+    /// app's.
+    pub kind: u8,
+    /// The link that posts with it, for an incoming one.
+    pub url: Option<String>,
+    /// Who made it.
+    pub creator: Option<String>,
+    /// When it was made, in Unix milliseconds.
+    pub created_ms: u64,
+}
+
+/// What Webhooks asks of Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebhooksAction {
+    /// New Webhook, in a channel, by Discord id.
+    Create {
+        channel: String,
+        name: String,
+    },
+    Edit {
+        id: String,
+        name: String,
+        channel: String,
+    },
+    Delete(String),
 }
 
 /// An invite to a Discord server, as Invites lists it.
@@ -6062,6 +6107,11 @@ pub enum Event {
     MembersListed {
         server: String,
         result: Result<MemberLookup, String>,
+    },
+    /// A server's webhooks after a change, or why it failed.
+    WebhooksLoaded {
+        server: String,
+        result: Result<Vec<Webhook>, String>,
     },
     /// A server's invites again, or why not.
     InvitesLoaded {

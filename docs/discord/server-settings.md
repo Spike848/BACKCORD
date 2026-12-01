@@ -39,6 +39,8 @@ permission:
   what in the server.
 - [Bans](#bans), with Ban Members or View Audit Log, under Moderation: the
   server's bans, and revoking one, which takes Ban Members.
+- [Webhooks](#webhooks), with Manage Webhooks, under Apps, where Discord's
+  Integrations is: the server's webhooks.
 - [Delete Server](#delete-server-and-transfer-ownership), last, in red
   after a line, for the owner: deleting the server.
 
@@ -513,6 +515,23 @@ the list once Discord lifts it, and a refusal shows in the dialog. While
 Bans is open, GUILD_BAN_ADD adds a ban made elsewhere, without a reason as
 in Discord's client, and GUILD_BAN_REMOVE takes one off. The page holds the
 bans fetched, and only the page shown has rows and asks for avatars.
+
+## Webhooks
+
+Webhooks is the webhooks part of Discord's Integrations, which BACKCORD's
+sidebar calls Integrations under Apps. `GET /guilds/{id}/webhooks` lists
+them, shown by id, the oldest first, each with its name and "Created on
+{date} by {user}". New Webhook sends `POST /channels/{id}/webhooks` to the
+first text channel, named as Discord's client names them, Captain Hook
+then Spidey Bot. A webhook opens to its name (up to 80 characters) and
+channel, any text channel; Save Changes sends `PATCH /webhooks/{id}` with
+`name` and `channel_id`, and Copy Webhook URL copies its URL, or
+`https://discord.com/api/webhooks/{id}/{token}` made from its token. Delete
+Webhook asks Discord's question, then sends `DELETE /webhooks/{id}`. Each
+may wait for [two-factor authentication](#two-factor-authentication), and
+after each the list is asked for again; a refusal shows on the page. The
+avatar isn't offered, nor the other parts of Integrations (bots, followed
+channels).
 
 ## Delete Server and Transfer Ownership
 

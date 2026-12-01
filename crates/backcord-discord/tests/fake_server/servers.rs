@@ -864,11 +864,11 @@ async fn changes_channel_permissions_as_discords_client_does() {
     .await;
 
     // Only what she holds herself, as Discord checks.
-    let webhooks = Overwrite {
-        allow: permission::MANAGE_WEBHOOKS,
+    let threads = Overwrite {
+        allow: permission::MANAGE_THREADS,
         ..allowed.clone()
     };
-    assert!(discord.put_overwrites(general, &[webhooks]).await.is_err());
+    assert!(discord.put_overwrites(general, &[threads]).await.is_err());
 
     discord.delete_overwrite(general, crew).await.unwrap();
     snapshot_where(discord, |known| overwrites(known) == Some(vec![])).await;
@@ -1140,6 +1140,52 @@ async fn lists_members_and_invites_as_discords_client_does() {
     assert_eq!(banned, std::slice::from_ref(&dave));
     assert!(discord.bulk_ban(guild, &[dave], 0, "").await.is_err());
     post_control(server, "/_control/members-reset", "");
+    // Webhooks: one made and renamed, refused a forum and a long name, deleted.
+    const IDEAS: &str = "1400000000000000106";
+    assert!(discord.webhooks(guild).await.unwrap().is_empty());
+    discord
+        .create_webhook(&fixture.general, "Captain Hook")
+        .await
+        .unwrap();
+    let hooks = discord.webhooks(guild).await.unwrap();
+    assert_eq!(
+        (
+            hooks[0].name.as_str(),
+            hooks[0].channel.as_str(),
+            hooks[0].kind
+        ),
+        ("Captain Hook", fixture.general.as_str(), 1)
+    );
+    assert!(
+        hooks[0]
+            .url
+            .as_deref()
+            .is_some_and(|url| url.contains(&hooks[0].id))
+    );
+    assert_eq!(hooks[0].creator.as_deref(), Some("Alice"));
+    discord
+        .edit_webhook(&hooks[0].id, "Deploys", &fixture.general)
+        .await
+        .unwrap();
+    assert!(
+        discord
+            .edit_webhook(&hooks[0].id, "Deploys", IDEAS)
+            .await
+            .is_err()
+    );
+    assert!(
+        discord
+            .edit_webhook(&hooks[0].id, &"x".repeat(81), &fixture.general)
+            .await
+            .is_err()
+    );
+    let renamed = discord.webhooks(guild).await.unwrap();
+    assert_eq!(
+        (renamed[0].name.as_str(), renamed[0].channel.as_str()),
+        ("Deploys", fixture.general.as_str())
+    );
+    discord.delete_webhook(&hooks[0].id).await.unwrap();
+    assert!(discord.webhooks(guild).await.unwrap().is_empty());
     // Prune Members: the count, more with a role included, and the prune.
     let roles = discord.roles_page(guild).await.unwrap().roles;
     let count = discord.prune_count(guild, 7, &[]).await.unwrap();

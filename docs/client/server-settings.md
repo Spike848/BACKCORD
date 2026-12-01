@@ -96,6 +96,11 @@ dialog over the page, then the settings.
   the pointer, and Upload Sticker where the next one goes. The sticker
   form: the preview, Browse for a new one's file, the related emoji, name
   and description, Upload or Update.
+- Webhooks (`webhooks.rs`), under Apps as Integrations: Discord's
+  words, New Webhook, and a card for each with its name and when and by
+  whom it was made; a click opens it with its name, its channel as a
+  dropdown, Copy Webhook URL (onto the clipboard), Delete Webhook and Save
+  Changes. Delete asks Discord's question first.
 - Delete Server and Transfer Ownership (`ownership.rs`): Discord's
   question with the server's (and the new owner's) name in bold. Delete
   Server asks for the server's name without two-factor authentication;

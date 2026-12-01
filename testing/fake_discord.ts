@@ -2528,9 +2528,9 @@ const SERVER_ROLES = () => [
   serverRole(GUILD, "@everyone", EVERYONE, 0),
   serverRole(MODS, "Mods", bit(13), 1, 3447003, true, true),
   serverRole(BOTS, "Bots", 0, 2),
-  // Crew may manage channels, the server and pin messages, and add emoji
-  // and stickers.
-  serverRole(CREW, "Crew", bit(4) + bit(5) + bit(51) + bit(43), 3),
+  // Crew may manage channels, the server, webhooks and pin messages, and
+  // add emoji and stickers.
+  serverRole(CREW, "Crew", bit(4) + bit(5) + bit(29) + bit(51) + bit(43), 3),
   serverRole(STAFF, "Staff", MODERATION, 4),
   serverRole(LEADS, "Leads", 0, 5),
 ];
@@ -2979,6 +2979,8 @@ const memberSources: Record<string, [number, number, string | null]> = {
 };
 /** Members added by POST /_control/members. */
 const extraMembers: User[] = [];
+/** The server's webhooks, as Integrations made them. */
+const webhooks: any[] = [];
 let membersIndexing = false;
 
 /** "Server"'s members as Members searches them. */
@@ -6854,6 +6856,48 @@ async function api(req: Request, path: string, origin: string): Promise<Response
 // "indexes" the server. Its filters, as the page sends them: `role_ids`
 // (all of them), `guild_joined_at` and `user_id` ranges, `join_source_type`,
 // and `or_query.safety_signals`' timeouts.
+  // Webhooks, as Integrations manages them with Manage Webhooks: the
+  // server's list, one made in a text channel with a name of 1 to 80
+  // characters, renamed or moved to another, and deleted; each change sends
+  // WEBHOOKS_UPDATE and logs Discord's audit action.
+  if (path === `/guilds/${GUILD}/webhooks` && method === "GET") {
+    if (!aliceMay(29)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    return json(webhooks);
+  }
+  if (((m = path.match(/^\/channels\/(\d+)\/webhooks$/)) && method === "POST") || ((m = path.match(/^\/webhooks\/(\d+)$/)) && (method === "PATCH" || method === "DELETE"))) {
+    if (!aliceMay(29)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    const body: any = method === "DELETE" ? {} : await req.json().catch(() => ({}));
+    const textChannel = (id: unknown) => guildChannels().some((channel) => channel.id === id && channel.type === 0);
+    const named = (name: unknown) => typeof name === "string" && name.trim().length >= 1 && name.trim().length <= 80;
+    if (method === "POST") {
+      if (!textChannel(m[1])) return notFound("Unknown Channel", 10003);
+      if (!named(body.name)) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      const id = nextId(Date.now());
+      const token = `token${id}`;
+      const hook = { id, type: 1, guild_id: GUILD, channel_id: m[1], name: body.name.trim(), avatar: null, application_id: null, token, url: `https://discord.com/api/webhooks/${id}/${token}`, user: wireUser(users.alice) };
+      webhooks.push(hook);
+      dispatch("WEBHOOKS_UPDATE", { guild_id: GUILD, channel_id: m[1] });
+      logAudit(50, id);
+      return json(hook);
+    }
+    const at = webhooks.findIndex((hook) => hook.id === m![1]);
+    if (at < 0) return notFound("Unknown Webhook", 10015);
+    const hook = webhooks[at]!;
+    if (method === "DELETE") {
+      webhooks.splice(at, 1);
+      dispatch("WEBHOOKS_UPDATE", { guild_id: GUILD, channel_id: hook.channel_id });
+      logAudit(52, hook.id);
+      return empty();
+    }
+    if (("name" in body && !named(body.name)) || ("channel_id" in body && !textChannel(body.channel_id))) {
+      return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    }
+    if ("name" in body) hook.name = body.name.trim();
+    if ("channel_id" in body) hook.channel_id = body.channel_id;
+    dispatch("WEBHOOKS_UPDATE", { guild_id: GUILD, channel_id: hook.channel_id });
+    logAudit(51, hook.id);
+    return json(hook);
+  }
   // Prune Members: GET /guilds/{id}/prune?days=&include_roles= counts the
   // members holding no role but those included, as if none had been seen
   // lately, but Alice and the owner, and POST kicks them, sending

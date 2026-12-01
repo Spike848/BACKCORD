@@ -949,6 +949,54 @@ enum Request {
     },
 }
 
+/// A server's webhook, as Discord's Integrations lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Webhook {
+    pub id: String,
+    pub name: String,
+    /// The channel it posts in.
+    pub channel: String,
+    /// 1 for an incoming webhook, 2 for a followed channel's, 3 for an
+    /// app's.
+    pub kind: u8,
+    /// The link that posts with it, for an incoming one.
+    pub url: Option<String>,
+    /// Who made it, by the name Discord shows.
+    pub creator: Option<String>,
+    /// When it was made, in Unix milliseconds, from its id.
+    pub created_ms: u64,
+}
+
+impl Webhook {
+    fn of(hook: &Value) -> Option<Self> {
+        let id = hook["id"].as_str()?.to_owned();
+        let url = hook["url"].as_str().map(str::to_owned).or_else(|| {
+            hook["token"]
+                .as_str()
+                .map(|token| format!("https://discord.com/api/webhooks/{id}/{token}"))
+        });
+        let user = &hook["user"];
+        Some(Self {
+            created_ms: id
+                .parse::<u64>()
+                .map(|id| (id >> 22) + 1_420_070_400_000)
+                .unwrap_or_default(),
+            name: hook["name"].as_str().unwrap_or_default().to_owned(),
+            channel: hook["channel_id"].as_str().unwrap_or_default().to_owned(),
+            kind: hook["type"]
+                .as_u64()
+                .and_then(|kind| u8::try_from(kind).ok())
+                .unwrap_or(1),
+            url,
+            creator: user["global_name"]
+                .as_str()
+                .or_else(|| user["username"].as_str())
+                .map(str::to_owned),
+            id,
+        })
+    }
+}
+
 /// What a channel's dialog edits; see [`Discord::channel_settings`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelSettings {
@@ -4109,6 +4157,34 @@ impl Discord {
         reason: &str,
     ) -> Result<()> {
         self.api.ban(guild, user, delete_seconds, reason).await
+    }
+
+    /// A server's webhooks, as Integrations lists them, oldest first.
+    pub async fn webhooks(&self, guild: &str) -> Result<Vec<Webhook>> {
+        let answer = self.api.guild_webhooks(guild).await?;
+        let mut hooks: Vec<Webhook> = answer
+            .as_array()
+            .map(|hooks| hooks.iter().filter_map(Webhook::of).collect())
+            .unwrap_or_default();
+        hooks.sort_by_key(|hook| hook.id.parse::<u64>().unwrap_or_default());
+        Ok(hooks)
+    }
+
+    /// Makes a webhook named `name` posting in `channel`.
+    pub async fn create_webhook(&self, channel: &str, name: &str) -> Result<()> {
+        self.api.create_webhook(channel, name).await.map(drop)
+    }
+
+    /// Renames a webhook and sets the channel it posts in.
+    pub async fn edit_webhook(&self, webhook: &str, name: &str, channel: &str) -> Result<()> {
+        self.api
+            .edit_webhook(webhook, name, channel)
+            .await
+            .map(drop)
+    }
+
+    pub async fn delete_webhook(&self, webhook: &str) -> Result<()> {
+        self.api.delete_webhook(webhook).await
     }
 
     /// How many members a prune would kick; see

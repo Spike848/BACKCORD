@@ -5039,3 +5039,14 @@ Hide controls	Nascondi controlli
 Show controls	Mostra controlli
 Advanced mode	Modalità avanzata
 Off, the page is simplified: it shows only the voice settings Discord has. On, it also shows BACKCORD's own audio extras. Hiding them doesn't turn them off: they keep working as set.	Disattivata, la pagina è semplificata: mostra solo le impostazioni vocali che ha Discord. Attivata, mostra anche le funzioni audio aggiuntive di BACKCORD. Nasconderle non le disattiva: continuano a funzionare come impostate.
+Webhooks	Webhook
+Webhooks are a simple way to post messages from other apps and websites into Discord using internet magic.	I webhook sono un modo semplice per pubblicare messaggi da altre app e siti web su Discord usando la magia di internet.
+New Webhook	Nuovo webhook
+You have no webhooks!	Non hai nessun webhook!
+Created on {} by {}	Creato il {} da {}
+Created on {}	Creato il {}
+Copy Webhook URL	Copia URL webhook
+Delete {}	Elimina {}
+Are you sure you want to delete the {} webhook? This action cannot be undone.	Vuoi davvero eliminare il webhook {}? Questa azione non può essere annullata.
+Integrations	Integrazioni
+APPS	APP

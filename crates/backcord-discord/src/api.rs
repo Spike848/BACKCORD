@@ -2531,6 +2531,36 @@ impl Api {
         self.empty(audit_reason(request, reason)).await
     }
 
+    /// A server's webhooks, as Integrations' Webhooks lists them; takes
+    /// Manage Webhooks.
+    pub async fn guild_webhooks(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/webhooks");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Makes a webhook posting in a channel, as New Webhook does.
+    pub async fn create_webhook(&self, channel: &str, name: &str) -> Result<Value> {
+        let path = format!("/channels/{channel}/webhooks");
+        self.json(with_json(
+            self.request(Method::POST, &path),
+            &json!({"name": name}),
+        ))
+        .await
+    }
+
+    /// Renames a webhook and moves it to another channel.
+    pub async fn edit_webhook(&self, webhook: &str, name: &str, channel: &str) -> Result<Value> {
+        let path = format!("/webhooks/{webhook}");
+        let body = json!({"name": name, "channel_id": channel});
+        self.json(with_json(self.request(Method::PATCH, &path), &body))
+            .await
+    }
+
+    pub async fn delete_webhook(&self, webhook: &str) -> Result<()> {
+        let path = format!("/webhooks/{webhook}");
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
     /// How many members a prune would kick: those not seen for `days`
     /// holding no role but `roles`.
     pub async fn prune_count(&self, guild: &str, days: u8, roles: &[String]) -> Result<Value> {

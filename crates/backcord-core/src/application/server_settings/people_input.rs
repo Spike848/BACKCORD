@@ -1,12 +1,13 @@
-//! What's done on Members and Invites, and what Discord answers.
+//! What's done on Members, Invites and Webhooks, and what Discord answers.
 
 use super::members::{
     BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, PRUNE_DAYS, PruneDialog, bulk_notice,
     list_entries,
 };
+use super::webhooks::{WebhookInput, WebhooksPage};
 use super::*;
 use crate::chat::{
-    BulkAction, InvitesAction, ListedMember, MemberLookup, MembersQuery, ServerInvite,
+    BulkAction, InvitesAction, ListedMember, MemberLookup, MembersQuery, ServerInvite, Webhook,
 };
 
 impl Application {
@@ -564,6 +565,74 @@ fn prune(server: String, dialog: &PruneDialog, prune: bool) -> Effect {
 
 fn members(server: String, query: MembersQuery) -> Effect {
     Effect::Backend(Command::Discord(DiscordCommand::Members { server, query }))
+}
+
+impl Application {
+    /// The text channels of a server a webhook may post in, by Discord id,
+    /// with their names, in the channel list's order.
+    pub fn webhook_channels(&self, server: &str) -> Vec<(String, String)> {
+        let Some(listed) = self.state.servers.iter().find(|known| known.id == server) else {
+            return vec![];
+        };
+        listed
+            .channels
+            .iter()
+            .filter(|room| self.channel_kind(room) == crate::chat::ChannelKind::Text)
+            .filter_map(|room| {
+                let (_, id) = discord::parse_room(room)?;
+                Some((id.to_owned(), self.channel_title(room)))
+            })
+            .collect()
+    }
+
+    /// Something done on Webhooks.
+    pub(in crate::application) fn webhook_input(&mut self, input: WebhookInput) -> Vec<Effect> {
+        let Some(server) = self
+            .state
+            .server_settings
+            .as_ref()
+            .map(|s| s.server.clone())
+        else {
+            return vec![];
+        };
+        let first = self
+            .webhook_channels(&server)
+            .into_iter()
+            .next()
+            .map(|(id, _)| id);
+        let Some(page) = self.webhooks_page(&server) else {
+            return vec![];
+        };
+        page.input(input, first)
+            .map(|action| {
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::Webhooks { server, action },
+                ))]
+            })
+            .unwrap_or_default()
+    }
+
+    pub(in crate::application) fn webhooks_loaded(
+        &mut self,
+        server: String,
+        result: Result<Vec<Webhook>, String>,
+    ) {
+        if let Some(page) = self.webhooks_page(&server) {
+            page.loaded(result);
+        }
+    }
+
+    fn webhooks_page(&mut self, server: &str) -> Option<&mut WebhooksPage> {
+        let settings = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server)?;
+        match settings.page.as_mut()? {
+            Page::Webhooks(page) => Some(page),
+            _ => None,
+        }
+    }
 }
 
 fn invites(server: String, action: InvitesAction) -> Effect {

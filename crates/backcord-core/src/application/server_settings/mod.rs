@@ -29,6 +29,7 @@ mod profile;
 mod role_input;
 mod roles;
 mod safety;
+mod webhooks;
 
 use audit_log::Known;
 pub use audit_log::{
@@ -62,6 +63,7 @@ pub use roles::{
     RolesPage,
 };
 pub use safety::{FILTER_ALL, HIGHEST_VERIFICATION, MfaRule, SafetyChoice, SafetyPage};
+pub use webhooks::{WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WebhookDraft, WebhookInput, WebhooksPage};
 
 /// The settings of a Discord server, while they're open.
 #[derive(Clone, Debug)]
@@ -98,6 +100,7 @@ pub enum Page {
     AutoMod(Box<AutomodPage>),
     AuditLog(Box<AuditLogPage>),
     Bans(Box<BansPage>),
+    Webhooks(Box<WebhooksPage>),
 }
 
 /// A switch of a settings page: one of Engagement's system messages, by
@@ -149,7 +152,8 @@ impl ServerSettings {
             | Page::Safety(_)
             | Page::AutoMod(_)
             | Page::AuditLog(_)
-            | Page::Bans(_) => None,
+            | Page::Bans(_)
+            | Page::Webhooks(_) => None,
         }
     }
 
@@ -165,6 +169,7 @@ impl ServerSettings {
                 | SettingsSection::AutoMod
                 | SettingsSection::AuditLog
                 | SettingsSection::Bans
+                | SettingsSection::Webhooks
         )
     }
 
@@ -182,7 +187,8 @@ impl ServerSettings {
             | Page::Safety(_)
             | Page::AutoMod(_)
             | Page::AuditLog(_)
-            | Page::Bans(_) => None,
+            | Page::Bans(_)
+            | Page::Webhooks(_) => None,
         }
     }
 
@@ -241,6 +247,10 @@ impl Application {
         }
         if self.may(server, Permission::Ban) || self.may(server, Permission::ViewAuditLog) {
             sections.push(SettingsSection::Bans);
+        }
+        // Discord's Apps: Integrations, its Webhooks.
+        if self.may(server, Permission::ManageWebhooks) {
+            sections.push(SettingsSection::Webhooks);
         }
         sections
     }
@@ -911,7 +921,8 @@ impl Application {
                 | Page::Safety(_)
                 | Page::AutoMod(_)
                 | Page::AuditLog(_)
-                | Page::Bans(_),
+                | Page::Bans(_)
+                | Page::Webhooks(_),
             )
             | None => {}
         }
@@ -999,7 +1010,8 @@ impl Application {
                 | Page::Roles(_)
                 | Page::AutoMod(_)
                 | Page::AuditLog(_)
-                | Page::Bans(_),
+                | Page::Bans(_)
+                | Page::Webhooks(_),
             )
             | None => {}
         }
@@ -1093,6 +1105,9 @@ impl Page {
             }
             (SettingsSection::Invites, ServerSettingsPage::Invites { invites, settings }) => {
                 Self::Invites(Box::new(InvitesPage::new(invites, settings)))
+            }
+            (SettingsSection::Webhooks, ServerSettingsPage::Webhooks(hooks)) => {
+                Self::Webhooks(Box::new(WebhooksPage::new(hooks)))
             }
             (SettingsSection::Bans, ServerSettingsPage::Bans(bans)) => {
                 Self::Bans(Box::new(BansPage::new(bans)))

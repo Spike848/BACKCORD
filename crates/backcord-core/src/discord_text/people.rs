@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use super::{commands::NOT_DISCORD, *};
 use crate::chat::{
     BulkAction, InvitesAction, JoinMethod, ListedMember, MemberLookup, MemberSignal, MembersQuery,
-    RoleMember, ServerInvite,
+    RoleMember, ServerInvite, Webhook, WebhooksAction,
 };
 
 /// How many values Discord takes in one of a search's queries.
@@ -47,6 +47,10 @@ pub(super) fn command(
             action,
         }) => {
             bulk(discord, events, server, users, action);
+            return None;
+        }
+        Command::Discord(DiscordCommand::Webhooks { server, action }) => {
+            webhooks(discord, events, server, action);
             return None;
         }
         Command::Discord(DiscordCommand::MembersByList { server, entries }) => {
@@ -571,6 +575,69 @@ fn listed(member: FoundMember, now: u64) -> ListedMember {
         bot: member.bot,
         quarantined: member.flags & QUARANTINED != 0,
         joined_by,
+    }
+}
+
+/// Makes, changes or deletes a webhook, then lists the server's again.
+fn webhooks(
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+    server: String,
+    action: WebhooksAction,
+) {
+    let Some((discord, guild)) = discord.ok().zip(discord::parse_server(&server)) else {
+        let _ = events.send(Event::WebhooksLoaded {
+            server,
+            result: Err(NOT_DISCORD.to_owned()),
+        });
+        return;
+    };
+    let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+    tokio::spawn(async move {
+        let done = discord
+            .stepping_up(|| {
+                let (discord, action) = (&discord, &action);
+                async move {
+                    match action {
+                        WebhooksAction::Create { channel, name } => {
+                            discord.create_webhook(channel, name).await
+                        }
+                        WebhooksAction::Edit { id, name, channel } => {
+                            discord.edit_webhook(id, name, channel).await
+                        }
+                        WebhooksAction::Delete(id) => discord.delete_webhook(id).await,
+                    }
+                }
+            })
+            .await;
+        let result = match done {
+            Ok(()) => discord
+                .webhooks(&guild)
+                .await
+                .map(|hooks| hooks.into_iter().map(webhook).collect()),
+            Err(error) => Err(error),
+        }
+        .map_err(|error| {
+            tracing::info!(
+                error = format!("{error:#}"),
+                "Discord didn't change a webhook"
+            );
+            format!("Couldn't change the webhooks: {error}")
+        });
+        let _ = events.send(Event::WebhooksLoaded { server, result });
+    });
+}
+
+/// A webhook as the core keeps it.
+pub(super) fn webhook(hook: backcord_discord::service::Webhook) -> Webhook {
+    Webhook {
+        id: hook.id,
+        name: hook.name,
+        channel: hook.channel,
+        kind: hook.kind,
+        url: hook.url,
+        creator: hook.creator,
+        created_ms: hook.created_ms,
     }
 }
 
