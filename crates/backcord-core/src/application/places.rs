@@ -155,6 +155,8 @@ pub struct InviteDialog {
     /// it works, 0 for any number.
     pub max_age: u32,
     pub max_uses: u32,
+    /// Whether those who join with it get only temporary membership.
+    pub temporary: bool,
     /// The link, once Discord made it.
     pub link: Option<String>,
     pub making: bool,
@@ -751,6 +753,7 @@ impl Application {
             room,
             max_age: FIRST_INVITE.0,
             max_uses: FIRST_INVITE.1,
+            temporary: false,
             link: None,
             making: false,
             error: None,
@@ -758,7 +761,7 @@ impl Application {
             sending: vec![],
             sent: vec![],
         });
-        self.make_invite(FIRST_INVITE.0, FIRST_INVITE.1)
+        self.make_invite(FIRST_INVITE.0, FIRST_INVITE.1, false)
     }
 
     /// Who the invite dialog lists: friends, then the members of the open
@@ -827,7 +830,12 @@ impl Application {
 
     /// Asks Discord for a new link for the invite dialog, unless one is on
     /// its way or the choices are none Discord's dialog offers.
-    pub(super) fn make_invite(&mut self, max_age: u32, max_uses: u32) -> Vec<Effect> {
+    pub(super) fn make_invite(
+        &mut self,
+        max_age: u32,
+        max_uses: u32,
+        temporary: bool,
+    ) -> Vec<Effect> {
         let offered = INVITE_AGES.contains(&max_age) && INVITE_USES.contains(&max_uses);
         let Some(invite) = self
             .state
@@ -839,6 +847,7 @@ impl Application {
         };
         invite.max_age = max_age;
         invite.max_uses = max_uses;
+        invite.temporary = temporary;
         invite.making = true;
         invite.error = None;
         vec![Effect::Backend(Command::Discord(
@@ -846,6 +855,7 @@ impl Application {
                 room: invite.room.clone(),
                 max_age,
                 max_uses,
+                temporary,
             },
         ))]
     }

@@ -4201,8 +4201,11 @@ impl Discord {
         channel: &str,
         max_age: u32,
         max_uses: u32,
+        temporary: bool,
     ) -> Result<String> {
-        self.api.create_invite(channel, max_age, max_uses).await
+        self.api
+            .create_invite(channel, max_age, max_uses, temporary)
+            .await
     }
 
     /// Invites `user` to a server as Discord's Invite to Server does: makes

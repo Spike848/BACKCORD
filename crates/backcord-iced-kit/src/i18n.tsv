@@ -459,6 +459,8 @@ Longer slowmode	Slowmode più lunga
 Looking for accounts you've blocked or ignored?	Cerchi gli account che hai bloccato o ignorato?
 MATRIX ID	ID MATRIX
 MAX NUMBER OF USES	NUMERO MASSIMO DI UTILIZZI
+Grant temporary membership	Concedi abbonamento temporaneo
+Temporary members are automatically kicked when they disconnect unless a role has been assigned	I membri temporanei vengono espulsi automaticamente quando si disconnettono, a meno che non sia stato assegnato loro un ruolo
 MEMBERS	MEMBRI
 MIC TEST	TEST DEL MICROFONO
 MICROPHONE	MICROFONO

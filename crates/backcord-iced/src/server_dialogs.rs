@@ -81,6 +81,8 @@ pub struct Dialogs {
 struct InviteChoice {
     age: usize,
     uses: usize,
+    /// Grant temporary membership.
+    temporary: bool,
     copied: Option<String>,
     /// What's typed in its search, and whether it shows the choices for a
     /// new link rather than the people.
@@ -97,6 +99,7 @@ struct ChannelDraft {
 pub enum Event {
     InviteAge(usize),
     InviteUses(usize),
+    InviteTemporary,
     InviteSearch(String),
     /// Edit invite link, or Cancel back from its choices.
     EditInvite,
@@ -259,6 +262,7 @@ impl Dialogs {
                 local.invite = Some(InviteChoice {
                     age: index(&INVITE_AGES, invite.max_age),
                     uses: index(&INVITE_USES, invite.max_uses),
+                    temporary: invite.temporary,
                     copied: None,
                     search: String::new(),
                     editing: false,
@@ -323,6 +327,12 @@ impl Dialogs {
                 }
                 return Task::none();
             }
+            Event::InviteTemporary => {
+                if let Some(invite) = &mut local.invite {
+                    invite.temporary = !invite.temporary;
+                }
+                return Task::none();
+            }
             Event::Copy(link) => {
                 if let Some(invite) = &mut local.invite {
                     invite.copied = Some(link.clone());
@@ -350,6 +360,7 @@ impl Dialogs {
                 Action::MakeInvite {
                     max_age: INVITE_AGES[invite.age],
                     max_uses: INVITE_USES[invite.uses],
+                    temporary: invite.temporary,
                 }
             }
             Event::CloseInvite => Action::CloseInvite,
@@ -818,6 +829,15 @@ impl<'a> View<'a> {
             controls::choices_within(theme, &uses, choice.uses, CHOICES_WIDTH, |index| {
                 message(Event::InviteUses(index))
             }),
+            form::switch(
+                tr("Grant temporary membership"),
+                choice.temporary,
+                Some(message(Event::InviteTemporary)),
+            )
+            .description(tr(
+                "Temporary members are automatically kicked when they disconnect unless a role has been assigned",
+            ))
+            .view(self.cx.look),
         ];
         if let Some(error) = &invite.error {
             body.push(form::note_in(

@@ -1147,6 +1147,7 @@ pub(super) fn command(
         room,
         max_age,
         max_uses,
+        temporary,
     }) = command
     {
         let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
@@ -1155,7 +1156,7 @@ pub(super) fn command(
                 let (discord, events) = (discord.clone(), events.clone());
                 tokio::spawn(async move {
                     let result = discord
-                        .create_invite(&channel, max_age, max_uses)
+                        .create_invite(&channel, max_age, max_uses, temporary)
                         .await
                         .map_err(|error| {
                             tracing::warn!(

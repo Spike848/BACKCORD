@@ -2571,15 +2571,17 @@ impl Api {
 
     /// Makes an invite to a server's channel that lasts `max_age` seconds,
     /// 0 for good, and works `max_uses` times, 0 for any number, as
-    /// Discord's invite dialog asks; its code.
+    /// Discord's invite dialog asks, `temporary` granting only temporary
+    /// membership; its code.
     pub async fn create_invite(
         &self,
         channel: &str,
         max_age: u32,
         max_uses: u32,
+        temporary: bool,
     ) -> Result<String> {
         let path = format!("/channels/{channel}/invites");
-        let body = json!({"max_age": max_age, "max_uses": max_uses, "temporary": false});
+        let body = json!({"max_age": max_age, "max_uses": max_uses, "temporary": temporary});
         self.invite(with_json(self.request(Method::POST, &path), &body))
             .await
     }

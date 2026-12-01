@@ -2414,6 +2414,7 @@ pub enum Action {
     MakeInvite {
         max_age: u32,
         max_uses: u32,
+        temporary: bool,
     },
     CloseInvite,
     /// Send a Discord user an invite to a server, by its server id, from
@@ -4664,7 +4665,11 @@ impl Application {
                 location,
             } => self.join_thread(room, join, location),
             Action::OpenInvite(place) => self.open_invite(place),
-            Action::MakeInvite { max_age, max_uses } => self.make_invite(max_age, max_uses),
+            Action::MakeInvite {
+                max_age,
+                max_uses,
+                temporary,
+            } => self.make_invite(max_age, max_uses, temporary),
             Action::CloseInvite => {
                 self.state.invite = None;
                 vec![]

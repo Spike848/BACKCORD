@@ -3708,6 +3708,9 @@ pub enum DiscordCommand {
         room: String,
         max_age: u32,
         max_uses: u32,
+        /// Discord's "Grant temporary membership": those who join with it
+        /// are kicked when they disconnect unless given a role.
+        temporary: bool,
     },
     /// Invite a Discord user to a server: make an invite to its channel,
     /// by its room id, that works once and lasts a day, and send its link

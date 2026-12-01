@@ -59,7 +59,8 @@ Escape closes it.
   server) each with Invite, which sends them the link in a DM and turns to
   Sent, then the link with Copy (Copied once copied), how long it lasts
   and how often it works, and Edit invite link, which turns the dialog to
-  Expire after and Max number of uses, starting from the link's, with
+  Expire after, Max number of uses and the Grant temporary membership
+  switch with Discord's explanation, starting from the link's, with
   Cancel and Generate a new link. Every word is in the Italian table, and
   the title wraps rather than runs out of the dialog.
 - Create Your Server, from the rail's button or a clicked `discord.new`

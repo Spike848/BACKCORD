@@ -572,7 +572,7 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
     let effects = app.dispatch(Action::OpenInvite("discord:10".into()));
     assert!(matches!(
         effects.as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::CreateInvite { room, max_age: 604_800, max_uses: 0 }))]
+        [Effect::Backend(Command::Discord(DiscordCommand::CreateInvite { room, max_age: 604_800, max_uses: 0, temporary: false }))]
             if room == "discord:10:12"
     ));
     let invite = app.state.invite.clone().unwrap();
@@ -584,7 +584,8 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
     assert!(
         app.dispatch(Action::MakeInvite {
             max_age: 3600,
-            max_uses: 5
+            max_uses: 5,
+            temporary: true,
         })
         .is_empty(),
         "one link at a time"
@@ -608,7 +609,8 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
     assert!(
         app.dispatch(Action::MakeInvite {
             max_age: 99,
-            max_uses: 0
+            max_uses: 0,
+            temporary: false,
         })
         .is_empty(),
         "only Discord's choices"
@@ -616,13 +618,15 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
     assert!(matches!(
         app.dispatch(Action::MakeInvite {
             max_age: 3600,
-            max_uses: 5
+            max_uses: 5,
+            temporary: true,
         })
         .as_slice(),
         [Effect::Backend(Command::Discord(
             DiscordCommand::CreateInvite {
                 max_age: 3600,
                 max_uses: 5,
+                temporary: true,
                 ..
             }
         ))]

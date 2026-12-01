@@ -182,7 +182,9 @@ anyone. Dragging needs a pointer; Move to in their menu does the same.
 Invite to server, in a server's menu or its header, and Invite to channel,
 in a channel's, make an invite with `POST /channels/{id}/invites` and a
 body of `max_age`, in seconds or 0 for good, `max_uses`, 0 for any number,
-and `temporary` false; the answer's `code` makes `https://discord.gg/{code}`.
+and `temporary`, true when Grant temporary membership is on (off at
+first), which has Discord kick those who join with it when they
+disconnect unless they were given a role; the answer's `code` makes `https://discord.gg/{code}`.
 The dialog asks for one at once with the defaults of Discord's dialog,
 7 days and any number of uses, and makes another when asked with its
 other choices. Discord answers 204, with no invite, when a server paused
