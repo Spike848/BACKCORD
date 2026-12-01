@@ -2265,21 +2265,17 @@ fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
         "the tile asked"
     );
     assert_eq!(crate::call::stage::avatar_ground(&app, Some(url)), beige);
-    // With no profile theme, the tile runs down from that colour to a
-    // darker one, as Phoenix's; a profile's own colour, when one fetched
-    // had it, wins over the avatar's.
-    let id = app.client.state().voice.participants[0].id.clone();
-    assert_eq!(
-        crate::call::stage::tile_tint(&app, &id, Some(url)),
-        Some((beige, crate::call::stage::deepened(beige)))
-    );
+    // With no profile theme, the tile is that colour, plain, as Phoenix's;
+    // a profile's own colour, once its profile has come, wins over the
+    // avatar's, and a profile theme runs its two colours down the tile.
+    let id = app.client.state().voice.participants[0].person.clone();
+    assert_eq!(crate::call::stage::tile_ground(&app, &id, Some(url)), beige);
     super::change(&mut app, |state| {
         state.profile_accents.insert(id.clone(), 0x0080_1010);
     });
-    let accent = crate::style::hex(0x0080_1010);
     assert_eq!(
-        crate::call::stage::tile_tint(&app, &id, Some(url)),
-        Some((accent, crate::call::stage::deepened(accent)))
+        crate::call::stage::tile_ground(&app, &id, Some(url)),
+        crate::style::hex(0x0080_1010)
     );
     super::change(&mut app, |state| {
         state.profile_accents.clear();

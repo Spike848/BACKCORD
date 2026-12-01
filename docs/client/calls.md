@@ -17,8 +17,9 @@ The call's views and what they do are in `call/`.
   where its shape isn't the tile's, upright or wide alike, and only the
   mouse wheel zooms it in), a green ring while the
   person speaks, their name and marks, LIVE and how many watch. A tile
-  showing the avatar takes the colour the avatar makes as a whole, as
-  Phoenix's (`dominant_colour::average`: the plain average of its opaque
+  showing the avatar is one plain colour, as Phoenix's: their Discord
+  profile's own colour when it has one (`AppState::profile_accents`),
+  else the colour the avatar makes as a whole (`dominant_colour::average`: the plain average of its opaque
   pixels, kept between 12% and 72% lightness so the tile shows on the
   black stage and the avatar on the tile), worked out once per avatar and
   kept with its picture (`Pictures::grounds`, a colour each, gone with
@@ -26,8 +27,13 @@ The call's views and what they do are in `call/`.
   Someone whose Discord profile has a theme (Nitro's two colours) gets
   Phoenix's gradient instead, from the first colour at the top to the
   second at the foot, once a profile of theirs BACKCORD fetched has said
-  so (`AppState::profile_themes`, filled from the profiles cards and the
-  account's own card fetch; none is fetched for the call). The tile keeps
+  so (`AppState::profile_themes`). Joining a server's call, and as
+  people join it, BACKCORD asks Discord for each new person's profile once
+  (`DiscordCommand::CallProfiles`: one at a time, 1.5 s apart, using the
+  kept profiles, a 429 waiting and trying again up to three times), and the
+  tile takes its colours as each comes (`Event::ProfileColours`). A DM's
+  call has no server to ask in, so its tiles keep the avatar's colour
+  unless a profile card was opened. The tile keeps
   the theme's corners. At its foot, as Phoenix's, the name sits in a pill
   of dark glass as wide as it (`tile::chip`), on every tile, camera and
   stream too: first the marks, muted and deafened in light grey (red when

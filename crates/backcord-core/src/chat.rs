@@ -4311,6 +4311,14 @@ pub enum DiscordCommand {
         effect: bool,
         frame: bool,
     },
+    /// Fetch the profiles of these people in a server's call, one at a time
+    /// with a pause between, for the colours of their call tiles; each that
+    /// comes back is an [`Event::ProfileColours`]. A 429 waits and tries
+    /// again.
+    CallProfiles {
+        room: String,
+        users: Vec<String>,
+    },
     /// Download server icons and avatars by address. Each that arrives comes
     /// back as [`Event::Picture`]; one that fails doesn't.
     Pictures(Vec<String>),
@@ -6241,6 +6249,13 @@ pub enum Event {
     KeptProfile {
         user: String,
         profile: Profile,
+    },
+    /// The colours of someone's profile [`DiscordCommand::CallProfiles`]
+    /// fetched: its theme's two, or its own one.
+    ProfileColours {
+        user: String,
+        theme: Option<[u32; 2]>,
+        accent: Option<u32>,
     },
     /// Discord's servers, voice channels and who is in them.
     #[cfg(feature = "discord")]

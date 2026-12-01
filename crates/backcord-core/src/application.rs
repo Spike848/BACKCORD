@@ -827,6 +827,9 @@ pub struct AppState {
     /// theme, by user id: their call tiles run down from it. Kept as
     /// [`Self::profile_themes`] is.
     pub profile_accents: HashMap<String, u32>,
+    /// The people in calls whose profiles were asked for their tiles'
+    /// colours, so none is asked twice while BACKCORD runs.
+    pub call_profiles_asked: HashSet<String>,
     pub account_status: Option<String>,
     pub preview: bool,
     pub busy: bool,
@@ -3831,6 +3834,7 @@ impl Application {
         effects.extend(self.show_panel_profile());
         effects.extend(self.request_pictures());
         effects.extend(self.request_link_cards());
+        effects.extend(self.ask_call_profiles());
         self.note_own_removals(&effects);
         effects
     }
@@ -5789,6 +5793,11 @@ impl Application {
             Event::ActivityButton(url) => self.state.activity_link = Some(url),
             Event::ActivityPeople { room, people } => self.show_activity_people(room, people),
             Event::KeptProfile { user, profile } => return self.show_kept_profile(user, profile),
+            Event::ProfileColours {
+                user,
+                theme,
+                accent,
+            } => self.keep_colours(&user, theme, accent),
             Event::Wishlist { id, wishlist } => self.wishlist_loaded(&id, wishlist),
             Event::Wardrobe(wardrobe) => self.wardrobe_loaded(wardrobe),
             Event::OwnBadges(badges) => self.own_badges_loaded(badges),
