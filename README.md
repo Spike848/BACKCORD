@@ -43,7 +43,8 @@ cifrata.
   - push to talk e attivazione vocale con priorità, che abbassa gli altri mentre parli.
 - **Interruttore per ogni scorciatoia**: puoi disattivarla senza cancellarla.
 - **Vai alla chiamata in corso** con Ctrl+Maiusc+Alt+V.
-- **Riquadri della chiamata colorati come su Discord Phoenix**: chi non ha la cam ha lo sfondo del colore del suo avatar, con la forma scelta nel tema, e il nome su un'etichetta scura leggibile.
+- **Riquadri della chiamata come su Discord Phoenix**: chi non ha la cam ha lo sfondo del colore del suo avatar (o la sfumatura dei colori del suo profilo, se ne ha uno), con la forma scelta nel tema. Il nome sta in una piccola etichetta scura con il suo stile, le icone di muto, cuffie, telefono o console, e accanto il gioco a cui sta giocando; al passaggio compare il pulsante "…".
+- **Angoli della finestra arrotondati su Windows**: il cursore "Arrotondamento angoli della finestra" ora funziona davvero, con il raggio scelto (squadrati a finestra massimizzata).
 - **Finestra separata**: una diretta o la videocamera di qualcuno si apre in una finestra a parte, che può restare **sopra le altre app**.
 - **Cam e dirette stabili** quando qualcuno entra o esce dal vocale: niente più lampeggi, zoom scambiati o cam che si spengono.
 - **Modalità avanzata** in Voce e video, spenta di base; senza di essa il test del microfono sta sotto i volumi.
