@@ -43,7 +43,7 @@ cifrata.
   - push to talk e attivazione vocale con priorità, che abbassa gli altri mentre parli.
 - **Interruttore per ogni scorciatoia**: puoi disattivarla senza cancellarla.
 - **Vai alla chiamata in corso** con Ctrl+Maiusc+Alt+V.
-- **Riquadri della chiamata come su Discord Phoenix**: chi non ha la cam ha lo sfondo del colore del suo avatar (o la sfumatura dei colori del suo profilo, se ne ha uno), con la forma scelta nel tema. Il nome sta in una piccola etichetta scura con il suo stile, le icone di muto, cuffie, telefono o console, e accanto il gioco a cui sta giocando; al passaggio compare il pulsante "…".
+- **Riquadri della chiamata come su Discord Phoenix**: chi non ha la cam ha lo sfondo del colore del suo avatar (con una sfumatura verticale dal colore in alto a uno più scuro in basso; se il profilo ha un tema o un colore personalizzato già noto, usa quello), con la forma scelta nel tema. Il nome sta in una piccola etichetta scura con il suo stile, le icone di muto, cuffie, telefono o console, e accanto il gioco a cui sta giocando; al passaggio compare il pulsante "…".
 - **Angoli della finestra arrotondati su Windows**: il cursore "Arrotondamento angoli della finestra" ora funziona davvero, con il raggio scelto (squadrati a finestra massimizzata).
 - **Muto come su Discord Phoenix**: l'icona è grigia se la persona si è mutata o ha tolto l'audio da sola, rossa solo se lo ha fatto il server, con i tooltip "Silenziato dal server" e "Audio disattivato dal server".
 - **Audio di BACKCORD nella diretta**: quando condividi lo schermo con l'audio, i video e i messaggi vocali che riproduci in BACKCORD si sentono nella diretta, mentre le voci della chiamata restano fuori.
