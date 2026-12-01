@@ -109,6 +109,12 @@ pub enum Event {
     /// Back on a built-in theme: no background, the menus' glass and the
     /// DM home's picture as they first were.
     ResetLook,
+    /// Themes' Reset of its transparency and blur: the menus' and profile
+    /// cards' sliders as they first were.
+    ResetMenus,
+    /// Themes' Reset of the background: its sliders and the part of the
+    /// picture shown as they first were; the picture stays.
+    ResetBackground,
 }
 
 fn message(event: Event) -> Message {
@@ -787,6 +793,38 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::rail::forget_home_icon();
             refresh(app);
         }
+        Event::ResetMenus => {
+            for (slot, key) in [
+                (&mut prefs.menu_opacity, "menu_opacity"),
+                (&mut prefs.menu_blur, "menu_blur"),
+                (&mut prefs.profile_blur, "profile_blur"),
+            ] {
+                *slot = None;
+                crate::layout::store(&root, key, None::<u8>);
+            }
+            refresh(app);
+        }
+        Event::ResetBackground => {
+            for (slot, key) in [
+                (&mut prefs.backdrop_x, "backdrop_x"),
+                (&mut prefs.backdrop_y, "backdrop_y"),
+                (&mut prefs.backdrop_blur, "backdrop_blur"),
+                (&mut prefs.backdrop_opacity, "backdrop_opacity"),
+            ] {
+                *slot = None;
+                crate::layout::store(&root, key, None::<u8>);
+            }
+            let remake = prefs.backdrop.clone().filter(|_| {
+                app.backdrop
+                    .shown
+                    .as_ref()
+                    .is_some_and(|shown| shown.blur != BLUR)
+            });
+            refresh(app);
+            if let Some(file) = remake {
+                return make(file, BLUR);
+            }
+        }
         Event::Made(file, blur, made) => {
             if prefs.backdrop.as_deref() == Some(file.as_str())
                 && prefs.backdrop_blur.unwrap_or(BLUR) == blur
@@ -1078,63 +1116,111 @@ fn preview_height(window: Size) -> f32 {
     (PREVIEW * window.height / window.width.max(1.0)).clamp(120.0, 320.0)
 }
 
-/// Appearance's "Custom background": Choose image and Remove, the preview
-/// to drag the picture in, and the blur's and opacity's sliders.
-/// Appearance's menus and dialogs: their opacity, and the blur of the
-/// background under them.
-pub fn menu_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+/// Themes' Transparency and blur: menus' and dialogs' opacity, and the
+/// blur of the window under them and under profile cards.
+pub fn menu_sliders<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
     let theme = ctx.look.theme;
     let prefs = &ctx.layout.prefs;
     let opacity = u32::from(prefs.menu_opacity.unwrap_or(100).min(100));
     let blur = u32::from(menu_blur(prefs));
     let profile = u32::from(profile_blur(prefs));
-    column![
-        form::heading(theme, backcord_iced_kit::i18n::tr("MENUS AND DIALOGS")),
-        crate::controls::slider(
+    let slider = |label: &'a str,
+                  value: u32,
+                  make: fn(u32, bool) -> Event,
+                  note: &'a str|
+     -> Element<'a, Message> {
+        column![
+            crate::controls::slider(label, value, 100, move |value| message(make(value, false)))
+                .mark(false)
+                .on_release(message(make(value, true)))
+                .typed(move |value| message(make(value, true)))
+                .view(theme),
+            form::note(theme, note),
+        ]
+        .spacing(6)
+        .into()
+    };
+    vec![
+        slider(
             backcord_iced_kit::i18n::tr("Menu opacity"),
             opacity,
-            100,
-            |value| message(Event::MenuOpacity(value, false)),
-        )
-        .mark(false)
-        .on_release(message(Event::MenuOpacity(opacity, true)))
-        .typed(|value| message(Event::MenuOpacity(value, true)))
-        .view(theme),
-        crate::controls::slider(
+            Event::MenuOpacity,
+            backcord_iced_kit::i18n::tr(
+                "Settings, right-click menus, the call's menus, the soundboard and profile cards.",
+            ),
+        ),
+        slider(
             backcord_iced_kit::i18n::tr("Menu blur (0 off)"),
             blur,
-            100,
-            |value| message(Event::MenuBlur(value, false)),
-        )
-        .mark(false)
-        .on_release(message(Event::MenuBlur(blur, true)))
-        .typed(|value| message(Event::MenuBlur(value, true)))
-        .view(theme),
-        form::note(
-            theme,
+            Event::MenuBlur,
             backcord_iced_kit::i18n::tr(
-                "Settings, the soundboard, the call's menus and right-click menus: how see-through they are, and how blurred what's behind them shows. The blur shows when they're not fully opaque.",
+                "Blurs the window behind menus while they're not fully opaque.",
             ),
         ),
-        crate::controls::slider(
+        slider(
             backcord_iced_kit::i18n::tr("Profile card blur (0 off)"),
             profile,
-            100,
-            |value| message(Event::ProfileBlur(value, false)),
-        )
-        .mark(false)
-        .on_release(message(Event::ProfileBlur(profile, true)))
-        .typed(|value| message(Event::ProfileBlur(value, true)))
-        .view(theme),
-        form::note(
-            theme,
-            backcord_iced_kit::i18n::tr(
-                "The cards that open on a click on someone, and their full profile: how blurred what's behind them shows, apart from the menus. Like the menus' blur, it shows when the menu opacity is under 100.",
-            ),
+            Event::ProfileBlur,
+            backcord_iced_kit::i18n::tr("The same, behind profile cards."),
         ),
     ]
-    .spacing(12)
-    .into()
+}
+
+/// What Themes' Reset of transparency and blur, and of the background,
+/// send.
+pub fn reset_menus() -> Message {
+    message(Event::ResetMenus)
+}
+
+pub fn reset_background() -> Message {
+    message(Event::ResetBackground)
+}
+
+/// Whether Themes' transparency and blur, and the background's sliders,
+/// are as they first were, for their Reset.
+pub fn menus_unset(prefs: &crate::layout::Prefs) -> bool {
+    prefs.menu_opacity.is_none() && prefs.menu_blur.is_none() && prefs.profile_blur.is_none()
+}
+
+pub fn background_unset(prefs: &crate::layout::Prefs) -> bool {
+    prefs.backdrop_x.is_none()
+        && prefs.backdrop_y.is_none()
+        && prefs.backdrop_blur.is_none()
+        && prefs.backdrop_opacity.is_none()
+}
+
+/// The custom background as Themes' preview draws it under its grounds:
+/// the picture as made and its veil of `chat`, with a haze for as far as
+/// the blur's slider is ahead of the picture made (it's made again once
+/// let go of); and how solid the grounds over it stay. None without one.
+pub fn preview_ground<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    chat: iced::Color,
+) -> Option<(Element<'a, Message>, f32)> {
+    let chosen = chosen(&ctx.layout.prefs)?;
+    let shown = ctx
+        .backdrop
+        .shown
+        .as_ref()
+        .filter(|shown| shown.file == chosen.file)?;
+    let solid = 1.0 - f32::from(chosen.opacity.min(100)) / 100.0;
+    let ahead = f32::from(chosen.blur.saturating_sub(shown.blur)) / 100.0;
+    let wash = |a: f32| -> Element<'a, Message> {
+        container(iced::widget::Space::new())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| crate::style::fill(iced::Color { a, ..chat }))
+            .into()
+    };
+    Some((
+        stack![
+            drawn(shown, chosen.focus, 1.0),
+            wash(solid),
+            wash((1.0 - solid) * 0.7 * ahead),
+        ]
+        .into(),
+        solid,
+    ))
 }
 
 /// Appearance's DM home picture: the one shown, Choose image and Reset.
@@ -1195,7 +1281,9 @@ pub fn icon_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     .into()
 }
 
-pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+/// Themes' Background: Choose image and Remove, and with a picture its
+/// preview to drag it in and the blur's and opacity's sliders.
+pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
     let theme = ctx.look.theme;
     let prefs = &ctx.layout.prefs;
     let ink = crate::theme::rgb(theme.text);
@@ -1223,20 +1311,9 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .icon(ctx.look.icon(Icon::Trash, 16, ink)),
         );
     }
-    let mut group = column![form::beside(
-        form::heading(theme, backcord_iced_kit::i18n::tr("CUSTOM BACKGROUND")),
-        buttons,
-    )]
-    .spacing(12);
+    let mut group: Vec<Element<'a, Message>> = vec![buttons.into()];
     let Some(chosen) = chosen else {
-        return group
-            .push(form::note(
-                theme,
-                backcord_iced_kit::i18n::tr(
-                    "A picture of your own behind BACKCORD, see-through as you choose.",
-                ),
-            ))
-            .into();
+        return group;
     };
     let height = preview_height(ctx.look.window);
     let ground = theme.chat;
@@ -1288,21 +1365,20 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .on_exit(message(Event::Release));
     let blur = u32::from(chosen.blur);
     let opacity_value = u32::from(chosen.opacity);
-    group = group
-        .push(
-            column![
-                preview,
-                form::note(
-                    theme,
-                    backcord_iced_kit::i18n::tr(
-                        "Drag the preview to choose which part of the picture shows.",
-                    ),
+    group.extend([
+        column![
+            preview,
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "Drag the preview to choose which part of the picture shows.",
                 ),
-            ]
-            .spacing(6)
-            .align_x(Alignment::Start),
-        )
-        .push(
+            ),
+        ]
+        .spacing(6)
+        .align_x(Alignment::Start)
+        .into(),
+        column![
             crate::controls::slider(
                 backcord_iced_kit::i18n::tr("Background blur (0 off)"),
                 blur,
@@ -1312,8 +1388,14 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .on_release(message(Event::Blur(blur, true)))
             .typed(|value| message(Event::Blur(value, true)))
             .view(theme),
-        )
-        .push(
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr("Made again when you let go of the slider."),
+            ),
+        ]
+        .spacing(6)
+        .into(),
+        column![
             crate::controls::slider(
                 backcord_iced_kit::i18n::tr("Background opacity"),
                 opacity_value,
@@ -1323,8 +1405,15 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .on_release(message(Event::Opacity(opacity_value, true)))
             .typed(|value| message(Event::Opacity(value, true)))
             .view(theme),
-        );
-    group.into()
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr("How much of the picture shows through the window."),
+            ),
+        ]
+        .spacing(6)
+        .into(),
+    ]);
+    group
 }
 
 #[cfg(test)]

@@ -116,29 +116,71 @@ light theme; BACKCORD doesn't adjust them yet.
 
 ## Themes and Performance
 
-Settings has two pages for how the window looks. **Themes** holds the theme cards and the theme editor,
-the neon rings' intensity, **Corner roundness** (0 square, 100 as BACKCORD draws
-it, 200 rounder; the renderers scale every rounded corner, pictures' too), and
-**Roundness of avatars and icons** for what's round (0 square, 100 round:
-avatars, status dots, pills, switches, server icons; Discord's avatar
-decorations are pictures and keep their shape) and the **custom background**: a picture behind the whole window,
-chosen with Choose image, placed by dragging its preview, with a blur (0 off)
-and an opacity slider: it's drawn under the window, and the grounds of the
-rail, the lists, the panels, the chat and the stage let it through as the
-opacity says, while text, menus and controls stay solid (a pointed or
-chosen row is a see-through wash); dialogs, cards and
-popups over the window are drawn in the solid theme. **Direct messages
-icon** replaces the picture at the top left, over the DMs, with any picture,
-cut square at its middle and fitted to the tile (`home-icon.<ext>` in the
-data folder); Reset puts the theme's back. The picture is copied to the data folder as
-`backdrop.<ext>`. **Menus and dialogs** sets how see-through Settings, the soundboard, the
-call's menus and right-click menus are, and how blurred what's behind
-them shows (frosted glass: as one opens, the window under it is taken once and
-blurred; it shows when they're not fully opaque, with or without a custom
-background).
-**Colours**, last, lists the window's parts by plain names (server list,
-chat background, text, main colour…), each with its palette: a change shows
-at once and is kept, a built-in theme copied first as the person's own.
+Settings has two pages for how the window looks. **Themes** groups its
+settings in sections, each a card with a short title, a line on what it's
+for and, but for Theme, a **Reset** that puts that section's settings back
+as they first were (lit only while something differs); the rarer ones sit
+folded under **More options**, open until Settings closes
+(`Settings::more`). Over them, a **live preview** (`settings/theme_preview.rs`):
+a small BACKCORD drawn with plain boxes from the theme shown (or as the
+editor has it) and the page's values, which every change redraws, a
+slider's while it's dragged: the server list with the DMs' face and three
+servers, the channel list with a voice channel and someone speaking, the
+call's tiles, two messages with a link, the composer, the member list, a
+right-click menu and a profile card over the chat, and the Dynamic Island
+while it's on. It decodes nothing: the background and the DMs' face are the
+pictures the window already holds. Where the window is at least 700 px tall
+it stays above the page, out of its scrolling; shorter, it heads the page.
+Tab and Shift+Tab go from one of the page's fields to the next (a slider's
+value, a colour's code), which is how its sliders are set without a pointer.
+The sections:
+
+- **Theme**: the theme cards, Import, Export and New theme, and the theme
+  editor.
+- **Colours** lists the window's parts by plain names (main colour, chat
+  background, channels, server list, text, secondary text; side panels,
+  cards, fields, the pointer's highlight, links, online, danger and lines
+  under More options), each with its palette: a change shows at once and is
+  kept, a built-in theme copied first as the person's own. Reset chooses
+  the built-in theme the copy came from; the copy stays.
+- **Shapes and rounding**: **Corner roundness** (0 square, 100 as BACKCORD
+  draws it, 200 rounder; the renderers scale every rounded corner, pictures'
+  too) and **Roundness of avatars and icons** for what's round (0 square,
+  100 round: avatars, status dots, pills, switches, server icons; Discord's
+  avatar decorations are pictures and keep their shape). The preview's
+  boxes go through the same renderers, so it rounds as the window does.
+- **Transparency and blur**: **Menu opacity** sets how see-through Settings,
+  the soundboard, the call's menus, right-click menus and profile cards are,
+  and **Menu blur** and **Profile card blur** how blurred what's behind them
+  shows (frosted glass: as one opens, the window under it is taken once and
+  blurred; it shows when they're not fully opaque, with or without a custom
+  background). The preview draws its menu and card that see-through, over a
+  milky haze as thick as the blur.
+- **Background**: the **custom background**, a picture behind the whole
+  window, chosen with Choose image, placed by dragging its own preview, with
+  a blur (0 off, made again when let go of; the live preview hazes as far
+  as the slider is ahead of it meanwhile) and an opacity slider: it's drawn
+  under the window, and the grounds of the rail, the lists, the panels, the
+  chat and the stage let it through as the opacity says, while text, menus
+  and controls stay solid (a pointed or chosen row is a see-through wash);
+  dialogs, cards and popups over the window are drawn in the solid theme.
+  The picture is copied to the data folder as `backdrop.<ext>`. Reset puts
+  the sliders and the part shown back; the picture stays. Under More
+  options, **Direct messages icon** replaces the picture at the top left,
+  over the DMs, with any picture, cut square at its middle and fitted to the
+  tile (`home-icon.<ext>` in the data folder); its own Reset puts the
+  theme's back.
+- **Glow and motion**: **Phoenix animations** (described below; the preview
+  can't show timings, so its line says what it does) and the neon rings'
+  intensity, which the preview's speaking ring and tile glow with. Reset
+  puts the theme's own neon back and Phoenix animations on.
+- **Window**: on Windows, **Window corner roundness** (the preview's own
+  frame takes it), and the **Dynamic Island**'s switch, with its style,
+  sliders and colours under More options while it's on; the island's
+  corners and border read in px. Reset puts the window's corners and the
+  island's look back; whether it shows stays. Glow speed moves only on the
+  island itself, and says so.
+
 Choosing a built-in theme's card puts the rest of Themes back as it first
 was, or as the theme's own look sets it (see [Built-in themes](#built-in-themes)),
 so the theme looks as it was made: the neon rings, both roundness
@@ -149,8 +191,8 @@ dot stay round whatever Roundness of avatars and icons says, so they don't
 cut across its decoration.
 Camera and stream tiles and videos in messages cut their corners as the
 corner roundness says, and so does the account card's nameplate, inside
-the card's edge. **Phoenix animations** sit on Themes, just above the neon rings'
-intensity; **Performance** holds the title bar and the profile switches.
+the card's edge. **Performance** holds the title bar and the profile
+switches.
 
 **Phoenix animations** (on unless turned off, in every theme, kept as
 `phoenix_animations` in `layout.json`) moves the window as Discord's

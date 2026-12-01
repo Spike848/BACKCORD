@@ -44,7 +44,8 @@ fn start(folder: &tempfile::TempDir, preview: bool) -> App {
 
 /// Held by the tests that set Appearance's Corner roundness, which every
 /// drawing reads, while they draw at it; the others' drawings ([`drawn`])
-/// wait for them.
+/// wait for them. The tests that set the neon glow, as process-wide, hold
+/// it too.
 pub(crate) static CORNERS_LOCK: CornersLock = CornersLock(std::sync::RwLock::new(()));
 
 /// Appearance's Corner roundness held by one test: [`CornersLock::lock`].

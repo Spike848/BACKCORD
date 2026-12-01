@@ -20,6 +20,7 @@
 pub(crate) mod appearance;
 pub mod keybinds;
 mod pages;
+mod theme_preview;
 #[cfg(test)]
 pub(crate) use pages::copy_sound;
 pub mod updates;
@@ -62,6 +63,12 @@ use crate::{
 use appearance::Editor;
 #[cfg(test)]
 pub use appearance::Event as ThemeEvent;
+
+/// Tab on Themes: the next field takes the keys, or with Shift the one
+/// before.
+pub fn theme_focus(forward: bool) -> Message {
+    Message::Settings(Event::Theme(appearance::Event::Focus(forward)))
+}
 
 /// What a theme editor's change sends.
 #[cfg(test)]
@@ -281,6 +288,9 @@ pub struct Settings {
     pub quick: Option<(usize, crate::widgets::Hsv, String)>,
     /// How the last theme import or export went, under the themes.
     pub theme_note: Option<String>,
+    /// Themes' sections whose More options are open, a bit each
+    /// (`appearance::MORE_*`).
+    pub more: u8,
     preview: Option<Theme>,
     /// Voice's state while it shows: the push-to-talk key being recorded,
     /// the camera being tried, the gate's meter, the entrance sounds.
@@ -916,10 +926,16 @@ impl<'a> Page<'a> {
             .align_y(Alignment::Center),
             line
         ];
+        // Themes' preview stays above its page, where there's room.
+        let pinned = self.pinned_preview();
         let body = scroll_view(
             container(container(page).max_width(form::COLUMN))
                 .padding(iced::Padding {
-                    top: form::PAGE_TOP,
+                    top: if pinned.is_some() {
+                        form::GAP * 2.0
+                    } else {
+                        form::PAGE_TOP
+                    },
                     right: form::PAGE_SIDE,
                     bottom: form::PAGE_BOTTOM,
                     left: form::PAGE_SIDE,
@@ -929,6 +945,22 @@ impl<'a> Page<'a> {
         .id(iced::widget::Id::new(PAGE))
         .style(scrollbar(theme))
         .height(Length::Fill);
+        let body: Element<'a, Message> = match pinned {
+            Some(pinned) => column![
+                container(container(pinned).max_width(form::COLUMN))
+                    .padding(iced::Padding {
+                        top: form::GAP,
+                        right: form::PAGE_SIDE,
+                        bottom: form::GAP,
+                        left: form::PAGE_SIDE,
+                    })
+                    .center_x(Length::Fill),
+                bar(theme.line, Length::Fill, 1),
+                body,
+            ]
+            .into(),
+            None => body.into(),
+        };
         let panel = theme.panel;
         let radius = crate::sheet::RADIUS;
         let content = container(column![header, body])

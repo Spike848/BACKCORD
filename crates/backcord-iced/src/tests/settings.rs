@@ -613,9 +613,13 @@ fn keybinds_are_added_chosen_recorded_and_removed() {
 /// and kept once let go.
 #[test]
 fn the_neon_glow_follows_its_slider_and_is_kept() {
+    // The glow is the whole process's, as the corners are.
+    let _corners = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let (mut app, folder) = preview();
     open(&mut app, Section::Appearance);
-    assert!(shows(&app, "Neon ring intensity"));
+    assert!(present(&app, "Neon ring intensity"));
     assert_eq!(app.layout.prefs.neon_glow, None);
     let glow =
         |value, done| Message::Settings(Event::Pref(crate::settings::Pref::NeonGlow(value, done)));
@@ -742,6 +746,103 @@ fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
     let _ = again.update(Message::Settings(Event::Search("phoenix".into())));
     assert!(present(&again, "Themes"));
     assert!(!present(&again, "Performance"));
+}
+
+/// Themes: its sections with their titles, the live preview over them,
+/// the rarer settings folded under More options, and each section's Reset
+/// putting its own settings back, and only those.
+#[test]
+fn themes_sections_fold_and_reset_on_their_own() {
+    use crate::settings::{
+        Pref, ThemeEvent,
+        appearance::{MORE_COLOURS, Part},
+        appearance_event,
+    };
+    let _corners = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Appearance);
+    for title in [
+        "LIVE PREVIEW",
+        "Theme",
+        "Colours",
+        "Shapes and rounding",
+        "Transparency and blur",
+        "Background",
+        "Glow and motion",
+        "Window",
+    ] {
+        assert!(present(&app, title), "{title}");
+    }
+    // The preview's own menu, drawn from the theme.
+    assert!(present(&app, "Copy Text"));
+    assert!(present(&app, "Main colour"));
+    assert!(!present(&app, "Side panels"), "under More options");
+    let _ = app.update(appearance_event(ThemeEvent::More(MORE_COLOURS)));
+    assert!(present(&app, "Side panels"));
+    assert!(present(&app, "Fewer options"));
+    let pref = |pref| Message::Settings(Event::Pref(pref));
+    // Shapes: both roundnesses, as dragged and kept, back to BACKCORD's.
+    let _ = app.update(pref(Pref::Corners(150, true)));
+    let _ = app.update(pref(Pref::Round(40, false)));
+    assert_eq!(backcord_iced_kit::renderer::rounds(), 40, "as it's dragged");
+    let _ = app.update(pref(Pref::Round(40, true)));
+    let _ = app.update(pref(Pref::NeonGlow(80, true)));
+    let _ = app.update(appearance_event(ThemeEvent::Reset(Part::Shapes)));
+    let prefs = &app.layout.prefs;
+    assert_eq!((prefs.corners, prefs.round), (None, None));
+    assert_eq!(backcord_iced_kit::renderer::rounds(), 100);
+    assert_eq!(backcord_iced_kit::renderer::corner(8.0, 100.0), 8.0);
+    assert_eq!(prefs.neon_glow, Some(80), "another section's stays");
+    let layout = stored(&folder);
+    assert_eq!(
+        (&layout["corners"], &layout["round"]),
+        (&serde_json::Value::Null, &serde_json::Value::Null)
+    );
+    // Glow and motion: the theme's own neon, Phoenix's animations on.
+    let _ = app.update(pref(Pref::PhoenixAnimations(false)));
+    let _ = app.update(appearance_event(ThemeEvent::Reset(Part::Glow)));
+    assert_eq!(app.layout.prefs.neon_glow, None);
+    assert_eq!(app.layout.prefs.phoenix_animations, None);
+    assert!(backcord_iced_kit::widgets::motion::phoenix());
+    assert_eq!(
+        backcord_iced_kit::style::glow(),
+        backcord_iced_kit::style::DEFAULT_GLOW
+    );
+    // Window: the island's look; whether it shows stays.
+    let _ = app.update(pref(Pref::Island(true)));
+    let _ = app.update(pref(Pref::IslandGlow(90, true)));
+    let _ = app.update(appearance_event(ThemeEvent::Reset(Part::Window)));
+    assert_eq!(app.layout.prefs.island_glow, None);
+    assert_eq!(app.layout.prefs.island, Some(true));
+    assert_eq!(stored(&folder)["island_glow"], serde_json::Value::Null);
+    // Transparency and blur, the backdrop's.
+    let _ = app.update(Message::Backdrop(crate::backdrop::Event::MenuOpacity(
+        40, true,
+    )));
+    let _ = app.update(Message::Backdrop(crate::backdrop::Event::ProfileBlur(
+        30, true,
+    )));
+    assert_eq!(stored(&folder)["menu_opacity"], 40);
+    let _ = app.update(crate::backdrop::reset_menus());
+    assert_eq!(
+        (app.layout.prefs.menu_opacity, app.layout.prefs.profile_blur),
+        (None, None)
+    );
+    assert_eq!(stored(&folder)["menu_opacity"], serde_json::Value::Null);
+    // Colours: a colour changed copies BACKDOOR as the person's own;
+    // Reset shows BACKDOOR again and keeps the copy.
+    let accent = backcord_core::theme::Theme::NAMES
+        .iter()
+        .position(|name| *name == "accent")
+        .expect("accent");
+    let _ = app.update(appearance_event(ThemeEvent::QuickPick(Some(accent))));
+    let _ = app.update(appearance_event(ThemeEvent::QuickHsv([0.3, 0.5, 0.5])));
+    assert!(app.theme.id.starts_with("custom:"), "{}", app.theme.id);
+    let _ = app.update(appearance_event(ThemeEvent::Reset(Part::Colours)));
+    assert_eq!(app.theme.id, "backdoor");
+    assert_eq!(app.themes.custom.len(), 1, "the copy stays");
 }
 
 /// Every key the core tags has its tag in Settings' pages.
@@ -1387,8 +1488,15 @@ fn the_dynamic_island_shows_spotify_only_when_on_and_linked() {
         crate::settings::Pref::Island(true),
     )));
     assert!(
-        shows(&app, "Glow intensity"),
-        "its look's settings show once on"
+        !present(&app, "Glow intensity"),
+        "its look waits under More options"
+    );
+    let _ = app.update(crate::settings::appearance_event(
+        crate::settings::ThemeEvent::More(crate::settings::appearance::MORE_ISLAND),
+    ));
+    assert!(
+        present(&app, "Glow intensity"),
+        "its look's settings show once on and opened"
     );
     let _ = app.update(Message::Settings(Event::Close));
     assert!(crate::island::shown(&app));

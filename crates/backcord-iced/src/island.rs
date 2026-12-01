@@ -106,7 +106,7 @@ impl Look {
     }
 
     /// Its ground: black for OLED, else tinted glass.
-    fn ground(self) -> Color {
+    pub(crate) fn ground(self) -> Color {
         if self.oled {
             Color::BLACK
         } else {
@@ -115,7 +115,7 @@ impl Look {
     }
 
     /// Its edge: sharp grey on OLED, a thin reflection on glass.
-    fn edge(self) -> Color {
+    pub(crate) fn edge(self) -> Color {
         if self.oled {
             Color::from_rgb(0.18, 0.18, 0.18)
         } else {
