@@ -2265,6 +2265,25 @@ fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
         "the tile asked"
     );
     assert_eq!(crate::call::stage::avatar_ground(&app, Some(url)), beige);
+    // With no profile theme, the tile runs down from that colour to a
+    // darker one, as Phoenix's; a profile's own colour, when one fetched
+    // had it, wins over the avatar's.
+    let id = app.client.state().voice.participants[0].id.clone();
+    assert_eq!(
+        crate::call::stage::tile_tint(&app, &id, Some(url)),
+        Some((beige, crate::call::stage::deepened(beige)))
+    );
+    super::change(&mut app, |state| {
+        state.profile_accents.insert(id.clone(), 0x0080_1010);
+    });
+    let accent = crate::style::hex(0x0080_1010);
+    assert_eq!(
+        crate::call::stage::tile_tint(&app, &id, Some(url)),
+        Some((accent, crate::call::stage::deepened(accent)))
+    );
+    super::change(&mut app, |state| {
+        state.profile_accents.clear();
+    });
     // The name still shows over it.
     let mut ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
     let name = app.client.state().voice.participants[0].user.clone();

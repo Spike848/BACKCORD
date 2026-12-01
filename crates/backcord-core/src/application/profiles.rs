@@ -310,6 +310,14 @@ impl Application {
                 self.state.profile_themes.remove(user);
             }
         }
+        match profile.accent.filter(|_| profile.theme.is_none()) {
+            Some(accent) => {
+                self.state.profile_accents.insert(user.to_owned(), accent);
+            }
+            None => {
+                self.state.profile_accents.remove(user);
+            }
+        }
     }
 
     /// A tab of the full profile opened: it asks Discord once for what it
