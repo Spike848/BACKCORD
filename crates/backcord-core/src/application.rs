@@ -823,6 +823,10 @@ pub struct AppState {
     /// their call tiles run down as Phoenix's do. Two colours each, kept
     /// until BACKCORD closes; no profile is fetched for them.
     pub profile_themes: HashMap<String, [u32; 2]>,
+    /// The custom colour of the Discord profiles fetched so far that have no
+    /// theme, by user id: their call tiles run down from it. Kept as
+    /// [`Self::profile_themes`] is.
+    pub profile_accents: HashMap<String, u32>,
     pub account_status: Option<String>,
     pub preview: bool,
     pub busy: bool,

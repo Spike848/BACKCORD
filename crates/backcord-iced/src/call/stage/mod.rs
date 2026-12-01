@@ -903,7 +903,7 @@ fn stage_tile(
                     bottom: below,
                     ..Padding::ZERO
                 });
-                theme_colours = profile_theme(app, &person.id);
+                theme_colours = tile_tint(app, &person.id, person.avatar.as_deref());
                 (
                     content.into(),
                     Some(avatar_ground(app, person.avatar.as_deref())),
@@ -926,8 +926,8 @@ fn stage_tile(
             let zoomed = app.video.zoomed(&person.id);
             let mut tile = Tile::new(size, content, ground)
                 .ring((speaking(person) && !zoomed).then_some(theme.live));
-            if let Some([top, bottom]) = theme_colours {
-                tile = tile.gradient(hex(top), hex(bottom));
+            if let Some((top, bottom)) = theme_colours {
+                tile = tile.gradient(top, bottom);
             }
             if !zoomed {
                 // Their name in their display name style's font, then what
@@ -1194,6 +1194,35 @@ fn playing<'a>(app: &'a App, person: &voice::Participant) -> Option<Element<'a, 
 pub fn profile_theme(app: &App, user: &str) -> Option<[u32; 2]> {
     let state = app.client.state();
     state.profile_themes.get(user).copied()
+}
+
+/// The colours an avatar tile runs down, as Phoenix's: their profile's
+/// theme when a fetched profile had one, else one colour from top to a darker
+/// bottom: their profile's own colour, else their avatar's. Only what is
+/// already here is read; no profile is fetched for it. None until something
+/// says, so the tile keeps its plain ground.
+pub fn tile_tint(app: &App, user: &str, avatar: Option<&str>) -> Option<(Color, Color)> {
+    if let Some([top, bottom]) = profile_theme(app, user) {
+        return Some((hex(top), hex(bottom)));
+    }
+    let state = app.client.state();
+    let colour = state
+        .profile_accents
+        .get(user)
+        .map(|accent| hex(*accent))
+        .or_else(|| avatar.and_then(|url| app.ctx().avatar_ground(url)))?;
+    Some((colour, deepened(colour)))
+}
+
+/// A tile's colour at its foot: Phoenix's run from the colour down to near
+/// black.
+pub fn deepened(colour: Color) -> Color {
+    Color {
+        r: colour.r * 0.3,
+        g: colour.g * 0.3,
+        b: colour.b * 0.3,
+        a: colour.a,
+    }
 }
 
 /// What a watched stream's tile says until its first picture.
