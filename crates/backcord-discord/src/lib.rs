@@ -48,6 +48,7 @@ pub mod oauth;
 pub mod opus;
 pub mod own_activity;
 pub mod platforms;
+pub mod priority;
 pub mod profile;
 pub mod profile_effect;
 pub mod ready;

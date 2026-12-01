@@ -205,7 +205,10 @@ The call's views and what they do are in `call/`.
   desktop portal's global shortcuts, X11 or Windows' hooks, beside the
   window. In a call, unmuted, the last key of a push to talk keybind
   (told by its scan code) types nothing into the composer it would go
-  to; every other key types as ever, held or not.
+  to; every other key types as ever, held or not. The call's own
+  keybinds (camera, Go Live, the soundboard, the voice channel's chat,
+  leaving) run in `keybinds::toggled`, as their buttons do; see
+  [keybinds](../keybinds.md). Ctrl+Shift+Alt+V shows the call.
 
 Only what shows takes frames: a tile's video is mapped while its tile is
 in view or in the corner, at the size it shows in the window's pixels

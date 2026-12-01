@@ -104,6 +104,9 @@ pub struct Call {
     /// count (`listings`), so one answering after a cancel opens nothing.
     pub share: Option<popups::Share>,
     pub share_listing: Option<u64>,
+    /// Something went live from the share window in this run, which
+    /// Toggle Screen Share's keybind goes live with again.
+    pub shared_before: bool,
     pub listings: u64,
     /// Where the corner picture was left and how large, once moved or
     /// resized; how far it's dragged, and the edges a resize holds.

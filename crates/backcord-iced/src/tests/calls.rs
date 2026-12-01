@@ -33,6 +33,55 @@ fn in_call() -> (App, tempfile::TempDir, String) {
     (app, folder, room)
 }
 
+/// The voice and video keybinds act on the call this account is in, as
+/// Discord's: the camera, the soundboard (held, or pressed again), the
+/// voice channel's chat, Go Live's window and leaving; out of a call they
+/// do nothing.
+#[test]
+fn the_call_keybinds_act_on_the_call_and_do_nothing_out_of_one() {
+    use crate::keybinds::Told;
+    use backcord_core::keybinds::Action as Bind;
+    let (mut app, _folder, room) = in_call();
+    let told = |app: &mut App, told: Told| {
+        let count = app.keybinds.count;
+        let _ = app.update(crate::app::Message::Keybinds(count, told));
+    };
+    told(&mut app, Told::Toggled(Bind::Soundboard));
+    assert_eq!(app.call.popup, Some(Popup::Soundboard));
+    told(&mut app, Told::Toggled(Bind::Soundboard));
+    assert_eq!(app.call.popup, None, "pressed again, it closes");
+    told(&mut app, Told::Toggled(Bind::SoundboardHold));
+    assert_eq!(app.call.popup, Some(Popup::Soundboard));
+    told(&mut app, Told::Released(Bind::SoundboardHold));
+    assert_eq!(app.call.popup, None, "let go, it closes");
+    let camera = app.client.state().voice.camera_phase;
+    told(&mut app, Told::Toggled(Bind::ToggleCamera));
+    assert_ne!(app.client.state().voice.camera_phase, camera);
+    told(&mut app, Told::Toggled(Bind::ToggleCamera));
+    // A preview voice room has no chat; a Discord voice channel's has.
+    let lounge = app
+        .client
+        .app
+        .state
+        .rooms
+        .iter_mut()
+        .find(|found| found.id == room);
+    std::sync::Arc::make_mut(lounge.unwrap()).network = backcord_core::network::Network::Discord;
+    let chat = app.client.state().voice_chat;
+    told(&mut app, Told::Toggled(Bind::ToggleVoiceChannelChat));
+    assert_eq!(app.client.state().selected.as_deref(), Some(room.as_str()));
+    assert_ne!(app.client.state().voice_chat, chat);
+    told(&mut app, Told::Toggled(Bind::ToggleVoiceChannelChat));
+    assert_eq!(app.client.state().voice_chat, chat);
+    // Nothing shared yet: Go Live's window is listed to open.
+    told(&mut app, Told::Toggled(Bind::ToggleGoLive));
+    assert!(app.call.share_listing.is_some());
+    told(&mut app, Told::Toggled(Bind::DisconnectVoice));
+    assert!(!app.client.state().voice.active(), "it left");
+    told(&mut app, Told::Toggled(Bind::Soundboard));
+    assert_eq!(app.call.popup, None, "out of a call, nothing");
+}
+
 /// Discord's client keeps the user's own mute apart from deafening: a
 /// call joined deafened undeafens to the microphone its other preference
 /// asks for, and deafening in a call leaves the mute as it was.

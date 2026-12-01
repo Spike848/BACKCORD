@@ -532,7 +532,11 @@ fn keybinds_are_added_chosen_recorded_and_removed() {
     ));
     let keybind = |event| Message::Settings(Event::Keybind(event));
     use crate::settings::keybinds::{Event as KeybindEvent, Heard, Target};
-    let _ = app.update(keybind(KeybindEvent::Action(0, 4)));
+    let deafen = backcord_core::keybinds::Action::OFFERED
+        .iter()
+        .position(|&action| action == backcord_core::keybinds::Action::ToggleDeafen)
+        .unwrap();
+    let _ = app.update(keybind(KeybindEvent::Action(0, deafen)));
     assert!(shows(&app, "Toggle Deafen"));
     let _ = app.update(Message::Settings(Event::Record(Target::Row(0), true)));
     assert!(app.recording_keybind());
@@ -570,6 +574,18 @@ fn keybinds_are_added_chosen_recorded_and_removed() {
         crate::keybinds::Told::Toggled(backcord_core::keybinds::Action::ToggleDeafen),
     ));
     assert_ne!(deafened(&app), before);
+    // Its switch turns it off, keeping its action and keys, and on again.
+    assert!(shows(
+        &app,
+        "Toggle your speaker's playback on and off. Also disables your microphone while deafened."
+    ));
+    let _ = app.update(keybind(KeybindEvent::Enable(0, false)));
+    assert_eq!(stored(&folder)["keybinds"][0]["disabled"], true);
+    assert_eq!(stored(&folder)["keybinds"][0]["keys"]["name"], "D");
+    assert!(app.keybinds.watched.is_empty(), "not watched while off");
+    let _ = app.update(keybind(KeybindEvent::Enable(0, true)));
+    assert!(stored(&folder)["keybinds"][0].get("disabled").is_none());
+    assert_eq!(app.keybinds.watched.len(), 1);
     let _ = app.update(keybind(KeybindEvent::Remove(0)));
     assert!(!shows(&app, "Toggle Deafen"));
     assert_eq!(stored(&folder)["keybinds"], serde_json::json!([]));

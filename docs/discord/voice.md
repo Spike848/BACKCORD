@@ -864,6 +864,17 @@ on the local stack. `push_to_talk_sends_only_while_the_key_is_held`, against
 the fake Discord, checks that beeps with the key up send nothing and with it
 held do; it's ignored, and runs by hand (see its comment).
 
+### Priority Speaker
+
+Push to Talk (Priority) and Voice Activity Priority (see
+[keybinds](../keybinds.md)) send with op 5's priority flag,
+`{"speaking": 5}`, while they hold and the call's channel gives this
+account Priority Speaker (permission bit 8, as `discord_voice.rs` reads it
+from the channel's overwrites each beat of the call); a DM's call never
+does. While someone, this account or another whose op 5 carries the flag, is
+speaking with priority, the others play at a quarter of their volume
+(`backcord_discord::priority::DUCK`) on top of their own volume.
+
 ## Troubleshooting
 
 `BACKCORD_VOICE_NO_PRIORITY` leaves audio threads at the priority they start

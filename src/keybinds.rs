@@ -16,8 +16,9 @@ use std::sync::{
 pub use backcord_core::keybinds::*;
 use backcord_core::runtime::BackgroundRuntime;
 
-/// Hears toggling keybinds, from any thread; see [`Action`].
-pub type Toggled = Arc<dyn Fn(Action) + Send + Sync>;
+/// Hears toggling keybinds' presses, and the window's holding ones (the
+/// soundboard's) going down and up, from any thread; see [`Action`].
+pub type Toggled = Arc<dyn Fn(Action, bool) + Send + Sync>;
 
 /// Does what a keybind says as its keys go down or come up.
 #[derive(Clone)]
@@ -31,7 +32,13 @@ impl Sink {
             Action::Unassigned => {}
             Action::PushToTalk => backcord_core::push_to_talk::hold(down),
             Action::PushToMute => backcord_core::push_to_talk::hold_mute(down),
-            toggles if down => (self.toggled)(toggles),
+            Action::PushToTalkPriority => backcord_core::push_to_talk::hold_priority(down),
+            Action::VoiceActivityPriority => {
+                backcord_core::push_to_talk::hold_voice_priority(down);
+            }
+            // The window opens it and closes it again.
+            Action::SoundboardHold => (self.toggled)(action, down),
+            toggles if down => (self.toggled)(toggles, true),
             _ => {}
         }
     }
@@ -54,7 +61,7 @@ struct Matcher {
     held: Vec<bool>,
     bindings: Vec<Compiled>,
     /// How many keybinds hold each holding action; see [`Action::hold_slot`].
-    holding: [u8; 2],
+    holding: [u8; Action::HOLD_SLOTS],
 }
 
 struct Compiled {
@@ -125,7 +132,7 @@ impl Matcher {
             codes,
             held,
             bindings,
-            holding: [0; 2],
+            holding: [0; Action::HOLD_SLOTS],
         }
     }
 
@@ -381,6 +388,8 @@ impl Drop for Watcher {
         }
         backcord_core::push_to_talk::hold(false);
         backcord_core::push_to_talk::hold_mute(false);
+        backcord_core::push_to_talk::hold_priority(false);
+        backcord_core::push_to_talk::hold_voice_priority(false);
     }
 }
 
@@ -795,7 +804,11 @@ mod linux {
         fn sink() -> (Sink, Arc<Mutex<Vec<Action>>>) {
             let toggles = Arc::new(Mutex::new(Vec::new()));
             let heard = toggles.clone();
-            let toggled: Toggled = Arc::new(move |action| heard.lock().unwrap().push(action));
+            let toggled: Toggled = Arc::new(move |action, down| {
+                if down {
+                    heard.lock().unwrap().push(action);
+                }
+            });
             (Sink { toggled }, toggles)
         }
 
@@ -1624,7 +1637,11 @@ mod windows {
         fn sink() -> (Sink, Arc<Mutex<Vec<Action>>>) {
             let toggles = Arc::new(Mutex::new(Vec::new()));
             let heard = toggles.clone();
-            let toggled: Toggled = Arc::new(move |action| heard.lock().unwrap().push(action));
+            let toggled: Toggled = Arc::new(move |action, down| {
+                if down {
+                    heard.lock().unwrap().push(action);
+                }
+            });
             (Sink { toggled }, toggles)
         }
 
@@ -2125,6 +2142,56 @@ mod tests {
     }
 
     #[test]
+    fn the_soundboards_hold_and_priority_hold_while_the_camera_toggles_once() {
+        let done = run(
+            &[
+                watched(Action::SoundboardHold, &[V]),
+                watched(Action::PushToTalkPriority, &[M]),
+                watched(Action::ToggleCamera, &[D]),
+            ],
+            &[
+                (V, true),
+                (M, true),
+                (D, true),
+                (D, false),
+                (M, false),
+                (V, false),
+            ],
+        );
+        assert_eq!(
+            done,
+            [
+                (Action::SoundboardHold, true),
+                (Action::PushToTalkPriority, true),
+                (Action::ToggleCamera, true),
+                (Action::PushToTalkPriority, false),
+                (Action::SoundboardHold, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_soundboards_hold_tells_the_window_down_and_up() {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let told = heard.clone();
+        let sink = Sink {
+            toggled: Arc::new(move |action, down| told.lock().unwrap().push((action, down))),
+        };
+        sink.act(Action::SoundboardHold, true);
+        sink.act(Action::SoundboardHold, false);
+        sink.act(Action::DisconnectVoice, true);
+        sink.act(Action::DisconnectVoice, false);
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                (Action::SoundboardHold, true),
+                (Action::SoundboardHold, false),
+                (Action::DisconnectVoice, true),
+            ]
+        );
+    }
+
+    #[test]
     fn letting_everything_go_ends_what_holds() {
         let mut matcher = Matcher::new(&[
             watched(Action::PushToTalk, &[V]),
@@ -2193,7 +2260,11 @@ mod tests {
     fn the_windows_own_keys_run_keybinds_only_while_no_global_key_works() {
         let toggles = Arc::new(Mutex::new(Vec::new()));
         let heard = toggles.clone();
-        let toggled: Toggled = Arc::new(move |action| heard.lock().unwrap().push(action));
+        let toggled: Toggled = Arc::new(move |action, down| {
+            if down {
+                heard.lock().unwrap().push(action);
+            }
+        });
         *focused() = Some((
             Matcher::new(&[watched(Action::ToggleMute, &[M])]),
             Sink { toggled },

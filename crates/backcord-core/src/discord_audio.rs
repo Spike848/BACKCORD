@@ -150,8 +150,16 @@ impl Listener for Hearing {
         let Some(output) = output.as_ref() else {
             return;
         };
-        let volume =
-            |user: u64| crate::volume::heard(crate::volume::Kind::Voice, &user.to_string());
+        // Someone speaking with Priority Speaker, this account or another,
+        // turns down the rest, as Discord's clients do.
+        let ducking = backcord_discord::priority::transmitting()
+            || voices.iter().any(|(user, samples)| {
+                backcord_discord::priority::is_priority(*user) && decibels(samples) > SPEAKING_FLOOR
+            });
+        let volume = |user: u64| {
+            crate::volume::heard(crate::volume::Kind::Voice, &user.to_string())
+                * backcord_discord::priority::duck(user, ducking)
+        };
         // Voices whose pitch is changed, shifted first.
         let mut pitched = self.pitched.lock().unwrap();
         let shifted = pitched.shift(voices);

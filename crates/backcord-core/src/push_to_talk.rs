@@ -28,6 +28,8 @@ static REQUIRED: AtomicBool = AtomicBool::new(false);
 /// still works there.
 static IGNORE_REQUIRED: AtomicBool = AtomicBool::new(true);
 static HELD: AtomicBool = AtomicBool::new(false);
+/// Push to Talk (Priority)'s keys, held: they talk as [`HELD`]'s do.
+static HELD_PRIORITY: AtomicBool = AtomicBool::new(false);
 static MUTING: AtomicBool = AtomicBool::new(false);
 static DELAY: AtomicU32 = AtomicU32::new(DEFAULT_RELEASE_DELAY);
 /// When the key last came up, in milliseconds since [`START`].
@@ -88,18 +90,44 @@ fn release_delay() -> Duration {
 
 /// The key went down or came up. Repeats change nothing.
 pub fn hold(held: bool) {
-    if HELD.swap(held, Ordering::Relaxed) == held {
+    hold_key(&HELD, held);
+}
+
+/// Push to Talk (Priority)'s keys went down or came up: they talk as push
+/// to talk's do, and while they hold the call sends with Priority Speaker
+/// where the channel allows it, lowering the others.
+pub fn hold_priority(held: bool) {
+    hold_key(&HELD_PRIORITY, held);
+    #[cfg(feature = "discord")]
+    backcord_discord::priority::want_talk(held);
+}
+
+/// Voice Activity Priority's keys went down or came up: while they hold,
+/// what voice activity sends goes with Priority Speaker where the channel
+/// allows it.
+pub fn hold_voice_priority(held: bool) {
+    #[cfg(feature = "discord")]
+    backcord_discord::priority::want_voice(held);
+    #[cfg(not(feature = "discord"))]
+    let _ = held;
+}
+
+/// One push-to-talk key, of either kind, went down or came up; the release
+/// delay starts as the last comes up.
+fn hold_key(key: &AtomicBool, held: bool) {
+    let before = self::held();
+    if key.swap(held, Ordering::Relaxed) == held {
         return;
     }
-    if !held {
+    if before && !self::held() {
         RELEASED.store(START.elapsed().as_millis() as u64, Ordering::Relaxed);
     }
     CHANGES.send_replace(());
 }
 
-/// Whether the key is down now.
+/// Whether a push-to-talk key, of either kind, is down now.
 pub fn held() -> bool {
-    HELD.load(Ordering::Relaxed)
+    HELD.load(Ordering::Relaxed) || HELD_PRIORITY.load(Ordering::Relaxed)
 }
 
 /// A push-to-mute key went down or came up. While one is held the microphone
@@ -126,7 +154,7 @@ pub fn sending() -> bool {
     if !on() {
         return true;
     }
-    let held = HELD.load(Ordering::Relaxed);
+    let held = held();
     let released = Duration::from_millis(RELEASED.load(Ordering::Relaxed));
     transmits(
         held,
@@ -250,8 +278,14 @@ mod tests {
         );
     }
 
+    /// The tests that set the process-wide keys, one at a time.
+    static KEYS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn push_to_mute_stops_sending_in_either_mode() {
+        let _keys = KEYS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         hold_mute(false);
         set_on(false);
         assert!(sending());
@@ -266,6 +300,27 @@ mod tests {
         hold_mute(false);
         assert!(sending());
         hold(false);
+        set_on(false);
+    }
+
+    #[test]
+    fn priority_talks_as_push_to_talk_and_both_hold_until_both_are_up() {
+        let _keys = KEYS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        hold_mute(false);
+        set_on(true);
+        set_release_delay(0);
+        assert!(!sending());
+        hold_priority(true);
+        assert!(held() && sending(), "Push to Talk (Priority) talks");
+        hold(true);
+        hold_priority(false);
+        assert!(held() && sending(), "the other key still holds");
+        hold(false);
+        assert!(!held());
+        assert!(!sending());
+        set_release_delay(DEFAULT_RELEASE_DELAY);
         set_on(false);
     }
 
