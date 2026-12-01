@@ -2233,7 +2233,7 @@ fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
     let raised = app.theme.raised;
     assert_eq!(crate::call::stage::avatar_ground(&app, Some(url)), raised);
     assert_eq!(crate::call::stage::avatar_ground(&app, None), raised);
-    // Mostly beige with a little red: the reddish beige they make.
+    // Mostly beige with a little red: the beige most of it is.
     let rgba: Vec<u8> = (0..64 * 64)
         .flat_map(|at| {
             if at % 4 == 0 {
@@ -2252,7 +2252,7 @@ fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
     super::change(&mut app, |state| {
         state.pictures.insert(url.into(), picture.clone());
     });
-    let beige = iced::Color::from_rgb8(0xa2, 0x61, 0x55);
+    let beige = iced::Color::from_rgb8(0x8e, 0x7a, 0x6a);
     assert!(
         app.win.pictures.grounds.borrow().is_empty(),
         "not yet asked"

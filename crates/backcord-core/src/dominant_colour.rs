@@ -1,8 +1,8 @@
 //! The colours a picture gives what's around it, as Discord does: the one
 //! that stands out most, which a profile without a banner, accent or theme
-//! tints its banner with ([`dominant`]), and the one it makes as a whole,
-//! which a call's tile without a camera takes from the person's avatar
-//! ([`average`]). No toolkit in it: the window gives it pictures in either
+//! tints its banner with ([`dominant`]), and the one most of it is, which
+//! a call's tile without a camera takes from the person's avatar
+//! ([`common`]). No toolkit in it: the window gives it pictures in either
 //! byte order.
 
 /// The order of a pixel's bytes.
@@ -51,23 +51,25 @@ pub fn dominant(pixels: &[u8], order: Order) -> Option<u32> {
     Some(color)
 }
 
-/// How light [`average`]'s colour may be, as HSL's lightness: no darker
-/// than Phoenix's tile of a black avatar, so the tile still shows on the
-/// black stage, and no lighter than its tile of a white one, so the white
-/// avatar shows on it.
-const AVERAGE_LIGHTNESS: (f64, f64) = (0.12, 0.72);
+/// How light [`common`]'s colour may be, as HSL's lightness, as Phoenix's
+/// tiles are measured beside it in the same call: a black avatar's tile
+/// #212121, so it still shows on the black stage, and a white one's no
+/// lighter than about #e5e5e5.
+const TILE_LIGHTNESS: (f64, f64) = (0.13, 0.90);
 
-/// The colour `pixels` make as a whole, four bytes each, as 0xRRGGBB, as
-/// Discord's Phoenix client tints a call's tile without a camera from the
-/// person's avatar: the plain average of its opaque pixels, made lighter or
-/// darker into [`AVERAGE_LIGHTNESS`]. So a beige figure on a dark ground
-/// gives a warm brown, a red one on black a dark red: what the avatar looks
-/// like from afar, neither the vivid colour [`dominant`] gives nor the
-/// darkness of its background. None for a picture with no opaque pixel.
-pub fn average(pixels: &[u8], order: Order) -> Option<u32> {
+/// The colour a call's tile without a camera takes from the person's avatar,
+/// as Discord's Phoenix client paints it, four bytes each, as 0xRRGGBB: the
+/// colour most of the avatar is. Its opaque pixels go into 64 boxes, four
+/// steps of each of red, green and blue; the box holding the most gives its
+/// pixels' average, made lighter or darker into [`TILE_LIGHTNESS`]. Side by
+/// side with Phoenix in one call, a black and white avatar mostly black gave
+/// its #212121 and a white one with a blue sign its near white, where the
+/// plain average gave a mid grey and a mid blue. None for a picture with no
+/// opaque pixel.
+pub fn common(pixels: &[u8], order: Order) -> Option<u32> {
     // About 4000 samples: an avatar's 128 px by 128 come at a quarter.
     let step = (pixels.len() / 4 / 4096).max(1);
-    let (mut count, mut sum) = (0u32, [0u32; 3]);
+    let mut boxes = [(0u32, [0u32; 3]); 64];
     for pixel in pixels.chunks_exact(4).step_by(step) {
         // Its edge's half-seen pixels left out: tiny-skia's are darkened
         // by how see-through they are.
@@ -78,20 +80,27 @@ pub fn average(pixels: &[u8], order: Order) -> Option<u32> {
             Order::Rgba => [pixel[0], pixel[1], pixel[2]],
             Order::Bgra => [pixel[2], pixel[1], pixel[0]],
         };
-        count += 1;
+        let at = usize::from(r >> 6) * 16 + usize::from(g >> 6) * 4 + usize::from(b >> 6);
+        let (count, sum) = &mut boxes[at];
+        *count += 1;
         for (sum, channel) in sum.iter_mut().zip([r, g, b]) {
             *sum += u32::from(channel);
         }
     }
-    if count == 0 {
+    let (count, sum) = boxes.iter().max_by_key(|(count, _)| *count)?;
+    if *count == 0 {
         return None;
     }
-    let mut channels = sum.map(|sum| f64::from(sum) / f64::from(count));
+    let channels = sum.map(|sum| f64::from(sum) / f64::from(*count));
+    Some(within(channels, TILE_LIGHTNESS))
+}
+
+/// `channels` as 0xRRGGBB, mixed toward white or black, which moves HSL's
+/// lightness in a line, until it lies between `darkest` and `lightest`.
+fn within(mut channels: [f64; 3], (darkest, lightest): (f64, f64)) -> u32 {
     let high = channels.iter().copied().fold(0.0, f64::max) / 255.0;
     let low = channels.iter().copied().fold(255.0, f64::min) / 255.0;
     let lightness = (high + low) / 2.0;
-    let (darkest, lightest) = AVERAGE_LIGHTNESS;
-    // Mixed toward white or black, which moves the lightness in a line.
     if lightness < darkest {
         let toward = (darkest - lightness) / (1.0 - lightness);
         channels = channels.map(|channel| channel + (255.0 - channel) * toward);
@@ -99,9 +108,74 @@ pub fn average(pixels: &[u8], order: Order) -> Option<u32> {
         let keep = lightest / lightness;
         channels = channels.map(|channel| channel * keep);
     }
-    Some(channels.iter().fold(0, |color, channel| {
+    channels.iter().fold(0, |color, channel| {
         (color << 8) | channel.round().clamp(0.0, 255.0) as u32
-    }))
+    })
+}
+
+/// A profile theme's two colours as Phoenix runs them down a call's tile:
+/// much darker than the profile shows them, measured beside Phoenix in one
+/// call. Each keeps its hue; its saturation goes no higher than 81% and its
+/// lightness becomes 2% plus half of it, at most 16.6%. The foot then takes
+/// a tenth of the top, so a black second colour still ends in the first
+/// one's shade: Phoenix runs a red #fe2600 on black from #4d1208 to #080100
+/// and a purple #27132e on black from #190c1f to #04020b, which this gives
+/// to within a few steps.
+pub fn tile_theme(top: u32, foot: u32) -> (u32, u32) {
+    let shaded = |colour: u32, lift: f64| {
+        let (hue, saturation, lightness) = hsl(colour);
+        rgb(
+            hue,
+            saturation.min(0.81),
+            (lift + lightness * 0.5).min(0.166),
+        )
+    };
+    let top = shaded(top, 0.02);
+    let foot = shaded(foot, 0.02);
+    let channel = |colour: u32, at: u32| f64::from((colour >> at) & 0xff);
+    let foot = [16, 8, 0].iter().fold(0, |mixed, &at| {
+        let value = channel(foot, at) * 0.9 + channel(top, at) * 0.1;
+        (mixed << 8) | value.round().clamp(0.0, 255.0) as u32
+    });
+    (top, foot)
+}
+
+/// 0xRRGGBB as HSL: hue in degrees, saturation and lightness from 0 to 1.
+fn hsl(colour: u32) -> (f64, f64, f64) {
+    let [r, g, b] = [16, 8, 0].map(|at| f64::from((colour >> at) & 0xff) / 255.0);
+    let (high, low) = (r.max(g).max(b), r.min(g).min(b));
+    let lightness = (high + low) / 2.0;
+    let span = high - low;
+    if span == 0.0 {
+        return (0.0, 0.0, lightness);
+    }
+    let saturation = span / (1.0 - (2.0 * lightness - 1.0).abs());
+    let hue = if high == r {
+        60.0 * ((g - b) / span).rem_euclid(6.0)
+    } else if high == g {
+        60.0 * ((b - r) / span + 2.0)
+    } else {
+        60.0 * ((r - g) / span + 4.0)
+    };
+    (hue, saturation, lightness)
+}
+
+/// HSL back to 0xRRGGBB.
+fn rgb(hue: f64, saturation: f64, lightness: f64) -> u32 {
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let side = chroma * (1.0 - ((hue / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let base = lightness - chroma / 2.0;
+    let (r, g, b) = match (hue / 60.0) as u32 {
+        0 => (chroma, side, 0.0),
+        1 => (side, chroma, 0.0),
+        2 => (0.0, chroma, side),
+        3 => (0.0, side, chroma),
+        4 => (side, 0.0, chroma),
+        _ => (chroma, 0.0, side),
+    };
+    [r, g, b].iter().fold(0, |colour, channel| {
+        (colour << 8) | ((channel + base) * 255.0).round().clamp(0.0, 255.0) as u32
+    })
 }
 
 #[cfg(test)]
@@ -116,47 +190,39 @@ mod tests {
             .collect()
     }
 
-    /// The avatar as a whole, as Phoenix's tiles take it: a beige figure on
-    /// a dark ground gives the brown they make together, a red one on
-    /// black a dark red rather than the black most of it is, in either
-    /// byte order.
+    /// The two avatars measured beside Phoenix: one mostly black with white
+    /// gives its #212121, one mostly white with a blue sign a near white, in
+    /// either byte order; a see-through one nothing.
     #[test]
-    fn the_average_colour_is_the_avatar_as_a_whole() {
-        let rgba = picture(&[([0x9e, 0x86, 0x6e], 3000), ([0x10, 0x10, 0x10], 1000)]);
-        assert_eq!(average(&rgba, Order::Rgba), Some(0x7b6957));
-        let bgra: Vec<u8> = rgba
+    fn the_tile_colour_is_what_most_of_the_avatar_is() {
+        let skull = picture(&[([0x0d; 3], 450), ([0xc7; 3], 180), ([0x3d; 3], 160)]);
+        assert_eq!(common(&skull, Order::Rgba), Some(0x212121));
+        let sign = picture(&[([0xfd, 0xfe, 0xfe], 430), ([0x08, 0x88, 0xfd], 340)]);
+        let white = common(&sign, Order::Rgba).unwrap();
+        assert!(white >> 16 > 0xd8 && white >> 16 < 0xec, "{white:06x}");
+        let bgra: Vec<u8> = sign
             .chunks(4)
             .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
             .collect();
-        assert_eq!(average(&bgra, Order::Bgra), Some(0x7b6957));
-        let fire = picture(&[([0xd8, 0x40, 0x10], 1000), ([0x08, 0x02, 0x02], 3000)]);
-        let red = average(&fire, Order::Rgba).unwrap();
-        let channels = [red >> 16, (red >> 8) & 0xff, red & 0xff];
-        assert!(
-            channels[0] > 3 * channels[1] && channels[0] > 0x30,
-            "{red:06x}"
-        );
-        // A light grey avatar, as Phoenix's tile of one.
-        let grey = picture(&[([0xb2, 0xb1, 0xac], 100)]);
-        assert_eq!(average(&grey, Order::Rgba), Some(0xb2b1ac));
-        assert_eq!(average(&[0; 64], Order::Rgba), None, "see-through");
+        assert_eq!(common(&bgra, Order::Bgra), Some(white));
+        assert_eq!(common(&[0; 64], Order::Rgba), None, "see-through");
     }
 
-    /// A black avatar still makes a tile that shows on the black stage, a
-    /// white one a tile it shows on.
+    /// A profile theme on a tile, as measured beside Phoenix: a red on
+    /// black and a dark purple on black.
     #[test]
-    fn the_average_colour_stays_within_its_lightness() {
-        let lightness = |color: u32| {
-            let channels = [color >> 16, (color >> 8) & 0xff, color & 0xff];
-            let high = channels.into_iter().max().unwrap_or(0) as f64 / 255.0;
-            let low = channels.into_iter().min().unwrap_or(0) as f64 / 255.0;
-            (high + low) / 2.0
+    fn a_theme_runs_down_its_tile_darkened_as_phoenix_does() {
+        let near = |got: u32, want: u32| {
+            [16, 8, 0]
+                .iter()
+                .all(|&at| ((got >> at) & 0xff).abs_diff((want >> at) & 0xff) <= 6)
         };
-        let black = average(&picture(&[([0x10, 0x0e, 0x13], 100)]), Order::Rgba).unwrap();
-        assert!((lightness(black) - 0.12).abs() < 0.01, "{black:06x}");
-        assert!(black & 0xff > black >> 16, "keeps its hue: {black:06x}");
-        let white = average(&picture(&[([255, 255, 255], 100)]), Order::Rgba).unwrap();
-        assert!((lightness(white) - 0.72).abs() < 0.01, "{white:06x}");
+        let (top, foot) = tile_theme(0xfe2600, 0x000000);
+        assert!(near(top, 0x4d1208), "{top:06x}");
+        assert!(near(foot, 0x080100), "{foot:06x}");
+        let (top, foot) = tile_theme(0x27132e, 0x000002);
+        assert!(near(top, 0x190c1f), "{top:06x}");
+        assert!(near(foot, 0x04020b), "{foot:06x}");
     }
 
     #[test]

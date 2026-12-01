@@ -941,7 +941,7 @@ impl<'a> crate::ctx::Ctx<'a> {
             None => self.state.pictures.get(&sharper(url)?)?,
         };
         let colour = self.pictures.grounds.borrow_mut().get(picture, |picture| {
-            backcord_core::dominant_colour::average(&picture.rgba, byte_order(picture))
+            backcord_core::dominant_colour::common(&picture.rgba, byte_order(picture))
         })?;
         Some(hex(colour))
     }

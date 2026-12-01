@@ -479,7 +479,43 @@ fn shortcode_at(text: &str) -> Option<(usize, &'static str)> {
     if !shaped {
         return None;
     }
-    emojis::get_by_shortcode(name).map(|emoji| (end + 2, emoji.as_str()))
+    // Discord's own names first, such as `slight_frown`, then GitHub's.
+    backcord_core::emoji::discord_key(name, &std::collections::HashMap::new())
+        .and_then(|(key, _)| emojis::get(&key))
+        .or_else(|| emojis::get_by_shortcode(name))
+        .map(|emoji| (end + 2, emoji.as_str()))
+}
+
+/// Plain text with each emoji named between colons, such as
+/// `:slight_frown:`, as the emoji, as Discord's client shows an embed's
+/// author, title and footer. Borrowed when there's none.
+pub fn shortcodes(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(':') {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut changed = false;
+    while let Some(at) = rest.find(':') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        match shortcode_at(rest) {
+            Some((taken, emoji)) => {
+                out.push_str(emoji);
+                rest = &rest[taken..];
+                changed = true;
+            }
+            None => {
+                out.push(':');
+                rest = &rest[1..];
+            }
+        }
+    }
+    if !changed {
+        return text.into();
+    }
+    out.push_str(rest);
+    out.into()
 }
 
 /// Text without Markdown, as typed, its web addresses linked.
@@ -1215,6 +1251,24 @@ mod tests {
             "code keeps its emoji as typed"
         );
         assert!(body.plain().ends_with(" :nope:"), "no such shortcode");
+        // Discord's own name for an emoji, as a bot's embed sends it.
+        let mut body = parse(
+            "I have been kicked from the voice channel :slight_frown:",
+            &[],
+            0x00a8fc,
+            "m",
+            |_| true,
+        );
+        link_emoji(&mut body, &[], |_| true);
+        assert!(body.plain().ends_with("channel 🙁"), "{}", body.plain());
+        assert_eq!(
+            shortcodes("Bye :slight_frown: :nope: 10:30"),
+            "Bye 🙁 :nope: 10:30"
+        );
+        assert!(matches!(
+            shortcodes("no names"),
+            std::borrow::Cow::Borrowed(_)
+        ));
         // One the client doesn't draw stays plain text.
         let mut body = parse("😭", &[], 0x00a8fc, "m", |_| false);
         link_emoji(&mut body, &[], |_| false);

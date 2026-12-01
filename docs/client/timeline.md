@@ -270,7 +270,9 @@ the role in its colour, then who BACKCORD has seen with it, each opening
 their card over it, or "Loading..." until Discord answers; Escape or a
 click outside closes their card first, then the role's. An emoji in a
 message's text is a link too (a shortcode sent unexpanded, such as
-`:sob:`, shows as its emoji), and a click on it, or on a message's
+`:sob:` or Discord's own `:slight_frown:`, shows as its emoji, in an
+embed's text and fields too, and in its author, title and footer as plain
+emoji: `markdown::shortcodes`), and a click on it, or on a message's
 sticker, opens its card 4 px under it, or above it without room (worked
 out by the core's `emoji::card`): the emoji or sticker at 48 px,
 its name and what it is, and for one of a server's this account can reach
