@@ -395,7 +395,9 @@ for each NACK, and a keyframe when someone asks with a PLI. A frame the
 call's thread can't take in time is dropped, and the next one is a keyframe.
 
 The others' cameras arrive the same way round. Op 12 says who films on which
-SSRC, and Discord forwards a camera only to those who ask for it with op 15
+SSRC; told again of a camera already known on the same SSRC, as its video
+state changes, BACKCORD lets it go on as it was, its frames kept and nothing
+asked again. Discord Discord forwards a camera only to those who ask for it with op 15
 ("media sink wants"): `{"any": 0, "<video SSRC>": quality, "pixelCounts":
 {...}}`, quality from 0 to 100. The sender films at the quality asked of it, on a
 ladder Discord's clients work out from 1280×720: 100 is 1280×720 at up to

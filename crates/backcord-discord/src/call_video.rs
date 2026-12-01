@@ -420,7 +420,8 @@ impl Receiving {
     }
 
     /// Learns who films on which SSRC from op 12; a zero video SSRC means
-    /// their camera stopped. Says whether op 15 should be sent again.
+    /// their camera stopped. A camera already known on that SSRC carries on
+    /// as it was. Says whether op 15 should be sent again.
     pub fn learn(&mut self, op: u64, data: &Value) -> bool {
         if op != 12 {
             return false;
@@ -431,20 +432,37 @@ impl Receiving {
         else {
             return false;
         };
-        self.incoming.retain(|_, incoming| incoming.user != user);
-        let Some(video) = data["video_ssrc"].as_u64().filter(|&ssrc| ssrc != 0) else {
-            return false;
-        };
-        let video = video as u32;
+        let video = data["video_ssrc"]
+            .as_u64()
+            .filter(|&ssrc| ssrc != 0)
+            .map(|ssrc| ssrc as u32);
         let stream = data["streams"].as_array().and_then(|streams| {
             streams
                 .iter()
-                .find(|stream| stream["ssrc"].as_u64() == Some(u64::from(video)))
+                .find(|stream| stream["ssrc"].as_u64().map(|ssrc| ssrc as u32) == video)
         });
         // RTX follows the video SSRC when the stream doesn't say.
-        let rtx = stream
-            .and_then(|stream| stream["rtx_ssrc"].as_u64())
-            .map_or(video.wrapping_add(1), |ssrc| ssrc as u32);
+        let rtx = video.map(|video| {
+            stream
+                .and_then(|stream| stream["rtx_ssrc"].as_u64())
+                .map_or(video.wrapping_add(1), |ssrc| ssrc as u32)
+        });
+        // The same camera told of again, as its video state changes: it
+        // goes on as it was, its frames, decoder and what was asked of it
+        // kept, rather than waiting for a keyframe.
+        if let Some(video) = video
+            && let Some(known) = self.incoming.get_mut(&video)
+            && known.user == user
+        {
+            known.rtx = rtx;
+            self.incoming
+                .retain(|&ssrc, incoming| incoming.user != user || ssrc == video);
+            return false;
+        }
+        self.incoming.retain(|_, incoming| incoming.user != user);
+        let (Some(video), Some(rtx)) = (video, rtx) else {
+            return false;
+        };
         self.incoming.insert(
             video,
             Incoming {
@@ -745,5 +763,37 @@ mod tests {
         ));
         assert!(!receiving.incoming.contains_key(&101), "camera off");
         assert!(!receiving.learn(5, &json!({"user_id": "9", "ssrc": 300})));
+    }
+
+    /// Discord tells the call of a camera again as its video state changes,
+    /// as when someone joins: the camera already showing goes on, nothing
+    /// asked again, no keyframe waited for.
+    #[test]
+    fn a_camera_told_of_again_goes_on_as_it_was() {
+        let (video, _) = video(1);
+        let mut receiving = Receiving::new(video);
+        let said = json!({"user_id": "7", "audio_ssrc": 100, "video_ssrc": 101,
+                "streams": [{"type": "video", "rid": "100", "ssrc": 101, "rtx_ssrc": 102,
+                             "active": true, "quality": 100}]});
+        assert!(receiving.learn(12, &said));
+        // Asked for and showing.
+        let camera = receiving.incoming.get_mut(&101).expect("the camera");
+        camera.wanted = true;
+        camera.awaiting_key = false;
+        camera.assembler = Some(Assembler::new(Codec::H264));
+        let mut again = said.clone();
+        again["streams"][0]["quality"] = json!(50);
+        assert!(!receiving.learn(12, &again), "nothing to ask again");
+        let camera = &receiving.incoming[&101];
+        assert!(camera.wanted && !camera.awaiting_key);
+        assert!(camera.assembler.is_some(), "its frames go on");
+        assert_eq!(camera.rtx, Some(102));
+        // On another SSRC it's a new camera, asked for from a keyframe.
+        assert!(receiving.learn(
+            12,
+            &json!({"user_id": "7", "audio_ssrc": 100, "video_ssrc": 201, "streams": []})
+        ));
+        assert!(!receiving.incoming.contains_key(&101));
+        assert!(!receiving.incoming[&201].wanted);
     }
 }

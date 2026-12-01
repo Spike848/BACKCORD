@@ -44,6 +44,10 @@ The call's views and what they do are in `call/`.
   round its middle, a turn every 1.2 s, redrawn only while it shows; its
   first frame fades in over it in 155 ms, eased out (`Video::fade_from`,
   each image's own alpha, as the renderers draw no see-through layers).
+  The fade and the wheel's zoom are kept by the video's source
+  (`video::Shared`), not by its tile's widget: a tile moved when someone
+  comes or goes, a grid that starts or stops scrolling, or a tile made
+  large keeps its picture as it was, rather than fading it in again.
   With Phoenix animations on, the placeholder fades in over 60 ms as it
   first shows, and when people come or go or another tile is made large
   the tiles slide from where they were drawn to their new places over
@@ -212,7 +216,9 @@ in view or in the corner, at the size it shows in the window's pixels
 (the display's scale, as the window says it as it opens and moves, times
 the zoom), as a message's video and the camera's preview in Settings
 are; `Video` lays a frame out in those pixels, so one made at its tile's
-size is copied one to one.
+size is copied one to one. The stage's scroll is taken as no further than its
+tiles now reach (none once they fit, or off screen), so tiles still in
+sight when people leave keep their frames.
 
 Upscale, ticked in a watched stream's right-click menu (Upscale) or in
 someone's voice menu while their camera or stream shows (Upscale Camera,
