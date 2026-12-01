@@ -160,7 +160,9 @@
 // GET /users/{id}/profile answers for everyone: Bob has a bio, pronouns, a
 // banner, a server bio and three badges, Carol a banner colour, and the rest
 // nothing more; Status Bot's says it's a bot. Friendships began at JOINED_AT,
-// as `since` on each relationship says. GET /users/{id}/badges gives Bob's playing time its level,
+// as `since` on each relationship says. GET /users/{id}/badges gives Bob's playing time its level
+// and the badge directory his badges, with their dates and tiers;
+// GET /users/@me/badges gives Alice's, every badge, owned or not,
 // GET /_control/badge-reads counts those requests, and /assets/content/ serves
 // the level's SVGs.
 // POST /_control/components makes Discord's own account write Alice a
@@ -7599,8 +7601,60 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     return json(wireProfile(user, url.searchParams.get("guild_id"), origin));
   }
 
-  // The levels of someone's badges, as the client asks for them to fill a
-  // badge's tooltip: Bob has played for 1,816 hours, "Eisern".
+  // Alice's own badges, every one Discord has, as the profile editor's
+  // Badges window and the badge directory's View Your Badges ask for them:
+  // her Nitro with its tiers, owned, and a Quest badge she can still unlock.
+  if (method === "GET" && path === "/users/@me/badges") {
+    const tier = (key: string, name: string, milestone: string, owned: boolean) => ({
+      key,
+      name,
+      owned,
+      milestone_text: milestone,
+      simple_icon_raster_url: origin + `/badge-icons/${key}.png`,
+    });
+    return json({
+      badges: [
+        {
+          badge_id: 1,
+          name: "Nitro",
+          description: "Subscribe to Nitro to unlock this badge.",
+          info_label: "Subscriber since 11/19/26",
+          owned: true,
+          hidden: false,
+          is_earnable: true,
+          obtained_at: "2026-11-19T00:00:00+00:00",
+          simple_icon_raster_url: origin + "/badge-icons/starter.png",
+          current_tier: "starter",
+          tiers: [
+            tier("starter", "Starter", "", true),
+            tier("bronze", "Bronze", "1 month", false),
+            tier("silver", "Silver", "3 months", false),
+            tier("gold", "Gold", "6 months", false),
+            tier("platinum", "Platinum", "1 year", false),
+            tier("diamond", "Diamond", "2 years", false),
+            tier("emerald", "Emerald", "3 years", false),
+            tier("ruby", "Ruby", "5 years", false),
+            tier("opal", "Opal", "6+ years", false),
+          ],
+        },
+        { badge_id: 22, name: "Discord Staff", owned: false, hidden: false, is_earnable: false },
+        {
+          badge_id: 40,
+          name: "Quest",
+          description: "Complete a Quest to unlock this badge.",
+          owned: false,
+          hidden: false,
+          is_earnable: true,
+          simple_icon_raster_url: origin + "/badge-icons/7d9a.png",
+        },
+      ],
+    });
+  }
+
+  // Someone's badges, as the client asks for them to fill a badge's
+  // tooltip (Bob has played for 1,816 hours, "Eisern") and the badge
+  // directory a clicked badge opens: each with whether they own it, when
+  // they unlocked it, and the tiers of one that levels up.
   if (method === "GET" && (m = path.match(/^\/users\/(\d+)\/badges$/))) {
     if (!userById.get(m[1]!)) return notFound("Unknown User", 10013);
     badgeReads += 1;
@@ -7608,6 +7662,23 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       badges:
         m[1] === users.bob.id
           ? [
+              {
+                badge_id: 9,
+                name: "HypeSquad Bravery",
+                description: "Join a HypeSquad house to unlock this badge.",
+                owned: true,
+                obtained_at: "2024-09-01T00:00:00+00:00",
+                simple_icon_raster_url: origin + "/badge-icons/8a88d63823d8a71cd5e390baa45efa02.png",
+              },
+              { badge_id: 22, name: "Discord Staff", owned: false, is_earnable: false },
+              {
+                badge_id: 12,
+                name: "Active Developer",
+                description: "Have an active app with a recently used command to unlock this badge.",
+                owned: true,
+                obtained_at: "2025-03-01T00:00:00+00:00",
+                simple_icon_raster_url: origin + "/badge-icons/6bdc42827a38498929a4920da12695d9.png",
+              },
               {
                 badge_id: 20,
                 name: "Spielzeit",
@@ -7617,8 +7688,9 @@ async function api(req: Request, path: string, origin: string): Promise<Response
                 complex_icon_static_url: origin + "/assets/content/d7a2df844cda56877b016e667f2fecead85a65c68a1487d4b2f94300d9d20f71.svg",
                 current_tier: "ironclad",
                 tiers: [
-                  { key: "casual", name: "Locker", owned: true, complex_icon_static_url: origin + "/assets/content/1f9d42f34184814a137e40b0de83e2cac0ae44d83531777b9369d2e2a6ddfeb3.svg" },
-                  { key: "ironclad", name: "Eisern", owned: true, simple_icon_url: origin + IRONCLAD_ICON, complex_icon_static_url: origin + "/assets/content/d7a2df844cda56877b016e667f2fecead85a65c68a1487d4b2f94300d9d20f71.svg" },
+                  { key: "casual", name: "Locker", owned: true, milestone_text: "10 Stunden", complex_icon_static_url: origin + "/assets/content/1f9d42f34184814a137e40b0de83e2cac0ae44d83531777b9369d2e2a6ddfeb3.svg" },
+                  { key: "ironclad", name: "Eisern", owned: true, milestone_text: "1.000 Stunden", simple_icon_url: origin + IRONCLAD_ICON, complex_icon_static_url: origin + "/assets/content/d7a2df844cda56877b016e667f2fecead85a65c68a1487d4b2f94300d9d20f71.svg" },
+                  { key: "legendary", name: "Legendär", owned: false, milestone_text: "5.000 Stunden" },
                 ],
               },
             ]

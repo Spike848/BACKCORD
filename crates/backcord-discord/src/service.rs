@@ -4299,6 +4299,14 @@ impl Discord {
             .ok_or_else(|| anyhow!("could not understand Discord's answer"))
     }
 
+    /// Someone's badges as Discord's badge directory shows them: those they
+    /// own, each with when it was unlocked and its tiers.
+    pub async fn badges_of(&self, user: &str) -> Result<Vec<crate::badges::Badge>> {
+        let badges = crate::badges::parse(&self.api.badges(user).await?)
+            .ok_or_else(|| anyhow!("could not understand Discord's answer"))?;
+        Ok(badges.into_iter().filter(|badge| badge.owned).collect())
+    }
+
     /// Shows this account's badges in `order`, with `hidden` hidden.
     pub async fn arrange_badges(&self, order: &[u32], hidden: &[u32]) -> Result<()> {
         self.api

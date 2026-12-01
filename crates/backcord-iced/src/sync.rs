@@ -970,6 +970,9 @@ impl App {
                 want(Some(&url));
             }
         }
+        for url in crate::badge_directory::pictures(self.client.state()) {
+            want(Some(&url));
+        }
         for url in crate::suggest::suggestion_pictures(self) {
             want(Some(&url));
         }

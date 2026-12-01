@@ -46,6 +46,8 @@ pub enum Layer {
     ModifyAttachment,
     /// A search's Filters dialog.
     SearchFilters,
+    /// The badge directory, over the profile whose badge opened it.
+    Badges,
     StatusEditor,
     AccountPopover,
     HeaderPopover,
@@ -89,7 +91,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 50] = [
+const LAYERS: [Layer; 51] = [
     Layer::Inbox,
     Layer::Mfa,
     Layer::ConfirmDelete,
@@ -107,6 +109,7 @@ const LAYERS: [Layer; 50] = [
     Layer::FolderColour,
     Layer::ModifyAttachment,
     Layer::SearchFilters,
+    Layer::Badges,
     Layer::StatusEditor,
     Layer::AccountPopover,
     Layer::HeaderPopover,
@@ -214,6 +217,7 @@ impl Layer {
                 | Layer::FolderColour
                 | Layer::ModifyAttachment
                 | Layer::SearchFilters
+                | Layer::Badges
                 | Layer::StatusEditor
                 | Layer::HeaderPopover
                 | Layer::ProfileEditor
@@ -344,6 +348,7 @@ impl App {
             Layer::HeaderPopover => crate::header_popovers::popover_open(self),
             Layer::ProfileEditor => self.editor_open(),
             Layer::Permissions => state.permissions.is_some(),
+            Layer::Badges => state.badges.is_some(),
             Layer::Settings => self.win.settings.is_open(),
             Layer::ServerSettings => self.server_screen.is_open(),
             Layer::ChannelSettings => self.channel_screen.is_open(),
@@ -665,6 +670,10 @@ impl App {
             Layer::Permissions => {
                 let mut cx = crate::ctx::cx!(self);
                 crate::permissions::update(crate::permissions::Event::Close, &mut cx)
+            }
+            Layer::Badges => {
+                let mut cx = crate::ctx::cx!(self);
+                crate::badge_directory::update(crate::badge_directory::Event::Close, &mut cx)
             }
             Layer::ChatExport => {
                 let mut cx = crate::ctx::cx!(self);

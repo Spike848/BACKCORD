@@ -181,6 +181,33 @@ pub(super) fn command(
                 let _ = events.send(Event::OwnBadges(badges));
             });
         }
+        DiscordCommand::Badges { user } => {
+            let Ok(discord) = discord else {
+                let result = Err(NOT_DISCORD.into());
+                let _ = events.send(Event::Badges { user, result });
+                return None;
+            };
+            let discord = discord.clone();
+            tokio::spawn(async move {
+                let found = match &user {
+                    Some(user) => discord.badges_of(user).await,
+                    // This account's: those owned, and those it can still unlock.
+                    None => discord.own_badges().await.map(|badges| {
+                        badges
+                            .into_iter()
+                            .filter(|badge| badge.owned || badge.earnable)
+                            .collect()
+                    }),
+                };
+                let result = found
+                    .map(|badges| badges.into_iter().map(directory_badge).collect())
+                    .map_err(|error| {
+                        tracing::warn!(error = format!("{error:#}"), "could not fetch badges");
+                        format!("Discord didn't send the badges: {error}")
+                    });
+                let _ = events.send(Event::Badges { user, result });
+            });
+        }
         DiscordCommand::ArrangeBadges { order, hidden } => {
             let Ok(discord) = discord else {
                 let _ = events.send(Event::BadgesArranged(Err(NOT_DISCORD.into())));
@@ -707,6 +734,32 @@ fn wardrobe_kind(kind: crate::chat::CollectibleKind) -> backcord_discord::wardro
         CollectibleKind::Effect => Kind::Effect,
         CollectibleKind::Nameplate => Kind::Nameplate,
         CollectibleKind::Frame => Kind::Frame,
+    }
+}
+
+/// A badge as the badge directory shows it.
+fn directory_badge(badge: backcord_discord::badges::Badge) -> crate::chat::DirectoryBadge {
+    crate::chat::DirectoryBadge {
+        name: badge.name,
+        description: badge.description,
+        info: badge.info,
+        unlocked_ms: badge.obtained_ms,
+        icon: badge.icon.or_else(|| badge.simple_icon.clone()),
+        simple_icon: badge.simple_icon,
+        picture: badge.picture,
+        owned: badge.owned,
+        current_tier: badge.current_tier,
+        tiers: badge
+            .tiers
+            .into_iter()
+            .map(|tier| crate::chat::DirectoryTier {
+                key: tier.key,
+                name: tier.name,
+                icon: tier.icon,
+                milestone: tier.milestone,
+                owned: tier.owned,
+            })
+            .collect(),
     }
 }
 

@@ -1468,6 +1468,8 @@ pub struct ProfileConnection {
 /// A badge on a profile, such as HypeSquad Bravery.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileBadge {
+    /// Discord's name for it, such as `hypesquad_house_1` or `premium`.
+    pub id: String,
     /// What it says on hover.
     pub description: String,
     /// The address of its picture; see [`DiscordCommand::Pictures`].
@@ -1476,7 +1478,49 @@ pub struct ProfileBadge {
     pub link: Option<String>,
     /// What its tooltip shows when it levels up.
     pub level: Option<ProfileBadgeLevel>,
+    /// The address of the picture of its level, which names it in
+    /// [`DirectoryBadge::simple_icon`].
+    pub level_icon: Option<String>,
 }
+
+/// A badge as Discord's badge directory shows it, which a click on a
+/// profile's badge opens: `GET /users/{id}/badges`, or `GET
+/// /users/@me/badges` for this account's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DirectoryBadge {
+    pub name: String,
+    /// How it's unlocked, in Discord's words.
+    pub description: String,
+    /// What it says of its owner, such as "Subscriber since 11/19/26".
+    pub info: String,
+    /// When it was unlocked, in Unix milliseconds.
+    pub unlocked_ms: Option<u64>,
+    /// The addresses of its small picture, and of the one a profile's badge
+    /// names it by.
+    pub icon: Option<String>,
+    pub simple_icon: Option<String>,
+    /// The address of its large picture, an SVG.
+    pub picture: Option<String>,
+    pub owned: bool,
+    /// The key of the tier reached, for one that levels up.
+    pub current_tier: Option<String>,
+    /// Its tiers, the first first.
+    pub tiers: Vec<DirectoryTier>,
+}
+
+/// A tier of a badge that levels up, such as Nitro's Bronze.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DirectoryTier {
+    pub key: String,
+    pub name: String,
+    pub icon: Option<String>,
+    /// What it takes, such as "1 month".
+    pub milestone: String,
+    pub owned: bool,
+}
+
+/// Someone's badges in the directory, or why Discord didn't give them.
+pub type BadgesAnswer = Result<Vec<DirectoryBadge>, String>;
 
 /// The level a badge has reached, as its tooltip shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4291,6 +4335,11 @@ pub enum DiscordCommand {
     Wardrobe,
     /// This account's badges; [`Event::OwnBadges`] follows.
     OwnBadges,
+    /// The badges the directory shows of someone, by user id, or of this
+    /// account with none: [`Event::Badges`] follows.
+    Badges {
+        user: Option<String>,
+    },
     /// Show this account's badges in `order`, with `hidden` hidden;
     /// [`Event::BadgesArranged`] follows.
     ArrangeBadges {
@@ -6137,6 +6186,11 @@ pub enum Event {
     Wardrobe(Wardrobe),
     /// What [`DiscordCommand::OwnBadges`] found.
     OwnBadges(OwnBadges),
+    /// What [`DiscordCommand::Badges`] found.
+    Badges {
+        user: Option<String>,
+        result: BadgesAnswer,
+    },
     /// How [`DiscordCommand::ArrangeBadges`] went.
     BadgesArranged(Result<(), String>),
     /// What [`DiscordCommand::ExplorePage`] found.

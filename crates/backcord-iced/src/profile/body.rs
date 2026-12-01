@@ -1083,27 +1083,21 @@ fn profile_actions<'a>(
 
 /// Someone's badges as Discord's profile sets them: twelve to a row,
 /// 20 px icons 2 px apart, each row a pill of its own; a badge's name
-/// shows over it, and a click opens its page when it has one.
+/// shows over it, and a click opens Discord's badge directory at it.
 pub(crate) fn badge_rows<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown) -> Element<'a, Message> {
     let mut rows = column![].spacing(4);
     // Ten fit the side panel's width; the full profile has room for twelve.
     let per_row = if shown.look.view.large { 12 } else { 10 };
-    for chunk in shown.look.badges.chunks(per_row) {
+    let user = shown.look.view.profile.id.as_str();
+    for (row_at, chunk) in shown.look.badges.chunks(per_row).enumerate() {
         let mut pill = row![].spacing(2);
-        for badge in chunk {
+        for (column_at, badge) in chunk.iter().enumerate() {
             let picture: Element<'a, Message> =
                 match crate::profile::profile_picture(ctx, shown, &badge.icon, 20, 20, false) {
                     Some(picture) => Pic::square(picture, 20.0).into(),
                     None => Space::new().width(20).height(20).into(),
                 };
-            let face: Element<'a, Message> = match &badge.link {
-                Some(link) => button(picture)
-                    .padding(0)
-                    .on_press(Message::Link(link.clone(), Point::ORIGIN))
-                    .style(|_, _| iced::widget::button::Style::default())
-                    .into(),
-                None => picture,
-            };
+            let face = crate::badge_directory::opens(picture, user, row_at * per_row + column_at);
             // A badge that levels up has Discord's card for a tooltip,
             // after the pointer rests on it, as Discord's waits.
             let tip = match &badge.level {

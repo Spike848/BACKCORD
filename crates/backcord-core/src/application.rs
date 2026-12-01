@@ -21,6 +21,7 @@ mod activity_panel;
 mod announcements;
 mod arrange;
 mod aside;
+mod badge_directory;
 mod bookmarks;
 mod browse;
 mod calls;
@@ -77,6 +78,7 @@ mod threads;
 
 pub use announcements::{FollowAction, FollowDialog, FollowTarget, PublishAction, PublishDialog};
 pub use arrange::{Landing, MoveSync, ReorderAsk, ReorderRefusal};
+pub use badge_directory::{BadgeDirectory, BadgesOpen};
 pub use bookmarks::Bookmarks;
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use channel_settings::{
@@ -997,6 +999,8 @@ pub struct AppState {
     pub role: Option<RoleView>,
     /// Permissions Viewer's window, while it's open.
     pub permissions: Option<PermissionsView>,
+    /// The badge directory a profile's badge opened, while it's open.
+    pub badges: Option<BadgeDirectory>,
     /// Changes when selecting a room, including selecting the same room to retry opening it.
     pub selection_version: u64,
     /// Changes after logout so adapters can clear their inputs and focus sign-in.
@@ -3057,6 +3061,13 @@ pub enum Action {
     /// Permissions Viewer: show who may do what, and why, or stop.
     ShowPermissions(PermissionsOf),
     ClosePermissions,
+    /// A badge on a profile clicked: Discord's badge directory opens at it.
+    ShowBadgeDirectory(BadgesOpen),
+    /// Another badge chosen in the directory, by its place in its list.
+    PickBadge(usize),
+    /// "View Your Badges", or back to theirs.
+    ViewOwnBadges(bool),
+    CloseBadgeDirectory,
 }
 
 /// An adapter executes these effects with the shared backend, then applies its events.
@@ -5518,6 +5529,16 @@ impl Application {
                 self.state.permissions = None;
                 vec![]
             }
+            Action::ShowBadgeDirectory(open) => self.open_badge_directory(open),
+            Action::PickBadge(at) => {
+                self.pick_badge(at);
+                vec![]
+            }
+            Action::ViewOwnBadges(own) => self.view_own_badges(own),
+            Action::CloseBadgeDirectory => {
+                self.state.badges = None;
+                vec![]
+            }
             Action::AnswerRequest(accept) => self.answer_request(accept),
             Action::Voice(voice::Command::Join(id)) => self.dispatch(Action::RequestJoinVoice(id)),
             Action::Voice(command) => self.voice_command(command),
@@ -5763,6 +5784,7 @@ impl Application {
             Event::Wishlist { id, wishlist } => self.wishlist_loaded(&id, wishlist),
             Event::Wardrobe(wardrobe) => self.wardrobe_loaded(wardrobe),
             Event::OwnBadges(badges) => self.own_badges_loaded(badges),
+            Event::Badges { user, result } => self.show_badges(user, result),
             Event::BadgesArranged(result) => return self.badges_arranged(result),
             Event::ExplorePage {
                 source,

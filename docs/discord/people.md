@@ -606,8 +606,9 @@ profile editor's preview set them the same way. Discord's six and a "+n"
 count belongs to its badge-management experiment, which is off by default. They come from the
 `badges` of `GET /users/{id}/profile`: each has an `id`, a `description`, an
 `icon` hash that BACKCORD fetches from `/badge-icons/{icon}.png`, and
-sometimes a `link`. Pointing at one shows its description; clicking one that
-has a link opens it. A badge missing its description or icon is left out, and
+sometimes a `link`. Pointing at one shows its description; clicking one opens
+the [badge directory](#the-badge-directory) at it. A badge missing its
+description or icon is left out, and
 a profile with none shows no row. Badges show on profile cards only, not
 beside names in messages or the member list. On this account's own profile,
 [Badge Spoofer](#badge-spoofer) can show others in their place.
@@ -639,6 +640,42 @@ card is `badge_level_tip` in `crates/backcord-iced/src/profile/body.rs`,
 shown as the badge's tooltip above everything else, with
 Discord's own values: 200px wide, 8px corners, the picture 64px high, the
 kind and progress in 14px medium and the level in 16px black.
+
+### The badge directory
+
+Clicking a badge on a profile opens Discord's badge directory, as Discord's
+desktop client does: at its left "{name}'s badges" with their avatar,
+Discord's line under it and their badges as tiles, the one clicked chosen;
+at its right the badge chosen, large, its name in capitals (with the tier
+reached, as "NITRO STARTER"), a line with what it says of its owner and
+when it was unlocked ("Subscriber since 19/11/26 • Unlocked 19/11/26"), a
+box with how it's unlocked and, for one that levels up, "{name}'s Progress"
+with every tier, its picture and name, and a lock with what it takes
+("1 month", "6+ years") on those not reached. Another tile shows another
+badge. View Your Badges lists this account's own (those owned, then under
+Available to unlock those it can still earn, each "Not unlocked yet"), and
+"{name}'s Badges" goes back; on this account's own profile it shows its own
+and offers neither. A Nitro badge offers Get Nitro, which opens
+`https://discord.com/nitro` in the browser, to an account without Nitro.
+Its X, Escape or a click outside close it.
+
+What it shows is Discord's: `GET /users/{id}/badges` (the request that
+gives the tooltips their levels) and, for this account's own, `GET
+/users/@me/badges`, asked as it opens and once for View Your Badges. Each
+badge has a `name`, a `description` (how it's unlocked), an `info_label`
+(what it says of its owner), `obtained_at` (when it was unlocked), its
+`simple_icon_raster_url` or `simple_icon_url`, a large
+`complex_icon_static_url`, `owned`, `is_earnable`, and for one that levels
+up a `current_tier` and its `tiers`, each with a `key`, `name`, picture,
+`milestone_text` and `owned`. Discord words these in the account's language.
+Someone else's list keeps only those they own. The badge clicked is found in
+it as the tooltips' levels are (the level's `simple_icon_url`, else the
+picture's file, a tier's too), else by its name, else by its place. Until
+Discord answers, or when it fails, the profile's own badges show, each with
+its description. A date Discord doesn't give is left out, as in Discord's
+client. The core keeps it as `AppState::badges`
+(`application/badge_directory.rs`); the window is
+`crates/backcord-iced/src/badge_directory.rs`.
 
 ## The Activity panel
 

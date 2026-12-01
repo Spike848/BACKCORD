@@ -368,10 +368,12 @@ pub fn icon(hash: &str) -> String {
 /// The badge a profile shows for one Badge Spoofer shows.
 fn shown_badge(badge: &Spoofable) -> ProfileBadge {
     ProfileBadge {
+        id: String::new(),
         description: badge.description.to_owned(),
         icon: icon(badge.hash),
         link: badge.link.map(str::to_owned),
         level: None,
+        level_icon: None,
     }
 }
 
@@ -429,10 +431,12 @@ mod tests {
 
     fn real(hash: &str, description: &str) -> ProfileBadge {
         ProfileBadge {
+            id: String::new(),
             description: description.into(),
             icon: icon(hash),
             link: None,
             level: None,
+            level_icon: None,
         }
     }
 
