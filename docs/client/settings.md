@@ -4,7 +4,8 @@ Settings (`settings/`) is a card over the window dimmed by 70%, 72 px in
 from its
 edges and at most 1400 px wide, centred; on its left, on the chat's ground, the account with Edit Profile,
 a search that keeps the sections whose names hold it, the sections under
-User Settings, Experience, App Settings (Discord and Game Activity only
+User Settings, Experience, App Settings (Discord, Privacy & Safety, Game
+Activity and Activity Privacy only
 outside the preview), Extra Features and, last, Activities &
 Authorizations (which a search for its name finds whole), and which build
 this is, which a click copies; on
@@ -176,8 +177,21 @@ recording. Each change is kept at once in
   goes AFK, so the phone gets notifications, never showing idle, and moving
   pictures hold still until someone is back. Input while someone is using
   it costs no message, only a time noted; one timer checks it.
+- Privacy & Safety (`pages/privacy.rs`), the Discord account's own
+  settings: Allow DMs from other server members, which asks (Server
+  Privacy, No or Yes, inline under it) whether the change goes for the
+  servers joined already; who can send friend requests (Everyone, which
+  takes the other two, Friends of friends, Server members); the spam
+  filter's three choices; Mature Sexual Media's Show, Blur or Block for
+  DMs from friends, DMs from others and server channels; and who sees the
+  full profile. A change shows at once and goes back if Discord refuses
+  it. See [privacy and safety](../discord/people.md#privacy-and-safety).
 - Game Activity: sharing the game played (Discord keeps it), and the games
   named by hand, added, edited and removed, which detection takes at once.
+- Activity Privacy (`pages/privacy.rs`): which servers joined later see
+  the activity (all, those of 200 members or fewer, none), a switch a
+  server for those joined already, and whether friends and voice channel
+  participants join the game without asking.
 - Updates (Aggiornamento in Italian; the About page in the code): the build with Copy version, the update switches, the releases
   (Updates in [the window](window.md#the-window-and-the-desktop)), and
   the links.

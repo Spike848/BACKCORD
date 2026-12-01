@@ -408,6 +408,7 @@ fn a_discord_servers_menu_and_header_offer_its_notifications() {
             HideMuted,
             // Her role manages roles.
             ServerSettings,
+            PrivacySettings,
             EditServerProfile,
             LeaveServer,
             CopyLink,
@@ -419,6 +420,7 @@ fn a_discord_servers_menu_and_header_offer_its_notifications() {
         [
             ServerSettings,
             ServerNotifications,
+            PrivacySettings,
             EditServerProfile,
             HideMuted,
             LeaveServer,

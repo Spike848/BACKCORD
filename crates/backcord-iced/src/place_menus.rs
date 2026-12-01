@@ -236,6 +236,9 @@ fn place_menu(
                     row.act = MenuAct::Notify(NotificationChange::HideMuted(!hidden));
                     row.check = Check::Box(hidden);
                 }
+                MenuChoice::PrivacySettings => {
+                    row.submenu = server_privacy(&state.discord_privacy, id);
+                }
                 MenuChoice::ShowAllChannels => {
                     row.act = MenuAct::ShowAll;
                     row.check = Check::Box(
@@ -506,6 +509,24 @@ pub fn sub_act(
         }
         // A DM's own menu, or its person's.
         MenuAct::MuteDm(muting) => room.map(|room| Action::MuteDm { room, muting }),
+        MenuAct::ServerPrivacy(which) => {
+            use backcord_core::chat::PrivacyChange;
+            let on = ticked.unwrap_or(true);
+            let server = place;
+            Some(Action::Privacy(match which {
+                crate::menus::ServerPrivacy::Dms => PrivacyChange::DmsIn {
+                    server,
+                    allowed: on,
+                },
+                crate::menus::ServerPrivacy::Activity => {
+                    PrivacyChange::ActivityIn { server, shared: on }
+                }
+                crate::menus::ServerPrivacy::Joining => PrivacyChange::JoiningIn {
+                    server,
+                    allowed: on,
+                },
+            }))
+        }
         MenuAct::ShowAll => Some(Action::ShowAllChannels {
             server: place,
             show: ticked.unwrap_or(true),
@@ -656,6 +677,39 @@ impl Notify {
 
 /// The levels a server's notification submenu offers, the one that
 /// applies checked, then its switches.
+/// A server's Privacy Settings, as boxes to tick: its members' DMs,
+/// whether it sees the activity, and whether its members can join it.
+fn server_privacy(privacy: &backcord_core::chat::Privacy, server: &str) -> Vec<MenuRow> {
+    let guild = backcord_core::discord::parse_server(server).unwrap_or(server);
+    [
+        (
+            crate::menus::ServerPrivacy::Dms,
+            backcord_iced_kit::i18n::tr("Direct Messages"),
+            backcord_iced_kit::i18n::tr("Allow DMs from other members in this server"),
+            privacy.dms_allowed_in(guild),
+        ),
+        (
+            crate::menus::ServerPrivacy::Activity,
+            backcord_iced_kit::i18n::tr("Activity Status"),
+            backcord_iced_kit::i18n::tr("Share your activity status in this server"),
+            privacy.activity_shared_in(guild),
+        ),
+        (
+            crate::menus::ServerPrivacy::Joining,
+            backcord_iced_kit::i18n::tr("Activity Joining"),
+            backcord_iced_kit::i18n::tr("Allow members of this server to join your game"),
+            privacy.joining_allowed_in(guild),
+        ),
+    ]
+    .into_iter()
+    .map(|(which, label, subtitle, on)| MenuRow {
+        check: Check::Box(on),
+        subtitle: Some(subtitle.into()),
+        ..MenuRow::plain(MenuAct::ServerPrivacy(which), label)
+    })
+    .collect()
+}
+
 fn server_levels(known: &backcord_core::chat::ServerNotifications) -> Vec<MenuRow> {
     let current = known.own.level.unwrap_or(known.own.inherited);
     let mut rows: Vec<MenuRow> = [
@@ -809,6 +863,7 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         MenuChoice::TransferOwnership => 9,
         MenuChoice::RemoveFromGroup | MenuChoice::MakeGroupOwner => 11,
         MenuChoice::ServerSettings
+        | MenuChoice::PrivacySettings
         | MenuChoice::EditServerProfile
         | MenuChoice::CreateChannel
         | MenuChoice::CreateCategory
@@ -851,6 +906,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::EditGroup => Icon::Pencil,
         C::Apps => Icon::Slash,
         C::ServerSettings => Icon::Settings,
+        C::PrivacySettings => Icon::Shield,
         C::ChannelsRoles => Icon::Hash,
         C::Unfriend => Icon::UserMinus,
         C::Ignore | C::Unignore | C::HideMuted | C::RemoveFromChannelList | C::UnfollowCategory => {
@@ -982,6 +1038,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::LeaveThread => backcord_iced_kit::i18n::tr("Leave thread"),
         MenuChoice::EditServerProfile => backcord_iced_kit::i18n::tr("Edit server profile"),
         MenuChoice::ServerSettings => backcord_iced_kit::i18n::tr("Server settings"),
+        MenuChoice::PrivacySettings => backcord_iced_kit::i18n::tr("Privacy Settings"),
         MenuChoice::ChannelsRoles => backcord_iced_kit::i18n::tr("Channels & Roles"),
         MenuChoice::FolderColour => backcord_iced_kit::i18n::tr("Folder colour"),
     }

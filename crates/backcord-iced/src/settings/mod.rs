@@ -29,6 +29,8 @@ pub use pages::Extra;
 #[cfg(test)]
 pub(crate) use pages::Pref;
 #[cfg(test)]
+pub use pages::PrivacyEvent;
+#[cfg(test)]
 pub use pages::SecurityEvent;
 pub use pages::message_size;
 pub use pages::{
@@ -102,6 +104,11 @@ pub enum Section {
     /// What costs drawing: the title bar and profiles' extras.
     Performance,
     Games,
+    /// Who can send DMs and friend requests, spam and media filters, and
+    /// who sees the full profile.
+    Privacy,
+    /// Where the activity shows and who can join it.
+    ActivityPrivacy,
     Keybinds,
     About,
     Extras,
@@ -135,6 +142,8 @@ impl Section {
             Section::Appearance => backcord_iced_kit::i18n::tr("Themes"),
             Section::Performance => backcord_iced_kit::i18n::tr("Performance"),
             Section::Games => backcord_iced_kit::i18n::tr("Game Activity"),
+            Section::Privacy => backcord_iced_kit::i18n::tr("Privacy & Safety"),
+            Section::ActivityPrivacy => backcord_iced_kit::i18n::tr("Activity Privacy"),
             Section::Keybinds => backcord_iced_kit::i18n::tr("Keybinds"),
             Section::About => backcord_iced_kit::i18n::tr("Updates"),
             Section::Extras => backcord_iced_kit::i18n::tr("Extra Features"),
@@ -157,6 +166,8 @@ impl Section {
             Section::Appearance => Icon::Palette,
             Section::Performance => Icon::Settings,
             Section::Games => Icon::Play,
+            Section::Privacy => Icon::Shield,
+            Section::ActivityPrivacy => Icon::Gamepad,
             Section::Keybinds => Icon::Keyboard,
             Section::About => Icon::Refresh,
             Section::Extras => Icon::CirclePlus,
@@ -170,6 +181,14 @@ impl Section {
     fn terms(self) -> &'static [&'static str] {
         match self {
             Section::Appearance => &["Phoenix animations"],
+            Section::Privacy => &[
+                "Direct Messages",
+                "Friend Requests",
+                "Spam",
+                "Sensitive content filters",
+                "Profile Privacy",
+            ],
+            Section::ActivityPrivacy => &["Activity joining", "Allow friends to join my game"],
             _ => &[],
         }
     }
@@ -222,7 +241,9 @@ const GROUPS: [(&str, &[Section]); 5] = [
         "App Settings",
         &[
             Section::Discord,
+            Section::Privacy,
             Section::Games,
+            Section::ActivityPrivacy,
             Section::Keybinds,
             Section::Advanced,
             Section::Security,
@@ -287,6 +308,9 @@ pub struct Settings {
     pub platform: Platform,
     /// Account's pages are folded away under it in the column.
     pub account_folded: bool,
+    /// Privacy & Safety asks whether allowing DMs or not goes for the
+    /// servers joined already: what was chosen, while it asks.
+    pub dms_question: Option<bool>,
     /// Account Info shows the email and the phone in full, not masked.
     pub reveal_email: bool,
     pub reveal_phone: bool,
@@ -346,6 +370,8 @@ pub enum Event {
     /// My Account's security, Devices, and their dialogs.
     Security(pages::SecurityEvent),
     Game(pages::GameEvent),
+    /// Privacy & Safety's and Activity Privacy's choices.
+    Privacy(pages::PrivacyEvent),
     Voice(voice::Event),
     Theme(appearance::Event),
     /// Recording a keybind starts or stops: push to talk's or a row's.
@@ -684,6 +710,7 @@ impl Settings {
             Event::Account(event) => self.account_event(event, cx),
             Event::Security(event) => return self.security_event(event, cx),
             Event::Game(event) => self.game_event(event, cx),
+            Event::Privacy(event) => self.privacy_event(event, cx),
             Event::Voice(event) => self.voice_event(event, cx),
             Event::Theme(event) => return self.theme_event(event, cx),
             Event::Record(target, on) => self.record(target, on),
@@ -827,6 +854,8 @@ impl<'a> Page<'a> {
             Section::Appearance => self.appearance_page(),
             Section::Performance => self.performance_page(),
             Section::Games => self.games_page(),
+            Section::Privacy => self.privacy_page(),
+            Section::ActivityPrivacy => self.activity_privacy_page(),
             Section::Keybinds => self.keybinds_page(),
             Section::About => self.about_page(),
             Section::Extras => self.extras_page(),
@@ -994,7 +1023,10 @@ impl<'a> Page<'a> {
             }
             for &section in *sections {
                 // Discord's own sections, outside the preview.
-                let discord_only = matches!(section, Section::Discord | Section::Games);
+                let discord_only = matches!(
+                    section,
+                    Section::Discord | Section::Games | Section::Privacy | Section::ActivityPrivacy
+                );
                 if discord_only && self.cx.state.preview {
                     continue;
                 }

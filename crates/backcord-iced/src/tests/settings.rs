@@ -1815,3 +1815,54 @@ fn the_window_corners_slider_takes_what_windows_draws() {
     assert_eq!(app.layout.prefs.window_corners, None);
     assert_eq!(stored(&folder)["window_corners"], serde_json::Value::Null);
 }
+
+#[test]
+fn privacy_and_safety_asks_whether_dms_go_for_the_servers_joined_already() {
+    use crate::settings::PrivacyEvent;
+    use backcord_core::chat::{Command, DiscordCommand, PrivacyChange};
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    open(&mut app, Section::Privacy);
+    for shown in [
+        "Allow DMs from other server members",
+        "Friends of friends",
+        "Filter messages from non-friends (Recommended)",
+        "Direct messages from others",
+        "Friends & All Servers",
+    ] {
+        assert!(super::shows(&app, shown), "{shown}");
+    }
+    let _ = app.update(Message::Settings(Event::Privacy(PrivacyEvent::AskDms(
+        false,
+    ))));
+    assert!(super::shows(&app, "Server Privacy"));
+    let _ = app.update(Message::Settings(Event::Privacy(PrivacyEvent::AnswerDms(
+        Some(true),
+    ))));
+    assert!(!super::shows(&app, "Server Privacy"));
+    let sent: Vec<_> = std::mem::take(&mut app.client.sent)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Discord(DiscordCommand::Privacy(change)) => Some(change),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [PrivacyChange::DmsInNewServers {
+            allowed: false,
+            existing: Some(vec!["10".into()]),
+        }]
+    );
+    assert!(
+        !app.client.state().discord_privacy.dms_allowed_in("10"),
+        "the server's own goes with it"
+    );
+    open(&mut app, Section::ActivityPrivacy);
+    for shown in [
+        "Share in all servers",
+        "Allow friends to join my game",
+        "Allow voice channel participants to join my game",
+    ] {
+        assert!(super::shows(&app, shown), "{shown}");
+    }
+}

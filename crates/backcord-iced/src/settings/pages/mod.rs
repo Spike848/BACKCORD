@@ -33,6 +33,8 @@ mod linked;
 pub use linked::app_pictures;
 mod messages;
 mod notifications;
+mod privacy;
+pub use privacy::PrivacyEvent;
 mod security;
 pub use security::network;
 

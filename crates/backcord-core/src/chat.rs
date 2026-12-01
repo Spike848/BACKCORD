@@ -39,7 +39,7 @@ pub type Activities = Arc<[Activity]>;
 
 /// The Discord account's privacy and safety settings, and a change to them.
 #[cfg(feature = "discord")]
-pub use backcord_discord::privacy::{Change as PrivacyChange, Privacy};
+pub use backcord_discord::privacy::{self, Change as PrivacyChange, Privacy};
 
 /// Only Discord has privacy settings.
 #[cfg(not(feature = "discord"))]

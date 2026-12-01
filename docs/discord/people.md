@@ -176,6 +176,38 @@ five at first and five more with each "See N more". It comes from READY's
 relationships of type 2, kept current as above, and shows only while
 someone is blocked. Unblock on a row is the menu's `DELETE`.
 
+## Privacy and safety
+
+Settings' Privacy & Safety and Activity Privacy pages, and each server's
+menu's Privacy Settings, change two fields of the account's settings
+protobuf (`PreloadedUserSettings`): `privacy` (field 8) and
+`text_and_images` (field 6). BACKCORD reads them from READY's
+`user_settings_proto` and USER_SETTINGS_PROTO_UPDATE into
+`Snapshot::privacy` (`backcord_discord::privacy`), and changes one by
+reading the settings (`GET /users/@me/settings-proto/1`) and sending that
+field whole with `PATCH /users/@me/settings-proto/1`, the fields BACKCORD
+doesn't know kept as they were, since Discord resets what a PATCH leaves out
+of a top-level field.
+
+- DMs from server members: `default_guilds_restricted` for servers joined
+  later, `restricted_guild_ids` for each server. Turning the first over
+  asks, as Discord does, whether it goes for the servers joined already;
+  Yes puts every server in the list, or empties it.
+- Friend requests: `friend_source_flags`, a `UInt32Value` of
+  MUTUAL_FRIENDS (2), MUTUAL_GUILDS (4) and NO_RELATION (8); left out, all.
+- The spam filter: `dm_spam_filter_v2` (unset means non-friends).
+- Sexual media: `explicit_content_settings`, Show, Blur or Block for
+  servers, DMs from friends and DMs from others (unset blocks it in DMs from
+  others and shows it elsewhere).
+- Who sees the full profile: `profile_visibility`.
+- Activity: `default_guilds_activity_restricted_v2` for servers joined
+  later, `activity_restricted_guild_ids` and
+  `activity_joining_restricted_guild_ids` for each server, and
+  `allow_activity_party_privacy_friends` and `_voice_channel` for joining
+  without asking.
+
+The window shows a change at once and puts it back if Discord refuses it.
+
 ## A DM's menu
 
 Right-clicking a DM offers, besides Profile and copying, these:

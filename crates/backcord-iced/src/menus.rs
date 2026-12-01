@@ -172,6 +172,15 @@ pub struct Context {
     pub voice: Option<(String, String)>,
 }
 
+/// A server's Privacy Settings, as Discord's: its members' DMs, whether
+/// it sees the activity, and whether its members can join it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ServerPrivacy {
+    Dms,
+    Activity,
+    Joining,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MenuAct {
     /// A camera's or stream's Upscale, by its video's key.
@@ -223,6 +232,8 @@ pub enum MenuAct {
     MuteDm(backcord_core::chat::Muting),
     /// Every channel of a community server shown, or only those followed.
     ShowAll,
+    /// One of a server's Privacy Settings, a box to tick.
+    ServerPrivacy(ServerPrivacy),
     /// The rows that carry what they're about in their `key`: a role
     /// given or taken, a server to invite to, an app's command, a voice
     /// channel to move to.
@@ -831,6 +842,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::Notify(_)
         | MenuAct::MuteDm(_)
         | MenuAct::ShowAll
+        | MenuAct::ServerPrivacy(_)
         | MenuAct::Role
         | MenuAct::InviteTo
         | MenuAct::AddTo
@@ -1064,6 +1076,7 @@ pub fn act(
         | MenuAct::Notify(_)
         | MenuAct::MuteDm(_)
         | MenuAct::ShowAll
+        | MenuAct::ServerPrivacy(_)
         | MenuAct::Role
         | MenuAct::InviteTo
         | MenuAct::AddTo
