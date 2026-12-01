@@ -338,7 +338,9 @@ impl App {
         if let Some(forward) = crate::forward::view(&self.forward, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Forwarding), forward));
         }
-        if let Some(leaving) = crate::dialogs::leaving_view(self.leaving.as_deref(), self.ctx()) {
+        if let Some(leaving) =
+            crate::dialogs::leaving_view(self.leaving.as_deref(), self.trust_leaving, self.ctx())
+        {
             layers = layers.push(self.popup(L(Layer::Leaving), leaving));
         }
         if let Some(drop) = crate::uploads::drop_view(self.ctx()) {

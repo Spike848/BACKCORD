@@ -232,7 +232,10 @@ slash command, where one may write, is written in the composer
   and "Blocked message." with Show it, as Discord's does, until asked; with
   blocked messages hidden in Settings, the core leaves them out.
 - A masked link (words that aren't where they go) asks first: Go back,
-  or Visit site. The text, and its embeds', is laid out once per message (`markdown.rs`):
+  or Visit site, with Discord's "Trust {domain} links from now on"; ticked,
+  Visit site keeps the site's host in `layout.json` (`trusted_domains`),
+  as Discord keeps trusted domains on its device, and that site's masked
+  links open at once from then on. The text, and its embeds', is laid out once per message (`markdown.rs`):
 the core's blocks (headings, subtext, quotes, fenced code) apart, and in
 each the inline styles as runs, with mentions of people, roles and
 everyone on pills of their colour (a channel's and a notice's coloured text

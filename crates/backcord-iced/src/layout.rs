@@ -61,6 +61,9 @@ pub struct Layout {
     pub last_voice: Option<LastVoice>,
     /// Long messages fold to twelve lines, with Show more.
     pub collapse_long: bool,
+    /// The sites whose masked links open without asking, by host, as
+    /// Discord keeps them on its device: trusted from the question.
+    pub trusted_domains: BTreeSet<String>,
     /// DMs pinned to the top of the list, by room id, the first pinned
     /// first.
     pub pinned: Vec<String>,

@@ -778,3 +778,32 @@ fn the_headers_texts_stay_in_their_band_at_the_type_scale() {
         check(&app, &format!("a DM at {frame:?}"));
     }
 }
+
+#[test]
+fn a_site_trusted_from_the_question_opens_its_masked_links_at_once() {
+    use crate::dialogs::Event;
+    let (mut app, _folder) = preview();
+    let link = format!(
+        "{}https://Elsewhere.example/page",
+        backcord_core::links::LEAVE
+    );
+    let _ = crate::links::follow_link(&mut app, &link, iced::Point::ORIGIN);
+    assert!(app.leaving.is_some(), "asked first");
+    assert!(shows(&app, "Trust Elsewhere.example links from now on"));
+    let _ = app.update(Message::Dialog(Event::TrustSite));
+    assert!(app.trust_leaving);
+    let _ = app.update(Message::Dialog(Event::Leave(true)));
+    assert!(app.leaving.is_none());
+    assert!(app.layout.trusted_domains.contains("elsewhere.example"));
+    // Kept, and not asked again.
+    let kept = crate::layout::Layout::read(app.client.root());
+    assert!(kept.trusted_domains.contains("elsewhere.example"));
+    let _ = crate::links::follow_link(&mut app, &link, iced::Point::ORIGIN);
+    assert!(app.leaving.is_none(), "opened at once");
+    // Another site still asks, and going back trusts nothing.
+    let other = format!("{}https://other.example/", backcord_core::links::LEAVE);
+    let _ = crate::links::follow_link(&mut app, &other, iced::Point::ORIGIN);
+    let _ = app.update(Message::Dialog(Event::TrustSite));
+    let _ = app.update(Message::Dialog(Event::Leave(false)));
+    assert!(!app.layout.trusted_domains.contains("other.example"));
+}
