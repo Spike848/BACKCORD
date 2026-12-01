@@ -466,6 +466,12 @@ BACKCORD is back, rather than showing an error.
   on a file waiting in the composer marks it as a spoiler, which blurs its
   thumbnail; BACKCORD uploads it as `SPOILER_` and its name, as Discord's client
   does. Matrix has no spoiler for a file, so its rooms don't offer the eye.
+  Sending, an emoticon typed as a word of its own (`:)`, `<3`, `;P`...)
+  goes as its emoji, outside code, as Discord's "Automatically convert
+  emoticons in your messages to emoji" does (`backcord-core/src/emoticons.rs`,
+  Discord's emoji shortcuts). It follows the account's own setting,
+  `text_and_images.convert_emoticons` in its settings protobuf (on unless
+  turned off), read as it changes; BACKCORD doesn't write it.
   The pencil on a waiting file opens Discord's Modify Attachment: its
   Filename, which it's uploaded under, a picture's Description (Alt Text),
   up to 1,024 characters, and Mark as spoiler where the room has spoilers.

@@ -27,6 +27,9 @@ const STATUS_SHOW_GAME: u64 = 3;
 /// a `BoolValue`: age-restricted commands are offered in DMs.
 const TEXT_AND_IMAGES: u64 = 6;
 const VIEW_NSFW_COMMANDS: u64 = 23;
+/// `TextAndImagesSettings.convert_emoticons`, a `BoolValue`: emoticons
+/// such as `:)` go as emoji. Unset, Discord's client takes it as on.
+const CONVERT_EMOTICONS: u64 = 21;
 /// `StatusSettings.status_expires_at_ms`, a `fixed64`, and
 /// `status_created_at_ms`, a `UInt64Value`: when a status set for a while
 /// ends, and when it was set.
@@ -96,6 +99,8 @@ pub struct StatusSettings {
     pub show_game: Option<bool>,
     /// Whether apps' age-restricted commands are offered in DMs.
     pub nsfw_commands_in_dms: Option<bool>,
+    /// Whether emoticons in messages go as emoji.
+    pub convert_emoticons: Option<bool>,
 }
 
 /// The status in base64 settings, as READY's `user_settings_proto` or a
@@ -118,9 +123,13 @@ pub fn read(encoded: &str) -> StatusSettings {
     let nsfw_commands_in_dms = message(&data, TEXT_AND_IMAGES)
         .and_then(|text| message(text, VIEW_NSFW_COMMANDS))
         .map(bool_value);
+    let convert_emoticons = message(&data, TEXT_AND_IMAGES)
+        .and_then(|text| message(text, CONVERT_EMOTICONS))
+        .map(bool_value);
     let mut settings = StatusSettings {
         afk_timeout,
         nsfw_commands_in_dms,
+        convert_emoticons,
         ..StatusSettings::default()
     };
     let Some(status) = message(&data, STATUS) else {
@@ -930,6 +939,7 @@ mod tests {
                 afk_timeout: None,
                 show_game: None,
                 nsfw_commands_in_dms: None,
+                convert_emoticons: None,
             }
         );
         assert_eq!(read(&custom_only(None)).custom, Some(None));
@@ -941,6 +951,7 @@ mod tests {
                 afk_timeout: None,
                 show_game: None,
                 nsfw_commands_in_dms: None,
+                convert_emoticons: None,
             },
             "the status comes whole: none in it is none"
         );
@@ -995,6 +1006,7 @@ mod tests {
             afk_timeout: None,
             show_game: None,
             nsfw_commands_in_dms: None,
+            convert_emoticons: None,
         };
         assert_eq!(read(&encode_status(&written)), expected);
         let data = base64::engine::general_purpose::STANDARD
@@ -1077,6 +1089,26 @@ mod tests {
         assert_eq!(read(&encoded(true)).nsfw_commands_in_dms, Some(true));
         assert_eq!(read(&encoded(false)).nsfw_commands_in_dms, Some(false));
         assert_eq!(read(&status_only("idle")).nsfw_commands_in_dms, None);
+    }
+
+    #[test]
+    fn reads_whether_emoticons_become_emoji() {
+        let encoded = |on: bool| {
+            let mut wrapper = Vec::new();
+            if on {
+                put_varint(&mut wrapper, 1 << 3 | VARINT);
+                put_varint(&mut wrapper, 1);
+            }
+            let mut text = Vec::new();
+            put_bytes(&mut text, CONVERT_EMOTICONS, &wrapper);
+            let mut settings = Vec::new();
+            put_bytes(&mut settings, TEXT_AND_IMAGES, &text);
+            base64::engine::general_purpose::STANDARD.encode(settings)
+        };
+        assert_eq!(read(&encoded(true)).convert_emoticons, Some(true));
+        assert_eq!(read(&encoded(false)).convert_emoticons, Some(false));
+        // Unsaid, Discord's client takes it as on: the tracker starts so.
+        assert_eq!(read(&status_only("idle")).convert_emoticons, None);
     }
 
     #[test]

@@ -260,6 +260,13 @@ impl Application {
                 .flat_map(|set| set.emoji)
                 .partition(|emoji| emoji.usable);
             let wired = chat::wire_emoji(&wired, &usable);
+            // Discord's "Automatically convert emoticons in your messages
+            // to emoji", from the account's settings.
+            let wired = if self.converts_emoticons() {
+                crate::emoticons::convert(&wired).into_owned()
+            } else {
+                wired
+            };
             if fake.on {
                 crate::fake_nitro::wire(&wired, &locked, fake)
             } else {
@@ -269,6 +276,19 @@ impl Application {
             // A Discord emoji picked into the field, elsewhere by its name.
             chat::named_emoji(&wired).0
         }
+    }
+
+    /// Whether the Discord account's settings convert emoticons to emoji,
+    /// as they do unless turned off.
+    fn converts_emoticons(&self) -> bool {
+        #[cfg(feature = "discord")]
+        return self
+            .discord
+            .as_ref()
+            .and_then(|snapshot| snapshot.account.as_ref())
+            .is_none_or(|account| account.convert_emoticons);
+        #[cfg(not(feature = "discord"))]
+        true
     }
 
     pub(super) fn unstage(&mut self, index: usize) -> Vec<Effect> {

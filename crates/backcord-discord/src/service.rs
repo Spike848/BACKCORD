@@ -139,6 +139,15 @@ pub struct Account {
     /// Its settings offer apps' age-restricted commands in DMs.
     #[serde(default)]
     pub nsfw_commands_in_dms: bool,
+    /// Its settings convert emoticons in its messages to emoji, as
+    /// Discord's client does unless turned off.
+    #[serde(default = "converts_emoticons")]
+    pub convert_emoticons: bool,
+}
+
+/// Discord's default for [`Account::convert_emoticons`].
+fn converts_emoticons() -> bool {
+    true
 }
 
 /// A DM or group DM, as the DM list shows it.

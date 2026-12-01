@@ -188,6 +188,7 @@ pub(super) struct Tracker {
     /// whether its settings offer age-restricted commands in DMs.
     nsfw_allowed: bool,
     nsfw_commands_in_dms: bool,
+    convert_emoticons: bool,
     pub(super) playing: Option<Arc<crate::own_activity::Playing>>,
     /// What this session and another of this account's show it doing, and
     /// the two together as its own profile shows them.
@@ -352,6 +353,7 @@ impl Tracker {
             auth_session: ready["auth_session_id_hash"].as_str().map(str::to_owned),
             nsfw_allowed: ready["user"]["nsfw_allowed"].as_bool().unwrap_or_default(),
             nsfw_commands_in_dms: false,
+            convert_emoticons: true,
             servers: servers.into_iter().map(Arc::new).collect(),
             published: HashMap::new(),
             emptied: HashMap::new(),
@@ -1674,6 +1676,9 @@ impl Tracker {
         if let Some(offered) = read.nsfw_commands_in_dms {
             self.nsfw_commands_in_dms = offered;
         }
+        if let Some(converts) = read.convert_emoticons {
+            self.convert_emoticons = converts;
+        }
         let soundboard = crate::soundboard::read_settings(encoded);
         if let Some(volume) = soundboard.volume {
             self.soundboard_volume = Some(volume);
@@ -2360,6 +2365,7 @@ impl Tracker {
                 auth_session: self.auth_session.clone(),
                 nsfw_allowed: self.nsfw_allowed,
                 nsfw_commands_in_dms: self.nsfw_commands_in_dms,
+                convert_emoticons: self.convert_emoticons,
             }),
             servers,
             folders: self.folders.clone(),
