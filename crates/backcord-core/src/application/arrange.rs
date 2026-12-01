@@ -37,6 +37,23 @@ pub struct MoveSync {
     pub(super) placements: Vec<ChannelPlacement>,
 }
 
+/// Why a channel can't be dragged, as Discord's client explains it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReorderRefusal {
+    /// "Trying to reorder a pinned channel?": pinning is the account's
+    /// own, the order everyone's.
+    Pinned,
+    /// "Trying to reorder channels?": Show All Channels is off.
+    FollowsOnly,
+}
+
+/// Asks about a channel that can't be dragged, by its room id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReorderAsk {
+    pub room: String,
+    pub refusal: ReorderRefusal,
+}
+
 /// Which of a server's lists a channel or category sorts in. Text,
 /// announcement and forum channels share one, voice and stage channels
 /// another, which always lists below the first in a category.
@@ -105,15 +122,64 @@ impl Application {
         None
     }
 
+    /// Why a Discord channel or category, by room id, this account could
+    /// otherwise drag can't be, as Discord's client then asks: it's pinned
+    /// to the top, or the list shows only the channels followed.
+    pub fn reorder_refusal(&self, room: &str) -> Option<ReorderRefusal> {
+        #[cfg(feature = "discord")]
+        if let Some((server, Some(id), _)) = self.discord_place(room) {
+            if !self.state.discord_online || !self.may_drag(server, &kinds(server), id) {
+                return None;
+            }
+            if server.marks.notifications.of(id).pinned() {
+                return Some(ReorderRefusal::Pinned);
+            }
+            if server.follows_only() {
+                return Some(ReorderRefusal::FollowsOnly);
+            }
+        }
+        let _ = room;
+        None
+    }
+
+    /// Asks why a channel can't be dragged, if it can't for a reason
+    /// Discord's client explains.
+    pub(super) fn ask_reorder(&mut self, room: String) -> Vec<Effect> {
+        self.state.reorder_ask = self
+            .reorder_refusal(&room)
+            .map(|refusal| ReorderAsk { room, refusal });
+        vec![]
+    }
+
+    /// The answer to [`ReorderAsk`]: Unpin Channel unpins it; Take Me
+    /// There, which the window answers by opening the server's menu, and
+    /// closing it change nothing here.
+    pub(super) fn answer_reorder(&mut self, go: bool) -> Vec<Effect> {
+        let Some(asked) = self.state.reorder_ask.take() else {
+            return vec![];
+        };
+        if go && asked.refusal == ReorderRefusal::Pinned {
+            return self.dispatch(Action::PinChannel {
+                room: asked.room,
+                pinned: false,
+            });
+        }
+        vec![]
+    }
+
     /// [`Self::draggable`], by the channel's or category's id in `server`.
     #[cfg(feature = "discord")]
     fn drags(&self, server: &MarkedServer, kinds: &Kinds<'_>, id: &str) -> bool {
-        if !self.state.discord_online
-            || server.follows_only()
-            || server.marks.notifications.of(id).pinned()
-        {
-            return false;
-        }
+        self.state.discord_online
+            && !server.follows_only()
+            && !server.marks.notifications.of(id).pinned()
+            && self.may_drag(server, kinds, id)
+    }
+
+    /// Whether this account's permissions let it move a channel or
+    /// category, by its id in `server`.
+    #[cfg(feature = "discord")]
+    fn may_drag(&self, server: &MarkedServer, kinds: &Kinds<'_>, id: &str) -> bool {
         match kinds.get(id) {
             Some((Kind::Category, _)) => {
                 self.may(&discord::server_id(&server.id), Permission::ManageChannels)

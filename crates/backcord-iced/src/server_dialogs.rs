@@ -170,6 +170,9 @@ pub enum Event {
     Publish(backcord_core::application::PublishAction),
     Follow(backcord_core::application::FollowAction),
     FollowList(bool),
+    /// The question about a channel that can't be dragged: Unpin Channel
+    /// or Take Me There (true), or closing it.
+    Reorder(bool),
 }
 
 fn message(event: Event) -> Message {
@@ -197,6 +200,7 @@ pub fn is_open(state: &AppState) -> bool {
         || state.move_sync.is_some()
         || state.publish.is_some()
         || state.follow.is_some()
+        || state.reorder_ask.is_some()
 }
 
 /// The pictures the dialogs show: the server an invite is to, and the
@@ -471,6 +475,29 @@ impl Dialogs {
             Event::CloseDeleteAll => Action::CloseDeleteAll,
             Event::MoveSync(sync) => Action::AnswerMoveSync(sync),
             Event::Publish(action) => Action::Publish(action),
+            // Take Me There turns Show All Channels on, where Discord's
+            // opens the server's menu to tick it.
+            Event::Reorder(true)
+                if cx.state().reorder_ask.as_ref().is_some_and(|asked| {
+                    asked.refusal == backcord_core::application::ReorderRefusal::FollowsOnly
+                }) =>
+            {
+                let room = cx
+                    .state()
+                    .reorder_ask
+                    .as_ref()
+                    .map(|asked| asked.room.clone())
+                    .unwrap_or_default();
+                cx.dispatch(Action::AnswerReorder(false));
+                match backcord_core::discord::parse_room(&room) {
+                    Some((guild, _)) => Action::ShowAllChannels {
+                        server: backcord_core::discord::server_id(guild),
+                        show: true,
+                    },
+                    None => return Task::none(),
+                }
+            }
+            Event::Reorder(go) => Action::AnswerReorder(go),
             Event::Follow(action) => {
                 local.follow_open = None;
                 Action::Follow(action)
@@ -525,6 +552,8 @@ impl Dialogs {
                 Event::NewServer(backcord_core::application::NewServerAction::Close),
                 None,
             )
+        } else if state.reorder_ask.is_some() {
+            (Event::Reorder(false), Some(Event::Reorder(true)))
         } else if state.publish.is_some() {
             (
                 Event::Publish(PublishAction::Cancel),
@@ -595,6 +624,9 @@ impl<'a> View<'a> {
         }
         if state.new_server.is_some() {
             return self.new_server_view();
+        }
+        if state.reorder_ask.is_some() {
+            return self.reorder_view();
         }
         if state.publish.is_some() {
             return self.publish_view();
@@ -1350,6 +1382,47 @@ impl<'a> View<'a> {
                 .look
                 .framed(body, WIDE, message(Event::CloseDeleteAll)),
         )
+    }
+
+    /// Why a channel can't be dragged, as Discord's client asks: unpin it
+    /// first, or turn Show All Channels on.
+    fn reorder_view(self) -> Option<Element<'a, Message>> {
+        let asked = self.cx.state.reorder_ask.as_ref()?;
+        let theme = self.cx.look.theme;
+        let pinned = asked.refusal == backcord_core::application::ReorderRefusal::Pinned;
+        let (title, words, go) = if pinned {
+            (
+                tr("Trying to reorder a pinned channel?"),
+                tr(
+                    "Unpin this channel before reordering. Pinning is only for you, but channel order applies to everyone.",
+                ),
+                tr("Unpin Channel"),
+            )
+        } else {
+            (
+                tr("Trying to reorder channels?"),
+                tr(
+                    "Turn on Show All Channels in your server menu. You can reorder channels when this view is enabled.",
+                ),
+                tr("Take Me There"),
+            )
+        };
+        let close = message(Event::Reorder(false));
+        let body = vec![
+            self.cx.look.dialog_head(title.to_owned(), close.clone()),
+            form::note(theme, words),
+            buttons([
+                action(theme, tr("Cancel"), Kind::Ghost, Some(close.clone())).into(),
+                action(
+                    theme,
+                    go,
+                    Kind::Primary,
+                    Some(message(Event::Reorder(true))),
+                )
+                .into(),
+            ]),
+        ];
+        Some(self.cx.look.framed(body, NARROW, close))
     }
 
     /// Publish's question, as Discord's: where the message goes, Cancel

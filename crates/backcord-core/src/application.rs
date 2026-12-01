@@ -73,7 +73,7 @@ mod stickers;
 mod threads;
 
 pub use announcements::{FollowAction, FollowDialog, FollowTarget, PublishAction, PublishDialog};
-pub use arrange::{Landing, MoveSync};
+pub use arrange::{Landing, MoveSync, ReorderAsk, ReorderRefusal};
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use channel_settings::{
     BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm,
@@ -649,6 +649,9 @@ pub struct AppState {
     /// Asks whether a channel dragged into a category takes its
     /// permissions, while it's open.
     pub move_sync: Option<MoveSync>,
+    /// Asks about a channel that can't be dragged, as Discord's client
+    /// does for a pinned one or while only the channels followed show.
+    pub reorder_ask: Option<ReorderAsk>,
     /// The editor of this account's Discord profile, its main one or one
     /// server's, while it's open; its pictures go when it closes.
     pub profile_editor: Option<ProfileEditor>,
@@ -1193,6 +1196,7 @@ impl AppState {
             || self.delete_all.is_some()
             || self.chat_export.is_some()
             || self.move_sync.is_some()
+            || self.reorder_ask.is_some()
             || self.profile_editor.is_some()
             || self.server_settings.is_some()
             || self.channel_settings.is_some()
@@ -2397,6 +2401,11 @@ pub enum Action {
     /// Answer whether a channel dragged into a category takes its
     /// permissions: with `Some(sync)` it moves, and with none it stays.
     AnswerMoveSync(Option<bool>),
+    /// A channel that can't be dragged was, by room id: ask why, as
+    /// Discord's client does; and its answer, true for Unpin Channel or
+    /// Take Me There.
+    AskReorder(String),
+    AnswerReorder(bool),
     /// Add a Discord server's channel or category, by its room id, to the
     /// channel list that shows only those this account follows, or remove
     /// it with `follow` false.
@@ -4669,6 +4678,8 @@ impl Application {
             Action::PinChannel { room, pinned } => self.pin_channel(room, pinned),
             Action::MoveChannel { room, landing } => self.move_channel(room, landing),
             Action::AnswerMoveSync(sync) => self.answer_move_sync(sync),
+            Action::AskReorder(room) => self.ask_reorder(room),
+            Action::AnswerReorder(go) => self.answer_reorder(go),
             Action::FollowChannel { room, follow } => self.follow_channel(room, follow),
             Action::ShowAllChannels { server, show } => self.show_all_channels(server, show),
             Action::JoinThread {

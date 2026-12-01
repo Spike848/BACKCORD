@@ -140,7 +140,12 @@ over when dragged up and the foot when dragged down, and the list scrolls
 a place it may land on, the core moves it there; a channel moved into a
 category whose permissions it could take asks first, "Sync permissions?",
 Sync Permissions or Keep Current Permissions, closing it leaving the
-channel where it was.
+channel where it was. A channel this account could move but that can't
+drag asks why, as Discord's client does (`ReorderAsk`): one pinned to
+the top, "Trying to reorder a pinned channel?", whose Unpin Channel unpins
+it, and one listed while Show All Channels is off, "Trying to reorder
+channels?", whose Take Me There turns Show All Channels on (Discord's
+opens the server menu instead).
 
 Someone listed under a voice channel drags the same way onto another
 voice channel of the server, which moves them as their menu's Move to

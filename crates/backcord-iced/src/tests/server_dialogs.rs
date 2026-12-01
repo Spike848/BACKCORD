@@ -628,3 +628,28 @@ fn an_announcement_channel_offers_follow_where_one_cant_write_and_publish_asks_f
     )));
     assert!(app.client.state().publish.is_none());
 }
+
+#[test]
+fn a_channel_that_cant_be_dragged_says_why_as_discords_client_does() {
+    use backcord_core::application::{ReorderAsk, ReorderRefusal};
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    super::change(&mut app, |state| {
+        state.reorder_ask = Some(ReorderAsk {
+            room: "discord:10:11".into(),
+            refusal: ReorderRefusal::FollowsOnly,
+        });
+    });
+    assert!(super::shows(&app, "Trying to reorder channels?"));
+    assert!(super::shows(&app, "Take Me There"));
+    super::change(&mut app, |state| {
+        state.reorder_ask = Some(ReorderAsk {
+            room: "discord:10:11".into(),
+            refusal: ReorderRefusal::Pinned,
+        });
+    });
+    assert!(super::shows(&app, "Trying to reorder a pinned channel?"));
+    super::interact(&mut app, |ui| {
+        ui.click("Cancel").expect("Cancel");
+    });
+    assert!(app.client.state().reorder_ask.is_none());
+}

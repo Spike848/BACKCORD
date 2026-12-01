@@ -23,6 +23,12 @@ use super::{
 impl<'a> super::View<'a> {
     pub(super) fn side_row(self, row: &'a SideRow, place: Option<usize>) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
+        // A pinned channel, which has no place, that this account could
+        // move but for the pin.
+        let pinned_drag = place.is_none()
+            && matches!(row, SideRow::Room(room) if !room.direct && !room.thread
+                && self.cx.app.reorder_refusal(&room.id)
+                    == Some(backcord_core::application::ReorderRefusal::Pinned));
         let inner: Element<'a, Message> = match row {
             SideRow::Screens {
                 friends,
@@ -175,7 +181,7 @@ impl<'a> super::View<'a> {
                 collapsed,
             } => self.heading(name, fold, *collapsed, place),
             SideRow::DmFolder { .. } => self.dm_folder_row(row),
-            SideRow::Room(room) => self.room_rows(room, place),
+            SideRow::Room(room) => self.room_rows(room, place.is_some() || pinned_drag),
             SideRow::Empty(words) => container(text(*words).size(14).color(theme.muted))
                 .padding(8)
                 .into(),
@@ -305,6 +311,19 @@ impl<'a> super::View<'a> {
                         })
                         .into()
                 }
+            }
+            // A pinned channel this account could move otherwise asks why
+            // it can't, as Discord's does, when it's dragged.
+            None if pinned_drag => {
+                let SideRow::Room(room) = row else {
+                    return inset;
+                };
+                let id = room.id.clone();
+                Drags::new(inset)
+                    .click(Message::Side(Event::Select(room.id.clone())))
+                    .head(room.row_height())
+                    .drag(move |_| Message::Arrange(crate::arrange::Event::Refused(id.clone())))
+                    .into()
             }
             None if onto.is_some() => Drags::new(inset)
                 .tracking(moving, move |on| over(None, on))
@@ -531,8 +550,8 @@ impl<'a> super::View<'a> {
 
     /// A conversation's row, with its thread line, and who is in it for a
     /// busy voice channel.
-    pub(super) fn room_rows(self, room: &'a Room, place: Option<usize>) -> Element<'a, Message> {
-        let line = self.room_row(room, place.is_some());
+    pub(super) fn room_rows(self, room: &'a Room, dragged: bool) -> Element<'a, Message> {
+        let line = self.room_row(room, dragged);
         let line: Element<'a, Message> = if room.thread {
             row![self.thread_line(room.thread_continues), line].into()
         } else {

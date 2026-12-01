@@ -288,3 +288,42 @@ fn dragging_takes_manage_channels_where_the_channel_is_and_where_it_goes() {
         .is_empty()
     );
 }
+
+#[test]
+fn a_pinned_channel_asks_to_be_unpinned_before_it_moves() {
+    use backcord_discord::notifications::{Mute, Notifications, Override};
+    let mut app = server("1", &[]);
+    assert_eq!(app.reorder_refusal(&room("11")), None, "it drags");
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    let marks = Arc::make_mut(&mut snapshot.servers[0].marks);
+    marks.notifications = Arc::new(Notifications {
+        overrides: [(
+            "11".to_owned(),
+            Override {
+                mute: Mute::default(),
+                level: None,
+                flags: 2048,
+            },
+        )]
+        .into(),
+        ..Default::default()
+    });
+    app.apply(discord_event(snapshot));
+    assert!(!app.draggable(&room("11")));
+    assert_eq!(
+        app.reorder_refusal(&room("11")),
+        Some(ReorderRefusal::Pinned)
+    );
+    assert_eq!(app.reorder_refusal(&room("12")), None);
+    app.dispatch(Action::AskReorder(room("12")));
+    assert!(app.state.reorder_ask.is_none(), "nothing to ask");
+    app.dispatch(Action::AskReorder(room("11")));
+    assert!(app.state.reorder_ask.is_some());
+    let effects = app.dispatch(Action::AnswerReorder(true));
+    assert!(app.state.reorder_ask.is_none());
+    assert!(!effects.is_empty(), "unpins it");
+
+    // Someone who couldn't move it isn't asked.
+    let app = server("2", &[]);
+    assert_eq!(app.reorder_refusal(&room("11")), None);
+}
