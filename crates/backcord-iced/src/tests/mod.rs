@@ -388,6 +388,62 @@ fn a_large_picture_drawn_small_is_copied_off_the_views_thread() {
     assert_eq!(crate::perf::fits_in_view(), before + 1);
 }
 
+/// Zoomed or resized, a large picture's copy at its new size is made off
+/// the view's thread too: until it comes, the copy the last view drew
+/// stands in, stretched, so its place never shows bare for a frame.
+#[test]
+fn a_picture_drawn_at_a_new_size_shows_its_last_copy_until_the_new_one_comes() {
+    use backcord_core::chat::{Picture, Pixels};
+    let (app, _folder) = preview();
+    let large = Arc::new(Picture {
+        width: 900,
+        height: 600,
+        rgba: Pixels::new(900, 600, vec![200; 900 * 600 * 4]),
+        ..Default::default()
+    });
+    let pictures = &app.win.pictures;
+    let view = |width: u32, height: u32| {
+        let _view = pictures.view();
+        app.ctx().fit(&large, width, height, false)
+    };
+    assert!(
+        view(300, 200).is_none(),
+        "drawn for the first time: its ground"
+    );
+    pictures.fitter.borrow_mut().make_asked(&large);
+    let copy = view(300, 200).expect("its copy");
+    // A step of the zoom: the copy at 315 by 210 is on its way.
+    let size = |handle: Option<iced::advanced::image::Handle>| match handle {
+        Some(iced::advanced::image::Handle::Rgba { width, height, .. }) => Some((width, height)),
+        _ => None,
+    };
+    let stand_in = view(315, 210);
+    assert_eq!(stand_in.as_ref().map(|handle| handle.id()), Some(copy.id()));
+    assert_eq!(
+        size(view(315, 210)),
+        Some((300, 200)),
+        "and in each view until the new one comes"
+    );
+    pictures.fitter.borrow_mut().make_asked(&large);
+    assert_eq!(size(view(315, 210)), Some((315, 210)), "then the new one");
+    assert_eq!(
+        pictures.fitter.borrow().last_drawn(&large, false),
+        Some((315, 210))
+    );
+    // Drawn whole at its own size, the picture itself stands in.
+    let whole = view(900, 600).expect("its own pixels");
+    assert_eq!(view(855, 570).map(|handle| handle.id()), Some(whole.id()));
+    // Neither a much smaller copy nor one of another shape stands in: a
+    // spoiler's blur isn't the picture, and stretched it would show.
+    let _ = view(60, 40);
+    pictures.fitter.borrow_mut().make_asked(&large);
+    assert_eq!(size(view(60, 40)), Some((60, 40)));
+    assert!(view(200, 133).is_none(), "from 60 by 40");
+    pictures.fitter.borrow_mut().make_asked(&large);
+    assert!(view(200, 133).is_some());
+    assert!(view(200, 200).is_none(), "from 200 by 133");
+}
+
 /// Marks a room unread with `mentions` of this account.
 fn unread(app: &mut App, id: &str, mentions: u64) {
     change(app, |state| {

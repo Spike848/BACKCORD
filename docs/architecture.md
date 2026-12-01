@@ -123,7 +123,11 @@ backcord-core decodes pictures into the renderer's own format
 rather than a copy, and knows as it decodes one whether it's opaque all
 over. A picture drawn at another size is copied once: by the view itself
 when it's an avatar or emoji (256 across or less), else on the fitter's
-thread, its place showing its ground until the copy comes; `perf.rs` logs
+thread. Until the copy comes, its place shows what the last view drew of
+the picture, stretched, as after a zoom step or a resize, so no picture
+goes bare for a frame; a picture drawn for the first time shows its
+ground. A moving picture drawn at a new size likewise shows the frame it
+was at until its player at that size has one. `perf.rs` logs
 the copies the view made and how long they took. The pointer coming onto an
 image in the timeline fetches it at viewing size for the viewer, one at a
 time, so a click opens it at once. A one-second timer releases animation decoders and their

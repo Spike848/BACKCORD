@@ -159,7 +159,14 @@ own, which a stream hands to the event loop as messages; nothing polls.
   pointer scrolls;
   the level is kept in `layout.json` and shows a moment at the top, also
   after a step that couldn't change it. iced
-  scales the whole window by it. The window opens at its size in the
+  scales the whole window by it. A step lays the window out at its new
+  room in the same frame as the new scale (`App::window`, and the
+  Friends screen's Activity panel, which is made only while it has
+  room), and no picture goes bare meanwhile: one drawn at a new size shows
+  what was drawn before, stretched, until its copy at that size comes
+  (`pictures::Fitter`), and a moving one the frame it was at; a call's
+  video keeps its last frame, scaled, until frames at its tile's new size
+  come. The window opens at its size in the
   desktop's pixels whatever the level, and a level kept on a larger screen
   starts no further in than the first window's room allows, the kept
   level staying for the larger screen. The level

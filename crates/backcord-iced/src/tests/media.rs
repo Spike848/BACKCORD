@@ -97,6 +97,56 @@ fn the_viewer_zooms_with_its_keys_buttons_wheel_and_a_click_and_pans() {
     assert_eq!(app.viewer.zoom().0, 1.0, "another picture starts fitted");
 }
 
+/// Zooming in draws the picture itself, larger; zooming back out shows the
+/// fitted picture at once, the picture itself standing in, stretched, until
+/// its copy at the fitted size is made again.
+#[test]
+fn the_viewer_zoomed_back_out_shows_its_picture_at_once() {
+    use crate::app::Message;
+    let (mut app, _folder) = preview();
+    viewing(&mut app);
+    let picture = Arc::new(Picture {
+        width: 3000,
+        height: 2000,
+        rgba: Pixels::new(3000, 2000, vec![128; 3000 * 2000 * 4]),
+        ..Default::default()
+    });
+    change(&mut app, |state| {
+        let messages = Arc::make_mut(&mut state.messages);
+        let message = Arc::make_mut(&mut messages[0]);
+        message.attachments[0].preview = Some(picture.clone());
+        message.attachments[0].dimensions = Some((3000, 2000));
+    });
+    let drawn = |app: &crate::app::App| {
+        drop(app.view());
+        app.win.pictures.fitter.borrow().last_drawn(&picture, false)
+    };
+    let _ = drawn(&app);
+    app.win.pictures.fitter.borrow_mut().make_asked(&picture);
+    let fitted = drawn(&app).expect("its copy, fitted to the window");
+    assert!(fitted.0 < 3000, "{fitted:?}");
+    let key = |app: &mut crate::app::App, character: &str| {
+        let _ = app.update(Message::Key(
+            keyboard::Key::Character(character.into()),
+            keyboard::Modifiers::default(),
+        ));
+    };
+    key(&mut app, "+");
+    assert_eq!(
+        drawn(&app),
+        Some((3000, 2000)),
+        "zoomed, the picture itself"
+    );
+    key(&mut app, "0");
+    assert_eq!(
+        drawn(&app),
+        Some((3000, 2000)),
+        "back out, it stands in for the copy"
+    );
+    app.win.pictures.fitter.borrow_mut().make_asked(&picture);
+    assert_eq!(drawn(&app), Some(fitted), "then the copy");
+}
+
 #[test]
 fn the_viewer_closes_when_its_message_goes_and_gives_the_keys_back() {
     let (mut app, _folder) = preview();

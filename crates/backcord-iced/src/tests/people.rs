@@ -1135,6 +1135,16 @@ fn active_now_is_made_only_while_the_friends_screen_has_room_for_it() {
     assert!(!crate::active_now::active_now_minutes(&app));
     width(&mut app, 1500.0);
     assert!(!app.active_now.is_empty(), "wide again");
+    // Zoomed in, the window has fewer units of room; zoomed back out, its
+    // cards are made in the same step, not left out until a resize.
+    let size = iced::Size::new(1500.0, 1000.0);
+    let _ = app.update(Message::Shell(crate::shell::Event::Resized(size)));
+    while app.window.width >= 1000.0 {
+        let _ = app.zoom_step(backcord_core::zoom::Step::In);
+    }
+    assert!(app.active_now.is_empty(), "zoomed in, too narrow");
+    let _ = app.zoom_step(backcord_core::zoom::Step::Reset);
+    assert!(!app.active_now.is_empty(), "back at 100%, Ann's card");
 }
 
 #[test]
