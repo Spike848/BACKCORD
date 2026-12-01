@@ -29,6 +29,7 @@ mod profile;
 mod role_input;
 mod roles;
 mod safety;
+mod soundboard;
 mod webhooks;
 
 use audit_log::Known;
@@ -63,6 +64,7 @@ pub use roles::{
     RolesPage,
 };
 pub use safety::{FILTER_ALL, HIGHEST_VERIFICATION, MfaRule, SafetyChoice, SafetyPage};
+pub use soundboard::{SOUND_NAME_LIMIT, SOUND_NAME_MIN, SoundForm, SoundInput, SoundsPage};
 pub use webhooks::{WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WebhookDraft, WebhookInput, WebhooksPage};
 
 /// The settings of a Discord server, while they're open.
@@ -101,6 +103,7 @@ pub enum Page {
     AuditLog(Box<AuditLogPage>),
     Bans(Box<BansPage>),
     Webhooks(Box<WebhooksPage>),
+    Soundboard(Box<SoundsPage>),
 }
 
 /// A switch of a settings page: one of Engagement's system messages, by
@@ -153,7 +156,8 @@ impl ServerSettings {
             | Page::AutoMod(_)
             | Page::AuditLog(_)
             | Page::Bans(_)
-            | Page::Webhooks(_) => None,
+            | Page::Webhooks(_)
+            | Page::Soundboard(_) => None,
         }
     }
 
@@ -170,6 +174,7 @@ impl ServerSettings {
                 | SettingsSection::AuditLog
                 | SettingsSection::Bans
                 | SettingsSection::Webhooks
+                | SettingsSection::Soundboard
         )
     }
 
@@ -188,7 +193,8 @@ impl ServerSettings {
             | Page::AutoMod(_)
             | Page::AuditLog(_)
             | Page::Bans(_)
-            | Page::Webhooks(_) => None,
+            | Page::Webhooks(_)
+            | Page::Soundboard(_) => None,
         }
     }
 
@@ -218,7 +224,11 @@ impl Application {
         if self.may(server, Permission::ManageExpressions)
             || self.may(server, Permission::CreateExpressions)
         {
-            sections.extend([SettingsSection::Emoji, SettingsSection::Stickers]);
+            sections.extend([
+                SettingsSection::Emoji,
+                SettingsSection::Stickers,
+                SettingsSection::Soundboard,
+            ]);
         }
         // Discord's People.
         let moderates = [
@@ -922,7 +932,8 @@ impl Application {
                 | Page::AutoMod(_)
                 | Page::AuditLog(_)
                 | Page::Bans(_)
-                | Page::Webhooks(_),
+                | Page::Webhooks(_)
+                | Page::Soundboard(_),
             )
             | None => {}
         }
@@ -1011,7 +1022,8 @@ impl Application {
                 | Page::AutoMod(_)
                 | Page::AuditLog(_)
                 | Page::Bans(_)
-                | Page::Webhooks(_),
+                | Page::Webhooks(_)
+                | Page::Soundboard(_),
             )
             | None => {}
         }
@@ -1108,6 +1120,9 @@ impl Page {
             }
             (SettingsSection::Webhooks, ServerSettingsPage::Webhooks(hooks)) => {
                 Self::Webhooks(Box::new(WebhooksPage::new(hooks)))
+            }
+            (SettingsSection::Soundboard, ServerSettingsPage::Soundboard(sounds)) => {
+                Self::Soundboard(Box::new(SoundsPage::new(sounds)))
             }
             (SettingsSection::Bans, ServerSettingsPage::Bans(bans)) => {
                 Self::Bans(Box::new(BansPage::new(bans)))

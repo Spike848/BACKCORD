@@ -4,10 +4,12 @@ use super::members::{
     BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, PRUNE_DAYS, PruneDialog, bulk_notice,
     list_entries,
 };
+use super::soundboard::{SoundInput, SoundsPage};
 use super::webhooks::{WebhookInput, WebhooksPage};
 use super::*;
 use crate::chat::{
-    BulkAction, InvitesAction, ListedMember, MemberLookup, MembersQuery, ServerInvite, Webhook,
+    BulkAction, InvitesAction, ListedMember, MemberLookup, MembersQuery, ServerInvite, ServerSound,
+    Webhook,
 };
 
 impl Application {
@@ -619,6 +621,62 @@ impl Application {
     ) {
         if let Some(page) = self.webhooks_page(&server) {
             page.loaded(result);
+        }
+    }
+
+    /// Something done on Soundboard.
+    pub(in crate::application) fn sound_input(&mut self, input: SoundInput) -> Vec<Effect> {
+        let Some(server) = self
+            .state
+            .server_settings
+            .as_ref()
+            .map(|s| s.server.clone())
+        else {
+            return vec![];
+        };
+        let rules = self.expression_rules(&server);
+        let (manage, create) = (rules.manage, rules.create);
+        let me = self.state.discord_user.clone();
+        let Some(page) = self.sounds_page(&server) else {
+            return vec![];
+        };
+        let may_change = |uploader: Option<&str>| {
+            super::ExpressionRules {
+                manage,
+                create,
+                me: me.as_deref(),
+            }
+            .may_change(uploader)
+        };
+        page.input(input, manage || create, may_change)
+            .map(|action| {
+                vec![Effect::Backend(Command::Discord(DiscordCommand::Sounds {
+                    server,
+                    action: Box::new(action),
+                }))]
+            })
+            .unwrap_or_default()
+    }
+
+    pub(in crate::application) fn sounds_loaded(
+        &mut self,
+        server: String,
+        result: Result<Vec<ServerSound>, String>,
+    ) {
+        if let Some(page) = self.sounds_page(&server) {
+            page.loaded(result);
+        }
+    }
+
+    fn sounds_page(&mut self, server: &str) -> Option<&mut SoundsPage> {
+        let settings = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server)?;
+        match settings.page.as_mut()? {
+            Page::Soundboard(page) => Some(page),
+            _ => None,
         }
     }
 

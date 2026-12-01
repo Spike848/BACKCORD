@@ -53,6 +53,10 @@ pub(super) fn command(
             webhooks(discord, events, server, action);
             return None;
         }
+        Command::Discord(DiscordCommand::Sounds { server, action }) => {
+            super::expressions::sounds(discord, events, server, *action);
+            return None;
+        }
         Command::Discord(DiscordCommand::MembersByList { server, entries }) => {
             by_list(discord, events, server, entries);
             return None;

@@ -144,11 +144,11 @@ pub use server_settings::{
     Ownership, OwnershipInput, PAUSE_HOURS, PRUNE_DAYS, Page as SettingsPage, PermissionGroup,
     PermissionInfo, PermissionLock, ProfilePage, PruneDialog, ROLE_COLORS, ROLE_NAME_LIMIT,
     ROLE_PERMISSIONS, RoleConfirm, RoleDraft, RoleInput, RoleLock, RoleRules, RoleTab, RolesPage,
-    SELECT_LIMIT, SETUP_TIPS, STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT, SafetyChoice,
-    SafetyPage, SecurityDraft, ServerSettings, SettingsChoice, SettingsText, SettingsToggle,
-    StickerCard, StickerDraft, StickerInput, StickersPage, TransferAsk, WEBHOOK_NAME_LIMIT,
-    WEBHOOK_NAMES, WELCOME, WELCOME_STICKER, WebhookDraft, WebhookInput, WebhooksPage, emoji_name,
-    list_entries,
+    SELECT_LIMIT, SETUP_TIPS, SOUND_NAME_LIMIT, SOUND_NAME_MIN, STICKER_DESCRIPTION_LIMIT,
+    STICKER_NAME_LIMIT, SafetyChoice, SafetyPage, SecurityDraft, ServerSettings, SettingsChoice,
+    SettingsText, SettingsToggle, SoundForm, SoundInput, SoundsPage, StickerCard, StickerDraft,
+    StickerInput, StickersPage, TransferAsk, WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WELCOME,
+    WELCOME_STICKER, WebhookDraft, WebhookInput, WebhooksPage, emoji_name, list_entries,
 };
 pub use slash::{CommandDraft, CommandRow, OptionDraft};
 pub use stage::{CallStage, STAGE_TOPIC_LIMIT, StageInput, StageRole, StageState, TopicEditor};
@@ -2634,6 +2634,8 @@ pub enum Action {
     Invites(InviteInput),
     /// Something done on Webhooks in a server's settings.
     Webhooks(WebhookInput),
+    /// Something done on Soundboard in a server's settings.
+    Sounds(SoundInput),
     /// Something done on Bans in a server's settings.
     Bans(BanInput),
     /// Something done on AutoMod in a server's settings.
@@ -3374,6 +3376,7 @@ fn pictures_on_screen<'a>(
                     | server_settings::Page::AutoMod(_)
                     | server_settings::Page::AuditLog(_)
                     | server_settings::Page::Webhooks(_)
+                    | server_settings::Page::Soundboard(_)
                     | server_settings::Page::Bans(_),
                 )
                 | None => (None, None),
@@ -4864,6 +4867,7 @@ impl Application {
             Action::Ownership(input) => self.ownership_input(input),
             Action::Invites(input) => self.invite_input(input),
             Action::Webhooks(input) => self.webhook_input(input),
+            Action::Sounds(input) => self.sound_input(input),
             Action::Bans(input) => self.ban_input(input),
             Action::Automod(input) => self.automod_input(input),
             Action::AuditLog(input) => self.audit_log_input(input),
@@ -5836,6 +5840,7 @@ impl Application {
             } => return self.pruned(server, days, roles, prune, result),
             Event::InvitesLoaded { server, result } => self.invites_loaded(server, result),
             Event::WebhooksLoaded { server, result } => self.webhooks_loaded(server, result),
+            Event::SoundsLoaded { server, result } => self.sounds_loaded(server, result),
             Event::InviteRevoked {
                 server,
                 code,

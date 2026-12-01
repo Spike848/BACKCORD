@@ -4270,6 +4270,12 @@ pub enum DiscordCommand {
         server: String,
         action: WebhooksAction,
     },
+    /// What Soundboard asks of Discord; [`Event::SoundsLoaded`] follows,
+    /// with the list again.
+    Sounds {
+        server: String,
+        action: Box<SoundsAction>,
+    },
     /// What Invites asks of Discord; [`Event::InvitesLoaded`],
     /// [`Event::InviteRevoked`] or [`Event::ServerPaused`] follows.
     Invites {
@@ -4979,6 +4985,7 @@ pub enum SettingsSection {
     Bans,
     /// Discord's Integrations, its Webhooks.
     Webhooks,
+    Soundboard,
 }
 
 /// A picture of a Discord server's.
@@ -5031,6 +5038,7 @@ pub enum ServerSettingsPage {
         settings: GuildSettings,
     },
     Webhooks(Vec<Webhook>),
+    Soundboard(Vec<ServerSound>),
 }
 
 /// A page of a Discord server's audit log, as Discord sends it: its
@@ -5364,6 +5372,34 @@ pub struct Webhook {
     pub creator: Option<String>,
     /// When it was made, in Unix milliseconds.
     pub created_ms: u64,
+}
+
+/// A server's soundboard sound, as Soundboard lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerSound {
+    pub id: String,
+    pub name: String,
+    /// How loud it plays, from 0 to 100.
+    pub volume: u8,
+    /// Its emoji: a Unicode one, or a custom one's name.
+    pub emoji: Option<String>,
+    /// Who added it: their Discord id, and their name.
+    pub user_id: Option<String>,
+    pub user: Option<String>,
+}
+
+/// What Soundboard asks of Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SoundsAction {
+    /// Adds a sound from a file (`id` none), or changes one, by id.
+    Save {
+        id: Option<String>,
+        name: String,
+        volume: u8,
+        emoji: Option<String>,
+        file: Option<String>,
+    },
+    Delete(String),
 }
 
 /// What Webhooks asks of Discord.
@@ -6188,6 +6224,11 @@ pub enum Event {
     WebhooksLoaded {
         server: String,
         result: Result<Vec<Webhook>, String>,
+    },
+    /// A server's soundboard sounds after a change, or why it failed.
+    SoundsLoaded {
+        server: String,
+        result: Result<Vec<ServerSound>, String>,
     },
     /// A server's invites again, or why not.
     InvitesLoaded {

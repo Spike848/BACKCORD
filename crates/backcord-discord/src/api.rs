@@ -2561,6 +2561,36 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
+    /// A server's soundboard sounds, as its settings' Soundboard lists
+    /// them: `{items: [sound]}`.
+    pub async fn guild_sounds(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/soundboard-sounds");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Adds a sound, `body` holding its `name`, `sound` (a data URI),
+    /// `volume` and emoji; or changes one, without `sound`.
+    pub async fn save_guild_sound(
+        &self,
+        guild: &str,
+        sound: Option<&str>,
+        body: &Value,
+    ) -> Result<Value> {
+        let request = match sound {
+            Some(sound) => self.request(
+                Method::PATCH,
+                &format!("/guilds/{guild}/soundboard-sounds/{sound}"),
+            ),
+            None => self.request(Method::POST, &format!("/guilds/{guild}/soundboard-sounds")),
+        };
+        self.json(with_json(request, body)).await
+    }
+
+    pub async fn delete_guild_sound(&self, guild: &str, sound: &str) -> Result<()> {
+        let path = format!("/guilds/{guild}/soundboard-sounds/{sound}");
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
     /// How many members a prune would kick: those not seen for `days`
     /// holding no role but `roles`.
     pub async fn prune_count(&self, guild: &str, days: u8, roles: &[String]) -> Result<Value> {

@@ -997,6 +997,43 @@ impl Webhook {
     }
 }
 
+/// A server's soundboard sound, as its settings' Soundboard lists it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GuildSound {
+    pub id: String,
+    pub name: String,
+    /// How loud it plays, from 0 to 1.
+    pub volume: f32,
+    /// Its emoji: a custom one's id and name, or a Unicode one's name.
+    pub emoji_id: Option<String>,
+    pub emoji_name: Option<String>,
+    /// Who added it: their id, and the name Discord shows.
+    pub user_id: Option<String>,
+    pub user: Option<String>,
+}
+
+impl GuildSound {
+    fn of(sound: &Value) -> Option<Self> {
+        let parsed = crate::soundboard::parse(sound)?;
+        let user = &sound["user"];
+        Some(Self {
+            id: parsed.id,
+            name: parsed.name,
+            volume: parsed.volume,
+            emoji_id: parsed.emoji_id,
+            emoji_name: parsed.emoji_name,
+            user_id: sound["user_id"]
+                .as_str()
+                .or_else(|| user["id"].as_str())
+                .map(str::to_owned),
+            user: user["global_name"]
+                .as_str()
+                .or_else(|| user["username"].as_str())
+                .map(str::to_owned),
+        })
+    }
+}
+
 /// What a channel's dialog edits; see [`Discord::channel_settings`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelSettings {
@@ -4185,6 +4222,47 @@ impl Discord {
 
     pub async fn delete_webhook(&self, webhook: &str) -> Result<()> {
         self.api.delete_webhook(webhook).await
+    }
+
+    /// A server's soundboard sounds, oldest first.
+    pub async fn guild_sounds(&self, guild: &str) -> Result<Vec<GuildSound>> {
+        let answer = self.api.guild_sounds(guild).await?;
+        let mut sounds: Vec<GuildSound> = answer["items"]
+            .as_array()
+            .map(|sounds| sounds.iter().filter_map(GuildSound::of).collect())
+            .unwrap_or_default();
+        sounds.sort_by_key(|sound| sound.id.parse::<u64>().unwrap_or_default());
+        Ok(sounds)
+    }
+
+    /// Adds a sound (`sound` none, `file` its data URI) or changes one:
+    /// its name, volume from 0 to 1, and emoji, a Unicode one or none.
+    pub async fn save_guild_sound(
+        &self,
+        guild: &str,
+        sound: Option<&str>,
+        name: &str,
+        volume: f32,
+        emoji: Option<&str>,
+        file: Option<&str>,
+    ) -> Result<()> {
+        let mut body = json!({
+            "name": name,
+            "volume": volume,
+            "emoji_id": null,
+            "emoji_name": emoji,
+        });
+        if let Some(file) = file {
+            body["sound"] = Value::String(file.to_owned());
+        }
+        self.api
+            .save_guild_sound(guild, sound, &body)
+            .await
+            .map(drop)
+    }
+
+    pub async fn delete_guild_sound(&self, guild: &str, sound: &str) -> Result<()> {
+        self.api.delete_guild_sound(guild, sound).await
     }
 
     /// How many members a prune would kick; see

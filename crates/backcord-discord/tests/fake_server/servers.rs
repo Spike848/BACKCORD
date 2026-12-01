@@ -1161,6 +1161,48 @@ async fn lists_members_and_invites_as_discords_client_does() {
     assert_eq!(banned, std::slice::from_ref(&dave));
     assert!(discord.bulk_ban(guild, &[dave], 0, "").await.is_err());
     post_control(server, "/_control/members-reset", "");
+    // Soundboard: Bob's and Carol's, then Alice's, changed and deleted;
+    // Bob's isn't hers to change.
+    let sounds = discord.guild_sounds(guild).await.unwrap();
+    assert_eq!(sounds.len(), 2);
+    assert_eq!(sounds[0].user.as_deref(), Some("Bob"));
+    let ogg = "data:audio/ogg;base64,T2dnUw==";
+    assert!(
+        discord
+            .save_guild_sound(guild, None, "x", 1.0, None, Some(ogg))
+            .await
+            .is_err(),
+        "a name of 2 to 32"
+    );
+    discord
+        .save_guild_sound(guild, None, "Bell", 0.5, Some("🔔"), Some(ogg))
+        .await
+        .unwrap();
+    let sounds = discord.guild_sounds(guild).await.unwrap();
+    let bell = sounds.iter().find(|sound| sound.name == "Bell").unwrap();
+    assert_eq!(
+        (
+            bell.volume,
+            bell.emoji_name.as_deref(),
+            bell.user_id.as_deref()
+        ),
+        (0.5, Some("🔔"), Some("1400000000000000001"))
+    );
+    discord
+        .save_guild_sound(guild, Some(&bell.id), "Gong", 1.0, None, None)
+        .await
+        .unwrap();
+    assert!(
+        discord
+            .save_guild_sound(guild, Some(&sounds[0].id), "Mine", 1.0, None, None)
+            .await
+            .is_err()
+    );
+    let sounds = discord.guild_sounds(guild).await.unwrap();
+    assert!(sounds.iter().any(|sound| sound.name == "Gong"));
+    let gong = sounds.iter().find(|sound| sound.name == "Gong").unwrap();
+    discord.delete_guild_sound(guild, &gong.id).await.unwrap();
+    assert_eq!(discord.guild_sounds(guild).await.unwrap().len(), 2);
     // Webhooks: one made and renamed, refused a forum and a long name, deleted.
     const IDEAS: &str = "1400000000000000106";
     assert!(discord.webhooks(guild).await.unwrap().is_empty());

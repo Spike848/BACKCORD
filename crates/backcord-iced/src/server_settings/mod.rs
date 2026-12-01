@@ -20,6 +20,7 @@ pub(crate) mod people;
 mod profile;
 pub(crate) mod roles;
 mod selection;
+mod soundboard;
 mod webhooks;
 
 use std::path::PathBuf;
@@ -28,7 +29,7 @@ use backcord_core::{
     application::{
         Action, AppState, AuditInput, AutomodInput, BanInput, EmojiInput, InviteInput, MemberInput,
         OwnershipInput, RoleInput, ServerSettings, SettingsChoice, SettingsPage, SettingsText,
-        SettingsToggle, StickerInput, WebhookInput,
+        SettingsToggle, SoundInput, StickerInput, WebhookInput,
     },
     chat::{ServerPicture, SettingsSection},
 };
@@ -127,6 +128,9 @@ pub enum Event {
     Webhook(WebhookInput),
     /// Copy Webhook URL.
     CopyWebhook(String),
+    Sound(SoundInput),
+    /// Upload a Sound's Browse: the system's dialog for a sound file.
+    PickSound,
     Ban(BanInput),
     Automod(AutomodInput),
     /// One of AutoMod's form's lists.
@@ -296,6 +300,24 @@ impl Screen {
                 Action::Webhooks(input)
             }
             Event::CopyWebhook(url) => return iced::clipboard::write(url),
+            Event::Sound(input) => Action::Sounds(input),
+            Event::PickSound => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(backcord_iced_kit::i18n::tr("Upload a Sound"))
+                            // Discord takes MP3 and Ogg sounds.
+                            .add_filter("MP3, Ogg", &["mp3", "ogg"])
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_string_lossy().into_owned())
+                    },
+                    |path| match path {
+                        Some(path) => message(Event::Sound(SoundInput::File(path))),
+                        None => Message::Nothing,
+                    },
+                );
+            }
             Event::Ban(input) => Action::Bans(input),
             Event::Automod(input) => {
                 self.open = None;
@@ -391,6 +413,12 @@ fn dialog_cancel(core: Option<&ServerSettings>) -> Option<Event> {
             Some(Event::Member(MemberInput::PruneCancel))
         }
         SettingsPage::Webhooks(page) if page.deleting => Some(Event::Webhook(WebhookInput::Cancel)),
+        SettingsPage::Soundboard(page) if page.deleting.is_some() => {
+            Some(Event::Sound(SoundInput::Cancel))
+        }
+        SettingsPage::Soundboard(page) if page.form.is_some() => {
+            Some(Event::Sound(SoundInput::Close))
+        }
         SettingsPage::Invites(page) if page.security.is_some() => {
             Some(Event::Invite(InviteInput::CloseSecurity))
         }
@@ -444,6 +472,7 @@ impl<'a> View<'a> {
                 SettingsPage::Emoji(page) => (self.emoji_page(core, page, screen), true),
                 SettingsPage::Stickers(page) => (self.stickers_page(core, page), false),
                 SettingsPage::Webhooks(page) => (self.webhooks_page(core, page), true),
+                SettingsPage::Soundboard(page) => (self.sounds_page(core, page), true),
             };
             fill = fills;
             page = page.push(view);
@@ -499,6 +528,7 @@ impl<'a> View<'a> {
             Some(SettingsPage::Emoji(page)) => dialogs.extend(self.emoji_dialog(page)),
             Some(SettingsPage::Stickers(page)) => dialogs.extend(self.sticker_dialog(core, page)),
             Some(SettingsPage::Webhooks(page)) => dialogs.extend(self.webhook_dialog(page)),
+            Some(SettingsPage::Soundboard(page)) => dialogs.extend(self.sound_dialog(page)),
             _ => {}
         }
         if let Some(ownership) = &core.ownership {
@@ -525,9 +555,9 @@ impl<'a> View<'a> {
         let mut group = "";
         for section in app.settings_sections(&core.server) {
             let heading = match section {
-                SettingsSection::Emoji | SettingsSection::Stickers => {
-                    backcord_iced_kit::i18n::tr("EXPRESSION")
-                }
+                SettingsSection::Emoji
+                | SettingsSection::Stickers
+                | SettingsSection::Soundboard => backcord_iced_kit::i18n::tr("EXPRESSION"),
                 SettingsSection::Members | SettingsSection::Roles | SettingsSection::Invites => {
                     backcord_iced_kit::i18n::tr("PEOPLE")
                 }
@@ -598,6 +628,7 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
         SettingsSection::Bans => (backcord_iced_kit::i18n::tr("Bans"), Icon::Gavel),
         SettingsSection::Emoji => (backcord_iced_kit::i18n::tr("Emoji"), Icon::Smile),
         SettingsSection::Stickers => (backcord_iced_kit::i18n::tr("Stickers"), Icon::StickyNote),
+        SettingsSection::Soundboard => (backcord_iced_kit::i18n::tr("Soundboard"), Icon::Volume),
         SettingsSection::Webhooks => (backcord_iced_kit::i18n::tr("Integrations"), Icon::Chain),
     }
 }

@@ -176,6 +176,11 @@ pub(super) fn command(
                             hooks.into_iter().map(super::people::webhook).collect(),
                         )
                     }),
+                    SettingsSection::Soundboard => {
+                        super::expressions::guild_sounds(&discord, &guild)
+                            .await
+                            .map(ServerSettingsPage::Soundboard)
+                    }
                     SettingsSection::Bans => discord
                         .bans(&guild, None)
                         .await

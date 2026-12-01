@@ -7363,6 +7363,55 @@ async function api(req: Request, path: string, origin: string): Promise<Response
 
   if (method === "GET" && path === "/soundboard-default-sounds") return json(DEFAULT_SOUNDS);
 
+  // Soundboard in Server Settings: GET /guilds/{id}/soundboard-sounds lists
+  // "Server"'s with who added each; POST adds one from `sound`, an MP3 or
+  // Ogg data URI of at most 512 KiB, named 2 to 32 characters, with Create
+  // Expressions; PATCH changes the name, volume and emoji of one Alice
+  // added, or anyone's with Manage Expressions, and DELETE deletes it, each
+  // sending GUILD_SOUNDBOARD_SOUND_CREATE, _UPDATE or _DELETE.
+  if ((m = path.match(/^\/guilds\/(\d+)\/soundboard-sounds(?:\/(\d+))?$/)) && m[1] === GUILD) {
+    const wire = (sound: SoundboardSound) => ({ ...sound, user: wireUser(Object.values(users).find((user) => user.id === sound.user_id) ?? users.bob) });
+    if (method === "GET" && !m[2]) return json({ items: serverSounds.map(wire) });
+    const invalid = (field: string, message: string) =>
+      json({ message: "Invalid Form Body", code: 50035, errors: { [field]: { _errors: [{ code: "BASE_TYPE_BAD_LENGTH", message }] } } }, 400);
+    const body: any = method === "DELETE" ? {} : await req.json().catch(() => ({}));
+    if ("name" in body && (typeof body.name !== "string" || body.name.length < 2 || body.name.length > 32)) {
+      return invalid("name", "Must be between 2 and 32 in length.");
+    }
+    if ("volume" in body && (typeof body.volume !== "number" || body.volume < 0 || body.volume > 1)) {
+      return invalid("volume", "Must be between 0 and 1.");
+    }
+    if (method === "POST" && !m[2]) {
+      if (!aliceMay(43) && !aliceMay(30)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+      const sound = String(body.sound ?? "");
+      const kind = sound.match(/^data:audio\/(mpeg|ogg);base64,(.+)$/);
+      if (!kind || Buffer.from(kind[2]!, "base64").length > 512 * 1024) return invalid("sound", "Invalid sound file.");
+      if (typeof body.name !== "string") return invalid("name", "This field is required");
+      const added: SoundboardSound = {
+        sound_id: nextId(Date.now()), name: body.name, volume: body.volume ?? 1, emoji_id: null,
+        emoji_name: body.emoji_name ?? null, guild_id: GUILD, user_id: ALICE, available: true,
+      };
+      serverSounds.push(added);
+      dispatch("GUILD_SOUNDBOARD_SOUND_CREATE", added);
+      return json(wire(added));
+    }
+    const found = serverSounds.find((sound) => sound.sound_id === m![2]);
+    if (!found) return notFound("Unknown Sound", 10097);
+    if (!aliceMay(30) && !(found.user_id === ALICE && aliceMay(43))) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    if (method === "DELETE") {
+      serverSounds.splice(serverSounds.indexOf(found), 1);
+      dispatch("GUILD_SOUNDBOARD_SOUND_DELETE", { sound_id: found.sound_id, guild_id: GUILD });
+      return empty();
+    }
+    if (method === "PATCH") {
+      for (const key of ["name", "volume", "emoji_id", "emoji_name"] as const) {
+        if (key in body) (found as any)[key] = body[key];
+      }
+      dispatch("GUILD_SOUNDBOARD_SOUND_UPDATE", found);
+      return json(wire(found));
+    }
+  }
+
   // Playing a sound: only in the call Alice is in, neither deafened nor
   // muted by the server; a server's sound only in its own channels, unless
   // she has Nitro and may use other servers' sounds there.

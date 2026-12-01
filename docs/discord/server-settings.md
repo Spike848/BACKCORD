@@ -23,6 +23,8 @@ permission:
 - [Emoji](#emoji) and [Stickers](#stickers), under Expression, with
   Manage Expressions or Create Expressions: the server's custom emoji and
   stickers.
+- [Soundboard](#soundboard), under Expression, with the same: the
+  server's soundboard sounds.
 - [Members](#members), under People, with any of Manage Server, Kick, Ban
   or Time Out Members, Manage Roles and Manage Nicknames: the server's
   members, found by name or id.
@@ -221,6 +223,27 @@ file". Upload sends `POST` as multipart form data with `name`, `tags`,
 Discord's refusal shows in the form, in its words. GUILD_STICKERS_UPDATE
 keeps the open page current, keeping who uploaded each sticker, which it
 doesn't say.
+
+## Soundboard
+
+Soundboard is Discord's page of that name: its words, Upload Sound for
+those with either expressions permission, and the server's sounds, oldest
+first, from `GET /guilds/{id}/soundboard-sounds` (`{items}`), each with its
+emoji, name and who added it. Edit and Delete show on any sound with Manage
+Expressions, and on this account's own with Create Expressions, as with
+emoji. Upload Sound opens Upload a Sound: File with Browse (MP3 or Ogg),
+Sound Name (2 to 32 characters, a new one named after its file), Related
+Emoji (a Unicode emoji, or none) and Sound Volume, 0 to 100%; Edit opens
+Edit Sound, the same without the file. The file goes as `sound`, a data
+URI of at most 512 KB read when Upload is pressed, in `POST
+/guilds/{id}/soundboard-sounds` with `name`, `volume` (0 to 1),
+`emoji_name` and `emoji_id` null; Save sends the same but the file with
+`PATCH .../soundboard-sounds/{sound}`. Delete asks "Are you sure you want
+to delete {name}? This action cannot be undone." and sends `DELETE`. Each
+may wait for [two-factor authentication](#two-factor-authentication),
+then the list is asked for again; a refusal shows in the form or the
+question. A custom emoji can't be chosen for a sound, and the boost slots
+Discord's page shows aren't.
 
 ## Members
 

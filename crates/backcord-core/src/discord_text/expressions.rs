@@ -18,7 +18,8 @@ use super::{
 };
 use crate::chat::{
     EmojiAction, PickedPicture, Picture, Pixels, RoleMember, ServerEmoji, ServerPreview,
-    ServerSticker, StickerAction, StickerForm, TagServer, TagServerAnswer, file_size,
+    ServerSound, ServerSticker, SoundsAction, StickerAction, StickerForm, TagServer,
+    TagServerAnswer, file_size,
 };
 
 /// An emoji as Discord's client sends one: square, at most 128 pixels, and
@@ -404,9 +405,150 @@ fn animated_png(data: &[u8]) -> bool {
     false
 }
 
+/// A sound as Discord takes one: MP3 or Ogg, at most 512 KiB.
+const SOUND_LIMIT: u64 = 512 * 1024;
+
+/// A sound file as the data URI Discord takes, or why it can't be one.
+fn read_sound(path: &str) -> Result<String, String> {
+    use base64::Engine;
+    let size = std::fs::metadata(path)
+        .map_err(|error| format!("Couldn't read the sound: {error}"))?
+        .len();
+    if size > SOUND_LIMIT {
+        return Err("The sound must be 512 KB or less.".into());
+    }
+    let bytes = std::fs::read(path).map_err(|error| format!("Couldn't read the sound: {error}"))?;
+    let mime = match bytes.as_slice() {
+        [b'O', b'g', b'g', b'S', ..] => "audio/ogg",
+        [b'I', b'D', b'3', ..] => "audio/mpeg",
+        [0xff, second, ..] if second & 0xe0 == 0xe0 => "audio/mpeg",
+        _ => return Err("Discord takes MP3 or Ogg sounds.".into()),
+    };
+    let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(format!("data:{mime};base64,{data}"))
+}
+
+/// Adds, changes or deletes a soundboard sound, then lists the server's
+/// again.
+pub(super) fn sounds(
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+    server: String,
+    action: SoundsAction,
+) {
+    let Some((discord, guild)) = discord.ok().zip(discord::parse_server(&server)) else {
+        let _ = events.send(Event::SoundsLoaded {
+            server,
+            result: Err(NOT_DISCORD.to_owned()),
+        });
+        return;
+    };
+    let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+    tokio::spawn(async move {
+        let file = match &action {
+            SoundsAction::Save {
+                file: Some(path), ..
+            } => {
+                let path = path.clone();
+                match tokio::task::spawn_blocking(move || read_sound(&path)).await {
+                    Ok(Ok(file)) => Some(file),
+                    Ok(Err(why)) => {
+                        let _ = events.send(Event::SoundsLoaded {
+                            server,
+                            result: Err(why),
+                        });
+                        return;
+                    }
+                    Err(_) => None,
+                }
+            }
+            _ => None,
+        };
+        let done = discord
+            .stepping_up(|| {
+                let (discord, action, guild, file) = (&discord, &action, &guild, &file);
+                async move {
+                    match action {
+                        SoundsAction::Save {
+                            id,
+                            name,
+                            volume,
+                            emoji,
+                            ..
+                        } => {
+                            discord
+                                .save_guild_sound(
+                                    guild,
+                                    id.as_deref(),
+                                    name,
+                                    f32::from(*volume) / 100.0,
+                                    emoji.as_deref(),
+                                    file.as_deref(),
+                                )
+                                .await
+                        }
+                        SoundsAction::Delete(id) => discord.delete_guild_sound(guild, id).await,
+                    }
+                }
+            })
+            .await;
+        let result = match done {
+            Ok(()) => guild_sounds(&discord, &guild).await,
+            Err(error) => Err(error),
+        }
+        .map_err(|error| {
+            tracing::info!(
+                error = format!("{error:#}"),
+                "Discord didn't change a sound"
+            );
+            format!("Couldn't change the sounds: {error}")
+        });
+        let _ = events.send(Event::SoundsLoaded { server, result });
+    });
+}
+
+/// A server's soundboard sounds, as Soundboard lists them.
+pub(super) async fn guild_sounds(
+    discord: &Discord,
+    guild: &str,
+) -> anyhow::Result<Vec<ServerSound>> {
+    Ok(discord
+        .guild_sounds(guild)
+        .await?
+        .into_iter()
+        .map(|sound| ServerSound {
+            id: sound.id,
+            name: sound.name,
+            volume: (sound.volume * 100.0).round() as u8,
+            emoji: sound.emoji_name,
+            user_id: sound.user_id,
+            user: sound.user,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sound_file_is_read_as_discord_takes_it() {
+        let dir = std::env::temp_dir().join(format!("backcord-sound-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let ogg = read_sound(&write("a.ogg", b"OggS\0\x02")).unwrap();
+        assert!(ogg.starts_with("data:audio/ogg;base64,"));
+        let mp3 = read_sound(&write("b.mp3", b"ID3\x04")).unwrap();
+        assert!(mp3.starts_with("data:audio/mpeg;base64,"));
+        assert!(read_sound(&write("c.wav", b"RIFF")).is_err());
+        let large = vec![0xff; 512 * 1024 + 1];
+        assert!(read_sound(&write("d.mp3", &large)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn an_animated_png_has_actl_before_idat() {
