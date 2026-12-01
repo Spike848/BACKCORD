@@ -1269,3 +1269,65 @@ fn anti_group_call_leaves_the_call_this_account_is_in_first() {
     });
     assert!(left_call.is_some() && left_call < left_group);
 }
+
+#[test]
+fn a_servers_call_asks_each_new_persons_profile_once_for_their_tiles_colours() {
+    let asked = |effects: &[Effect]| -> Vec<Vec<String>> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::Discord(DiscordCommand::CallProfiles {
+                    users, ..
+                })) => Some(users.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut app = connected();
+    let room = "discord:10:21";
+    let effects = app.apply(call(
+        Phase::Connected,
+        room,
+        vec![in_call("1", true, false), in_call("2", false, false)],
+    ));
+    assert_eq!(asked(&effects), vec![vec!["1".to_owned(), "2".to_owned()]]);
+    // Someone joining is asked for alone; those known aren't again.
+    let effects = app.apply(call(
+        Phase::Connected,
+        room,
+        vec![
+            in_call("1", true, false),
+            in_call("2", false, false),
+            in_call("3", false, false),
+        ],
+    ));
+    assert_eq!(asked(&effects), vec![vec!["3".to_owned()]]);
+    let effects = app.apply(call(
+        Phase::Connected,
+        room,
+        vec![in_call("3", false, false)],
+    ));
+    assert!(asked(&effects).is_empty());
+    // What comes back colours their tiles: a theme's two, else its own one.
+    app.apply(Event::ProfileColours {
+        user: "2".into(),
+        theme: Some([0x11, 0x22]),
+        accent: Some(0x33),
+    });
+    app.apply(Event::ProfileColours {
+        user: "3".into(),
+        theme: None,
+        accent: Some(0x44),
+    });
+    assert_eq!(app.state.profile_themes.get("2"), Some(&[0x11, 0x22]));
+    assert_eq!(app.state.profile_accents.get("2"), None);
+    assert_eq!(app.state.profile_accents.get("3"), Some(&0x44));
+    // A DM's call has no server to ask in.
+    let mut app = connected();
+    let effects = app.apply(call(
+        Phase::Connected,
+        "discord:@me:30",
+        vec![in_call("4", false, false)],
+    ));
+    assert!(asked(&effects).is_empty());
+}

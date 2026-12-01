@@ -302,7 +302,18 @@ impl Application {
     /// Keeps a fetched profile's theme for the person's call tile, or
     /// forgets one they took off.
     fn keep_theme(&mut self, user: &str, profile: &Profile) {
-        match profile.theme {
+        self.keep_colours(user, profile.theme, profile.accent);
+    }
+
+    /// Keeps the colours of someone's profile for their call tile: its
+    /// theme's two, or else its own one.
+    pub(super) fn keep_colours(
+        &mut self,
+        user: &str,
+        theme: Option<[u32; 2]>,
+        accent: Option<u32>,
+    ) {
+        match theme {
             Some(theme) => {
                 self.state.profile_themes.insert(user.to_owned(), theme);
             }
@@ -310,7 +321,7 @@ impl Application {
                 self.state.profile_themes.remove(user);
             }
         }
-        match profile.accent.filter(|_| profile.theme.is_none()) {
+        match accent.filter(|_| theme.is_none()) {
             Some(accent) => {
                 self.state.profile_accents.insert(user.to_owned(), accent);
             }
@@ -318,6 +329,34 @@ impl Application {
                 self.state.profile_accents.remove(user);
             }
         }
+    }
+
+    /// The people in a server's call whose profiles haven't been asked for
+    /// yet: asked for now, for their tiles' colours, as Phoenix's tiles
+    /// show them. Each is asked once while BACKCORD runs.
+    pub(super) fn ask_call_profiles(&mut self) -> Vec<Effect> {
+        let Some(room) = self.state.voice.room.clone() else {
+            return Vec::new();
+        };
+        // A server's call: a DM's has no server to ask for profiles in.
+        if !matches!(crate::discord::parse_room(&room), Some((guild, _)) if guild != "@me") {
+            return Vec::new();
+        }
+        let users: Vec<String> = self
+            .state
+            .voice
+            .participants
+            .iter()
+            .filter(|person| !person.person.is_empty())
+            .filter(|person| self.state.call_profiles_asked.insert(person.person.clone()))
+            .map(|person| person.person.clone())
+            .collect();
+        if users.is_empty() {
+            return Vec::new();
+        }
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::CallProfiles { room, users },
+        ))]
     }
 
     /// A tab of the full profile opened: it asks Discord once for what it

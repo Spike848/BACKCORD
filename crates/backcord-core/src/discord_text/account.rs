@@ -380,6 +380,44 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::CallProfiles { room, users }) = command {
+        let (Ok(discord), Some((guild, _))) = (discord, discord::parse_room(&room)) else {
+            return None;
+        };
+        let (discord, events, guild) = (discord.clone(), events.clone(), guild.to_owned());
+        tokio::spawn(async move {
+            // One at a time, a moment apart, as a card opened by hand would
+            // be; a 429 waits and goes again, up to a few times.
+            for user in users {
+                let mut tries = 0;
+                let profile = loop {
+                    match discord.profile(&guild, &user, |_| {}).await {
+                        Ok(profile) => break Some(profile),
+                        Err(error)
+                            if tries < 3 && backcord_discord::api::may_work_later(&error) =>
+                        {
+                            tries += 1;
+                            tokio::time::sleep(std::time::Duration::from_secs(5 * tries)).await;
+                        }
+                        Err(error) => {
+                            tracing::debug!(%error, "no profile for a call tile's colours");
+                            break None;
+                        }
+                    }
+                };
+                if let Some(profile) = profile {
+                    let shown = chat_profile(&discord, &guild, profile);
+                    let _ = events.send(Event::ProfileColours {
+                        user,
+                        theme: shown.theme,
+                        accent: shown.accent,
+                    });
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            }
+        });
+        return None;
+    }
     if let Command::Discord(DiscordCommand::Friend { user, add }) = command {
         match discord {
             Ok(discord) => {

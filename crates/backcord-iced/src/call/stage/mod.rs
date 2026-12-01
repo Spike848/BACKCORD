@@ -903,10 +903,11 @@ fn stage_tile(
                     bottom: below,
                     ..Padding::ZERO
                 });
-                theme_colours = tile_tint(app, &person.id, person.avatar.as_deref());
+                theme_colours =
+                    profile_theme(app, &person.person).map(|[top, bottom]| (hex(top), hex(bottom)));
                 (
                     content.into(),
-                    Some(avatar_ground(app, person.avatar.as_deref())),
+                    Some(tile_ground(app, &person.person, person.avatar.as_deref())),
                 )
             };
             let marks = person_marks(app, person, video_off);
@@ -1196,33 +1197,12 @@ pub fn profile_theme(app: &App, user: &str) -> Option<[u32; 2]> {
     state.profile_themes.get(user).copied()
 }
 
-/// The colours an avatar tile runs down, as Phoenix's: their profile's
-/// theme when a fetched profile had one, else one colour from top to a darker
-/// bottom: their profile's own colour, else their avatar's. Only what is
-/// already here is read; no profile is fetched for it. None until something
-/// says, so the tile keeps its plain ground.
-pub fn tile_tint(app: &App, user: &str, avatar: Option<&str>) -> Option<(Color, Color)> {
-    if let Some([top, bottom]) = profile_theme(app, user) {
-        return Some((hex(top), hex(bottom)));
-    }
-    let state = app.client.state();
-    let colour = state
-        .profile_accents
-        .get(user)
-        .map(|accent| hex(*accent))
-        .or_else(|| avatar.and_then(|url| app.ctx().avatar_ground(url)))?;
-    Some((colour, deepened(colour)))
-}
-
-/// A tile's colour at its foot: Phoenix's run from the colour down to near
-/// black.
-pub fn deepened(colour: Color) -> Color {
-    Color {
-        r: colour.r * 0.3,
-        g: colour.g * 0.3,
-        b: colour.b * 0.3,
-        a: colour.a,
-    }
+/// The plain colour of an avatar tile with no profile theme, as Phoenix's:
+/// their profile's own colour when it has one, else their avatar's. A
+/// profile theme's two colours run down the tile instead (`profile_theme`).
+pub fn tile_ground(app: &App, user: &str, avatar: Option<&str>) -> Color {
+    let accent = app.client.state().profile_accents.get(user).copied();
+    accent.map_or_else(|| avatar_ground(app, avatar), hex)
 }
 
 /// What a watched stream's tile says until its first picture.
