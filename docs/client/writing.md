@@ -107,7 +107,11 @@ Escape cancels.
 Over the field typed in last (`suggest.rs`), an `@` or `#` word suggests
 the people, roles and channels the core finds, and a `:name` word of two
 letters or more the emoji whose names hold it, a server's own first
-(`backcord_core::emoji`). Up and Down
+(`backcord_core::emoji`), and a `<t:` word Discord's timestamp formats
+("Time formats", or "Time formats for" the seconds typed after it): Short
+and Long Time, Short and Long Date, Short and Long Date/Time and Relative
+Time, each shown as it will read, for the seconds typed or now. Taking one
+writes `<t:SECONDS:STYLE>`. Up and Down
 light one, Tab, Enter or a click takes it, Escape closes them until the
 word is left.
 

@@ -61,6 +61,10 @@ pub struct Suggest {
     /// change, not per view.
     mentions: Vec<mention::Candidate>,
     mentions_for: Option<MentionsFrom>,
+    /// The `<t:` word: where it starts and the seconds typed after it; the
+    /// one Escape closed.
+    time_word: Option<(usize, String)>,
+    time_dismissed: Option<usize>,
     /// The suggestion lit.
     index: usize,
     /// How far the app commands' list is scrolled, for the rows to build.
@@ -138,6 +142,7 @@ impl Suggest {
         self.emoji.clear();
         self.emoji_pictures.clear();
         self.emoji_from.clear();
+        self.time_word = None;
         self.command_offset = 0.0;
         if client.state().mention_query.is_some() {
             client.dispatch(Action::MentionQuery(None));
@@ -156,6 +161,37 @@ enum Shown<'a> {
     Commands(Vec<backcord_core::application::CommandRow>, String),
     Mentions(&'a [mention::Candidate]),
     Emoji,
+    /// Discord's timestamp formats for a `<t:` word.
+    Times,
+}
+
+/// Discord's timestamp styles, as its suggestions list them, with their
+/// names.
+pub const TIME_STYLES: [(char, &str); 7] = [
+    ('t', "Short Time"),
+    ('T', "Long Time"),
+    ('d', "Short Date"),
+    ('D', "Long Date"),
+    ('f', "Short Date/Time"),
+    ('F', "Long Date/Time"),
+    ('R', "Relative Time"),
+];
+
+/// The `<t:` word the caret is at the end of: where it starts, and the
+/// seconds typed after it so far (none yet: now).
+pub fn time_query(text: &str, caret: usize) -> Option<(usize, &str)> {
+    let before = text.get(..caret)?;
+    let at = before.rfind("<t:")?;
+    let typed = &before[at + 3..];
+    (typed.len() <= 12 && typed.chars().all(|c| c.is_ascii_digit())).then_some((at, typed))
+}
+
+/// The Unix time a `<t:` word's suggestions are for: the seconds typed, or
+/// now.
+fn time_of(typed: &str) -> u64 {
+    typed
+        .parse()
+        .unwrap_or_else(|_| backcord_core::clock::now_ms() / 1000)
 }
 
 /// How many suggestions show, for the arrows to go round.
@@ -164,6 +200,7 @@ pub fn suggestion_count(app: &App) -> usize {
         Some(Shown::Commands(rows, _)) => rows.len(),
         Some(Shown::Mentions(found)) => found.len(),
         Some(Shown::Emoji) => app.composer.suggest.emoji.len(),
+        Some(Shown::Times) => TIME_STYLES.len(),
         None => 0,
     }
 }
@@ -177,6 +214,17 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
         suggest.mention_dismissed = None;
         suggest.emoji_dismissed = None;
     }
+    let time = time_query(text, caret);
+    if time.is_none() {
+        suggest.time_dismissed = None;
+    }
+    let time = time
+        .filter(|(at, _)| suggest.time_dismissed != Some(*at))
+        .map(|(at, typed)| (at, typed.to_owned()));
+    if suggest.time_word.as_ref().map(|(at, _)| *at) != time.as_ref().map(|(at, _)| *at) {
+        suggest.index = 0;
+    }
+    suggest.time_word = time;
     let word = emoji::query(text, caret);
     if word.is_none() {
         suggest.emoji_dismissed = None;
@@ -291,6 +339,11 @@ pub fn dismiss_suggestions(app: &mut App) -> bool {
             mentions_sync(app);
             true
         }
+        Some(Shown::Times) => {
+            app.composer.suggest.time_dismissed =
+                app.composer.suggest.time_word.take().map(|(at, _)| at);
+            true
+        }
         Some(Shown::Emoji) => {
             app.composer.suggest.emoji_dismissed =
                 app.composer.suggest.emoji_word.take().map(|(at, _)| at);
@@ -334,6 +387,17 @@ pub fn choose_suggestion(app: &mut App, which: Writing) -> Task<Message> {
             mentions_sync(app);
             (at, end, format!("{}{} ", chosen.sigil(), chosen.name))
         }
+        Some(Shown::Times) => {
+            let Some((at, typed)) = app.composer.suggest.time_word.take() else {
+                return Task::none();
+            };
+            let end = at + 3 + typed.len();
+            if text.get(at..end) != Some(format!("<t:{typed}").as_str()) {
+                return Task::none();
+            }
+            let (style, _) = TIME_STYLES[app.composer.suggest.lit(TIME_STYLES.len())];
+            (at, end, format!("<t:{}:{style}> ", time_of(&typed)))
+        }
         Some(Shown::Emoji) => {
             let Some((at, name)) = app.composer.suggest.emoji_word.take() else {
                 return Task::none();
@@ -372,6 +436,7 @@ pub fn suggestion_pictures(app: &App) -> Vec<String> {
                     .filter_map(|candidate| candidate.avatar.clone()),
             );
         }
+        Some(Shown::Times) => {}
         Some(Shown::Emoji) => urls.extend(
             app.composer
                 .suggest
@@ -501,6 +566,49 @@ pub fn suggestions_view<'a>(
                 list = list.push(mention_row(ctx, index, candidate, index == lit));
             }
         }
+        Shown::Times => {
+            let typed = ctx
+                .composer
+                .suggest
+                .time_word
+                .as_ref()
+                .map(|(_, typed)| typed.as_str())
+                .unwrap_or_default();
+            list = list.push(heading(
+                theme,
+                if typed.is_empty() {
+                    backcord_iced_kit::i18n::tr("TIME FORMATS").to_owned()
+                } else {
+                    backcord_iced_kit::i18n::t(format!("TIME FORMATS FOR <t:{typed}"))
+                },
+            ));
+            let seconds = time_of(typed);
+            let lit = ctx.composer.suggest.lit(TIME_STYLES.len());
+            for (index, (style, name)) in TIME_STYLES.iter().enumerate() {
+                let shown =
+                    backcord_core::clock::render_timestamps(&format!("<t:{seconds}:{style}>"));
+                list = list.push(suggestion_row(
+                    ctx,
+                    index,
+                    row![
+                        text(shown)
+                            .size(14)
+                            .font(SEMIBOLD)
+                            .color(theme.text)
+                            .wrapping(text::Wrapping::None),
+                        Space::new().width(Length::Fill),
+                        text(format!(
+                            "{} · <t:{seconds}:{style}>",
+                            backcord_iced_kit::i18n::tr(name)
+                        ))
+                        .size(12)
+                        .color(theme.muted)
+                        .wrapping(text::Wrapping::None),
+                    ],
+                    index == lit,
+                ));
+            }
+        }
         Shown::Emoji => {
             let query = ctx
                 .composer
@@ -577,6 +685,9 @@ fn shown_suggestions<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Shown<'a>> {
     }
     if suggest.mention_at.is_some() && !suggest.mentions.is_empty() {
         return Some(Shown::Mentions(&suggest.mentions));
+    }
+    if suggest.time_word.is_some() {
+        return Some(Shown::Times);
     }
     (suggest.emoji_word.is_some() && !suggest.emoji.is_empty()).then_some(Shown::Emoji)
 }

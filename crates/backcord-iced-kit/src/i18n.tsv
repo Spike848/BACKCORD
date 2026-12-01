@@ -1759,6 +1759,15 @@ The last {} days	Gli ultimi {} giorni
 {} minutes	{} minuti
 {} hours	{} ore
 {} hour	{} ora
+TIME FORMATS	FORMATI ORARI
+TIME FORMATS FOR {}	FORMATI ORARI PER {}
+Short Time	Ora breve
+Long Time	Ora estesa
+Short Date	Data breve
+Long Date	Data estesa
+Short Date/Time	Data e ora brevi
+Long Date/Time	Data e ora estese
+Relative Time	Tempo relativo
 Slowmode is enabled.	La modalità lenta è attiva.
 Slowmode is enabled. Members can send one message every {}.	La modalità lenta è attiva. I membri possono inviare un messaggio ogni {}.
 {} days	{} giorni

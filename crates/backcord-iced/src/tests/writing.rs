@@ -983,6 +983,27 @@ fn modify_attachment_renames_and_describes_a_waiting_picture() {
     );
 }
 
+/// `<t:` suggests Discord's timestamp formats for the seconds typed after
+/// it, each shown as it reads; Up goes round to Relative Time, which Enter
+/// writes.
+#[test]
+fn a_timestamp_word_suggests_its_formats() {
+    let (mut app, _folder) = preview();
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ui.typewrite("at <t:1700000000");
+    });
+    assert!(shows(&app, "TIME FORMATS FOR <t:1700000000"));
+    assert!(shows(&app, "Relative Time · <t:1700000000:R>"));
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ui.tap_key(keyboard::Key::Named(key::Named::ArrowUp));
+        ui.tap_key(keyboard::Key::Named(key::Named::Enter));
+    });
+    assert_eq!(app.composer.draft.text(), "at <t:1700000000:R> ");
+    assert!(!shows(&app, "TIME FORMATS"), "closed once taken");
+}
+
 /// A word picked with a double click, as the pointer selects one, is all
 /// the formatting panel changes.
 #[test]
