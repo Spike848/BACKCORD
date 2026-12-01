@@ -295,6 +295,8 @@ pub enum Event {
     /// Someone in a call right clicked, by the call's room and their id,
     /// where in the window.
     Person(String, String, Point),
+    /// The "..." on someone's tile pressed: their menu, where it was.
+    PersonMore(String, String),
     /// Someone's stream from their LIVE in the sidebar.
     ShowPerson(String, String),
     /// Someone's row in a voice channel clicked: their card, at the
@@ -594,6 +596,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if let Some(task) = crate::picks::open_if_picked(app, &user, at) {
                 return task;
             }
+            return crate::call::popups::person::open_voice_menu(app, room, user, at);
+        }
+        Event::PersonMore(room, user) => {
+            let at = app.pressed.get();
             return crate::call::popups::person::open_voice_menu(app, room, user, at);
         }
         Event::ShowPerson(room, user) => Action::ShowVoicePerson { room, user },

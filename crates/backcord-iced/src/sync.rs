@@ -1180,6 +1180,11 @@ impl App {
         if crate::call::stage::stage_shown(self) {
             for person in &state.voice.participants {
                 want(person.avatar.as_deref());
+                // The game they play, its icon in its pill.
+                want(
+                    crate::call::stage::game(self, person)
+                        .and_then(|game| game.large_image.as_deref()),
+                );
             }
         }
         for url in crate::search_popout::pictures(self)

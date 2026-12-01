@@ -42,6 +42,9 @@ pub struct Elide<'a> {
     width: Length,
     centred: bool,
     shade: Option<Color>,
+    /// Room left for what follows it in a row as wide as its content,
+    /// which lays it out first.
+    reserve: f32,
 }
 
 /// One line of `content`, cut to its room: its line breaks show as spaces.
@@ -55,6 +58,7 @@ pub fn elide<'a>(content: impl Into<Cow<'a, str>>) -> Elide<'a> {
         width: Length::Fill,
         centred: false,
         shade: None,
+        reserve: 0.0,
     }
 }
 
@@ -85,6 +89,14 @@ impl<'a> Elide<'a> {
     pub fn centred(mut self) -> Self {
         self.width = Length::Fill;
         self.centred = true;
+        self
+    }
+
+    /// Leaves `room` pixels of its row's width to what follows it, as a
+    /// row as wide as its content needs: that row lays out its parts in
+    /// order, so this would take the room theirs come after.
+    pub fn reserve(mut self, room: f32) -> Self {
+        self.reserve = room;
         self
     }
 
@@ -202,7 +214,7 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
         let room = if self.width == Length::Shrink {
             f32::INFINITY
         } else {
-            limits.max().width
+            (limits.max().width - self.reserve).max(0.0)
         };
         let line_height = match self.line_height {
             Some(height) => LineHeight::Absolute(Pixels(height)),
