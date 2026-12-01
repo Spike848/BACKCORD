@@ -1,5 +1,5 @@
-//! Opens web pages in the browser people chose; so far only Discord's
-//! captcha while linking. On the private test display, and in tests, no
+//! Opens web pages in the browser people chose (so far only Discord's
+//! captcha while linking), and BACKCORD's folders in the file manager. On the private test display, and in tests, no
 //! page opens: the host's browser would show it.
 
 /// Opens `page` in the default browser, and logs why if it couldn't.
@@ -15,7 +15,7 @@ pub fn open(page: &str) {
         return;
     }
     #[cfg(all(unix, not(target_os = "macos")))]
-    match xdg_open(page) {
+    match xdg_open(page.as_ref()) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return tracing::warn!(%error, "could not open a page in the browser"),
         Ok(()) => return,
@@ -25,12 +25,40 @@ pub fn open(page: &str) {
     }
 }
 
+/// Opens one of BACKCORD's own folders in the file manager, making it first
+/// if it isn't there yet, and logs why if it couldn't.
+pub fn open_folder(folder: &std::path::Path) {
+    if cfg!(test) || std::env::var("BACKCORD_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1") {
+        tracing::info!("not opening a folder from the test display");
+        return;
+    }
+    if let Err(error) = std::fs::create_dir_all(folder) {
+        return tracing::warn!(%error, "could not make a folder to open");
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let opened = xdg_open(folder.as_os_str());
+    // Explorer exits with 1 even when it opened the folder, so only its start counts.
+    #[cfg(windows)]
+    let opened = std::process::Command::new("explorer.exe")
+        .arg(folder)
+        .spawn()
+        .map(drop);
+    #[cfg(target_os = "macos")]
+    let opened = std::process::Command::new("open")
+        .arg(folder)
+        .spawn()
+        .map(drop);
+    if let Err(error) = opened {
+        tracing::warn!(%error, "could not open a folder");
+    }
+}
+
 /// Starts `xdg-open` without `LD_LIBRARY_PATH`: the libraries BACKCORD was
 /// started to find, as from its development shell or a Nix wrapper, are
 /// other versions than the browser's, and Firefox exits at once on them.
 /// A thread waits for `xdg-open`, so a failure shows in the log.
 #[cfg(all(unix, not(target_os = "macos")))]
-fn xdg_open(page: &str) -> std::io::Result<()> {
+fn xdg_open(page: &std::ffi::OsStr) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     let mut child = Command::new("xdg-open")
         .arg(page)

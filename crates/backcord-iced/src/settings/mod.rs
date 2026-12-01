@@ -343,6 +343,32 @@ impl Settings {
     }
 }
 
+/// BACKCORD's folders Advanced opens, as Discord's Folders does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Folder {
+    /// The data folder: the account, settings and Discord's files.
+    Data,
+    /// The pictures and previews kept on disk.
+    Cache,
+    /// Where `backcord.log` is, on Windows; elsewhere the log goes to
+    /// standard error, as the journal or a terminal keeps it.
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "only Windows writes a log file")
+    )]
+    Logs,
+}
+
+impl Folder {
+    /// Its path, from the data folder.
+    pub fn path(self, root: &std::path::Path) -> std::path::PathBuf {
+        match self {
+            Self::Data | Self::Logs => root.to_owned(),
+            Self::Cache => root.join("discord-media"),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Event {
     Open(Section),
@@ -382,6 +408,8 @@ pub enum Event {
     Keybind(keybinds::Event),
     /// Advanced's Restart BACKCORD, after the GPU setting changed.
     Restart,
+    /// Advanced's Folders: one opened in the file manager.
+    OpenFolder(Folder),
     /// Extra Features: a feature's settings' dialog opens, or closes.
     Extra(Option<pages::Extra>),
     /// Auto Voice Status's field: what's typed in it, an emoji's `:name:`
@@ -679,6 +707,9 @@ impl Settings {
             // Settings close as the editor opens (`profile::editor::follow`).
             Event::EditProfile => cx.dispatch(Action::EditProfile),
             Event::Restart => cx.request(Request::Restart),
+            Event::OpenFolder(folder) => {
+                crate::browser::open_folder(&folder.path(cx.client.root()));
+            }
             Event::Pref(pref) => {
                 self.pref(pref, cx);
                 if self.extra == Some(pages::Extra::CustomActivity) {

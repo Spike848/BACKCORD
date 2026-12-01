@@ -155,7 +155,10 @@ recording. Each change is kept at once in
   sizes it may take, 256 MB to 4 GB, the chosen one lit, which the cache
   keeps beside its files rather than in `layout.json`, as it reads it before
   the window's settings; and Clear cache (see
-  [messages](../discord/messages.md)).
+  [messages](../discord/messages.md)). Then Folders, as Discord's: Open data
+  folder (the data folder), Open cache folder (its `discord-media`) and, on
+  Windows, Open logs folder (where `backcord.log` is), each made if missing
+  and opened in the file manager (`xdg-open`, Explorer).
 - Appearance (`appearance.rs`): each theme as a small window in its own
   colours, as many 150 px or wider across as fit; a click shows one and
   keeps it. New theme opens the editor on a copy of the theme shown (Start

@@ -4653,6 +4653,10 @@ PICTURE CACHE	CACHE DELLE IMMAGINI
 Avatars, emoji, stickers and previews are kept on disk, so they show at once. A quarter of the space is the thumbnails' alone, so large previews never push them out; past it, the least lately shown go.	Avatar, emoji, sticker e anteprime restano sul disco, così si vedono subito. Un quarto dello spazio è solo delle miniature, così le anteprime grandi non le scacciano mai; oltre il limite se ne vanno quelle mostrate meno di recente.
 {} in {} files	{} in {} file
 Clear cache	Svuota cache
+FOLDERS	CARTELLE
+Open data folder	Apri la cartella dei dati
+Open cache folder	Apri la cartella della cache
+Open logs folder	Apri la cartella dei log
 Discord's own greys and blurple, as its Phoenix client draws them.	I grigi e il blurple di Discord, come li disegna il suo client Phoenix.
 BACKCORD's own: black grounds and a red accent.	Il tema di BACKCORD: fondi neri e accento rosso.
 Coal black with an infernal red and ember glows.	Nero carbone, rosso infernale e bagliori di brace.
