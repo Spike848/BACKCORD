@@ -19,14 +19,16 @@ The call's views and what they do are in `call/`.
   person speaks, their name and marks, LIVE and how many watch. A tile
   showing the avatar is one plain colour, as Phoenix's: their Discord
   profile's own colour when it has one (`AppState::profile_accents`),
-  else the colour the avatar makes as a whole (`dominant_colour::average`: the plain average of its opaque
-  pixels, kept between 12% and 72% lightness so the tile shows on the
-  black stage and the avatar on the tile), worked out once per avatar and
+  else the colour most of the avatar is (`dominant_colour::common`: the
+  average of the biggest of 64 colour boxes, kept between 13% and 90%
+  lightness, as measured beside Phoenix), worked out once per avatar and
   kept with its picture (`Pictures::grounds`, a colour each, gone with
   the picture); until the avatar comes, the theme's raised ground.
   Someone whose Discord profile has a theme (Nitro's two colours) gets
   Phoenix's gradient instead, from the first colour at the top to the
-  second at the foot, once a profile of theirs BACKCORD fetched has said
+  second at the foot, both darkened as Phoenix darkens them
+  (`dominant_colour::tile_theme`: saturation at most 81%, lightness 2%
+  plus half of it and at most 16.6%, the foot taking a tenth of the top), once a profile of theirs BACKCORD fetched has said
   so (`AppState::profile_themes`). Joining a server's call, and as
   people join it, BACKCORD asks Discord for each new person's profile once
   (`DiscordCommand::CallProfiles`: one at a time, 1.5 s apart, using the

@@ -903,8 +903,10 @@ fn stage_tile(
                     bottom: below,
                     ..Padding::ZERO
                 });
-                theme_colours =
-                    profile_theme(app, &person.person).map(|[top, bottom]| (hex(top), hex(bottom)));
+                theme_colours = profile_theme(app, &person.person).map(|[top, bottom]| {
+                    let (top, foot) = backcord_core::dominant_colour::tile_theme(top, bottom);
+                    (hex(top), hex(foot))
+                });
                 (
                     content.into(),
                     Some(tile_ground(app, &person.person, person.avatar.as_deref())),
