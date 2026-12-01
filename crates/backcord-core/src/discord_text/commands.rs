@@ -174,6 +174,7 @@ pub fn command(
         | Command::Cancel { room, .. }
         | Command::SaveAttachment { room, .. }
         | Command::CopyAttachment { room, .. }
+        | Command::PreviewFile { room, .. }
         | Command::ViewImage { room, .. }
         | Command::VisibleMessages { room, .. }
         | Command::Earlier(room)
@@ -376,6 +377,9 @@ pub fn command(
             item, index, path, ..
         } => channel.save(discord, done, &item, index, path),
         Command::CopyAttachment { item, index, .. } => channel.copy(discord, done, &item, index),
+        Command::PreviewFile { item, index, .. } => {
+            channel.preview_file(discord, done, item, index);
+        }
         Command::ViewImage {
             item, index, ahead, ..
         } => channel.view_image(discord, done, (item, index), ahead),
@@ -509,6 +513,7 @@ pub fn finished(
         | Done::Image { room, .. }
         | Done::Saved { room, .. }
         | Done::Copied { room, .. }
+        | Done::FileText { room, .. }
         | Done::Failed { room, .. } => room.clone(),
         Done::Typing { room } => {
             channels.typing_changed(room, events);
@@ -550,6 +555,14 @@ pub fn finished(
         }
         (Done::Copied { picture, .. }, _) => {
             let _ = events.send(Event::Copied(picture));
+        }
+        (
+            Done::FileText {
+                item, index, text, ..
+            },
+            _,
+        ) => {
+            let _ = events.send(Event::FilePreview { item, index, text });
         }
         (
             Done::Image {

@@ -114,3 +114,55 @@ impl Application {
         })]
     }
 }
+
+/// A text file's preview in its card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FilePreview {
+    Loading,
+    /// Its start, and whether the file goes on past it.
+    Shown(Arc<str>, bool),
+    Failed(&'static str),
+}
+
+/// The key of a message's attachment's preview in
+/// [`AppState::file_previews`].
+pub fn file_preview_key(item: &str, index: usize) -> String {
+    format!("{item}/{index}")
+}
+
+impl Application {
+    /// Shows a text file's first lines, downloading them the first time,
+    /// or hides them, and lets them go.
+    pub(super) fn preview_file(&mut self, item: String, index: usize) -> Vec<Effect> {
+        let key = file_preview_key(&item, index);
+        if self.state.file_previews.remove(&key).is_some() {
+            return vec![];
+        }
+        let Some(attachment) = self
+            .state
+            .message(&item)
+            .and_then(|message| message.attachments.get(index))
+        else {
+            return vec![];
+        };
+        if !crate::chat::is_text_file(&attachment.name)
+            || attachment
+                .size
+                .is_some_and(|size| size > crate::chat::FILE_PREVIEW_LIMIT)
+        {
+            return vec![];
+        }
+        if self.state.preview {
+            let sample = "fn main() {\n    println!(\"Hello from BACKCORD\");\n}\n";
+            self.state
+                .file_previews
+                .insert(key, FilePreview::Shown(sample.into(), false));
+            return vec![];
+        }
+        let Some(room) = self.state.room_of(&item).cloned() else {
+            return vec![];
+        };
+        self.state.file_previews.insert(key, FilePreview::Loading);
+        vec![Effect::Backend(Command::PreviewFile { room, item, index })]
+    }
+}

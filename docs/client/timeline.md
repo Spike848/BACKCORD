@@ -68,7 +68,11 @@ A message shows the line above it (the reply it quotes, or who used the
 command it answers), the author line, its text, `(edited)`, its pictures,
 a file's card (its name and size; a sound file sent on Discord, by its
 extension, plays in place, with a button, a bar to move through it and its
-time, on the voice messages' player), link previews and bots' cards (a bar of
+time, on the voice messages' player; a text or code file up to 512 KiB, by
+its extension, has Expand, which downloads it once from Discord's CDN
+(`Command::PreviewFile`), keeps its first 32 KiB while shown and shows
+up to 100 lines under the card, coloured by `highlight` as a code block
+in its language, scrolling past 15; Collapse lets it go), link previews and bots' cards (a bar of
 their colour, site, author, title, description, fields, pictures,
 thumbnail and footer), stickers, a poll, a voice message, an app's
 components, and reactions. The author line has the name (in its role

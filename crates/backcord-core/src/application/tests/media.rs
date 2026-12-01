@@ -524,3 +524,81 @@ fn asks_once_for_the_pictures_on_screen() {
     );
     assert!(asked(app.dispatch(Action::LoadPictures(vec!["icon.png".into()]))).is_empty());
 }
+
+#[test]
+fn a_text_files_preview_loads_once_shown_and_goes_when_hidden() {
+    use crate::application::{FilePreview, file_preview_key};
+    let mut app = connected();
+    let file = |name: &str, size: u64| chat::Attachment {
+        name: name.into(),
+        size: Some(size),
+        image: false,
+        dimensions: None,
+        preview: None,
+        preview_failed: false,
+        placement: chat::Placement::Message,
+        gif: None,
+        spoiler: false,
+        video: false,
+        url: Some(format!("https://cdn.example/{name}").into()),
+        description: None,
+    };
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![ChatMessage {
+            id: "m".into(),
+            item: "e:m".into(),
+            attachments: vec![
+                file("main.rs", 300),
+                file("song.mp3", 300),
+                file("huge.log", chat::FILE_PREVIEW_LIMIT + 1),
+            ],
+            ..Default::default()
+        }]),
+    });
+    let preview = |index| Action::PreviewFile {
+        item: "e:m".into(),
+        index,
+    };
+    assert!(app.dispatch(preview(1)).is_empty(), "not text");
+    assert!(app.dispatch(preview(2)).is_empty(), "too big");
+    assert!(matches!(
+        app.dispatch(preview(0)).as_slice(),
+        [Effect::Backend(Command::PreviewFile { room, index: 0, .. })] if room == "dm"
+    ));
+    let key = file_preview_key("e:m", 0);
+    assert_eq!(app.state.file_previews[&key], FilePreview::Loading);
+    app.apply(Event::FilePreview {
+        item: "e:m".into(),
+        index: 0,
+        text: Ok(("fn main() {}".into(), false)),
+    });
+    assert_eq!(
+        app.state.file_previews[&key],
+        FilePreview::Shown("fn main() {}".into(), false)
+    );
+    // Hidden, it goes; what comes for one hidden is let go.
+    assert!(app.dispatch(preview(0)).is_empty());
+    assert!(app.state.file_previews.is_empty());
+    app.apply(Event::FilePreview {
+        item: "e:m".into(),
+        index: 0,
+        text: Ok(("late".into(), false)),
+    });
+    assert!(app.state.file_previews.is_empty());
+}
+
+#[test]
+fn a_files_preview_keeps_its_start_and_refuses_what_isnt_text() {
+    assert_eq!(
+        chat::file_preview_text(b"hello"),
+        Some(("hello".into(), false))
+    );
+    // Cut at the limit, a character cut in two goes.
+    let mut long = vec![b'a'; chat::FILE_PREVIEW_KEPT - 1];
+    long.extend("é and more".as_bytes());
+    let (kept, cut) = chat::file_preview_text(&long).expect("text");
+    assert!(cut && kept.len() == chat::FILE_PREVIEW_KEPT - 1);
+    assert_eq!(chat::file_preview_text(b"\x00\x01binary"), None);
+    assert_eq!(chat::file_preview_text(&[0xff, 0xfe]), None);
+}

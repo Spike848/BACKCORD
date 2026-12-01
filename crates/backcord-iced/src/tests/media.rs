@@ -609,3 +609,43 @@ fn the_question_before_removing_reactions_or_embeds_says_discords_words() {
         "Hold shift when clearing embeds to skip this modal."
     ));
 }
+
+#[test]
+fn a_text_files_card_expands_to_its_first_lines_coloured() {
+    use backcord_core::chat::{Attachment, ChatMessage, Placement};
+    let (mut app, _folder) = preview();
+    let notes = ChatMessage {
+        item: "n".into(),
+        author: "Sam".into(),
+        body: "The fix".into(),
+        timestamp: 1,
+        attachments: vec![Attachment {
+            name: "main.rs".into(),
+            size: Some(64),
+            image: false,
+            dimensions: None,
+            preview: None,
+            preview_failed: false,
+            placement: Placement::Message,
+            gif: None,
+            spoiler: false,
+            video: false,
+            url: Some("https://cdn.example/main.rs".into()),
+            description: None,
+        }],
+        ..Default::default()
+    };
+    change(&mut app, |state| {
+        state.messages = std::sync::Arc::new(vec![std::sync::Arc::new(notes)]);
+    });
+    let _ = app.update(crate::app::Message::Timeline(
+        crate::timeline::Event::PreviewFile("n".into(), 0),
+    ));
+    assert!(!app.client.state().file_previews.is_empty(), "previewed");
+    // Drawn, its rich text with it.
+    super::redraw(&app);
+    let _ = app.update(crate::app::Message::Timeline(
+        crate::timeline::Event::PreviewFile("n".into(), 0),
+    ));
+    assert!(app.client.state().file_previews.is_empty(), "collapsed");
+}

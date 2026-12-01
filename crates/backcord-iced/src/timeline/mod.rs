@@ -364,6 +364,9 @@ pub enum Event {
     /// The X over a message's embeds, by its item: asked first, unless
     /// Shift is held.
     RemoveEmbeds(String),
+    /// A text file's card's Expand or Collapse, by its message's item and
+    /// its place among the attachments.
+    PreviewFile(String, usize),
     /// The pointer came onto a reaction chip or left it, and its tooltip
     /// fell due.
     PointReaction(String, String, bool),
@@ -446,6 +449,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             None => Task::none(),
         },
         Event::CopyCode(code) => iced::clipboard::write(code),
+        Event::PreviewFile(item, index) => {
+            app.client.dispatch(Action::PreviewFile { item, index });
+            app.sync()
+        }
         Event::RemoveEmbeds(item) => {
             let ask = backcord_core::application::MessageAsk::RemoveEmbeds;
             app.client.dispatch(if app.modifiers.shift() {

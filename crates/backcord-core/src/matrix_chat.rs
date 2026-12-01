@@ -615,7 +615,7 @@ impl Matrix {
             // BACKCORD pins only Discord's messages.
             Command::Pin { .. } => {}
             // Matrix's attachments have no address, which copying asks for.
-            Command::CopyAttachment { .. } => {}
+            Command::CopyAttachment { .. } | Command::PreviewFile { .. } => {}
             Command::Delete { room, item } => {
                 let result = match (active_timeline(open.as_ref(), &room), parse_item(&item)) {
                     (Some(timeline), Some(id)) => timeline.redact(&id, None).await.map_err(|_| ()),

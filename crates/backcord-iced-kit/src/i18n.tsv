@@ -310,6 +310,7 @@ Even out your voice	Uniforma la tua voce
 Executable name or full path	Nome dell'eseguibile o percorso completo
 Exit	Esci
 Exit full screen	Esci dallo schermo intero
+Expand	Espandi
 Explore local preview	Esplora l'anteprima locale
 FILE	FILE
 FRAME RATE	FRAME RATE
@@ -454,6 +455,7 @@ Loading the board...	Caricamento della bacheca...
 Loading the full image...	Caricamento dell'immagine completa...
 Loading the wishlist...	Caricamento della lista dei desideri...
 Loading...	Caricamento...
+Loading…	Caricamento…
 Local preview: sample data. Nothing leaves this computer.	Anteprima locale: dati di esempio. Niente esce da questo computer.
 Login	Accedi
 Long messages and code show their first lines, with Show more to see the rest.	I messaggi lunghi e il codice mostrano le prime righe, con "Mostra altro" per vedere il resto.
@@ -2626,6 +2628,7 @@ the Custom Invite Link	il link d'invito personalizzato
  the Custom Invite Link 	 il link d'invito personalizzato 
  the Custom Invite Link	 il link d'invito personalizzato
 the explicit content filter	il filtro dei contenuti espliciti
+The file goes on: save it to read the rest.	Il file continua: salvalo per leggere il resto.
  the explicit content filter 	 il filtro dei contenuti espliciti 
  the explicit content filter	 il filtro dei contenuti espliciti
 the Boost progress bar	la barra di avanzamento dei potenziamenti
@@ -3513,6 +3516,7 @@ could not convert the video's picture	impossibile convertire l'immagine del vide
 could not move to {} ms in the video	impossibile spostarsi a {} ms nel video
 Discord didn't accept that token.	Discord non ha accettato quel token.
 BACKCORD couldn't link Discord: {}	BACKCORD non è riuscito a collegare Discord: {}
+BACKCORD couldn't load this file's preview.	BACKCORD non è riuscito a caricare l'anteprima di questo file.
 Message requests	Richieste di messaggi
 Sent {} files	Ha inviato {} file
 Games	Giochi
@@ -3767,6 +3771,7 @@ Only a server has that setting.	Solo un server ha quell'impostazione.
 This invite isn't to a server.	Questo invito non è per un server.
 Discord didn't answer with a server.	Discord non ha risposto con un server.
 This event is not in that server.	Questo evento non è in quel server.
+This file can't be previewed.	Questo file non si può visualizzare in anteprima.
 Discord didn't answer with a gift.	Discord non ha risposto con un regalo.
 Discord authorized it without saying where to go next.	Discord l'ha autorizzato senza indicare dove andare dopo.
 Discord made no channel.	Discord non ha creato alcun canale.
@@ -4613,6 +4618,7 @@ Coal black with an infernal red and ember glows.	Nero carbone, rosso infernale e
 Dark graphite with neon violet and electric magenta accents.	Grafite scuro, viola neon e accenti magenta elettrico.
 Obsidian black, satin gold and elegant surfaces.	Nero ossidiana, oro satinato e superfici eleganti.
 Cold black, ice blue and steel surfaces.	Nero freddo, blu ghiaccio e superfici acciaio.
+Collapse	Comprimi
 Upscale	Upscale
 Upscale Camera	Upscale videocamera
 Upscale Stream	Upscale stream

@@ -153,6 +153,12 @@ pub enum Done {
         room: String,
         picture: Result<Vec<u8>, &'static str>,
     },
+    FileText {
+        room: String,
+        item: String,
+        index: usize,
+        text: Result<(String, bool), &'static str>,
+    },
     /// An action failed; the reason is for the person.
     Failed { room: String, message: String },
     /// Someone may have stopped typing.

@@ -1661,6 +1661,46 @@ impl OpenChannel {
         });
     }
 
+    /// Downloads a text file attachment within [`chat::FILE_PREVIEW_LIMIT`]
+    /// for its card's preview, keeping its start.
+    pub fn preview_file(
+        &mut self,
+        discord: &Discord,
+        done: &UnboundedSender<Done>,
+        item: String,
+        index: usize,
+    ) {
+        let room = self.room.clone();
+        let url = self
+            .attachment(&item, index)
+            .filter(|attachment| {
+                attachment
+                    .size
+                    .is_none_or(|size| size <= crate::chat::FILE_PREVIEW_LIMIT)
+            })
+            .map(|attachment| attachment.url.clone());
+        let (discord, done) = (discord.clone(), done.clone());
+        self.tasks.spawn(async move {
+            let text = match url {
+                Some(url) => discord
+                    .download_now(&url, crate::chat::FILE_PREVIEW_LIMIT as usize)
+                    .await
+                    .map_err(|_| "BACKCORD couldn't load this file's preview.")
+                    .and_then(|bytes| {
+                        crate::chat::file_preview_text(&bytes)
+                            .ok_or("This file can't be previewed.")
+                    }),
+                None => Err("This file can't be previewed."),
+            };
+            let _ = done.send(Done::FileText {
+                room,
+                item,
+                index,
+                text,
+            });
+        });
+    }
+
     /// Downloads an image attachment at viewing size, through Discord's media
     /// proxy, and decodes it for the viewer. `ahead`, it's kept for the
     /// viewer instead, in place of the one kept before; the viewer opening
