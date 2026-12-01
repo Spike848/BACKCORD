@@ -52,6 +52,8 @@ const RING: f32 = 3.0;
 pub const TILE: &str = "call-tile";
 /// A chip's height, and a corner button's side.
 const CHIP: f32 = 26.0;
+/// The corners of a chip on glass ([`on_glass`]).
+const CHIP_RADIUS: f32 = 8.0;
 pub const BUTTON: f32 = 32.0;
 
 /// A tile being built.
@@ -295,6 +297,14 @@ pub fn chip<'a, M: Clone + 'a>(
         .height(CHIP)
         .align_y(Alignment::Center)
         .clip(true)
+        .into()
+}
+
+/// A chip on a pill of dark glass, as Phoenix puts the name on a tile
+/// that takes its colour from the avatar: readable on a light one.
+pub fn on_glass<'a, M: Clone + 'a>(chip: Element<'a, M>) -> Element<'a, M> {
+    container(chip)
+        .style(|_| rounded(GLASS, CHIP_RADIUS))
         .into()
 }
 

@@ -16,7 +16,15 @@ The call's views and what they do are in `call/`.
   frame if frames stop; like a stream it shows whole, black bars beside it
   where its shape isn't the tile's, upright or wide alike, and only the
   mouse wheel zooms it in), a green ring while the
-  person speaks, their name and marks, LIVE and how many watch. Someone's
+  person speaks, their name and marks, LIVE and how many watch. A tile
+  showing the avatar takes the colour most of the avatar is, as Phoenix's
+  (`dominant_colour::common`: its pixels sorted into 64 boxes of colour,
+  the average of the fullest, kept between 12% and 72% lightness so the
+  tile shows on the black stage and the avatar on the tile), worked out
+  once per avatar and kept with its picture (`Pictures::grounds`, a
+  colour each, gone with the picture); until the avatar comes, the
+  theme's raised ground. The tile keeps the theme's corners, and its
+  name's chip sits on dark glass, readable on a light colour. Someone's
   stream is always a tile of its own beside theirs, as Discord's. One not
   watched shows Discord's preview of it, stretched from a small picture and
   darkened, behind Watch Stream, which watches it alone, and an eye that

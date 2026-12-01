@@ -153,6 +153,10 @@ pub struct Pictures {
     pub players: Players,
     /// Copies of pictures at the sizes messages show them at.
     pub fitter: RefCell<Fitter>,
+    /// The colour each avatar gives a call's tile without a camera
+    /// ([`crate::ctx::Ctx::avatar_ground`]), worked out once and kept while the
+    /// picture is: a colour each, not a copy.
+    pub grounds: RefCell<Converted<Option<u32>>>,
 }
 
 impl Pictures {
@@ -165,6 +169,7 @@ impl Pictures {
             emoji: Default::default(),
             players: Players::default(),
             fitter: RefCell::new(fitter),
+            grounds: Default::default(),
         }
     }
 
@@ -200,6 +205,7 @@ impl Pictures {
     /// too, and the sizes no picture is drawn at any more.
     pub fn prune(&self) {
         self.previews.borrow_mut().prune(1);
+        self.grounds.borrow_mut().prune(0);
         self.scaled.borrow_mut().retain(|_, converted| {
             converted.prune(0);
             !converted.is_empty()
@@ -209,6 +215,7 @@ impl Pictures {
     /// The window went: every picture made for it goes.
     pub fn forget(&self) {
         *self.previews.borrow_mut() = Default::default();
+        *self.grounds.borrow_mut() = Default::default();
         self.scaled.borrow_mut().clear();
         self.marks.borrow_mut().clear();
         self.emoji.borrow_mut().clear();
@@ -225,6 +232,7 @@ impl Pictures {
             && self.emoji.borrow().is_empty()
             && self.players.is_empty()
             && self.fitter.borrow().is_empty()
+            && self.grounds.borrow().is_empty()
     }
 }
 
@@ -857,6 +865,22 @@ impl<'a> crate::ctx::Ctx<'a> {
             return Some(handle);
         }
         self.picture(url, pixels, pixels, true)
+    }
+
+    /// The colour a call's tile without a camera takes from someone's
+    /// avatar, as Discord's Phoenix client tints it: the colour most of it
+    /// is (`dominant_colour::common`), worked out the first time it's
+    /// asked for and kept with the picture. None until the avatar has come,
+    /// and for one with no opaque pixel.
+    pub fn avatar_ground(self, url: &str) -> Option<Color> {
+        let picture = match self.state.pictures.get(url) {
+            Some(picture) => picture,
+            None => self.state.pictures.get(&sharper(url)?)?,
+        };
+        let colour = self.pictures.grounds.borrow_mut().get(picture, |picture| {
+            backcord_core::dominant_colour::common(&picture.rgba, byte_order(picture))
+        })?;
+        Some(hex(colour))
     }
 
     /// An avatar or icon: the picture once it has come, else initials on a

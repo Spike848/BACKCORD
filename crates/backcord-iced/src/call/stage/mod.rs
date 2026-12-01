@@ -855,6 +855,7 @@ fn stage_tile(
                 let ringed = speaking(person) && !app.video.zoomed(&person.id);
                 frame(app, &person.id, corners, ringed)
             });
+            let mut avatar_shown = false;
             let (content, ground) = if let Some(filmed) = filmed {
                 (filmed, Some(Color::BLACK))
             } else if person.video.is_some() && !video_off {
@@ -898,7 +899,11 @@ fn stage_tile(
                     bottom: below,
                     ..Padding::ZERO
                 });
-                (content.into(), Some(theme.raised))
+                avatar_shown = true;
+                (
+                    content.into(),
+                    Some(avatar_ground(app, person.avatar.as_deref())),
+                )
             };
             let mut marks = Vec::new();
             // Each mark as Discord's voice state says, so muted, deafened
@@ -929,7 +934,14 @@ fn stage_tile(
             let mut tile = Tile::new(size, content, ground)
                 .ring((speaking(person) && !zoomed).then_some(theme.live));
             if !zoomed {
-                tile = tile.chip(tile::chip(app.look(), marks, &person.user, live, note));
+                let chip = tile::chip(app.look(), marks, &person.user, live, note);
+                // On the avatar's colour, its name on dark glass, so a
+                // light one keeps it readable, as Phoenix's.
+                tile = tile.chip(if avatar_shown {
+                    tile::on_glass(chip)
+                } else {
+                    chip
+                });
             }
             if person.local && voice.camera_phase == voice::CameraPhase::Starting {
                 tile = tile.top_left(tile::pill(
@@ -1026,6 +1038,16 @@ fn stage_tile(
             Message::Call(Event::Point(place, false)),
         )
         .into()
+}
+
+/// The ground of someone's tile showing their avatar, as Discord's Phoenix
+/// client draws it: the colour most of their avatar is, worked out once
+/// per avatar, in the tile's own shape; the theme's raised ground until
+/// the avatar has come, and for someone without one.
+pub fn avatar_ground(app: &App, avatar: Option<&str>) -> Color {
+    avatar
+        .and_then(|url| app.ctx().avatar_ground(url))
+        .unwrap_or(app.theme.raised)
 }
 
 /// What a watched stream's tile says until its first picture.
