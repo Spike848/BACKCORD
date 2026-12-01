@@ -177,15 +177,10 @@ pub fn dropdown<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
 /// An option's emoji: a Unicode one's picture, or one of the message's
 /// custom emoji by `:name:`.
 fn choice_emoji<'a>(ctx: crate::ctx::Ctx<'a>, item: &str, emoji: &str) -> Element<'a, Message> {
-    let custom = ctx
-        .state
-        .message(item)
-        .and_then(|message| message.emoji.iter().find(|custom| custom.text == emoji));
-    match custom.and_then(|custom| ctx.picture(&custom.picture, 18, 18, false)) {
-        Some(handle) => crate::widgets::Pic::square(handle, 18.0).into(),
-        None if custom.is_some() => Space::new().width(18).height(18).into(),
-        None => crate::suggest::emoji_face(ctx, emoji, 18),
-    }
+    let message = ctx.state.message(item);
+    let custom =
+        message.and_then(|message| message.emoji.iter().find(|custom| custom.text == emoji));
+    crate::components::emoji_face(ctx, custom, emoji, crate::components::EMOJI)
 }
 
 /// A menu's box, with its dropdown under it while it's the one open.

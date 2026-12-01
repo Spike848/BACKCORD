@@ -579,6 +579,7 @@ fn a_store_button_on_a_bots_message_without_its_app_opens_the_bots_store() {
                 framed: false,
                 color: None,
                 rows: vec![CardRow::Buttons(vec![CardButton {
+                    emoji: None,
                     label: String::new(),
                     style: ButtonStyle::Premium,
                     url: None,
@@ -674,4 +675,200 @@ fn a_text_files_card_expands_to_its_first_lines_coloured() {
         crate::timeline::Event::PreviewFile("n".into(), 0),
     ));
     assert!(app.client.state().file_previews.is_empty(), "collapsed");
+}
+
+/// A solid `side` px square of `rgba`.
+fn solid(side: u32, rgba: [u8; 4]) -> Arc<Picture> {
+    Arc::new(Picture {
+        width: side,
+        height: side,
+        rgba: Pixels::new(side, side, rgba.repeat((side * side) as usize)),
+        ..Default::default()
+    })
+}
+
+/// The box, in the simulator's pixels, of those drawn `rgba`.
+fn box_of(drawn: &(u32, u32, Vec<u8>), rgba: [u8; 4]) -> Option<(u32, u32, u32, u32)> {
+    let (width, _, pixels) = drawn;
+    let mut found: Option<(u32, u32, u32, u32)> = None;
+    for (at, pixel) in pixels.chunks_exact(4).enumerate() {
+        if pixel != rgba {
+            continue;
+        }
+        let (x, y) = (at as u32 % width, at as u32 / width);
+        found = Some(match found {
+            None => (x, y, x, y),
+            Some((left, top, right, bottom)) => {
+                (left.min(x), top.min(y), right.max(x), bottom.max(y))
+            }
+        });
+    }
+    found
+}
+
+/// An app's buttons show their custom emoji as pictures before their
+/// labels, not their `:name:`, as a menu's box does the options it
+/// picked; and a row of buttons wider than the card goes on to more lines,
+/// each button as wide as its label, none cut off.
+#[test]
+fn an_apps_buttons_show_their_emoji_and_wrap_whole() {
+    use backcord_core::chat::{ButtonStyle, Card, CardButton, CardRow, CustomEmoji};
+    let (mut app, _folder) = preview();
+    const MAGENTA: [u8; 4] = [255, 0, 255, 255];
+    let load = CustomEmoji {
+        text: ":vmpLoadWhite:".into(),
+        id: "5".into(),
+        animated: false,
+        usable: true,
+        picture: "https://cdn.discordapp.com/emojis/5.png?size=48".into(),
+    };
+    let labels: Vec<String> = (1..=6)
+        .map(|n| format!("A rather long button label {n}"))
+        .collect();
+    let mut buttons: Vec<CardButton> = labels
+        .iter()
+        .map(|label| CardButton {
+            emoji: None,
+            label: label.clone(),
+            style: ButtonStyle::Secondary,
+            url: None,
+            custom_id: Some(label.clone()),
+            sku_id: None,
+            disabled: false,
+        })
+        .collect();
+    buttons[0].emoji = Some(load.text.clone());
+    buttons[0].style = ButtonStyle::Danger;
+    only(
+        &mut app,
+        ChatMessage {
+            bot: true,
+            emoji: vec![load.clone()],
+            cards: vec![Card {
+                framed: true,
+                color: None,
+                rows: vec![
+                    CardRow::Select {
+                        text: ":vmpLoadWhite: Staging server".into(),
+                        disabled: false,
+                        kind: 3,
+                        custom_id: "menu".into(),
+                        options: Vec::new(),
+                        defaults: Vec::new(),
+                        channel_types: Vec::new(),
+                        min_values: 1,
+                        max_values: 1,
+                    },
+                    CardRow::Buttons(buttons),
+                ],
+            }],
+            ..Default::default()
+        },
+    );
+    change(&mut app, |state| {
+        state
+            .pictures
+            .insert(load.picture.clone(), solid(18, MAGENTA));
+    });
+    assert!(!super::present(
+        &app,
+        ":vmpLoadWhite: A rather long button label 1"
+    ));
+    assert!(!super::present(&app, ":vmpLoadWhite: Staging server"));
+    assert!(
+        shows(&app, "Staging server"),
+        "the menu's pick, its emoji drawn"
+    );
+    let first = bounds_of(&app, &labels[0]);
+    // The emoji's picture, just before the first label.
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let drawn = super::drawn(&mut ui);
+    let scale = 2.0;
+    let found = box_of(&drawn, MAGENTA).expect("the emoji drawn");
+    let (left, top, right, bottom) = (
+        found.0 as f32 / scale,
+        found.1 as f32 / scale,
+        found.2 as f32 / scale,
+        found.3 as f32 / scale,
+    );
+    assert!(
+        right < first.x && first.x - right < 16.0,
+        "before its label: {found:?} by {first:?}"
+    );
+    assert!(top < first.center_y() && bottom > first.center_y());
+    assert!(left > 0.0);
+    // Every label on one line, inside the card, some on a later line.
+    let shown: Vec<iced::Rectangle> = labels.iter().map(|label| bounds_of(&app, label)).collect();
+    let card_left = shown.iter().map(|each| each.x).fold(f32::MAX, f32::min);
+    for each in &shown {
+        assert!(
+            (each.height - first.height).abs() < 0.5,
+            "one line each: {shown:?}"
+        );
+        assert!(
+            each.x + each.width <= card_left + 600.0,
+            "inside the card: {shown:?}"
+        );
+    }
+    assert!(
+        shown.iter().any(|each| each.y > first.y + first.height),
+        "a later line: {shown:?}"
+    );
+    for (at, one) in shown.iter().enumerate() {
+        for other in &shown[at + 1..] {
+            assert!(one.intersection(other).is_none(), "apart: {shown:?}");
+        }
+    }
+}
+
+/// A picture with see-through parts shows what is behind it, as
+/// Discord's do: no ground of its own behind a card's thumbnail once it
+/// has come.
+#[test]
+fn a_see_through_thumbnail_shows_its_card_behind_it() {
+    use backcord_core::chat::{Beside, Card, CardRow};
+    let (mut app, _folder) = preview();
+    const MAGENTA: [u8; 4] = [255, 0, 255, 255];
+    let with = |app: &mut crate::app::App, picture| {
+        only(
+            app,
+            ChatMessage {
+                bot: true,
+                attachments: vec![Attachment {
+                    preview: Some(picture),
+                    ..picture_at("bot.png", 85, Placement::Component(0), false)
+                }],
+                cards: vec![Card {
+                    framed: true,
+                    color: None,
+                    rows: vec![CardRow::Text {
+                        text: "Welcome".into(),
+                        beside: Some(Beside::Thumbnail(0)),
+                    }],
+                }],
+                ..Default::default()
+            },
+        );
+    };
+    let draw = |app: &crate::app::App| {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        super::drawn(&mut ui)
+    };
+    with(&mut app, solid(85, MAGENTA));
+    let (left, top, right, bottom) = box_of(&draw(&app), MAGENTA).expect("the thumbnail");
+    with(&mut app, solid(85, [0, 0, 0, 0]));
+    let (width, _, pixels) = draw(&app);
+    let pixel = |x: u32, y: u32| {
+        let at = ((y * width + x) * 4) as usize;
+        pixels[at..at + 4].to_vec()
+    };
+    let middle = ((top + bottom) / 2, (left + right) / 2);
+    // Left of it, the gap between the card's text and its thumbnail.
+    assert_eq!(
+        pixel(middle.1, middle.0),
+        pixel(left - 8, middle.0),
+        "the card's ground through it"
+    );
 }

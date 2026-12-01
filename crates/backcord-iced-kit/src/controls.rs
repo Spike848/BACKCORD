@@ -109,6 +109,7 @@ pub fn action<'a, M: Clone + 'a>(
         accent: theme.accent,
         small: false,
         icon: None,
+        lead: None,
     }
 }
 
@@ -123,6 +124,8 @@ pub struct Action<'a, M> {
     small: bool,
     /// An icon before its label, drawn in its ink.
     icon: Option<iced::advanced::image::Handle>,
+    /// Something before its label in its own colours, as an emoji.
+    lead: Option<Element<'a, M>>,
 }
 
 /// A button's ground and ink at rest and lit, and its ring.
@@ -133,7 +136,7 @@ struct Faces {
     ring: Option<Color>,
 }
 
-impl<M: Clone> Action<'_, M> {
+impl<'a, M: Clone> Action<'a, M> {
     /// As wide as its column, `height` tall.
     pub fn wide(mut self, height: f32) -> Self {
         self.width = Length::Fill;
@@ -150,6 +153,13 @@ impl<M: Clone> Action<'_, M> {
     /// An icon before the label (16 px small, else 18), drawn in its ink.
     pub fn icon(mut self, icon: iced::advanced::image::Handle) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// `lead` before the label, in place of an icon: an app's button's
+    /// emoji, as it comes.
+    pub fn lead(mut self, lead: impl Into<Element<'a, M>>) -> Self {
+        self.lead = Some(lead.into());
         self
     }
 
@@ -172,16 +182,21 @@ impl<'a, M: Clone + 'a> From<Action<'a, M>> for Element<'a, M> {
         let faces = action.faces;
         button(
             container({
+                let bare = action.label.is_empty();
                 let label = text(action.label)
                     .size(if action.small { 14 } else { 15 })
                     .font(BOLD);
                 let side = if action.small { 16.0 } else { 18.0 };
-                match action.icon {
-                    Some(icon) => Element::from(
-                        row![crate::widgets::Pic::square(icon, side), label]
-                            .spacing(8)
-                            .align_y(Alignment::Center),
-                    ),
+                let lead = action.lead.or_else(|| {
+                    action
+                        .icon
+                        .map(|icon| crate::widgets::Pic::square(icon, side).into())
+                });
+                match lead {
+                    Some(lead) if bare => lead,
+                    Some(lead) => {
+                        Element::from(row![lead, label].spacing(8).align_y(Alignment::Center))
+                    }
                     None => label.into(),
                 }
             })

@@ -6,7 +6,9 @@
 //! back until the app answers; why one failed shows under them. A menu
 //! opens its dropdown (`bot_select.rs`).
 
-use backcord_core::chat::{Beside, ButtonStyle, Card, CardButton, CardRow, ChatMessage, Placement};
+use backcord_core::chat::{
+    Beside, ButtonStyle, Card, CardButton, CardRow, ChatMessage, CustomEmoji, Placement,
+};
 use iced::{
     Alignment, Element, Length, Padding, Point, Size,
     widget::{Space, column, container, row, text},
@@ -15,7 +17,7 @@ use iced::{
 use crate::{
     app::Message,
     controls::{self, Kind, action},
-    markdown::{Body, FIRST_PART, Look},
+    markdown::{Body, FIRST_PART, InlinePart, Look},
     media::{Fit, Gallery, Shot},
     message::{PICTURE_RADIUS, attachments, files},
     pictures::Icon,
@@ -28,6 +30,8 @@ const WIDTH: f32 = 600.0;
 const THUMBNAIL: f32 = 85.0;
 const GALLERY: f32 = 566.0;
 const SELECT: f32 = 400.0;
+/// An emoji's side on a button, in a menu's box and its options.
+pub const EMOJI: u32 = 18;
 /// Its text's pieces in the selection, after the message's and its
 /// embeds' (left out of copies).
 const CARD_PARTS: crate::piece::PartNo = 2 * crate::message::EMBED_PARTS;
@@ -71,22 +75,43 @@ pub fn estimate(card: &Card) -> f32 {
 /// A card's pieces in the selection start after the message's own.
 const _: () = assert!(CARD_PARTS > FIRST_PART);
 
-/// A menu's box: what it picked, or its placeholder, and a chevron.
+/// A menu's box: what it picked, the custom emoji of `emoji` named in it
+/// drawn, or its placeholder; cut short before the chevron.
 pub fn select_box<'a>(
     ctx: crate::ctx::Ctx<'a>,
-    shown: impl text::IntoFragment<'a>,
+    shown: impl Into<std::borrow::Cow<'a, str>>,
+    emoji: &[CustomEmoji],
     picked: bool,
     enabled: bool,
     open: Option<Message>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (ground, edge) = (theme.field, theme.edge);
-    let face = row![
-        text(shown)
+    let ink = if picked { theme.text } else { theme.secondary };
+    let words = |words: std::borrow::Cow<'a, str>| {
+        text(words)
             .font(crate::fonts::MEDIUM)
-            .color(if picked { theme.text } else { theme.secondary })
+            .color(ink)
             .wrapping(text::Wrapping::None)
-            .width(Length::Fill),
+    };
+    let shown = shown.into();
+    let said: Element<'a, Message> = if emoji
+        .iter()
+        .any(|custom| !custom.text.is_empty() && shown.contains(&custom.text))
+    {
+        let mut line = row![].spacing(4).align_y(Alignment::Center);
+        for part in crate::markdown::split_emoji(&shown, emoji) {
+            line = line.push(match part {
+                InlinePart::Text(said) => words(said.trim().to_owned().into()).into(),
+                InlinePart::Emoji(custom) => emoji_face(ctx, Some(custom), &custom.text, EMOJI),
+            });
+        }
+        line.into()
+    } else {
+        words(shown).into()
+    };
+    let face = row![
+        container(said).width(Length::Fill).clip(true),
         ctx.look.glyph(Icon::ChevronDown, 18, theme.secondary),
     ]
     .spacing(8)
@@ -213,12 +238,14 @@ pub fn app_card<'a>(
                 }
                 separator.push(Space::new().height(gap / 2.0)).into()
             }
+            // As Discord's, buttons that don't fit go on to another
+            // line, each as wide as its label.
             CardRow::Buttons(buttons) => {
                 let mut line = row![].spacing(8);
                 for button in buttons {
                     line = line.push(card_button(ctx, message, button, busy));
                 }
-                line.into()
+                line.wrap().vertical_spacing(8).into()
             }
             CardRow::Select {
                 text: shown,
@@ -232,7 +259,8 @@ pub fn app_card<'a>(
                     ctx,
                     select_box(
                         ctx,
-                        shown,
+                        shown.as_str(),
+                        &message.emoji,
                         options.iter().any(|option| option.default),
                         enabled,
                         enabled.then(|| {
@@ -341,12 +369,40 @@ fn card_button<'a>(
         card_button.label.as_str()
     };
     let mut face = action(theme, label, kind, press).small();
+    if let Some(emoji) = card_button.emoji.as_deref() {
+        let custom = message.emoji.iter().find(|custom| custom.text == emoji);
+        face = face.lead(emoji_face(ctx, custom, emoji, EMOJI));
+    }
     match card_button.style {
         ButtonStyle::Link => face = face.icon(ctx.look.icon(Icon::Link, 16, rgb(theme.text))),
         ButtonStyle::Premium => face = face.icon(ctx.look.icon(Icon::Shop, 16, rgb(theme.text))),
         _ => {}
     }
     face.into()
+}
+
+/// An emoji of an app's button or menu: `custom`, one of the message's
+/// custom emoji, by its picture once it comes (playing, if it moves, while
+/// pictures play), else the Unicode `emoji` drawn from Twemoji.
+pub fn emoji_face<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    custom: Option<&CustomEmoji>,
+    emoji: &str,
+    size: u32,
+) -> Element<'a, Message> {
+    let side = size as f32;
+    let Some(custom) = custom else {
+        return crate::suggest::emoji_face(ctx, emoji, size);
+    };
+    if custom.animated
+        && let Some(playing) = ctx.playing_emoji(&custom.picture, size, &ctx.pictures.players)
+    {
+        return playing.into();
+    }
+    match ctx.picture(&custom.picture, size, size, false) {
+        Some(handle) => crate::widgets::Pic::square(handle, side).into(),
+        None => Space::new().width(side).height(side).into(),
+    }
 }
 
 /// Why the last control of the message's used failed, under its

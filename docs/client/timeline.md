@@ -112,6 +112,10 @@ slash command, where one may write, is written in the composer
   neither; a video's poster there that doesn't play here (YouTube's) shows
   a play mark and opens the video's page. A thumbnail beside a card's
   text is pressed as a gallery's picture is (`attachments::pressed`). A
+  picture's see-through parts show what is behind it, as Discord's do: its
+  box's ground shows only in its place while it comes. A larger picture is
+  shrunk premultiplied as it's decoded, so its clear pixels' colour leaves
+  no dark rim. A
   picture clicked shows large (`image_viewer.rs`):
   the core's full picture once it
   comes, the preview until then at the size it opened at, fitted beside
@@ -152,6 +156,7 @@ slash command, where one may write, is written in the composer
   while pictures play (`Ctx::playing_emoji`): in a message's text or reply
   quote in the timeline or the thread beside it, which hands it to the piece as a
   moving picture over its span (`Piece::moving`), in its reaction chip,
+  on an app's button and in its menus,
   and in the hover bar's and the menu's quick reactions when this
   account may use it there. Text in no timeline row (a bio, a topic, a
   found card, or the composer's reply bar) shows its still.
@@ -177,7 +182,10 @@ slash command, where one may write, is written in the composer
   Page Down 20 %) or close it (Escape). The core plays it.
 - An app's components (`components.rs`): text beside a thumbnail or a button,
   galleries and files, gaps and dividers, rows of buttons and menus, in a
-  frame with the colour's bar when they're in a container. A link button
+  frame with the colour's bar when they're in a container. A row of buttons
+  goes on to more lines when it doesn't fit, each button as wide as its
+  label (iced's wrapping row); a button's emoji, and those of a menu's
+  picks, show as pictures (`components::emoji_face`). A link button
   opens its page; one that asks its app does, and the message's other
   controls wait until the app answers; why one failed shows under them.
   A menu opens its dropdown under it (`bot_select.rs`, over it without

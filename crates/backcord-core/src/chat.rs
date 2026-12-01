@@ -2032,9 +2032,6 @@ pub struct Picture {
 /// copy; until then, and without a UI, they're a plain vector.
 pub struct Pixels {
     buffer: Box<dyn PixelBuffer>,
-    /// Every pixel is opaque, looked at once as the picture is made, on
-    /// the thread decoding it: one drawn in a box hides the box's ground.
-    opaque: bool,
 }
 
 /// Memory a picture's RGBA pixels live in.
@@ -2060,22 +2057,16 @@ pub fn set_pixel_buffers(make: MakePixels) {
 
 impl Pixels {
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
-        let opaque = !rgba.is_empty() && rgba.chunks_exact(4).all(|pixel| pixel[3] == 255);
         let buffer = match MAKE_PIXELS.get() {
             Some(make) => make(width, height, &rgba),
             None => Box::new(rgba),
         };
-        Self { buffer, opaque }
+        Self { buffer }
     }
 
     /// The buffer the pixels are in, when it's a `T`.
     pub fn buffer<T: PixelBuffer>(&self) -> Option<&T> {
         (self.buffer.as_ref() as &dyn std::any::Any).downcast_ref()
-    }
-
-    /// Whether every pixel is opaque.
-    pub fn opaque(&self) -> bool {
-        self.opaque
     }
 }
 
@@ -2083,7 +2074,6 @@ impl Default for Pixels {
     fn default() -> Self {
         Self {
             buffer: Box::new(Vec::new()),
-            opaque: false,
         }
     }
 }
@@ -2615,7 +2605,9 @@ pub enum Beside {
 /// would ask the app, which BACKCORD can't yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardButton {
-    /// Its emoji, a custom one by `:name:`, then its label.
+    /// Shown before its label: the emoji itself, or a custom one by
+    /// `:name:`, whose picture the message's `emoji` has.
+    pub emoji: Option<String>,
     pub label: String,
     pub style: ButtonStyle,
     /// Where a link button leads.
@@ -7021,17 +7013,46 @@ fn decode_kept_picture(
     reader.limits(limits);
     let decoded = reader.decode().ok()?;
     let picture = if decoded.width() > width || decoded.height() > height {
-        decoded.thumbnail(width, height)
+        shrunk(decoded, width, height)
     } else {
-        decoded
-    }
-    .into_rgba8();
+        decoded.into_rgba8()
+    };
     Some(Picture {
         width: picture.width(),
         height: picture.height(),
         rgba: Pixels::new(picture.width(), picture.height(), picture.into_raw()),
         animation: None,
     })
+}
+
+/// `picture` shrunk to fit `width` by `height`, keeping its shape. One
+/// with see-through parts is averaged premultiplied, as a browser shrinks
+/// it: averaged as it comes, the colour of its clear pixels (black, as a
+/// PNG's often are) would darken its edges into a rim round it.
+fn shrunk(picture: image::DynamicImage, width: u32, height: u32) -> image::RgbaImage {
+    if !picture.color().has_alpha() {
+        return picture.thumbnail(width, height).into_rgba8();
+    }
+    let mut rgba = picture.into_rgba8();
+    for pixel in rgba.pixels_mut() {
+        let alpha = u16::from(pixel[3]);
+        for channel in 0..3 {
+            pixel[channel] = ((u16::from(pixel[channel]) * alpha + 127) / 255) as u8;
+        }
+    }
+    let mut small = image::DynamicImage::ImageRgba8(rgba)
+        .thumbnail(width, height)
+        .into_rgba8();
+    for pixel in small.pixels_mut() {
+        let alpha = u16::from(pixel[3]);
+        for channel in 0..3 {
+            pixel[channel] = match alpha {
+                0 => 0,
+                _ => ((u16::from(pixel[channel]) * 255 + alpha / 2) / alpha).min(255) as u8,
+            };
+        }
+    }
+    small
 }
 
 /// An SVG drawn to fit `width` by `height`, keeping its shape. Only for Discord's
@@ -8106,6 +8127,36 @@ mod tests {
     }
 
     #[test]
+    fn a_see_through_picture_shrunk_keeps_its_alpha_and_no_dark_rim() {
+        // White columns between clear black ones, as a PNG's clear pixels
+        // often are: each pair shrinks to white half see-through.
+        let mut striped = image::RgbaImage::new(1200, 2);
+        for (x, _, pixel) in striped.enumerate_pixels_mut() {
+            *pixel = if x % 2 == 0 {
+                image::Rgba([255, 255, 255, 255])
+            } else {
+                image::Rgba([0, 0, 0, 0])
+            };
+        }
+        let mut data = Vec::new();
+        striped
+            .write_to(
+                &mut std::io::Cursor::new(&mut data),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let small = decode_preview(&data).unwrap();
+        assert_eq!((small.width, small.height), (550, 1));
+        for pixel in small.rgba.chunks_exact(4) {
+            assert!(pixel[3] < 255, "its alpha kept: {pixel:?}");
+            assert!(
+                pixel[..3].iter().all(|&channel| channel >= 250),
+                "white, not greyed by the clear pixels: {pixel:?}"
+            );
+        }
+    }
+
+    #[test]
     fn an_svg_is_drawn_to_fit_keeping_its_shape() {
         let svg = br##"<svg viewBox="0 0 156 100" xmlns="http://www.w3.org/2000/svg" width="156" height="100">
             <rect width="156" height="100" fill="#ff0000"/></svg>"##;
@@ -8129,14 +8180,5 @@ mod tests {
         );
         assert_eq!(plain_snippet("plain"), "plain");
         assert_eq!(plain_snippet(""), "");
-    }
-
-    #[test]
-    fn a_pictures_opacity_is_known_once_it_is_made() {
-        let solid = Pixels::new(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 255]);
-        let clear = Pixels::new(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 0]);
-        assert!(solid.opaque());
-        assert!(!clear.opaque());
-        assert!(!Pixels::default().opaque(), "nothing to cover with");
     }
 }

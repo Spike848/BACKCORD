@@ -676,6 +676,11 @@ click or a submit sends one, and none is sent again on its own.
   author's id, which a bot's user shares with its app, as Discord's client
   sends it; BACKCORD asks nothing more just to send a click. A menu's picks
   go as `values`, with the menu's kind as `type` beside them.
+- A button's emoji (`emoji`, a partial emoji) shows before its label, and a
+  menu's box shows its picks with theirs: a custom one by its picture from
+  Discord's CDN (`emojis/{id}`, animated when it says so), a Unicode one
+  drawn from Twemoji. A row's buttons go on to more lines when they don't
+  fit, as Discord's client wraps them.
 - A select menu opens as a dropdown under itself, above when there's no room
   below, with each option's emoji and description. A menu of one option
   sends the option clicked at once, and closes; clicking the one it already
