@@ -196,6 +196,7 @@ pub(super) struct Tracker {
     /// Which reactions to this account's messages notify it, as its
     /// settings say (`settings::REACTIONS_ALL` and the others).
     reaction_notifications: u8,
+    convert_emoticons: bool,
     pub(super) playing: Option<Arc<crate::own_activity::Playing>>,
     /// What this session and another of this account's show it doing, and
     /// the two together as its own profile shows them.
@@ -361,6 +362,7 @@ impl Tracker {
             nsfw_allowed: ready["user"]["nsfw_allowed"].as_bool().unwrap_or_default(),
             nsfw_commands_in_dms: false,
             reaction_notifications: settings::REACTIONS_ALL,
+            convert_emoticons: true,
             servers: servers.into_iter().map(Arc::new).collect(),
             published: HashMap::new(),
             emptied: HashMap::new(),
@@ -1720,6 +1722,9 @@ impl Tracker {
         if let Some(kind) = read.reaction_notifications {
             self.reaction_notifications = kind;
         }
+        if let Some(converts) = read.convert_emoticons {
+            self.convert_emoticons = converts;
+        }
         let soundboard = crate::soundboard::read_settings(encoded);
         if let Some(volume) = soundboard.volume {
             self.soundboard_volume = Some(volume);
@@ -2407,6 +2412,7 @@ impl Tracker {
                 nsfw_allowed: self.nsfw_allowed,
                 nsfw_commands_in_dms: self.nsfw_commands_in_dms,
                 reaction_notifications: self.reaction_notifications,
+                convert_emoticons: self.convert_emoticons,
             }),
             servers,
             folders: self.folders.clone(),

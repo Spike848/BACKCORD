@@ -149,6 +149,32 @@ fn picture_at(name: &str, side: u32, placement: Placement, spoiler: bool) -> Att
     }
 }
 
+/// A picture with a description shows Discord's ALT mark; one without
+/// doesn't.
+#[test]
+fn a_described_picture_shows_its_alt_mark() {
+    let (mut app, _folder) = preview();
+    only(
+        &mut app,
+        ChatMessage {
+            attachments: vec![picture_at("cat.png", 64, Placement::Message, false)],
+            ..Default::default()
+        },
+    );
+    assert!(!shows(&app, "ALT"));
+    only(
+        &mut app,
+        ChatMessage {
+            attachments: vec![Attachment {
+                description: Some("A cat asleep".into()),
+                ..picture_at("cat.png", 64, Placement::Message, false)
+            }],
+            ..Default::default()
+        },
+    );
+    assert!(shows(&app, "ALT"));
+}
+
 /// The open room holding `message` alone, as item `i0` by Sam.
 fn only(app: &mut crate::app::App, message: ChatMessage) {
     change(app, |state| {

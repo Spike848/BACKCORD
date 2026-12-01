@@ -62,6 +62,25 @@ pub struct Composer {
     pub writing_last: Writing,
     /// A voice message being recorded, or waiting to go.
     pub voice: Option<crate::voice_note::VoiceNote>,
+    /// "Your message is too long.", over the window: the draft's length
+    /// and Discord's limit.
+    pub too_long: Option<(usize, usize)>,
+    /// When this account may send again in the slowed channels it sent in
+    /// last, by room; each goes once it's passed.
+    pub slow_until: Vec<(String, std::time::Instant)>,
+}
+
+impl Composer {
+    /// How long until this account may send in `room` again, while its
+    /// slowmode holds it back.
+    pub fn cooling(&self, room: &str) -> Option<std::time::Duration> {
+        let now = std::time::Instant::now();
+        self.slow_until
+            .iter()
+            .find(|(slowed, _)| slowed == room)
+            .and_then(|(_, until)| until.checked_duration_since(now))
+            .filter(|left| !left.is_zero())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -81,8 +100,9 @@ pub enum Writing {
 pub enum Event {
     /// A field's keys and text.
     Field(Writing, field::Event),
-    /// The clipboard's text, for a field's paste.
-    Pasted(Writing, Option<String>),
+    /// The clipboard's text, for a field's paste; with `true`, Paste as
+    /// Plain Text's, which a long text doesn't turn into a file.
+    Pasted(Writing, Option<String>, bool),
     /// A suggestion clicked, by its place.
     Suggestion(usize),
     CancelReply,
@@ -114,6 +134,10 @@ pub enum Event {
     CommandsScrolled(f32),
     /// The voice message's button and bar.
     Voice(crate::voice_note::Event),
+    /// "Your message is too long.": Upload as File (true), or Back.
+    TooLong(bool),
+    /// A second of a slowmode's countdown.
+    SlowTick,
 }
 
 /// What the composer shows for the open room, from the core's state.
@@ -131,7 +155,37 @@ pub struct Look {
     pub attach: bool,
     /// The + opens a menu (threads or polls can start here).
     pub plus: bool,
+    /// The draft's characters against Discord's limit, near it or past it.
+    pub count: Option<Count>,
+    /// The channel's slowmode, where this account waits it out: the
+    /// seconds between messages, and how long until it may send again.
+    pub slow: Option<(u32, Option<std::time::Duration>)>,
 }
+
+/// The composer's character counter, as Discord's: shown from
+/// [`COUNT_FROM`] characters before the limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Count {
+    pub length: usize,
+    pub limit: usize,
+}
+
+impl Count {
+    /// Characters left, below zero past the limit.
+    pub fn remaining(self) -> i64 {
+        self.limit as i64 - self.length as i64
+    }
+
+    pub fn over(self) -> bool {
+        self.length > self.limit
+    }
+}
+
+/// How near the limit the counter starts to show.
+pub const COUNT_FROM: usize = 200;
+
+/// The file a long text goes as, Discord's name for it.
+pub const TEXT_FILE: &str = "message.txt";
 
 /// What the reply bar over a composer shows: whom it replies to, the first
 /// line's text and custom emoji, and whether it mentions them.
@@ -169,7 +223,8 @@ pub fn composer_buttons_top(app: &App) -> f32 {
 
 /// The room under the composer's box: its hint, or the gutter.
 fn composer_foot(app: &App) -> f32 {
-    if composer_look(app.ctx()).hint.is_empty() {
+    let look = composer_look(app.ctx());
+    if look.hint.is_empty() && look.count.is_none() && look.slow.is_none() {
         GUTTER
     } else {
         HINT
@@ -189,7 +244,19 @@ pub fn composer_top(app: &App) -> f32 {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Field(which, event) => field_event(app, which, event),
-        Event::Pasted(which, pasted) => {
+        Event::Pasted(which, pasted, plain) => {
+            // A text past Discord's limit goes as message.txt, as
+            // Discord's composer makes it, unless Split Long Messages
+            // would send it in parts.
+            if let Some(text) = &pasted
+                && which == Writing::Draft
+                && !plain
+                && !backcord_core::extras::split_long()
+                && app.client.state().can_attach()
+                && draft_limit(app).is_some_and(|limit| text.chars().count() > limit)
+            {
+                return stage_text(app, text, false);
+            }
             if pasted.is_some() {
                 let draft = writing(app.ctx(), which);
                 draft.act(MenuEdit::Paste, pasted);
@@ -259,7 +326,73 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Voice(event) => crate::voice_note::update(app, event),
+        Event::SlowTick => {
+            let now = std::time::Instant::now();
+            app.composer.slow_until.retain(|(_, until)| *until > now);
+            Task::none()
+        }
+        Event::TooLong(upload) => {
+            app.composer.too_long = None;
+            if upload {
+                return upload_draft_as_file(app);
+            }
+            refocus(app)
+        }
     }
+}
+
+/// Discord's limit on the open channel's messages: 2,000 characters, 4,000
+/// with Nitro; none elsewhere.
+fn draft_limit(app: &App) -> Option<usize> {
+    let room = app.client.state().selected.as_deref()?;
+    app.client.app.message_limit(room)
+}
+
+/// The draft goes as message.txt with the next message, as Discord's
+/// "Upload your message as a file" and "Upload as File" send it, and the
+/// composer empties; it stays when the file can't go, and the core says
+/// why.
+pub fn upload_draft_as_file(app: &mut App) -> Task<Message> {
+    let text = app.client.state().draft().to_owned();
+    if text.trim().is_empty() {
+        return Task::none();
+    }
+    stage_text(app, &text, true)
+}
+
+/// `text` written to message.txt in a folder of its own in the system's
+/// temporary folder and staged; with `empties`, the composer empties once
+/// it's staged.
+fn stage_text(app: &mut App, text: &str, empties: bool) -> Task<Message> {
+    let path = match text_file(text) {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::warn!(%error, "could not write a long message to a file");
+            return Task::none();
+        }
+    };
+    let before = app.client.state().staged().len();
+    app.client.dispatch(Action::Stage(vec![path]));
+    if empties && app.client.state().staged().len() > before {
+        replace_text(app, Writing::Draft, String::new(), 0);
+        app.composer.suggest.clear(&mut app.client);
+    }
+    Task::batch([app.sync(), refocus(app)])
+}
+
+/// Writes `text` to [`TEXT_FILE`] in a new folder of the system's
+/// temporary folder.
+fn text_file(text: &str) -> std::io::Result<std::path::PathBuf> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let folder = std::env::temp_dir()
+        .join("backcord-text-files")
+        .join(stamp.to_string());
+    std::fs::create_dir_all(&folder)?;
+    let path = folder.join(TEXT_FILE);
+    std::fs::write(&path, text)?;
+    Ok(path)
 }
 
 /// The keys go back to the field being written in: the edit while one
@@ -483,6 +616,11 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
                 Icon::Paste,
             ));
             rows.push(row(
+                MenuAct::Field(which, MenuEdit::PastePlain),
+                backcord_iced_kit::i18n::tr("Paste as Plain Text"),
+                Icon::Paste,
+            ));
+            rows.push(row(
                 MenuAct::Field(which, MenuEdit::SelectAll),
                 backcord_iced_kit::i18n::tr("Select All"),
                 Icon::TextSelect,
@@ -501,6 +639,10 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
         }
         field::Event::UpToMessages => crate::timeline::keys::step_into_messages(app),
         field::Event::Paste => paste(app, which),
+        field::Event::PastePlain => paste_plain(which),
+        field::Event::Format(format) => {
+            crate::format::format_writing(app, which, crate::format::key_style(format))
+        }
         field::Event::Focus(focused) => {
             if which == Writing::Draft {
                 app.composer.focused = focused;
@@ -548,14 +690,22 @@ fn paste(app: &App, which: Writing) -> Task<Message> {
             },
         );
     }
-    iced::clipboard::read().map(move |text| Message::Write(Event::Pasted(which, text)))
+    iced::clipboard::read().map(move |text| Message::Write(Event::Pasted(which, text, false)))
+}
+
+/// Ctrl+Shift+V and the menu's Paste as Plain Text, as Discord's: the
+/// clipboard's text alone, never its files or picture, and a long text
+/// stays text.
+fn paste_plain(which: Writing) -> Task<Message> {
+    iced::clipboard::read().map(move |text| Message::Write(Event::Pasted(which, text, true)))
 }
 
 /// The + opens Discord's menu where threads or polls can start, and the
 /// file dialog elsewhere.
 fn plus(app: &mut App) -> Task<Message> {
     let look = composer_look(app.ctx());
-    if !look.plus {
+    let too_long = look.count.is_some_and(Count::over);
+    if !look.plus && !too_long {
         return crate::uploads::attach(app);
     }
     let mut rows = vec![MenuRow {
@@ -568,6 +718,19 @@ fn plus(app: &mut App) -> Task<Message> {
             Icon::File,
         )
     }];
+    // Past the limit, Discord's menu offers the text as a file.
+    if too_long && look.attach {
+        rows.push(MenuRow {
+            disabled: false,
+            subtitle: None,
+            check: crate::controls::Check::None,
+            ..MenuRow::new(
+                MenuAct::UploadText,
+                backcord_iced_kit::i18n::tr("Upload your message as a file"),
+                Icon::File,
+            )
+        });
+    }
     if app.client.app.can_start_threads() {
         rows.push(MenuRow {
             disabled: false,
@@ -613,6 +776,28 @@ fn send(app: &mut App) -> Task<Message> {
     if !commanding {
         app.client
             .dispatch(Action::SetDraft(app.composer.draft.text()));
+        // Past Discord's limit without Split Long Messages: Discord's
+        // "Your message is too long.", which offers it as a file.
+        let length = app.client.state().draft().chars().count();
+        if !backcord_core::extras::split_long()
+            && let Some(limit) = draft_limit(app).filter(|limit| length > *limit)
+        {
+            app.composer.too_long = Some((length, limit));
+            return operation::focus(NOBODY);
+        }
+    }
+    // A slowmode this account waits out: nothing goes until its countdown
+    // ends, as Discord's composer holds it, and a message sent starts it.
+    let slowed = app
+        .client
+        .state()
+        .selected_room()
+        .filter(|room| room.slowmode > 0 && !commanding)
+        .map(|room| (room.id.clone(), room.slowmode));
+    if let Some((room, _)) = &slowed
+        && app.composer.cooling(room).is_some()
+    {
+        return Task::none();
     }
     // Sending goes to the newest message, as Discord does, so the sent
     // one shows; from a window of older messages, once the newest have
@@ -626,6 +811,15 @@ fn send(app: &mut App) -> Task<Message> {
         }
     }
     app.client.dispatch(Action::Send);
+    if let Some((room, every)) = slowed
+        && app.client.state().sending.as_deref() == Some(room.as_str())
+    {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(every.into());
+        app.composer
+            .slow_until
+            .retain(|(slowed, _)| *slowed != room);
+        app.composer.slow_until.push((room, until));
+    }
     app.composer.suggest.clear(&mut app.client);
     Task::batch([to_end, app.sync()])
 }
@@ -636,6 +830,9 @@ pub fn field_menu(app: &mut App, which: Writing, edit: MenuEdit) -> Task<Message
     let focus = operation::focus(crate::thread::field_id(which));
     if edit == MenuEdit::Paste {
         return Task::batch([focus, paste(app, which)]);
+    }
+    if edit == MenuEdit::PastePlain {
+        return Task::batch([focus, paste_plain(which)]);
     }
     let draft = writing(app.ctx(), which);
     let copied = draft.act(edit, None);
@@ -800,7 +997,26 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         backcord_iced_kit::i18n::tr("Unencrypted room. Reading only in this build.")
     }
     .to_owned();
+    // Discord's counter, near the limit and past it; not for a command.
+    let count = state
+        .selected
+        .as_deref()
+        .filter(|_| enabled && !locked && request.is_none() && state.command_draft().is_none())
+        .and_then(|room| ctx.app.message_limit(room))
+        .and_then(|limit| {
+            let draft = state.draft();
+            // No need to count a draft too short to be near it.
+            if draft.len() + COUNT_FROM < limit {
+                return None;
+            }
+            let length = draft.chars().count();
+            (length + COUNT_FROM >= limit).then_some(Count { length, limit })
+        });
+    let slow = room
+        .filter(|room| enabled && room.slowmode > 0)
+        .map(|room| (room.slowmode, ctx.composer.cooling(&room.id)));
     Look {
+        slow,
         enabled,
         locked,
         encrypted: room.is_some_and(|room| room.encrypted),
@@ -808,6 +1024,7 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         request,
         attach: state.can_attach(),
         plus: ctx.app.can_start_threads() || ctx.app.can_create_polls(),
+        count,
     }
 }
 
@@ -856,24 +1073,130 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             composer_box(ctx, &look)
         });
     }
-    let foot: Element<'a, Message> = if look.hint.is_empty() {
-        Space::new().height(GUTTER).into()
-    } else {
-        let muted = ctx.look.theme.muted;
-        let mut line = row![].spacing(6).align_y(Alignment::Center);
-        if look.encrypted {
-            line = line.push(ctx.look.glyph(Icon::Lock, 12, muted));
-        }
-        line = line.push(text(look.hint).size(14).color(muted));
-        container(line)
-            .height(HINT)
-            .padding(Padding::ZERO.left(4))
-            .align_y(Alignment::Center)
-            .into()
-    };
+    let foot: Element<'a, Message> =
+        if look.hint.is_empty() && look.count.is_none() && look.slow.is_none() {
+            Space::new().height(GUTTER).into()
+        } else {
+            let muted = ctx.look.theme.muted;
+            let mut line = row![].spacing(6).align_y(Alignment::Center);
+            if look.encrypted {
+                line = line.push(ctx.look.glyph(Icon::Lock, 12, muted));
+            }
+            line = line.push(
+                container(text(look.hint).size(14).color(muted))
+                    .width(Length::Fill)
+                    .clip(true),
+            );
+            if let Some(count) = look.count {
+                line = line.push(counter(ctx, count));
+            }
+            if let Some((every, left)) = look.slow {
+                line = line.push(slowmode(ctx, every, left));
+            }
+            container(line)
+                .height(HINT)
+                .padding(Padding::ZERO.left(4))
+                .align_y(Alignment::Center)
+                .into()
+        };
     container(compose.push(foot))
         .padding(Padding::ZERO.left(GUTTER).right(GUTTER))
         .into()
+}
+
+/// Discord's character counter: the characters left, and past the limit
+/// how many too many, in red unless Split Long Messages sends it in parts.
+fn counter<'a>(ctx: crate::ctx::Ctx<'a>, count: Count) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let split = backcord_core::extras::split_long();
+    let (ink, tip) = if !count.over() {
+        (
+            theme.muted,
+            backcord_iced_kit::i18n::t(format!("{} characters remaining", count.remaining())),
+        )
+    } else if split {
+        (
+            theme.muted,
+            backcord_iced_kit::i18n::tr(
+                "Message is too long. Split Long Messages sends it in parts.",
+            )
+            .to_owned(),
+        )
+    } else {
+        (
+            theme.danger,
+            backcord_iced_kit::i18n::tr("Message is too long").to_owned(),
+        )
+    };
+    tooltip(
+        text(count.remaining().to_string())
+            .size(12)
+            .font(BOLD)
+            .color(ink),
+        controls::tip(theme, tip),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
+/// Discord's slowmode mark: a clock and "Slowmode is enabled.", or the
+/// countdown until this account may send again; the tooltip says how often
+/// members may send.
+fn slowmode<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    every: u32,
+    left: Option<std::time::Duration>,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let words = match left {
+        Some(left) => {
+            let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+            format!("{}:{:02}", secs / 60, secs % 60)
+        }
+        None => backcord_iced_kit::i18n::tr("Slowmode is enabled.").to_owned(),
+    };
+    let ink = theme.muted;
+    tooltip(
+        row![
+            ctx.look.glyph(Icon::Clock, 14, ink),
+            text(words)
+                .size(14)
+                .color(ink)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+        controls::tip(theme, slowmode_description(every)),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
+/// Discord's description of a channel's slowmode of `every` seconds.
+pub fn slowmode_description(every: u32) -> String {
+    let (hours, minutes, seconds) = (every / 3600, every / 60 % 60, every % 60);
+    let mut parts = Vec::new();
+    if hours > 0 {
+        parts.push(plural(hours, "{} hour", "{} hours"));
+    }
+    if minutes > 0 {
+        parts.push(plural(minutes, "{} minute", "{} minutes"));
+    }
+    if seconds > 0 || parts.is_empty() {
+        parts.push(plural(seconds, "{} second", "{} seconds"));
+    }
+    backcord_iced_kit::i18n::t(format!(
+        "Slowmode is enabled. Members can send one message every {}.",
+        parts.join(" ")
+    ))
+}
+
+/// `count` in the table's words for one (`one`) or more (`many`).
+fn plural(count: u32, one: &'static str, many: &'static str) -> String {
+    backcord_iced_kit::i18n::tr(if count == 1 { one } else { many })
+        .replace("{}", &count.to_string())
 }
 
 /// The box with the field and its buttons, and the suggestions over it.

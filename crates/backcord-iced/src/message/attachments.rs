@@ -151,6 +151,24 @@ fn cells<'a>(
         {
             shot = stack![shot, container(gif_badge()).padding(6)].into();
         }
+        // Discord's ALT mark on a picture that has a description: its
+        // popout, "Image Description (Alt Text)", says it.
+        if !covered
+            && embed.is_none()
+            && let Some(description) = attachment
+                .description
+                .as_deref()
+                .filter(|description| !description.trim().is_empty())
+        {
+            shot = stack![
+                shot,
+                container(alt_badge(ctx, description))
+                    .padding(6)
+                    .height(Length::Fill)
+                    .align_y(Alignment::End),
+            ]
+            .into();
+        }
         // Built for the message under the pointer alone: the star looks
         // its GIF up among the favourites.
         if own
@@ -178,6 +196,37 @@ fn gif_badge<'a>() -> Element<'a, Message> {
         .center_x(29)
         .center_y(22)
         .style(|_| rounded(Color::from_rgba8(0x00, 0x02, 0x05, 0xb3 as f32 / 255.0), 4))
+        .into()
+}
+
+/// The ALT mark in a described picture's bottom left corner, as the GIF
+/// mark is drawn, and the description over it while the pointer is on it,
+/// under Discord's title for it.
+fn alt_badge<'a>(ctx: crate::ctx::Ctx<'a>, description: &'a str) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let badge = container(text("ALT").size(13).font(BOLD).color(Color::WHITE))
+        .center_x(32)
+        .center_y(22)
+        .style(|_| rounded(Color::from_rgba8(0x00, 0x02, 0x05, 0xb3 as f32 / 255.0), 4));
+    let (ground, ink, title) = (theme.raised, theme.text, theme.secondary);
+    let popout = container(
+        iced::widget::column![
+            text(backcord_iced_kit::i18n::tr("Image Description (Alt Text)"))
+                .size(12)
+                .font(BOLD)
+                .color(title),
+            text(description)
+                .size(14)
+                .color(ink)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        ]
+        .spacing(4),
+    )
+    .padding(10)
+    .max_width(320)
+    .style(move |_| rounded(ground, 8));
+    iced::widget::tooltip(badge, popout, iced::widget::tooltip::Position::Top)
+        .gap(6)
         .into()
 }
 

@@ -196,6 +196,13 @@ impl App {
         }
         subscriptions.extend(crate::arrange::arrange_subscription(self));
         subscriptions.extend(crate::uploads::follow_subscription(self));
+        // A slowmode's countdown, a second at a time while one runs.
+        if !self.composer.slow_until.is_empty() {
+            subscriptions.push(
+                iced::time::every(std::time::Duration::from_secs(1))
+                    .map(|_| Message::Write(crate::composer::Event::SlowTick)),
+            );
+        }
         subscriptions.extend(crate::voice_note::subscription(self));
         subscriptions.push(crate::away::away_subscription(self));
         subscriptions.push(crate::keybinds::window_talk_keys());

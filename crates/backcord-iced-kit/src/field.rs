@@ -81,6 +81,13 @@ pub enum Event {
     Paste,
     /// Ctrl+G, as Discord's: the GIF picker.
     Gifs,
+    /// Ctrl+B, Ctrl+I or Ctrl+U in a field that shows Markdown
+    /// (`Field::markdown`), as Discord's: the selection made bold, italic
+    /// or underlined, or the marks put at the caret.
+    Format(Format),
+    /// Ctrl+Shift+V in a field that takes files (`Field::pastes`), as
+    /// Discord's Paste as Plain Text: the clipboard's text alone.
+    PastePlain,
     /// The field took the keys, or lost them.
     Focus(bool),
     /// Tab, or with `true` Shift+Tab, in a field that passes them on
@@ -325,7 +332,7 @@ impl Draft {
                 }
                 return cut;
             }
-            MenuEdit::Paste => {
+            MenuEdit::Paste | MenuEdit::PastePlain => {
                 if let Some(text) = clipboard_text {
                     inner.remember(Kind::Other);
                     inner.editor.perform(Action::Edit(paste_of(&text)));
@@ -370,7 +377,17 @@ pub enum MenuEdit {
     Cut,
     Copy,
     Paste,
+    /// The clipboard's text alone: no files, and no long text made a file.
+    PastePlain,
     SelectAll,
+}
+
+/// The Markdown a key puts round the selection (`Event::Format`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Bold,
+    Italic,
+    Underline,
 }
 
 impl Inner {
@@ -1287,7 +1304,26 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                         return publish(shell, Event::UpToMessages);
                     }
                     (_, Some('v')) if command && !modifiers.alt() && self.pastes => {
-                        return publish(shell, Event::Paste);
+                        return publish(
+                            shell,
+                            if modifiers.shift() {
+                                Event::PastePlain
+                            } else {
+                                Event::Paste
+                            },
+                        );
+                    }
+                    (_, Some(letter @ ('b' | 'i' | 'u')))
+                        if command && !modifiers.shift() && !modifiers.alt() && self.markdown =>
+                    {
+                        return publish(
+                            shell,
+                            Event::Format(match letter {
+                                'b' => Format::Bold,
+                                'i' => Format::Italic,
+                                _ => Format::Underline,
+                            }),
+                        );
                     }
                     (_, Some('g')) if command && !modifiers.shift() && !self.single => {
                         return publish(shell, Event::Gifs);

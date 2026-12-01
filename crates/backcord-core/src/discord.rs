@@ -963,6 +963,7 @@ fn dm_room(snapshot: &Snapshot, dm: &Conversation, premium: u8, me: &str) -> Cha
             Reacts::Any
         },
         slowed: false,
+        slowmode: 0,
         timed_out_until: None,
         category: match (dm.request, dm.spam) {
             (_, true) => SPAM,
@@ -1133,6 +1134,7 @@ fn server_rooms(
                     && server.may_send_voice_messages(channel, me, &server.marks.roles),
                 reacts: reacts(server, channel, me),
                 slowed: server.slowed(channel, me, &server.marks.roles),
+                slowmode: slowmode(server, channel, me),
                 timed_out_until: server.my_timeout.as_ref().map(|timeout| timeout.until),
                 category,
                 category_id: category_id.clone(),
@@ -1198,6 +1200,7 @@ fn server_rooms(
                     && server.may_send_voice_messages(channel, me, &server.marks.roles),
                 reacts: reacts(server, channel, me),
                 slowed: server.slowed(channel, me, &server.marks.roles),
+                slowmode: slowmode(server, channel, me),
                 timed_out_until: server.my_timeout.as_ref().map(|timeout| timeout.until),
                 category,
                 category_id: category_id.clone(),
@@ -1296,6 +1299,17 @@ fn server_rooms(
     (rooms, server)
 }
 
+/// The seconds `me` waits between messages in `channel`: its slowmode,
+/// unless `me` may bypass it; 0 without.
+#[cfg(feature = "discord")]
+fn slowmode(server: &MarkedServer, channel: &backcord_discord::ready::Channel, me: &str) -> u32 {
+    if server.slowed(channel, me, &server.marks.roles) {
+        channel.slowmode
+    } else {
+        0
+    }
+}
+
 /// What reacting `me` may do in a server's channel or thread, as Discord's
 /// client decides apart from sending: nothing while timed out, unless the
 /// owner or an administrator, or in an archived thread that's locked or
@@ -1380,6 +1394,7 @@ fn thread_room(
             && server.may_send_voice_messages(&thread, me, &server.marks.roles),
         reacts: reacts(server, &thread, me),
         slowed: server.slowed(&thread, me, &server.marks.roles),
+        slowmode: slowmode(server, &thread, me),
         timed_out_until: server.my_timeout.as_ref().map(|timeout| timeout.until),
         category: parent.category.clone(),
         category_id: parent.category_id.clone(),

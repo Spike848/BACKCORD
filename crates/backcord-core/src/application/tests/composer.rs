@@ -434,11 +434,59 @@ fn files_wait_in_the_composer_until_sent() {
     };
     let spoilers: Vec<_> = files.iter().map(|file| file.spoiler).collect();
     assert_eq!(spoilers, [true, false]);
+    assert_eq!(
+        (files[0].name.as_ref(), files[0].description.as_ref()),
+        (None, None)
+    );
     app.apply(Event::SendResult {
         room: "dm".into(),
         body: String::new(),
         result: Ok(()),
     });
+    // Modify Attachment: a new name (no folders in it), a description, and
+    // the spoiler; an empty name keeps the file's own.
+    app.dispatch(Action::Stage(vec![picture.clone()]));
+    app.dispatch(Action::ModifyStaged {
+        aside: false,
+        index: 0,
+        name: " sunset/beach.png ".into(),
+        description: " The sea at dusk ".into(),
+        spoiler: true,
+    });
+    let staged = &app.state.staged()[0];
+    assert_eq!(
+        (
+            staged.name.as_str(),
+            staged.description.as_str(),
+            staged.spoiler
+        ),
+        ("sunset_beach.png", "The sea at dusk", true)
+    );
+    let Command::Send { files, .. } = send_command(app.dispatch(Action::Send)) else {
+        unreachable!()
+    };
+    assert_eq!(files[0].name.as_deref(), Some("sunset_beach.png"));
+    assert_eq!(files[0].description.as_deref(), Some("The sea at dusk"));
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: String::new(),
+        result: Ok(()),
+    });
+    app.dispatch(Action::Stage(vec![picture.clone()]));
+    let own = app.state.staged()[0].name.clone();
+    app.dispatch(Action::ModifyStaged {
+        aside: false,
+        index: 0,
+        name: "  ".into(),
+        description: String::new(),
+        spoiler: false,
+    });
+    assert_eq!(
+        app.state.staged()[0].name,
+        own,
+        "an empty name keeps its own"
+    );
+    app.dispatch(Action::Unstage(0));
     app.dispatch(Action::Stage(vec![picture.clone(); chat::MAX_FILES + 1]));
     assert_eq!(app.state.staged().len(), chat::MAX_FILES);
     assert_eq!(

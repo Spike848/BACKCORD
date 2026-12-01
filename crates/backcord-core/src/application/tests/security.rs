@@ -25,6 +25,7 @@ fn linked(verified: bool) -> Application {
         nsfw_allowed: false,
         nsfw_commands_in_dms: false,
         reaction_notifications: 0,
+        convert_emoticons: true,
         email_verified: verified,
         auth_session: Some("this".into()),
     });

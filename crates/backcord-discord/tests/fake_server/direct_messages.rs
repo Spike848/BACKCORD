@@ -89,8 +89,16 @@ async fn lists_dms_and_notifies() {
             sending(&nonce, Some(&history[3].id)),
             // A message carries several files.
             vec![
-                ("map.txt".into(), b"left at the lake".to_vec()),
-                ("list.txt".into(), b"snacks".to_vec()),
+                backcord_discord::api::NewFile {
+                    name: "map.txt".into(),
+                    data: b"left at the lake".to_vec(),
+                    description: None,
+                },
+                backcord_discord::api::NewFile {
+                    name: "list.txt".into(),
+                    data: b"snacks".to_vec(),
+                    description: None,
+                },
             ],
         )
         .await

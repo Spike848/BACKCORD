@@ -434,6 +434,25 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::CommandsUsed) = command {
+        match discord {
+            Ok(discord) => {
+                let (discord, events) = (discord.clone(), events.clone());
+                tokio::spawn(async move {
+                    let result = discord
+                        .commands_used()
+                        .await
+                        .map(places_used)
+                        .map_err(|error| error.to_string());
+                    let _ = events.send(Event::CommandsUsed(result));
+                });
+            }
+            Err(why) => {
+                let _ = events.send(Event::CommandsUsed(Err(why.into())));
+            }
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::PlacesUsed) = command {
         match discord {
             Ok(discord) => {

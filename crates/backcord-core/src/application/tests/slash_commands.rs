@@ -170,6 +170,43 @@ fn typing_a_slash_offers_commands_that_fit_the_channel() {
     assert!(app.state.command_draft().is_none());
 }
 
+/// With nothing typed after the `/`, the commands Discord's settings say
+/// were used lately come first, the most used first, and a command sent here
+/// counts too.
+#[test]
+#[cfg(feature = "discord")]
+fn the_commands_used_lately_come_first() {
+    let (mut app, room) = in_discord_channel();
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room,
+        index: Ok(command_index()),
+    });
+    let names = |app: &Application| -> Vec<String> {
+        app.command_rows().into_iter().map(|row| row.name).collect()
+    };
+    let now = crate::clock::now_ms();
+    let uses = |total, recent: Vec<u64>| chat::PlaceUses { total, recent };
+    app.apply(Event::CommandsUsed(Ok(vec![
+        // Discord's keys: a command's id, and one with its server after it.
+        ("503".into(), uses(2, vec![now - 1000])),
+        ("502:10".into(), uses(9, vec![now - 2000, now - 1000])),
+    ])));
+    assert_eq!(names(&app), ["echo", "config set", "config get", "ping"]);
+    // Typing ranks by the name again.
+    app.dispatch(Action::SetDraft("/p".into()));
+    assert_eq!(names(&app), ["ping"]);
+    app.dispatch(Action::PickCommand(0));
+    app.dispatch(Action::Send);
+    for _ in 0..30 {
+        app.dispatch(Action::SetDraft("/ping".into()));
+        app.dispatch(Action::PickCommand(0));
+        app.dispatch(Action::Send);
+    }
+    app.dispatch(Action::SetDraft("/".into()));
+    assert_eq!(names(&app)[0], "ping");
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn a_command_with_missing_required_options_does_not_send() {

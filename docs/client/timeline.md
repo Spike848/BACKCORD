@@ -98,7 +98,10 @@ slash command, where one may write, is written in the composer
   could favourite wears a "GIF" badge in its top left while it isn't
   playing (Appearance's animations off, or the window not in front) and isn't
   pointed at, covered or loading, as Discord's does, the star taking its place
-  under the pointer. A spoiler's
+  under the pointer. A message's own picture with a description (alt text)
+  wears Discord's "ALT" mark in its bottom left, unless covered, and the
+  pointer on it shows the description under "Image Description (Alt
+  Text)". A spoiler's
   picture is blurred under a cover until clicked. Copies at a tile's size
   are made off the window's thread (`pictures::Fitter`) and dropped once
   no view shows them. On the message under the pointer each picture and

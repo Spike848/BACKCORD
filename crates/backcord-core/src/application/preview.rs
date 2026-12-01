@@ -199,6 +199,7 @@ pub(super) fn preview_room(id: &str, name: &str, direct: bool, members: u64) -> 
         read_only: false,
         reacts: Reacts::Any,
         slowed: false,
+        slowmode: 0,
         timed_out_until: None,
         category: String::new(),
         category_id: None,

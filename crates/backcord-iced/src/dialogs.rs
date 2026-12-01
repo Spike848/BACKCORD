@@ -303,6 +303,49 @@ pub fn leaving_view<'a>(
     ))
 }
 
+/// Discord's "Your message is too long." for a draft past the limit
+/// without Split Long Messages: how long it is and the limit, Back and
+/// Upload as File, which sends it as message.txt. Escape goes back, Enter
+/// uploads.
+pub fn too_long_view(
+    too_long: Option<(usize, usize)>,
+    cx: Ctx<'_>,
+) -> Option<Element<'_, Message>> {
+    let (length, limit) = too_long?;
+    let theme = cx.look.theme;
+    let answer = |upload| Message::Write(crate::composer::Event::TooLong(upload));
+    let body = column![
+        text(backcord_iced_kit::i18n::tr("Your message is too long."))
+            .size(20)
+            .font(BOLD)
+            .color(theme.text),
+        text(backcord_iced_kit::i18n::t(format!(
+            "Please make your message of {length} characters shorter. We've set the limit at {limit} characters to be courteous to others."
+        )))
+        .size(16)
+        .color(theme.secondary),
+        row![
+            Space::new().width(Length::Fill),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Back"),
+                Kind::Ghost,
+                Some(answer(false))
+            ),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Upload as File"),
+                Kind::Primary,
+                cx.state.can_attach().then(|| answer(true))
+            ),
+        ]
+        .spacing(8),
+    ]
+    .spacing(12)
+    .padding(20);
+    Some(dialog(theme, body.into(), CONFIRM_WIDTH, answer(false)))
+}
+
 /// The question's answer: the link opens, or not.
 pub fn leave(app: &mut App, visit: bool) -> Task<Message> {
     let trust = std::mem::take(&mut app.trust_leaving);

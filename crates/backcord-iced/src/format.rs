@@ -197,7 +197,13 @@ fn wrap(text: &str, range: Range<usize>, open: &str, close: &str) -> (String, Ra
         &text[range.end..],
     );
     // Already wrapped, just outside the selection or at its ends: unwrapped.
-    if !inside.is_empty() && before.ends_with(open) && after.starts_with(close) {
+    // A mark of one repeated letter counts in its run, so italic's `*`
+    // goes round bold's `**` rather than taking one of its stars.
+    if !inside.is_empty()
+        && before.ends_with(open)
+        && after.starts_with(close)
+        && marked(run(before, open, true).min(run(after, close, false)), open)
+    {
         let start = range.start - open.len();
         let written = format!("{}{inside}{}", &before[..start], &after[close.len()..]);
         return (written, start..start + inside.len());
@@ -205,6 +211,7 @@ fn wrap(text: &str, range: Range<usize>, open: &str, close: &str) -> (String, Ra
     if inside.len() >= open.len() + close.len()
         && inside.starts_with(open)
         && inside.ends_with(close)
+        && marked(run(inside, open, false).min(run(inside, close, true)), open)
     {
         let kept = &inside[open.len()..inside.len() - close.len()];
         let written = format!("{before}{kept}{after}");
@@ -213,6 +220,34 @@ fn wrap(text: &str, range: Range<usize>, open: &str, close: &str) -> (String, Ra
     let written = format!("{before}{open}{inside}{close}{after}");
     let start = range.start + open.len();
     (written, start..start + inside.len())
+}
+
+/// How many of `mark`'s letter `text` ends with (`end`) or starts with,
+/// for a mark of one repeated letter; else the mark's length when it's there.
+fn run(text: &str, mark: &str, end: bool) -> usize {
+    let Some(letter) = mark
+        .chars()
+        .next()
+        .filter(|first| mark.chars().all(|c| c == *first))
+    else {
+        return mark.len();
+    };
+    if end {
+        text.chars().rev().take_while(|c| *c == letter).count()
+    } else {
+        text.chars().take_while(|c| *c == letter).count()
+    }
+}
+
+/// Whether a run of `run` of a mark's letter holds the mark: a mark of one
+/// letter by an odd run (`*` in `***`, not in `**`), a longer one by a run
+/// as long.
+fn marked(run: usize, mark: &str) -> bool {
+    if mark.chars().count() == 1 {
+        run % 2 == 1
+    } else {
+        run >= mark.len()
+    }
 }
 
 /// The lines `range` touches, each with `prefix` before it, or without it
@@ -523,17 +558,30 @@ pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
                 Target::AutoStatus => app.update(Message::Settings(
                     crate::settings::Event::AutoStatusFormat(style),
                 )),
-                Target::Writing(which) => {
-                    let draft = crate::composer::writing(app.ctx(), which);
-                    let (written, selected) =
-                        apply(style, &draft.text(), draft.selected(), draft.caret());
-                    draft.replace_selecting(&written, selected.clone());
-                    crate::composer::keep_text(app, which, written.clone());
-                    crate::suggest::caret_moved(app, which, &written, selected.end);
-                    operation::focus(iced::widget::Id::new(crate::thread::field_id(which)))
-                }
+                Target::Writing(which) => format_writing(app, which, style),
             }
         }
+    }
+}
+
+/// `style` applied to a field's selection, or at its caret: from the
+/// panel, or Ctrl+B, Ctrl+I and Ctrl+U in the field (`key_style`). One
+/// undo step; the field takes the keys again with what changed selected.
+pub fn format_writing(app: &mut App, which: Writing, style: Style) -> iced::Task<Message> {
+    let draft = crate::composer::writing(app.ctx(), which);
+    let (written, selected) = apply(style, &draft.text(), draft.selected(), draft.caret());
+    draft.replace_selecting(&written, selected.clone());
+    crate::composer::keep_text(app, which, written.clone());
+    crate::suggest::caret_moved(app, which, &written, selected.end);
+    operation::focus(iced::widget::Id::new(crate::thread::field_id(which)))
+}
+
+/// The style a field's formatting key asks for.
+pub fn key_style(format: crate::field::Format) -> Style {
+    match format {
+        crate::field::Format::Bold => Style::Bold,
+        crate::field::Format::Italic => Style::Italic,
+        crate::field::Format::Underline => Style::Underline,
     }
 }
 
@@ -558,6 +606,26 @@ mod tests {
         assert_eq!(
             apply(Style::CodeBlock, "x", Some(0..1), 0),
             ("```\nx\n```".to_owned(), 4..5)
+        );
+    }
+
+    #[test]
+    fn italic_goes_round_bold_and_comes_off_it_again() {
+        assert_eq!(
+            apply(Style::Italic, "**hi**", Some(2..4), 0),
+            ("***hi***".to_owned(), 3..5)
+        );
+        assert_eq!(
+            apply(Style::Italic, "***hi***", Some(3..5), 0),
+            ("**hi**".to_owned(), 2..4)
+        );
+        assert_eq!(
+            apply(Style::Bold, "***hi***", Some(3..5), 0),
+            ("*hi*".to_owned(), 1..3)
+        );
+        assert_eq!(
+            apply(Style::Bold, "*hi*", Some(1..3), 0),
+            ("***hi***".to_owned(), 3..5)
         );
     }
 

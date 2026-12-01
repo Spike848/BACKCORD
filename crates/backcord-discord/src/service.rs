@@ -143,6 +143,15 @@ pub struct Account {
     /// `settings::REACTIONS_ALL`, `REACTIONS_ONLY_DMS` or `REACTIONS_NEVER`.
     #[serde(default)]
     pub reaction_notifications: u8,
+    /// Its settings convert emoticons in its messages to emoji, as
+    /// Discord's client does unless turned off.
+    #[serde(default = "converts_emoticons")]
+    pub convert_emoticons: bool,
+}
+
+/// Discord's default for [`Account::convert_emoticons`].
+fn converts_emoticons() -> bool {
+    true
 }
 
 /// A DM or group DM, as the DM list shows it.
@@ -736,6 +745,9 @@ pub enum Live {
     /// The servers and channels this account used, as another client counted
     /// them; see [`crate::frecency`].
     PlacesUsed(Vec<(String, crate::frecency::Uses)>),
+    /// The app commands this account used, as another client counted them;
+    /// see [`crate::frecency::read_commands`].
+    CommandsUsed(Vec<(String, crate::frecency::Uses)>),
     /// The account's favourite emoji and the emoji it uses, as another
     /// client changed them; see [`crate::frecency::Emojis`].
     Emojis(crate::frecency::Emojis),
@@ -2065,13 +2077,22 @@ impl Discord {
         channel: &str,
         content: &str,
         options: crate::api::Sending<'_>,
-        files: Vec<(String, Vec<u8>)>,
+        files: Vec<crate::api::NewFile>,
     ) -> Result<Message> {
         let started = std::time::Instant::now();
         let attachments = files.len();
+        let (files, descriptions): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .map(|file| ((file.name, file.data), file.description))
+            .unzip();
         let uploads = self.upload(channel, files).await;
         let uploads = match uploads {
-            Ok(uploads) => uploads,
+            Ok(mut uploads) => {
+                for (upload, description) in uploads.iter_mut().zip(descriptions) {
+                    upload.description = description.filter(|text| !text.trim().is_empty());
+                }
+                uploads
+            }
             Err(error) => {
                 message_failed(channel, &error);
                 return Err(error);
@@ -3848,6 +3869,13 @@ impl Discord {
     pub async fn places_used(&self) -> Result<Vec<(String, crate::frecency::Uses)>> {
         let settings = self.api.frecency_settings().await?;
         Ok(crate::frecency::read_places(&settings).unwrap_or_default())
+    }
+
+    /// The app commands this account used, and when, as Discord's clients
+    /// count them.
+    pub async fn commands_used(&self) -> Result<Vec<(String, crate::frecency::Uses)>> {
+        let settings = self.api.frecency_settings().await?;
+        Ok(crate::frecency::read_commands(&settings).unwrap_or_default())
     }
 
     /// Keeps `favorites` as the account's favourite GIFs, in place of the old.

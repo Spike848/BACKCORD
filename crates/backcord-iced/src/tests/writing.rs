@@ -489,6 +489,32 @@ fn the_composer_sends_on_enter() {
 /// The window on #general of a Discord server whose app, Status Bot, has
 /// `ping` (no options), `echo` (a text option) and `extra` more commands
 /// named `cmd0`, `cmd1`…, with `/` typed in the composer.
+/// #general of Discord server "Test", where Alice holds `extra` too.
+fn in_general(extra: u64) -> (crate::app::App, tempfile::TempDir) {
+    in_general_slowed(extra, 0)
+}
+
+/// #general, with a slowmode of `slowmode` seconds.
+fn in_general_slowed(extra: u64, slowmode: u32) -> (crate::app::App, tempfile::TempDir) {
+    use backcord_core::{
+        application::{Action, Navigation},
+        chat::Event,
+    };
+    let (mut app, folder) = super::server::discord_server(extra, |server, _| {
+        server.text_channels[0].slowmode = slowmode;
+    });
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:11".into()));
+    app.client.apply(Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: Vec::new(),
+    });
+    let _ = app.sync();
+    (app, folder)
+}
+
 fn with_commands(extra: usize) -> (crate::app::App, tempfile::TempDir) {
     use backcord_core::{
         application::{Action, Navigation},
@@ -800,6 +826,182 @@ fn the_formatting_buttons_bold_wraps_the_selected_words() {
     assert_eq!(app.composer.draft.text(), "say **hi** now");
     assert_eq!(app.composer.draft.selected(), Some(6..8));
     assert_eq!(app.client.state().draft(), "say **hi** now");
+}
+
+/// A letter pressed and let go with Ctrl held.
+fn ctrl_letter(ui: &mut Simulator<'_, Message>, letter: &str) {
+    let key = keyboard::Key::Character(letter.into());
+    ui.simulate([
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key.clone(),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::CTRL,
+            repeat: false,
+            text: None,
+        }),
+        iced::Event::Keyboard(keyboard::Event::KeyReleased {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::CTRL,
+        }),
+    ]);
+}
+
+/// Ctrl+B, Ctrl+I and Ctrl+U put Discord's Markdown round the selection,
+/// as Discord's composer does, and take it off again.
+#[test]
+fn ctrl_b_i_and_u_wrap_the_selection_in_markdown() {
+    let (mut app, _folder) = preview();
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ui.typewrite("hi");
+        ctrl_letter(ui, "a");
+        ctrl_letter(ui, "b");
+        ctrl_letter(ui, "i");
+    });
+    assert_eq!(app.composer.draft.text(), "***hi***");
+    assert_eq!(app.client.state().draft(), "***hi***");
+    assert_eq!(app.composer.draft.selected(), Some(3..5), "still selected");
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ctrl_letter(ui, "a");
+        ctrl_letter(ui, "u");
+    });
+    assert_eq!(app.composer.draft.text(), "__***hi***__");
+}
+
+/// Near Discord's limit the composer counts what's left, and past it, with
+/// Split Long Messages off, Enter asks as Discord does and Upload as File
+/// sends the text as message.txt.
+#[test]
+fn a_message_past_the_limit_is_counted_and_goes_as_a_file() {
+    let (mut app, _folder) =
+        in_general(backcord_core::backcord_discord::ready::permission::ATTACH_FILES);
+    let long = "a".repeat(1_900);
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, long, 1_900);
+    assert!(shows(&app, "100"), "the characters left");
+    let longer = "a".repeat(2_005);
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Draft,
+        longer.clone(),
+        2_005,
+    );
+    assert!(shows(&app, "-5"), "how many too many");
+    backcord_core::extras::set_split_long(false);
+    let _ = app.update(Message::Write(crate::composer::Event::Field(
+        crate::composer::Writing::Draft,
+        crate::field::Event::Send,
+    )));
+    backcord_core::extras::set_split_long(true);
+    assert_eq!(app.composer.too_long, Some((2_005, 2_000)));
+    assert!(shows(&app, "Your message is too long."));
+    let _ = app.update(Message::Write(crate::composer::Event::TooLong(true)));
+    assert!(app.composer.too_long.is_none());
+    let staged = app.client.state().staged();
+    assert_eq!(staged.len(), 1, "the text waits as a file");
+    assert_eq!(staged[0].name, "message.txt");
+    assert_eq!(std::fs::read_to_string(&staged[0].path).ok(), Some(longer));
+    assert_eq!(app.client.state().draft(), "", "the composer emptied");
+    assert_eq!(app.composer.draft.text(), "");
+}
+
+/// In a slowed channel the composer says so, and once a message goes, counts
+/// down until the next may, holding Enter until then; those who may manage
+/// messages aren't slowed.
+#[test]
+fn slowmode_shows_and_counts_down_after_a_message() {
+    use backcord_core::backcord_discord::ready::permission;
+    let (mut app, _folder) = in_general_slowed(0, 10);
+    assert!(shows(&app, "Slowmode is enabled."));
+    let send = |app: &mut crate::app::App| {
+        let _ = app.update(Message::Write(crate::composer::Event::Field(
+            crate::composer::Writing::Draft,
+            crate::field::Event::Send,
+        )));
+    };
+    // Here no session sends it, so no countdown starts.
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, "hi".into(), 2);
+    send(&mut app);
+    assert!(app.composer.cooling("discord:10:11").is_none());
+    // As once a message has gone.
+    app.composer.slow_until.push((
+        "discord:10:11".into(),
+        std::time::Instant::now() + std::time::Duration::from_millis(9_500),
+    ));
+    assert!(shows(&app, "0:10"));
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, "again".into(), 5);
+    send(&mut app);
+    assert_eq!(
+        app.client.state().draft(),
+        "again",
+        "held until the countdown ends"
+    );
+    assert_eq!(
+        crate::composer::slowmode_description(90),
+        "Slowmode is enabled. Members can send one message every 1 minute 30 seconds."
+    );
+    let (app, _folder) = in_general_slowed(permission::MANAGE_MESSAGES, 10);
+    assert!(
+        !shows(&app, "Slowmode is enabled."),
+        "managers aren't slowed"
+    );
+}
+
+/// A waiting file's pencil opens Modify Attachment, whose Save renames it,
+/// describes it and marks it as a spoiler.
+#[test]
+fn modify_attachment_renames_and_describes_a_waiting_picture() {
+    use crate::modify_attachment::Event;
+    let (mut app, folder) =
+        in_general(backcord_core::backcord_discord::ready::permission::ATTACH_FILES);
+    let picture = folder.path().join("cat.png");
+    std::fs::write(&picture, b"not really a png").expect("written");
+    let _ = app.update(Message::Write(crate::composer::Event::Uploads(
+        crate::uploads::Event::Chosen(vec![picture]),
+    )));
+    assert_eq!(app.client.state().staged().len(), 1);
+    let _ = app.update(Message::ModifyAttachment(Event::Open(false, 0)));
+    assert!(shows(&app, "Description (Alt Text)"));
+    for event in [
+        Event::Name("sleepy.png".into()),
+        Event::Description("A cat asleep".into()),
+        Event::Spoiler(true),
+        Event::Save,
+    ] {
+        let _ = app.update(Message::ModifyAttachment(event));
+    }
+    assert!(app.modify_attachment.is_none(), "closed");
+    let file = &app.client.state().staged()[0];
+    assert_eq!(
+        (file.name.as_str(), file.description.as_str(), file.spoiler),
+        ("sleepy.png", "A cat asleep", true)
+    );
+}
+
+/// `<t:` suggests Discord's timestamp formats for the seconds typed after
+/// it, each shown as it reads; Up goes round to Relative Time, which Enter
+/// writes.
+#[test]
+fn a_timestamp_word_suggests_its_formats() {
+    let (mut app, _folder) = preview();
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ui.typewrite("at <t:1700000000");
+    });
+    assert!(shows(&app, "TIME FORMATS FOR <t:1700000000"));
+    assert!(shows(&app, "Relative Time · <t:1700000000:R>"));
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ui.tap_key(keyboard::Key::Named(key::Named::ArrowUp));
+        ui.tap_key(keyboard::Key::Named(key::Named::Enter));
+    });
+    assert_eq!(app.composer.draft.text(), "at <t:1700000000:R> ");
+    assert!(!shows(&app, "TIME FORMATS"), "closed once taken");
 }
 
 /// A word picked with a double click, as the pointer selects one, is all

@@ -637,6 +637,7 @@ Packets resent:	Pacchetti rinviati:
 Partnered or Verified servers must reach out to the Community team for ownership transfer requests. However, our Partner and Verified Server Programs are currently paused and not able to handle any requests.	I server Partner o Verificati devono contattare il team Community per le richieste di trasferimento della proprietà. Tuttavia, i programmi Partner e Server Verificati sono al momento sospesi e non possono gestire richieste.
 Password(..)	Password(..)
 Paste	Incolla
+Paste as Plain Text	Incolla come testo semplice
 Paste an invite link or code to join a server you were invited to.	Incolla un link o un codice di invito per entrare in un server a cui sei stato invitato.
 Pause	Pausa
 Pause DMs	Sospendi i DM
@@ -1399,6 +1400,20 @@ Until I turn it back on	Finché non lo riattivo
 Update	Aggiorna
 Update checks are turned off.	I controlli degli aggiornamenti sono disattivati.
 Upload a File	Carica un file
+Modify Attachment	Modifica allegato
+Filename	Nome file
+Description (Alt Text)	Descrizione (testo alternativo)
+Add a description	Aggiungi una descrizione
+Image descriptions are used to describe images for screen readers.	Le descrizioni delle immagini servono a descriverle per i lettori di schermo.
+Mark as spoiler	Segna come spoiler
+Image Description (Alt Text)	Descrizione immagine (testo alternativo)
+Upload your message as a file	Carica il tuo messaggio come file
+Upload as File	Carica come file
+Your message is too long.	Il tuo messaggio è troppo lungo.
+Please make your message of {} characters shorter. We've set the limit at {} characters to be courteous to others.	Accorcia il tuo messaggio di {} caratteri. Abbiamo fissato il limite a {} caratteri per rispetto verso gli altri.
+{} characters remaining	{} caratteri rimanenti
+Message is too long	Messaggio troppo lungo
+Message is too long. Split Long Messages sends it in parts.	Messaggio troppo lungo. Dividi messaggi lunghi lo invia in più parti.
 Uploading...	Caricamento...
 Use permissions to customize who can do what in this category.	Usa i permessi per personalizzare chi può fare cosa in questa categoria.
 User can't talk in server until they change their member name	L'utente non può parlare nel server finché non cambia il nome del membro
@@ -1831,6 +1846,18 @@ The last {} days	Gli ultimi {} giorni
 {} seconds	{} secondi
 {} minutes	{} minuti
 {} hours	{} ore
+{} hour	{} ora
+TIME FORMATS	FORMATI ORARI
+TIME FORMATS FOR {}	FORMATI ORARI PER {}
+Short Time	Ora breve
+Long Time	Ora estesa
+Short Date	Data breve
+Long Date	Data estesa
+Short Date/Time	Data e ora brevi
+Long Date/Time	Data e ora estese
+Relative Time	Tempo relativo
+Slowmode is enabled.	La modalità lenta è attiva.
+Slowmode is enabled. Members can send one message every {}.	La modalità lenta è attiva. I membri possono inviare un messaggio ogni {}.
 {} days	{} giorni
 {} weeks	{} settimane
 {}, {}, and 1 other	{}, {} e un altro

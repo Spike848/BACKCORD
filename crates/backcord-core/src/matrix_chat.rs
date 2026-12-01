@@ -1212,6 +1212,7 @@ async fn room_index(client: &Client) -> RoomIndex {
             read_only: false,
             reacts: Reacts::Any,
             slowed: false,
+            slowmode: 0,
             timed_out_until: None,
             category: String::new(),
             category_id: None,

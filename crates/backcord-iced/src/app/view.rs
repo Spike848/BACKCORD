@@ -323,6 +323,11 @@ impl App {
         if let Some(dialog) = crate::folder_colour::view(self.folder_colour.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::FolderColour), dialog));
         }
+        if let Some(dialog) =
+            crate::modify_attachment::view(self.modify_attachment.as_ref(), self.ctx())
+        {
+            layers = layers.push(self.popup(L(Layer::ModifyAttachment), dialog));
+        }
         if let Some(modal) = crate::dialogs::delete_view(self.confirm_focus, self.ctx()) {
             layers = layers.push(modal);
         }
@@ -342,6 +347,9 @@ impl App {
             crate::dialogs::leaving_view(self.leaving.as_deref(), self.trust_leaving, self.ctx())
         {
             layers = layers.push(self.popup(L(Layer::Leaving), leaving));
+        }
+        if let Some(dialog) = crate::dialogs::too_long_view(self.composer.too_long, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::TooLong), dialog));
         }
         if let Some(drop) = crate::uploads::drop_view(self.ctx()) {
             layers = layers.push(drop);

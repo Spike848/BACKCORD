@@ -14,7 +14,12 @@ draft for the open room, which
 also tells the room this account is typing; its outline lightens while
 it has the keys. Enter sends, Shift+Enter breaks the line, Up in an
 empty composer edits the last message of one's own, Ctrl+E opens the
-emoji picker, Ctrl+G the GIFs. In a field built on `field.rs` (the
+emoji picker, Ctrl+G the GIFs, Ctrl+Shift+V pastes the clipboard's text
+alone (Paste as Plain Text). In a field that shows Markdown, Ctrl+B,
+Ctrl+I and Ctrl+U put `**`, `*` and `__` round the selection, or at the
+caret, and take them off again, as the formatting panel's first row does;
+a one-letter mark counts in its run, so italic goes round bold
+(`***hi***`) rather than taking one of its stars. In a field built on `field.rs` (the
 composer, the edit, a thread's and a post's, the searches) a click with
 Shift held extends the selection, text selected with the pointer becomes
 the desktop's primary selection, and a middle click pastes it at the
@@ -65,8 +70,12 @@ shows Discord's card, "Upload to #general", and a drop that can't go whole
 says why until Got It. They wait over the text as
 tiles: a picture's preview (made off the window's thread at 240 px and
 let go with its file) or a file's icon, either under the SPOILER cover
-once marked, the name and size, the spoiler button where the room has
-spoilers, and the X.
+once marked, the name and size, the pencil, the spoiler button where the
+room has spoilers, and the X. The pencil opens Modify Attachment
+(`modify_attachment.rs`) over the window: Filename, a picture's
+Description (Alt Text) and Mark as spoiler, then Cancel and Save, which
+hands them to the core (`Action::ModifyStaged`); Escape or a click outside
+closes it.
 
 ### Voice messages
 
@@ -98,7 +107,11 @@ Escape cancels.
 Over the field typed in last (`suggest.rs`), an `@` or `#` word suggests
 the people, roles and channels the core finds, and a `:name` word of two
 letters or more the emoji whose names hold it, a server's own first
-(`backcord_core::emoji`). Up and Down
+(`backcord_core::emoji`), and a `<t:` word Discord's timestamp formats
+("Time formats", or "Time formats for" the seconds typed after it): Short
+and Long Time, Short and Long Date, Short and Long Date/Time and Relative
+Time, each shown as it will read, for the seconds typed or now. Taking one
+writes `<t:SECONDS:STYLE>`. Up and Down
 light one, Tab, Enter or a click takes it, Escape closes them until the
 word is left.
 
@@ -200,8 +213,29 @@ inside a word only when nothing else does; a mention, emoji or channel
 (`<...>`) and a link are never cut, and a code block cut in two is closed
 and opened again with its language. The reply goes with the first part, the
 files with the last, and the composer clears once the last is sent. A
-channel's sends go to Discord one after another, in order. With the feature
-off, a longer message isn't sent, and the notice says why.
+channel's sends go to Discord one after another, in order.
+
+In a Discord channel or thread whose slowmode this account waits out
+(`ChatRoom::slowmode`, the channel's `rate_limit_per_user` unless it holds
+Bypass Slowmode, Manage Messages or Manage Channels, as Discord decides),
+the composer's foot shows a clock and "Slowmode is enabled.", its tooltip
+Discord's "Members can send one message every …". A message sent there
+starts the countdown in its place (`m:ss`, a second at a time from the
+window's subscription), and Enter sends nothing until it ends, as Discord's
+composer holds it; app commands aren't held. The countdown is the window's
+(`Composer::slow_until`) and starts only for the channel's own composer.
+
+From 200 characters before the limit, the composer's foot shows Discord's
+counter at its right: the characters left, and past the limit how many too
+many, in red when the feature is off (its tooltip says "Message is too
+long"). Past the limit the + menu offers "Upload your message as a file".
+With the feature off, Enter opens Discord's "Your message is too long."
+with its length and the limit, Back and Upload as File (Enter), and a text
+pasted past the limit goes as a file at once, as Discord's composer makes
+it (Ctrl+Shift+V keeps it text). As a file, the text is written to
+`message.txt` in a folder of its own under the system's temporary folder
+(`backcord-text-files`) and waits with the message's files; the
+composer empties once it's staged.
 
 ## Apps' forms and commands
 

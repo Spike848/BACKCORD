@@ -260,6 +260,13 @@ impl Application {
                 .flat_map(|set| set.emoji)
                 .partition(|emoji| emoji.usable);
             let wired = chat::wire_emoji(&wired, &usable);
+            // Discord's "Automatically convert emoticons in your messages
+            // to emoji", from the account's settings.
+            let wired = if self.converts_emoticons() {
+                crate::emoticons::convert(&wired).into_owned()
+            } else {
+                wired
+            };
             if fake.on {
                 crate::fake_nitro::wire(&wired, &locked, fake)
             } else {
@@ -269,6 +276,19 @@ impl Application {
             // A Discord emoji picked into the field, elsewhere by its name.
             chat::named_emoji(&wired).0
         }
+    }
+
+    /// Whether the Discord account's settings convert emoticons to emoji,
+    /// as they do unless turned off.
+    fn converts_emoticons(&self) -> bool {
+        #[cfg(feature = "discord")]
+        return self
+            .discord
+            .as_ref()
+            .and_then(|snapshot| snapshot.account.as_ref())
+            .is_none_or(|account| account.convert_emoticons);
+        #[cfg(not(feature = "discord"))]
+        true
     }
 
     pub(super) fn unstage(&mut self, index: usize) -> Vec<Effect> {
@@ -312,6 +332,43 @@ impl Application {
                 .and_then(|staged| staged.get_mut(index))
         {
             file.spoiler = !file.spoiler;
+        }
+        vec![]
+    }
+
+    /// Modify Attachment's Save: the file at `index` of a room's next
+    /// message goes under `name` (its own when left empty; no folders),
+    /// with `description` as its alt text, and as a spoiler where the room
+    /// has them.
+    pub(super) fn modify_staged_in(
+        &mut self,
+        room: String,
+        index: usize,
+        name: &str,
+        description: String,
+        spoiler: bool,
+    ) -> Vec<Effect> {
+        let spoilers = self
+            .state
+            .rooms
+            .iter()
+            .find(|listed| listed.id == room)
+            .is_some_and(|listed| listed.capabilities.spoilers);
+        let Some(file) = self
+            .state
+            .staged
+            .get_mut(&room)
+            .and_then(|staged| staged.get_mut(index))
+        else {
+            return vec![];
+        };
+        let name = name.trim().replace(['/', '\\'], "_");
+        if !name.is_empty() {
+            file.name = name;
+        }
+        description.trim().clone_into(&mut file.description);
+        if spoilers {
+            file.spoiler = spoiler;
         }
         vec![]
     }
@@ -446,6 +503,8 @@ impl Application {
             .map(|file| chat::OutgoingFile {
                 path: file.path.clone(),
                 spoiler: file.spoiler,
+                name: file.renamed().map(str::to_owned),
+                description: (!file.description.is_empty()).then(|| file.description.clone()),
                 voice: None,
             })
             .collect();
@@ -522,6 +581,8 @@ impl Application {
             files: vec![chat::OutgoingFile {
                 path,
                 spoiler: false,
+                name: None,
+                description: None,
                 voice: Some(clip),
             }],
         }));
@@ -531,7 +592,7 @@ impl Application {
     /// How many characters a message in `room` may have: Discord's 2,000,
     /// or 4,000 with Nitro (not Nitro Basic); none for Matrix, whose limit
     /// is in bytes.
-    fn message_limit(&self, room: &str) -> Option<usize> {
+    pub fn message_limit(&self, room: &str) -> Option<usize> {
         if Network::of(room) != Network::Discord {
             return None;
         }

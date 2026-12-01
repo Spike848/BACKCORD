@@ -110,6 +110,9 @@ pub struct ChatRoom {
     /// A Discord channel or thread whose slowmode this account waits out
     /// between messages.
     pub slowed: bool,
+    /// The seconds between this account's messages in a room it's `slowed`
+    /// in, as the channel's `rate_limit_per_user` says; 0 elsewhere.
+    pub slowmode: u32,
     /// When this account's timeout in the room's Discord server ends, in
     /// Unix milliseconds, while it lasts.
     pub timed_out_until: Option<u64>,
@@ -365,9 +368,18 @@ pub struct Staged {
     pub image: bool,
     /// Covered until clicked, where the room's network has spoilers.
     pub spoiler: bool,
+    /// Its description (alt text), as Modify Attachment writes it; empty
+    /// for none.
+    pub description: String,
 }
 
 impl Staged {
+    /// The name it was given, when it isn't its file's own.
+    pub fn renamed(&self) -> Option<&str> {
+        let own = self.path.file_name().and_then(|name| name.to_str());
+        (own != Some(self.name.as_str())).then_some(self.name.as_str())
+    }
+
     /// The file at `path`, if it's one a message here may carry: at most
     /// `limit` bytes.
     pub fn read(path: PathBuf, limit: u64) -> Result<Self, String> {
@@ -398,6 +410,7 @@ impl Staged {
             size: metadata.len(),
             image,
             spoiler: false,
+            description: String::new(),
         })
     }
 }
@@ -457,6 +470,10 @@ pub struct OutgoingFile {
     pub path: PathBuf,
     /// Marked as a spoiler, which only Discord keeps.
     pub spoiler: bool,
+    /// The name it goes under, when it was renamed; else its file's.
+    pub name: Option<String>,
+    /// Its description (alt text), which only Discord keeps.
+    pub description: Option<String>,
     /// A voice message's recording, which the message is alone.
     pub voice: Option<VoiceClip>,
 }
@@ -482,6 +499,8 @@ impl From<PathBuf> for OutgoingFile {
         Self {
             path,
             spoiler: false,
+            name: None,
+            description: None,
             voice: None,
         }
     }
@@ -3566,6 +3585,9 @@ pub enum DiscordCommand {
     /// Fetch which servers and channels the account used, and when, as
     /// Discord's clients count them; [`Event::PlacesUsed`] follows.
     PlacesUsed,
+    /// Fetch which app commands the account used, and when, as Discord's
+    /// clients count them; [`Event::CommandsUsed`] follows.
+    CommandsUsed,
     /// Keep these as the account's favourite GIFs, in place of the old.
     SetFavoriteGifs(Vec<FavoriteGif>),
     /// Keep these as the account's favourite emoji, in place of the old: each
@@ -5693,6 +5715,10 @@ pub enum Event {
     /// The Discord servers and channels the account used, by id, as fetched
     /// or as another client counted them; or why they couldn't be fetched.
     PlacesUsed(Result<Vec<(String, PlaceUses)>, String>),
+    /// The app commands the account used, by Discord's key for each, as
+    /// fetched or as another client counted them; or why they couldn't be
+    /// fetched.
+    CommandsUsed(Result<Vec<(String, PlaceUses)>, String>),
     /// The account's favourite emoji and the emoji it uses, as fetched or as
     /// another client changed them.
     DiscordEmojis(DiscordEmojis),

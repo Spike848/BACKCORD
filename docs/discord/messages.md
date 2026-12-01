@@ -475,6 +475,18 @@ BACKCORD is back, rather than showing an error.
   on a file waiting in the composer marks it as a spoiler, which blurs its
   thumbnail; BACKCORD uploads it as `SPOILER_` and its name, as Discord's client
   does. Matrix has no spoiler for a file, so its rooms don't offer the eye.
+  Sending, an emoticon typed as a word of its own (`:)`, `<3`, `;P`...)
+  goes as its emoji, outside code, as Discord's "Automatically convert
+  emoticons in your messages to emoji" does (`backcord-core/src/emoticons.rs`,
+  Discord's emoji shortcuts). It follows the account's own setting,
+  `text_and_images.convert_emoticons` in its settings protobuf (on unless
+  turned off), read as it changes; BACKCORD doesn't write it.
+  The pencil on a waiting file opens Discord's Modify Attachment: its
+  Filename, which it's uploaded under, a picture's Description (Alt Text),
+  up to 1,024 characters, and Mark as spoiler where the room has spoilers.
+  The description goes as `description` beside the file's
+  `uploaded_filename` in the message's `attachments`, as Discord's client
+  sends it, and comes back on the attachment.
 - Custom emoji show as pictures: in messages, as reactions and in the emoji
   picker, which lists them by server after the frequently used ones, the open
   server's first. In a message each is a run of its own in the text
@@ -792,6 +804,14 @@ composer offers the slash commands:
   message. Enter sends nothing while the room's commands are still coming,
   and Up doesn't edit the last message while the picker or a command is
   open.
+- With nothing typed after the `/`, the five commands used most lately
+  come first, as Discord's "Frequently Used": the account's
+  `FrecencyUserSettings.application_command_frecency` (field 7 of the
+  second settings protobuf, keyed by the command's id, which a subcommand's
+  name or a server's id may follow; a command's keys count together),
+  fetched the first time the picker opens and followed in
+  USER_SETTINGS_PROTO_UPDATE, ranked as places are. A command sent here
+  counts at once, for this session; BACKCORD doesn't write the counts back.
 - A picked command shows as pills over the composer, one for each option,
   each as wide as its name, value and error up to the composer's width,
   wrapping onto more rows as needed, and the composer's text writes the
