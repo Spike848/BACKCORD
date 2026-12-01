@@ -2531,6 +2531,25 @@ impl Api {
         self.empty(audit_reason(request, reason)).await
     }
 
+    /// How many members a prune would kick: those not seen for `days`
+    /// holding no role but `roles`.
+    pub async fn prune_count(&self, guild: &str, days: u8, roles: &[String]) -> Result<Value> {
+        let mut path = format!("/guilds/{guild}/prune?days={days}");
+        for role in roles {
+            let _ = write!(path, "&include_roles={}", encode(role));
+        }
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Kicks the members a prune counts, as Prune Members does, waiting
+    /// for Discord's count of them.
+    pub async fn prune(&self, guild: &str, days: u8, roles: &[String]) -> Result<Value> {
+        let path = format!("/guilds/{guild}/prune");
+        let body = json!({"days": days, "compute_prune_count": true, "include_roles": roles});
+        self.json(with_json(self.request(Method::POST, &path), &body))
+            .await
+    }
+
     /// Bans several members at once, as Members' selection does, deleting
     /// what they wrote in the last `delete_seconds`: Discord answers with
     /// `banned_users` and `failed_users`, and refuses when it bans none.

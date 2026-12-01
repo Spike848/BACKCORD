@@ -467,3 +467,50 @@ fn members_filters_and_acts_on_those_selected() {
     let page = members(&app);
     assert!(page.list.is_none() && page.is_selected("1400000000000000901"));
 }
+
+/// Prune Members counts with Discord as its choices change, and only the
+/// count for what it shows is taken; pruning closes it and searches again.
+#[test]
+fn prune_counts_then_prunes() {
+    let mut app = discord_server();
+    listing(&mut app, vec![member(1001, 10)], Some(1));
+    let asked = app.dispatch(Action::Members(MemberInput::PruneOpen));
+    assert!(matches!(
+        asked.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Prune {
+            days: 7,
+            prune: false,
+            ..
+        }))]
+    ));
+    app.dispatch(Action::Members(MemberInput::PruneDays(30)));
+    let counted = |days, prune, result| Event::Pruned {
+        server: SERVER.into(),
+        days,
+        roles: vec![],
+        prune,
+        result,
+    };
+    app.apply(counted(7, false, Ok(Some(9))));
+    assert_eq!(
+        members(&app).prune.as_ref().unwrap().count,
+        None,
+        "an old count"
+    );
+    app.apply(counted(30, false, Ok(Some(2))));
+    assert_eq!(members(&app).prune.as_ref().unwrap().count, Some(2));
+    let sent = app.dispatch(Action::Members(MemberInput::PruneConfirm));
+    assert!(matches!(
+        sent.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Prune {
+            days: 30,
+            prune: true,
+            ..
+        }))]
+    ));
+    let again = app.apply(counted(30, true, Ok(Some(2))));
+    assert!(searched(&again).is_some());
+    let page = members(&app);
+    assert!(page.prune.is_none());
+    assert_eq!(page.notice.as_deref(), Some("Pruned 2 members"));
+}

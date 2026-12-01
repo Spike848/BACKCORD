@@ -4105,6 +4105,19 @@ impl Discord {
         self.api.ban(guild, user, delete_seconds, reason).await
     }
 
+    /// How many members a prune would kick; see
+    /// [`crate::api::Api::prune_count`].
+    pub async fn prune_count(&self, guild: &str, days: u8, roles: &[String]) -> Result<u64> {
+        let answer = self.api.prune_count(guild, days, roles).await?;
+        Ok(answer["pruned"].as_u64().unwrap_or_default())
+    }
+
+    /// Prunes members, and how many Discord kicked, if it says.
+    pub async fn prune(&self, guild: &str, days: u8, roles: &[String]) -> Result<Option<u64>> {
+        let answer = self.api.prune(guild, days, roles).await?;
+        Ok(answer["pruned"].as_u64())
+    }
+
     /// Bans several members at once; the ids Discord banned.
     pub async fn bulk_ban(
         &self,

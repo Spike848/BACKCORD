@@ -7,8 +7,8 @@
 use backcord_core::{
     application::{
         BAN_HISTORY, BAN_REASONS, BulkDialog, BulkKind, ListDialog, MEMBER_DATES,
-        MEMBER_JOIN_METHODS, MEMBER_SIGNALS, MemberInput, MembersPage, SELECT_LIMIT,
-        ServerSettings, TIMEOUT_TIMES,
+        MEMBER_JOIN_METHODS, MEMBER_SIGNALS, MemberInput, MembersPage, PRUNE_DAYS, PruneDialog,
+        SELECT_LIMIT, ServerSettings, TIMEOUT_TIMES,
     },
     chat::{Permission, ServerRole},
 };
@@ -288,6 +288,9 @@ impl<'a> View<'a> {
         }
         if let Some(list) = &page.list {
             dialogs.push(self.list_dialog(list));
+        }
+        if let Some(prune) = &page.prune {
+            dialogs.push(self.prune_dialog(core, prune));
         }
         dialogs
     }
@@ -569,6 +572,110 @@ impl<'a> View<'a> {
         ]
         .spacing(16)
         .into()
+    }
+
+    /// Prune Members: Last Seen, the roles whose holders count too, how
+    /// many Discord would kick, and Prune.
+    fn prune_dialog(
+        self,
+        core: &'a ServerSettings,
+        prune: &'a PruneDialog,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let look = self.cx.look;
+        let app = &self.cx.app;
+        let ready = !prune.pruning;
+        let days = form::dropdown(
+            PRUNE_DAYS
+                .iter()
+                .map(|days| {
+                    backcord_iced_kit::i18n::t(if *days == 1 {
+                        "1 day".to_owned()
+                    } else {
+                        format!("{days} days")
+                    })
+                })
+                .collect(),
+            PRUNE_DAYS.iter().position(|days| *days == prune.days),
+            self.s.open == Some(Drop::PruneDays),
+            message(Settings::Drop(Drop::PruneDays)),
+            |index| member(MemberInput::PruneDays(PRUNE_DAYS[index])),
+        )
+        .enabled(ready)
+        .view(look);
+        let mut roles = column![].spacing(2);
+        for role in app
+            .server_roles(&core.server)
+            .into_iter()
+            .filter(|role| role.id != core.server && app.may_grant(&core.server, &role.id))
+        {
+            let ticked = prune.roles.contains(&role.id);
+            roles = roles.push(look.menu_item(
+                Item {
+                    picture: None,
+                    label: role.name.into(),
+                    icon: None,
+                    danger: false,
+                    slot: false,
+                    disabled: !ready,
+                    subtitle: None,
+                    check: Check::Box(ticked),
+                },
+                Light::Pointer,
+                member(MemberInput::PruneRole(role.id)),
+            ));
+        }
+        let count = match prune.count {
+            Some(count) => backcord_iced_kit::i18n::t(if count == 1 {
+                "1 member will be kicked.".to_owned()
+            } else {
+                format!("{count} members will be kicked.")
+            }),
+            None => backcord_iced_kit::i18n::tr("Loading...").to_owned(),
+        };
+        let mut body = column![
+            text(backcord_iced_kit::i18n::tr("Prune Members"))
+                .size(20)
+                .font(BOLD)
+                .color(theme.text),
+            form::heading(theme, backcord_iced_kit::i18n::tr("Last Seen")),
+            days,
+            form::heading(
+                theme,
+                backcord_iced_kit::i18n::tr("Also include members with these roles")
+            ),
+            scroll_view(roles).height(Length::Shrink),
+            text(count).size(14).color(theme.secondary),
+        ]
+        .spacing(12)
+        .padding(16);
+        if let Some(error) = &prune.error {
+            body = body.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
+        }
+        body = body.push(dialog::buttons([
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Cancel"),
+                Kind::Ghost,
+                ready.then(|| member(MemberInput::PruneCancel)),
+            )
+            .into(),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Prune"),
+                Kind::Danger,
+                (ready && prune.count.is_some_and(|count| count > 0))
+                    .then(|| member(MemberInput::PruneConfirm)),
+            )
+            .into(),
+        ]));
+        dialog::panel(
+            theme,
+            scroll_view(body).into(),
+            DIALOG,
+            None,
+            member(MemberInput::PruneCancel),
+        )
     }
 
     /// Select Members by List: the ids or usernames pasted, Find Members,

@@ -66,6 +66,7 @@ pub enum Drop {
     MembersSignals,
     BulkTime,
     BulkHistory,
+    PruneDays,
     InviteAge,
     InviteUses,
     PauseHours,
@@ -374,6 +375,9 @@ fn dialog_cancel(core: Option<&ServerSettings>) -> Option<Event> {
         }
         SettingsPage::Members(page) if page.list.is_some() => {
             Some(Event::Member(MemberInput::ListCancel))
+        }
+        SettingsPage::Members(page) if page.prune.is_some() => {
+            Some(Event::Member(MemberInput::PruneCancel))
         }
         SettingsPage::Invites(page) if page.security.is_some() => {
             Some(Event::Invite(InviteInput::CloseSecurity))

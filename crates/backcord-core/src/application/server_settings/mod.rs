@@ -50,7 +50,7 @@ pub use invites::{InviteInput, InvitesPage, PAUSE_HOURS, SecurityDraft};
 pub use members::{
     BAN_REASONS, BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, MEMBER_DATES,
     MEMBER_JOIN_METHODS, MEMBER_PAGE_SIZES, MEMBER_SIGNALS, MEMBER_SORTS, MEMBERS_CHUNK,
-    MemberFilters, MemberInput, MembersPage, SELECT_LIMIT, list_entries,
+    MemberFilters, MemberInput, MembersPage, PRUNE_DAYS, PruneDialog, SELECT_LIMIT, list_entries,
 };
 pub use ownership::{DeleteAsk, Ownership, OwnershipInput, TransferAsk};
 pub use permissions::{PermissionGroup, PermissionInfo, ROLE_PERMISSIONS};

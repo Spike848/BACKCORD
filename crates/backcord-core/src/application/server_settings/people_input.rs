@@ -1,7 +1,8 @@
 //! What's done on Members and Invites, and what Discord answers.
 
 use super::members::{
-    BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, bulk_notice, list_entries,
+    BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, PRUNE_DAYS, PruneDialog, bulk_notice,
+    list_entries,
 };
 use super::*;
 use crate::chat::{
@@ -62,7 +63,8 @@ impl Application {
             return vec![];
         };
         let sending = page.bulk.as_ref().is_some_and(|dialog| dialog.sending)
-            || page.list.as_ref().is_some_and(|dialog| dialog.finding);
+            || page.list.as_ref().is_some_and(|dialog| dialog.finding)
+            || page.prune.as_ref().is_some_and(|dialog| dialog.pruning);
         if sending && input != MemberInput::BulkCancel {
             return vec![];
         }
@@ -152,7 +154,96 @@ impl Application {
                 }
             }
             MemberInput::ListCancel => page.list = None,
+            MemberInput::PruneOpen => {
+                page.notice = None;
+                let dialog = PruneDialog {
+                    days: PRUNE_DAYS[1],
+                    roles: Vec::new(),
+                    count: None,
+                    pruning: false,
+                    error: None,
+                };
+                let effect = prune(server, &dialog, false);
+                page.prune = Some(dialog);
+                return vec![effect];
+            }
+            MemberInput::PruneDays(_) | MemberInput::PruneRole(_) => {
+                let Some(dialog) = page.prune.as_mut().filter(|dialog| !dialog.pruning) else {
+                    return vec![];
+                };
+                match input {
+                    MemberInput::PruneDays(days) if PRUNE_DAYS.contains(&days) => {
+                        dialog.days = days;
+                    }
+                    MemberInput::PruneRole(role) if grantable.contains(&role) => {
+                        match dialog.roles.iter().position(|known| *known == role) {
+                            Some(at) => {
+                                dialog.roles.remove(at);
+                            }
+                            None => dialog.roles.push(role),
+                        }
+                    }
+                    _ => return vec![],
+                }
+                dialog.count = None;
+                dialog.error = None;
+                return vec![prune(server, dialog, false)];
+            }
+            MemberInput::PruneConfirm => {
+                let Some(dialog) = page.prune.as_mut().filter(|dialog| !dialog.pruning) else {
+                    return vec![];
+                };
+                dialog.pruning = true;
+                dialog.error = None;
+                return vec![prune(server, dialog, true)];
+            }
+            MemberInput::PruneCancel
+                if !page.prune.as_ref().is_some_and(|dialog| dialog.pruning) =>
+            {
+                page.prune = None;
+            }
             _ => {}
+        }
+        vec![]
+    }
+
+    /// Discord counted a prune, or did it: the count shows if it's still
+    /// for what the dialog has; once done, the dialog closes, the page says
+    /// how many went, and the search runs again.
+    pub(in crate::application) fn pruned(
+        &mut self,
+        server: String,
+        days: u8,
+        roles: Vec<String>,
+        done: bool,
+        result: Result<Option<u64>, String>,
+    ) -> Vec<Effect> {
+        let Some((server, page)) = self.members_page(Some(&server)) else {
+            return vec![];
+        };
+        let Some(dialog) = page
+            .prune
+            .as_mut()
+            .filter(|dialog| dialog.days == days && dialog.roles == roles)
+            .filter(|dialog| dialog.pruning == done)
+        else {
+            return vec![];
+        };
+        match result {
+            Ok(count) if done => {
+                page.prune = None;
+                page.notice = Some(match count {
+                    Some(1) => "Pruned 1 member".to_owned(),
+                    Some(count) => format!("Pruned {count} members"),
+                    None => "Pruned".to_owned(),
+                });
+                return vec![members(server, page.again())];
+            }
+            Ok(count) => dialog.count = count,
+            Err(error) => {
+                dialog.pruning = false;
+                dialog.error = Some(error);
+            }
         }
         vec![]
     }
@@ -460,6 +551,15 @@ impl Application {
             page.paused_now(result);
         }
     }
+}
+
+fn prune(server: String, dialog: &PruneDialog, prune: bool) -> Effect {
+    Effect::Backend(Command::Discord(DiscordCommand::Prune {
+        server,
+        days: dialog.days,
+        roles: dialog.roles.clone(),
+        prune,
+    }))
 }
 
 fn members(server: String, query: MembersQuery) -> Effect {

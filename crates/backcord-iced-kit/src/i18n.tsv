@@ -1707,6 +1707,15 @@ Roles updated for {} members	Ruoli aggiornati per {} membri
 Roles updated for {} member, {} failed	Ruoli aggiornati per {} membro, {} non riusciti
 Roles updated for {} members, {} failed	Ruoli aggiornati per {} membri, {} non riusciti
 Role update failed	Aggiornamento dei ruoli non riuscito
+Prune	Elimina
+Last Seen	Ultimo accesso
+Also include members with these roles	Includi anche i membri con questi ruoli
+1 member will be kicked.	Verrà espulso 1 membro.
+{} members will be kicked.	Verranno espulsi {} membri.
+Pruned 1 member	1 membro eliminato
+Pruned {} members	{} membri eliminati
+Pruned	Eliminazione eseguita
+Couldn't prune: {}	Impossibile eliminare i membri: {}
 Select up to 30 members to add to role {}	Seleziona fino a 30 membri da aggiungere al ruolo {}
 ROLES – {}	RUOLI – {}
 {} • applies to all server members	{} • si applica a tutti i membri del server

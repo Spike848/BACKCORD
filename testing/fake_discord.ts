@@ -6854,6 +6854,33 @@ async function api(req: Request, path: string, origin: string): Promise<Response
 // "indexes" the server. Its filters, as the page sends them: `role_ids`
 // (all of them), `guild_joined_at` and `user_id` ranges, `join_source_type`,
 // and `or_query.safety_signals`' timeouts.
+  // Prune Members: GET /guilds/{id}/prune?days=&include_roles= counts the
+  // members holding no role but those included, as if none had been seen
+  // lately, but Alice and the owner, and POST kicks them, sending
+  // GUILD_MEMBER_REMOVE; both take Kick Members and Manage Server.
+  if ((m = path.match(/^\/guilds\/(\d+)\/prune$/)) && (method === "GET" || method === "POST")) {
+    if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
+    if (!aliceMay(1) || !aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    const body: any = method === "POST" ? await req.json().catch(() => ({})) : {};
+    const days = Number(method === "POST" ? body.days : url.searchParams.get("days")) || 7;
+    if (days < 1 || days > 30) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    const included: string[] = method === "POST" ? (body.include_roles ?? []).map(String) : url.searchParams.getAll("include_roles");
+    const owner = guild().owner_id;
+    const inactive = searchable()
+      .map(({ user }) => user)
+      .filter((user) => user.id !== ALICE && user.id !== owner)
+      .filter((user) => (memberRoles.get(user.id) ?? []).every((role) => included.includes(role)));
+    if (method === "POST") {
+      changeMembers(() => {
+        for (const user of inactive) {
+          removed.add(user.id);
+          dispatch("GUILD_MEMBER_REMOVE", { guild_id: GUILD, user: wireUser(user) });
+        }
+      });
+      logAudit(21, null);
+    }
+    return json({ pruned: inactive.length });
+  }
   // Members' bulk ban: POST /guilds/{id}/bulk-ban bans each of `user_ids`
   // as PUT .../bans/{user} does, with Ban Members and Manage Server, and
   // answers with `banned_users` and `failed_users`; banning none is 500000.

@@ -301,7 +301,18 @@ again.
 The page holds the members fetched and those selected, and only the page
 shown has rows and asks for avatars.
 
-Left out, as with the rest of the plan's: Prune, the mod view, the count
+Prune, with Kick Members and Manage Server, opens Discord's Prune Members:
+Last Seen, 1, 7 or 30 days (7 at first), and "Also include members with
+these roles", the roles this account may give. Each change asks `GET
+/guilds/{id}/prune?days=&include_roles=` how many would go, shown as "4
+members will be kicked." once the answer is for what the dialog still
+shows; Prune, while some would, sends `POST /guilds/{id}/prune` with
+`{days, compute_prune_count: true, include_roles}` and the page says
+"Pruned 4 members" and searches again. A server that restricts pruning
+to administrators (`PRUNE_REQUIRES_ADMIN`) refuses otherwise, in
+Discord's words.
+
+Left out, as with the rest of the plan's: the mod view, the count
 of members who joined since the page opened, a custom date range and the
 invite-code search in Join Method, and Show Members In Channel List.
 

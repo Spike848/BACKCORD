@@ -140,12 +140,13 @@ pub use server_settings::{
     EmojiUpload, EngagementPage, ExpressionRules, FILTER_ALL, HIGHEST_VERIFICATION, InviteInput,
     InvitesPage, LEVEL_BOOSTS, ListDialog, MEMBER_DATES, MEMBER_JOIN_METHODS, MEMBER_PAGE_SIZES,
     MEMBER_SIGNALS, MEMBER_SORTS, MEMBERS_CHUNK, MemberFilters, MemberInput, MembersPage, MfaRule,
-    Ownership, OwnershipInput, PAUSE_HOURS, Page as SettingsPage, PermissionGroup, PermissionInfo,
-    PermissionLock, ProfilePage, ROLE_COLORS, ROLE_NAME_LIMIT, ROLE_PERMISSIONS, RoleConfirm,
-    RoleDraft, RoleInput, RoleLock, RoleRules, RoleTab, RolesPage, SELECT_LIMIT, SETUP_TIPS,
-    STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT, SafetyChoice, SafetyPage, SecurityDraft,
-    ServerSettings, SettingsChoice, SettingsText, SettingsToggle, StickerCard, StickerDraft,
-    StickerInput, StickersPage, TransferAsk, WELCOME, WELCOME_STICKER, emoji_name, list_entries,
+    Ownership, OwnershipInput, PAUSE_HOURS, PRUNE_DAYS, Page as SettingsPage, PermissionGroup,
+    PermissionInfo, PermissionLock, ProfilePage, PruneDialog, ROLE_COLORS, ROLE_NAME_LIMIT,
+    ROLE_PERMISSIONS, RoleConfirm, RoleDraft, RoleInput, RoleLock, RoleRules, RoleTab, RolesPage,
+    SELECT_LIMIT, SETUP_TIPS, STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT, SafetyChoice,
+    SafetyPage, SecurityDraft, ServerSettings, SettingsChoice, SettingsText, SettingsToggle,
+    StickerCard, StickerDraft, StickerInput, StickersPage, TransferAsk, WELCOME, WELCOME_STICKER,
+    emoji_name, list_entries,
 };
 pub use slash::{CommandDraft, CommandRow, OptionDraft};
 pub use stage::{CallStage, STAGE_TOPIC_LIMIT, StageInput, StageRole, StageState, TopicEditor};
@@ -5815,6 +5816,13 @@ impl Application {
                 failed,
             } => return self.members_bulk_done(server, action, succeeded, failed),
             Event::MembersListed { server, result } => self.members_listed(server, result),
+            Event::Pruned {
+                server,
+                days,
+                roles,
+                prune,
+                result,
+            } => return self.pruned(server, days, roles, prune, result),
             Event::InvitesLoaded { server, result } => self.invites_loaded(server, result),
             Event::InviteRevoked {
                 server,

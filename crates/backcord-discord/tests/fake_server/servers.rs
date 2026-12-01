@@ -1124,6 +1124,19 @@ async fn lists_members_and_invites_as_discords_client_does() {
     assert_eq!(banned, std::slice::from_ref(&dave));
     assert!(discord.bulk_ban(guild, &[dave], 0, "").await.is_err());
     post_control(server, "/_control/members-reset", "");
+    // Prune Members: the count, more with a role included, and the prune.
+    let roles = discord.roles_page(guild).await.unwrap().roles;
+    let count = discord.prune_count(guild, 7, &[]).await.unwrap();
+    let every: Vec<String> = roles.iter().map(|role| role.id.clone()).collect();
+    let with_roles = discord.prune_count(guild, 7, &every).await.unwrap();
+    assert!(with_roles > count, "{count} then {with_roles}");
+    assert_eq!(
+        discord.prune(guild, 30, &every).await.unwrap(),
+        Some(with_roles)
+    );
+    assert_eq!(discord.prune_count(guild, 7, &every).await.unwrap(), 0);
+    assert!(discord.prune_count(guild, 31, &[]).await.is_err());
+    post_control(server, "/_control/members-reset", "");
     // A chunk at a time, after the last member of the one before.
     post_control(server, "/_control/members", r#"{"count": 260}"#);
     let (first, total) = search(json!({"or_query": {}, "and_query": {}, "limit": 250})).await;

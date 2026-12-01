@@ -72,6 +72,22 @@ pub const BAN_REASONS: [&str; 4] = [
     "Other",
 ];
 
+/// How long members may have gone unseen for Prune Members to kick them,
+/// in days.
+pub const PRUNE_DAYS: [u8; 3] = [1, 7, 30];
+
+/// Prune Members' dialog: how long unseen, the roles whose holders count
+/// too, and how many Discord says it would kick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PruneDialog {
+    pub days: u8,
+    pub roles: Vec<String>,
+    /// Discord's count for these, once it answers.
+    pub count: Option<u64>,
+    pub pruning: bool,
+    pub error: Option<String>,
+}
+
 /// What's done to the members selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BulkKind {
@@ -125,6 +141,12 @@ pub enum MemberInput {
     ListFind,
     ListSelect,
     ListCancel,
+    /// Prune Members' dialog, its days and roles, and pruning.
+    PruneOpen,
+    PruneDays(u8),
+    PruneRole(String),
+    PruneConfirm,
+    PruneCancel,
 }
 
 /// Members' filters as chosen.
@@ -235,6 +257,7 @@ pub struct MembersPage {
     pub selected: Vec<ListedMember>,
     pub bulk: Option<BulkDialog>,
     pub list: Option<ListDialog>,
+    pub prune: Option<PruneDialog>,
     /// What the last action on the selection came to, in Discord's words.
     pub notice: Option<String>,
 }
@@ -256,6 +279,7 @@ impl MembersPage {
             selected: Vec::new(),
             bulk: None,
             list: None,
+            prune: None,
             notice: None,
         };
         page.take(&MembersQuery::default(), members, total);

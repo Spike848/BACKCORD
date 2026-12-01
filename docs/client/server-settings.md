@@ -60,7 +60,7 @@ dialog over the page, then the settings.
   and staying open while ticked, and Clear; a box begins each row and the
   headings, and with members selected a bar over the headings holds how
   many and Discord's actions, each opening its dialog over the settings,
-  as Select by List's does; Escape closes them first. What the last
+  as Select by List's and Prune's do; Escape closes them first. What the last
   action came to shows over the list. The footer: the page size, how many
   in all, and the pager.
 - Invites: Pause or Enable Invites (Security Actions: how long, invites,

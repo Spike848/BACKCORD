@@ -4174,6 +4174,15 @@ pub enum DiscordCommand {
         users: Vec<String>,
         action: BulkAction,
     },
+    /// How many members a prune of those not seen for `days` would kick,
+    /// counting those holding only `roles` too, or with `prune` kick
+    /// them; [`Event::Pruned`] follows.
+    Prune {
+        server: String,
+        days: u8,
+        roles: Vec<String>,
+        prune: bool,
+    },
     /// Find the members a list names, by id or username, as Select by
     /// List does; [`Event::MembersListed`] follows.
     MembersByList {
@@ -6034,6 +6043,14 @@ pub enum Event {
         action: BulkAction,
         succeeded: usize,
         failed: usize,
+    },
+    /// How many [`DiscordCommand::Prune`] counted, or kicked, or why not.
+    Pruned {
+        server: String,
+        days: u8,
+        roles: Vec<String>,
+        prune: bool,
+        result: Result<Option<u64>, String>,
     },
     /// What [`DiscordCommand::MembersByList`] found, or why not.
     MembersListed {

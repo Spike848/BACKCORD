@@ -385,7 +385,9 @@ impl<'a> View<'a> {
         .width(SORT)
         .height(HEAD_HEIGHT)
         .view(self.cx.look);
-        let head = row![
+        // Discord's prune takes Kick Members and Manage Server.
+        let prunes = app.may(&core.server, Permission::Kick) && join_method;
+        let mut head = row![
             container(
                 text(if page.searched() {
                     backcord_iced_kit::i18n::tr("Search Results")
@@ -408,6 +410,14 @@ impl<'a> View<'a> {
         ]
         .spacing(12)
         .align_y(Alignment::Center);
+        if prunes {
+            head = head.push(action(
+                theme,
+                backcord_iced_kit::i18n::tr("Prune"),
+                Kind::Danger,
+                Some(member(MemberInput::PruneOpen)),
+            ));
+        }
         let mut cells = vec![super::selection::tick(
             self,
             page.page_selected(),

@@ -53,6 +53,45 @@ pub(super) fn command(
             by_list(discord, events, server, entries);
             return None;
         }
+        Command::Discord(DiscordCommand::Prune {
+            server,
+            days,
+            roles,
+            prune,
+        }) => {
+            let Some((discord, guild)) = discord.ok().zip(discord::parse_server(&server)) else {
+                let _ = events.send(Event::Pruned {
+                    server,
+                    days,
+                    roles,
+                    prune,
+                    result: Err(NOT_DISCORD.to_owned()),
+                });
+                return None;
+            };
+            let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+            tokio::spawn(async move {
+                let result = if prune {
+                    discord
+                        .stepping_up(|| discord.prune(&guild, days, &roles))
+                        .await
+                } else {
+                    discord.prune_count(&guild, days, &roles).await.map(Some)
+                }
+                .map_err(|error| {
+                    tracing::info!(error = format!("{error:#}"), "Discord didn't prune");
+                    format!("Couldn't prune: {error}")
+                });
+                let _ = events.send(Event::Pruned {
+                    server,
+                    days,
+                    roles,
+                    prune,
+                    result,
+                });
+            });
+            return None;
+        }
         other => other,
     };
     let (server, work) = match command {
