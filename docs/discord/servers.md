@@ -489,10 +489,24 @@ server with none.
   creator's name when an update leaves them out, and with
   GUILD_SCHEDULED_EVENT_USER_ADD and _REMOVE, which move the count and,
   for this account, its interest; one occurrence's of a recurring event,
-  with an exception id, isn't counted.
+  with an exception id, isn't counted, but this account's own answer for
+  the occurrence the event shows is kept (`ScheduledEvent::occurrence`:
+  interested in it alone, or not interested in it though in the series),
+  from those events and from the subscriptions' `response` and
+  `guild_scheduled_event_exception_id`. An occurrence's id is the
+  snowflake of its start; an update that moves the start drops the answer.
 - Interested is the event link's `PUT` or `DELETE
   /guilds/{id}/scheduled-events/{event}/users/@me`; the button changes
-  once USER_ADD or _REMOVE comes back.
+  once USER_ADD or _REMOVE comes back. On a recurring event, it and Mark
+  as Not Interested (shown on an event this account is interested in)
+  open Discord's RSVP picker, "I am interested in..." or "I am not
+  interested in...", with Only this event and All events in this series.
+  The series is the call above; this event alone is `PUT` (with
+  `response` 1 or 0) or `DELETE
+  /guilds/{id}/scheduled-events/{event}/{occurrence}/users/@me`, the
+  `DELETE` where this event's answer comes back to the series'. All events
+  also drops this event's own answer. On a single event, Mark as Not
+  Interested takes the interest back.
 - "N interested" opens Who's interested: `GET
   /guilds/{id}/scheduled-events/{event}/users?limit=100&with_member=true`,
   each person by their server nickname, display name or username, with
@@ -537,6 +551,29 @@ with Create Events, as Discord allows.
   ended or canceled event leaves the list with its UPDATE.
 
 Covers are asked for only while the dialog shows them, at 512 px.
+
+The host of an event in a voice or stage channel (one who may manage it,
+as above) sees Discord's prompt in the server's channel list, under the
+events row, from 15 minutes before it starts until it does: "Upcoming
+Event: \"{name}\"" before its time, "Start Event: \"{name}\"" once it has
+come, "Scheduled for" its start, and Start Event, the `PATCH` with
+`status` 2. Its cross puts it away until BACKCORD restarts. While the
+open server has such an event, the list looks again every 30 seconds
+(`sidebar::awaits_prompt`). An event somewhere else starts by itself.
+
+Leaving the voice or stage channel of an event under way that this
+account may manage asks "Do you want to also end the event?" ("If no one
+is in the channel, the event will automatically end once it feels
+lonely."): Yes, end the event sends `status` 3 and leaves, No, just
+disconnect leaves, Escape stays (`AppState::end_event`).
+
+When an event this account is interested in (or in the occurrence it
+shows) starts, a desktop notification says so as Discord's: "Your event
+is starting in {server}", with "\"{topic}\" with {host}. Join in!" for one
+in a channel and "\"{topic}\". Join in!" otherwise. It shows while
+BACKCORD is in front too, and not in Do Not Disturb; a click opens the
+event's channel. BACKCORD sees the start in GUILD_SCHEDULED_EVENT_UPDATE,
+so it tells of events in the servers it has, as it runs.
 
 ## A chat's first message
 

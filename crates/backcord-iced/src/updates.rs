@@ -110,6 +110,7 @@ fn announce_update(app: &mut App, offered: Option<desktop::Offered>) {
                 mention: false,
                 relationship: false,
                 friend: None,
+                event: false,
             },
             true,
         );

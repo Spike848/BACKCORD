@@ -775,7 +775,14 @@ impl App {
         // Relationship Notifier's come in English, and tell of what shows
         // nowhere else but the inbox, so they notify in front too.
         // So does a friend request's.
-        let alert = if alert.relationship || alert.friend.is_some() {
+        // An awaited event's start, too, translated whole.
+        let alert = if alert.event {
+            Alert {
+                title: backcord_iced_kit::i18n::t(&alert.title),
+                body: backcord_iced_kit::i18n::t(&alert.body),
+                ..alert
+            }
+        } else if alert.relationship || alert.friend.is_some() {
             Alert {
                 body: backcord_iced_kit::i18n::t(&alert.body),
                 ..alert
@@ -804,7 +811,7 @@ impl App {
             task = window::request_user_attention(id, Some(window::UserAttention::Informational));
         }
         if prefs.notifications.unwrap_or(true)
-            && (!focused || alert.relationship)
+            && (!focused || alert.relationship || alert.event)
             && let Some(notifier) = &self.shell.notifier
         {
             notifier.show(alert, true);

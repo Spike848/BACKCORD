@@ -4588,6 +4588,21 @@ Delete Event	Elimina evento
 Save Event	Salva evento
 Plan something for the server: a game night, a stage talk, a meetup.	Organizza qualcosa per il server: una serata di giochi, un talk sul palco, un incontro.
 Interested ✓	Mi interessa ✓
+Mark as Not Interested	Segna come Non mi interessa
+I am interested in...	Mi interessa...
+I am not interested in...	Non mi interessa...
+Only this event	Solo questo evento
+All events in this series	Tutti gli eventi di questa serie
+Do you want to also end the event?	Vuoi terminare anche l'evento?
+If no one is in the channel, the event will automatically end once it feels lonely.	Se nel canale non c'è nessuno, l'evento terminerà automaticamente quando si sentirà solo.
+No, just disconnect	No, disconnettiti e basta
+Yes, end the event	Sì, termina l'evento
+Upcoming Event: "{}"	Evento in arrivo: "{}"
+Start Event: "{}"	Avvia evento: "{}"
+Scheduled for {}	Programmato per le {}
+Your event is starting in {}	Il tuo evento sta per iniziare in {}
+"{}" with {}. Join in!	"{}" con {}. Unisciti!
+"{}". Join in!	"{}". Unisciti!
 Share	Condividi
 End Event	Termina evento
 Start Event	Avvia evento

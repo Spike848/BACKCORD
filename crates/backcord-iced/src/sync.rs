@@ -132,7 +132,7 @@ pub fn lists_key(state: &backcord_core::application::AppState, theme: &str) -> u
 impl App {
     /// Makes the rail, the sidebar, the header and the history's edge
     /// again, keeping each that comes out the same.
-    fn make_lists(&mut self) {
+    pub(crate) fn make_lists(&mut self) {
         let state = self.client.state();
         let rail = rail(state, &self.layout.open_folders);
         if self.rail.items != rail {

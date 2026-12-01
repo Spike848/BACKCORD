@@ -509,6 +509,58 @@ fn a_servers_top_shows_its_boost_goal_and_events_as_discords_does() {
 }
 
 #[test]
+fn a_recurring_events_interest_asks_which_events_and_a_leaving_host_whether_to_end_it() {
+    let (mut app, _folder) = discord_server(0, |server, _| {
+        server.events = std::sync::Arc::new(ready::scheduled_events(&serde_json::json!([
+            {"id": "1", "name": "Movie night", "status": 1,
+             "scheduled_start_time": "2030-11-14T20:00:00+00:00",
+             "entity_metadata": {"location": "Lounge"},
+             "recurrence_rule": {"frequency": 2, "interval": 1, "by_weekday": [3]}},
+        ])));
+    });
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    let _ = app.sync();
+    interact(&mut app, |ui| {
+        ui.click("1 Event").expect("the events row");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Interested").expect("the Interested button");
+    });
+    for words in [
+        "I am interested in...",
+        "Only this event",
+        "All events in this series",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("the picker's Cancel");
+    });
+    assert!(shows(&app, "Movie night") && !shows(&app, "Only this event"));
+    app.client.dispatch(Action::Events(
+        backcord_core::application::EventsAction::Close,
+    ));
+    // A host leaving their event under way is asked, as on Discord.
+    app.client.app.state.end_event = Some(backcord_core::application::EndEventAsk {
+        server: SERVER.into(),
+        event: "1".into(),
+    });
+    let _ = app.sync();
+    for words in [
+        "Do you want to also end the event?",
+        "No, just disconnect",
+        "Yes, end the event",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("No, just disconnect").expect("the answer");
+    });
+    assert!(app.client.state().end_event.is_none());
+}
+
+#[test]
 fn a_community_without_events_says_so_and_a_server_without_a_bar_shows_none() {
     // Only a member who may create events is offered the row.
     let (mut plain, _plain_folder) = discord_server(0, |server, _| {

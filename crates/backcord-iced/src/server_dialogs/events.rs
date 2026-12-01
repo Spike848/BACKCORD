@@ -8,7 +8,7 @@
 use backcord_core::{
     application::{
         AppState, EVENT_EXTERNAL, EVENT_STAGE, EVENT_VOICE, EventField, EventForm, EventsAction,
-        EventsDialog, EventsPage,
+        EventsDialog, EventsPage, RsvpAsk,
     },
     chat::{EventRepeat, ServerEvent},
 };
@@ -33,6 +33,8 @@ use crate::{
 
 /// The dialog's width, and how tall its list gets before it scrolls.
 const WIDTH: f32 = 520.0;
+/// The RSVP picker's width, as Discord's small question.
+const RSVP_WIDTH: f32 = 400.0;
 const LIST_HEIGHT: f32 = 460.0;
 /// A cover's size on a card: Discord's 2.5 by 1, the card's width.
 const COVER_WIDTH: f32 = WIDTH - 72.0;
@@ -78,6 +80,9 @@ impl<'a> View<'a> {
         let dialog = self.cx.state.events_dialog.as_ref()?;
         let theme = self.cx.look.theme;
         let close = act(EventsAction::Close);
+        if let Some(ask) = &dialog.rsvp {
+            return Some(self.rsvp_picker(dialog, ask));
+        }
         let mut body = match &dialog.page {
             EventsPage::List => self.events_list(dialog),
             EventsPage::Users { event, people } => {
@@ -288,15 +293,16 @@ impl<'a> View<'a> {
         let marking = dialog.marking.as_deref() == Some(event.id.as_str());
         let guild = dialog.guild();
         let link = format!("https://discord.com/events/{guild}/{}", event.id);
+        let interested = event.interested_here();
         let mut acts = row![
             action(
                 theme,
-                if event.mine {
+                if interested {
                     tr("Interested ✓")
                 } else {
                     tr("Interested")
                 },
-                if event.mine {
+                if interested {
                     Kind::Primary
                 } else {
                     Kind::Plain
@@ -318,6 +324,14 @@ impl<'a> View<'a> {
         ]
         .spacing(6)
         .align_y(Alignment::Center);
+        if interested {
+            acts = acts.push(action(
+                theme,
+                tr("Mark as Not Interested"),
+                Kind::Ghost,
+                (!marking).then(|| act(EventsAction::NotInterested(event.id.clone()))),
+            ));
+        }
         if self.cx.app.may_manage_event(&dialog.server, event) {
             let busy = dialog.busy;
             let id = || event.id.clone();
@@ -362,6 +376,85 @@ impl<'a> View<'a> {
             .width(Length::Fill)
             .style(move |_| rounded(sunken, 8))
             .into()
+    }
+
+    /// "Do you want to also end the event?", as Discord asks a host who
+    /// leaves the channel of their event under way.
+    pub(super) fn end_event_view(self) -> Option<Element<'a, Message>> {
+        self.cx.state.end_event.as_ref()?;
+        let theme = self.cx.look.theme;
+        let close = act(EventsAction::EndOnLeave(None));
+        let body = vec![
+            self.cx
+                .look
+                .dialog_head(tr("Do you want to also end the event?"), close.clone()),
+            form::note(
+                theme,
+                tr(
+                    "If no one is in the channel, the event will automatically end once it feels lonely.",
+                ),
+            ),
+            buttons(vec![
+                action(
+                    theme,
+                    tr("No, just disconnect"),
+                    Kind::Ghost,
+                    Some(act(EventsAction::EndOnLeave(Some(false)))),
+                )
+                .into(),
+                action(
+                    theme,
+                    tr("Yes, end the event"),
+                    Kind::Danger,
+                    Some(act(EventsAction::EndOnLeave(Some(true)))),
+                )
+                .into(),
+            ]),
+        ];
+        Some(self.cx.look.framed(body, RSVP_WIDTH, close))
+    }
+
+    /// Discord's RSVP picker for a recurring event: "I am interested
+    /// in..." or "I am not interested in...", then only this event or all
+    /// events in the series.
+    fn rsvp_picker(self, dialog: &'a EventsDialog, ask: &RsvpAsk) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let close = act(EventsAction::Rsvp(None));
+        let name = events_of(self.cx.state, dialog)
+            .iter()
+            .find(|known| known.id == ask.event)
+            .map_or("", |known| known.name.as_str());
+        let choice = |label: &'static str, series: bool| -> Element<'a, Message> {
+            action(
+                theme,
+                tr(label),
+                Kind::Plain,
+                Some(act(EventsAction::Rsvp(Some(series)))),
+            )
+            .wide(40.0)
+            .into()
+        };
+        let body = vec![
+            self.cx.look.dialog_head(
+                if ask.interested {
+                    tr("I am interested in...")
+                } else {
+                    tr("I am not interested in...")
+                },
+                close.clone(),
+            ),
+            form::note(theme, name.to_owned()),
+            column![
+                choice("Only this event", false),
+                choice("All events in this series", true),
+            ]
+            .spacing(8)
+            .into(),
+            buttons(vec![
+                action(theme, tr("Cancel"), Kind::Ghost, Some(close.clone())).into(),
+            ]),
+        ];
+        self.cx.look.framed(body, RSVP_WIDTH, close)
     }
 
     /// Who's interested in an event.

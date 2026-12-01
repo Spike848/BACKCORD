@@ -355,6 +355,12 @@ pub struct ScheduledEvent {
     /// How it repeats, from its `recurrence_rule`.
     #[serde(default)]
     pub repeat: crate::scheduled_event::Repeat,
+    /// This account's own answer for the occurrence a recurring event
+    /// shows (the one at `start`): interested in it alone, or not
+    /// interested in it while interested in the series; none while it
+    /// follows the series.
+    #[serde(default)]
+    pub occurrence: Option<bool>,
 }
 
 /// An event happening in a stage channel, a voice channel, or somewhere
@@ -400,6 +406,7 @@ impl ScheduledEvent {
                 .or_else(|| value["creator"]["username"].as_str())
                 .map(str::to_owned),
             repeat: crate::scheduled_event::Repeat::parse(&value["recurrence_rule"]),
+            occurrence: None,
         })
     }
 
@@ -859,6 +866,10 @@ impl Server {
                 event.interested = known.interested;
             }
             event.mine = known.mine;
+            // The answer for an occurrence holds while it's the one shown.
+            if known.start == event.start {
+                event.occurrence = known.occurrence;
+            }
             if event.creator.is_none() {
                 event.creator.clone_from(&known.creator);
             }
@@ -927,6 +938,23 @@ impl Server {
         if me {
             event.mine = added;
         }
+        true
+    }
+
+    /// This account answered for one occurrence of a recurring event, by
+    /// its exception id, as GUILD_SCHEDULED_EVENT_USER_ADD or _REMOVE with
+    /// a `guild_scheduled_event_exception_id` says: interested or not in
+    /// it, or back to following the series (none). Whether it's the
+    /// occurrence the event shows, and changed.
+    pub fn event_occurrence(&mut self, event: &str, exception: &str, answer: Option<bool>) -> bool {
+        let Some(at) = self.events.iter().position(|known| {
+            known.id == event
+                && crate::scheduled_event::occurrence_id(&known.start).as_deref() == Some(exception)
+                && known.occurrence != answer
+        }) else {
+            return false;
+        };
+        Arc::make_mut(&mut self.events)[at].occurrence = answer;
         true
     }
 

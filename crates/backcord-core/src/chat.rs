@@ -673,6 +673,27 @@ pub struct ServerEvent {
     pub creator_id: Option<String>,
     pub creator: Option<String>,
     pub repeat: EventRepeat,
+    /// This account's own answer for the occurrence a recurring event
+    /// shows: interested in it alone, or not interested in it though in
+    /// the series; none while it follows the series.
+    pub occurrence: Option<bool>,
+}
+
+impl ServerEvent {
+    /// Whether this account is interested in what the event shows: the
+    /// occurrence of a recurring one, or the event.
+    pub fn interested_here(&self) -> bool {
+        self.occurrence.unwrap_or(self.mine)
+    }
+
+    /// The id Discord gives the occurrence a recurring event shows: the
+    /// snowflake of its start, as its answers for one occurrence use.
+    pub fn occurrence_id(&self) -> String {
+        /// Discord's epoch, the first second of 2015, in Unix seconds.
+        const DISCORD_EPOCH: i64 = 1_420_070_400;
+        let ms = u64::try_from(self.start.saturating_sub(DISCORD_EPOCH)).unwrap_or_default() * 1000;
+        (ms << 22).to_string()
+    }
 }
 
 /// How an event repeats, as Discord's Event Frequency offers it: never,
@@ -3394,6 +3415,23 @@ pub enum EventsCommand {
         guild: String,
         event: String,
     },
+    /// Answer for a recurring event, step by step: for its series or the
+    /// occurrence it shows. [`EventsAnswer::Rsvp`] follows.
+    Rsvp {
+        guild: String,
+        event: String,
+        steps: Vec<RsvpStep>,
+    },
+}
+
+/// One answer an RSVP picker sends, as Discord's client sends it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RsvpStep {
+    /// Interested in the whole series, or no longer.
+    Series(bool),
+    /// For one occurrence, by its id: interested in it, not interested in
+    /// it, or no answer of its own (none).
+    Occurrence { id: String, answer: Option<bool> },
 }
 
 /// What the event form makes or changes an event into.
@@ -3431,6 +3469,11 @@ pub enum EventsAnswer {
     Changed {
         guild: String,
         event: Option<String>,
+        result: Result<(), String>,
+    },
+    /// The RSVP picker's answer went, or why it didn't.
+    Rsvp {
+        event: String,
         result: Result<(), String>,
     },
 }
@@ -7490,6 +7533,10 @@ pub struct Alert {
     /// A friend request someone sent this account, by their user id: its
     /// notification offers Accept and Ignore.
     pub friend: Option<String>,
+    /// An event this account is interested in started: the window
+    /// translates its English title and body, and shows it while
+    /// BACKCORD is in front too.
+    pub event: bool,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

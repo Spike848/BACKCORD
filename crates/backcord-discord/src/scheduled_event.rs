@@ -3,7 +3,9 @@
 //! `GET /guilds/{guild}/scheduled-events/{event}`, reads this account's
 //! subscriptions with `GET /users/@me/scheduled-events`, and subscribes
 //! or unsubscribes with `PUT` or `DELETE` on
-//! `/guilds/{guild}/scheduled-events/{event}/users/@me`; see
+//! `/guilds/{guild}/scheduled-events/{event}/users/@me`, or, for one
+//! occurrence of a recurring event, on
+//! `/guilds/{guild}/scheduled-events/{event}/{occurrence}/users/@me`; see
 //! https://docs.discord.food/resources/guild-scheduled-event.
 
 use serde_json::Value;
@@ -11,8 +13,33 @@ use serde_json::Value;
 /// An event that hasn't started yet, and one going on now.
 const SCHEDULED: u64 = 1;
 const ACTIVE: u64 = 2;
-/// The response of a subscription the Interested button makes.
+/// The response of a subscription the Interested button makes, and of an
+/// occurrence marked Not Interested.
 pub const INTERESTED: u64 = 1;
+pub const UNINTERESTED: u64 = 0;
+/// Discord's epoch, the first second of 2015, in Unix milliseconds.
+const DISCORD_EPOCH: u64 = 1_420_070_400_000;
+
+/// The id of the occurrence of a recurring event that starts at `start`
+/// (as Discord writes times): the snowflake of that time, which Discord's
+/// exceptions and the answers for one occurrence use.
+pub fn occurrence_id(start: &str) -> Option<String> {
+    let ms = crate::message::iso_ms(start)?;
+    Some((ms.checked_sub(DISCORD_EPOCH)? << 22).to_string())
+}
+
+/// This account's own answer for one occurrence of the event `id`, by
+/// the occurrence's id, among its subscriptions: interested in it or not.
+pub fn occurrence_answer(subscriptions: &Value, id: &str, occurrence: &str) -> Option<bool> {
+    subscriptions
+        .as_array()?
+        .iter()
+        .find(|subscription| {
+            subscription["guild_scheduled_event_id"].as_str() == Some(id)
+                && subscription["guild_scheduled_event_exception_id"].as_str() == Some(occurrence)
+        })
+        .map(|subscription| subscription["response"].as_u64() != Some(UNINTERESTED))
+}
 
 /// What a scheduled event shows from its link, from
 /// `GET /guilds/{guild}/scheduled-events/{event}` with its user count.
@@ -92,7 +119,8 @@ pub fn interested_in(subscriptions: &Value, id: &str) -> bool {
 }
 
 /// A server's events from `GET /guilds/{guild}/scheduled-events`, with
-/// whether this account is interested in each from its subscriptions.
+/// whether this account is interested in each from its subscriptions, and
+/// in the occurrence a recurring one shows.
 pub fn listed(list: &Value, subscriptions: &Value) -> Vec<crate::ready::ScheduledEvent> {
     list.as_array()
         .into_iter()
@@ -100,6 +128,11 @@ pub fn listed(list: &Value, subscriptions: &Value) -> Vec<crate::ready::Schedule
         .filter_map(crate::ready::ScheduledEvent::parse)
         .map(|mut event| {
             event.mine = interested_in(subscriptions, &event.id);
+            if event.repeat != Repeat::Never {
+                event.occurrence = occurrence_id(&event.start).and_then(|occurrence| {
+                    occurrence_answer(subscriptions, &event.id, &occurrence)
+                });
+            }
             event
         })
         .collect()
@@ -307,6 +340,31 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert!(!events[0].mine && events[1].mine);
         assert_eq!(events[0].interested, 3);
+    }
+
+    #[test]
+    fn an_occurrence_is_its_starts_snowflake_with_its_own_answer() {
+        // 2015-01-01T00:00:01Z is a second after Discord's epoch.
+        assert_eq!(
+            occurrence_id("2015-01-01T00:00:01+00:00").as_deref(),
+            Some((1000u64 << 22).to_string().as_str())
+        );
+        assert_eq!(occurrence_id("2014-12-31T00:00:00+00:00"), None);
+        let start = "2030-01-01T10:00:00+00:00";
+        let occurrence = occurrence_id(start).unwrap();
+        let rule = json!({"frequency": 2, "interval": 1, "by_weekday": [1]});
+        let list = json!([
+            {"id": "1", "name": "A", "scheduled_start_time": start, "status": 1, "recurrence_rule": rule},
+            {"id": "2", "name": "B", "scheduled_start_time": start, "status": 1, "recurrence_rule": rule},
+        ]);
+        let own = json!([
+            {"guild_scheduled_event_id": "1", "user_id": "9", "response": 1},
+            {"guild_scheduled_event_id": "1", "guild_scheduled_event_exception_id": occurrence, "user_id": "9", "response": 0},
+            {"guild_scheduled_event_id": "2", "guild_scheduled_event_exception_id": occurrence, "user_id": "9", "response": 1},
+        ]);
+        let events = listed(&list, &own);
+        assert_eq!((events[0].mine, events[0].occurrence), (true, Some(false)));
+        assert_eq!((events[1].mine, events[1].occurrence), (false, Some(true)));
     }
 
     #[test]

@@ -193,6 +193,7 @@ impl Application {
                         mention: false,
                         relationship: false,
                         friend: None,
+                        event: false,
                     }));
                 }
             }
@@ -634,6 +635,7 @@ impl Application {
                         mention: false,
                         relationship: false,
                         friend: Some(request.user_id.clone()),
+                        event: false,
                     })
                     .map(Effect::Notify)
                     .collect();

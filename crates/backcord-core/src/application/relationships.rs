@@ -142,6 +142,7 @@ impl Application {
             mention: false,
             relationship: true,
             friend: None,
+            event: false,
         }
     }
 

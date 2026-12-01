@@ -140,7 +140,8 @@ pub use security::{
 };
 pub use server_events::{
     EVENT_DESCRIPTION_LIMIT, EVENT_EXTERNAL, EVENT_LOCATION_LIMIT, EVENT_NAME_LIMIT, EVENT_STAGE,
-    EVENT_VOICE, EventField, EventForm, EventsAction, EventsDialog, EventsPage, local_date_time,
+    EVENT_UPCOMING, EVENT_VOICE, EndEventAsk, EventField, EventForm, EventsAction, EventsDialog,
+    EventsPage, RsvpAsk, local_date_time,
 };
 pub use server_settings::{
     ADD_MEMBERS_LIMIT, AFK_TIMEOUTS, AUDIT_ACTIONS, AUDIT_PAGE, AUTOMOD_PRESETS, AUTOMOD_TIMEOUTS,
@@ -667,6 +668,11 @@ pub struct AppState {
     /// Asks about a channel that can't be dragged, as Discord's client
     /// does for a pinned one or while only the channels followed show.
     pub reorder_ask: Option<ReorderAsk>,
+    /// "Do you want to also end the event?", asked of a host leaving the
+    /// channel of their event under way.
+    pub end_event: Option<EndEventAsk>,
+    /// The events whose host's prompt in the channel list was put away.
+    pub event_prompts_dismissed: Vec<String>,
     /// The Discord server viewed as some of its roles, from a role's menu
     /// on Roles, until the bar's Back to Roles Settings.
     pub view_as: Option<ViewAs>,
@@ -1256,6 +1262,7 @@ impl AppState {
             || self.reactions.is_some()
             || self.add_people.is_some()
             || self.switch_voice.is_some()
+            || self.end_event.is_some()
             || self.viewer.is_some()
     }
 
@@ -5619,6 +5626,7 @@ impl Application {
             mention,
             relationship: false,
             friend: None,
+            event: false,
         }
     }
 
@@ -5742,7 +5750,9 @@ impl Application {
             Event::Discord(snapshot) => {
                 self.discord_real = Some(Arc::clone(&snapshot));
                 let snapshot = self.viewed_as(snapshot);
+                let awaited = self.awaited_events();
                 let mut effects = self.show_snapshot(snapshot);
+                effects.extend(self.started_events(&awaited));
                 effects.extend(self.ask_bookmarks());
                 effects.extend(self.send_pending_voice());
                 return effects;

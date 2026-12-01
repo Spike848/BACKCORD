@@ -98,6 +98,9 @@ pub enum SideRow {
     Events {
         label: String,
     },
+    /// Under it, the prompt Discord shows an event's host: "Upcoming
+    /// Event" or "Start Event", with Start Event.
+    EventPrompt(EventPrompt),
     /// Channels & Roles, as a row at the list's top: the server's
     /// onboarding questions to answer again.
     ChannelsRoles,
@@ -137,6 +140,7 @@ impl SideRow {
             SideRow::DmHeading => "dm-heading".into(),
             SideRow::Banner => "banner".into(),
             SideRow::Events { .. } => "events".into(),
+            SideRow::EventPrompt(prompt) => format!("event-prompt:{}", prompt.event),
             SideRow::ChannelsRoles => "channels-roles".into(),
             SideRow::Browse { .. } => "browse".into(),
             SideRow::Pinned => "pinned".into(),
@@ -155,6 +159,7 @@ impl SideRow {
             SideRow::DmHeading => 40.0,
             SideRow::Banner => super::BANNER - GAP,
             SideRow::Events { .. } => 6.0 + ROW,
+            SideRow::EventPrompt(_) => EVENT_PROMPT,
             SideRow::ChannelsRoles => ROW,
             SideRow::Browse { .. } => 6.0 + ROW + 6.0,
             SideRow::Pinned => 36.0,
@@ -200,6 +205,9 @@ pub struct SideHeader {
     /// How many scheduled events it has, while the events row shows: while
     /// it has some, or this account may schedule one, as Discord's.
     pub events: Option<usize>,
+    /// The host's prompt for their event about to start, under the
+    /// events row.
+    pub prompt: Option<EventPrompt>,
     /// Channels & Roles shows under the events: the server has its
     /// onboarding questions to answer again, as its menu's Channels & Roles.
     pub channels_roles: bool,
@@ -225,9 +233,43 @@ pub fn side_header(app: &Application) -> SideHeader {
                 events: (!server.events.is_empty() || app.may(id, Permission::CreateEvents))
                     .then_some(server.events.len()),
                 channels_roles: app.header_choices(id).contains(&MenuChoice::ChannelsRoles),
+                prompt: event_prompt(app, id),
             }),
         Navigation::DirectMessages => SideHeader::default(),
     }
+}
+
+/// The prompt for an event of its host's about to start, as Discord's:
+/// its id, its name, when it's scheduled (on this computer's clock), and
+/// whether its time has come.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventPrompt {
+    pub event: String,
+    pub name: String,
+    pub when: String,
+    pub due: bool,
+}
+
+/// The prompt's height, its gap included.
+const EVENT_PROMPT: f32 = 6.0 + 100.0;
+
+/// The host's prompt in a server's list, now.
+fn event_prompt(app: &Application, server: &str) -> Option<EventPrompt> {
+    let now = i64::try_from(backcord_core::clock::now_ms() / 1000).unwrap_or_default();
+    let (event, due) = app.event_prompt(server, now)?;
+    let (_, when) = backcord_core::application::local_date_time(event.start);
+    Some(EventPrompt {
+        event: event.id.clone(),
+        name: event.name.clone(),
+        when,
+        due,
+    })
+}
+
+/// Whether a server's list may come to show a host's prompt, so it looks
+/// again now and then: one of their events in a channel hasn't started.
+pub fn awaits_prompt(app: &Application, server: &str) -> bool {
+    app.event_prompt(server, i64::MAX / 2).is_some()
 }
 
 /// The name Discord gives a channel or category it obfuscates, one this
@@ -682,6 +724,9 @@ pub fn lead_rows(head: &SideHeader) -> Vec<SideRow> {
             count => backcord_iced_kit::i18n::t(format!("{count} Events")),
         };
         rows.push(SideRow::Events { label });
+    }
+    if let Some(prompt) = &head.prompt {
+        rows.push(SideRow::EventPrompt(prompt.clone()));
     }
     if head.channels_roles {
         rows.push(SideRow::ChannelsRoles);

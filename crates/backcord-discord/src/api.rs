@@ -2839,6 +2839,32 @@ impl Api {
         self.empty(request).await
     }
 
+    /// Answers for one occurrence of a recurring event, by its id
+    /// ([`scheduled_event::occurrence_id`]): interested in it, not
+    /// interested in it, or no answer of its own (none), following the
+    /// series again.
+    pub async fn set_scheduled_event_occurrence(
+        &self,
+        guild: &str,
+        event: &str,
+        occurrence: &str,
+        interested: Option<bool>,
+    ) -> Result<()> {
+        let path = format!("/guilds/{guild}/scheduled-events/{event}/{occurrence}/users/@me");
+        let request = match interested {
+            Some(interested) => with_json(
+                self.request(Method::PUT, &path),
+                &json!({ "response": if interested {
+                    scheduled_event::INTERESTED
+                } else {
+                    scheduled_event::UNINTERESTED
+                } }),
+            ),
+            None => self.request(Method::DELETE, &path),
+        };
+        self.empty(request).await
+    }
+
     /// A server's scheduled and active events, with how many are
     /// interested in each, as Discord's client asks when its Events
     /// dialog opens.

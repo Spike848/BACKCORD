@@ -4809,6 +4809,21 @@ impl Discord {
             .await
     }
 
+    /// Answers for one occurrence of a recurring event; see
+    /// [`Api::set_scheduled_event_occurrence`]. Its USER_ADD or _REMOVE
+    /// keeps the event's answer.
+    pub async fn set_occurrence_interest(
+        &self,
+        guild: &str,
+        event: &str,
+        occurrence: &str,
+        interested: Option<bool>,
+    ) -> Result<()> {
+        self.api
+            .set_scheduled_event_occurrence(guild, event, occurrence, interested)
+            .await
+    }
+
     /// What a gift shows before it is redeemed, by its code; see
     /// [`Api::gift_code`]. An answer without a gift code is refused.
     pub async fn gift(&self, code: &str) -> Result<gift::Preview> {
