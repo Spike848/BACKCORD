@@ -1331,3 +1331,87 @@ async fn bookmarks_messages_as_discords_client_does() {
     discord.bookmark(general, &theirs, false).await.unwrap();
     assert!(discord.saved_messages().await.unwrap().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn reactions_to_its_messages_notify_as_its_settings_say() {
+    let fixture = Fixture::start("reactions_to_its_messages_notify_as_its_settings_say").await;
+    let discord = &fixture.discord;
+    let server = fixture.server;
+    let (guild, general) = (fixture.guild.as_str(), fixture.general.as_str());
+    let nonce = backcord_discord::message::nonce();
+    discord
+        .send(
+            guild,
+            general,
+            "react to this",
+            sending(&nonce, None),
+            vec![],
+        )
+        .await
+        .unwrap();
+    let mut live = discord.live();
+    let (added, notified) = next_reaction(server, &mut live).await;
+    assert!(added);
+    let (user, name, emoji, in_guild) = notified.expect("a notification");
+    assert_eq!((name.as_deref(), emoji.as_str()), (Some("Carol"), "🎉"));
+    assert!(!user.is_empty());
+    assert_eq!(in_guild.as_deref(), Some(guild));
+    assert!(!next_reaction(server, &mut live).await.0, "taken back");
+
+    // Only DMs: a server's reaction doesn't notify.
+    discord
+        .set_reaction_notifications(settings::REACTIONS_ONLY_DMS)
+        .await
+        .unwrap();
+    timeout(WAIT, async {
+        while discord
+            .snapshots()
+            .borrow()
+            .account
+            .as_ref()
+            .is_none_or(|account| account.reaction_notifications != settings::REACTIONS_ONLY_DMS)
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the setting came back");
+    let (added, notified) = next_reaction(server, &mut live).await;
+    assert!(added);
+    assert_eq!(notified, None);
+}
+
+/// Carol reacts to #general's newest message, or takes it back: whether she
+/// added it, and the notification that came right after, if any: who, their
+/// name, the emoji and the server.
+#[allow(clippy::type_complexity, reason = "a test's tuple of what it reads")]
+async fn next_reaction(
+    server: &str,
+    live: &mut tokio::sync::broadcast::Receiver<Live>,
+) -> (
+    bool,
+    Option<(String, Option<String>, String, Option<String>)>,
+) {
+    post_control(server, "/_control/react", "");
+    let added = live_where(live, |event| match event {
+        Live::Reaction { added, .. } => Some(added),
+        _ => None,
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut notified = None;
+    while let Ok(event) = live.try_recv() {
+        if let Live::ReactionNotify {
+            user,
+            name,
+            emoji,
+            guild,
+            ..
+        } = event
+        {
+            notified = Some((user, name, emoji, guild));
+        }
+    }
+    (added, notified)
+}

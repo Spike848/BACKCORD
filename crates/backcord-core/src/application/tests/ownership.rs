@@ -27,6 +27,7 @@ fn account(app: &mut Application, mfa: bool, email: bool) {
         has_email: email,
         nsfw_allowed: false,
         nsfw_commands_in_dms: false,
+        reaction_notifications: 0,
         email_verified: false,
         auth_session: None,
     });

@@ -680,6 +680,9 @@ pub struct AppState {
     /// Whether the Discord account shares the game it plays, and the game
     /// it shows.
     pub discord_show_game: bool,
+    /// Which reactions to this account's messages notify it, as Discord's
+    /// settings keep it: 0 for all, 1 for those in DMs, 2 for none.
+    pub reaction_notifications: u8,
     pub discord_playing: Option<chat::Playing>,
     /// What the linked Spotify plays, paused or not, and whether a Spotify
     /// sharing what it plays is linked.
@@ -2772,6 +2775,9 @@ pub enum Action {
     /// Set how loud the Discord account's soundboard plays, on its slider
     /// from 0 to 100.
     SoundboardVolume(f32),
+    /// Set which reactions to this account's messages notify it: 0 for
+    /// all, 1 for those in DMs, 2 for none, as Discord's settings keep it.
+    ReactionNotifications(u8),
     /// List the sounds the Discord account may join calls with.
     LoadSoundCatalog,
     /// Set the Discord account's join sound for `server`, or for every
@@ -5067,6 +5073,19 @@ impl Application {
                 vec![Effect::Backend(Command::Discord(DiscordCommand::Spotify(
                     control,
                 )))]
+            }
+            Action::ReactionNotifications(kind) => {
+                if self.state.preview
+                    || self.state.discord_user.is_none()
+                    || self.state.reaction_notifications == kind
+                    || kind > 2
+                {
+                    return vec![];
+                }
+                self.state.reaction_notifications = kind;
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::ReactionNotifications(kind),
+                ))]
             }
             Action::SoundboardVolume(slider) => {
                 // Discord keeps the volume on its slider's curve.

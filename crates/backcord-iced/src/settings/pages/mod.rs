@@ -56,6 +56,9 @@ pub enum Pref {
     ReplyPing(bool),
     StripTracking(bool),
     Notifications(bool),
+    /// Which reactions to this account's messages notify it, as Discord
+    /// keeps it: 0 all, 1 only in DMs, 2 never.
+    ReactionNotifications(u8),
     /// A preset of sounds chosen: 0 Discord's, then those made.
     SoundPreset(usize),
     NewPreset,
@@ -263,6 +266,9 @@ impl Settings {
                 prefs.reply_ping = Some(on);
                 cx.keep("reply_ping", on);
                 cx.dispatch(Action::ReplyPing(on));
+            }
+            Pref::ReactionNotifications(kind) => {
+                cx.dispatch(Action::ReactionNotifications(kind));
             }
             Pref::StripTracking(on) => {
                 prefs.strip_tracking = Some(on);

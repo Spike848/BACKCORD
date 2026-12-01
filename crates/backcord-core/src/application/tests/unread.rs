@@ -721,3 +721,27 @@ fn bookmarks_are_fetched_as_discord_connects_and_change_at_once() {
     assert_eq!(bookmarks(&effects), 1);
     assert!(app.state.notice.is_some());
 }
+
+#[test]
+#[cfg(feature = "discord")]
+fn reaction_notifications_go_to_discord_once_changed() {
+    let mut app = connected();
+    app.apply(unread_channel(false, 110));
+    app.state.discord_user = Some("1".into());
+    assert_eq!(app.state.reaction_notifications, 0);
+    assert!(matches!(
+        app.dispatch(Action::ReactionNotifications(1)).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::ReactionNotifications(1)
+        ))]
+    ));
+    assert_eq!(app.state.reaction_notifications, 1);
+    assert!(
+        app.dispatch(Action::ReactionNotifications(1)).is_empty(),
+        "no change"
+    );
+    assert!(
+        app.dispatch(Action::ReactionNotifications(7)).is_empty(),
+        "no such kind"
+    );
+}

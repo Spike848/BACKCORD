@@ -188,6 +188,9 @@ pub(super) struct Tracker {
     /// whether its settings offer age-restricted commands in DMs.
     nsfw_allowed: bool,
     nsfw_commands_in_dms: bool,
+    /// Which reactions to this account's messages notify it, as its
+    /// settings say (`settings::REACTIONS_ALL` and the others).
+    reaction_notifications: u8,
     pub(super) playing: Option<Arc<crate::own_activity::Playing>>,
     /// What this session and another of this account's show it doing, and
     /// the two together as its own profile shows them.
@@ -352,6 +355,7 @@ impl Tracker {
             auth_session: ready["auth_session_id_hash"].as_str().map(str::to_owned),
             nsfw_allowed: ready["user"]["nsfw_allowed"].as_bool().unwrap_or_default(),
             nsfw_commands_in_dms: false,
+            reaction_notifications: settings::REACTIONS_ALL,
             servers: servers.into_iter().map(Arc::new).collect(),
             published: HashMap::new(),
             emptied: HashMap::new(),
@@ -1652,6 +1656,30 @@ impl Tracker {
                 .notifies(message, &self.me, &self.my_roles, place, category, thread)
     }
 
+    /// Whether a MESSAGE_REACTION_ADD notifies this account: someone else's
+    /// reaction to its message, in a DM unless its settings let all
+    /// reactions notify, from nobody it blocked, outside message requests,
+    /// and not in Do Not Disturb.
+    pub(super) fn notifies_reaction(&self, reaction: &Value) -> bool {
+        let user = reaction["user_id"].as_str().unwrap_or_default();
+        let channel = reaction["channel_id"].as_str().unwrap_or_default();
+        let in_dm = reaction["guild_id"].as_str().is_none();
+        let wanted = match self.reaction_notifications {
+            settings::REACTIONS_ALL => true,
+            settings::REACTIONS_ONLY_DMS => in_dm,
+            _ => false,
+        };
+        wanted
+            && self.status != DO_NOT_DISTURB
+            && reaction["message_author_id"].as_str() == Some(self.me.as_str())
+            && user != self.me
+            && !self.blocked.iter().any(|blocked| blocked == user)
+            && !self
+                .private
+                .iter()
+                .any(|private| private.id == channel && (private.request || private.spam))
+    }
+
     /// Learns the status from settings, all or some of them, in base64.
     fn settings(&mut self, encoded: &str) {
         // Each change to the status settings starts from these, whole.
@@ -1673,6 +1701,9 @@ impl Tracker {
         }
         if let Some(offered) = read.nsfw_commands_in_dms {
             self.nsfw_commands_in_dms = offered;
+        }
+        if let Some(kind) = read.reaction_notifications {
+            self.reaction_notifications = kind;
         }
         let soundboard = crate::soundboard::read_settings(encoded);
         if let Some(volume) = soundboard.volume {
@@ -2360,6 +2391,7 @@ impl Tracker {
                 auth_session: self.auth_session.clone(),
                 nsfw_allowed: self.nsfw_allowed,
                 nsfw_commands_in_dms: self.nsfw_commands_in_dms,
+                reaction_notifications: self.reaction_notifications,
             }),
             servers,
             folders: self.folders.clone(),
@@ -3138,6 +3170,49 @@ mod tests {
         );
         assert_eq!(presence(&mut tracker), Some(Presence::Online));
         assert!(!tracker.presences.contains_key("3"));
+    }
+
+    #[test]
+    fn reactions_to_its_messages_notify_as_its_settings_say() {
+        let ready = json!({"user": {"id": "1", "username": "me"}, "guilds": []});
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let reaction = |user: &str, author: &str, guild: Option<&str>| {
+            let mut data = json!({"user_id": user, "channel_id": "5", "message_id": "9",
+                "message_author_id": author, "emoji": {"name": "👍", "id": null}});
+            if let Some(guild) = guild {
+                data["guild_id"] = json!(guild);
+            }
+            data
+        };
+        assert!(tracker.notifies_reaction(&reaction("2", "1", Some("10"))));
+        assert!(tracker.notifies_reaction(&reaction("2", "1", None)));
+        assert!(
+            !tracker.notifies_reaction(&reaction("2", "3", None)),
+            "not its message"
+        );
+        assert!(
+            !tracker.notifies_reaction(&reaction("1", "1", None)),
+            "its own"
+        );
+        let set = |tracker: &mut Tracker, kind| {
+            tracker.apply(
+                &Event::UserSettingsProtoUpdate,
+                &json!({"settings": {"type": 1, "proto":
+                    settings::write_reaction_notifications("", kind)}, "partial": true}),
+            );
+        };
+        set(&mut tracker, settings::REACTIONS_ONLY_DMS);
+        assert!(!tracker.notifies_reaction(&reaction("2", "1", Some("10"))));
+        assert!(tracker.notifies_reaction(&reaction("2", "1", None)));
+        set(&mut tracker, settings::REACTIONS_NEVER);
+        assert!(!tracker.notifies_reaction(&reaction("2", "1", None)));
+        // Another top-level field changing leaves it as it was.
+        tracker.apply(
+            &Event::UserSettingsProtoUpdate,
+            &json!({"settings": {"type": 1, "proto":
+                settings::write_server_order(&[&[30]])}, "partial": true}),
+        );
+        assert!(!tracker.notifies_reaction(&reaction("2", "1", None)));
     }
 
     #[test]

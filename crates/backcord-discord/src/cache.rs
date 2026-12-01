@@ -1469,6 +1469,7 @@ mod tests {
                 has_email: true,
                 nsfw_allowed: false,
                 nsfw_commands_in_dms: false,
+                reaction_notifications: 0,
                 email_verified: false,
                 auth_session: None,
             }),

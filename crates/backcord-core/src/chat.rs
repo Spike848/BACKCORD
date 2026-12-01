@@ -3951,6 +3951,10 @@ pub enum DiscordCommand {
     /// Set how loud the soundboard plays, as Discord keeps it, from 0 to
     /// 100; [`Event::SoundboardVolumeSet`] follows.
     SoundboardVolume(f32),
+    /// Set which reactions to this account's messages notify it, as its
+    /// settings keep it (`backcord_discord::settings::REACTIONS_ALL` and
+    /// the others); the next snapshot follows.
+    ReactionNotifications(u8),
     /// List every sound the account may join calls with;
     /// [`Event::SoundCatalog`] follows.
     SoundCatalog,

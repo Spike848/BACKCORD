@@ -1322,6 +1322,27 @@ Discord's do, built alike in `crates/backcord-iced/src/place_menus.rs`
   (`Application::category_of`); an empty category's heading names the
   category itself.
 
+## Reaction notifications
+
+Notifications offer Discord's "Someone reacts to my messages": All
+Messages, Only Direct Messages or Never. Discord keeps it in the account's
+settings, `PreloadedUserSettings.notifications` (field 7), as
+`reaction_notifications` (its field 7, `ReactionNotificationType`: 0 all,
+the default, 1 only DMs, 2 never). Choosing one reads the settings with
+`GET /users/@me/settings-proto/1` and PATCHes the whole `notifications`
+back with it changed, since a PATCH replaces each top-level field whole;
+USER_SETTINGS_PROTO_UPDATE brings it back, and another device's change
+too.
+
+BACKCORD's desktop notifications follow it: a MESSAGE_REACTION_ADD whose
+`message_author_id` is this account, from someone else, notifies as
+"Reacted 🎉 to your message", titled with who reacted (their server
+nickname, or the name the reaction's `member` carries) and opening the
+conversation; in a server only with All Messages, in a DM unless Never.
+Nobody blocked, no message request or spam, and nothing in Do Not
+Disturb notifies. Discord's client lists these in its inbox and pushes
+them to phones; BACKCORD shows only the desktop notification.
+
 ## Writing without permission
 
 In Discord mode, in a channel the account can read but not write in (no

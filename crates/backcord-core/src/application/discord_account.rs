@@ -559,6 +559,10 @@ impl Application {
                     expires_at_ms: custom.expires_at_ms,
                 });
         self.state.discord_show_game = snapshot.show_game;
+        self.state.reaction_notifications = snapshot
+            .account
+            .as_ref()
+            .map_or(0, |account| account.reaction_notifications);
         self.state.soundboard_volume = snapshot
             .soundboard_volume
             .unwrap_or(backcord_discord::soundboard::DEFAULT_VOLUME);
