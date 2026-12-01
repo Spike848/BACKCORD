@@ -94,7 +94,10 @@ messages' player (`Action::PlayRecording`, the item
 `chat::recorded_item`), with its waveform filling as it plays, to delete,
 or to send (`Action::SendVoiceMessage`); see
 [messages](../discord/messages.md). A microphone that won't open says so
-there instead.
+there instead. Alt+R, Discord's Record Voice Message keybind, wherever the
+keys are in the window (not over Settings), starts a recording where the
+button shows, and stops the one going in the open conversation; a field
+types nothing for Alt with a letter alone, outside macOS.
 
 A message of one's own is edited in its row (`edit.rs`), tinted with
 Discord's edit tint: the text becomes a field of its own there, with the
