@@ -967,6 +967,21 @@ impl<'c> crate::ctx::Ctx<'c> {
         first: crate::piece::PartNo,
         look: Look,
     ) -> Element<'c, Message> {
+        let item = self.lanes.row_look(row).map(|look| look.item.clone());
+        self.body_view_of(body, row, first, look, item)
+    }
+
+    /// [`Self::body_view`] for text in no timeline, whose selection names
+    /// `item`: a profile's bio, by its person. Without one it selects
+    /// nothing.
+    pub fn body_view_of(
+        self,
+        body: &'c Body,
+        row: usize,
+        first: crate::piece::PartNo,
+        look: Look,
+        item: Option<std::sync::Arc<str>>,
+    ) -> Element<'c, Message> {
         let theme = self.look.theme;
         let mut parts = column![].width(Length::Fill);
         // Animated custom emoji play wherever a body shows, as in Discord:
@@ -1016,7 +1031,7 @@ impl<'c> crate::ctx::Ctx<'c> {
                 .collect();
             let piece = Piece::new(spans, row, number, Message::Link, Message::Select)
                 .unlined(backcord_core::emoji::card::LINK)
-                .item(self.lanes.row_look(row).map(|look| look.item.clone()))
+                .item(item.clone())
                 .pictures(pictures)
                 .moving(moving)
                 .size(size, (size * ratio).round())

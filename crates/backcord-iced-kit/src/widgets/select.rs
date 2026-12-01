@@ -5,7 +5,8 @@
 //! on; a double press takes the word and a triple the line, and a drag
 //! after either goes on by words or lines. With Shift, a press runs the
 //! selection from where it was anchored. Ctrl+A selects it all and Ctrl+C
-//! sends what's selected, for the app to copy. The selection is the
+//! sends what's selected, for the app to copy, and a right press on the
+//! text while some is selected sends it for a menu. The selection is the
 //! widget's own, kept in its tree state: a left press elsewhere clears it,
 //! and so does a field taking the keys. It shares the fields' count of
 //! who took the keys last (`field::take_keys`), so a field's selection and
@@ -47,6 +48,7 @@ pub struct Selectable<'a, M> {
     highlight: Color,
     on_copy: fn(String) -> M,
     on_press: Option<M>,
+    on_menu: Option<fn(String) -> M>,
 }
 
 impl<'a, M> Selectable<'a, M> {
@@ -59,7 +61,15 @@ impl<'a, M> Selectable<'a, M> {
             highlight: Color::TRANSPARENT,
             on_copy,
             on_press: None,
+            on_menu: None,
         }
+    }
+
+    /// Sent with what's selected as a right press on the text asks for its
+    /// menu: Copy.
+    pub fn on_menu(mut self, on_menu: fn(String) -> M) -> Self {
+        self.on_menu = Some(on_menu);
+        self
     }
 
     pub fn size(mut self, size: f32) -> Self {
@@ -132,6 +142,12 @@ impl State {
     /// press here.
     fn holds(&self) -> bool {
         self.keys.is_some_and(field::holds_keys)
+    }
+
+    /// What's selected of `text`.
+    fn selected(&self, text: &str) -> String {
+        let (from, to) = self.ordered();
+        crate::piece::copied(text, crate::piece::Part::Range(from, to))
     }
 
     fn clear(&mut self) {
@@ -365,6 +381,18 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Selectable<'_, M> {
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.drag = None;
             }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                if let Some(on_menu) = self.on_menu
+                    && state.anchor != state.end
+                    && state.holds()
+                    && cursor
+                        .position_over(bounds)
+                        .is_some_and(|at| viewport.contains(at))
+                {
+                    shell.publish(on_menu(state.selected(&self.text)));
+                    shell.capture_event();
+                }
+            }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key,
                 physical_key,
@@ -382,12 +410,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Selectable<'_, M> {
                     }
                     // Nothing selected here: another selection may be.
                     Some('c') if state.anchor != state.end => {
-                        let ((from_line, from), (to_line, to)) = state.ordered();
-                        let copied = crate::piece::copied(
-                            &self.text,
-                            crate::piece::Part::Range((from_line, from), (to_line, to)),
-                        );
-                        shell.publish((self.on_copy)(copied));
+                        shell.publish((self.on_copy)(state.selected(&self.text)));
                         shell.capture_event();
                     }
                     _ => {}
@@ -552,6 +575,35 @@ mod tests {
         let got = copied(ui);
         assert_eq!(got.len(), 1);
         assert!(!got[0].is_empty() && got[0].len() < WORDS.len() && WORDS.starts_with(&got[0]));
+    }
+
+    #[test]
+    fn a_right_press_on_whats_selected_sends_it_for_the_menu() {
+        install_fonts();
+        let words = container(Selectable::new(WORDS, Message::Copied).on_menu(Message::Menu));
+        let mut ui = Simulator::with_size(
+            Settings::default(),
+            Size::new(400.0, 200.0),
+            words.padding(20),
+        );
+        let line = bounds(&mut ui, WORDS);
+        let right = mouse::Event::ButtonPressed(mouse::Button::Right);
+        // Nothing selected: no menu.
+        mouse(&mut ui, line.center(), right);
+        drag(
+            &mut ui,
+            Point::new(line.x + 0.5, line.center_y()),
+            Point::new(line.x + line.width + 40.0, line.center_y()),
+        );
+        mouse(&mut ui, line.center(), right);
+        let sent: Vec<String> = ui
+            .into_messages()
+            .filter_map(|message| match message {
+                Message::Menu(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, [WORDS]);
     }
 
     #[test]

@@ -103,6 +103,12 @@ pub enum Event {
     More(String),
     /// Ctrl+C on the name or username selected.
     Copy(String),
+    /// A right click on the name or username selected: Copy, with it.
+    CopyMenu(String),
+    /// A right click on a bio, by its selection row
+    /// ([`body::bio_row`]): Copy what's selected of it, Copy Text, and
+    /// on a link Copy Link and Open Link.
+    BioMenu(usize),
     /// The message box's text, and Enter in it.
     Field(String),
     Send,
@@ -481,6 +487,8 @@ impl Profiles {
                 at,
             }),
             Event::ActivityMenu(_)
+            | Event::CopyMenu(_)
+            | Event::BioMenu(_)
             | Event::ActivityPrivacy
             | Event::Server(_)
             | Event::Editor(_) => {}

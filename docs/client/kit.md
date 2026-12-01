@@ -187,7 +187,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
 - `markdown.rs`: text laid out as Discord's client does (`parse`,
   `plain`, `notice`), and drawn (`Ctx::body_view`, `Ctx::run_span`) as
   selectable pieces (`piece::Piece`), which send the link and
-  selection messages they're made with.
+  selection messages they're made with; `Ctx::body_view_of` names the
+  item text in no timeline (a bio) selects by.
 - `style.rs`: container grounds (`fill`, `rounded`, `corners`, and
   `outlined` in a 1 px `edge`), `round` (a border that only rounds its
   corners, for a button's, a field's or a quad's style), a raised panel
@@ -270,7 +271,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   Ctrl+C. Ctrl+C sends what's selected in the message it's made with,
   for the app to copy, and takes the key; with nothing selected the key
   goes on. `on_press` is sent as a press starts a selection, for another
-  one the app keeps (the timeline's) to go.
+  one the app keeps (the timeline's) to go; `on_menu` is sent with
+  what's selected on a right press over it, for a menu with Copy.
 - `found::Found` and `found::found_view`: a message found (pinned, a
   search's result, a thread's start) as a card: avatar, name in its role
   colour, when, eight lines of text, its first pictures, its poll's card

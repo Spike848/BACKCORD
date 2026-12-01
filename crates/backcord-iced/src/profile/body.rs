@@ -34,6 +34,55 @@ use crate::{
 /// timeline's. Its animated emoji play, as in a message.
 pub(crate) const BIO_ROW: usize = usize::MAX - 2;
 
+/// The rows a bio selects in ([`bio_row`]), one for each profile that
+/// may show at once: the card or full profile, the panel beside a DM, and
+/// one's own card from the account panel. A preview's bio (`BIO_ROW`)
+/// selects nothing.
+const SHOWN_BIO_ROW: usize = usize::MAX - 3;
+const PANEL_BIO_ROW: usize = usize::MAX - 4;
+const ACCOUNT_BIO_ROW: usize = usize::MAX - 5;
+
+/// Whether the timeline's selection row `row` is a profile's bio.
+pub(crate) fn is_bio_row(row: usize) -> bool {
+    (ACCOUNT_BIO_ROW..=SHOWN_BIO_ROW).contains(&row)
+}
+
+/// The row `shown`'s bio selects in, by which of the profiles it is.
+pub(crate) fn bio_row(profiles: &super::Profiles, shown: &Shown) -> Option<usize> {
+    let is = |other: Option<&Shown>| other.is_some_and(|other| std::ptr::eq(other, shown));
+    if is(profiles.shown.as_ref()) {
+        Some(SHOWN_BIO_ROW)
+    } else if is(profiles.panel.as_ref()) {
+        Some(PANEL_BIO_ROW)
+    } else if is(profiles.account.as_ref().map(|(_, shown)| shown)) {
+        Some(ACCOUNT_BIO_ROW)
+    } else {
+        None
+    }
+}
+
+/// The profile whose bio selects in row `row`.
+pub(crate) fn shown_at(profiles: &super::Profiles, row: usize) -> Option<&Shown> {
+    match row {
+        SHOWN_BIO_ROW => profiles.shown.as_ref(),
+        PANEL_BIO_ROW => profiles.panel.as_ref(),
+        ACCOUNT_BIO_ROW => profiles.account.as_ref().map(|(_, shown)| shown),
+        _ => None,
+    }
+}
+
+/// The bio in selection row `row`, while it's `user`'s.
+pub(crate) fn bio_at<'a>(
+    profiles: &'a super::Profiles,
+    row: usize,
+    user: &str,
+) -> Option<&'a markdown::Body> {
+    let shown = shown_at(profiles, row)?;
+    (shown.look.profile().id == user)
+        .then_some(shown.look.bio.as_deref())
+        .flatten()
+}
+
 /// A badge's tooltip waits for the pointer to rest on it, as Discord's;
 /// a levelled one's card is this wide, its picture this high, its edge
 /// Discord's.
@@ -198,7 +247,8 @@ pub(super) fn profile_body<'a>(
         body = body.push(private_note(profile, &inks));
     }
     if let Some(bio) = &look.bio {
-        body = body.push(bio_view(ctx, bio, &inks, mode));
+        let row = bio_row(ctx.profiles, shown);
+        body = body.push(bio_view(ctx, bio, &inks, mode, row, &profile.id));
     }
     if mode.full() && (profile.created.is_some() || profile.joined.is_some()) {
         // The DM's panel writes the account's date as plain text in the
@@ -265,6 +315,14 @@ pub(super) fn profile_body<'a>(
     let content = content
         .push(profile_top(ctx, shown, mode, width, pointed, &inks))
         .push(body);
+    // A press on its blank space clears a selection, as the timeline's
+    // does, and letting go ends a drag through its bio.
+    let timeline = ctx.lanes.timeline;
+    let content = crate::widgets::Watch::new(
+        content,
+        timeline.selection.is_some().then_some(Message::SelectClear),
+        timeline.selecting.then_some(Message::SelectEnd),
+    );
     match mode {
         Mode::Card => container(content)
             .width(WIDTH)
@@ -890,7 +948,8 @@ fn styled_name<'a>(
 
 /// Text on a profile that selects, to copy, as its plain name and its
 /// username do in Discord. A press on it clears the timeline's
-/// selection, so one thing is selected at a time.
+/// selection, so one thing is selected at a time; a right click on what's
+/// selected offers Copy.
 fn selectable<'a>(
     ctx: crate::ctx::Ctx<'a>,
     words: impl Into<std::borrow::Cow<'a, str>>,
@@ -899,6 +958,7 @@ fn selectable<'a>(
     ink: Color,
 ) -> Element<'a, Message> {
     crate::widgets::Selectable::new(words, |copied| Message::Profile(Event::Copy(copied)))
+        .on_menu(|copied| Message::Profile(Event::CopyMenu(copied)))
         .size(size)
         .font(font)
         .color(ink)
@@ -1277,25 +1337,36 @@ fn mutual_line<'a>(
 }
 
 /// The bio: three lines and "View full bio" on the card, whole
-/// elsewhere.
+/// elsewhere. In selection row `row` it selects, as a message's text
+/// does, and a right click on it offers Copy and Copy Text, with Copy Link
+/// and Open Link on a link.
 pub(super) fn bio_view<'a>(
     ctx: crate::ctx::Ctx<'a>,
     bio: &'a markdown::Body,
     inks: &Inks,
     mode: Mode,
+    row: Option<usize>,
+    user: &str,
 ) -> Element<'a, Message> {
     let size: f32 = if mode.full() { 14.0 } else { 13.0 };
     let line_height = (size * 1.3).round();
-    let shown = ctx.body_view(
-        bio,
-        BIO_ROW,
-        0,
-        markdown::Look {
-            size,
-            line_height,
-            ink: inks.ink,
-        },
-    );
+    let look = markdown::Look {
+        size,
+        line_height,
+        ink: inks.ink,
+    };
+    let shown = match row {
+        Some(row) => mouse_area(ctx.body_view_of(
+            bio,
+            row,
+            markdown::FIRST_PART,
+            look,
+            Some(Arc::from(user)),
+        ))
+        .on_right_press(Message::Profile(Event::BioMenu(row)))
+        .into(),
+        None => ctx.body_view(bio, BIO_ROW, 0, look),
+    };
     if mode.full() {
         return shown;
     }

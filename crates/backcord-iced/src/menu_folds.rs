@@ -189,6 +189,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Forward
         | MenuAct::ForwardSelection
         | MenuAct::CopySelection
+        | MenuAct::CopyWords
         | MenuAct::Field(..)
         | MenuAct::Upload
         | MenuAct::UploadText

@@ -769,7 +769,7 @@ pub(super) fn editor_bio<'a>(
         }
     } else {
         let shown: Element<'a, Message> = match &editor.shown.look.bio {
-            Some(body) => crate::profile::body::bio_view(ctx, body, inks, Mode::Side),
+            Some(body) => crate::profile::body::bio_view(ctx, body, inks, Mode::Side, None, ""),
             None => text(placeholder).size(14).color(inks.ink3).into(),
         };
         bio = bio.push(hover_edit(

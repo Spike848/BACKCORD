@@ -1501,6 +1501,188 @@ fn a_cards_username_selects_and_ctrl_c_copies_it_not_the_timelines_selection() {
     );
 }
 
+/// A press at `from`, then, once the window knows a selection is being
+/// made, the pointer dragged to `to` and let go, as in the timeline.
+fn drag_through(app: &mut App, from: Point, to: Point) {
+    use iced::mouse;
+    interact(app, |ui| {
+        ui.point_at(from);
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))]);
+    });
+    interact(app, |ui| {
+        ui.point_at(to);
+        ui.simulate([
+            iced::Event::Mouse(mouse::Event::CursorMoved { position: to }),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ]);
+    });
+}
+
+/// The line of text at `bounds` selected from its start to its end.
+fn select_line(app: &mut App, bounds: iced::Rectangle) {
+    drag_through(
+        app,
+        Point::new(bounds.x + 0.5, bounds.center_y()),
+        Point::new(bounds.x + bounds.width - 1.0, bounds.center_y()),
+    );
+}
+
+/// Ctrl+C that nothing in the view took, to the window's keys: what it
+/// put on the clipboard.
+fn ctrl_c(app: &mut App) -> Vec<String> {
+    let c = keyboard::Key::Character("c".into());
+    let physical = key::Physical::Code(key::Code::KeyC);
+    clipboard_writes(app.update(Message::Pressed(c, keyboard::Modifiers::CTRL, physical)))
+}
+
+#[test]
+fn a_bio_selects_as_message_text_does_and_ctrl_c_or_its_menu_copies_it() {
+    use iced::mouse;
+    let (mut app, _folder) = preview();
+    let _ = app.open_card(riley(&app), Point::new(400.0, 200.0));
+    change(&mut app, |state| {
+        let profile = &mut state
+            .profile
+            .as_mut()
+            .map(Arc::make_mut)
+            .expect("the card")
+            .profile;
+        profile.bio = "Plays **bass** \u{1f3b8}\nhttps://example.com/band".into();
+    });
+    // Its formatting and link shown, the selection copies their words.
+    let words = "Plays bass \u{1f3b8}\nhttps://example.com/band";
+    let bio = text_bounds(&app, words);
+    let (first, second) = (bio.y + bio.height * 0.25, bio.y + bio.height * 0.75);
+    // A press at its start, then a drag to the end of its last line once
+    // the window knows a selection is being made, as in the timeline.
+    drag_through(
+        &mut app,
+        Point::new(bio.x + 0.5, first),
+        Point::new(bio.x + bio.width - 1.0, second),
+    );
+    assert!(!app.timeline.selecting, "letting go ends the drag");
+    assert_eq!(ctrl_c(&mut app), [words]);
+    // A right click on its link: Copy, Copy Text, then the link's own.
+    interact(&mut app, |ui| {
+        ui.point_at(Point::new(bio.x + 4.0, second));
+        ui.simulate([
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)),
+        ]);
+    });
+    assert_eq!(
+        menu_rows(&app),
+        ["Copy", "Copy Text", "Copy Link", "Open Link"]
+    );
+    let copy = app.update(Message::Menu(crate::menus::Event::Choose(0)));
+    assert_eq!(clipboard_writes(copy), [words]);
+    assert!(app.profiles.card.is_some(), "the card stays open");
+    // A press on its blank space clears the selection: Copy Text is left.
+    interact(&mut app, |ui| {
+        ui.point_at(Point::new(
+            bio.x + bio.width - 1.0,
+            bio.y + bio.height + 2.0,
+        ));
+        ui.simulate(click());
+    });
+    assert!(crate::timeline::selection::copied_selection(&app).is_none());
+    interact(&mut app, |ui| {
+        ui.point_at(Point::new(bio.x + bio.width - 1.0, first));
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Right,
+        ))]);
+    });
+    assert_eq!(menu_rows(&app), ["Copy Text"]);
+    let copy = app.update(Message::Menu(crate::menus::Event::Choose(0)));
+    assert_eq!(clipboard_writes(copy), [words]);
+}
+
+#[test]
+fn a_bios_selection_goes_with_its_profile() {
+    let (mut app, _folder) = preview();
+    let _ = app.open_card(riley(&app), Point::new(400.0, 200.0));
+    change(&mut app, |state| {
+        let profile = &mut state
+            .profile
+            .as_mut()
+            .map(Arc::make_mut)
+            .expect("the card")
+            .profile;
+        profile.bio = "Here for the music".into();
+    });
+    let bio = text_bounds(&app, "Here for the music");
+    select_line(&mut app, bio);
+    assert_eq!(
+        crate::timeline::selection::copied_selection(&app).as_deref(),
+        Some("Here for the music")
+    );
+    let _ = app.update(Message::Profile(profile::Event::Close));
+    assert!(
+        app.timeline.selection.is_none(),
+        "nothing hidden is left selected to copy"
+    );
+}
+
+#[test]
+fn the_bio_beside_a_dm_and_on_the_full_profile_selects_and_copies() {
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    let _ = app.update(Message::Side(crate::sidebar::Event::Select("riley".into())));
+    assert!(crate::profile::panel_shown(&app));
+    change(&mut app, |state| {
+        Arc::make_mut(state.panel_profile.as_mut().expect("the panel"))
+            .profile
+            .bio = "Docked and *selectable*".into();
+    });
+    let bio = text_bounds(&app, "Docked and selectable");
+    select_line(&mut app, bio);
+    assert_eq!(ctrl_c(&mut app), ["Docked and selectable"]);
+    // The full profile, from the panel: its own bio selects.
+    let _ = app.update(Message::Profile(profile::Event::Enlarge(None, true)));
+    change(&mut app, |state| {
+        Arc::make_mut(state.profile.as_mut().expect("the full profile"))
+            .profile
+            .bio = "In full".into();
+    });
+    assert!(shows(&app, "In full"));
+    let bio = text_bounds(&app, "In full");
+    select_line(&mut app, bio);
+    assert_eq!(ctrl_c(&mut app), ["In full"]);
+}
+
+#[test]
+fn a_right_click_on_a_cards_selected_username_offers_copy() {
+    let (mut app, _folder) = preview();
+    let _ = app.open_card(riley(&app), Point::new(400.0, 200.0));
+    change(&mut app, |state| {
+        let profile = &mut state
+            .profile
+            .as_mut()
+            .map(Arc::make_mut)
+            .expect("the card")
+            .profile;
+        profile.handle = "riley.dev".into();
+    });
+    let line = text_bounds(&app, "riley.dev");
+    interact(&mut app, |ui| {
+        drag_over(
+            ui,
+            Point::new(line.x + 0.5, line.center_y()),
+            Point::new(line.x + line.width + 20.0, line.center_y()),
+        );
+        ui.point_at(line.center());
+        ui.simulate([iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+            iced::mouse::Button::Right,
+        ))]);
+    });
+    assert_eq!(menu_rows(&app), ["Copy"]);
+    let copy = app.update(Message::Menu(crate::menus::Event::Choose(0)));
+    assert_eq!(clipboard_writes(copy), ["riley.dev"]);
+}
+
 #[test]
 fn a_full_profiles_plain_name_selects_and_a_styled_one_doesnt() {
     let (mut app, _folder) = preview();
