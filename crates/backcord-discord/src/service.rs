@@ -34,6 +34,7 @@ use crate::{
 
 mod auto_delete;
 mod client_state;
+mod community;
 mod keep_nick;
 mod live;
 mod marks;

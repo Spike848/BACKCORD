@@ -24,7 +24,8 @@ dialog over the page, then the settings.
   with what's left of its 300 characters.
 - Engagement: the system messages' channel and its four switches, which
   wait for a channel; the default notifications; the inactive channel and
-  its timeout, which waits for one.
+  its timeout, which waits for one; Server Widget's switch and invite
+  channel.
 - Boost Perks: the server's level, the progress bar's switch, and the
   banner and invite background at 16 by 9, each with the level that
   unlocks it.
@@ -112,6 +113,18 @@ dialog over the page, then the settings.
   one this account may change; Upload a Sound's and Edit Sound's form
   over the settings (Browse opens the system's dialog for MP3 and Ogg
   files, Sound Volume is the kit's slider), and Delete's question.
+- Community (`community.rs`), under Community: Enable Community's intro
+  and its three-step form over the settings, boxes ticked by the server
+  already shown ticked and locked, Next waiting for the step; or
+  Community Overview's channels and language, with Disable Community and
+  its question. Onboarding: its switch, the default channels as a
+  dropdown ticking several and staying open while ticked, and the
+  questions as cards, the open one with its switches and answers. Welcome
+  Screen: its switch, description, and up to five channel cards with
+  Move Up, Move Down and Remove Channel, and Add a Channel.
+- Server Template, after Boost Perks: what templates copy, the link with
+  Copy (onto the clipboard), Generate, Sync and Delete Template, Delete's
+  question over the settings.
 - Delete Server and Transfer Ownership (`ownership.rs`): Discord's
   question with the server's (and the new owner's) name in bold. Delete
   Server asks for the server's name without two-factor authentication;

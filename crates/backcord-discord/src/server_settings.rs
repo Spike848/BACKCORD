@@ -70,6 +70,11 @@ pub struct GuildSettings {
     /// The text channel Activity Alerts go to: its
     /// `safety_alerts_channel_id`.
     pub safety_alerts_channel: Option<String>,
+    /// A Community server's `rules_channel_id`,
+    /// `public_updates_channel_id` and `preferred_locale`.
+    pub rules_channel: Option<String>,
+    pub updates_channel: Option<String>,
+    pub locale: String,
 }
 
 impl GuildSettings {
@@ -118,6 +123,9 @@ pub fn parse_guild(guild: &Value) -> GuildSettings {
             .as_u64()
             .map(|slots| u16::try_from(slots).unwrap_or(u16::MAX)),
         safety_alerts_channel: text("safety_alerts_channel_id"),
+        rules_channel: text("rules_channel_id"),
+        updates_channel: text("public_updates_channel_id"),
+        locale: text("preferred_locale").unwrap_or_else(|| "en-US".to_owned()),
     }
 }
 

@@ -98,6 +98,8 @@ pub enum SideRow {
     Events {
         label: String,
     },
+    /// Server Guide, as a row at the list's top, for a server with one.
+    ServerGuide,
     /// Channels & Roles, as a row at the list's top: the server's
     /// onboarding questions to answer again.
     ChannelsRoles,
@@ -138,6 +140,7 @@ impl SideRow {
             SideRow::Banner => "banner".into(),
             SideRow::Events { .. } => "events".into(),
             SideRow::ChannelsRoles => "channels-roles".into(),
+            SideRow::ServerGuide => "server-guide".into(),
             SideRow::Browse { .. } => "browse".into(),
             SideRow::Pinned => "pinned".into(),
             SideRow::PinnedEnd => "pinned-end".into(),
@@ -155,7 +158,7 @@ impl SideRow {
             SideRow::DmHeading => 40.0,
             SideRow::Banner => super::BANNER - GAP,
             SideRow::Events { .. } => 6.0 + ROW,
-            SideRow::ChannelsRoles => ROW,
+            SideRow::ChannelsRoles | SideRow::ServerGuide => ROW,
             SideRow::Browse { .. } => 6.0 + ROW + 6.0,
             SideRow::Pinned => 36.0,
             SideRow::PinnedEnd => 9.0,
@@ -203,6 +206,8 @@ pub struct SideHeader {
     /// Channels & Roles shows under the events: the server has its
     /// onboarding questions to answer again, as its menu's Channels & Roles.
     pub channels_roles: bool,
+    /// Server Guide shows above Channels & Roles: the server has one.
+    pub server_guide: bool,
 }
 
 /// The header, from the core's state.
@@ -225,6 +230,7 @@ pub fn side_header(app: &Application) -> SideHeader {
                 events: (!server.events.is_empty() || app.may(id, Permission::CreateEvents))
                     .then_some(server.events.len()),
                 channels_roles: app.header_choices(id).contains(&MenuChoice::ChannelsRoles),
+                server_guide: state.discord_online && app.server_guide(id),
             }),
         Navigation::DirectMessages => SideHeader::default(),
     }
@@ -682,6 +688,9 @@ pub fn lead_rows(head: &SideHeader) -> Vec<SideRow> {
             count => backcord_iced_kit::i18n::t(format!("{count} Events")),
         };
         rows.push(SideRow::Events { label });
+    }
+    if head.server_guide {
+        rows.push(SideRow::ServerGuide);
     }
     if head.channels_roles {
         rows.push(SideRow::ChannelsRoles);

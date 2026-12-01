@@ -68,6 +68,7 @@ fn bits(permission: Permission) -> u64 {
         Permission::CreateEvents => permission::CREATE_EVENTS,
         Permission::ManageEvents => permission::MANAGE_EVENTS,
         Permission::ManageWebhooks => permission::MANAGE_WEBHOOKS,
+        Permission::Administrator => permission::ADMINISTRATOR,
     }
 }
 

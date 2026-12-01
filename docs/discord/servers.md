@@ -336,7 +336,8 @@ questions whose answers give roles and channels
   them, each with its `response` (`true` for the rules, the text, or the
   choice's index), and the `version`. A form of rules alone is approved at
   once; otherwise `application_status` is `SUBMITTED` and the dialog says
-  the moderators will decide.
+  the moderators will decide, with Withdraw: after Discord's question,
+  `DELETE /guilds/{guild}/requests/@me` takes the application back.
 - `GET /guilds/{guild}/onboarding` has the questions (`prompts`, each with
   `options`, `single_select`, `required`, `in_onboarding`), whether it's
   `enabled`, and this account's earlier `responses`.
@@ -351,6 +352,18 @@ header menu, or its row over the channels, opens it again to change the
 answers; a right click on the server in the list leaves it out. BACKCORD doesn't yet follow the
 channels the answers and default channels name in the channel list, nor
 ask for the connections some servers want.
+
+### Server Guide
+
+A server with `GUILD_SERVER_GUIDE` has Server Guide over Channels & Roles
+at the top of its channel list. It opens a dialog
+(`server_dialogs/guide.rs`) from `GET /guilds/{guild}/new-member-welcome`
+(none, a 204, when it's off) and this account's progress, `GET
+/guilds/{guild}/new-member-actions`'s `channel_actions`: "Welcome to
+{server}!", the owner's welcome with `[@username]` filled in, New Member
+To Do's ticked once done, and Resource Pages; each opens its channel in
+place of the guide. BACKCORD doesn't mark a task done itself, nor show
+the guide's authors' avatars or a resource's picture.
 
 ## Exploring Italian servers
 

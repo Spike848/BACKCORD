@@ -14,6 +14,7 @@
 
 mod applications;
 mod automod;
+mod community;
 mod expressions;
 mod moderation;
 mod ownership;
@@ -28,9 +29,10 @@ use std::path::PathBuf;
 
 use backcord_core::{
     application::{
-        Action, AppState, ApplicationInput, AuditInput, AutomodInput, BanInput, EmojiInput,
-        InviteInput, MemberInput, OwnershipInput, RoleInput, ServerSettings, SettingsChoice,
-        SettingsPage, SettingsText, SettingsToggle, SoundInput, StickerInput, WebhookInput,
+        Action, AppState, ApplicationInput, AuditInput, AutomodInput, BanInput, CommunityInput,
+        EmojiInput, InviteInput, MemberInput, OwnershipInput, RoleInput, ServerSettings,
+        SettingsChoice, SettingsPage, SettingsText, SettingsToggle, SoundInput, StickerInput,
+        WebhookInput,
     },
     chat::{ServerPicture, SettingsSection},
 };
@@ -77,6 +79,18 @@ pub enum Drop {
     PauseHours,
     AutomodAlert,
     AutomodTimeout,
+    /// Engagement's Server Widget's invite channel.
+    ServerWidgetChannel,
+    CommunityRules,
+    CommunityUpdates,
+    CommunityLocale,
+    EnableRules,
+    EnableUpdates,
+    WelcomeAdd,
+    DefaultChannels,
+    /// The channels, or the roles, an onboarding answer gives, by its place.
+    OptionChannels(usize),
+    OptionRoles(usize),
 }
 
 /// The settings' own state while they're open.
@@ -142,6 +156,10 @@ pub enum Event {
     Sticker(StickerInput),
     ExpressionLocal(expressions::Event),
     Ownership(OwnershipInput),
+    /// Something done on a Community page or Server Template.
+    Community(CommunityInput),
+    /// Server Template's Copy.
+    CopyLink(String),
 }
 
 fn message(event: Event) -> Message {
@@ -301,7 +319,19 @@ impl Screen {
                 self.open = None;
                 Action::Webhooks(input)
             }
-            Event::CopyWebhook(url) => return iced::clipboard::write(url),
+            Event::CopyWebhook(url) | Event::CopyLink(url) => return iced::clipboard::write(url),
+            Event::Community(input) => {
+                // A ticked list stays open while it's ticked.
+                if !matches!(
+                    input,
+                    CommunityInput::DefaultChannel(_)
+                        | CommunityInput::OptionChannel(..)
+                        | CommunityInput::OptionRole(..)
+                ) {
+                    self.open = None;
+                }
+                Action::Community(input)
+            }
             Event::Sound(input) => Action::Sounds(input),
             Event::Application(input) => Action::Applications(input),
             Event::PickSound => {
@@ -431,6 +461,15 @@ fn dialog_cancel(core: Option<&ServerSettings>) -> Option<Event> {
         SettingsPage::Stickers(page) if page.draft.is_some() => {
             Some(Event::Sticker(StickerInput::Cancel))
         }
+        SettingsPage::Community(page) if page.disabling => {
+            Some(Event::Community(CommunityInput::DisableCancel))
+        }
+        SettingsPage::Community(page) if page.enable.is_some() => {
+            Some(Event::Community(CommunityInput::EnableCancel))
+        }
+        SettingsPage::Template(page) if page.deleting => {
+            Some(Event::Community(CommunityInput::TemplateCancel))
+        }
         _ => None,
     }
 }
@@ -477,6 +516,10 @@ impl<'a> View<'a> {
                 SettingsPage::Webhooks(page) => (self.webhooks_page(core, page), true),
                 SettingsPage::Soundboard(page) => (self.sounds_page(core, page), true),
                 SettingsPage::Applications(page) => (self.applications_page(page), true),
+                SettingsPage::Community(page) => (self.community_page(core, page), false),
+                SettingsPage::WelcomeScreen(page) => (self.welcome_page(core, page), false),
+                SettingsPage::Onboarding(page) => (self.onboarding_page(core, page), false),
+                SettingsPage::Template(page) => (self.template_page(core, page), false),
             };
             fill = fills;
             page = page.push(view);
@@ -533,6 +576,10 @@ impl<'a> View<'a> {
             Some(SettingsPage::Stickers(page)) => dialogs.extend(self.sticker_dialog(core, page)),
             Some(SettingsPage::Webhooks(page)) => dialogs.extend(self.webhook_dialog(page)),
             Some(SettingsPage::Soundboard(page)) => dialogs.extend(self.sound_dialog(page)),
+            Some(SettingsPage::Community(page)) => {
+                dialogs.extend(self.community_dialog(core, page));
+            }
+            Some(SettingsPage::Template(page)) => dialogs.extend(self.template_dialog(core, page)),
             _ => {}
         }
         if let Some(ownership) = &core.ownership {
@@ -571,13 +618,19 @@ impl<'a> View<'a> {
                 | SettingsSection::AuditLog
                 | SettingsSection::Bans => backcord_iced_kit::i18n::tr("MODERATION"),
                 SettingsSection::Webhooks => backcord_iced_kit::i18n::tr("APPS"),
+                SettingsSection::Community
+                | SettingsSection::Onboarding
+                | SettingsSection::WelcomeScreen => backcord_iced_kit::i18n::tr("COMMUNITY"),
                 _ => "",
             };
             if heading != group {
                 group = heading;
                 rows.push(Nav::Heading(heading.into()));
             }
-            let (label, icon) = section_look(section);
+            let (mut label, icon) = section_look(section);
+            if section == SettingsSection::Community && !app.community_server(&core.server) {
+                label = backcord_iced_kit::i18n::tr("Enable Community");
+            }
             rows.push(Nav::Page {
                 label: label.into(),
                 icon,
@@ -639,6 +692,15 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
             Icon::UserCheck,
         ),
         SettingsSection::Webhooks => (backcord_iced_kit::i18n::tr("Integrations"), Icon::Chain),
+        SettingsSection::Community => (
+            backcord_iced_kit::i18n::tr("Community Overview"),
+            Icon::Community,
+        ),
+        SettingsSection::Onboarding => (backcord_iced_kit::i18n::tr("Onboarding"), Icon::Explore),
+        SettingsSection::WelcomeScreen => {
+            (backcord_iced_kit::i18n::tr("Welcome Screen"), Icon::Hand)
+        }
+        SettingsSection::Template => (backcord_iced_kit::i18n::tr("Server Template"), Icon::Copy),
     }
 }
 

@@ -366,6 +366,8 @@ pub enum Event {
     Events,
     /// Channels & Roles: the server's onboarding questions, to answer again.
     ChannelsRoles,
+    /// Server Guide: the server's guide for new members.
+    ServerGuide,
     /// A right click on a row, by its room id, where the pointer is.
     Menu(String, Point),
     /// Wave, in an empty DM, by its person.
@@ -522,6 +524,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::ChannelsRoles => {
             if let Some(server) = app.sidebar.header.server.clone() {
                 app.client.dispatch(Action::OpenMembership(server));
+            }
+        }
+        Event::ServerGuide => {
+            if let Some(server) = app.sidebar.header.server.clone() {
+                app.client.dispatch(Action::OpenServerGuide(server));
             }
         }
         Event::Events => {

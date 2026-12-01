@@ -893,13 +893,84 @@ fn members_and_invites_list_as_discords_pages_do() {
 }
 
 #[test]
+fn community_and_template_pages_show_as_discords_do() {
+    use backcord_core::{application::CommunityPage, chat::GuildSettings};
+    let (mut app, _folder) = discord_server(0, |server, _| {
+        server.owner_id = Some("1".into());
+    });
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1200.0);
+    open_settings(&mut app);
+    for page in ["Enable Community", "Server Template"] {
+        assert!(shows(&app, page), "{page}");
+    }
+    assert!(!shows(&app, "Onboarding"), "not before Community");
+
+    // Enable Community: its intro, then its first step over it, whose Next
+    // waits for both boxes.
+    interact(&mut app, |ui| {
+        ui.click("Enable Community").expect("Enable Community");
+    });
+    load(
+        &mut app,
+        SettingsSection::Community,
+        ServerSettingsPage::Guild(GuildSettings::default()),
+    );
+    for words in ["Grow your community", "Keep members engaged", "Get Started"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("Get Started").expect("Get Started");
+    });
+    assert!(shows(&app, "Keep your community safe"));
+    let form = |app: &App| match page(app) {
+        SettingsPage::Community(page) => page.enable.clone().expect("the form"),
+        _ => panic!("not Community"),
+    };
+    let original = |app: &App| match page(app) {
+        SettingsPage::Community(page) => CommunityPage::clone(page).original,
+        _ => panic!("not Community"),
+    };
+    assert!(!form(&app).may_go_on(&original(&app)));
+    interact(&mut app, |ui| {
+        ui.click("Verified email required").expect("the first box");
+        ui.click("Scan media content from all members")
+            .expect("the second box");
+    });
+    assert!(form(&app).may_go_on(&original(&app)));
+    interact(&mut app, |ui| {
+        ui.click("Next").expect("Next");
+    });
+    assert!(shows(&app, "Set up the basics"));
+    escape(&mut app);
+    assert!(!shows(&app, "Set up the basics"), "Escape closes the form");
+
+    // Server Template: what it copies, and Generate Template.
+    interact(&mut app, |ui| {
+        ui.click("Server Template").expect("Server Template");
+    });
+    load(
+        &mut app,
+        SettingsSection::Template,
+        ServerSettingsPage::Templates(vec![]),
+    );
+    for words in [
+        "Templates will copy:",
+        "• Roles and permissions",
+        "Templates will not copy:",
+        "Generate Template",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+}
+
+#[test]
 fn delete_server_ends_the_owners_sidebar_and_asks_for_the_name() {
     use backcord_core::application::Ownership;
     let (mut app, _folder) = discord_server(0, |server, _| {
         server.owner_id = Some("1".into());
     });
     // Tall enough for every page the owner has above it, Integrations too.
-    app.shell.frame = iced::Size::new(app.shell.frame.width, 1000.0);
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1200.0);
     open_settings(&mut app);
     assert!(shows(&app, "Delete Server"));
     interact(&mut app, |ui| {

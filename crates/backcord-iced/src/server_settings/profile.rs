@@ -284,7 +284,57 @@ impl<'a> View<'a> {
                 .into(),
             ]),
         ]);
+        if let Some(widget) = &page.widget {
+            parts.push(self.widget_settings(core, widget, open));
+        }
         form::page(parts)
+    }
+
+    /// Engagement's Server Widget: its switch and the channel its invite is
+    /// to.
+    fn widget_settings(
+        self,
+        core: &'a ServerSettings,
+        widget: &'a backcord_core::chat::ServerWidget,
+        open: Option<Drop>,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let ready = !core.saving;
+        let channels = self.cx.app.settings_channels(&core.server, false);
+        let (names, current) = channel_list(
+            backcord_iced_kit::i18n::tr("No Invite"),
+            &channels,
+            widget.channel.as_deref(),
+        );
+        let invite = form::dropdown(
+            names,
+            Some(current),
+            open == Some(Drop::ServerWidgetChannel),
+            message(Event::Drop(Drop::ServerWidgetChannel)),
+            move |index| {
+                let channel = index
+                    .checked_sub(1)
+                    .and_then(|index| channels.get(index))
+                    .map(|(id, _)| id.clone());
+                message(Event::Choose(SettingsChoice::WidgetChannel(channel)))
+            },
+        )
+        .enabled(ready && widget.enabled)
+        .view(self.cx.look);
+        form::group([
+            form::heading(theme, backcord_iced_kit::i18n::tr("SERVER WIDGET")),
+            form::switch(
+                backcord_iced_kit::i18n::tr("Enable Server Widget"),
+                widget.enabled,
+                ready.then(|| message(Event::Toggle(SettingsToggle::Widget))),
+            )
+            .description(backcord_iced_kit::i18n::tr(
+                "Embed an HTML widget on your website to display your online members, voice channels, and invite link.",
+            ))
+            .view(self.cx.look),
+            form::heading(theme, backcord_iced_kit::i18n::tr("INVITE CHANNEL")),
+            invite,
+        ])
     }
 
     /// Boost Perks: the level, the progress bar's switch, and the banner

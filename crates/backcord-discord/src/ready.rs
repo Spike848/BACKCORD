@@ -207,6 +207,10 @@ pub struct Server {
     /// voice channels take the highest bitrate whatever its boosts.
     #[serde(default)]
     pub vip: bool,
+    /// It has a Server Guide on (`GUILD_SERVER_GUIDE`), which tops its
+    /// channel list.
+    #[serde(default)]
+    pub server_guide: bool,
     /// The channel its rules are in, from `rules_channel_id`.
     #[serde(default)]
     pub rules_channel: Option<String>,
@@ -1883,6 +1887,7 @@ pub fn server(guild: &Value) -> Option<Server> {
         verified: has("VERIFIED") || has("PARTNERED"),
         community: has("COMMUNITY"),
         vip: has("VIP_REGIONS"),
+        server_guide: has("GUILD_SERVER_GUIDE"),
         rules_channel: guild["rules_channel_id"]
             .as_str()
             .or_else(|| guild["properties"]["rules_channel_id"].as_str())
@@ -2092,6 +2097,7 @@ impl Server {
         self.verified = update.verified;
         self.community = update.community;
         self.vip = update.vip;
+        self.server_guide = update.server_guide;
         self.rules_channel = update.rules_channel;
         self.afk_channel = update.afk_channel;
         // A GUILD_UPDATE may leave these out; that isn't zero boosts.

@@ -143,6 +143,7 @@ impl SafetyPage {
             default_notifications: None,
             afk_channel: None,
             afk_timeout: None,
+            widget: None,
             banner: None,
             splash: None,
             progress_bar: None,

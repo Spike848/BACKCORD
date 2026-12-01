@@ -30,6 +30,9 @@ pub const VIEW_HEIGHT: u32 = 1200;
 #[cfg(feature = "discord")]
 pub use backcord_discord::activity::{Activities, Activity, Kind as ActivityKind};
 
+mod community;
+pub use community::*;
+
 /// Only Discord says what people are doing.
 #[cfg(not(feature = "discord"))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -826,6 +829,8 @@ pub enum Permission {
     ManageEvents,
     /// Make, change and delete the server's webhooks.
     ManageWebhooks,
+    /// Every permission; Enable Community takes it.
+    Administrator,
 }
 
 /// Which messages notify, in a Discord server or channel.
@@ -4375,6 +4380,16 @@ pub enum DiscordCommand {
         server: String,
         chosen: Vec<String>,
     },
+    /// Take back this account's application to a server;
+    /// [`Event::ApplicationWithdrawn`] follows.
+    WithdrawApplication {
+        server: String,
+    },
+    /// A server's Server Guide, with this account's progress;
+    /// [`Event::ServerGuide`] follows.
+    ServerGuide {
+        server: String,
+    },
     /// A profile effect by its SKU, to preview it; [`Event::ProfileEffect`]
     /// follows.
     ProfileEffect {
@@ -5259,6 +5274,14 @@ pub enum SettingsSection {
     /// Discord's Member Applications, where those with Kick Members review
     /// applications to join.
     Applications,
+    /// Enable Community, or Community Overview once it's on.
+    Community,
+    /// A Community server's Onboarding: its default channels and questions.
+    Onboarding,
+    /// A Community server's Welcome Screen.
+    WelcomeScreen,
+    /// Server Template.
+    Template,
 }
 
 /// A picture of a Discord server's.
@@ -5317,6 +5340,10 @@ pub enum ServerSettingsPage {
         requests: Vec<JoinRequest>,
         total: u64,
     },
+    /// The server's template, if it has one.
+    Templates(Vec<ServerTemplate>),
+    WelcomeScreen(WelcomeScreen),
+    Onboarding(OnboardingSetup),
 }
 
 /// A page of a Discord server's audit log, as Discord sends it: its
@@ -5805,6 +5832,14 @@ pub struct GuildSettings {
     pub extra_emoji_slots: Option<u16>,
     /// The text channel Activity Alerts go to, by its Discord id.
     pub safety_alerts_channel: Option<String>,
+    /// A Community server's rules channel and the channel Discord's
+    /// updates go to, by their Discord ids, and its primary language.
+    pub rules_channel: Option<String>,
+    pub updates_channel: Option<String>,
+    pub locale: String,
+    /// The widget, as Engagement fetches it beside the rest; none
+    /// elsewhere, or when Discord didn't send it.
+    pub widget: Option<ServerWidget>,
 }
 
 impl GuildSettings {
@@ -5847,7 +5882,20 @@ pub enum ServerSettingsChange {
         progress_bar: Option<bool>,
         verification_level: Option<u8>,
         explicit_content_filter: Option<u8>,
+        /// Engagement's Server Widget, saved with `PATCH
+        /// /guilds/{id}/widget`.
+        widget: Option<ServerWidget>,
     },
+    /// Enable Community's or Community Overview's, saved with `PATCH
+    /// /guilds/{id}`.
+    Community(Box<CommunityChange>),
+    /// The Welcome Screen whole, saved with `PATCH
+    /// /guilds/{id}/welcome-screen`.
+    WelcomeScreen(WelcomeScreen),
+    /// Onboarding whole, saved with `PUT /guilds/{id}/onboarding`.
+    Onboarding(OnboardingSetup),
+    /// What Server Template does at once.
+    Template(TemplateAction),
     /// Whether moderators need two-factor authentication, 1, or not, 0,
     /// saved with `POST /guilds/{id}/mfa`.
     MfaLevel(u8),
@@ -6222,6 +6270,16 @@ pub enum Event {
     OnboardingAnswered {
         server: String,
         result: Result<(), String>,
+    },
+    /// How [`DiscordCommand::WithdrawApplication`] went.
+    ApplicationWithdrawn {
+        server: String,
+        result: Result<(), String>,
+    },
+    /// A server's Server Guide, none when it has none.
+    ServerGuide {
+        server: String,
+        result: Result<Option<ServerGuide>, String>,
     },
     /// How [`DiscordCommand::Wear`] went.
     Worn {

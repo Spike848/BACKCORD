@@ -120,6 +120,7 @@ fn server_settings_open_only_with_a_page_she_may_change() {
             SettingsSection::Profile,
             SettingsSection::Engagement,
             SettingsSection::BoostPerks,
+            SettingsSection::Template,
             SettingsSection::Members,
             SettingsSection::Applications,
             SettingsSection::Roles,
@@ -325,10 +326,7 @@ fn engagement(effects: Vec<Effect>) -> Engagement {
             afk_timeout,
             ..
         } => (system_channel, system_flags, afk_channel, afk_timeout),
-        ServerSettingsChange::Profile { .. }
-        | ServerSettingsChange::Roles { .. }
-        | ServerSettingsChange::MfaLevel(_)
-        | ServerSettingsChange::ActivityAlerts { .. } => panic!("a guild change"),
+        _ => panic!("a guild change"),
     }
 }
 

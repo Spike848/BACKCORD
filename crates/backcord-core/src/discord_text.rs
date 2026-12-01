@@ -44,6 +44,7 @@ mod automod;
 mod bookmarks;
 mod channels;
 mod commands;
+mod community;
 mod delete_all;
 mod events;
 mod explore;

@@ -5,7 +5,20 @@
 //! Roles in a Community server's menu opens it to change the answers.
 
 use super::*;
-use crate::chat::{MemberAnswer, MemberFieldKind, Membership};
+use crate::chat::{MemberAnswer, MemberFieldKind, Membership, ServerGuide};
+
+/// A server's Server Guide, while its dialog is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuideDialog {
+    /// The server, by its id, and its name.
+    pub server: String,
+    pub name: String,
+    /// The guide, once loaded; none while loading, or when the server has
+    /// none.
+    pub guide: Option<ServerGuide>,
+    pub loading: bool,
+    pub error: Option<String>,
+}
 
 /// Where the dialog is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +27,8 @@ pub enum MembershipStep {
     Form,
     /// The form went to the server's moderators, who decide.
     Waiting,
+    /// Withdraw's question, from `Waiting`.
+    Withdraw,
     /// One of the questions, by index.
     Question(usize),
     /// The server asks nothing.
@@ -308,6 +323,114 @@ impl Application {
             Ok(()) => self.state.membership = None,
             Err(error) => dialog.error = Some(error),
         }
+    }
+
+    /// Withdraw, on the waiting step: its question, or back from it.
+    pub(super) fn ask_withdraw(&mut self, ask: bool) {
+        if let Some(dialog) = self.state.membership.as_mut().filter(|dialog| {
+            !dialog.sending
+                && matches!(
+                    dialog.step,
+                    MembershipStep::Waiting | MembershipStep::Withdraw
+                )
+        }) {
+            dialog.step = if ask {
+                MembershipStep::Withdraw
+            } else {
+                MembershipStep::Waiting
+            };
+        }
+    }
+
+    /// Takes the application back, once Withdraw's question is answered.
+    pub(super) fn withdraw_application(&mut self) -> Vec<Effect> {
+        let Some(dialog) = self
+            .state
+            .membership
+            .as_mut()
+            .filter(|dialog| !dialog.sending && dialog.step == MembershipStep::Withdraw)
+        else {
+            return vec![];
+        };
+        dialog.sending = true;
+        dialog.error = None;
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::WithdrawApplication {
+                server: dialog.server.clone(),
+            },
+        ))]
+    }
+
+    pub(super) fn application_withdrawn(&mut self, server: String, result: Result<(), String>) {
+        let Some(dialog) = self
+            .state
+            .membership
+            .as_mut()
+            .filter(|dialog| dialog.sending && dialog.server == server)
+        else {
+            return;
+        };
+        dialog.sending = false;
+        match result {
+            Ok(()) => self.state.membership = None,
+            Err(error) => dialog.error = Some(error),
+        }
+    }
+
+    /// Opens a server's Server Guide, by the server's id.
+    pub(super) fn open_server_guide(&mut self, server: String) -> Vec<Effect> {
+        if self.state.preview || !self.state.discord_online {
+            return vec![];
+        }
+        let name = self
+            .state
+            .servers
+            .iter()
+            .find(|listed| listed.id == server)
+            .map(|listed| listed.name.clone())
+            .unwrap_or_default();
+        self.state.server_guide = Some(GuideDialog {
+            server: server.clone(),
+            name,
+            guide: None,
+            loading: true,
+            error: None,
+        });
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::ServerGuide { server },
+        ))]
+    }
+
+    pub(super) fn server_guide_loaded(
+        &mut self,
+        server: String,
+        result: Result<Option<ServerGuide>, String>,
+    ) {
+        let Some(dialog) = self
+            .state
+            .server_guide
+            .as_mut()
+            .filter(|dialog| dialog.loading && dialog.server == server)
+        else {
+            return;
+        };
+        dialog.loading = false;
+        match result {
+            Ok(guide) => dialog.guide = guide,
+            Err(error) => dialog.error = Some(error),
+        }
+    }
+
+    /// One of the Server Guide's tasks or resource pages: its channel,
+    /// by Discord id, opened in place of the guide.
+    pub(super) fn guide_channel(&mut self, channel: String) -> Vec<Effect> {
+        let Some(dialog) = self.state.server_guide.take() else {
+            return vec![];
+        };
+        let Some(guild) = discord::parse_server(&dialog.server) else {
+            return vec![];
+        };
+        self.dispatch(Action::Open(discord::room_id(guild, &channel)))
     }
 
     /// Opens the server in Discord's web app, where its form waits, when

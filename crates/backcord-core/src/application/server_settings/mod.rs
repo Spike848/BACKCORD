@@ -19,6 +19,7 @@ mod audit_log;
 mod automod;
 mod bans;
 mod boost;
+mod community;
 mod engagement;
 mod expressions;
 mod invites;
@@ -44,6 +45,10 @@ pub use automod::{
 };
 pub use bans::{BANS_BATCH, BANS_PER_PAGE, BanInput, BansPage};
 pub use boost::BoostPage;
+pub use community::{
+    CommunityInput, CommunityPage, EnableForm, EnableTick, LOCALES, NEW_CHANNEL, OnboardingPage,
+    PromptFlag, TEMPLATE_DESCRIPTION_LIMIT, TEMPLATE_NAME_LIMIT, TemplatePage, WelcomePage,
+};
 pub use engagement::{AFK_TIMEOUTS, BOOSTED, EngagementPage, SETUP_TIPS, WELCOME, WELCOME_STICKER};
 pub use expressions::{
     EMOJI_NAME_LIMIT, EmojiInput, EmojiPage, EmojiUpload, ExpressionRules, LEVEL_BOOSTS,
@@ -107,6 +112,10 @@ pub enum Page {
     Webhooks(Box<WebhooksPage>),
     Soundboard(Box<SoundsPage>),
     Applications(Box<ApplicationsPage>),
+    Community(Box<CommunityPage>),
+    WelcomeScreen(Box<WelcomePage>),
+    Onboarding(Box<OnboardingPage>),
+    Template(Box<TemplatePage>),
 }
 
 /// A switch of a settings page: one of Engagement's system messages, by
@@ -115,6 +124,8 @@ pub enum Page {
 pub enum SettingsToggle {
     SystemMessage(u64),
     ProgressBar,
+    /// Engagement's Enable Server Widget.
+    Widget,
 }
 
 /// A choice from a settings page's lists.
@@ -130,6 +141,8 @@ pub enum SettingsChoice {
     AfkTimeout(u32),
     /// Safety Setup's, saved as it's made.
     Safety(SafetyChoice),
+    /// The channel the widget's invite is to, by Discord id, or none.
+    WidgetChannel(Option<String>),
 }
 
 impl ServerSettings {
@@ -150,8 +163,12 @@ impl ServerSettings {
             Page::Engagement(page) => page.change(),
             Page::BoostPerks(page) => page.change(),
             Page::Roles(page) => page.change(),
+            Page::Community(page) => page.change(),
+            Page::WelcomeScreen(page) => page.change(),
+            Page::Onboarding(page) => page.change(),
             // Saved as they're made, as in Discord's client.
-            Page::Emoji(_)
+            Page::Template(_)
+            | Page::Emoji(_)
             | Page::Stickers(_)
             | Page::Members(_)
             | Page::Invites(_)
@@ -180,6 +197,7 @@ impl ServerSettings {
                 | SettingsSection::Webhooks
                 | SettingsSection::Soundboard
                 | SettingsSection::Applications
+                | SettingsSection::Template
         )
     }
 
@@ -188,7 +206,11 @@ impl ServerSettings {
         match self.page.as_ref()? {
             Page::Profile(page) => page.problem(),
             Page::Roles(page) => page.problem(),
-            Page::Engagement(_)
+            Page::Community(page) => page.problem(),
+            Page::WelcomeScreen(page) => page.problem(),
+            Page::Onboarding(page) => page.problem(),
+            Page::Template(_)
+            | Page::Engagement(_)
             | Page::BoostPerks(_)
             | Page::Emoji(_)
             | Page::Stickers(_)
@@ -224,6 +246,7 @@ impl Application {
                 SettingsSection::Profile,
                 SettingsSection::Engagement,
                 SettingsSection::BoostPerks,
+                SettingsSection::Template,
             ]);
         }
         // Discord's Expression.
@@ -272,6 +295,18 @@ impl Application {
         // Discord's Apps: Integrations, its Webhooks.
         if self.may(server, Permission::ManageWebhooks) {
             sections.push(SettingsSection::Webhooks);
+        }
+        // Discord's Community: Enable Community, which takes
+        // Administrator, or once it's on, its Overview, Onboarding and
+        // Welcome Screen.
+        let community = self.community_server(server);
+        if self.may(server, Permission::ManageServer)
+            && (community || self.may(server, Permission::Administrator))
+        {
+            sections.push(SettingsSection::Community);
+        }
+        if community && self.may(server, Permission::ManageServer) {
+            sections.extend([SettingsSection::Onboarding, SettingsSection::WelcomeScreen]);
         }
         sections
     }
@@ -467,6 +502,11 @@ impl Application {
             (Some(Page::BoostPerks(page)), SettingsToggle::ProgressBar) => {
                 page.progress_bar = !page.progress_bar;
             }
+            (Some(Page::Engagement(page)), SettingsToggle::Widget) => {
+                if let Some(widget) = &mut page.widget {
+                    widget.enabled = !widget.enabled;
+                }
+            }
             _ => {}
         }
     }
@@ -486,6 +526,11 @@ impl Application {
                 page.default_notifications = level;
             }
             SettingsChoice::AfkChannel(channel) => page.afk_channel = channel,
+            SettingsChoice::WidgetChannel(channel) => {
+                if let Some(widget) = &mut page.widget {
+                    widget.channel = channel;
+                }
+            }
             // Discord greys the timeout out without a channel.
             SettingsChoice::AfkTimeout(seconds)
                 if AFK_TIMEOUTS.contains(&seconds) && page.afk_channel.is_some() =>
@@ -934,6 +979,9 @@ impl Application {
             Some(Page::Engagement(page)) => *page = EngagementPage::new(page.original.clone()),
             Some(Page::BoostPerks(page)) => *page = BoostPage::new(page.original.clone()),
             Some(Page::Roles(page)) => page.undo(),
+            Some(Page::Community(page)) => **page = CommunityPage::new(page.original.clone()),
+            Some(Page::WelcomeScreen(page)) => **page = WelcomePage::new(page.original.clone()),
+            Some(Page::Onboarding(page)) => **page = OnboardingPage::new(page.original.clone()),
             Some(
                 Page::Emoji(_)
                 | Page::Stickers(_)
@@ -945,7 +993,8 @@ impl Application {
                 | Page::Bans(_)
                 | Page::Webhooks(_)
                 | Page::Soundboard(_)
-                | Page::Applications(_),
+                | Page::Applications(_)
+                | Page::Template(_),
             )
             | None => {}
         }
@@ -997,6 +1046,9 @@ impl Application {
                     (Some(Page::Roles(new)), Some(Page::Roles(was))) => {
                         Some(Page::Roles(Box::new((*new).carry(*was))))
                     }
+                    (Some(Page::Onboarding(new)), Some(Page::Onboarding(was))) => {
+                        Some(Page::Onboarding(Box::new((*new).carry(&was))))
+                    }
                     (new, _) => new,
                 };
             }
@@ -1025,6 +1077,7 @@ impl Application {
             Some(Page::BoostPerks(page)) => page.follow(changed),
             Some(Page::Safety(page)) => page.settings = changed,
             Some(Page::Invites(page)) => page.settings = changed,
+            Some(Page::Community(page)) => page.follow(changed),
             Some(
                 Page::Profile(_)
                 | Page::Emoji(_)
@@ -1036,7 +1089,10 @@ impl Application {
                 | Page::Bans(_)
                 | Page::Webhooks(_)
                 | Page::Soundboard(_)
-                | Page::Applications(_),
+                | Page::Applications(_)
+                | Page::WelcomeScreen(_)
+                | Page::Onboarding(_)
+                | Page::Template(_),
             )
             | None => {}
         }
@@ -1147,8 +1203,80 @@ impl Page {
             (SettingsSection::AutoMod, ServerSettingsPage::AutoMod(rules)) => {
                 Self::AutoMod(Box::new(AutomodPage::new(rules)))
             }
+            (SettingsSection::Community, ServerSettingsPage::Guild(settings)) => {
+                Self::Community(Box::new(CommunityPage::new(settings)))
+            }
+            (SettingsSection::WelcomeScreen, ServerSettingsPage::WelcomeScreen(screen)) => {
+                Self::WelcomeScreen(Box::new(WelcomePage::new(screen)))
+            }
+            (SettingsSection::Onboarding, ServerSettingsPage::Onboarding(setup)) => {
+                Self::Onboarding(Box::new(OnboardingPage::new(setup)))
+            }
+            (SettingsSection::Template, ServerSettingsPage::Templates(templates)) => {
+                Self::Template(Box::new(TemplatePage::new(templates)))
+            }
             _ => return None,
         })
+    }
+}
+
+impl Application {
+    /// Whether a Discord server is a Community one, as its snapshot says.
+    pub fn community_server(&self, server: &str) -> bool {
+        #[cfg(feature = "discord")]
+        if let Some((known, _, _)) = self.discord_place(server) {
+            return known.server.community;
+        }
+        let _ = server;
+        false
+    }
+
+    /// Whether a Discord server has a Server Guide on, as its snapshot says.
+    pub fn server_guide(&self, server: &str) -> bool {
+        #[cfg(feature = "discord")]
+        if let Some((known, _, _)) = self.discord_place(server) {
+            return known.server.server_guide;
+        }
+        let _ = server;
+        false
+    }
+
+    /// Something done on a Community page or Server Template: the draft
+    /// changes, or what acts at once goes to Discord, waiting as a save
+    /// does.
+    pub(super) fn community_input(&mut self, input: CommunityInput) -> Vec<Effect> {
+        let Some(settings) = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| !settings.saving)
+        else {
+            return vec![];
+        };
+        let change = match settings.page.as_mut() {
+            Some(Page::Community(page)) => page.input(input),
+            Some(Page::WelcomeScreen(page)) => {
+                page.input(input);
+                None
+            }
+            Some(Page::Onboarding(page)) => {
+                page.input(input, crate::clock::now_ms());
+                None
+            }
+            Some(Page::Template(page)) => page.input(input).map(ServerSettingsChange::Template),
+            _ => None,
+        };
+        let Some(change) = change else {
+            return vec![];
+        };
+        settings.saving = true;
+        settings.error = None;
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::SaveServerSettings {
+                server: settings.server.clone(),
+                change: Box::new(change),
+            },
+        ))]
     }
 }
 
