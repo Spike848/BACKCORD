@@ -366,6 +366,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 Command::SwitchLive
             } else {
                 backcord_core::stream_worker::pick(picked.unwrap_or(Source::Screen));
+                app.call.shared_before = true;
                 Command::GoLive(share.quality)
             };
             crate::call::popups::close_popup(app);

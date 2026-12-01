@@ -33,6 +33,55 @@ fn in_call() -> (App, tempfile::TempDir, String) {
     (app, folder, room)
 }
 
+/// The voice and video keybinds act on the call this account is in, as
+/// Discord's: the camera, the soundboard (held, or pressed again), the
+/// voice channel's chat, Go Live's window and leaving; out of a call they
+/// do nothing.
+#[test]
+fn the_call_keybinds_act_on_the_call_and_do_nothing_out_of_one() {
+    use crate::keybinds::Told;
+    use backcord_core::keybinds::Action as Bind;
+    let (mut app, _folder, room) = in_call();
+    let told = |app: &mut App, told: Told| {
+        let count = app.keybinds.count;
+        let _ = app.update(crate::app::Message::Keybinds(count, told));
+    };
+    told(&mut app, Told::Toggled(Bind::Soundboard));
+    assert_eq!(app.call.popup, Some(Popup::Soundboard));
+    told(&mut app, Told::Toggled(Bind::Soundboard));
+    assert_eq!(app.call.popup, None, "pressed again, it closes");
+    told(&mut app, Told::Toggled(Bind::SoundboardHold));
+    assert_eq!(app.call.popup, Some(Popup::Soundboard));
+    told(&mut app, Told::Released(Bind::SoundboardHold));
+    assert_eq!(app.call.popup, None, "let go, it closes");
+    let camera = app.client.state().voice.camera_phase;
+    told(&mut app, Told::Toggled(Bind::ToggleCamera));
+    assert_ne!(app.client.state().voice.camera_phase, camera);
+    told(&mut app, Told::Toggled(Bind::ToggleCamera));
+    // A preview voice room has no chat; a Discord voice channel's has.
+    let lounge = app
+        .client
+        .app
+        .state
+        .rooms
+        .iter_mut()
+        .find(|found| found.id == room);
+    std::sync::Arc::make_mut(lounge.unwrap()).network = backcord_core::network::Network::Discord;
+    let chat = app.client.state().voice_chat;
+    told(&mut app, Told::Toggled(Bind::ToggleVoiceChannelChat));
+    assert_eq!(app.client.state().selected.as_deref(), Some(room.as_str()));
+    assert_ne!(app.client.state().voice_chat, chat);
+    told(&mut app, Told::Toggled(Bind::ToggleVoiceChannelChat));
+    assert_eq!(app.client.state().voice_chat, chat);
+    // Nothing shared yet: Go Live's window is listed to open.
+    told(&mut app, Told::Toggled(Bind::ToggleGoLive));
+    assert!(app.call.share_listing.is_some());
+    told(&mut app, Told::Toggled(Bind::DisconnectVoice));
+    assert!(!app.client.state().voice.active(), "it left");
+    told(&mut app, Told::Toggled(Bind::Soundboard));
+    assert_eq!(app.call.popup, None, "out of a call, nothing");
+}
+
 /// Discord's client keeps the user's own mute apart from deafening: a
 /// call joined deafened undeafens to the microphone its other preference
 /// asks for, and deafening in a call leaves the mute as it was.
@@ -927,6 +976,70 @@ fn cameras_are_made_at_the_windows_pixels_on_a_scaled_display() {
         wide.abs_diff(width * 2) <= 1 && tall.abs_diff(height * 2) <= 1,
         "{width}x{height} at 100%, {wide}x{tall} at 200%"
     );
+}
+
+/// Pop Out User: someone's camera in a window of its own, made at that
+/// window's size, which can float above other apps; closing it gives the
+/// tile back to the call, as does their camera going.
+#[test]
+fn a_camera_pops_out_into_its_own_window_and_back() {
+    let (mut app, _folder, _) = in_call();
+    let feed = backcord_core::picture::Feed::new();
+    let camera = feed.clone();
+    super::change(&mut app, move |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.video = Some(camera);
+        state.voice.participants.push(bob);
+    });
+    app.video.put("preview-bob", (64, 36));
+    let frame = app.shell.frame;
+    let _ = crate::call::update(&mut app, Event::PopOut("preview-bob".into()));
+    let id = app.call.popout.as_ref().expect("popped out").id;
+    assert_ne!(Some(id), app.shell.window, "a window of its own");
+    assert_eq!(app.title(id), "Bob - BACKCORD");
+    assert!(crate::call::stage::corner(&app) == crate::call::stage::Pip::None);
+    // Resized, its camera is made at its size; the main window keeps its own.
+    let _ = app.update(crate::app::Message::Shell(crate::shell::Event::ResizedIn(
+        id,
+        Size::new(800.0, 450.0),
+    )));
+    assert_eq!(app.shell.frame, frame);
+    let scale = app.device_scale();
+    assert_eq!(
+        feed.shown_at(),
+        Some((
+            (800.0 * scale).round() as u32,
+            (450.0 * scale).round() as u32
+        ))
+    );
+    let mut ui = iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        Size::new(800.0, 450.0),
+        app.view_of(id),
+    );
+    assert!(ui.find("Bob").is_ok(), "its name, under the pointer");
+    drop(ui);
+    let _ = crate::call::update(&mut app, Event::PopoutOnTop(true));
+    assert!(app.call.popout.as_ref().unwrap().on_top);
+    // Its close button returns it.
+    let _ = app.update(crate::app::Message::Shell(
+        crate::shell::Event::CloseRequested(id),
+    ));
+    assert!(app.call.popout.is_none());
+    // Out again, it closes by itself as the camera goes.
+    let _ = crate::call::update(&mut app, Event::PopOut("preview-bob".into()));
+    assert!(app.call.popout.is_some());
+    super::change(&mut app, |state| {
+        state
+            .voice
+            .participants
+            .retain(|person| person.id != "preview-bob");
+    });
+    assert!(app.call.popout.is_none());
 }
 
 #[test]

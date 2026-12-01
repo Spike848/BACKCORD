@@ -33,10 +33,10 @@ impl App {
         });
         // What the overlays are placed by: the window's size as it is,
         // not as it was asked for.
-        let sizes = iced::event::listen_with(|event, _, _| match event {
+        let sizes = iced::event::listen_with(|event, _, id| match event {
             iced::Event::Window(
                 iced::window::Event::Resized(size) | iced::window::Event::Opened { size, .. },
-            ) => Some(Message::Shell(crate::shell::Event::Resized(size))),
+            ) => Some(Message::Shell(crate::shell::Event::ResizedIn(id, size))),
             _ => None,
         });
         // Ctrl with + or - zooms wherever the keys are.
@@ -103,11 +103,26 @@ impl App {
             }
             _ => None,
         }));
-        // Ctrl+K opens the quick switcher wherever the keys are, and Ctrl+F
+        // Ctrl+K opens the quick switcher wherever the keys are, Ctrl+F
         // or Ctrl+Shift+F goes to the conversation's search, as Discord's
-        // binds are: Ctrl+F fills in a server channel's `in:` first.
+        // binds are: Ctrl+F fills in a server channel's `in:` first, and
+        // Ctrl+Shift+Alt+V shows the call this account is in.
         if crate::signin::workspace(self) {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key,
+                    physical_key,
+                    modifiers,
+                    repeat: false,
+                    ..
+                }) if modifiers.control()
+                    && modifiers.alt()
+                    && modifiers.shift()
+                    && is_letter(&key, physical_key, "v", key::Code::KeyV) =>
+                {
+                    // Discord's Jump to Current Call.
+                    Some(Message::Call(crate::call::Event::OpenCall))
+                }
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
                     key,
                     physical_key,

@@ -12,6 +12,8 @@
 //!   ringing elsewhere, and the question before switching calls;
 //! - `corner.rs`, the stream or camera kept in a corner while the call is
 //!   off screen, and the large tile full screen;
+//! - `popout.rs`, a stream or a camera popped out into a window of its own,
+//!   which can stay on top of other apps;
 //! - `stage_channel.rs`, a Discord stage's topic, its audience and what
 //!   its speakers, audience and moderators may do.
 //!
@@ -22,6 +24,7 @@ pub mod corner;
 pub mod details;
 pub mod dm;
 pub mod dock;
+pub mod popout;
 pub(crate) mod popups;
 pub mod stage;
 pub mod stage_channel;
@@ -104,6 +107,11 @@ pub struct Call {
     /// count (`listings`), so one answering after a cancel opens nothing.
     pub share: Option<popups::Share>,
     pub share_listing: Option<u64>,
+    /// A stream or camera popped out into a window of its own.
+    pub popout: Option<popout::Popout>,
+    /// Something went live from the share window in this run, which
+    /// Toggle Screen Share's keybind goes live with again.
+    pub shared_before: bool,
     pub listings: u64,
     /// Where the corner picture was left and how large, once moved or
     /// resized; how far it's dragged, and the edges a resize holds.
@@ -310,6 +318,12 @@ pub enum Event {
     Start(bool),
     /// Switching calls confirmed, or not.
     Switch(bool),
+    /// A video popped out into a window of its own, by its key (`stream:`
+    /// and the streamer's id, or a participant's id), as Pop Out Stream and
+    /// Pop Out User; back in the call; floating above other apps or not.
+    PopOut(String),
+    PopIn,
+    PopoutOnTop(bool),
     /// The corner picture pressed, the pointer moved to here in the window
     /// while it's held, and let go.
     Grab,
@@ -647,6 +661,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.pressed.set(at);
             return open_stream_menu(app, user);
         }
+        Event::PopOut(key) => return popout::pop_out(app, key),
+        Event::PopIn => return popout::pop_in(app),
+        Event::PopoutOnTop(on) => return popout::stay_on_top(app, on),
         Event::Grab => {
             app.call.grab = Some(None);
             return Task::none();
@@ -1025,6 +1042,7 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
         &key,
     ))
     .round() as u32;
+    let user_id = user.clone();
     let video = format!("stream:{user}");
     let upscaled = app.call.upscaled.contains(&video);
     let rows = vec![
@@ -1047,6 +1065,10 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
             key: video,
             check: Check::Box(upscaled),
             ..MenuRow::plain(MenuAct::Upscale, tr("Upscale"))
+        },
+        MenuRow {
+            key: format!("stream:{user_id}"),
+            ..MenuRow::plain(MenuAct::PopOut, tr("Pop Out Stream"))
         },
     ];
     app.win.menu = Some(Menu {

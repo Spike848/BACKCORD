@@ -41,6 +41,8 @@ const SILENCE: [u8; 3] = [0xf8, 0xff, 0xfe];
 const SILENT_FRAMES: u8 = 5;
 /// Op 5's flag for a microphone.
 const MICROPHONE: u8 = 1;
+/// Op 5's flag for a microphone sent with Priority Speaker.
+const PRIORITY: u8 = crate::priority::FLAG as u8;
 /// How often UDP carries a keepalive, so a quiet connection stays open
 /// through NAT, as songbird, which ran calls before, sent one.
 const KEEPALIVE: Duration = Duration::from_secs(5);
@@ -347,6 +349,8 @@ struct Media {
     /// still to send since it stopped.
     speaking: bool,
     silent: u8,
+    /// The flags op 5 last said, while speaking.
+    flags: u8,
     /// Ticks that sent nothing for lack of a whole frame of the microphone.
     short: u32,
     /// Everyone else, by their audio SSRC, and whose each SSRC is.
@@ -508,6 +512,7 @@ impl Media {
             timestamp: rand::random(),
             speaking: false,
             silent: 0,
+            flags: 0,
             short: 0,
             speakers: HashMap::new(),
             users: HashMap::new(),
@@ -531,6 +536,8 @@ impl Media {
         self.encrypting = None;
         self.speaking = false;
         self.silent = 0;
+        self.flags = 0;
+        crate::priority::clear();
         self.watching.reset();
         self.reported.reset();
     }
@@ -738,6 +745,9 @@ impl Media {
             ssrc.as_u64().filter(|&ssrc| ssrc != 0),
         ) {
             self.users.insert(ssrc as u32, user);
+            if op == 5 {
+                crate::priority::heard(user, data["speaking"].as_u64().unwrap_or(0));
+            }
         }
     }
 
@@ -812,14 +822,24 @@ impl Media {
         }
         let playing = taken == Some(true);
         let marker = playing && !self.speaking;
-        if marker {
+        // Priority Speaker's flag goes with it while its keybind holds,
+        // and op 5 says so again as that changes mid-speech.
+        let flags = MICROPHONE
+            | if crate::priority::sending() {
+                PRIORITY
+            } else {
+                0
+            };
+        if playing && (marker || flags != self.flags) {
             send_json(
                 &mut connection.ws,
                 5,
-                json!({"speaking": MICROPHONE, "delay": 0, "ssrc": connection.ssrc}),
+                json!({"speaking": flags, "delay": 0, "ssrc": connection.ssrc}),
             )
             .await?;
             self.speaking = true;
+            self.flags = flags;
+            crate::priority::set_transmitting(flags & PRIORITY != 0);
         }
         if playing && self.encrypting != Some(connection.dave.encrypting()) {
             self.encrypting = Some(connection.dave.encrypting());
@@ -868,6 +888,8 @@ impl Media {
             self.silent -= 1;
             if self.silent == 0 {
                 self.speaking = false;
+                self.flags = 0;
+                crate::priority::set_transmitting(false);
                 send_json(
                     &mut connection.ws,
                     5,

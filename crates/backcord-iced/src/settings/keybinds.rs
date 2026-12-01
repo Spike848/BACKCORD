@@ -59,6 +59,9 @@ pub enum Event {
     Remove(usize),
     /// A row's action chosen, by its place in [`Action::OFFERED`].
     Action(usize, usize),
+    /// A row's switch: the keybind on, or off with its action and keys
+    /// kept.
+    Enable(usize, bool),
 }
 
 fn keybind_message(event: Event) -> Message {
@@ -137,6 +140,7 @@ impl Settings {
                     id,
                     action: Action::Unassigned,
                     keys: None,
+                    disabled: false,
                 });
             }
             Event::Remove(row) => {
@@ -158,6 +162,16 @@ impl Settings {
                     return;
                 }
                 binding.action = action;
+            }
+            Event::Enable(row, on) => {
+                let Some(binding) = keybinds.get_mut(row) else {
+                    return;
+                };
+                if binding.disabled != on {
+                    return;
+                }
+                binding.disabled = !on;
+                tracing::info!(action = ?binding.action, on, "keybind switched");
             }
         }
         cx.keep("keybinds", &cx.layout.keybinds);
@@ -233,6 +247,24 @@ impl<'a> Page<'a> {
         ]
         .spacing(8)
         .width(Length::Fill);
+        let enabled = !binding.disabled;
+        let switch = iced::widget::tooltip(
+            form::toggle(
+                theme,
+                enabled,
+                Some(keybind_message(Event::Enable(row, !enabled))),
+            ),
+            crate::controls::tip(
+                theme,
+                if enabled {
+                    backcord_iced_kit::i18n::tr("Disable keybind")
+                } else {
+                    backcord_iced_kit::i18n::tr("Enable keybind")
+                },
+            ),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6);
         let remove = self
             .cx
             .look
@@ -243,7 +275,7 @@ impl<'a> Page<'a> {
             )
             .size(32.0, 16);
         let mut body = column![
-            row![actions, keys, remove]
+            row![actions, keys, switch, remove]
                 .spacing(12)
                 .align_y(Alignment::Start),
             form::note(theme, binding.action.description()),

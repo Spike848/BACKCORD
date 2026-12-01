@@ -266,8 +266,9 @@ pub trait Desktop: Send + Sync {
 /// See [`Desktop::paste_reader`].
 pub type PasteReader = Box<dyn FnOnce() -> Option<Vec<PathBuf>> + Send>;
 
-/// Hears a toggling keybind's press, from any thread.
-pub type Toggled = Arc<dyn Fn(Action) + Send + Sync>;
+/// Hears a toggling keybind's press, and a holding one the window runs (the
+/// soundboard's) going down and up, from any thread.
+pub type Toggled = Arc<dyn Fn(Action, bool) + Send + Sync>;
 
 /// What a build without the root crate's modules has: nothing.
 pub struct Nothing;

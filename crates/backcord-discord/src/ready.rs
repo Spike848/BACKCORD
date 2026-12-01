@@ -46,6 +46,9 @@ pub mod permission {
     /// already there needs only reading the channel's history.
     pub const ADD_REACTIONS: u64 = 1 << 6;
     pub const VIEW_AUDIT_LOG: u64 = 1 << 7;
+    /// Speaking with priority in voice channels, which turns the others
+    /// down while it lasts.
+    pub const PRIORITY_SPEAKER: u64 = 1 << 8;
     /// Deleting others' messages and removing their reactions.
     pub const MANAGE_MESSAGES: u64 = 1 << 13;
     pub const VIEW_CHANNEL: u64 = 1 << 10;

@@ -35,6 +35,9 @@ use share::{LIVE_WIDTH, list_sources};
 pub use share::{Share, ShareEvent};
 pub(crate) use soundboard::SOUNDBOARD_WIDTH;
 
+/// The soundboard's whole width, its rail beside it.
+pub(crate) const SOUNDBOARD_SPAN: f32 = SOUNDBOARD_WIDTH + soundboard::BOARD_RAIL;
+
 pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
     // A second click closes it, or cancels the share menu's listing.
     let listing = popup == Popup::Share && app.call.share_listing.is_some();
@@ -176,7 +179,7 @@ pub fn call_popup_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
         Popup::Room => (room::room_menu(ctx), room::ROOM_WIDTH),
         Popup::Soundboard => (
             crate::call::popups::soundboard::soundboard(ctx),
-            SOUNDBOARD_WIDTH + crate::call::popups::soundboard::BOARD_RAIL,
+            SOUNDBOARD_SPAN,
         ),
         // Under its signal, or above it without room.
         Popup::Link => {

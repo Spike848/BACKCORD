@@ -168,6 +168,22 @@ pub enum Action {
     ToggleDeafen,
     /// Switches between push to talk and voice activity.
     ToggleVoiceMode,
+    /// Push to talk that sends with Priority Speaker, which lowers the
+    /// others while it holds.
+    PushToTalkPriority,
+    /// Voice activity sending with Priority Speaker while it holds.
+    VoiceActivityPriority,
+    /// The voice channel's chat beside its call, shown or hidden.
+    ToggleVoiceChannelChat,
+    ToggleCamera,
+    /// Go Live started or stopped.
+    ToggleGoLive,
+    /// Leaves the call.
+    DisconnectVoice,
+    /// The soundboard opened, or closed.
+    Soundboard,
+    /// The soundboard open while it holds.
+    SoundboardHold,
     /// Does nothing, as a keybind just added; an action from a later
     /// build reads as this, so it's last.
     #[default]
@@ -177,13 +193,21 @@ pub enum Action {
 
 impl Action {
     /// The actions settings offer, in Discord's order.
-    pub const OFFERED: [Action; 6] = [
+    pub const OFFERED: [Action; 14] = [
         Action::Unassigned,
         Action::PushToTalk,
+        Action::PushToTalkPriority,
         Action::PushToMute,
+        Action::VoiceActivityPriority,
         Action::ToggleMute,
         Action::ToggleDeafen,
         Action::ToggleVoiceMode,
+        Action::ToggleVoiceChannelChat,
+        Action::ToggleCamera,
+        Action::ToggleGoLive,
+        Action::DisconnectVoice,
+        Action::Soundboard,
+        Action::SoundboardHold,
     ];
 
     /// Its name, as Discord's settings give it; the portal shows it.
@@ -195,6 +219,14 @@ impl Action {
             Action::ToggleMute => "Toggle Mute",
             Action::ToggleDeafen => "Toggle Deafen",
             Action::ToggleVoiceMode => "Toggle VAD",
+            Action::PushToTalkPriority => "Push to Talk (Priority)",
+            Action::VoiceActivityPriority => "Voice Activity Priority",
+            Action::ToggleVoiceChannelChat => "Toggle Voice Channel Chat",
+            Action::ToggleCamera => "Toggle Camera",
+            Action::ToggleGoLive => "Toggle Screen Share",
+            Action::DisconnectVoice => "Disconnect From Voice Channel",
+            Action::Soundboard => "Open Soundboard",
+            Action::SoundboardHold => "Open Soundboard (Hold)",
         }
     }
 
@@ -217,12 +249,28 @@ impl Action {
             Action::ToggleVoiceMode => {
                 "Toggle to switch between Push To Talk and Voice Activity mode."
             }
+            Action::PushToTalkPriority => {
+                "Hold to temporarily enable your microphone while in Push to Talk mode. Other speakers who are not also transmitting with priority will temporarily have their volume lowered while you are speaking."
+            }
+            Action::VoiceActivityPriority => {
+                "Hold to transmit your voice with priority in Voice Activity mode. Other speakers who are not also transmitting with priority will temporarily have their volume lowered while you are speaking."
+            }
+            Action::ToggleVoiceChannelChat => {
+                "Toggle the text chat panel for the voice channel you are connected to."
+            }
+            Action::ToggleCamera => "Toggle your camera's on while in a voice channel.",
+            Action::ToggleGoLive => {
+                "Toggle to start/stop streaming in your current voice channel. Starting shares what you shared last, or opens the share window."
+            }
+            Action::DisconnectVoice => "Disconnect from the voice channel you are connected to.",
+            Action::Soundboard => "Open the soundboard while in a voice channel.",
+            Action::SoundboardHold => "Hold to open the soundboard while in a voice channel.",
         }
     }
 
     /// It lasts while its keys are held, rather than happening once a press.
     pub fn holds(self) -> bool {
-        matches!(self, Action::PushToTalk | Action::PushToMute)
+        self.hold_slot().is_some()
     }
 
     /// Its place among those that hold.
@@ -230,8 +278,19 @@ impl Action {
         match self {
             Action::PushToTalk => Some(0),
             Action::PushToMute => Some(1),
+            Action::PushToTalkPriority => Some(2),
+            Action::VoiceActivityPriority => Some(3),
+            Action::SoundboardHold => Some(4),
             _ => None,
         }
+    }
+
+    /// How many hold slots there are; see [`Action::hold_slot`].
+    pub const HOLD_SLOTS: usize = 5;
+
+    /// It talks: push to talk, either kind, watched only in push to talk.
+    pub fn talks(self) -> bool {
+        matches!(self, Action::PushToTalk | Action::PushToTalkPriority)
     }
 }
 
@@ -246,6 +305,10 @@ pub struct Binding {
     /// None until recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keys: Option<Shortcut>,
+    /// Turned off by its switch, keeping its action and keys, as Discord's
+    /// "Disable keybind"; it isn't watched meanwhile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
 }
 
 impl Binding {
@@ -474,7 +537,7 @@ mod tests {
     #[test]
     fn an_action_from_a_later_build_reads_as_unassigned() {
         let binding: Binding = serde_json::from_value(serde_json::json!({
-            "id": 4, "action": "toggle_go_live", "keys": { "scancode": 47, "name": "V" }
+            "id": 4, "action": "toggle_overlay_lock", "keys": { "scancode": 47, "name": "V" }
         }))
         .unwrap();
         assert_eq!(binding.action, Action::Unassigned);
@@ -485,11 +548,77 @@ mod tests {
             serde_json::to_value(Binding {
                 id: 2,
                 action: Action::ToggleDeafen,
-                keys: None
+                keys: None,
+                disabled: false,
             })
             .unwrap(),
             serde_json::json!({ "id": 2, "action": "toggle_deafen" })
         );
+    }
+
+    #[test]
+    fn the_voice_and_video_actions_keep_their_names_and_holds() {
+        for (action, saved) in [
+            (Action::PushToTalkPriority, "push_to_talk_priority"),
+            (Action::VoiceActivityPriority, "voice_activity_priority"),
+            (Action::ToggleVoiceChannelChat, "toggle_voice_channel_chat"),
+            (Action::ToggleCamera, "toggle_camera"),
+            (Action::ToggleGoLive, "toggle_go_live"),
+            (Action::DisconnectVoice, "disconnect_voice"),
+            (Action::Soundboard, "soundboard"),
+            (Action::SoundboardHold, "soundboard_hold"),
+        ] {
+            assert_eq!(serde_json::to_value(action).unwrap(), saved);
+            let read: Action = serde_json::from_value(saved.into()).unwrap();
+            assert_eq!(read, action);
+            assert!(Action::OFFERED.contains(&action), "{saved} is offered");
+            assert!(!action.description().is_empty());
+        }
+        let holding: Vec<Action> = Action::OFFERED
+            .into_iter()
+            .filter(|action| action.holds())
+            .collect();
+        assert_eq!(
+            holding,
+            [
+                Action::PushToTalk,
+                Action::PushToTalkPriority,
+                Action::PushToMute,
+                Action::VoiceActivityPriority,
+                Action::SoundboardHold,
+            ]
+        );
+        // Each holding action has a slot of its own.
+        let mut slots: Vec<usize> = holding.iter().filter_map(|a| a.hold_slot()).collect();
+        slots.sort_unstable();
+        slots.dedup();
+        assert_eq!(slots.len(), Action::HOLD_SLOTS);
+        assert!(slots.iter().all(|&slot| slot < Action::HOLD_SLOTS));
+        assert!(Action::PushToTalkPriority.talks() && !Action::VoiceActivityPriority.talks());
+        let mut labels: Vec<&str> = Action::OFFERED.iter().map(|a| a.label()).collect();
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), Action::OFFERED.len(), "no two alike");
+    }
+
+    #[test]
+    fn a_disabled_keybind_keeps_its_keys_and_an_enabled_one_saves_as_before() {
+        let disabled: Binding = serde_json::from_value(serde_json::json!({
+            "id": 3, "action": "toggle_camera", "keys": { "scancode": 47, "name": "V" },
+            "disabled": true
+        }))
+        .unwrap();
+        assert!(disabled.disabled);
+        assert_eq!(disabled.action, Action::ToggleCamera);
+        assert!(disabled.keys.is_some());
+        let saved = serde_json::to_value(&disabled).unwrap();
+        assert_eq!(saved["disabled"], true);
+        let enabled = Binding {
+            disabled: false,
+            ..disabled
+        };
+        let saved = serde_json::to_value(&enabled).unwrap();
+        assert!(saved.get("disabled").is_none(), "{saved}");
     }
 
     #[test]

@@ -201,6 +201,19 @@ The call's views and what they do are in `call/`.
   under the header, and its edges and corners resize it, keeping its
   shape. Let go over a voice channel's Join and who is in it, it moves
   the least way clear of them.
+- Pop Out Stream (a watched stream's menu, and someone's voice menu while
+  their stream shows) and Pop Out User (their voice menu while their
+  camera shows) put that video in a window of its own
+  (`call/popout.rs`), as Discord's: a second window of the desktop's,
+  first 640 by 360 and at least 256 by 144, moved and resized as any, its
+  video fitted on black and made at its size (`place_videos`). Under the
+  pointer it shows the name, Stay on Top, which floats it above other apps'
+  windows (`window::set_level`, AlwaysOnTop) and then reads Remove From
+  Top, and Return to BACKCORD. Its close button, Return, the stream ending
+  or no longer watched, the camera going off or the call ending close it
+  and the video is the call's tile alone again. One at a time: popping out
+  another puts the first back. While one is out the corner picture shows
+  nothing, and it stays open with the main window closed to the tray.
 - Sounds play as the core says (joining, leaving, muting, someone
   streaming), and a DM's call rings while it's incoming.
 - Push to talk and the other keybinds (the root `src/keybinds.rs`,
@@ -209,7 +222,10 @@ The call's views and what they do are in `call/`.
   desktop portal's global shortcuts, X11 or Windows' hooks, beside the
   window. In a call, unmuted, the last key of a push to talk keybind
   (told by its scan code) types nothing into the composer it would go
-  to; every other key types as ever, held or not.
+  to; every other key types as ever, held or not. The call's own
+  keybinds (camera, Go Live, the soundboard, the voice channel's chat,
+  leaving) run in `keybinds::toggled`, as their buttons do; see
+  [keybinds](../keybinds.md). Ctrl+Shift+Alt+V shows the call.
 
 Only what shows takes frames: a tile's video is mapped while its tile is
 in view or in the corner, at the size it shows in the window's pixels

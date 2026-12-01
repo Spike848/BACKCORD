@@ -1,18 +1,48 @@
 # Keybinds
 
 Keys held together that do something in any app, as Discord's keybinds:
-push to talk, push to mute, toggling mute, deafen and the input mode. They
-work in Discord and Matrix calls alike.
+push to talk, push to mute, toggling mute, deafen and the input mode,
+talking with priority, and the call's camera, Go Live, soundboard, voice
+channel chat and leaving. They work in Discord and Matrix calls alike
+(priority only in Discord's).
 
 ## In settings
 
 Settings → Keybinds lists them as Discord's page does. "Add a Keybind" adds
 one doing nothing (Unassigned) with no keys, as Discord's does; each has an
 action, its keys with "Record keybind", a remove button, and Discord's words
-for what the action does. The actions offered are Discord's Push to Talk
-(Normal), Push to Mute, Toggle Mute, Toggle Deafen and Toggle VAD (push to
-talk or voice activity). Push to Talk does something only in push to talk,
-as in Discord, and is watched only then.
+for what the action does, and a switch that turns it off without losing
+its action or keys (Discord's Disable keybind; kept as `"disabled": true`,
+and not watched meanwhile). The actions offered are Discord's, in its
+order:
+
+- Push to Talk (Normal) and Push to Talk (Priority), which do something
+  only in push to talk and are watched only then; Push to Mute; Voice
+  Activity Priority, watched only in voice activity.
+- Toggle Mute, Toggle Deafen, Toggle VAD (push to talk or voice activity).
+- In a call (out of one they do nothing, as Discord's): Toggle Voice
+  Channel Chat (the chat beside the call's voice channel, which shows),
+  Toggle Camera, Toggle Screen Share, Disconnect From Voice Channel, Open
+  Soundboard (pressed again, it closes) and Open Soundboard (Hold), open
+  while its keys are down. Toggle Screen Share stops a stream; else it goes
+  live again with what the share window last shared in this run, at the
+  stream's quality, or with nothing shared yet opens the share window
+  (Discord's starts only a game it recognises, which BACKCORD doesn't
+  detect). The soundboard and the share window bring the window to the
+  front, opened from the tray if it was there; the soundboard opens at the
+  window's foot, not at the pointer, as there is no game overlay.
+
+Priority: while Push to Talk (Priority) or Voice Activity Priority holds
+and the call's Discord channel gives Priority Speaker, the microphone's op 5
+carries the priority flag (4) as well as the microphone's (1), said again as
+it changes mid-speech, and everyone in the call not sending with priority
+plays about 12 dB quieter here (`backcord_discord::priority`), as others'
+clients turn them down too. Someone else whose op 5 carries the flag turns
+the rest down here the same way while they're heard. Without the
+permission, Push to Talk (Priority) talks as push to talk does.
+
+In the window, Ctrl+Shift+Alt+V shows the call this account is in, as
+Discord's Jump to Current Call.
 
 Settings → Voice & video records the push-to-talk keybind, as Discord's page
 does: it's watched beside the page's (see

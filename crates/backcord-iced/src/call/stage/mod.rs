@@ -157,10 +157,12 @@ pub fn stage(app: &App) -> (Vec<Slot>, Option<usize>, Vec<Rectangle>, f32) {
 /// What the corner picture shows while the call is off screen.
 pub fn corner(app: &App) -> Pip {
     let voice = &app.client.state().voice;
+    // A video popped out into its own window takes the corner's place.
     if app.shell.window.is_none()
         || !crate::signin::workspace(app)
         || !voice.active()
         || stage_shown(app)
+        || app.call.popout.is_some()
     {
         return Pip::None;
     }
@@ -244,6 +246,14 @@ pub fn place_videos(app: &mut App) {
         (corner_size.width * scale).round() as u32,
         (corner_size.height * scale).round() as u32,
     );
+    // The video popped out, made at its window's size.
+    let popout = crate::call::popout::pixels(app);
+    let popped = |key: &str| {
+        popout
+            .as_ref()
+            .filter(|(popped, _)| popped == key)
+            .map(|(_, at)| *at)
+    };
     for (place, slot) in slots.iter().enumerate() {
         let Slot::Person(index) = *slot else {
             continue;
@@ -259,7 +269,9 @@ pub fn place_videos(app: &mut App) {
             continue;
         }
         let in_corner = corner == Pip::Camera(index);
-        let at = if in_corner {
+        let at = if let Some(at) = popped(&person.id) {
+            Some(at)
+        } else if in_corner {
             Some(corner_pixels)
         } else {
             shown
@@ -276,16 +288,17 @@ pub fn place_videos(app: &mut App) {
         }
     }
     // Every stream watched on the stage; in the corner, the one it shows.
-    if shown || corner == Pip::Watched {
-        let in_corner = corner_watched(app);
+    if shown || corner == Pip::Watched || popout.is_some() {
+        let in_corner = (corner == Pip::Watched)
+            .then(|| corner_watched(app))
+            .flatten();
         for watching in &voice.watching {
-            if !shown && in_corner != Some(watching.user.as_str()) {
+            let key = format!("stream:{}", watching.user);
+            if !shown && in_corner != Some(watching.user.as_str()) && popped(&key).is_none() {
                 continue;
             }
             if let Some(frames) = &watching.frames {
-                sources
-                    .mapped
-                    .push((format!("stream:{}", watching.user), frames.clone()));
+                sources.mapped.push((key, frames.clone()));
             }
         }
     }

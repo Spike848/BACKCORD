@@ -632,6 +632,12 @@ pub(crate) async fn call(
                 guild,
                 &channel,
             ));
+            backcord_discord::priority::set_allowed(priority_allowed(
+                &discord_states.borrow(),
+                &me,
+                guild,
+                &channel,
+            ));
             // On a stage, the audience's microphone sends nothing, nor that
             // of one invited to speak until they say yes; it opens again as
             // they become a speaker, unless they muted it themselves.
@@ -1650,6 +1656,28 @@ fn push_required(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> b
     server.channel_permissions(found, me, &server.marks.roles)
         & backcord_discord::ready::permission::USE_VAD
         == 0
+}
+
+/// Whether the call's channel gives this account Priority Speaker, which
+/// the priority keybinds need, as in Discord's client; a DM's call never
+/// does.
+fn priority_allowed(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> bool {
+    if guild == PRIVATE {
+        return false;
+    }
+    let Some(server) = snapshot.servers.iter().find(|server| server.id == guild) else {
+        return false;
+    };
+    let Some(found) = server
+        .voice_channels
+        .iter()
+        .find(|found| found.id == channel)
+    else {
+        return false;
+    };
+    server.channel_permissions(found, me, &server.marks.roles)
+        & backcord_discord::ready::permission::PRIORITY_SPEAKER
+        != 0
 }
 
 /// One of the call's events, kept for DevTools.

@@ -61,8 +61,9 @@ impl Keybinds {
     }
 }
 
-/// The keybinds to watch: push to talk's key and push to talk keybinds only
-/// in push to talk, and none unassigned or without keys.
+/// The keybinds to watch: push to talk's key and push to talk keybinds
+/// (either kind) only in push to talk, Voice Activity Priority only in voice
+/// activity, and none unassigned, switched off or without keys.
 pub fn watched(layout: &Layout) -> Vec<Watched> {
     let talking = layout.voice.input_mode == InputMode::PushToTalk;
     let talk = layout
@@ -76,10 +77,14 @@ pub fn watched(layout: &Layout) -> Vec<Watched> {
             keys: keys.clone(),
         });
     let others = layout.keybinds.iter().filter_map(|binding| {
+        if binding.disabled {
+            return None;
+        }
         let keys = binding.keys.clone()?;
         match binding.action {
             Action::Unassigned => None,
-            Action::PushToTalk if !talking => None,
+            action if action.talks() && !talking => None,
+            Action::VoiceActivityPriority if talking => None,
             action => Some(Watched {
                 id: binding.shortcut_id(),
                 action,
@@ -95,8 +100,11 @@ pub fn watched(layout: &Layout) -> Vec<Watched> {
 pub enum Told {
     /// Where the keybinds work, and what the desktop gave each.
     Status(Status),
-    /// A toggling keybind was pressed.
+    /// A toggling keybind was pressed, or a holding one the window runs
+    /// (the soundboard's).
     Toggled(Action),
+    /// A holding keybind the window runs let go.
+    Released(Action),
 }
 
 /// Whether a key, by where it is on the keyboard, ends a push to talk
@@ -106,7 +114,7 @@ pub fn is_talk_key(app: &App, physical: key::Physical) -> bool {
         return false;
     };
     app.keybinds.watched.iter().any(|watched| {
-        watched.action == Action::PushToTalk
+        watched.action.talks()
             && watched
                 .keys
                 .keys()
@@ -129,8 +137,13 @@ pub fn watch_keybinds(app: &mut App) -> Task<Message> {
     app.keybinds.watched.clone_from(&wanted);
     let (sender, told) = tokio::sync::mpsc::unbounded_channel();
     let toggles = sender.clone();
-    let toggled: crate::Toggled = std::sync::Arc::new(move |action| {
-        toggles.send(Told::Toggled(action)).ok();
+    let toggled: crate::Toggled = std::sync::Arc::new(move |action, down| {
+        let told = if down {
+            Told::Toggled(action)
+        } else {
+            Told::Released(action)
+        };
+        toggles.send(told).ok();
     });
     let tell = Box::new(move |status| {
         sender.send(Told::Status(status)).ok();
@@ -163,6 +176,13 @@ pub fn keybinds_told(app: &mut App, count: u64, told: Told) -> Task<Message> {
             Task::none()
         }
         Told::Toggled(action) => toggled(app, action),
+        Told::Released(Action::SoundboardHold) => {
+            if app.call.popup == Some(crate::call::Popup::Soundboard) {
+                crate::call::popups::close_popup(app);
+            }
+            Task::none()
+        }
+        Told::Released(_) => Task::none(),
     }
 }
 
@@ -185,8 +205,125 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
             app.requests.push(Request::Changed(Pref::Keybinds));
             Task::none()
         }
-        Action::Unassigned | Action::PushToTalk | Action::PushToMute => Task::none(),
+        // The call's own: out of one, they do nothing, as Discord's.
+        Action::ToggleCamera if in_call(app) => {
+            crate::call::update(app, crate::call::Event::Camera)
+        }
+        Action::DisconnectVoice if in_call(app) => {
+            crate::call::update(app, crate::call::Event::Leave)
+        }
+        Action::ToggleGoLive if in_call(app) => toggle_go_live(app),
+        Action::ToggleVoiceChannelChat if in_call(app) => toggle_voice_chat(app),
+        Action::Soundboard if in_call(app) => {
+            if app.call.popup == Some(crate::call::Popup::Soundboard) {
+                crate::call::popups::close_popup(app);
+                return Task::none();
+            }
+            open_soundboard(app)
+        }
+        Action::SoundboardHold if in_call(app) => {
+            if app.call.popup == Some(crate::call::Popup::Soundboard) {
+                return Task::none();
+            }
+            open_soundboard(app)
+        }
+        Action::ToggleCamera
+        | Action::DisconnectVoice
+        | Action::ToggleGoLive
+        | Action::ToggleVoiceChannelChat
+        | Action::Soundboard
+        | Action::SoundboardHold
+        | Action::Unassigned
+        | Action::PushToTalk
+        | Action::PushToMute
+        | Action::PushToTalkPriority
+        | Action::VoiceActivityPriority => Task::none(),
     }
+}
+
+/// This account is in a call, connected or connecting.
+fn in_call(app: &App) -> bool {
+    app.client.state().voice.active()
+}
+
+/// Toggle Screen Share: while live the stream stops; otherwise what was
+/// shared last in this run goes live again at the stream's quality, or,
+/// with nothing shared yet, the share window opens over the window, which
+/// comes to the front.
+fn toggle_go_live(app: &mut App) -> Task<Message> {
+    let voice = &app.client.state().voice;
+    if voice.sharing.is_some() {
+        return crate::call::update(app, crate::call::Event::StopSharing);
+    }
+    if app.call.shared_before {
+        let quality = voice.quality;
+        app.client
+            .dispatch(backcord_core::application::Action::Voice(
+                backcord_core::voice::Command::GoLive(quality),
+            ));
+        return app.sync();
+    }
+    let front = to_front(app);
+    let open =
+        if app.call.share_listing.is_some() || app.call.popup == Some(crate::call::Popup::Share) {
+            Task::none()
+        } else {
+            crate::call::update(app, crate::call::Event::Open(crate::call::Popup::Share))
+        };
+    Task::batch([front, open])
+}
+
+/// Toggle Voice Channel Chat: the chat beside the voice channel's call
+/// this account is in, which shows; a DM's call has none.
+fn toggle_voice_chat(app: &mut App) -> Task<Message> {
+    let state = app.client.state();
+    let Some(room) = state.voice.room.as_ref() else {
+        return Task::none();
+    };
+    let Some(found) = state.rooms.iter().find(|found| &found.id == room) else {
+        return Task::none();
+    };
+    if found.direct || !found.voice_chat() {
+        return Task::none();
+    }
+    let showing = state.selected.as_ref() == Some(room);
+    let chat = !(showing && state.voice_chat);
+    app.client
+        .dispatch(backcord_core::application::Action::GoToCall);
+    app.client
+        .dispatch(backcord_core::application::Action::ShowVoiceChat(chat));
+    // The stage is narrower or wider by the chat beside it.
+    let synced = app.sync();
+    crate::call::stage::place_videos(app);
+    synced
+}
+
+/// The soundboard opens over the window, which comes to the front: at the
+/// window's foot in the middle, as no control was pressed.
+fn open_soundboard(app: &mut App) -> Task<Message> {
+    let front = to_front(app);
+    let window = app.window;
+    app.call.spot.set(iced::Rectangle::new(
+        iced::Point::new(
+            ((window.width - crate::call::popups::SOUNDBOARD_SPAN) / 2.0).max(8.0),
+            window.height - 72.0,
+        ),
+        iced::Size::new(1.0, 1.0),
+    ));
+    let open = crate::call::update(
+        app,
+        crate::call::Event::Open(crate::call::Popup::Soundboard),
+    );
+    Task::batch([front, open])
+}
+
+/// The window, if it isn't in front, comes to the front, opened from the
+/// tray if it was closed there.
+fn to_front(app: &mut App) -> Task<Message> {
+    if app.shell.window.is_some() && app.shell.focused {
+        return Task::none();
+    }
+    app.open_window()
 }
 
 /// The scan code winit gives the key: iced's codes are winit's by name.
