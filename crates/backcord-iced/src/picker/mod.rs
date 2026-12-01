@@ -90,6 +90,10 @@ pub enum Event {
     Widen(f32),
     Widened,
     ResetWidth,
+    /// The skin tone button, opening its tones or closing them, and a tone
+    /// chosen, 0 none to 5 dark.
+    Tones,
+    Tone(u8),
 }
 
 /// The expression picker's own width, and its height, as Discord's; its
@@ -121,6 +125,8 @@ pub struct Picker {
     /// pressed, while it's dragged.
     width: f32,
     widen_from: Option<f32>,
+    /// The emoji's skin tones, open beside the search.
+    tones: bool,
 }
 
 impl Picker {
@@ -181,6 +187,7 @@ impl Picker {
             typed: 0,
             width,
             widen_from: None,
+            tones: false,
         };
         let query = open_tab(tab, cx);
         picker.show(tab, &query);
@@ -267,6 +274,18 @@ impl Picker {
         }
         match event {
             Event::Tab(tab) => self.switch_tab(tab, cx),
+            Event::Tones => {
+                self.tones = !self.tones;
+                Task::none()
+            }
+            Event::Tone(tone) => {
+                self.tones = false;
+                let tone = tone.min(5);
+                cx.layout.prefs.skin_tone = tone;
+                cx.keep("skin_tone", tone);
+                self.build_emoji(cx);
+                Task::none()
+            }
             Event::Scrolled(viewport) => {
                 self.scroll = Scroll {
                     top: viewport.absolute_offset().y,

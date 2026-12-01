@@ -134,7 +134,11 @@ reaction, the emoji it reacts with most), each server's custom emoji
 categories; the rail jumps between them, a search lists the matches, the
 foot names the emoji pointed at (or the rail's section, by its mark and
 name), and each emoji's star keeps it among the
-favourites as Discord's settings do. The GIFs tab is Discord's over Klipy:
+favourites as Discord's settings do. Discord's skin tone button beside the
+search (a hand, "Select emoji skin tone") opens the six tones, the chosen
+first; one chosen tones every Unicode emoji that has tones, in the grid
+and as placed (`emoji::toned`), kept on this device in `layout.json`
+as `skin_tone`. The GIFs tab is Discord's over Klipy:
 a home of Favorites, Trending GIFs and the trending terms, a search a
 quarter second after typing pauses, suggested terms under a search that
 found few, the GIFs in a masonry of columns about 200 px wide; a click

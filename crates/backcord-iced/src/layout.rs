@@ -203,6 +203,9 @@ pub struct Prefs {
     /// `render_spoilers` keeps them.
     pub reactions: Option<bool>,
     pub spoilers: u8,
+    /// The emoji picker's skin tone, 0 none then 1 light to 5 dark, as
+    /// Discord's `diversity_surrogate` names one.
+    pub skin_tone: u8,
     pub boost_gems: Option<bool>,
     pub reply_ping: Option<bool>,
     pub strip_tracking: Option<bool>,

@@ -221,6 +221,21 @@ pub fn discord_key(name: &str, custom: &HashMap<&str, &CustomEmoji>) -> Option<(
     (emoji.unicode_version() <= NEWEST).then(|| (emoji.as_str().to_owned(), true))
 }
 
+/// Unicode emoji `key` in skin tone `tone`, 1 light to 5 dark as Discord's
+/// picker orders them, when it has tones; `None` for 0, or one without.
+pub fn toned(key: &str, tone: u8) -> Option<&'static str> {
+    let tone = match tone {
+        1 => emojis::SkinTone::Light,
+        2 => emojis::SkinTone::MediumLight,
+        3 => emojis::SkinTone::Medium,
+        4 => emojis::SkinTone::MediumDark,
+        5 => emojis::SkinTone::Dark,
+        _ => return None,
+    };
+    let toned = emojis::get(key)?.with_skin_tone(tone)?;
+    (toned.unicode_version() <= NEWEST).then(|| toned.as_str())
+}
+
 /// The name Discord's settings keep the emoji of picker key `key` by, as
 /// [`discord_key`] reads it back: a custom emoji's id, or a Unicode emoji's
 /// Discord name without its skin tone, as Discord's client stars the emoji
