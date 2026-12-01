@@ -312,6 +312,8 @@ fn the_member_list_counts_its_members_and_those_online() {
 }
 
 #[cfg(feature = "discord")]
+mod announcements;
+#[cfg(feature = "discord")]
 mod arrange;
 #[cfg(feature = "discord")]
 mod audit_log;

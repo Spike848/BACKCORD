@@ -46,6 +46,8 @@ pub enum RoleInput {
     Pick(String),
     AddPicked,
     CloseAdding,
+    /// View the server as a role holds it, from its menu.
+    ViewAs(String),
 }
 
 impl Application {
@@ -79,6 +81,9 @@ impl Application {
     }
 
     pub(crate) fn role_input(&mut self, input: RoleInput) -> Vec<Effect> {
+        if let RoleInput::ViewAs(role) = input {
+            return self.view_as_role(role);
+        }
         let Some(settings) = self.state.server_settings.as_ref() else {
             return vec![];
         };
@@ -232,6 +237,8 @@ impl Application {
                     page.move_role(&role, to, |id| locked.iter().any(|known| known == id));
                 }
             }
+            // Done before the page is borrowed.
+            RoleInput::ViewAs(_) => {}
             RoleInput::Create => {
                 if changed || saving {
                     settings.nudge = settings.nudge.wrapping_add(1);

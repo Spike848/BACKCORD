@@ -549,3 +549,129 @@ fn the_rails_plus_makes_a_server_of_ones_own_or_from_a_template() {
         assert!(shows(&app, words), "{words}");
     }
 }
+
+#[test]
+fn an_announcement_channel_offers_follow_where_one_cant_write_and_publish_asks_first() {
+    use crate::server_dialogs::Event as Dialog;
+    use backcord_core::{
+        application::{Action, FollowAction, PublishAction, PublishDialog},
+        backcord_discord::ready::{Overwrite, permission},
+        chat::{Command, DiscordCommand},
+    };
+    let general = "discord:10:11";
+    let (mut app, _folder) =
+        super::server::discord_server(permission::MANAGE_WEBHOOKS, |server, marks| {
+            let channel = &mut server.text_channels[0];
+            channel.announcement = true;
+            channel.overwrites = std::sync::Arc::new(vec![Overwrite {
+                id: "10".into(),
+                member: false,
+                allow: 0,
+                deny: permission::SEND_MESSAGES,
+            }]);
+            // As the service marks a channel this account can only read.
+            marks.channel_mut(server, "11").expect("#general").access =
+                backcord_core::backcord_discord::ready::Access::Locked;
+        });
+    app.client.dispatch(Action::Navigate(
+        backcord_core::application::Navigation::Server("discord:10".into()),
+    ));
+    app.client.dispatch(Action::SelectRoom(general.into()));
+    let _ = app.sync();
+    let room = app.client.state().selected_room().cloned().expect("open");
+    assert_eq!(room.id, general);
+    assert!(app.client.app.is_announcement(general), "announcement");
+    assert!(room.read_only, "read only");
+    assert!(super::shows(
+        &app,
+        "Follow to get this channel's updates in your own server."
+    ));
+    super::interact(&mut app, |ui| {
+        ui.click("Follow").expect("Follow");
+    });
+    assert!(super::shows(
+        &app,
+        "Add this channel's updates to your server!"
+    ));
+    assert!(super::shows(&app, "SEND TO"));
+    let _ = app.update(Message::ServerDialog(Dialog::Follow(FollowAction::Server(
+        "discord:10".into(),
+    ))));
+    let _ = app.update(Message::ServerDialog(Dialog::Follow(
+        FollowAction::Channel(general.into()),
+    )));
+    assert!(super::shows(&app, "#general"));
+    app.client.sent.clear();
+    let _ = app.update(Message::ServerDialog(Dialog::Follow(FollowAction::Confirm)));
+    assert!(app.client.sent.iter().any(|command| matches!(
+        command,
+        Command::Discord(DiscordCommand::FollowAnnouncements { into, .. }) if into == general
+    )));
+    let _ = app.update(Message::ServerDialog(Dialog::Follow(FollowAction::Close)));
+
+    // Publish's question.
+    super::change(&mut app, |state| {
+        state.follow = None;
+        state.publish = Some(PublishDialog {
+            item: "d:500".into(),
+            room: general.into(),
+            sending: false,
+            error: None,
+        });
+    });
+    assert!(super::shows(
+        &app,
+        "This message will be sent to all servers following this channel. You can edit or delete this message later, and it will update correspondingly in each following server."
+    ));
+    let _ = app.update(Message::ServerDialog(Dialog::Publish(
+        PublishAction::Cancel,
+    )));
+    assert!(app.client.state().publish.is_none());
+}
+
+#[test]
+fn a_channel_that_cant_be_dragged_says_why_as_discords_client_does() {
+    use backcord_core::application::{ReorderAsk, ReorderRefusal};
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    super::change(&mut app, |state| {
+        state.reorder_ask = Some(ReorderAsk {
+            room: "discord:10:11".into(),
+            refusal: ReorderRefusal::FollowsOnly,
+        });
+    });
+    assert!(super::shows(&app, "Trying to reorder channels?"));
+    assert!(super::shows(&app, "Take Me There"));
+    super::change(&mut app, |state| {
+        state.reorder_ask = Some(ReorderAsk {
+            room: "discord:10:11".into(),
+            refusal: ReorderRefusal::Pinned,
+        });
+    });
+    assert!(super::shows(&app, "Trying to reorder a pinned channel?"));
+    super::interact(&mut app, |ui| {
+        ui.click("Cancel").expect("Cancel");
+    });
+    assert!(app.client.state().reorder_ask.is_none());
+}
+
+#[test]
+fn viewing_a_server_as_a_role_says_so_until_back_to_roles_settings() {
+    use backcord_core::application::ViewAs;
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    super::change(&mut app, |state| {
+        state.view_as = Some(ViewAs {
+            server: "discord:10".into(),
+            roles: vec!["20".into()],
+        });
+    });
+    assert!(super::shows(&app, "You are viewing this server as 1 role."));
+    super::interact(&mut app, |ui| {
+        ui.click("Back to Roles Settings")
+            .expect("the bar's button");
+    });
+    assert!(app.client.state().view_as.is_none());
+    assert!(!super::shows(
+        &app,
+        "You are viewing this server as 1 role."
+    ));
+}

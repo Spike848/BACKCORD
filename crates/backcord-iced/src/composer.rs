@@ -1477,21 +1477,46 @@ pub fn reply_bar_for<'a>(
 fn locked_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (ground, edge) = (theme.field, theme.outline_field);
-    container(
-        text(backcord_iced_kit::i18n::tr(
-            "You do not have permission to send messages in this channel.",
-        ))
-        .size(16)
-        .color(theme.muted)
-        .wrapping(text::Wrapping::None),
-    )
-    .padding(Padding::ZERO.left(16).right(16))
-    .width(Length::Fill)
-    .height(HEIGHT)
-    .clip(true)
-    .align_y(Alignment::Center)
-    .style(move |_| crate::style::outlined(ground, edge, 10.0))
-    .into()
+    // An announcement channel offers Follow in its place, as Discord's
+    // does.
+    let announcement = ctx
+        .state
+        .selected_room()
+        .filter(|room| !room.locked && ctx.app.is_announcement(&room.id));
+    let words = if announcement.is_some() {
+        "Follow to get this channel's updates in your own server."
+    } else {
+        "You do not have permission to send messages in this channel."
+    };
+    let mut line = row![
+        text(backcord_iced_kit::i18n::tr(words))
+            .size(16)
+            .color(theme.muted)
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fill)
+    ]
+    .align_y(Alignment::Center);
+    if let Some(room) = announcement {
+        line = line.push(
+            controls::action(
+                theme,
+                backcord_iced_kit::i18n::tr("Follow"),
+                controls::Kind::Primary,
+                Some(Message::ServerDialog(crate::server_dialogs::Event::Follow(
+                    backcord_core::application::FollowAction::Open(room.id.clone()),
+                ))),
+            )
+            .small(),
+        );
+    }
+    container(line)
+        .padding(Padding::ZERO.left(16).right(16))
+        .width(Length::Fill)
+        .height(HEIGHT)
+        .clip(true)
+        .align_y(Alignment::Center)
+        .style(move |_| crate::style::outlined(ground, edge, 10.0))
+        .into()
 }
 
 /// A message request's answer.

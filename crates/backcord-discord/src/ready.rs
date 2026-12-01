@@ -203,6 +203,10 @@ pub struct Server {
     /// [`crate::marked::MarkedServer::follows_only`].
     #[serde(default)]
     pub community: bool,
+    /// Discord gave it VIP voice servers (`VIP_REGIONS`), which let its
+    /// voice channels take the highest bitrate whatever its boosts.
+    #[serde(default)]
+    pub vip: bool,
     /// The channel its rules are in, from `rules_channel_id`.
     #[serde(default)]
     pub rules_channel: Option<String>,
@@ -1610,6 +1614,19 @@ pub fn role(role: &Value) -> Option<(String, u64)> {
 }
 
 impl Server {
+    /// The highest bitrate its voice channels may be set to, in bits per
+    /// second, as Discord's client offers it: 96 kbps, 128 at boost level
+    /// 1, 256 at level 2, and 384 at level 3 or with VIP voice servers.
+    pub fn bitrate_limit(&self) -> u32 {
+        match self.premium_tier {
+            _ if self.vip => 384_000,
+            0 => 96_000,
+            1 => 128_000,
+            2 => 256_000,
+            _ => 384_000,
+        }
+    }
+
     /// Adds or replaces a role from a role object.
     pub fn put_role(&mut self, value: &Value) {
         if let Some((id, permissions)) = role(value) {
@@ -1861,6 +1878,7 @@ pub fn server(guild: &Value) -> Option<Server> {
         forwarding_disabled: has("FORWARDING_DISABLED"),
         verified: has("VERIFIED") || has("PARTNERED"),
         community: has("COMMUNITY"),
+        vip: has("VIP_REGIONS"),
         rules_channel: guild["rules_channel_id"]
             .as_str()
             .or_else(|| guild["properties"]["rules_channel_id"].as_str())
@@ -2069,6 +2087,7 @@ impl Server {
         self.forwarding_disabled = update.forwarding_disabled;
         self.verified = update.verified;
         self.community = update.community;
+        self.vip = update.vip;
         self.rules_channel = update.rules_channel;
         self.afk_channel = update.afk_channel;
         // A GUILD_UPDATE may leave these out; that isn't zero boosts.
@@ -2592,6 +2611,27 @@ mod tests {
                 .unwrap()
                 .contains("/role-icons/20/abc.webp")
         );
+    }
+
+    #[test]
+    fn voice_bitrates_reach_as_high_as_boosts_or_vip_servers_let_them() {
+        for (tier, features, limit) in [
+            (0, &[][..], 96_000),
+            (1, &[][..], 128_000),
+            (2, &[][..], 256_000),
+            (3, &[][..], 384_000),
+            (0, &["VIP_REGIONS"][..], 384_000),
+        ] {
+            let guild = json!({
+                "id": "10",
+                "properties": {"name": "Test", "premium_tier": tier, "features": features},
+            });
+            assert_eq!(
+                server(&guild).unwrap().bitrate_limit(),
+                limit,
+                "tier {tier}"
+            );
+        }
     }
 
     #[test]

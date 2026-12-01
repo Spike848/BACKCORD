@@ -62,6 +62,8 @@ fn channel_settings_cover_the_window_with_overview_and_permissions() {
             topic: "Say hi".into(),
             slowmode: 300,
             nsfw: true,
+            announcement: Some(false),
+            ..Default::default()
         }),
     });
     let _ = app.sync();
@@ -127,6 +129,69 @@ fn channel_settings_cover_the_window_with_overview_and_permissions() {
     });
     assert!(app.client.state().channel_settings.is_none());
     assert!(app.client.state().channel_dialog.is_some(), "asks");
+}
+
+#[test]
+fn a_voice_channels_overview_sets_its_limit_bitrate_quality_and_region() {
+    use backcord_core::{application::Action, chat::VoiceRegion};
+    let (mut app, _folder) = discord_server(
+        permission::MANAGE_CHANNELS | permission::MANAGE_ROLES,
+        |_, _| {},
+    );
+    let lounge = "discord:10:14";
+    app.client
+        .dispatch(Action::OpenChannelSettings(lounge.into()));
+    app.client.apply(Event::ChannelLoaded {
+        room: lounge.into(),
+        result: Ok(ChannelSettings {
+            name: "Lounge".into(),
+            bitrate: 64_000,
+            video_quality: 1,
+            ..Default::default()
+        }),
+    });
+    app.client.apply(Event::VoiceRegions {
+        server: "discord:10".into(),
+        regions: vec![VoiceRegion {
+            id: "milan".into(),
+            name: "Milan".into(),
+        }],
+    });
+    let _ = app.sync();
+    for words in [
+        "USER LIMIT",
+        "No Limit",
+        "BITRATE",
+        "64kbps",
+        "VIDEO QUALITY",
+        "720p",
+        "REGION OVERRIDE",
+        "Automatic",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert!(!shows(&app, "Announcement Channel"), "a voice channel's");
+    interact(&mut app, |ui| {
+        ui.click("Automatic").expect("Region Override");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Milan").expect("Milan");
+    });
+    interact(&mut app, |ui| {
+        ui.click("720p").expect("720p");
+    });
+    input(&mut app, ChannelInput::UserLimit(5));
+    assert!(shows(&app, "5 users") && shows(&app, "Save Changes"));
+    let draft = &app.client.state().channel_settings.as_ref().unwrap();
+    let draft = &draft.overview.as_ref().unwrap().1;
+    assert_eq!(
+        (
+            draft.region.as_deref(),
+            draft.video_quality,
+            draft.user_limit
+        ),
+        (Some("milan"), 2, 5)
+    );
 }
 
 #[test]

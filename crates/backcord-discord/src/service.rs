@@ -991,6 +991,23 @@ pub struct ChannelSettings {
     pub topic: String,
     pub slowmode: u32,
     pub nsfw: bool,
+    /// Its `type`: 0 for text, 5 for announcement, 2 for voice and so on.
+    pub kind: u8,
+    /// A voice channel's: how many people it takes, 0 for no limit; its
+    /// bitrate in bits per second; its `rtc_region`, none for Automatic;
+    /// and its `video_quality_mode`, 1 for Auto or 2 for 720p.
+    pub user_limit: u32,
+    pub bitrate: u32,
+    pub region: Option<String>,
+    pub video_quality: u8,
+}
+
+/// A voice region a voice channel's Region Override may name, from
+/// `GET /guilds/{id}/regions`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceRegion {
+    pub id: String,
+    pub name: String,
 }
 
 impl ChannelSettings {
@@ -1003,7 +1020,59 @@ impl ChannelSettings {
                 .and_then(|seconds| u32::try_from(seconds).ok())
                 .unwrap_or_default(),
             nsfw: channel["nsfw"].as_bool().unwrap_or(false),
+            kind: channel["type"]
+                .as_u64()
+                .and_then(|kind| u8::try_from(kind).ok())
+                .unwrap_or_default(),
+            user_limit: channel["user_limit"]
+                .as_u64()
+                .and_then(|limit| u32::try_from(limit).ok())
+                .unwrap_or_default(),
+            bitrate: channel["bitrate"]
+                .as_u64()
+                .and_then(|bitrate| u32::try_from(bitrate).ok())
+                .unwrap_or_default(),
+            region: channel["rtc_region"].as_str().map(str::to_owned),
+            // Discord leaves it out, or null, for Auto.
+            video_quality: channel["video_quality_mode"]
+                .as_u64()
+                .and_then(|mode| u8::try_from(mode).ok())
+                .unwrap_or(1),
         }
+    }
+
+    /// The body of `PATCH /channels/{id}` that changes `was` into this,
+    /// as Discord's client sends it: only the fields that changed.
+    fn changes(&self, was: &Self) -> Value {
+        let mut body = json!({});
+        if self.name != was.name {
+            body["name"] = json!(self.name);
+        }
+        if self.topic != was.topic {
+            body["topic"] = json!(self.topic);
+        }
+        if self.slowmode != was.slowmode {
+            body["rate_limit_per_user"] = json!(self.slowmode);
+        }
+        if self.nsfw != was.nsfw {
+            body["nsfw"] = json!(self.nsfw);
+        }
+        if self.kind != was.kind {
+            body["type"] = json!(self.kind);
+        }
+        if self.user_limit != was.user_limit {
+            body["user_limit"] = json!(self.user_limit);
+        }
+        if self.bitrate != was.bitrate {
+            body["bitrate"] = json!(self.bitrate);
+        }
+        if self.region != was.region {
+            body["rtc_region"] = json!(self.region);
+        }
+        if self.video_quality != was.video_quality {
+            body["video_quality_mode"] = json!(self.video_quality);
+        }
+        body
     }
 }
 
@@ -2309,6 +2378,18 @@ impl Discord {
     /// Bookmarks a message, or takes its bookmark away.
     pub async fn bookmark(&self, channel: &str, id: &str, saved: bool) -> Result<()> {
         self.api.bookmark(channel, id, saved).await
+    }
+
+    /// Publishes a message of an announcement channel to the servers that
+    /// follow it, as its Publish does.
+    pub async fn publish(&self, channel: &str, id: &str) -> Result<()> {
+        self.api.crosspost(channel, id).await
+    }
+
+    /// Follows an announcement channel into a text channel of a server
+    /// this account manages webhooks in, as its Follow dialog does.
+    pub async fn follow_announcements(&self, channel: &str, into: &str) -> Result<()> {
+        self.api.follow_channel(channel, into).await
     }
 
     /// A user's profile, in a server or with [`PRIVATE`] outside any. One
@@ -4535,21 +4616,37 @@ impl Discord {
             .ok_or_else(|| anyhow!("Discord made no channel."))
     }
 
-    /// Renames a channel or category, and for a text channel sets its
-    /// topic, slowmode and age restriction too.
+    /// Changes a channel's or category's settings from `was` to
+    /// `settings`, sending only what changed, as Discord's client does:
+    /// its name, a text channel's topic, slowmode, age restriction and
+    /// type (0 text, 5 announcement), a voice channel's user limit,
+    /// bitrate, region and video quality.
     pub async fn edit_channel(
         &self,
         channel: &str,
-        text: bool,
+        was: &ChannelSettings,
         settings: &ChannelSettings,
     ) -> Result<()> {
-        let mut body = json!({"name": settings.name});
-        if text {
-            body["topic"] = json!(settings.topic);
-            body["rate_limit_per_user"] = json!(settings.slowmode);
-            body["nsfw"] = json!(settings.nsfw);
-        }
-        self.api.edit_channel(channel, &body).await
+        self.api.edit_channel(channel, &settings.changes(was)).await
+    }
+
+    /// The voice regions a server's voice channels may be set to, as
+    /// Region Override lists them, leaving out deprecated ones as Discord's
+    /// client does.
+    pub async fn voice_regions(&self, guild: &str) -> Result<Vec<VoiceRegion>> {
+        let regions = self.api.guild_regions(guild).await?;
+        Ok(regions
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|region| !region["deprecated"].as_bool().unwrap_or(false))
+            .filter_map(|region| {
+                Some(VoiceRegion {
+                    id: region["id"].as_str()?.to_owned(),
+                    name: region["name"].as_str()?.to_owned(),
+                })
+            })
+            .collect())
     }
 
     /// Gives a forum these tags, in this order: those left out are deleted,

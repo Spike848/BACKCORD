@@ -436,6 +436,7 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
         app.menu_choices("discord:10:4"),
         [
             MarkRead,
+            CollapseAllCategories,
             ChannelMute,
             ChannelNotifications,
             EditChannel,
@@ -552,6 +553,8 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
         topic: "Say hi".into(),
         slowmode: 10,
         nsfw: false,
+        announcement: Some(false),
+        ..Default::default()
     };
     app.apply(Event::ChannelLoaded {
         room: "discord:10:12".into(),
@@ -576,8 +579,8 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
     assert!(matches!(
         input(&mut app, ChannelInput::Save).as_slice(),
         [Effect::Backend(Command::Discord(DiscordCommand::EditChannel {
-            room, kind: ChannelKind::Text, settings
-        }))] if *room == general && settings.slowmode == 30 && settings.topic == "Say hi"
+            room, kind: ChannelKind::Text, settings, was
+        }))] if *room == general && was.name == "general" && settings.slowmode == 30 && settings.topic == "Say hi"
             && settings.name == "general-chat"
     ));
     app.apply(Event::ChannelSaved(Ok(None)));

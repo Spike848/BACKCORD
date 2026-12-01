@@ -288,3 +288,88 @@ fn dragging_takes_manage_channels_where_the_channel_is_and_where_it_goes() {
         .is_empty()
     );
 }
+
+#[test]
+fn a_pinned_channel_asks_to_be_unpinned_before_it_moves() {
+    use backcord_discord::notifications::{Mute, Notifications, Override};
+    let mut app = server("1", &[]);
+    assert_eq!(app.reorder_refusal(&room("11")), None, "it drags");
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    let marks = Arc::make_mut(&mut snapshot.servers[0].marks);
+    marks.notifications = Arc::new(Notifications {
+        overrides: [(
+            "11".to_owned(),
+            Override {
+                mute: Mute::default(),
+                level: None,
+                flags: 2048,
+            },
+        )]
+        .into(),
+        ..Default::default()
+    });
+    app.apply(discord_event(snapshot));
+    assert!(!app.draggable(&room("11")));
+    assert_eq!(
+        app.reorder_refusal(&room("11")),
+        Some(ReorderRefusal::Pinned)
+    );
+    assert_eq!(app.reorder_refusal(&room("12")), None);
+    app.dispatch(Action::AskReorder(room("12")));
+    assert!(app.state.reorder_ask.is_none(), "nothing to ask");
+    app.dispatch(Action::AskReorder(room("11")));
+    assert!(app.state.reorder_ask.is_some());
+    let effects = app.dispatch(Action::AnswerReorder(true));
+    assert!(app.state.reorder_ask.is_none());
+    assert!(!effects.is_empty(), "unpins it");
+
+    // Someone who couldn't move it isn't asked.
+    let app = server("2", &[]);
+    assert_eq!(app.reorder_refusal(&room("11")), None);
+}
+
+#[test]
+fn viewing_the_server_as_a_role_moves_only_what_that_role_may() {
+    let mut app = server("1", &[]);
+    assert!(app.draggable(&room("11")), "the owner moves everything");
+    app.dispatch(Action::OpenServerSettings("discord:10".into()));
+    assert!(app.state.server_settings.is_some());
+    app.dispatch(Action::Roles(RoleInput::ViewAs("20".into())));
+    assert!(app.state.server_settings.is_none(), "settings close");
+    assert_eq!(
+        app.state.view_as,
+        Some(ViewAs {
+            server: "discord:10".into(),
+            roles: vec!["20".into()],
+        })
+    );
+    let draggable: Vec<_> = SHOWN.iter().map(|room| app.draggable(room)).collect();
+    assert_eq!(
+        draggable,
+        [false, false, false, false, false, false, true, true, false]
+    );
+
+    // Back to Roles Settings: everything moves again, and Roles shows.
+    app.dispatch(Action::StopViewingAs);
+    assert!(app.state.view_as.is_none());
+    assert!(app.draggable(&room("11")));
+    assert_eq!(
+        app.state
+            .server_settings
+            .as_ref()
+            .map(|settings| settings.section),
+        Some(chat::SettingsSection::Roles)
+    );
+
+    // As @everyone, nothing moves; someone without Manage Roles can't.
+    app.dispatch(Action::Roles(RoleInput::ViewAs("10".into())));
+    assert_eq!(
+        app.state.view_as.as_ref().map(|view| view.roles.len()),
+        Some(0)
+    );
+    assert!(SHOWN.iter().all(|room| !app.draggable(room)));
+    let mut app = server("2", &["20"]);
+    app.dispatch(Action::OpenServerSettings("discord:10".into()));
+    app.dispatch(Action::Roles(RoleInput::ViewAs("10".into())));
+    assert!(app.state.view_as.is_none());
+}

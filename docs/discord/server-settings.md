@@ -164,6 +164,22 @@ asks the gateway for. It saves with:
   the member's roles, and refuses, "BACKCORD doesn't know that member's
   roles yet. Try again.", if it still doesn't know them.
 
+### View Server As Role
+
+A role's More menu has View Server As Role (`RoleInput::ViewAs`), for
+someone with Manage Roles and nothing unsaved. The settings close and the
+server shows as someone holding only that role would see it (only
+@everyone's permissions, for @everyone): its channels, what may be sent,
+dragged and managed, worked out as ever but with this account holding
+that role alone and not owning the server (`Application::viewed_as`,
+`core/application/view_as.rs`). A bar over the conversation says "You are
+viewing this server as 1 role." (or "as @everyone."), and Back to Roles
+Settings stops it and opens Roles again. As in Discord's client nothing is
+sent: it's this computer's alone, and snapshots that come meanwhile are
+viewed the same way. Unlike Discord's, the bar has no Select Roles to view
+as several roles at once, and this account's own overwrites on a channel
+still apply.
+
 ## Emoji
 
 Emoji lists the server's custom emoji from `GET /guilds/{id}/emojis`, in
@@ -520,9 +536,18 @@ changes shakes the bar, and the settings close once this account may
 change neither, or the channel is gone.
 
 Overview is the name, and for a text channel its topic, slowmode, one of
-Discord's from 0 to 6 hours, and age restriction; a voice channel or a
-category has only its name. A text channel's are read with `GET
-/channels/{id}` as Overview opens, and saved with `PATCH /channels/{id}`.
+Discord's from 0 to 6 hours, and age restriction. In a Community server
+a text or announcement channel also has Discord's Announcement Channel
+switch, which saves its `type`, 0 or 5; a forum has none. A voice
+channel (not a stage) has Discord's User Limit (a slider from No Limit to
+99), Bitrate (from 8 kbps to the server's limit: 96 kbps, 128 at boost
+level 1, 256 at level 2, 384 at level 3 or with `VIP_REGIONS`), Video
+Quality (Auto or 720p, `video_quality_mode` 1 or 2) and Region Override
+(Automatic, `rtc_region` null, or one of `GET /guilds/{id}/regions`,
+deprecated ones left out). A category or a stage has only its name. A
+text or voice channel's are read with `GET /channels/{id}` as Overview
+opens, and saved with `PATCH /channels/{id}` carrying only the fields
+that changed, as Discord's client sends them.
 Names are 1 to 100 characters, a text channel's lower case with dashes
 for spaces, and topics up to 1024, checked before asking.
 

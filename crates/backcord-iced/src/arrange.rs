@@ -140,6 +140,10 @@ pub enum Event {
     Drop,
     /// Near an end of the list, a step of scrolling.
     Scroll,
+    /// A channel this account may not drag for now (pinned, or Show All
+    /// Channels off) was pressed and moved, by room id: Discord's
+    /// question why.
+    Refused(String),
 }
 
 fn message(event: Event) -> Message {
@@ -186,6 +190,10 @@ pub fn places(rows: &[SideRow], discord: bool, filtered: bool) -> Places {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Start(place, grab) => return start_arranging(app, place, grab),
+        Event::Refused(room) => {
+            app.client.dispatch(Action::AskReorder(room));
+            return app.sync();
+        }
         Event::Take(place, user) => start_moving(app, place, user),
         Event::Onto(room, over) => {
             if let Some(moving) = &mut app.sidebar.moving_person {
@@ -257,10 +265,15 @@ fn start_arranging(app: &mut App, place: usize, grab: f32) -> Task<Message> {
     let Some(room) = app.sidebar.places.ids.get(place) else {
         return Task::none();
     };
-    if app.sidebar.arranging.is_some()
-        || app.sidebar.moving_person.is_some()
-        || !app.client.app.draggable(room)
-    {
+    if app.sidebar.arranging.is_some() || app.sidebar.moving_person.is_some() {
+        return Task::none();
+    }
+    if !app.client.app.draggable(room) {
+        if app.client.app.reorder_refusal(room).is_some() {
+            let room = room.clone();
+            app.client.dispatch(Action::AskReorder(room));
+            return app.sync();
+        }
         return Task::none();
     }
     let Some(row) = app

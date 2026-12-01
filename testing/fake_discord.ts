@@ -256,7 +256,15 @@
 // category leaves its channels outside any, as Discord does. PATCH
 // /guilds/{id}/channels moves channels and categories, as dragging them in
 // the channel list does, and GET /_control/channel-moves lists each body
-// sent. DELETE
+// sent. PATCH /channels/{id} sets a voice channel's bitrate (within the
+// boost level's limit), user limit, rtc_region (one of GET
+// /guilds/{id}/regions, or null) and video_quality_mode, and in a
+// Community server turns a text channel into an announcement one (type 5)
+// and back. POST /channels/{id}/messages/{message}/crosspost publishes a
+// message of an announcement channel (flags |= CROSSPOSTED, with
+// MESSAGE_UPDATE), and POST /channels/{id}/followers with a
+// webhook_channel_id follows one into a text channel Alice manages webhooks
+// in; GET /_control/crossposts and /_control/followers list them. DELETE
 // /users/@me/guilds/{id} leaves "Server", owned by Bob, with GUILD_DELETE and
 // GUILD_MEMBER_REMOVE, and READY leaves it out until POST /_control/rejoin
 // brings her back with its GUILD_CREATE. So does joining by an invite: GET
@@ -2679,6 +2687,10 @@ const channelEdits = new Map<string, Partial<GuildChannel>>();
 const deletedChannels = new Set<string>();
 // Each body of PATCH /guilds/{id}/channels, for GET /_control/channel-moves.
 const channelMoves: unknown[] = [];
+// The messages published, and the announcement channels followed, for GET
+// /_control/crossposts and /_control/followers.
+const crossposts: string[] = [];
+const followed: { channel: string; webhook_channel_id: string }[] = [];
 
 // Each PUT and DELETE on /users/@me/relationships/{id}, with the type its
 // body gave and the location its X-Context-Properties named, for GET
@@ -6408,6 +6420,13 @@ function makeServer(name: string, icon: string | null, channels: any[], record: 
   return { id, name, icon: guild.properties.icon, owner_id: ALICE, channels: wired, roles: guild.roles };
 }
 
+/** The voice regions GET /guilds/{id}/regions lists, as Discord does. */
+const VOICE_REGIONS = [
+  { id: "rotterdam", name: "Rotterdam", optimal: true, deprecated: false, custom: false },
+  { id: "milan", name: "Milan", optimal: false, deprecated: false, custom: false },
+  { id: "europe", name: "Europe", optimal: false, deprecated: true, custom: false },
+];
+
 /** The channels Discord's default template gives a server made from nothing. */
 const DEFAULT_CHANNELS = [
   { id: 1, type: 4, name: "Text Channels", position: 0 },
@@ -7823,6 +7842,34 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     return json(wire);
   }
 
+  // Publishing an announcement channel's message flags it CROSSPOSTED, as
+  // Discord does; following one makes a webhook in the channel chosen.
+  if (method === "POST" && (m = path.match(/^\/channels\/(\d+)\/messages\/(\d+)\/crosspost$/))) {
+    const message = byId.get(m[2]!);
+    if (!message || message.channel !== m[1]) return notFound("Unknown Message", 10008);
+    if (guildChannels().find((channel) => channel.id === m![1])?.type !== 5) {
+      return json({ message: "Cannot execute action on this channel type", code: 50024 }, 400);
+    }
+    if (((message.flags ?? 0) & 1) !== 0) return json({ message: "This message has already been crossposted.", code: 40033 }, 400);
+    if (message.author.id !== ALICE && !aliceMay(13)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    message.flags = (message.flags ?? 0) | 1;
+    crossposts.push(message.id);
+    dispatch("MESSAGE_UPDATE", dispatched(message, origin));
+    return json(wireMessage(message, origin));
+  }
+  if (method === "POST" && (m = path.match(/^\/channels\/(\d+)\/followers$/))) {
+    const body: any = await req.json().catch(() => ({}));
+    const known = guildChannels();
+    if (known.find((channel) => channel.id === m![1])?.type !== 5) {
+      return json({ message: "Cannot execute action on this channel type", code: 50024 }, 400);
+    }
+    const into = known.find((channel) => channel.id === String(body.webhook_channel_id));
+    if (!into || into.type !== 0) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    if (!aliceMay(29)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    followed.push({ channel: m[1]!, webhook_channel_id: into.id });
+    return json({ channel_id: m[1], webhook_id: nextId(Date.now()) });
+  }
+
   if ((m = path.match(/^\/channels\/(\d+)\/messages\/pins\/(\d+)$/)) && (method === "PUT" || method === "DELETE")) {
     const message = byId.get(m[2]!);
     if (!message || message.channel !== m[1]) return notFound("Unknown Message", 10008);
@@ -8345,6 +8392,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     dispatch("CHANNEL_CREATE", channel);
     return json(channel, 201);
   }
+  // The voice regions "Server"'s voice channels may be set to.
+  if (method === "GET" && path === `/guilds/${GUILD}/regions`) return json(VOICE_REGIONS);
   // Dragging channels and categories in the channel list moves them, each
   // `{id, position, parent_id?, lock_permissions?}`, with CHANNEL_UPDATE
   // for each one that changed. Locking a channel's permissions gives it
@@ -8423,8 +8472,32 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       }
       if ("name" in body) edit.name = before.type === 0 ? body.name.trim().toLowerCase().replace(/\s+/g, "-") : body.name.trim();
       for (const key of ["position", "parent_id"] as const) if (key in body) (edit as any)[key] = body[key];
-      if (before.type === 0) {
+      if (before.type === 0 || before.type === 5) {
         for (const key of ["topic", "nsfw", "rate_limit_per_user"] as const) if (key in body) (edit as any)[key] = body[key];
+        // Announcement Channel turns a text channel into one, and back,
+        // only in a server with announcement channels (a Community one).
+        if ("type" in body) {
+          if (![0, 5].includes(body.type) || !serverSettings.features.includes("COMMUNITY")) {
+            return json({ message: "Invalid Form Body", code: 50035 }, 400);
+          }
+          (edit as any).type = body.type;
+        }
+      }
+      // A voice channel's settings, within what Discord takes: a bitrate
+      // up to the server's boosts' limit, a user limit up to 99, a region
+      // of /guilds/{id}/regions or null for Automatic, and Auto (1) or
+      // 720p (2) video.
+      if (before.type === 2) {
+        const most = [96000, 128000, 256000, 384000][Math.min(serverSettings.premium_tier, 3)]!;
+        if ((body.bitrate != null && !(body.bitrate >= 8000 && body.bitrate <= most)) ||
+          (body.user_limit != null && !(body.user_limit >= 0 && body.user_limit <= 99)) ||
+          ("rtc_region" in body && body.rtc_region !== null && !VOICE_REGIONS.some((region) => region.id === body.rtc_region)) ||
+          (body.video_quality_mode != null && ![1, 2].includes(body.video_quality_mode))) {
+          return json({ message: "Invalid Form Body", code: 50035 }, 400);
+        }
+        for (const key of ["bitrate", "user_limit", "rtc_region", "video_quality_mode"] as const) {
+          if (key in body) (edit as any)[key] = body[key];
+        }
       }
       // A forum's tags go whole: those left out are deleted, a new one gets
       // an id, and at most one of its emoji fields is set.
@@ -11078,6 +11151,8 @@ const server = Bun.serve<SocketData>({
     if (req.method === "GET" && path === "/_control/invites") {
       return Response.json(invites);
     }
+    if (req.method === "GET" && path === "/_control/crossposts") return Response.json(crossposts);
+    if (req.method === "GET" && path === "/_control/followers") return Response.json(followed);
     if (req.method === "GET" && path === "/_control/channel-moves") {
       return Response.json(channelMoves);
     }

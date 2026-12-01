@@ -99,6 +99,17 @@ Administrator, from {}	Amministratore, da {}
 Advanced	Avanzate
 After 10 minutes without using BACKCORD, as in Discord. Either way, your phone gets notifications while you're away.	Dopo 10 minuti senza usare BACKCORD, come su Discord. In ogni caso, il telefono riceve le notifiche mentre sei via.
 Age-Restricted Channel	Canale con limiti di età
+No Limit	Nessun limite
+USER LIMIT	LIMITE UTENTI
+BITRATE	BITRATE
+VIDEO QUALITY	QUALITÀ VIDEO
+REGION OVERRIDE	SOSTITUZIONE DELLA REGIONE
+Automatic	Automatica
+Limits the number of users that can connect to this voice channel. Users with the Move Members permission ignore this limit and can move other users into the channel.	Limita il numero di utenti che possono connettersi a questo canale vocale. Gli utenti con il permesso Sposta membri ignorano questo limite e possono spostare altri utenti nel canale.
+ALL THE BITS! Going above 64 kbps may adversely affect people on poor connections.	TUTTI I BIT! Superare i 64 kbps può creare problemi a chi ha una connessione scarsa.
+Sets camera video quality for all channel participants. Choose Auto for optimal performance.	Imposta la qualità video della videocamera per tutti i partecipanti del canale. Scegli Automatica per le prestazioni migliori.
+Anyone in this channel will attempt to connect to the region you set, regardless of where they live. Regions affect voice and video quality. Leave it on Automatic and Discord will figure out what works best.	Chiunque sia in questo canale proverà a connettersi alla regione che imposti, ovunque viva. Le regioni influiscono sulla qualità di voce e video. Lascia Automatica e Discord sceglierà quella migliore.
+Users can Follow this channel in their own servers. Posts you "Publish" from this channel will appear in those servers.	Gli utenti possono seguire questo canale nei propri server. I post che "pubblichi" da questo canale appariranno in quei server.
 Aiming for:	Obiettivo:
 All Messages	Tutti i messaggi
 All messages	Tutti i messaggi
@@ -277,6 +288,11 @@ Do Not Disturb	Non disturbare
 Done	Fatto
 Drop-down lists and scroll bars draw dark to match.	Gli elenchi a discesa e le barre di scorrimento diventano scuri per abbinarsi.
 Duplicate Role	Duplica ruolo
+View Server As Role	Visualizza server come ruolo
+You are viewing this server as @everyone.	Stai visualizzando questo server come @everyone.
+You are viewing this server as 1 role.	Stai visualizzando questo server come 1 ruolo.
+You are viewing this server as {} roles.	Stai visualizzando questo server come {} ruoli.
+Back to Roles Settings	Torna alle impostazioni dei ruoli
 Duplicate channel	Duplica canale
 EDIT THEME	MODIFICA TEMA
 ENCODING	CODIFICA
@@ -2772,6 +2788,20 @@ Text Channel 	Canale testuale
 Voice Channel	Canale vocale
 Voice Channel 	Canale vocale 
 Announcement Channel	Canale annunci
+Follow to get this channel's updates in your own server.	Segui per ricevere gli aggiornamenti di questo canale nel tuo server.
+Publish	Pubblica
+Publish Message	Pubblica messaggio
+This message will be sent to all servers following this channel. You can edit or delete this message later, and it will update correspondingly in each following server.	Questo messaggio verrà inviato a tutti i server che seguono questo canale. Potrai modificarlo o eliminarlo in seguito e verrà aggiornato di conseguenza in ogni server che lo segue.
+Add this channel's updates to your server!	Aggiungi gli aggiornamenti di questo canale al tuo server!
+What a nice addition to your server. Lookin' real spiffy in here.	Che bella aggiunta al tuo server. Qui dentro sembra tutto più elegante.
+Select where you want these updates to go. You can remove this at any time in Server Settings > Integrations > Channels Followed.	Scegli dove vuoi ricevere questi aggiornamenti. Puoi rimuoverli in qualsiasi momento da Impostazioni server > Integrazioni > Canali seguiti.
+Uh oh, you don't have webhook permissions in any server you're in. Ask your server admin to give you the permission or ask them to come follow themselves!	Oh no, non hai i permessi per i webhook in nessun server in cui sei. Chiedi a un amministratore del server di darti il permesso, o di seguire il canale lui stesso!
+SEND TO	INVIA A
+SELECT CHANNEL	SELEZIONA CANALE
+Only servers and channels you have webhook permissions in are shown.	Vengono mostrati solo i server e i canali in cui hai i permessi per i webhook.
+Sorry, something went wrong.	Spiacenti, qualcosa è andato storto.
+Failed to follow the channel, please try again.	Impossibile seguire il canale, riprova.
+The selected channel has too many webhooks. Please remove a webhook or select another channel.	Il canale selezionato ha troppi webhook. Rimuovi un webhook o scegli un altro canale.
 Announcement Channel 	Canale annunci 
 Stage Channel	Canale Stage
 Stage Channel 	Canale Stage 
@@ -4063,6 +4093,14 @@ Rename folder	Rinomina cartella
 Delete folder	Elimina cartella
 Folder name	Nome della cartella
 Folder colour	Colore cartella
+Collapse All Categories	Comprimi tutte le categorie
+Trying to reorder a pinned channel?	Vuoi riordinare un canale fissato?
+Unpin this channel before reordering. Pinning is only for you, but channel order applies to everyone.	Sblocca questo canale prima di riordinarlo. Il fissaggio vale solo per te, ma l'ordine dei canali vale per tutti.
+Unpin Channel	Sblocca canale
+Trying to reorder channels?	Vuoi riordinare i canali?
+Turn on Show All Channels in your server menu. You can reorder channels when this view is enabled.	Attiva Mostra tutti i canali nel menu del server. Puoi riordinare i canali quando questa vista è attiva.
+Take Me There	Portami lì
+Close All Folders	Chiudi tutte le cartelle
 {} conversations picked	{} conversazioni selezionate
 You haven't blocked anyone.	Non hai bloccato nessuno.
 Show Hidden Channels	Mostra canali nascosti

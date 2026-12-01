@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod activity_panel;
+mod announcements;
 mod arrange;
 mod aside;
 mod bookmarks;
@@ -52,6 +53,7 @@ mod oauth;
 mod permissions_viewer;
 mod picks;
 mod place_search;
+mod view_as;
 pub use picks::Picked;
 mod new_server;
 mod places;
@@ -73,12 +75,14 @@ mod stage;
 mod stickers;
 mod threads;
 
-pub use arrange::{Landing, MoveSync};
+pub use announcements::{FollowAction, FollowDialog, FollowTarget, PublishAction, PublishDialog};
+pub use arrange::{Landing, MoveSync, ReorderAsk, ReorderRefusal};
 pub use bookmarks::Bookmarks;
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use channel_settings::{
-    ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm, OverwriteRules,
-    OverwriteState, Overwrites, channel_groups, channel_permission,
+    BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm,
+    OverwriteRules, OverwriteState, Overwrites, USER_LIMIT_MOST, channel_groups,
+    channel_permission,
 };
 pub use chat_export::{EXPORT_COUNT, ExportDialog, ExportSpan, Exporting};
 pub use commands::{AppCommands, CommandTarget, SlashCommand};
@@ -157,6 +161,7 @@ pub use threads::{
     NewThread, THREAD_NAME_LIMIT, ThreadFrom, ThreadList, ThreadSearch, ThreadSections,
     default_thread_name,
 };
+pub use view_as::ViewAs;
 
 use calls::call_sounds;
 use compose::has_markdown;
@@ -652,6 +657,12 @@ pub struct AppState {
     /// Asks whether a channel dragged into a category takes its
     /// permissions, while it's open.
     pub move_sync: Option<MoveSync>,
+    /// Asks about a channel that can't be dragged, as Discord's client
+    /// does for a pinned one or while only the channels followed show.
+    pub reorder_ask: Option<ReorderAsk>,
+    /// The Discord server viewed as some of its roles, from a role's menu
+    /// on Roles, until the bar's Back to Roles Settings.
+    pub view_as: Option<ViewAs>,
     /// The editor of this account's Discord profile, its main one or one
     /// server's, while it's open; its pictures go when it closes.
     pub profile_editor: Option<ProfileEditor>,
@@ -919,6 +930,10 @@ pub struct AppState {
     /// [`message_asks::file_preview_key`]: while one loads, its start as
     /// kept, or why there's none.
     pub file_previews: HashMap<String, FilePreview>,
+    /// Publish's question, and Follow's dialog, for a Discord
+    /// announcement channel.
+    pub publish: Option<PublishDialog>,
+    pub follow: Option<FollowDialog>,
     /// The poll being made, while its dialog is open.
     pub poll_draft: Option<PollDraft>,
     /// A message being forwarded, while its dialog is open.
@@ -1208,6 +1223,7 @@ impl AppState {
             || self.delete_all.is_some()
             || self.chat_export.is_some()
             || self.move_sync.is_some()
+            || self.reorder_ask.is_some()
             || self.profile_editor.is_some()
             || self.server_settings.is_some()
             || self.channel_settings.is_some()
@@ -1215,6 +1231,8 @@ impl AppState {
             || self.confirm_delete.is_some()
             || self.confirm_end_poll.is_some()
             || self.asked.is_some()
+            || self.publish.is_some()
+            || self.follow.is_some()
             || self.reactions.is_some()
             || self.add_people.is_some()
             || self.switch_voice.is_some()
@@ -2039,6 +2057,10 @@ pub enum Action {
         item: String,
         ask: MessageAsk,
     },
+    /// Publish a Discord announcement channel's message, asking first.
+    Publish(PublishAction),
+    /// Follow a Discord announcement channel into a channel of a server.
+    Follow(FollowAction),
     /// Open the Reactions window on who voted in a message's poll, by
     /// item: for one answer, or the first.
     ShowVoters {
@@ -2439,6 +2461,14 @@ pub enum Action {
     /// Answer whether a channel dragged into a category takes its
     /// permissions: with `Some(sync)` it moves, and with none it stays.
     AnswerMoveSync(Option<bool>),
+    /// A channel that can't be dragged was, by room id: ask why, as
+    /// Discord's client does; and its answer, true for Unpin Channel or
+    /// Take Me There.
+    AskReorder(String),
+    AnswerReorder(bool),
+    /// Stop viewing a Discord server as some of its roles and go back to
+    /// Roles in its settings.
+    StopViewingAs,
     /// Add a Discord server's channel or category, by its room id, to the
     /// channel list that shows only those this account follows, or remove
     /// it with `follow` false.
@@ -3091,6 +3121,10 @@ pub struct Application {
     matrix_servers: Vec<Arc<ChatServer>>,
     #[cfg(feature = "discord")]
     discord: Option<Arc<backcord_discord::service::Snapshot>>,
+    /// Discord's latest snapshot as it came, before `AppState::view_as`
+    /// changed what `discord` holds.
+    #[cfg(feature = "discord")]
+    discord_real: Option<Arc<backcord_discord::service::Snapshot>>,
     /// Discord's lists, made from `discord`.
     #[cfg(feature = "discord")]
     discord_index: discord::Index,
@@ -4429,6 +4463,8 @@ impl Application {
             Action::PreviewFile { item, index } => self.preview_file(item, index),
             Action::AnswerAboutMessage(yes) => self.answer_about_message(yes),
             Action::ActOnMessage { item, ask } => self.act_on_message(item, ask),
+            Action::Publish(action) => self.publish_action(action),
+            Action::Follow(action) => self.follow_action(action),
             Action::ShowVoters { item, answer } => self.show_voters(item, answer),
             Action::PinMessage(item) => self.pin_message(item),
             Action::MarkUnread(item) => self.mark_unread(item),
@@ -4753,6 +4789,9 @@ impl Application {
             Action::PinChannel { room, pinned } => self.pin_channel(room, pinned),
             Action::MoveChannel { room, landing } => self.move_channel(room, landing),
             Action::AnswerMoveSync(sync) => self.answer_move_sync(sync),
+            Action::AskReorder(room) => self.ask_reorder(room),
+            Action::AnswerReorder(go) => self.answer_reorder(go),
+            Action::StopViewingAs => self.stop_viewing_as(),
             Action::FollowChannel { room, follow } => self.follow_channel(room, follow),
             Action::ShowAllChannels { server, show } => self.show_all_channels(server, show),
             Action::JoinThread {
@@ -5646,6 +5685,8 @@ impl Application {
             }
             #[cfg(feature = "discord")]
             Event::Discord(snapshot) => {
+                self.discord_real = Some(Arc::clone(&snapshot));
+                let snapshot = self.viewed_as(snapshot);
                 let mut effects = self.show_snapshot(snapshot);
                 effects.extend(self.ask_bookmarks());
                 effects.extend(self.send_pending_voice());
@@ -5850,6 +5891,9 @@ impl Application {
             Event::GiftResolved { code, result } => return self.gift_resolved(code, result),
             Event::GiftRedeemed { code, result } => return self.gift_redeemed(code, result),
             Event::ChannelLoaded { room, result } => self.channel_settings_loaded(&room, result),
+            Event::VoiceRegions { server, regions } => self.voice_regions(&server, regions),
+            Event::Published(result) => self.published(result),
+            Event::FollowedAnnouncements(result) => self.followed_announcements(result),
             Event::ChannelSaved(result) => {
                 if !self.channel_settings_saved(&result) {
                     self.channel_saved(result);

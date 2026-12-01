@@ -823,6 +823,8 @@ impl Application {
         #[cfg(feature = "discord")]
         {
             self.discord = None;
+            self.discord_real = None;
+            self.state.view_as = None;
             self.discord_index = discord::Index::default();
             self.emoji_prefetched.clear();
             self.frames_asked = false;

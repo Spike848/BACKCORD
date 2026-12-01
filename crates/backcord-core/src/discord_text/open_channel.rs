@@ -1860,6 +1860,24 @@ impl OpenChannel {
                     server.deletes(channel, &me, &server.marks.roles)
                 })
         });
+        let publishes = server.as_ref().map_or(Publishes::None, |server| {
+            use backcord_discord::ready::permission;
+            let Some(channel) = server
+                .server
+                .channel(&self.channel)
+                .filter(|channel| channel.announcement)
+            else {
+                return Publishes::None;
+            };
+            let held = server.channel_permissions(channel, &me, &server.marks.roles);
+            if held & permission::MANAGE_MESSAGES != 0 {
+                Publishes::Any
+            } else if held & permission::SEND_MESSAGES != 0 {
+                Publishes::Own
+            } else {
+                Publishes::None
+            }
+        });
         let rendering = Rendering {
             names: discord.names_version(),
             me: me.clone(),
@@ -1868,6 +1886,7 @@ impl OpenChannel {
             may_pin,
             may_forward,
             deletes,
+            publishes,
         };
         if !rendering.alike(&self.rendered_with) {
             self.rendered.clear();
@@ -2216,6 +2235,14 @@ impl OpenChannel {
             can_forward: message.forwardable && self.rendered_with.may_forward,
             pinned: message.pinned,
             can_pin: ordinary && shared && self.rendered_with.may_pin,
+            can_publish: ordinary
+                && shared
+                && message.flags & CROSSPOSTS == 0
+                && match self.rendered_with.publishes {
+                    Publishes::Any => true,
+                    Publishes::Own => own,
+                    Publishes::None => false,
+                },
             thread: self.thread_link(server, message),
             poll: message.poll.as_ref().map(|poll| chat_poll(poll, own)),
             voice: chat_voice(message),
@@ -2292,7 +2319,24 @@ pub(super) struct Rendering {
     pub(super) may_forward: bool,
     /// Whose messages this account may delete here.
     pub(super) deletes: Deletes,
+    /// Whose messages this account may publish here.
+    pub(super) publishes: Publishes,
 }
+
+/// Whose messages this account may publish in an announcement channel, as
+/// Discord's client lets it: anyone's with Manage Messages, its own with
+/// Send Messages, none elsewhere.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Publishes {
+    #[default]
+    None,
+    Own,
+    Any,
+}
+
+/// The flags of a message published (CROSSPOSTED) or that came from a
+/// followed channel (IS_CROSSPOST), which can't be published.
+const CROSSPOSTS: u64 = 1 << 0 | 1 << 1;
 
 impl Rendering {
     /// Whether messages render the same with either. A server's marks change
@@ -2327,6 +2371,7 @@ impl Rendering {
             && self.may_pin == other.may_pin
             && self.may_forward == other.may_forward
             && self.deletes == other.deletes
+            && self.publishes == other.publishes
             && server
     }
 }

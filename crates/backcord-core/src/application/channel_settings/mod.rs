@@ -1,6 +1,8 @@
 //! A Discord channel's or category's settings, as Discord's client shows
 //! them over the window: Overview, its name and, for a text channel, its
-//! topic, slowmode and age restriction; and Permissions, its overwrites,
+//! topic, slowmode, age restriction and whether it's an announcement
+//! channel, for a voice channel its user limit, bitrate, region and video
+//! quality; and Permissions, its overwrites,
 //! which allow or deny each permission to a role or member there. Each page
 //! edits a draft against what Discord has, with Discord's unsaved changes
 //! bar, as server settings do. See "Channel settings" in docs/discord/server-settings.md.
@@ -8,6 +10,7 @@
 use super::*;
 use crate::chat::{
     ChannelKind, ChannelOverwrite, ChannelSettings, OverwriteChange, Permission, RoleMember,
+    VoiceRegion,
 };
 
 mod overwrites;
@@ -21,6 +24,12 @@ pub use permissions::{channel_groups, channel_permission};
 const MANAGE_ROLES: u32 = 28;
 const VIEW_CHANNEL: u64 = 1 << 10;
 const CONNECT: u64 = 1 << 20;
+/// The lowest bitrate Discord takes, and the highest without boosts, in
+/// bits per second.
+pub const BITRATE_FLOOR: u32 = 8_000;
+const BITRATE_DEFAULT_LIMIT: u32 = 96_000;
+/// The most people a voice channel's user limit may name.
+pub const USER_LIMIT_MOST: u32 = 99;
 
 /// A page of a channel's settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,6 +52,11 @@ pub struct ChannelSettingsScreen {
     /// Discord sends a text channel's.
     pub overview: Option<(ChannelSettings, ChannelSettings)>,
     pub permissions: Overwrites,
+    /// A voice channel, not a stage, whose Overview sets its user limit,
+    /// bitrate, region and video quality.
+    pub voice: bool,
+    /// The voice regions Region Override offers, once Discord names them.
+    pub regions: Vec<VoiceRegion>,
     /// Discord is taking a change.
     pub saving: bool,
     pub error: Option<String>,
@@ -60,6 +74,15 @@ pub enum ChannelInput {
     Topic(String),
     Slowmode(u32),
     Nsfw(bool),
+    /// Makes a text channel an announcement channel, or not.
+    Announcement(bool),
+    /// A voice channel's: its user limit, 0 for none; its bitrate in bits
+    /// per second; its region, none for Automatic; its video quality, 1
+    /// for Auto or 2 for 720p.
+    UserLimit(u32),
+    Bitrate(u32),
+    Region(Option<String>),
+    VideoQuality(u8),
     /// Shows a role's or member's overwrite, by its id.
     Select(String),
     /// Sets a permission, by its bit number, in the shown overwrite.
@@ -174,6 +197,7 @@ impl Application {
             return vec![];
         };
         let kind = self.channel_kind(&room);
+        let voice = kind == ChannelKind::Voice && !self.is_stage(&room);
         let overview = self
             .channel_sections(&room)
             .contains(&ChannelSection::Overview);
@@ -185,13 +209,15 @@ impl Application {
             section,
             overview: None,
             permissions: Overwrites::new(original, self.everyone_of(&room)),
+            voice,
+            regions: vec![],
             saving: false,
             error: None,
             nudge: 0,
         };
-        // Only a text channel has more than a name to load, and only for
-        // Overview.
-        let load = overview && kind == ChannelKind::Text;
+        // Only a text or voice channel has more than a name to load, and
+        // only for Overview.
+        let load = overview && (kind == ChannelKind::Text || voice);
         if !load {
             let settings = ChannelSettings {
                 name: self.channel_title(&room),
@@ -207,6 +233,17 @@ impl Application {
                 DiscordCommand::ChannelSettings { room: room.clone() },
             )));
         }
+        if load && voice {
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::VoiceRegions {
+                    server: self
+                        .state
+                        .channel_settings
+                        .as_ref()
+                        .map_or_else(String::new, |screen| screen.server.clone()),
+                },
+            )));
+        }
         if !names.is_empty() {
             effects.push(Effect::Backend(Command::Discord(
                 DiscordCommand::OverwriteNames {
@@ -216,6 +253,42 @@ impl Application {
             )));
         }
         effects
+    }
+
+    /// Whether a Discord voice channel is a stage.
+    fn is_stage(&self, room: &str) -> bool {
+        #[cfg(feature = "discord")]
+        if let Some((server, Some(id), _)) = self.discord_place(room) {
+            return server
+                .server
+                .channel(id)
+                .is_some_and(|channel| channel.stage);
+        }
+        let _ = room;
+        false
+    }
+
+    /// The highest bitrate a voice channel's server lets it have, in bits
+    /// per second, as Discord's client offers it by the server's boosts.
+    pub fn bitrate_limit(&self, room: &str) -> u32 {
+        #[cfg(feature = "discord")]
+        if let Some((server, _, _)) = self.discord_place(room) {
+            return server.server.bitrate_limit();
+        }
+        let _ = room;
+        BITRATE_DEFAULT_LIMIT
+    }
+
+    /// Whether a text channel's Overview offers Announcement Channel: in a
+    /// Community server, as Discord's client offers it where the server
+    /// has announcement channels.
+    pub fn may_announce(&self, room: &str) -> bool {
+        #[cfg(feature = "discord")]
+        if let Some((server, _, _)) = self.discord_place(room) {
+            return server.server.community;
+        }
+        let _ = room;
+        false
     }
 
     /// What a room is: a text or voice channel, or a category.
@@ -459,6 +532,8 @@ impl Application {
         let sections = self.channel_sections(&room);
         let rules = self.overwrite_rules(&room);
         let synced = self.synced(&room);
+        let may_announce = self.may_announce(&room);
+        let bitrate_limit = self.bitrate_limit(&room);
         let category = self.category_of(&room);
         let category_overwrites = category
             .as_deref()
@@ -535,6 +610,47 @@ impl Application {
             ChannelInput::Nsfw(on) => {
                 if let Some((_, draft)) = &mut screen.overview {
                     draft.nsfw = on;
+                }
+            }
+            ChannelInput::Announcement(on) => {
+                if let Some((_, draft)) = &mut screen.overview
+                    && draft.announcement.is_some()
+                    && may_announce
+                {
+                    draft.announcement = Some(on);
+                }
+            }
+            ChannelInput::UserLimit(limit) => {
+                if let Some((_, draft)) = &mut screen.overview
+                    && screen.voice
+                {
+                    draft.user_limit = limit.min(USER_LIMIT_MOST);
+                }
+            }
+            ChannelInput::Bitrate(bitrate) => {
+                if let Some((_, draft)) = &mut screen.overview
+                    && screen.voice
+                {
+                    draft.bitrate = bitrate.clamp(BITRATE_FLOOR, bitrate_limit);
+                }
+            }
+            ChannelInput::Region(region) => {
+                let known = region
+                    .as_ref()
+                    .is_none_or(|id| screen.regions.iter().any(|known| known.id == *id));
+                if let Some((_, draft)) = &mut screen.overview
+                    && screen.voice
+                    && known
+                {
+                    draft.region = region;
+                }
+            }
+            ChannelInput::VideoQuality(mode) => {
+                if let Some((_, draft)) = &mut screen.overview
+                    && screen.voice
+                    && matches!(mode, 1 | 2)
+                {
+                    draft.video_quality = mode;
                 }
             }
             ChannelInput::Select(id) => {
@@ -726,10 +842,16 @@ impl Application {
         if let Some(settings) = screen.overview_change() {
             screen.saving = true;
             screen.error = None;
+            let was = screen
+                .overview
+                .as_ref()
+                .map(|(original, _)| original.clone())
+                .unwrap_or_default();
             return vec![Effect::Backend(Command::Discord(
                 DiscordCommand::EditChannel {
                     room,
                     kind: screen.kind,
+                    was: Box::new(was),
                     settings: Box::new(settings),
                 },
             ))];
@@ -817,6 +939,19 @@ impl Application {
                     page.selected = page.everyone.clone();
                 }
             }
+        }
+    }
+
+    /// Takes the voice regions Region Override offers, if the settings of
+    /// one of the server's voice channels are open.
+    pub(super) fn voice_regions(&mut self, server: &str, regions: Vec<VoiceRegion>) {
+        if let Some(screen) = self
+            .state
+            .channel_settings
+            .as_mut()
+            .filter(|screen| screen.server == server && screen.voice)
+        {
+            screen.regions = regions;
         }
     }
 

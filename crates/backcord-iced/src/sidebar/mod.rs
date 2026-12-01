@@ -385,6 +385,34 @@ pub enum Event {
     FolderRenamed,
 }
 
+/// Collapse All Categories, from a category's menu: every category of the
+/// server the category is in folds, as Discord's does.
+pub fn collapse_all(app: &mut App, category: &str) {
+    let Some(server) = app
+        .client
+        .state()
+        .servers
+        .iter()
+        .find(|server| category.starts_with(&format!("{}:", server.id)))
+        .map(|server| server.id.clone())
+    else {
+        return;
+    };
+    let all: std::collections::BTreeSet<String> = app
+        .client
+        .app
+        .categories(&server)
+        .into_iter()
+        .map(|listed| listed.id)
+        .collect();
+    if all.is_empty() {
+        return;
+    }
+    app.lists_shown = None;
+    app.layout.collapsed.entry(server).or_default().extend(all);
+    crate::layout::store(app.client.root(), "collapsed", &app.layout.collapsed);
+}
+
 /// What's done in the sidebar.
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     if let Some(task) = folders::update(app, &event) {

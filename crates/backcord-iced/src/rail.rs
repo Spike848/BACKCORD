@@ -941,6 +941,19 @@ struct Marks<'a> {
 }
 
 /// What's done on the rail.
+/// Close All Folders, from a folder's menu: every folder of the rail
+/// closes, as Discord's does.
+pub fn close_all_folders(app: &mut App) -> Task<Message> {
+    if app.layout.open_folders.is_empty() {
+        return Task::none();
+    }
+    app.lists_shown = None;
+    app.layout.open_folders.clear();
+    crate::layout::store(app.client.root(), "open_folders", &app.layout.open_folders);
+    app.rail.items = rail(app.client.state(), &app.layout.open_folders);
+    app.ask()
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Scrolled(viewport) => {

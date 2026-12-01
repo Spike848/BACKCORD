@@ -84,7 +84,9 @@ fn choice_fold(choice: MenuChoice, kind: &str) -> Fold {
         | C::Pin
         | C::Unpin
         | C::JoinThread
-        | C::ChannelsRoles => Fold::Top,
+        | C::ChannelsRoles
+        | C::CollapseAllCategories
+        | C::CloseAllFolders => Fold::Top,
         C::Mute
         | C::Unmute
         | C::ChannelMute
@@ -199,6 +201,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::NewThread
         | MenuAct::ViewThread
         | MenuAct::Pin
+        | MenuAct::Publish
         | MenuAct::MarkUnread
         | MenuAct::EndPoll => Fold::Message,
         MenuAct::CopyImage

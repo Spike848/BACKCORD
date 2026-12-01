@@ -490,6 +490,7 @@ fn a_discord_category_has_a_menu_that_marks_its_channels_read() {
         app.menu_choices("discord:10:4"),
         [
             MarkRead,
+            CollapseAllCategories,
             ChannelMute,
             ChannelNotifications,
             EditChannel,
@@ -507,7 +508,13 @@ fn a_discord_category_has_a_menu_that_marks_its_channels_read() {
     });
     assert_eq!(
         app.menu_choices("discord:10:4"),
-        [ChannelMute, ChannelNotifications, EditChannel, CopyId]
+        [
+            CollapseAllCategories,
+            ChannelMute,
+            ChannelNotifications,
+            EditChannel,
+            CopyId
+        ]
     );
     assert!(
         app.dispatch(Action::MarkRead("discord:10:4".into()))

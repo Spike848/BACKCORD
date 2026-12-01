@@ -12,7 +12,8 @@
 
 use backcord_core::{
     application::{
-        Action, AppState, ChannelAsk, INVITE_AGES, INVITE_USES, InviteDialog, InvitePerson,
+        Action, AppState, ChannelAsk, FollowAction, INVITE_AGES, INVITE_USES, InviteDialog,
+        InvitePerson, PublishAction,
     },
     chat::{ChannelKind, ChannelSettings, MemberAnswer},
 };
@@ -76,6 +77,8 @@ pub struct Dialogs {
     leave_shown: bool,
     /// Whether Explore servers showed at the last sync.
     explore_shown: bool,
+    /// Follow's open list: its server's (false) or its channel's (true).
+    follow_open: Option<bool>,
 }
 
 struct InviteChoice {
@@ -162,6 +165,14 @@ pub enum Event {
     NewServer(backcord_core::application::NewServerAction),
     NewServerIcon,
     NewServerIconPicked(Option<String>),
+    /// Publish's question, and Follow's dialog, for an announcement
+    /// channel; Follow's server or channel list opening or closing.
+    Publish(backcord_core::application::PublishAction),
+    Follow(backcord_core::application::FollowAction),
+    FollowList(bool),
+    /// The question about a channel that can't be dragged: Unpin Channel
+    /// or Take Me There (true), or closing it.
+    Reorder(bool),
 }
 
 fn message(event: Event) -> Message {
@@ -187,6 +198,9 @@ pub fn is_open(state: &AppState) -> bool {
         || state.group_member.is_some()
         || state.delete_all.is_some()
         || state.move_sync.is_some()
+        || state.publish.is_some()
+        || state.follow.is_some()
+        || state.reorder_ask.is_some()
 }
 
 /// The pictures the dialogs show: the server an invite is to, and the
@@ -460,6 +474,38 @@ impl Dialogs {
             Event::DeleteAll => Action::DeleteAll,
             Event::CloseDeleteAll => Action::CloseDeleteAll,
             Event::MoveSync(sync) => Action::AnswerMoveSync(sync),
+            Event::Publish(action) => Action::Publish(action),
+            // Take Me There turns Show All Channels on, where Discord's
+            // opens the server's menu to tick it.
+            Event::Reorder(true)
+                if cx.state().reorder_ask.as_ref().is_some_and(|asked| {
+                    asked.refusal == backcord_core::application::ReorderRefusal::FollowsOnly
+                }) =>
+            {
+                let room = cx
+                    .state()
+                    .reorder_ask
+                    .as_ref()
+                    .map(|asked| asked.room.clone())
+                    .unwrap_or_default();
+                cx.dispatch(Action::AnswerReorder(false));
+                match backcord_core::discord::parse_room(&room) {
+                    Some((guild, _)) => Action::ShowAllChannels {
+                        server: backcord_core::discord::server_id(guild),
+                        show: true,
+                    },
+                    None => return Task::none(),
+                }
+            }
+            Event::Reorder(go) => Action::AnswerReorder(go),
+            Event::Follow(action) => {
+                local.follow_open = None;
+                Action::Follow(action)
+            }
+            Event::FollowList(channel) => {
+                local.follow_open = (local.follow_open != Some(channel)).then_some(channel);
+                return Task::none();
+            }
             Event::Events(action) => Action::Events(action),
             Event::PickCover => {
                 return pick_picture("Copertina dell'evento", |picked| {
@@ -506,6 +552,15 @@ impl Dialogs {
                 Event::NewServer(backcord_core::application::NewServerAction::Close),
                 None,
             )
+        } else if state.reorder_ask.is_some() {
+            (Event::Reorder(false), Some(Event::Reorder(true)))
+        } else if state.publish.is_some() {
+            (
+                Event::Publish(PublishAction::Cancel),
+                Some(Event::Publish(PublishAction::Confirm)),
+            )
+        } else if state.follow.is_some() {
+            (Event::Follow(FollowAction::Close), None)
         } else if state.move_sync.is_some() {
             (Event::MoveSync(None), Some(Event::MoveSync(Some(true))))
         } else if state.leave.is_some() {
@@ -569,6 +624,15 @@ impl<'a> View<'a> {
         }
         if state.new_server.is_some() {
             return self.new_server_view();
+        }
+        if state.reorder_ask.is_some() {
+            return self.reorder_view();
+        }
+        if state.publish.is_some() {
+            return self.publish_view();
+        }
+        if state.follow.is_some() {
+            return self.follow_view();
         }
         if state.move_sync.is_some() {
             return self.move_sync_view();
@@ -1318,6 +1382,191 @@ impl<'a> View<'a> {
                 .look
                 .framed(body, WIDE, message(Event::CloseDeleteAll)),
         )
+    }
+
+    /// Why a channel can't be dragged, as Discord's client asks: unpin it
+    /// first, or turn Show All Channels on.
+    fn reorder_view(self) -> Option<Element<'a, Message>> {
+        let asked = self.cx.state.reorder_ask.as_ref()?;
+        let theme = self.cx.look.theme;
+        let pinned = asked.refusal == backcord_core::application::ReorderRefusal::Pinned;
+        let (title, words, go) = if pinned {
+            (
+                tr("Trying to reorder a pinned channel?"),
+                tr(
+                    "Unpin this channel before reordering. Pinning is only for you, but channel order applies to everyone.",
+                ),
+                tr("Unpin Channel"),
+            )
+        } else {
+            (
+                tr("Trying to reorder channels?"),
+                tr(
+                    "Turn on Show All Channels in your server menu. You can reorder channels when this view is enabled.",
+                ),
+                tr("Take Me There"),
+            )
+        };
+        let close = message(Event::Reorder(false));
+        let body = vec![
+            self.cx.look.dialog_head(title.to_owned(), close.clone()),
+            form::note(theme, words),
+            buttons([
+                action(theme, tr("Cancel"), Kind::Ghost, Some(close.clone())).into(),
+                action(
+                    theme,
+                    go,
+                    Kind::Primary,
+                    Some(message(Event::Reorder(true))),
+                )
+                .into(),
+            ]),
+        ];
+        Some(self.cx.look.framed(body, NARROW, close))
+    }
+
+    /// Publish's question, as Discord's: where the message goes, Cancel
+    /// and Publish, and why it failed.
+    fn publish_view(self) -> Option<Element<'a, Message>> {
+        let asked = self.cx.state.publish.as_ref()?;
+        let theme = self.cx.look.theme;
+        let mut body = vec![
+            self.cx.look.dialog_head(
+                tr("Publish Message").to_owned(),
+                message(Event::Publish(PublishAction::Cancel)),
+            ),
+            form::note(
+                theme,
+                tr(
+                    "This message will be sent to all servers following this channel. You can edit or delete this message later, and it will update correspondingly in each following server.",
+                ),
+            ),
+        ];
+        if let Some(error) = &asked.error {
+            body.push(form::error(theme, backcord_iced_kit::i18n::t(error)).into());
+        }
+        body.push(buttons([
+            action(
+                theme,
+                tr("Cancel"),
+                Kind::Ghost,
+                Some(message(Event::Publish(PublishAction::Cancel))),
+            )
+            .into(),
+            action(
+                theme,
+                tr("Publish"),
+                Kind::Primary,
+                (!asked.sending).then(|| message(Event::Publish(PublishAction::Confirm))),
+            )
+            .into(),
+        ]));
+        Some(
+            self.cx
+                .look
+                .framed(body, NARROW, message(Event::Publish(PublishAction::Cancel))),
+        )
+    }
+
+    /// Follow's dialog, as Discord's: the server to send the updates to and
+    /// its channel, each among those this account manages webhooks in,
+    /// then Follow; once followed, Discord's cheer.
+    fn follow_view(self) -> Option<Element<'a, Message>> {
+        let dialog = self.cx.state.follow.as_ref()?;
+        let theme = self.cx.look.theme;
+        let app = &self.cx.app;
+        let close = message(Event::Follow(FollowAction::Close));
+        let mut body = vec![
+            self.cx.look.dialog_head(
+                if dialog.followed {
+                    tr("What a nice addition to your server. Lookin' real spiffy in here.")
+                } else {
+                    tr("Add this channel's updates to your server!")
+                }
+                .to_owned(),
+                close.clone(),
+            ),
+        ];
+        if dialog.followed {
+            body.push(buttons([action(
+                theme,
+                tr("Done"),
+                Kind::Primary,
+                Some(close.clone()),
+            )
+            .into()]));
+            return Some(self.cx.look.framed(body, NARROW, close));
+        }
+        body.push(form::note(
+            theme,
+            tr("Select where you want these updates to go. You can remove this at any time in Server Settings > Integrations > Channels Followed."),
+        ));
+        let servers = app.follow_servers();
+        if servers.is_empty() {
+            body.push(form::note(
+                theme,
+                tr("Uh oh, you don't have webhook permissions in any server you're in. Ask your server admin to give you the permission or ask them to come follow themselves!"),
+            ));
+            return Some(self.cx.look.framed(body, NARROW, close));
+        }
+        let chosen = dialog
+            .server
+            .as_ref()
+            .and_then(|id| servers.iter().position(|known| known.id == *id));
+        let ids: Vec<String> = servers.iter().map(|known| known.id.clone()).collect();
+        let server = form::dropdown(
+            servers.into_iter().map(|known| known.name).collect(),
+            chosen,
+            self.s.follow_open == Some(false),
+            message(Event::FollowList(false)),
+            move |at| message(Event::Follow(FollowAction::Server(ids[at].clone()))),
+        )
+        .enabled(!dialog.sending)
+        .view(self.cx.look);
+        body.push(form::group([form::heading(theme, tr("SEND TO")), server]));
+        if let Some(server) = &dialog.server {
+            let channels = app.follow_channels(server);
+            let chosen = dialog
+                .into
+                .as_ref()
+                .and_then(|id| channels.iter().position(|known| known.id == *id));
+            let ids: Vec<String> = channels.iter().map(|known| known.id.clone()).collect();
+            let channel = form::dropdown(
+                channels
+                    .into_iter()
+                    .map(|known| format!("#{}", known.name))
+                    .collect(),
+                chosen,
+                self.s.follow_open == Some(true),
+                message(Event::FollowList(true)),
+                move |at| message(Event::Follow(FollowAction::Channel(ids[at].clone()))),
+            )
+            .enabled(!dialog.sending)
+            .view(self.cx.look);
+            body.push(form::group([
+                form::heading(theme, tr("SELECT CHANNEL")),
+                channel,
+            ]));
+        }
+        body.push(form::note(
+            theme,
+            tr("Only servers and channels you have webhook permissions in are shown."),
+        ));
+        if let Some(error) = &dialog.error {
+            body.push(form::error(theme, backcord_iced_kit::i18n::t(error)).into());
+        }
+        body.push(buttons([
+            action(theme, tr("Cancel"), Kind::Ghost, Some(close.clone())).into(),
+            action(
+                theme,
+                tr("Follow"),
+                Kind::Primary,
+                (dialog.into.is_some() && !dialog.sending)
+                    .then(|| message(Event::Follow(FollowAction::Confirm))),
+            )
+            .into(),
+        ]));
+        Some(self.cx.look.framed(body, NARROW, close))
     }
 
     /// Asks whether a channel dragged into a category takes its

@@ -1663,6 +1663,24 @@ impl Api {
         }
     }
 
+    /// Publishes a message of an announcement channel to the servers that
+    /// follow it; Discord answers with the message, flagged CROSSPOSTED,
+    /// and sends MESSAGE_UPDATE.
+    pub async fn crosspost(&self, channel: &str, message: &str) -> Result<()> {
+        let path = format!("/channels/{channel}/messages/{message}/crosspost");
+        self.json(self.request(Method::POST, &path)).await.map(drop)
+    }
+
+    /// Follows an announcement channel into `webhook_channel`, where a
+    /// webhook Discord makes posts what it publishes.
+    pub async fn follow_channel(&self, channel: &str, webhook_channel: &str) -> Result<()> {
+        let path = format!("/channels/{channel}/followers");
+        let body = serde_json::json!({ "webhook_channel_id": webhook_channel });
+        self.json(with_json(self.request(Method::POST, &path), &body))
+            .await
+            .map(drop)
+    }
+
     /// A channel's pinned messages, the latest pinned first: up to [`PAGE`].
     pub async fn pins(&self, channel: &str) -> Result<Vec<Value>> {
         let path = format!("/channels/{channel}/messages/pins?limit={PAGE}");
@@ -2852,6 +2870,13 @@ impl Api {
         self.json(with_json(self.request(Method::PATCH, &path), body))
             .await
             .map(drop)
+    }
+
+    /// The voice regions a server's voice channels may be set to:
+    /// `[{"id", "name", "optimal", "deprecated", "custom"}, ...]`.
+    pub async fn guild_regions(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/regions");
+        self.json(self.request(Method::GET, &path)).await
     }
 
     /// Moves a server's channels and categories, `[{"id", "position",

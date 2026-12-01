@@ -497,6 +497,10 @@ impl App {
             Message::Control(command) => crate::control_file::control(self, &command),
             Message::Timeline(event) => crate::timeline::update(self, event),
             Message::DismissNotice => crate::banners::dismiss_notice(self),
+            Message::StopViewingAs => {
+                self.client.dispatch(Action::StopViewingAs);
+                self.sync()
+            }
             Message::DevTools(event) => crate::devtools::update(self, event),
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),
             Message::Members(event) => crate::members::update(self, event),
