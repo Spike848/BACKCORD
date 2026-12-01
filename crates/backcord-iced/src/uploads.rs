@@ -498,6 +498,13 @@ fn staged_tile<'a>(
         .height(TILE.height)
         .style(move |_| rounded(ground, 8));
     let mut buttons = row![].spacing(4);
+    // Discord's Modify Attachment: its name, description and spoiler.
+    buttons = buttons.push(disc_button(
+        ctx,
+        Icon::Pencil,
+        backcord_iced_kit::i18n::tr("Modify Attachment").to_owned(),
+        Message::ModifyAttachment(crate::modify_attachment::Event::Open(aside, index)),
+    ));
     if can_spoil {
         buttons = buttons.push(disc_button(
             ctx,

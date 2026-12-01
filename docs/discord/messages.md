@@ -466,6 +466,12 @@ BACKCORD is back, rather than showing an error.
   on a file waiting in the composer marks it as a spoiler, which blurs its
   thumbnail; BACKCORD uploads it as `SPOILER_` and its name, as Discord's client
   does. Matrix has no spoiler for a file, so its rooms don't offer the eye.
+  The pencil on a waiting file opens Discord's Modify Attachment: its
+  Filename, which it's uploaded under, a picture's Description (Alt Text),
+  up to 1,024 characters, and Mark as spoiler where the room has spoilers.
+  The description goes as `description` beside the file's
+  `uploaded_filename` in the message's `attachments`, as Discord's client
+  sends it, and comes back on the attachment.
 - Custom emoji show as pictures: in messages, as reactions and in the emoji
   picker, which lists them by server after the frequently used ones, the open
   server's first. In a message each is a run of its own in the text

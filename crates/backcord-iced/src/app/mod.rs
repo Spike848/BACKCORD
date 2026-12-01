@@ -196,6 +196,8 @@ pub struct App {
     pub icon: Option<crate::icon_viewer::Shown>,
     /// Folder colour's dialog, while a rail folder's is open.
     pub folder_colour: Option<crate::folder_colour::Shown>,
+    /// Modify Attachment's dialog, while a waiting file's is open.
+    pub modify_attachment: Option<crate::modify_attachment::Shown>,
     /// View Icons: the large pictures already downloaded ahead, once each.
     pub icons_ahead: std::collections::HashSet<String>,
     /// Stream Proof, while on.
@@ -380,6 +382,7 @@ impl App {
             viewer: Default::default(),
             icon: None,
             folder_colour: None,
+            modify_attachment: None,
             stream_proof: Default::default(),
             icons_ahead: Default::default(),
             aside: None,
@@ -579,6 +582,7 @@ impl App {
             Message::Image(event) => self.image_event(event),
             Message::Icon(event) => self.icon_event(event),
             Message::FolderColour(event) => self.folder_colour_event(event),
+            Message::ModifyAttachment(event) => crate::modify_attachment::update(self, event),
             Message::StreamProof(event) => self.stream_proof_event(event),
             Message::Thread(event) => crate::thread::update(self, event),
             Message::Popover(event) => crate::header_popovers::popover_event(self, event),

@@ -138,6 +138,8 @@ impl Application {
             .map(|file| chat::OutgoingFile {
                 path: file.path.clone(),
                 spoiler: file.spoiler,
+                name: file.renamed().map(str::to_owned),
+                description: (!file.description.is_empty()).then(|| file.description.clone()),
                 voice: None,
             })
             .collect();

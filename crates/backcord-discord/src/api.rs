@@ -144,6 +144,8 @@ pub struct User {
 pub struct Upload {
     pub filename: String,
     pub uploaded_filename: String,
+    /// Its description, the alt text Discord's client sends with a file.
+    pub description: Option<String>,
     /// A voice message's recording, which its attachment describes.
     pub voice: Option<VoiceClip>,
 }
@@ -155,6 +157,16 @@ pub struct Upload {
 pub struct VoiceClip {
     pub duration_secs: f32,
     pub waveform: String,
+}
+
+/// A file to send with a message: its name, its contents, and its
+/// description (alt text), which Discord's client names in the message's
+/// `attachments` beside the upload.
+#[derive(Clone, Debug, Default)]
+pub struct NewFile {
+    pub name: String,
+    pub data: Vec<u8>,
+    pub description: Option<String>,
 }
 
 /// The name Discord's apps give a voice message's recording.
@@ -1354,6 +1366,7 @@ impl Api {
         Ok(Upload {
             filename: filename.to_owned(),
             uploaded_filename: uploaded_filename.to_owned(),
+            description: None,
             voice: None,
         })
     }
@@ -3475,6 +3488,9 @@ fn attachments(uploads: &[Upload]) -> Value {
                 "filename": upload.filename,
                 "uploaded_filename": upload.uploaded_filename,
             });
+            if let Some(description) = &upload.description {
+                attachment["description"] = description.as_str().into();
+            }
             if let Some(voice) = &upload.voice {
                 attachment["duration_secs"] = voice.duration_secs.into();
                 attachment["waveform"] = voice.waveform.as_str().into();
@@ -3639,10 +3655,26 @@ mod tests {
     }
 
     #[test]
+    fn a_files_description_goes_beside_its_upload() {
+        let upload = super::Upload {
+            filename: "cat.png".into(),
+            uploaded_filename: "uploads/1/cat.png".into(),
+            description: Some("A cat asleep".into()),
+            voice: None,
+        };
+        assert_eq!(
+            super::attachments(&[upload]),
+            serde_json::json!([{ "id": "0", "filename": "cat.png",
+                "uploaded_filename": "uploads/1/cat.png", "description": "A cat asleep" }])
+        );
+    }
+
+    #[test]
     fn a_forum_post_nests_its_first_message() {
         let upload = super::Upload {
             filename: "crash.png".into(),
             uploaded_filename: "uploads/1/crash.png".into(),
+            description: None,
             voice: None,
         };
         assert_eq!(

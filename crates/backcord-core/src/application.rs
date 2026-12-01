@@ -2044,6 +2044,16 @@ pub enum Action {
     Unstage(usize),
     /// Mark the file at this index of the next message as a spoiler, or not.
     ToggleSpoiler(usize),
+    /// Modify Attachment's Save, for the file at `index` of the next
+    /// message (`aside`: the thread beside's): the name it goes under, its
+    /// description (alt text) and whether it's a spoiler.
+    ModifyStaged {
+        aside: bool,
+        index: usize,
+        name: String,
+        description: String,
+        spoiler: bool,
+    },
     /// Save the attachment at `index` of an item.
     SaveAttachment {
         item: String,
@@ -4397,6 +4407,23 @@ impl Application {
             }
             Action::Unstage(index) => self.unstage(index),
             Action::ToggleSpoiler(index) => self.toggle_spoiler(index),
+            Action::ModifyStaged {
+                aside,
+                index,
+                name,
+                description,
+                spoiler,
+            } => {
+                let room = if aside {
+                    self.state.aside.as_ref().map(|aside| aside.room.clone())
+                } else {
+                    self.state.selected.clone()
+                };
+                match room {
+                    Some(room) => self.modify_staged_in(room, index, &name, description, spoiler),
+                    None => vec![],
+                }
+            }
             Action::SaveAttachment { item, index, path } => self.save_attachment(item, index, path),
             Action::CopyAttachment { item, index } => self.copy_attachment(item, index),
             Action::ViewImage { item, index } => self.view_image(item, index),

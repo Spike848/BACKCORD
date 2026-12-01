@@ -420,13 +420,28 @@ async fn sends_edits_and_deletes_messages() {
             "",
             sending(&backcord_discord::message::nonce(), None),
             vec![
-                ("a.txt".into(), b"a".to_vec()),
-                ("b.txt".into(), b"b".to_vec()),
+                backcord_discord::api::NewFile {
+                    name: "a.txt".into(),
+                    data: b"a".to_vec(),
+                    description: Some("The letter a".into()),
+                },
+                backcord_discord::api::NewFile {
+                    name: "b.txt".into(),
+                    data: b"b".to_vec(),
+                    description: None,
+                },
             ],
         )
         .await
         .unwrap();
     assert_eq!(files.attachment_ids.len(), 2);
+    // A file's description (alt text) goes with it, as Discord's client
+    // sends it beside the upload.
+    assert_eq!(
+        files.attachments[0].description.as_deref(),
+        Some("The letter a")
+    );
+    assert_eq!(files.attachments[1].description, None);
     let kept = discord
         .edit(&general, &files.id, "", Some(&files.attachment_ids[1..]))
         .await

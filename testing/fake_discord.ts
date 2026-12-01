@@ -362,7 +362,9 @@
 // Alice sends a voice message as Discord's apps do: POST
 // /channels/{id}/messages flagged IS_VOICE_MESSAGE (1 << 13), with one
 // uploaded voice-message.ogg whose attachment has duration_secs and a base64
-// waveform, and no content; anything else so flagged is refused.
+// waveform, and no content; anything else so flagged is refused. A file a
+// message names in `attachments` keeps the `description` (alt text) given
+// beside it there, and its attachment says it.
 // POST /_control/voice-message makes Bob send a voice message, the two
 // seconds of testing/fixtures/voice-tone.ogg, to #general or ?channel=ID.
 // POST /_control/bob-away makes Bob idle with a custom status,
@@ -1423,6 +1425,8 @@ type File = {
   draw?: (width: number, height: number) => Uint8Array;
   /** A voice message's recording: how long it plays, and its loudness. */
   voice?: { seconds: number; waveform: Uint8Array };
+  /** Its description (alt text), as the message's `attachments` gave it. */
+  description?: string;
 };
 const files = new Map<string, File>();
 const scaled = new Map<string, Uint8Array>();
@@ -1445,6 +1449,7 @@ function wireAttachment(file: File, origin: string) {
     ...(file.voice
       ? { duration_secs: file.voice.seconds, waveform: Buffer.from(file.voice.waveform).toString("base64") }
       : {}),
+    ...(file.description ? { description: file.description } : {}),
   };
 }
 
@@ -2246,9 +2251,10 @@ const threadCreates: Record<string, unknown>[] = [];
 function takeUploads(attachments: any[] | undefined, channel: string): File[] | undefined {
   const named = (attachments ?? []).map((attachment) => attachment.uploaded_filename);
   if (named.some((name) => !uploads.get(name)?.data)) return undefined;
-  return named.map((name) => {
+  return named.map((name, at) => {
     const upload = uploads.get(name)!;
     uploads.delete(name);
+    const description = attachments?.[at]?.description;
     return addFile({
       id: nextId(Date.now()),
       channel,
@@ -2256,6 +2262,7 @@ function takeUploads(attachments: any[] | undefined, channel: string): File[] | 
       contentType: contentType(upload.filename),
       data: upload.data!,
       ...imageSize(upload.data!),
+      ...(typeof description === "string" && description ? { description } : {}),
     });
   });
 }

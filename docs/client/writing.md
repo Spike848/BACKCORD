@@ -70,8 +70,12 @@ shows Discord's card, "Upload to #general", and a drop that can't go whole
 says why until Got It. They wait over the text as
 tiles: a picture's preview (made off the window's thread at 240 px and
 let go with its file) or a file's icon, either under the SPOILER cover
-once marked, the name and size, the spoiler button where the room has
-spoilers, and the X.
+once marked, the name and size, the pencil, the spoiler button where the
+room has spoilers, and the X. The pencil opens Modify Attachment
+(`modify_attachment.rs`) over the window: Filename, a picture's
+Description (Alt Text) and Mark as spoiler, then Cancel and Save, which
+hands them to the core (`Action::ModifyStaged`); Escape or a click outside
+closes it.
 
 ### Voice messages
 

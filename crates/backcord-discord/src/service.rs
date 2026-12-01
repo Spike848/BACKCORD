@@ -2042,13 +2042,22 @@ impl Discord {
         channel: &str,
         content: &str,
         options: crate::api::Sending<'_>,
-        files: Vec<(String, Vec<u8>)>,
+        files: Vec<crate::api::NewFile>,
     ) -> Result<Message> {
         let started = std::time::Instant::now();
         let attachments = files.len();
+        let (files, descriptions): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .map(|file| ((file.name, file.data), file.description))
+            .unzip();
         let uploads = self.upload(channel, files).await;
         let uploads = match uploads {
-            Ok(uploads) => uploads,
+            Ok(mut uploads) => {
+                for (upload, description) in uploads.iter_mut().zip(descriptions) {
+                    upload.description = description.filter(|text| !text.trim().is_empty());
+                }
+                uploads
+            }
             Err(error) => {
                 message_failed(channel, &error);
                 return Err(error);

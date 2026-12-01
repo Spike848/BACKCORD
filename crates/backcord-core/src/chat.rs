@@ -356,9 +356,18 @@ pub struct Staged {
     pub image: bool,
     /// Covered until clicked, where the room's network has spoilers.
     pub spoiler: bool,
+    /// Its description (alt text), as Modify Attachment writes it; empty
+    /// for none.
+    pub description: String,
 }
 
 impl Staged {
+    /// The name it was given, when it isn't its file's own.
+    pub fn renamed(&self) -> Option<&str> {
+        let own = self.path.file_name().and_then(|name| name.to_str());
+        (own != Some(self.name.as_str())).then_some(self.name.as_str())
+    }
+
     /// The file at `path`, if it's one a message here may carry: at most
     /// `limit` bytes.
     pub fn read(path: PathBuf, limit: u64) -> Result<Self, String> {
@@ -389,6 +398,7 @@ impl Staged {
             size: metadata.len(),
             image,
             spoiler: false,
+            description: String::new(),
         })
     }
 }
@@ -448,6 +458,10 @@ pub struct OutgoingFile {
     pub path: PathBuf,
     /// Marked as a spoiler, which only Discord keeps.
     pub spoiler: bool,
+    /// The name it goes under, when it was renamed; else its file's.
+    pub name: Option<String>,
+    /// Its description (alt text), which only Discord keeps.
+    pub description: Option<String>,
     /// A voice message's recording, which the message is alone.
     pub voice: Option<VoiceClip>,
 }
@@ -473,6 +487,8 @@ impl From<PathBuf> for OutgoingFile {
         Self {
             path,
             spoiler: false,
+            name: None,
+            description: None,
             voice: None,
         }
     }

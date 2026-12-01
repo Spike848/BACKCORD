@@ -952,6 +952,37 @@ fn slowmode_shows_and_counts_down_after_a_message() {
     );
 }
 
+/// A waiting file's pencil opens Modify Attachment, whose Save renames it,
+/// describes it and marks it as a spoiler.
+#[test]
+fn modify_attachment_renames_and_describes_a_waiting_picture() {
+    use crate::modify_attachment::Event;
+    let (mut app, folder) =
+        in_general(backcord_core::backcord_discord::ready::permission::ATTACH_FILES);
+    let picture = folder.path().join("cat.png");
+    std::fs::write(&picture, b"not really a png").expect("written");
+    let _ = app.update(Message::Write(crate::composer::Event::Uploads(
+        crate::uploads::Event::Chosen(vec![picture]),
+    )));
+    assert_eq!(app.client.state().staged().len(), 1);
+    let _ = app.update(Message::ModifyAttachment(Event::Open(false, 0)));
+    assert!(shows(&app, "Description (Alt Text)"));
+    for event in [
+        Event::Name("sleepy.png".into()),
+        Event::Description("A cat asleep".into()),
+        Event::Spoiler(true),
+        Event::Save,
+    ] {
+        let _ = app.update(Message::ModifyAttachment(event));
+    }
+    assert!(app.modify_attachment.is_none(), "closed");
+    let file = &app.client.state().staged()[0];
+    assert_eq!(
+        (file.name.as_str(), file.description.as_str(), file.spoiler),
+        ("sleepy.png", "A cat asleep", true)
+    );
+}
+
 /// A word picked with a double click, as the pointer selects one, is all
 /// the formatting panel changes.
 #[test]

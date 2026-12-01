@@ -323,6 +323,11 @@ impl App {
         if let Some(dialog) = crate::folder_colour::view(self.folder_colour.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::FolderColour), dialog));
         }
+        if let Some(dialog) =
+            crate::modify_attachment::view(self.modify_attachment.as_ref(), self.ctx())
+        {
+            layers = layers.push(self.popup(L(Layer::ModifyAttachment), dialog));
+        }
         if let Some(modal) = crate::dialogs::delete_view(self.confirm_focus, self.ctx()) {
             layers = layers.push(modal);
         }

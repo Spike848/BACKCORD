@@ -40,6 +40,8 @@ pub enum Layer {
     ChatExport,
     /// A rail folder's name and colour.
     FolderColour,
+    /// Modify Attachment, for a file waiting to go.
+    ModifyAttachment,
     /// A search's Filters dialog.
     SearchFilters,
     StatusEditor,
@@ -85,7 +87,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 48] = [
+const LAYERS: [Layer; 49] = [
     Layer::Inbox,
     Layer::Mfa,
     Layer::ConfirmDelete,
@@ -100,6 +102,7 @@ const LAYERS: [Layer; 48] = [
     Layer::ServerDialog,
     Layer::ChatExport,
     Layer::FolderColour,
+    Layer::ModifyAttachment,
     Layer::SearchFilters,
     Layer::StatusEditor,
     Layer::AccountPopover,
@@ -206,6 +209,7 @@ impl Layer {
                 | Layer::ServerDialog
                 | Layer::ChatExport
                 | Layer::FolderColour
+                | Layer::ModifyAttachment
                 | Layer::SearchFilters
                 | Layer::StatusEditor
                 | Layer::HeaderPopover
@@ -299,6 +303,7 @@ impl Layer {
                 | Layer::ServerDialog
                 | Layer::ChatExport
                 | Layer::FolderColour
+                | Layer::ModifyAttachment
                 | Layer::LinkDialog
                 | Layer::SearchFilters
                 | Layer::HeaderPopover
@@ -329,6 +334,7 @@ impl App {
             Layer::ServerDialog => crate::server_dialogs::is_open(state),
             Layer::ChatExport => state.chat_export.is_some(),
             Layer::FolderColour => self.folder_colour.is_some(),
+            Layer::ModifyAttachment => self.modify_attachment.is_some(),
             Layer::StatusEditor => state.status_editor.is_some(),
             Layer::AccountPopover => self.status.popover.is_some(),
             Layer::HeaderPopover => crate::header_popovers::popover_open(self),
@@ -611,6 +617,9 @@ impl App {
             Layer::IconViewer => {
                 self.icon = None;
                 Task::none()
+            }
+            Layer::ModifyAttachment => {
+                crate::modify_attachment::update(self, crate::modify_attachment::Event::Close)
             }
             Layer::FolderColour => {
                 self.folder_colour = None;

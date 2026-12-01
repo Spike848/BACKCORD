@@ -40,6 +40,8 @@ pub(super) struct PendingFile {
     name: String,
     size: u64,
     spoiler: bool,
+    /// Its description (alt text).
+    description: Option<String>,
     voice: Option<crate::chat::VoiceClip>,
 }
 
@@ -761,6 +763,8 @@ impl OpenChannel {
                 |OutgoingFile {
                      path,
                      spoiler,
+                     name: renamed,
+                     description,
                      voice,
                  }| {
                     let metadata =
@@ -772,9 +776,10 @@ impl OpenChannel {
                         .ok_or("Choose a file to send.")?;
                     Ok(PendingFile {
                         path,
-                        name,
+                        name: renamed.unwrap_or(name),
                         size: metadata.len(),
                         spoiler,
+                        description,
                         voice,
                     })
                 },
@@ -836,7 +841,14 @@ impl OpenChannel {
         let files: Vec<_> = pending
             .files
             .iter()
-            .map(|file| (file.path.clone(), file.name.clone(), file.spoiler))
+            .map(|file| {
+                (
+                    file.path.clone(),
+                    file.name.clone(),
+                    file.spoiler,
+                    file.description.clone(),
+                )
+            })
             .collect();
         // A voice message is its recording alone.
         let voice = match pending.files.as_slice() {
@@ -851,11 +863,15 @@ impl OpenChannel {
             let _ = turn.subscribe().wait_for(|now| *now >= ticket).await;
             let result = async {
                 let mut read = Vec::with_capacity(files.len());
-                for (path, name, spoiler) in files {
+                for (path, name, spoiler, description) in files {
                     let data = tokio::fs::read(&path)
                         .await
                         .map_err(|_| format!("BACKCORD could not read {name}."))?;
-                    read.push((upload_name(&name, spoiler), data));
+                    read.push(backcord_discord::api::NewFile {
+                        name: upload_name(&name, spoiler),
+                        data,
+                        description,
+                    });
                 }
                 let sending = backcord_discord::api::Sending {
                     nonce: &nonce,
@@ -866,7 +882,7 @@ impl OpenChannel {
                 // Only a voice message gives up its file to the recording: the
                 // pop is in the condition so other files stay in `read`.
                 if let Some(voice) = voice
-                    && let Some((_, recording)) = read.pop()
+                    && let Some(recording) = read.pop().map(|file| file.data)
                 {
                     let clip = backcord_discord::api::VoiceClip {
                         duration_secs: voice.duration_ms as f32 / 1000.0,
@@ -1844,7 +1860,7 @@ impl OpenChannel {
                         url: None,
                         spoiler: file.spoiler,
                         video: false,
-                        description: None,
+                        description: file.description.clone(),
                     })
                     .collect(),
                 ..Default::default()
