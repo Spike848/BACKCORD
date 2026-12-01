@@ -1157,6 +1157,8 @@ pub struct Slider<'a, M> {
     mark: bool,
     /// The value can be typed, sending this with it.
     typed: Option<Box<dyn Fn(u32) -> M + 'a>>,
+    /// What follows the value: `%` unless set.
+    unit: &'a str,
 }
 
 /// A [`Slider`] for `value` out of `maximum`.
@@ -1176,6 +1178,7 @@ pub fn slider<'a, M: Clone + 'a>(
         shown: None,
         mark: maximum > 100,
         typed: None,
+        unit: "%",
     }
 }
 
@@ -1205,6 +1208,12 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
         self
     }
 
+    /// What follows the value, such as `px`, in place of `%`.
+    pub fn unit(mut self, unit: &'a str) -> Self {
+        self.unit = unit;
+        self
+    }
+
     /// Whether 100% is marked and snapped to; past 100% unless set.
     pub fn mark(mut self, mark: bool) -> Self {
         self.mark = mark;
@@ -1222,6 +1231,7 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
             shown,
             mark,
             typed,
+            unit,
         } = self;
         let label = text(label)
             .size(14)
@@ -1264,7 +1274,7 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
                 row![
                     label,
                     input,
-                    text("%").size(14).font(MEDIUM).color(theme.text)
+                    text(unit).size(14).font(MEDIUM).color(theme.text)
                 ]
                 .spacing(4)
                 .align_y(iced::Alignment::Center)
@@ -1272,7 +1282,7 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
             }
             None => row![
                 label,
-                text(shown.unwrap_or_else(|| format!("{value}%")))
+                text(shown.unwrap_or_else(|| format!("{value}{unit}")))
                     .size(14)
                     .font(MEDIUM)
                     .color(theme.text),

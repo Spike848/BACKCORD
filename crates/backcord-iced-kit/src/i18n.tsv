@@ -951,7 +951,7 @@ Sync Permissions	Sincronizza i permessi
 TAGS	TAG
 TEXT SIZE	DIMENSIONE DEL TESTO
 THEIR NICKNAME	IL LORO SOPRANNOME
-THEME	TEMA
+Theme	Tema
 THREAD NAME	NOME DEL THREAD
 THREAD NAME (OPTIONAL)	NOME DEL THREAD (FACOLTATIVO)
 TOKEN	TOKEN
@@ -1055,7 +1055,7 @@ Use roles to group your server members and assign permissions.	Usa i ruoli per r
 Use server default	Usa il predefinito del server
 Use the system title bar	Usa la barra del titolo di sistema
 Phoenix animations	Animazioni Phoenix
-Popups, Settings and the server list's pill move as in Discord's Phoenix client: dialogs and profiles grow in over 190 ms, Settings over 140 ms, the pill over 175 ms. Off, BACKCORD's own.	Popup, Impostazioni e la pillola della lista dei server si muovono come nel client Phoenix di Discord: finestre e profili si aprono in 190 ms, le Impostazioni in 140 ms, la pillola in 175 ms. Disattivate, restano quelle di BACKCORD.
+Popups, Settings and the server list's pill move with the timings of Discord's Phoenix client. Off, BACKCORD's own. Not shown in the preview.	Popup, Impostazioni e la pillola della lista dei server si muovono con i tempi del client Phoenix di Discord. Disattivate, quelli di BACKCORD. Non si vedono nell'anteprima.
 Use your authenticator app	Usa la tua app di autenticazione
 Use your existing Matrix account.	Usa il tuo account Matrix esistente.
 Use your password	Usa la tua password
@@ -4345,15 +4345,15 @@ Silences each person's voice while it stays under this level, so the noise in th
 Bots aren't touched by any of these. Right-click someone in a call to bypass all but the limiter for them.	Nessuno di questi effetti si applica ai bot. Col tasto destro su qualcuno in chiamata puoi escluderlo da tutti tranne il limitatore.
 Bypass Effects	Escludi effetti
 Neon ring intensity	Intensità cerchi neon
-A soft neon glow around the rings of those speaking, soundboard sounds included, and around their tiles in a call.	Un leggero bagliore neon intorno ai cerchi di chi parla, soundboard compresa, e intorno ai suoi riquadri in chiamata.
+Around the rings of those speaking and their tiles in a call.	Intorno ai cerchi di chi parla e ai suoi riquadri in chiamata.
 {} messages picked	{} messaggi selezionati
 Copy Message Links	Copia link dei messaggi
 Delete {} messages	Elimina {} messaggi
 Deselect all	Deseleziona tutto
 Are you sure you want to delete these {} messages?	Sei sicuro di voler eliminare questi {} messaggi?
-DYNAMIC ISLAND	DYNAMIC ISLAND
+Window	Finestra
 Dynamic Island	Dynamic Island
-A pill at the top of the window with the call's buttons and Spotify's player. It shows while you're in a call, and while a Spotify linked to Discord plays something.	Una pillola in cima alla finestra con i pulsanti della chiamata e il lettore di Spotify. Compare quando sei in chiamata e quando lo Spotify collegato a Discord riproduce qualcosa.
+A pill at the top with the call's buttons and Spotify's player, while you're in a call or Spotify plays.	Una pillola in alto con i pulsanti della chiamata e il lettore di Spotify, mentre sei in chiamata o Spotify suona.
 Glass	Vetro
 OLED	OLED
 Glass opacity	Opacità del vetro
@@ -4369,8 +4369,8 @@ Corner roundness	Arrotondamento degli angoli
 How round the corners of every window, panel and button are: 0 square, 100 as BACKCORD draws them, 200 rounder. Avatars, dots and pills stay round.	Quanto sono arrotondati gli angoli di finestre, pannelli e pulsanti: 0 squadrati, 100 come li disegna BACKCORD, 200 più tondi. Avatar, pallini e pillole restano tondi.
 Choose a background	Scegli uno sfondo
 Choose image	Scegli immagine
-CUSTOM BACKGROUND	SFONDO PERSONALIZZATO
-A picture of your own behind BACKCORD, see-through as you choose.	Un'immagine tua dietro BACKCORD, trasparente quanto vuoi.
+Background	Sfondo
+A picture of your own behind the window.	Un'immagine tua dietro la finestra.
 Drag the preview to choose which part of the picture shows.	Trascina l'anteprima per scegliere quale parte dell'immagine si vede.
 Background blur (0 off)	Sfocatura dello sfondo (0 spenta)
 Background opacity	Opacità dello sfondo
@@ -4380,14 +4380,36 @@ Choose an icon	Scegli un'icona
 DIRECT MESSAGES ICON	ICONA DEI MESSAGGI DIRETTI
 The picture at the top left, over your direct messages: any picture, cut square and fitted to its size.	L'immagine in alto a sinistra, sopra i messaggi diretti: qualsiasi immagine, ritagliata quadrata e adattata alla sua misura.
 Roundness of avatars and icons	Arrotondamento di avatar e icone
-Like the corners, for what's round: avatars, status dots, pills, switches, and server icons in the list and in folders. 0 square, 100 round.	Come gli angoli, ma per ciò che è tondo: avatar, pallini di stato, pillole, interruttori e icone dei server nella lista e nelle cartelle. 0 squadrati, 100 tondi.
-How round the corners of every window, panel and button are: 0 square, 100 as BACKCORD draws them, 200 rounder. What's round has its own slider below.	Quanto sono arrotondati gli angoli di finestre, pannelli e pulsanti: 0 squadrati, 100 come li disegna BACKCORD, 200 più tondi. Ciò che è tondo ha il suo slider qui sotto.
-MENUS AND DIALOGS	MENU E FINESTRE
+Avatars, server icons, status dots and switches: 0 square, 100 round.	Avatar, icone dei server, pallini di stato e interruttori: 0 squadrati, 100 tondi.
+Panels, cards, buttons and menus: 0 square, 100 as drawn, 200 rounder.	Pannelli, schede, pulsanti e menu: 0 squadrati, 100 come disegnati, 200 più tondi.
+Transparency and blur	Trasparenza e sfocatura
 Menu opacity	Opacità dei menu
 Menu blur (0 off)	Sfocatura dei menu (0 spenta)
 mine	mio
-Click a colour to open its palette. A change shows at once; a built-in theme is copied as your own first, so it's never lost.	Clicca un colore per aprire la tavolozza. La modifica si vede subito; un tema predefinito viene prima copiato come tuo, così non va perso.
+Click a colour to change it. A built-in theme is copied as your own first.	Clicca un colore per cambiarlo. Un tema predefinito viene prima copiato come tuo.
 Server list	Lista dei server
+Colours	Colori
+Shapes and rounding	Forme e arrotondamenti
+How square or round the window's parts are.	Quanto sono squadrate o tonde le parti della finestra.
+Menus, dialogs and profile cards over the window.	Menu, finestre di dialogo e schede profilo sopra la finestra.
+Glow and motion	Bagliore e movimento
+The glow around those speaking, and how the window moves.	Il bagliore intorno a chi parla e come si muove la finestra.
+The window's own corners and the Dynamic Island.	Gli angoli della finestra e la Dynamic Island.
+The Dynamic Island at the top of the window.	La Dynamic Island in cima alla finestra.
+Choose a look. A built-in theme also puts the settings below back as it was made.	Scegli un aspetto. Un tema predefinito riporta anche le impostazioni qui sotto come le ha create.
+Fewer options	Meno opzioni
+LIVE PREVIEW	ANTEPRIMA DAL VIVO
+Changes show here as you make them.	Le modifiche si vedono qui mentre le fai.
+Blurs the window behind menus while they're not fully opaque.	Sfoca la finestra dietro i menu quando non sono del tutto opachi.
+Made again when you let go of the slider.	Viene rifatta quando rilasci lo slider.
+How much of the picture shows through the window.	Quanto dell'immagine si vede attraverso la finestra.
+How fast the glow goes round the island. It moves on the island itself, not in the preview.	Quanto velocemente il bagliore gira intorno all'isola. Si muove sull'isola stessa, non nell'anteprima.
+Copy Text	Copia testo
+The new theme looks great!	Il nuovo tema è bellissimo!
+Mine is on	Il mio è su
+Message #general	Scrivi in #general
+Message @Sam	Scrivi a @Sam
+ONLINE — 2	ONLINE — 2
 The column of server icons on the far left.	La colonna con le icone dei server, all'estrema sinistra.
 Channels and direct messages	Canali e messaggi diretti
 The list beside the servers.	L'elenco accanto ai server.
@@ -4414,7 +4436,7 @@ Danger	Pericolo
 Delete, leave, and errors.	Elimina, esci ed errori.
 Lines	Linee
 The lines between the window's parts.	Le linee tra le parti della finestra.
-Settings, the soundboard, the call's menus and right-click menus: how see-through they are, and how blurred what's behind them shows. The blur shows when they're not fully opaque.	Impostazioni, soundboard, menu della chiamata e menu del tasto destro: quanto sono trasparenti e quanto appare sfocato ciò che c'è dietro. La sfocatura si vede quando non sono del tutto opachi.
+Settings, right-click menus, the call's menus, the soundboard and profile cards.	Impostazioni, menu del tasto destro, menu della chiamata, soundboard e schede profilo.
 Open GIF and sticker picker	Apri il selettore GIF e sticker
 Received quality limit	Limite qualità ricevuta
 RECEIVED QUALITY	QUALITÀ RICEVUTA
@@ -5230,9 +5252,9 @@ Search by style or drawing	Cerca per stile o disegno
 Type scale	Scala tipografica
 Attachment pages	Pagine degli allegati
 Profile card blur (0 off)	Sfocatura delle schede profilo (0 disattivata)
-The cards that open on a click on someone, and their full profile: how blurred what's behind them shows, apart from the menus. Like the menus' blur, it shows when the menu opacity is under 100.	Le schede che si aprono cliccando su qualcuno e il loro profilo completo: quanto appare sfocato ciò che sta dietro, a parte i menu. Come la sfocatura dei menu, si vede quando l'opacità dei menu è sotto 100.
+The same, behind profile cards.	Lo stesso, dietro le schede profilo.
 Window corner roundness	Arrotondamento degli angoli della finestra
-How round the window's own corners are, as Windows 11 draws them: 0 square, 4 a little round, 8 round. Windows 10 draws windows square.	Quanto sono arrotondati gli angoli della finestra stessa, come li disegna Windows 11: 0 squadrati, 4 poco arrotondati, 8 arrotondati. Windows 10 disegna le finestre squadrate.
+As Windows 11 draws them: 0 square, 4 a little round, 8 round.	Come li disegna Windows 11: 0 squadrati, 4 poco arrotondati, 8 arrotondati.
 Hide controls	Nascondi controlli
 Show controls	Mostra controlli
 Advanced mode	Modalità avanzata

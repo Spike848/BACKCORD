@@ -168,16 +168,24 @@ recording. Each change is kept at once in
   folder (the data folder), Open cache folder (its `discord-media`) and, on
   Windows, Open logs folder (where `backcord.log` is), each made if missing
   and opened in the file manager (`xdg-open`, Explorer).
-- Appearance (`appearance.rs`): each theme as a small window in its own
-  colours, as many 150 px or wider across as fit; a click shows one and
-  keeps it. New theme opens the editor on a copy of the theme shown (Start
-  from takes another, and its name unless it was renamed); each custom
-  theme's pencil edits it. A colour's field shows its change at once, or
-  says "Not a colour"; Save keeps the theme among the person's own and
-  chooses it, Cancel (or leaving Appearance or Settings) shows the theme
-  from before, and a saved one's Delete asks once more. Then the system
-  title bar's switch, where BACKCORD can draw its own, and the profile
-  switches, which the core is told of.
+- Themes (`appearance.rs`, the Appearance section in the code): a live
+  preview of the window (`theme_preview.rs`), held above the page where
+  the window is at least 700 px tall, then the page's sections, each a card
+  with its title, a line on what it's for and a Reset of its own, the rarer
+  settings under More options: Theme, Colours, Shapes and rounding,
+  Transparency and blur, Background, Glow and motion and Window (see
+  [Themes and Performance](../themes.md#themes-and-performance)). Tab and
+  Shift+Tab go from field to field. The Theme section has each theme as a
+  small window in its own colours, as many 150 px or wider across as fit;
+  a click shows one and keeps it. New theme opens the editor on a copy of
+  the theme shown (Start from takes another, and its name unless it was
+  renamed); each custom theme's pencil edits it. A colour's field shows its
+  change at once, or says "Not a colour"; Save keeps the theme among the
+  person's own and chooses it, Cancel (or leaving Appearance or Settings)
+  shows the theme from before, and a saved one's Delete asks once more.
+  Performance (the same file) has the system title bar's switch, where
+  BACKCORD can draw its own, and the profile switches, which the core is
+  told of.
 - Blocked accounts (`Section::Discord` in the code): linking, as the
   sign-in screen's panel, while none is linked; then Unlink in a build
   with Matrix, blocked people's messages hidden, and those blocked, with

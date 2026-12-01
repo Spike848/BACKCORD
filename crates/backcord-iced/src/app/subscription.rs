@@ -172,6 +172,25 @@ impl App {
                 _ => None,
             }));
         }
+        // Themes: Tab and Shift+Tab go from field to field (each slider's
+        // value, a colour's code), which iced's widgets don't do themselves.
+        if self
+            .win
+            .settings
+            .get()
+            .is_some_and(|settings| settings.section() == crate::settings::Section::Appearance)
+        {
+            subscriptions.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(key::Named::Tab),
+                    modifiers,
+                    ..
+                }) if !modifiers.control() && !modifiers.alt() => {
+                    Some(crate::settings::theme_focus(!modifiers.shift()))
+                }
+                _ => None,
+            }));
+        }
         // With the window closed to the tray, nothing shows.
         let shown = self.shell.window.is_some();
         // Settings: the push-to-talk key while it's recorded.

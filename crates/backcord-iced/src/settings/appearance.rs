@@ -45,6 +45,8 @@ const TWO_COLUMNS: f32 = 520.0;
 const COLOUR_GAP: f32 = 24.0;
 /// The name field.
 const NAME: &str = "theme-name";
+/// The window's height from which the preview stays above Themes' page.
+const PIN_FROM: f32 = 700.0;
 /// The open palette's code field.
 const THEME_HEX: &str = "theme-colour-code";
 
@@ -157,22 +159,55 @@ pub enum Event {
     QuickPick(Option<usize>),
     QuickHsv(Hsv),
     QuickCode(String),
+    /// A section's More options opened or closed, by its bit.
+    More(u8),
+    /// A section's Reset: its settings as they first were.
+    Reset(Part),
+    /// Tab or Shift+Tab: the next or the one before of the page's fields
+    /// (the sliders' values, the colours' codes) takes the keys.
+    Focus(bool),
 }
+
+/// Themes' sections that have a Reset of their own here; the background's
+/// and the menus' are the backdrop's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The chosen theme back to the built-in one it was copied from.
+    Colours,
+    Shapes,
+    Glow,
+    /// The window's corners and the Dynamic Island's look.
+    Window,
+}
+
+/// The sections' More options, a bit each, open while Settings is.
+pub const MORE_COLOURS: u8 = 1;
+pub const MORE_BACKGROUND: u8 = 2;
+pub const MORE_ISLAND: u8 = 4;
 
 /// Themes' colours, each a part of the window anyone can point at: its
 /// colour's name in `Theme::NAMES`, what it's called and what it colours.
+/// The first [`QUICK_SHOWN`] show; the rest are under More options.
+const QUICK_SHOWN: usize = 6;
 const QUICK: [(&str, &str, &str); 14] = [
     (
-        "rail",
-        "Server list",
-        "The column of server icons on the far left.",
+        "accent",
+        "Main colour",
+        "Main buttons, switches, sliders and what's chosen.",
     ),
+    ("chat", "Chat background", "Behind the messages."),
     (
         "sidebar",
         "Channels and direct messages",
         "The list beside the servers.",
     ),
-    ("chat", "Chat background", "Behind the messages."),
+    (
+        "rail",
+        "Server list",
+        "The column of server icons on the far left.",
+    ),
+    ("text", "Text", "Names and messages."),
+    ("muted", "Secondary text", "Times, hints and descriptions."),
     (
         "panel",
         "Side panels",
@@ -192,13 +227,6 @@ const QUICK: [(&str, &str, &str); 14] = [
         "hover",
         "Highlight under the pointer",
         "A row or button the pointer is over.",
-    ),
-    ("text", "Text", "Names and messages."),
-    ("muted", "Secondary text", "Times, hints and descriptions."),
-    (
-        "accent",
-        "Main colour",
-        "Main buttons, switches, sliders and what's chosen.",
     ),
     ("link", "Links", "Web addresses in messages."),
     (
@@ -305,6 +333,8 @@ impl Settings {
                     self.theme_note = note;
                 }
             }
+            Event::Focus(true) => return iced::widget::operation::focus_next(),
+            Event::Focus(false) => return iced::widget::operation::focus_previous(),
             event => self.theme_change(event, cx),
         }
         iced::Task::none()
@@ -386,7 +416,13 @@ impl Settings {
 
     fn theme_change(&mut self, event: Event, cx: &mut Cx<'_>) {
         match event {
-            Event::Import | Event::Imported(_) | Event::Export | Event::Exported(_) => {}
+            Event::Import
+            | Event::Imported(_)
+            | Event::Export
+            | Event::Exported(_)
+            | Event::Focus(_) => {}
+            Event::More(bit) => self.more ^= bit,
+            Event::Reset(part) => self.reset(part, cx),
             Event::Choose(id) => choose(cx, &id),
             Event::New => self.new_theme(cx),
             Event::Edit(id) => {
@@ -513,6 +549,45 @@ impl Settings {
             Event::Cancel => self.cancel_theme(cx),
             Event::Delete => self.delete_theme(cx),
             Event::Profile(cosmetic, on) => self::cosmetic(cx, cosmetic, on),
+        }
+    }
+
+    /// A section's Reset.
+    fn reset(&mut self, part: Part, cx: &mut Cx<'_>) {
+        match part {
+            // The theme it was copied from; the copy stays among the
+            // person's own.
+            Part::Colours => {
+                let (id, _) = palette::chosen(cx.themes.chosen.as_deref(), &cx.themes.custom);
+                let base = cx
+                    .themes
+                    .custom
+                    .iter()
+                    .find(|custom| custom.id == id)
+                    .map(|custom| custom.base);
+                if let Some(base) = base {
+                    self.quick = None;
+                    choose(cx, base);
+                }
+            }
+            Part::Shapes => reset_shapes(cx),
+            Part::Glow => {
+                let (id, _) = palette::chosen(cx.themes.chosen.as_deref(), &cx.themes.custom);
+                let look = palette::find(id)
+                    .map(|built| built.look)
+                    .unwrap_or_default();
+                let prefs = &mut cx.layout.prefs;
+                prefs.neon_glow = look.neon_glow;
+                prefs.phoenix_animations = None;
+                backcord_iced_kit::style::set_glow(
+                    look.neon_glow
+                        .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW),
+                );
+                backcord_iced_kit::widgets::motion::set_phoenix(true);
+                cx.keep("neon_glow", look.neon_glow);
+                cx.keep("phoenix_animations", serde_json::Value::Null);
+            }
+            Part::Window => reset_window(cx),
         }
     }
 
@@ -741,42 +816,11 @@ fn choose(cx: &mut Cx<'_>, id: &str) {
 /// island shows stays. The background's part is
 /// [`crate::backdrop::reset_look`].
 fn reset_look(cx: &mut Cx<'_>, look: palette::Look) {
-    let prefs = &mut cx.layout.prefs;
-    prefs.neon_glow = None;
-    prefs.corners = None;
-    prefs.round = None;
-    // The window's corners back to Windows' own, if they were set.
-    if prefs.window_corners.take().is_some() {
-        cx.request(Request::WindowCorners);
-    }
-    let prefs = &mut cx.layout.prefs;
+    reset_shapes(cx);
+    reset_window(cx);
+    cx.layout.prefs.neon_glow = None;
     backcord_iced_kit::style::set_glow(backcord_iced_kit::style::DEFAULT_GLOW);
-    backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
-    backcord_iced_kit::renderer::set_rounds(100);
-    prefs.island_style = None;
-    prefs.island_opacity = None;
-    prefs.island_glow = None;
-    prefs.island_speed = None;
-    prefs.island_radius = None;
-    prefs.island_border = None;
-    prefs.island_color = None;
-    prefs.island_ink = None;
-    for key in [
-        "neon_glow",
-        "corners",
-        "round",
-        "window_corners",
-        "island_style",
-        "island_opacity",
-        "island_glow",
-        "island_speed",
-        "island_radius",
-        "island_border",
-        "island_color",
-        "island_ink",
-    ] {
-        cx.keep(key, serde_json::Value::Null);
-    }
+    cx.keep("neon_glow", serde_json::Value::Null);
     let prefs = &mut cx.layout.prefs;
     if let Some(percent) = look.neon_glow {
         prefs.neon_glow = Some(percent);
@@ -794,6 +838,49 @@ fn reset_look(cx: &mut Cx<'_>, look: palette::Look) {
         prefs.round = Some(percent);
         backcord_iced_kit::renderer::set_rounds(u32::from(percent));
         cx.keep("round", percent);
+    }
+}
+
+/// Corner roundness and Roundness of avatars and icons as they first were.
+fn reset_shapes(cx: &mut Cx<'_>) {
+    let prefs = &mut cx.layout.prefs;
+    prefs.corners = None;
+    prefs.round = None;
+    backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
+    backcord_iced_kit::renderer::set_rounds(100);
+    for key in ["corners", "round"] {
+        cx.keep(key, serde_json::Value::Null);
+    }
+}
+
+/// The window's corners back to Windows' own, and the Dynamic Island's
+/// style, sliders and colours as they first were; whether it shows stays.
+fn reset_window(cx: &mut Cx<'_>) {
+    let prefs = &mut cx.layout.prefs;
+    if prefs.window_corners.take().is_some() {
+        cx.request(Request::WindowCorners);
+    }
+    let prefs = &mut cx.layout.prefs;
+    prefs.island_style = None;
+    prefs.island_opacity = None;
+    prefs.island_glow = None;
+    prefs.island_speed = None;
+    prefs.island_radius = None;
+    prefs.island_border = None;
+    prefs.island_color = None;
+    prefs.island_ink = None;
+    for key in [
+        "window_corners",
+        "island_style",
+        "island_opacity",
+        "island_glow",
+        "island_speed",
+        "island_radius",
+        "island_border",
+        "island_color",
+        "island_ink",
+    ] {
+        cx.keep(key, serde_json::Value::Null);
     }
 }
 
@@ -878,26 +965,57 @@ impl<'a> Page<'a> {
                 .view(self.cx.look)
         };
         if settings.section() == super::Section::Appearance {
-            return form::page([
-                form::title(theme, backcord_iced_kit::i18n::tr("Themes")),
-                form::group([
-                    form::beside(
-                        form::heading(theme, backcord_iced_kit::i18n::tr("THEME")),
-                        theme_buttons,
-                    ),
-                    tiles,
-                ]),
-                self.phoenix_switch(),
-                self.neon_glow_slider(),
-                self.corners_slider(),
-                self.round_slider(),
-                self.window_corners_slider(),
-                crate::backdrop::icon_settings(self.cx),
-                crate::backdrop::menu_settings(self.cx),
-                crate::backdrop::settings(self.cx),
-                self.island_settings(),
+            let tr = backcord_iced_kit::i18n::tr;
+            let mut parts = vec![form::title(theme, tr("Themes"))];
+            if self.pinned_preview().is_none() {
+                parts.push(self.theme_preview());
+            }
+            parts.extend([
+                self.section(
+                    tr("Theme"),
+                    tr("Choose a look. A built-in theme also puts the settings below back as it was made."),
+                    None,
+                    vec![theme_buttons.into(), tiles],
+                    None,
+                ),
                 self.quick_colours(),
+                self.section(
+                    tr("Shapes and rounding"),
+                    tr("How square or round the window's parts are."),
+                    Some((
+                        theme_message(Event::Reset(Part::Shapes)),
+                        prefs.corners.is_some() || prefs.round.is_some(),
+                    )),
+                    vec![self.corners_slider(), self.round_slider()],
+                    None,
+                ),
+                self.section(
+                    tr("Transparency and blur"),
+                    tr("Menus, dialogs and profile cards over the window."),
+                    Some((
+                        crate::backdrop::reset_menus(),
+                        !crate::backdrop::menus_unset(prefs),
+                    )),
+                    crate::backdrop::menu_sliders(self.cx),
+                    None,
+                ),
+                self.section(
+                    tr("Background"),
+                    tr("A picture of your own behind the window."),
+                    Some((
+                        crate::backdrop::reset_background(),
+                        !crate::backdrop::background_unset(prefs),
+                    )),
+                    crate::backdrop::background_settings(self.cx),
+                    Some((
+                        MORE_BACKGROUND,
+                        vec![crate::backdrop::icon_settings(self.cx)],
+                    )),
+                ),
+                self.glow_section(),
+                self.window_section(),
             ]);
+            return form::page(parts);
         }
         form::page([
             form::title(theme, backcord_iced_kit::i18n::tr("Performance")),
@@ -950,6 +1068,189 @@ impl<'a> Page<'a> {
             .spacing(12)
             .into(),
         ])
+    }
+
+    /// One of Themes' sections, on its card: its title and what it's for,
+    /// its Reset (lit while there's something to put back), its settings,
+    /// and the rarer ones folded under More options, by their bit.
+    fn section(
+        self,
+        title: &'a str,
+        about: &'a str,
+        reset: Option<(Message, bool)>,
+        parts: Vec<Element<'a, Message>>,
+        more: Option<(u8, Vec<Element<'a, Message>>)>,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let words = column![
+            text(title).size(16).font(BOLD).color(theme.text),
+            text(about).size(14).color(theme.secondary),
+        ]
+        .spacing(2);
+        let head: Element<'a, Message> = match reset {
+            Some((message, changed)) => form::beside(
+                words,
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Reset"),
+                    Kind::Plain,
+                    changed.then_some(message),
+                )
+                .small()
+                .icon(self.cx.look.icon(
+                    Icon::Refresh,
+                    14,
+                    crate::theme::rgb(theme.text),
+                )),
+            ),
+            None => words.into(),
+        };
+        let mut body = column![head].spacing(16);
+        for part in parts {
+            body = body.push(part);
+        }
+        if let Some((bit, rarer)) = more {
+            let open = self.s.more & bit != 0;
+            body = body.push(self.more_toggle(bit, open));
+            if open {
+                for part in rarer {
+                    body = body.push(part);
+                }
+            }
+        }
+        let (ground, edge) = (theme.sidebar, theme.line);
+        container(body)
+            .padding(16)
+            .width(Length::Fill)
+            .style(move |_| iced::widget::container::Style {
+                background: Some(ground.into()),
+                border: Border {
+                    color: edge,
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                ..Default::default()
+            })
+            .into()
+    }
+
+    /// A section's More options: a chevron and the words, lit under the
+    /// pointer; a click opens or closes them.
+    fn more_toggle(self, bit: u8, open: bool) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let (ink, hover) = (theme.secondary, theme.hover);
+        button(
+            row![
+                self.cx.look.glyph(
+                    if open {
+                        Icon::ChevronDown
+                    } else {
+                        Icon::ChevronRight
+                    },
+                    16,
+                    ink
+                ),
+                text(if open {
+                    backcord_iced_kit::i18n::tr("Fewer options")
+                } else {
+                    backcord_iced_kit::i18n::tr("More options")
+                })
+                .size(14)
+                .font(MEDIUM)
+                .color(ink),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([4, 8])
+        .on_press(theme_message(Event::More(bit)))
+        .style(move |_, status| button::Style {
+            background: lights(status).then(|| hover.into()),
+            border: Border::default().rounded(6),
+            ..Default::default()
+        })
+        .into()
+    }
+
+    /// The live preview, drawn from the theme shown (or as edited) and
+    /// Themes' settings now.
+    fn theme_preview(self) -> Element<'a, Message> {
+        let theme = match &self.s.editor {
+            Some(editor) => editor.theme,
+            None => palette::chosen(self.cx.themes.chosen.as_deref(), &self.cx.themes.custom).1,
+        };
+        let look = self.cx.look.theme;
+        column![
+            form::beside(
+                form::heading(look, backcord_iced_kit::i18n::tr("LIVE PREVIEW")),
+                text(backcord_iced_kit::i18n::tr(
+                    "Changes show here as you make them."
+                ))
+                .size(12)
+                .color(look.muted),
+            ),
+            super::theme_preview::view(self.cx, theme),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    /// The preview held above Themes' page, out of its scrolling, where
+    /// the window is tall enough to leave room for the page under it.
+    pub(super) fn pinned_preview(self) -> Option<Element<'a, Message>> {
+        (self.s.section() == super::Section::Appearance && self.cx.look.window.height >= PIN_FROM)
+            .then(|| self.theme_preview())
+    }
+
+    /// Glow and motion: Phoenix animations and the neon rings' intensity.
+    fn glow_section(self) -> Element<'a, Message> {
+        let prefs = &self.cx.layout.prefs;
+        let (id, _) = palette::chosen(self.cx.themes.chosen.as_deref(), &self.cx.themes.custom);
+        let look = palette::find(id)
+            .map(|built| built.look)
+            .unwrap_or_default();
+        let changed = prefs.neon_glow != look.neon_glow || prefs.phoenix_animations.is_some();
+        self.section(
+            backcord_iced_kit::i18n::tr("Glow and motion"),
+            backcord_iced_kit::i18n::tr(
+                "The glow around those speaking, and how the window moves.",
+            ),
+            Some((theme_message(Event::Reset(Part::Glow)), changed)),
+            vec![self.phoenix_switch(), self.neon_glow_slider()],
+            None,
+        )
+    }
+
+    /// Window: Windows' own corners and the Dynamic Island, its look under
+    /// More options while it's on.
+    fn window_section(self) -> Element<'a, Message> {
+        let prefs = &self.cx.layout.prefs;
+        let changed = prefs.window_corners.is_some()
+            || prefs.island_style.is_some()
+            || prefs.island_opacity.is_some()
+            || prefs.island_glow.is_some()
+            || prefs.island_speed.is_some()
+            || prefs.island_radius.is_some()
+            || prefs.island_border.is_some()
+            || prefs.island_color.is_some()
+            || prefs.island_ink.is_some();
+        let mut parts = Vec::new();
+        if cfg!(windows) {
+            parts.push(self.window_corners_slider());
+        }
+        parts.push(self.island_switch());
+        let more = (prefs.island == Some(true)).then(|| (MORE_ISLAND, self.island_look()));
+        self.section(
+            backcord_iced_kit::i18n::tr("Window"),
+            if cfg!(windows) {
+                backcord_iced_kit::i18n::tr("The window's own corners and the Dynamic Island.")
+            } else {
+                backcord_iced_kit::i18n::tr("The Dynamic Island at the top of the window.")
+            },
+            Some((theme_message(Event::Reset(Part::Window)), changed)),
+            parts,
+            more,
+        )
     }
 
     /// The themes as tiles, as many 150 px or wider across as fit.
@@ -1087,71 +1388,94 @@ impl<'a> Page<'a> {
 
     /// Themes' colours: each part of the window by a name anyone knows,
     /// with what it colours and its swatch, whose palette opens under it;
-    /// a change shows at once and is kept.
+    /// a change shows at once and is kept. The most used show; the rest
+    /// are under More options.
     fn quick_colours(self) -> Element<'a, Message> {
+        let (id, chosen) =
+            palette::chosen(self.cx.themes.chosen.as_deref(), &self.cx.themes.custom);
+        let custom = self.cx.themes.custom.iter().any(|custom| custom.id == id);
+        let (shown, rarer): (Vec<_>, Vec<_>) = QUICK
+            .iter()
+            .enumerate()
+            .partition(|(at, _)| *at < QUICK_SHOWN);
+        let rows = |quick: Vec<(usize, &(&str, &'static str, &'static str))>| {
+            quick
+                .into_iter()
+                .filter_map(|(_, (name, label, about))| {
+                    Some(self.quick_colour(&chosen, quick_index(name)?, label, about))
+                })
+                .collect::<Vec<_>>()
+        };
+        self.section(
+            backcord_iced_kit::i18n::tr("Colours"),
+            backcord_iced_kit::i18n::tr(
+                "Click a colour to change it. A built-in theme is copied as your own first.",
+            ),
+            Some((theme_message(Event::Reset(Part::Colours)), custom)),
+            rows(shown),
+            Some((MORE_COLOURS, rows(rarer))),
+        )
+    }
+
+    /// A colour of Themes': its swatch, name and what it colours, and its
+    /// palette under them while open.
+    fn quick_colour(
+        self,
+        chosen: &palette::Theme,
+        index: usize,
+        label: &'static str,
+        about: &'static str,
+    ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let (_, chosen) = palette::chosen(self.cx.themes.chosen.as_deref(), &self.cx.themes.custom);
-        let mut rows = column![].spacing(10);
-        for (name, label, about) in QUICK {
-            let Some(index) = quick_index(name) else {
-                continue;
-            };
-            let shown = chosen.colour(index).map_or(Color::TRANSPARENT, color);
-            let open = self.s.quick.as_ref().filter(|(at, _, _)| *at == index);
-            let edge = theme.edge;
-            let swatch = button(Space::new())
-                .width(32)
-                .height(32)
-                .padding(0)
-                .on_press(theme_message(Event::QuickPick(
-                    open.is_none().then_some(index),
-                )))
-                .style(move |_, _| button::Style {
-                    background: Some(shown.into()),
-                    border: Border {
-                        color: edge,
-                        width: 1.0,
-                        radius: 8.0.into(),
-                    },
-                    ..Default::default()
-                });
-            rows = rows.push(
-                row![
-                    swatch,
-                    column![
-                        text(backcord_iced_kit::i18n::tr(label))
-                            .size(14)
-                            .font(MEDIUM)
-                            .color(theme.text),
-                        text(backcord_iced_kit::i18n::tr(about))
-                            .size(12)
-                            .color(theme.muted),
-                    ]
-                    .spacing(2)
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center),
-            );
-            if let Some((_, pad, code)) = open {
-                rows = rows.push(form::colour_card(
+        let shown = chosen.colour(index).map_or(Color::TRANSPARENT, color);
+        let open = self.s.quick.as_ref().filter(|(at, _, _)| *at == index);
+        let edge = theme.edge;
+        let swatch = button(Space::new())
+            .width(32)
+            .height(32)
+            .padding(0)
+            .on_press(theme_message(Event::QuickPick(
+                open.is_none().then_some(index),
+            )))
+            .style(move |_, _| button::Style {
+                background: Some(shown.into()),
+                border: Border {
+                    color: edge,
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                ..Default::default()
+            });
+        let line = row![
+            swatch,
+            column![
+                text(backcord_iced_kit::i18n::tr(label))
+                    .size(14)
+                    .font(MEDIUM)
+                    .color(theme.text),
+                text(backcord_iced_kit::i18n::tr(about))
+                    .size(13)
+                    .color(theme.secondary),
+            ]
+            .spacing(2)
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+        match open {
+            Some((_, pad, code)) => column![
+                line,
+                form::colour_card(
                     theme,
                     ColourPad::new(*pad, |hsv| theme_message(Event::QuickHsv(hsv))),
                     form::field(theme, THEME_HEX, "#rrggbb", code)
                         .on_input(|text| theme_message(Event::QuickCode(text)))
                         .on_submit(theme_message(Event::QuickPick(None))),
-                ));
-            }
-        }
-        form::group([
-            form::heading(theme, backcord_iced_kit::i18n::tr("COLOURS")),
-            form::note(
-                theme,
-                backcord_iced_kit::i18n::tr(
-                    "Click a colour to open its palette. A change shows at once; a built-in theme is copied as your own first, so it's never lost.",
                 ),
-            ),
-            rows.into(),
-        ])
+            ]
+            .spacing(10)
+            .into(),
+            None => line.into(),
+        }
     }
 
     /// Settings' Performance: the title bar and the profiles' extras.
@@ -1163,44 +1487,48 @@ impl<'a> Page<'a> {
     /// from, Dark, each colour's field, and Delete for a saved one.
     fn editor_view(self, editor: &'a Editor, starts_open: bool) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let mut parts = vec![
-            form::title(theme, backcord_iced_kit::i18n::tr("Appearance")),
-            form::group([
-                form::heading(
+        let mut parts = vec![form::title(
+            theme,
+            backcord_iced_kit::i18n::tr("Appearance"),
+        )];
+        if self.pinned_preview().is_none() {
+            parts.push(self.theme_preview());
+        }
+        parts.extend([form::group([
+            form::heading(
+                theme,
+                if editor.editing.is_some() {
+                    backcord_iced_kit::i18n::tr("EDIT THEME")
+                } else {
+                    backcord_iced_kit::i18n::tr("NEW THEME")
+                },
+            ),
+            row![
+                form::field(
                     theme,
-                    if editor.editing.is_some() {
-                        backcord_iced_kit::i18n::tr("EDIT THEME")
-                    } else {
-                        backcord_iced_kit::i18n::tr("NEW THEME")
-                    },
+                    NAME,
+                    backcord_iced_kit::i18n::tr("Name"),
+                    &editor.name
+                )
+                .on_input(|name| theme_message(Event::Name(name)))
+                .on_submit(theme_message(Event::Save)),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Save"),
+                    Kind::Primary,
+                    editor.valid().then(|| theme_message(Event::Save))
                 ),
-                row![
-                    form::field(
-                        theme,
-                        NAME,
-                        backcord_iced_kit::i18n::tr("Name"),
-                        &editor.name
-                    )
-                    .on_input(|name| theme_message(Event::Name(name)))
-                    .on_submit(theme_message(Event::Save)),
-                    action(
-                        theme,
-                        backcord_iced_kit::i18n::tr("Save"),
-                        Kind::Primary,
-                        editor.valid().then(|| theme_message(Event::Save))
-                    ),
-                    action(
-                        theme,
-                        backcord_iced_kit::i18n::tr("Cancel"),
-                        Kind::Plain,
-                        Some(theme_message(Event::Cancel))
-                    )
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .into(),
-            ]),
-        ];
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Cancel"),
+                    Kind::Plain,
+                    Some(theme_message(Event::Cancel))
+                )
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into(),
+        ])]);
         if editor.editing.is_none() {
             let names: Vec<String> = palette::starts(&self.cx.themes.custom)
                 .map(|start| start.name.to_owned())
@@ -1423,7 +1751,7 @@ impl<'a> Page<'a> {
             form::note(
                 theme,
                 backcord_iced_kit::i18n::tr(
-                    "How round the corners of every window, panel and button are: 0 square, 100 as BACKCORD draws them, 200 rounder. What's round has its own slider below.",
+                    "Panels, cards, buttons and menus: 0 square, 100 as drawn, 200 rounder.",
                 ),
             ),
         ]
@@ -1452,7 +1780,7 @@ impl<'a> Page<'a> {
             form::note(
                 theme,
                 backcord_iced_kit::i18n::tr(
-                    "Like the corners, for what's round: avatars, status dots, pills, switches, and server icons in the list and in folders. 0 square, 100 round.",
+                    "Avatars, server icons, status dots and switches: 0 square, 100 round.",
                 ),
             ),
         ]
@@ -1484,11 +1812,12 @@ impl<'a> Page<'a> {
             )
             .on_release(pref(value, true))
             .typed(move |value| pref(value, true))
+            .unit("px")
             .view(theme),
             form::note(
                 theme,
                 backcord_iced_kit::i18n::tr(
-                    "How round the window's own corners are, as Windows 11 draws them: 0 square, 4 a little round, 8 round. Windows 10 draws windows square.",
+                    "As Windows 11 draws them: 0 square, 4 a little round, 8 round.",
                 ),
             ),
         ]
@@ -1525,7 +1854,7 @@ impl<'a> Page<'a> {
             form::note(
                 theme,
                 backcord_iced_kit::i18n::tr(
-                    "A soft neon glow around the rings of those speaking, soundboard sounds included, and around their tiles in a call.",
+                    "Around the rings of those speaking and their tiles in a call.",
                 ),
             ),
         ]
@@ -1533,31 +1862,31 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// Appearance's Dynamic Island: its switch, and while on, its style,
-    /// sliders and colours.
-    pub(super) fn island_settings(self) -> Element<'a, Message> {
+    /// Themes' Dynamic Island switch.
+    fn island_switch(self) -> Element<'a, Message> {
+        let on = self.cx.layout.prefs.island == Some(true);
+        switch(
+            backcord_iced_kit::i18n::tr("Dynamic Island"),
+            on,
+            Some(Message::Settings(SettingsEvent::Pref(
+                super::pages::Pref::Island(!on),
+            ))),
+        )
+        .description(backcord_iced_kit::i18n::tr(
+            "A pill at the top with the call's buttons and Spotify's player, while you're in a call or Spotify plays.",
+        ))
+        .view(self.cx.look)
+    }
+
+    /// The Dynamic Island's look, while it's on: its style, sliders and
+    /// colours.
+    fn island_look(self) -> Vec<Element<'a, Message>> {
         use super::pages::Pref;
         use crate::island;
         let theme = self.cx.look.theme;
         let prefs = &self.cx.layout.prefs;
         let pref = |pref| Message::Settings(SettingsEvent::Pref(pref));
-        let on = prefs.island == Some(true);
-        let mut group = column![
-            form::heading(theme, backcord_iced_kit::i18n::tr("DYNAMIC ISLAND")),
-            switch(
-                backcord_iced_kit::i18n::tr("Dynamic Island"),
-                on,
-                Some(pref(Pref::Island(!on))),
-            )
-            .description(backcord_iced_kit::i18n::tr(
-                "A pill at the top of the window with the call's buttons and Spotify's player. It shows while you're in a call, and while a Spotify linked to Discord plays something.",
-            ))
-            .view(self.cx.look),
-        ]
-        .spacing(12);
-        if !on {
-            return group.into();
-        }
+        let mut group: Vec<Element<'a, Message>> = Vec::new();
         let slider = |label: &'static str,
                       value: Option<u8>,
                       default: u8,
@@ -1567,10 +1896,12 @@ impl<'a> Page<'a> {
             crate::controls::slider(label, value, most, move |value| pref(make(value, false)))
                 .on_release(pref(make(value, true)))
                 .typed(move |value| pref(make(value, true)))
+                // The pill's corners and border are in pixels.
+                .unit(if most < 100 { "px" } else { "%" })
                 .view(theme)
         };
         let style = usize::from(prefs.island_style.unwrap_or(0).min(1));
-        group = group.push(crate::controls::choices(
+        group.push(crate::controls::choices(
             theme,
             &[
                 backcord_iced_kit::i18n::tr("Glass"),
@@ -1580,7 +1911,7 @@ impl<'a> Page<'a> {
             move |style| pref(Pref::IslandStyle(style)),
         ));
         if style == 0 {
-            group = group.push(slider(
+            group.push(slider(
                 backcord_iced_kit::i18n::tr("Glass opacity"),
                 prefs.island_opacity,
                 island::OPACITY,
@@ -1588,52 +1919,63 @@ impl<'a> Page<'a> {
                 Pref::IslandOpacity,
             ));
         }
-        group = group
-            .push(slider(
+        group.extend([
+            slider(
                 backcord_iced_kit::i18n::tr("Glow intensity"),
                 prefs.island_glow,
                 island::GLOW,
                 100,
                 Pref::IslandGlow,
-            ))
-            .push(slider(
-                backcord_iced_kit::i18n::tr("Glow speed"),
-                prefs.island_speed,
-                island::SPEED,
-                100,
-                Pref::IslandSpeed,
-            ))
-            .push(slider(
+            ),
+            column![
+                slider(
+                    backcord_iced_kit::i18n::tr("Glow speed"),
+                    prefs.island_speed,
+                    island::SPEED,
+                    100,
+                    Pref::IslandSpeed,
+                ),
+                form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr(
+                        "How fast the glow goes round the island. It moves on the island itself, not in the preview.",
+                    ),
+                ),
+            ]
+            .spacing(6)
+            .into(),
+            slider(
                 backcord_iced_kit::i18n::tr("Corner radius (px)"),
                 prefs.island_radius,
                 island::RADIUS,
                 22,
                 Pref::IslandRadius,
-            ))
-            .push(slider(
+            ),
+            slider(
                 backcord_iced_kit::i18n::tr("Border thickness (px)"),
                 prefs.island_border,
                 island::BORDER,
                 4,
                 Pref::IslandBorder,
-            ))
-            .push(swatches(
+            ),
+            swatches(
                 theme,
                 backcord_iced_kit::i18n::tr("Glow colour"),
                 theme.accent,
                 &island::GLOWS,
                 prefs.island_color,
                 |colour| pref(Pref::IslandColor(colour)),
-            ))
-            .push(swatches(
+            ),
+            swatches(
                 theme,
                 backcord_iced_kit::i18n::tr("Text and icon colour"),
                 Color::WHITE,
                 &island::INKS,
                 prefs.island_ink,
                 |colour| pref(Pref::IslandInk(colour)),
-            ));
-        group.into()
+            ),
+        ]);
+        group
     }
 
     /// Appearance's "Use the system title bar", where BACKCORD can draw its
@@ -1649,7 +1991,7 @@ impl<'a> Page<'a> {
                 super::pages::Pref::PhoenixAnimations(!on),
             ))),
         )
-        .description(backcord_iced_kit::i18n::tr("Popups, Settings and the server list's pill move as in Discord's Phoenix client: dialogs and profiles grow in over 190 ms, Settings over 140 ms, the pill over 175 ms. Off, BACKCORD's own."))
+        .description(backcord_iced_kit::i18n::tr("Popups, Settings and the server list's pill move with the timings of Discord's Phoenix client. Off, BACKCORD's own. Not shown in the preview."))
         .view(self.cx.look)
     }
 
