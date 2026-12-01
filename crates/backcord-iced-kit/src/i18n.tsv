@@ -2658,6 +2658,20 @@ Text Channel 	Canale testuale
 Voice Channel	Canale vocale
 Voice Channel 	Canale vocale 
 Announcement Channel	Canale annunci
+Follow to get this channel's updates in your own server.	Segui per ricevere gli aggiornamenti di questo canale nel tuo server.
+Publish	Pubblica
+Publish Message	Pubblica messaggio
+This message will be sent to all servers following this channel. You can edit or delete this message later, and it will update correspondingly in each following server.	Questo messaggio verrà inviato a tutti i server che seguono questo canale. Potrai modificarlo o eliminarlo in seguito e verrà aggiornato di conseguenza in ogni server che lo segue.
+Add this channel's updates to your server!	Aggiungi gli aggiornamenti di questo canale al tuo server!
+What a nice addition to your server. Lookin' real spiffy in here.	Che bella aggiunta al tuo server. Qui dentro sembra tutto più elegante.
+Select where you want these updates to go. You can remove this at any time in Server Settings > Integrations > Channels Followed.	Scegli dove vuoi ricevere questi aggiornamenti. Puoi rimuoverli in qualsiasi momento da Impostazioni server > Integrazioni > Canali seguiti.
+Uh oh, you don't have webhook permissions in any server you're in. Ask your server admin to give you the permission or ask them to come follow themselves!	Oh no, non hai i permessi per i webhook in nessun server in cui sei. Chiedi a un amministratore del server di darti il permesso, o di seguire il canale lui stesso!
+SEND TO	INVIA A
+SELECT CHANNEL	SELEZIONA CANALE
+Only servers and channels you have webhook permissions in are shown.	Vengono mostrati solo i server e i canali in cui hai i permessi per i webhook.
+Sorry, something went wrong.	Spiacenti, qualcosa è andato storto.
+Failed to follow the channel, please try again.	Impossibile seguire il canale, riprova.
+The selected channel has too many webhooks. Please remove a webhook or select another channel.	Il canale selezionato ha troppi webhook. Rimuovi un webhook o scegli un altro canale.
 Announcement Channel 	Canale annunci 
 Stage Channel	Canale Stage
 Stage Channel 	Canale Stage 

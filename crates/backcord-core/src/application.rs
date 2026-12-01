@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod activity_panel;
+mod announcements;
 mod arrange;
 mod aside;
 mod browse;
@@ -71,6 +72,7 @@ mod stage;
 mod stickers;
 mod threads;
 
+pub use announcements::{FollowAction, FollowDialog, FollowTarget, PublishAction, PublishDialog};
 pub use arrange::{Landing, MoveSync};
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use channel_settings::{
@@ -898,6 +900,10 @@ pub struct AppState {
     pub confirm_delete_more: Vec<String>,
     /// The message whose poll the user is asked to confirm closing now.
     pub confirm_end_poll: Option<String>,
+    /// Publish's question, and Follow's dialog, for a Discord
+    /// announcement channel.
+    pub publish: Option<PublishDialog>,
+    pub follow: Option<FollowDialog>,
     /// The poll being made, while its dialog is open.
     pub poll_draft: Option<PollDraft>,
     /// A message being forwarded, while its dialog is open.
@@ -1193,6 +1199,8 @@ impl AppState {
             || self.poll_draft.is_some()
             || self.confirm_delete.is_some()
             || self.confirm_end_poll.is_some()
+            || self.publish.is_some()
+            || self.follow.is_some()
             || self.reactions.is_some()
             || self.add_people.is_some()
             || self.switch_voice.is_some()
@@ -2001,6 +2009,10 @@ pub enum Action {
     CancelEndPoll,
     /// Close the poll asked about now.
     EndPoll,
+    /// Publish a Discord announcement channel's message, asking first.
+    Publish(PublishAction),
+    /// Follow a Discord announcement channel into a channel of a server.
+    Follow(FollowAction),
     /// Open the Reactions window on who voted in a message's poll, by
     /// item: for one answer, or the first.
     ShowVoters {
@@ -4354,6 +4366,8 @@ impl Application {
                 vec![]
             }
             Action::EndPoll => self.end_poll(),
+            Action::Publish(action) => self.publish_action(action),
+            Action::Follow(action) => self.follow_action(action),
             Action::ShowVoters { item, answer } => self.show_voters(item, answer),
             Action::PinMessage(item) => self.pin_message(item),
             Action::MarkUnread(item) => self.mark_unread(item),
@@ -5722,6 +5736,8 @@ impl Application {
             Event::GiftRedeemed { code, result } => return self.gift_redeemed(code, result),
             Event::ChannelLoaded { room, result } => self.channel_settings_loaded(&room, result),
             Event::VoiceRegions { server, regions } => self.voice_regions(&server, regions),
+            Event::Published(result) => self.published(result),
+            Event::FollowedAnnouncements(result) => self.followed_announcements(result),
             Event::ChannelSaved(result) => {
                 if !self.channel_settings_saved(&result) {
                     self.channel_saved(result);

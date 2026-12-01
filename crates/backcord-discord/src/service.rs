@@ -2325,6 +2325,18 @@ impl Discord {
         self.api.pin(channel, id, pinned).await
     }
 
+    /// Publishes a message of an announcement channel to the servers that
+    /// follow it, as its Publish does.
+    pub async fn publish(&self, channel: &str, id: &str) -> Result<()> {
+        self.api.crosspost(channel, id).await
+    }
+
+    /// Follows an announcement channel into a text channel of a server
+    /// this account manages webhooks in, as its Follow dialog does.
+    pub async fn follow_announcements(&self, channel: &str, into: &str) -> Result<()> {
+        self.api.follow_channel(channel, into).await
+    }
+
     /// A user's profile, in a server or with [`PRIVATE`] outside any. One
     /// fetched in the last few minutes is given again. Otherwise `kept` gets
     /// the one fetched last, if there's one, even before BACKCORD started,

@@ -549,3 +549,82 @@ fn the_rails_plus_makes_a_server_of_ones_own_or_from_a_template() {
         assert!(shows(&app, words), "{words}");
     }
 }
+
+#[test]
+fn an_announcement_channel_offers_follow_where_one_cant_write_and_publish_asks_first() {
+    use crate::server_dialogs::Event as Dialog;
+    use backcord_core::{
+        application::{Action, FollowAction, PublishAction, PublishDialog},
+        backcord_discord::ready::{Overwrite, permission},
+        chat::{Command, DiscordCommand},
+    };
+    let general = "discord:10:11";
+    let (mut app, _folder) =
+        super::server::discord_server(permission::MANAGE_WEBHOOKS, |server, marks| {
+            let channel = &mut server.text_channels[0];
+            channel.announcement = true;
+            channel.overwrites = std::sync::Arc::new(vec![Overwrite {
+                id: "10".into(),
+                member: false,
+                allow: 0,
+                deny: permission::SEND_MESSAGES,
+            }]);
+            // As the service marks a channel this account can only read.
+            marks.channel_mut(server, "11").expect("#general").access =
+                backcord_core::backcord_discord::ready::Access::Locked;
+        });
+    app.client.dispatch(Action::Navigate(
+        backcord_core::application::Navigation::Server("discord:10".into()),
+    ));
+    app.client.dispatch(Action::SelectRoom(general.into()));
+    let _ = app.sync();
+    let room = app.client.state().selected_room().cloned().expect("open");
+    assert_eq!(room.id, general);
+    assert!(app.client.app.is_announcement(general), "announcement");
+    assert!(room.read_only, "read only");
+    assert!(super::shows(
+        &app,
+        "Follow to get this channel's updates in your own server."
+    ));
+    super::interact(&mut app, |ui| {
+        ui.click("Follow").expect("Follow");
+    });
+    assert!(super::shows(
+        &app,
+        "Add this channel's updates to your server!"
+    ));
+    assert!(super::shows(&app, "SEND TO"));
+    let _ = app.update(Message::ServerDialog(Dialog::Follow(FollowAction::Server(
+        "discord:10".into(),
+    ))));
+    let _ = app.update(Message::ServerDialog(Dialog::Follow(
+        FollowAction::Channel(general.into()),
+    )));
+    assert!(super::shows(&app, "#general"));
+    app.client.sent.clear();
+    let _ = app.update(Message::ServerDialog(Dialog::Follow(FollowAction::Confirm)));
+    assert!(app.client.sent.iter().any(|command| matches!(
+        command,
+        Command::Discord(DiscordCommand::FollowAnnouncements { into, .. }) if into == general
+    )));
+    let _ = app.update(Message::ServerDialog(Dialog::Follow(FollowAction::Close)));
+
+    // Publish's question.
+    super::change(&mut app, |state| {
+        state.follow = None;
+        state.publish = Some(PublishDialog {
+            item: "d:500".into(),
+            room: general.into(),
+            sending: false,
+            error: None,
+        });
+    });
+    assert!(super::shows(
+        &app,
+        "This message will be sent to all servers following this channel. You can edit or delete this message later, and it will update correspondingly in each following server."
+    ));
+    let _ = app.update(Message::ServerDialog(Dialog::Publish(
+        PublishAction::Cancel,
+    )));
+    assert!(app.client.state().publish.is_none());
+}

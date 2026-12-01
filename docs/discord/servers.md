@@ -636,6 +636,37 @@ out with the pinned channels when the server's snapshot changes, rather than a
 list of their ids on the server. The channel list drops them as it drops muted
 channels in a server that hides them (`AppState::scoped_rooms`).
 
+### Announcement channels
+
+An announcement channel (type 5) is a text channel whose messages can
+reach other servers, as in Discord's client. Its Overview in [channel
+settings](server-settings.md#channel-settings) turns a text channel into
+one, and back, in a Community server.
+
+**Publish.** A message there that isn't published yet (neither
+`CROSSPOSTED`, `1 << 0`, nor `IS_CROSSPOST`, `1 << 1`, among its
+`flags`) offers Publish in its menu: anyone's with Manage Messages, this
+account's own with Send Messages (`OpenChannel::publish` works out whose,
+`Publishes`). Publish asks first, "This message will be sent to all
+servers following this channel…", and then sends `POST
+/channels/{id}/messages/{message}/crosspost`; Discord answers with the
+message flagged `CROSSPOSTED` and sends MESSAGE_UPDATE, which takes
+Publish off it. A refusal (Discord allows 10 an hour) shows "Sorry,
+something went wrong." in the dialog.
+
+**Follow.** Where this account can't write in an announcement channel,
+the composer's place says "Follow to get this channel's updates in your
+own server." with Follow, as Discord's does. Its dialog, "Add this
+channel's updates to your server!", picks a server (Send to) and a text
+channel in it, each among those where this account has View Channel and
+Manage Webhooks (`Application::follow_servers`, `follow_channels`), and
+Follow sends `POST /channels/{id}/followers` with
+`{"webhook_channel_id"}`; Discord makes a webhook there. Without such a
+channel anywhere it says so with Discord's words; Discord's code 30007
+says the channel has too many webhooks. Once followed, the dialog shows
+Discord's cheer until closed. Discord's client also offers Follow from the
+channel's header, which BACKCORD doesn't.
+
 ### Browse Channels
 
 A Community server's channel list starts with Browse channels, as

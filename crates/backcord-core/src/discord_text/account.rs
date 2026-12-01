@@ -1547,6 +1547,8 @@ pub(super) fn command(
         | DiscordCommand::ChannelSettings { .. }
         | DiscordCommand::EditChannel { .. }
         | DiscordCommand::VoiceRegions { .. }
+        | DiscordCommand::Publish { .. }
+        | DiscordCommand::FollowAnnouncements { .. }
         | DiscordCommand::DeleteChannel { .. }
         | DiscordCommand::SetVoiceStatus { .. }
         | DiscordCommand::EditGroup { .. }),
@@ -1706,6 +1708,10 @@ fn manage_channel(
                     server,
                     regions: vec![],
                 },
+                DiscordCommand::Publish { .. } => Event::Published(Err(why.into())),
+                DiscordCommand::FollowAnnouncements { .. } => {
+                    Event::FollowedAnnouncements(Err(why.into()))
+                }
                 _ => Event::ChannelSaved(Err(why.into())),
             });
             return;
@@ -1805,6 +1811,36 @@ fn manage_channel(
                     }
                 };
                 let _ = events.send(Event::VoiceRegions { server, regions });
+                return;
+            }
+            DiscordCommand::Publish { room, message } => {
+                let result = match channel(&room) {
+                    Some(id) => discord.publish(&id, &message).await.map_err(|error| {
+                        tracing::info!(error = format!("{error:#}"), "couldn't publish");
+                        "Sorry, something went wrong.".to_owned()
+                    }),
+                    None => Err(NOT_DISCORD.into()),
+                };
+                let _ = events.send(Event::Published(result));
+                return;
+            }
+            DiscordCommand::FollowAnnouncements { room, into } => {
+                let result = match (channel(&room), channel(&into)) {
+                    (Some(id), Some(into)) => discord
+                        .follow_announcements(&id, &into)
+                        .await
+                        .map_err(|error| {
+                            tracing::info!(error = format!("{error:#}"), "couldn't follow");
+                            // Too many webhooks in the channel chosen.
+                            if backcord_discord::api::code(&error) == Some(30007) {
+                                "The selected channel has too many webhooks. Please remove a webhook or select another channel.".to_owned()
+                            } else {
+                                "Failed to follow the channel, please try again.".to_owned()
+                            }
+                        }),
+                    _ => Err(NOT_DISCORD.into()),
+                };
+                let _ = events.send(Event::FollowedAnnouncements(result));
                 return;
             }
             DiscordCommand::EditChannel {

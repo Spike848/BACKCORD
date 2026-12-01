@@ -231,6 +231,7 @@ async fn manages_channels_and_categories() {
         discord,
         server,
         guild,
+        general,
         ..
     } = Fixture::start("manages_channels_and_categories").await;
     // Channels and categories, which her Crew role may manage: one made
@@ -420,6 +421,27 @@ async fn manages_channels_and_categories() {
             .any(|channel| channel.id == text && channel.announcement)
     })
     .await;
+
+    // Publishing her message there, once; following it needs Manage
+    // Webhooks in the channel chosen, which her roles don't give.
+    let sent = discord
+        .send(&guild, &text, "Big news", sending("news-1", None), vec![])
+        .await
+        .unwrap();
+    discord.publish(&text, &sent.id).await.unwrap();
+    assert!(discord.publish(&text, &sent.id).await.is_err(), "published");
+    let published: Vec<String> =
+        serde_json::from_str(&control(server, "GET", "/_control/crossposts", "")).unwrap();
+    assert_eq!(published, std::slice::from_ref(&sent.id));
+    assert!(
+        discord.publish(&plans, "1").await.is_err(),
+        "not announcements"
+    );
+    let refused = discord
+        .follow_announcements(&text, &general)
+        .await
+        .unwrap_err();
+    assert_eq!(backcord_discord::api::code(&refused), Some(50013));
 }
 
 #[tokio::test(flavor = "multi_thread")]

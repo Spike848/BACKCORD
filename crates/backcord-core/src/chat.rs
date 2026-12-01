@@ -2497,6 +2497,9 @@ pub struct ChatMessage {
     pub pinned: bool,
     /// This account may pin it, or unpin it: [`Command::Pin`].
     pub can_pin: bool,
+    /// A message of a Discord announcement channel, not published yet,
+    /// that this account may publish: [`DiscordCommand::Publish`].
+    pub can_publish: bool,
     /// The Discord thread it started, or that it tells of.
     pub thread: Option<ThreadLink>,
     /// The Discord poll it asks.
@@ -3828,6 +3831,19 @@ pub enum DiscordCommand {
     /// by its server id; [`Event::VoiceRegions`] follows.
     VoiceRegions {
         server: String,
+    },
+    /// Publish a message of a Discord announcement channel, by its room id
+    /// and the message's id, to the servers that follow the channel;
+    /// [`Event::Published`] follows.
+    Publish {
+        room: String,
+        message: String,
+    },
+    /// Follow a Discord announcement channel, by its room id, into a text
+    /// channel, by its room id; [`Event::FollowedAnnouncements`] follows.
+    FollowAnnouncements {
+        room: String,
+        into: String,
     },
     DeleteChannel {
         room: String,
@@ -5818,6 +5834,12 @@ pub enum Event {
     /// Whether Discord made, changed or deleted the channel a dialog asked
     /// it to: the room id of one it made, or why it didn't.
     ChannelSaved(Result<Option<String>, String>),
+    /// Whether Discord published the message [`DiscordCommand::Publish`]
+    /// asked it to, or why not.
+    Published(Result<(), String>),
+    /// Whether Discord followed the announcement channel
+    /// [`DiscordCommand::FollowAnnouncements`] asked it to, or why not.
+    FollowedAnnouncements(Result<(), String>),
     /// The voice regions [`DiscordCommand::VoiceRegions`] asked for, by
     /// server id; none when Discord didn't say.
     VoiceRegions {

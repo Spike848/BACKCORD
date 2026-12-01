@@ -186,6 +186,8 @@ pub enum MenuAct {
     CopyText,
     CopySelection,
     EndPoll,
+    /// An announcement channel's message, published to its followers.
+    Publish,
     /// Pin, or unpin.
     Pin,
     MarkUnread,
@@ -539,6 +541,13 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             MenuAct::EndPoll,
             backcord_iced_kit::i18n::tr("End Poll Now"),
             Icon::CircleStop,
+        ));
+    }
+    if message.can_publish && sent {
+        rows.push(row(
+            MenuAct::Publish,
+            backcord_iced_kit::i18n::tr("Publish"),
+            Icon::Announcement,
         ));
     }
     if message.can_pin && sent {
@@ -990,6 +999,12 @@ pub fn act(
         }
         MenuAct::EndPoll => {
             app.client.dispatch(Action::AskEndPoll(item));
+            Task::batch([app.sync(), operation::focus(NOBODY)])
+        }
+        MenuAct::Publish => {
+            app.client.dispatch(Action::Publish(
+                backcord_core::application::PublishAction::Ask(item),
+            ));
             Task::batch([app.sync(), operation::focus(NOBODY)])
         }
         MenuAct::Pin => {

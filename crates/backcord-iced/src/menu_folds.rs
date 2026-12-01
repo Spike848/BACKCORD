@@ -196,6 +196,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::NewThread
         | MenuAct::ViewThread
         | MenuAct::Pin
+        | MenuAct::Publish
         | MenuAct::MarkUnread
         | MenuAct::EndPoll => Fold::Message,
         MenuAct::CopyImage
