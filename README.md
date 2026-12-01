@@ -45,6 +45,8 @@ cifrata.
 - **Vai alla chiamata in corso** con Ctrl+Maiusc+Alt+V.
 - **Riquadri della chiamata come su Discord Phoenix**: chi non ha la cam ha lo sfondo del colore del suo avatar (o la sfumatura dei colori del suo profilo, se ne ha uno), con la forma scelta nel tema. Il nome sta in una piccola etichetta scura con il suo stile, le icone di muto, cuffie, telefono o console, e accanto il gioco a cui sta giocando; al passaggio compare il pulsante "…".
 - **Angoli della finestra arrotondati su Windows**: il cursore "Arrotondamento angoli della finestra" ora funziona davvero, con il raggio scelto (squadrati a finestra massimizzata).
+- **Muto come su Discord Phoenix**: l'icona è grigia se la persona si è mutata o ha tolto l'audio da sola, rossa solo se lo ha fatto il server, con i tooltip "Silenziato dal server" e "Audio disattivato dal server".
+- **Audio di BACKCORD nella diretta**: quando condividi lo schermo con l'audio, i video e i messaggi vocali che riproduci in BACKCORD si sentono nella diretta, mentre le voci della chiamata restano fuori.
 - **Finestra separata**: una diretta o la videocamera di qualcuno si apre in una finestra a parte, che può restare **sopra le altre app**.
 - **Cam e dirette stabili** quando qualcuno entra o esce dal vocale: niente più lampeggi, zoom scambiati o cam che si spengono.
 - **Modalità avanzata** in Voce e video, spenta di base; senza di essa il test del microfono sta sotto i volumi.
@@ -67,6 +69,9 @@ cifrata.
 - Le faccine come :) diventano emoji, seguendo l'impostazione di Discord.
 - **Slowmode visibile** nel compositore, con il conto alla rovescia.
 - **Comandi slash usati spesso** in cima.
+- **Pulsanti dei bot come su Discord**: mostrano la loro emoji (anche personalizzata) invece di ":nome:", vanno a capo su più righe invece di essere tagliati, e le immagini PNG trasparenti restano trasparenti anche in piccolo.
+- **Lo zoom non sfarfalla più**: con Ctrl +/- e Ctrl+rotellina immagini e GIF restano visibili a ogni passo, e anche il visualizzatore di immagini non lampeggia tornando alla dimensione normale.
+- **Bio selezionabili e copiabili**: nella scheda profilo, nel profilo completo e nel pannello dei DM, col mouse, Ctrl+C o tasto destro → Copia, Copia testo, Copia link.
 - **Codice colorato** per linguaggio e pulsante **Copia** nei blocchi di codice.
 - **Anteprima dei file di testo e di codice** allegati.
 - **Moderatori**: rimuovi tutte le reazioni, o quelle di una sola emoji.
