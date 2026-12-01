@@ -63,6 +63,8 @@ pub struct App {
     /// The title bar's inbox, while open, and a press on it that may move
     /// the window (`window_bar.rs`).
     pub inbox: Option<crate::window_bar::Inbox>,
+    /// The channel tabs' Recently Closed, open under the title bar's +.
+    pub tabs_popout: bool,
     pub bar_drag: crate::window_bar::Drag,
     /// A look at the releases nobody asked for is under way, whose newer
     /// release a notification tells of (`settings/updates.rs`).
@@ -317,6 +319,7 @@ impl App {
             window: Size::new(width, height),
             shell,
             inbox: None,
+            tabs_popout: false,
             bar_drag: Default::default(),
             announce_updates: false,
             win: Window::new(crate::pictures::Pictures::new(fitter)),

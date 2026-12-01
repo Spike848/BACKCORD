@@ -125,6 +125,7 @@ mod keybinds;
 mod suggest;
 mod switcher;
 mod sync;
+mod tabs;
 mod tag_card;
 use backcord_iced_kit::theme;
 mod themes;

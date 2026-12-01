@@ -873,6 +873,78 @@ fn the_inbox_asks_before_marking_everything_read() {
     );
 }
 
+/// Channel tabs open from a channel's menu across the own title bar, follow
+/// where one goes, and close back to the place's name; Recently Closed
+/// opens one again, and `layout.json` keeps them.
+#[test]
+fn channel_tabs_open_follow_and_close_in_the_title_bar() {
+    use crate::tabs::Event as Tabs;
+    let (mut app, folder) = preview();
+    own_bar(&mut app);
+    let texts: Vec<(String, String)> = app
+        .client
+        .state()
+        .rooms
+        .iter()
+        .filter(|room| room.has_text() && !room.direct)
+        .map(|room| (room.id.clone(), room.name.clone()))
+        .take(3)
+        .collect();
+    let [
+        (first, first_name),
+        (second, second_name),
+        (third, third_name),
+    ] = &texts[..]
+    else {
+        panic!("three channels in the preview");
+    };
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::OpenNew(
+        first.clone(),
+    ))));
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::OpenNew(
+        second.clone(),
+    ))));
+    assert_eq!(
+        app.client.state().selected.as_deref(),
+        Some(second.as_str())
+    );
+    let tabs = &app.layout.channel_tabs;
+    assert!(tabs.shown());
+    assert!(shows(&app, first_name) && shows(&app, second_name));
+    // Going somewhere puts it in the tab in front.
+    app.client
+        .dispatch(backcord_core::application::Action::SwitchTo(third.clone()));
+    let _ = app.sync();
+    assert!(shows(&app, third_name));
+    assert!(
+        app.layout
+            .channel_tabs
+            .open
+            .iter()
+            .all(|tab| tab.room != *second)
+    );
+    // Ctrl+W closes it; the tab before comes to the front.
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::CloseActive)));
+    assert!(!app.layout.channel_tabs.shown(), "one tab is none");
+    assert_eq!(app.layout.channel_tabs.closed.first(), Some(third));
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::Popout)));
+    assert!(!app.tabs_popout || !app.layout.channel_tabs.shown());
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::Reopen(0))));
+    assert!(app.layout.channel_tabs.shown());
+    assert_eq!(app.client.state().selected.as_deref(), Some(third.as_str()));
+    let layout = {
+        crate::layout::flush(folder.path());
+        serde_json::from_slice::<serde_json::Value>(
+            &std::fs::read(folder.path().join("layout.json")).expect("the layout"),
+        )
+        .expect("JSON")
+    };
+    assert_eq!(
+        layout["channel_tabs"]["open"].as_array().map(Vec::len),
+        Some(2)
+    );
+}
+
 /// Stream Proof's button is on the own title bar, before the Inbox, unless
 /// Extra Features put it elsewhere; under the desktop's title bar it's on
 /// the header.

@@ -520,6 +520,10 @@ impl<'a> super::View<'a> {
         match menu {
             Some(room) => {
                 let spot = self.cx.pressed;
+                // A middle click opens it in a new tab, as Discord's does.
+                let area = area.on_middle_press(Message::Bar(crate::window_bar::Event::Tabs(
+                    crate::tabs::Event::OpenNew(room.clone()),
+                )));
                 RightPress::new(area, move |_| {
                     Message::Side(Event::Menu(room.clone(), spot.get()))
                 })

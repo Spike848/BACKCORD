@@ -451,6 +451,7 @@ fn a_joined_threads_menu_offers_its_own_notifications() {
     let room = "discord:10:45";
     let _ =
         crate::place_menus::open_place_menu(&mut app, room, iced::Point::new(100.0, 100.0), false);
+    crate::menu_folds::unfold_all(&mut app);
     let menu = app.win.menu.as_ref().expect("the thread's menu");
     let labels: Vec<String> = menu.rows.iter().map(|row| row.label.to_string()).collect();
     for label in ["Leave thread", "Mute thread", "Notification settings"] {

@@ -105,6 +105,8 @@ pub enum Event {
     Help,
     /// Stream Proof's button, by the Inbox.
     StreamProof,
+    /// The channel tabs across the middle (`tabs.rs`).
+    Tabs(crate::tabs::Event),
     /// The bar pressed, the pointer moved on it, the button let go.
     Press,
     Moved(Point),
@@ -361,6 +363,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::StreamProof => app.stream_proof_event(crate::stream_proof::Event::Toggle),
+        Event::Tabs(_) if !crate::signin::workspace(app) || app.win.settings.is_open() => {
+            Task::none()
+        }
+        Event::Tabs(event) => crate::tabs::update(app, event),
         Event::Press => {
             app.bar_drag.armed = Some(None);
             Task::none()
@@ -767,9 +773,15 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
         .on_release(Message::Bar(Event::Release))
         .on_double_click(Message::Bar(Event::Maximize));
     let rail = theme.rail;
+    // Two channel tabs or more take the place's name.
+    let middle: Element<'_, Message> = if workspace && !settings_open {
+        crate::tabs::bar_tabs(app).unwrap_or_else(|| middle.into())
+    } else {
+        middle.into()
+    };
     let bar = stack![
         ground,
-        container(middle)
+        container(container(middle).clip(true))
             .center_x(Length::Fill)
             .height(HEIGHT)
             .align_y(Alignment::Center)

@@ -259,6 +259,10 @@ pub enum MenuAct {
     /// A section's header (`menu_folds.rs`): its rows unfold under it, or
     /// fold away.
     Fold,
+    /// A channel tab's menu (`tabs.rs`), the tab's place in the row's
+    /// `key`: Pin Tab or Unpin Tab, and Close Tab.
+    TogglePinTab,
+    CloseTab,
 }
 
 #[derive(Clone)]
@@ -868,6 +872,15 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             ])
         }
         MenuAct::CopyTextLink => Task::batch([focus, iced::clipboard::write(row.key.clone())]),
+        MenuAct::TogglePinTab | MenuAct::CloseTab => {
+            let index = row.key.parse().unwrap_or(usize::MAX);
+            let event = if row.act == MenuAct::CloseTab {
+                crate::tabs::Event::Close(index)
+            } else {
+                crate::tabs::Event::TogglePin(index)
+            };
+            Task::batch([focus, crate::tabs::update(app, event)])
+        }
         MenuAct::SearchSort => {
             let sort = crate::search::sort_of(&row.key);
             app.client
@@ -1104,7 +1117,9 @@ pub fn act(
         | MenuAct::CopyTextLink
         | MenuAct::OpenTextLink
         // A section's header, which `choose` unfolds.
-        | MenuAct::Fold => focus,
+        | MenuAct::Fold
+        | MenuAct::TogglePinTab
+        | MenuAct::CloseTab => focus,
     }
 }
 

@@ -6,6 +6,9 @@ use crate::chat::Muting;
 /// What a conversation's or server's menu offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuChoice {
+    /// Open in New Tab: a channel or DM in a channel tab of its own. The
+    /// window adds it, as its tabs are the window's.
+    OpenInNewTab,
     MarkRead,
     JoinVoice,
     /// A voice channel's chat, without joining it.
