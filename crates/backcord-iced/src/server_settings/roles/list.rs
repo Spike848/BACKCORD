@@ -12,7 +12,7 @@ use iced::{
 
 use super::{
     BUTTON, CARD, CARD_ICON, DISABLED, DOT, Event, GLYPH, HANDLE, HANDLE_DOT, MARK, MEMBERS, MORE,
-    ROW, SEARCH, input, local, lock_text, role_colour, search,
+    ROW, SEARCH, input, local, lock_text, search,
 };
 use crate::server_settings::Screen;
 use crate::server_settings::View;
@@ -336,12 +336,16 @@ impl<'a> View<'a> {
         if let Some(emoji) = &role.unicode_emoji {
             return container(text(emoji.clone()).size(16)).center(MARK).into();
         }
-        let colour = role_colour(role.color);
+        let fill = super::role_fill(role.color, role.secondary_color, role.tertiary_color);
         container(
             container(Space::new())
                 .width(DOT)
                 .height(DOT)
-                .style(move |_| rounded(colour, DOT / 2.0)),
+                .style(move |_| container::Style {
+                    background: Some(fill),
+                    border: crate::style::round(DOT / 2.0),
+                    ..Default::default()
+                }),
         )
         .center(MARK)
         .into()

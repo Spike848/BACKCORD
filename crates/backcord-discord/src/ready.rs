@@ -172,6 +172,10 @@ pub struct Server {
     pub role_names: Arc<HashMap<String, String>>,
     /// The position and RGB colour of each coloured role, by id.
     pub role_colors: Arc<HashMap<String, (i64, u32)>>,
+    /// The second colour of each role with a gradient, and a holographic
+    /// one's third, by id, from its `colors`.
+    #[serde(default)]
+    pub role_gradients: Arc<HashMap<String, (u32, Option<u32>)>>,
     /// The address of the picture of each role that has one, which a member
     /// list draws by the role's name.
     #[serde(default)]
@@ -1707,6 +1711,17 @@ impl Server {
                     Arc::make_mut(&mut self.role_colors).remove(&id);
                 }
             }
+            let colors = &value["colors"];
+            match colors["secondary_color"].as_u64() {
+                Some(second) => {
+                    let third = colors["tertiary_color"].as_u64().map(|third| third as u32);
+                    Arc::make_mut(&mut self.role_gradients)
+                        .insert(id.clone(), (second as u32, third));
+                }
+                None => {
+                    Arc::make_mut(&mut self.role_gradients).remove(&id);
+                }
+            }
             Arc::make_mut(&mut self.roles).insert(id, permissions);
         }
     }
@@ -1716,6 +1731,7 @@ impl Server {
         Arc::make_mut(&mut self.roles).remove(id);
         Arc::make_mut(&mut self.role_names).remove(id);
         Arc::make_mut(&mut self.role_colors).remove(id);
+        Arc::make_mut(&mut self.role_gradients).remove(id);
         Arc::make_mut(&mut self.role_icons).remove(id);
         Arc::make_mut(&mut self.role_emoji).remove(id);
         Arc::make_mut(&mut self.role_positions).remove(id);
@@ -1802,6 +1818,16 @@ impl Server {
             .filter_map(|role| self.role_colors.get(role))
             .max_by_key(|(position, _)| *position)
             .map(|(_, color)| *color)
+    }
+
+    /// The rest of a member's name's gradient, when the role that colours
+    /// it has one: its second colour, and a holographic one's third.
+    pub fn gradient(&self, roles: &[String]) -> Option<(u32, Option<u32>)> {
+        roles
+            .iter()
+            .filter_map(|role| Some((role, self.role_colors.get(role)?)))
+            .max_by_key(|(_, (position, _))| *position)
+            .and_then(|(role, _)| self.role_gradients.get(role).copied())
     }
 }
 
@@ -2018,6 +2044,7 @@ impl Server {
             server.roles = std::mem::take(&mut given.roles);
             server.role_names = std::mem::take(&mut given.role_names);
             server.role_colors = std::mem::take(&mut given.role_colors);
+            server.role_gradients = std::mem::take(&mut given.role_gradients);
             server.role_icons = std::mem::take(&mut given.role_icons);
             server.role_emoji = std::mem::take(&mut given.role_emoji);
             server.role_positions = std::mem::take(&mut given.role_positions);
@@ -2643,6 +2670,36 @@ mod tests {
                 .unwrap()
                 .contains("/role-icons/20/abc.webp")
         );
+    }
+
+    #[test]
+    fn a_names_gradient_is_its_colouring_roles() {
+        let mut server = server(&json!({
+            "id": "10",
+            "properties": {"name": "Test"},
+            "roles": [
+                {"id": "10", "name": "@everyone", "permissions": "0", "position": 0},
+                {"id": "20", "name": "Shiny", "permissions": "0", "position": 2, "color": 11127295,
+                 "colors": {"primary_color": 11127295, "secondary_color": 16759788, "tertiary_color": 16761760}},
+                {"id": "30", "name": "Plain", "permissions": "0", "position": 1, "color": 255,
+                 "colors": {"primary_color": 255, "secondary_color": null, "tertiary_color": null}},
+            ],
+        }))
+        .unwrap();
+        let both = ["30".to_owned(), "20".to_owned()];
+        assert_eq!(server.gradient(&both), Some((16759788, Some(16761760))));
+        assert_eq!(server.gradient(&both[..1]), None);
+        // A gradient made solid again goes.
+        server.put_role(
+            &json!({"id": "20", "name": "Shiny", "permissions": "0", "position": 2,
+            "color": 65280, "colors": {"primary_color": 65280}}),
+        );
+        assert_eq!(server.gradient(&both), None);
+        server.put_role(
+            &json!({"id": "30", "name": "Plain", "permissions": "0", "position": 3,
+            "color": 255, "colors": {"primary_color": 255, "secondary_color": 65280}}),
+        );
+        assert_eq!(server.gradient(&both), Some((65280, None)));
     }
 
     #[test]

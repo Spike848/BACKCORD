@@ -2159,6 +2159,7 @@ impl OpenChannel {
                 .style(Some(&self.guild), &message.author_id)
                 .map(|style| Arc::new(style.into())),
             color: server.and_then(|server| discord.color(server, &message.author_id)),
+            gradient: server.and_then(|server| discord.gradient(server, &message.author_id)),
             bot: message.bot,
             tag: discord::server_tag(discord.server_tag(&message.author_id)),
             // Discord's client marks a person, not a bot, who joined in the
@@ -2357,6 +2358,7 @@ impl Rendering {
                 (Arc::ptr_eq(&one.server, &other.server)
                     || (one.role_names == other.role_names
                         && one.role_colors == other.role_colors
+                        && one.role_gradients == other.role_gradients
                         && channels(one).eq(channels(other))))
                     && (Arc::ptr_eq(marks, others)
                         || (marks.roles == others.roles

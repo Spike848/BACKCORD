@@ -2699,6 +2699,8 @@ pub struct ChatMessage {
     /// The RGB colour of the author's name, from their highest coloured
     /// Discord role.
     pub color: Option<u32>,
+    /// That role's gradient's second colour, and a holographic one's third.
+    pub gradient: Option<(u32, Option<u32>)>,
     /// The author is a Discord bot or webhook.
     pub bot: bool,
     /// The server tag the author wears by their name, on Discord.
@@ -5533,6 +5535,9 @@ pub struct ServerRoles {
     pub role_icons: bool,
     /// A Community server, whose roles have Stage and Insights permissions.
     pub community: bool,
+    /// The server's boosts give roles Gradient and Holographic styles
+    /// (`ENHANCED_ROLE_COLORS`).
+    pub role_styles: bool,
     /// A role to open, which the action that sent these just made.
     pub open: Option<String>,
 }

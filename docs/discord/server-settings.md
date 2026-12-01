@@ -117,17 +117,29 @@ Move Up and Move Down, reorders the roles below the locked ones.
 
 A role opens on three tabs, as Discord's editor has them:
 
-- Display: the name, up to 100 characters; a colour from Discord's 20
-  swatches, any other written as `#rrggbb` in place of Discord's colour
-  picker, or none (Discord's grey, saved as 0), keeping a gradient's
-  other colours as they are; the icon, from boost level 2 (`ROLE_ICONS`),
+- Display: the name, up to 100 characters; Role Style, Discord's Solid,
+  Gradient and Holographic tiles, the last two only where the server has
+  `ENHANCED_ROLE_COLORS` (else "Unlock new role styles with Boosting.");
+  a colour from Discord's 20 swatches, any other written as `#rrggbb` in
+  place of Discord's colour picker, or none (Discord's grey, saved as 0).
+  A gradient has a Primary Color and a Secondary Color, picked in turn
+  (`colors.secondary_color`); Holographic is Discord's one three-colour
+  set (11127295, 16759788, 16761760), which picks no colours, and a colour
+  picked for it makes the role solid again. Under them, Discord's preview:
+  Wumpus, in the role's colours, saying "rocks are really old". The icon, from boost level 2 (`ROLE_ICONS`),
   an image up to 256 KB and not animated, read at most 128 pixels square,
   or a Unicode emoji typed or pasted in place of Discord's emoji picker,
   each taking the other's place; "Display role members separately" and
   "Allow anyone to @mention this role".
 - Permissions: Discord's 49 permissions in its eight groups, with its
   titles and descriptions (51 on a Community server, with Stage's), a
-  search box, and Clear permissions. They're switches, as Discord's are,
+  search box, and Clear permissions. Once the role holds any permission
+  Discord counts as elevated (those its moderation 2FA covers: Kick, Ban,
+  Administrator, Manage Channels, Server, Messages, Roles, Webhooks,
+  Threads and Expressions, Timeout), Discord's warning heads the list:
+  "This role has potentially dangerous permissions: …", naming them, and
+  "Elevated permissions grant higher levels of access to server settings,
+  and should only be granted to highly trusted mods." They're switches, as Discord's are,
   in a list view that makes only the rows in sight. A
   switch is locked when this account holds that permission through none
   of its roles, or when turning it off on one of its own roles would take

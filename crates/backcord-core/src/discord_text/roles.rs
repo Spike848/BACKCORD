@@ -223,6 +223,7 @@ pub(super) fn page(roles: DiscordRoles) -> ServerRoles {
     ServerRoles {
         role_icons: roles.premium_tier >= 2 || has("ROLE_ICONS"),
         community: has("COMMUNITY"),
+        role_styles: has("ENHANCED_ROLE_COLORS"),
         open: None,
         roles: roles
             .roles

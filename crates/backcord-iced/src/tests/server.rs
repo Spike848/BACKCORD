@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use backcord_core::{
-    application::{PermissionLock, RoleLock, SettingsPage},
+    application::{PermissionLock, RoleLock, RoleStyle, SettingsPage},
     backcord_discord::{
         marked::{MarkedServer, ServerMarks},
         notifications::Notifications,
@@ -292,6 +292,27 @@ fn roles_lock_what_ranks_above_her_and_the_permissions_she_lacks() {
     });
     assert!(on(&app, permission::KICK_MEMBERS));
     assert!(shows(&app, "Save Changes"));
+    // Kicking is elevated: Discord's warning names it.
+    assert!(shows(
+        &app,
+        "This role has potentially dangerous permissions: Kick, Approve, and Reject Members."
+    ));
+
+    // Display's Role Style: only Solid without the server's boosts.
+    interact(&mut app, |ui| {
+        ui.click("Display").expect("the Display tab");
+    });
+    assert!(shows(&app, "ROLE STYLE"));
+    assert!(shows(&app, "Unlock new role styles with Boosting."));
+    assert!(shows(&app, "rocks are really old"));
+    interact(&mut app, |ui| {
+        ui.click("Holographic").expect("Holographic");
+    });
+    let style = |app: &App| match page(app) {
+        SettingsPage::Roles(page) => page.open.as_ref().expect("Crew open").style(),
+        _ => panic!("not Roles"),
+    };
+    assert_eq!(style(&app), RoleStyle::Solid);
 }
 
 #[test]

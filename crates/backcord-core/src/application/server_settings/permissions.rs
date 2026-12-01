@@ -326,9 +326,34 @@ pub const ROLE_PERMISSIONS: [PermissionGroup; 8] = [
     },
 ];
 
+/// The permissions Discord calls elevated, by bit: those its 2FA
+/// requirement for moderation covers, which give access to the server's
+/// settings and its members.
+const ELEVATED: [u32; 11] = [1, 2, 3, 4, 5, 13, 28, 29, 30, 34, 40];
+
+/// The titles of the elevated permissions among `permissions`, in the
+/// Permissions tab's order, as a role's warning names them.
+pub fn elevated_permissions(permissions: u64) -> Vec<&'static str> {
+    ROLE_PERMISSIONS
+        .iter()
+        .flat_map(|group| group.permissions)
+        .filter(|info| ELEVATED.contains(&info.bit) && permissions & (1 << info.bit) != 0)
+        .map(|info| info.title)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn elevated_permissions_are_named_in_the_tabs_order() {
+        assert!(elevated_permissions(1 << 10 | 1 << 11).is_empty());
+        assert_eq!(
+            elevated_permissions(1 << 3 | 1 << 13),
+            ["Manage Messages", "Administrator"]
+        );
+    }
 
     #[test]
     fn each_permission_shows_once_as_discord_counts_them() {

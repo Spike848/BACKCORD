@@ -5868,6 +5868,12 @@ impl Discord {
         server.color(self.read_names().roles(&server.id, user))
     }
 
+    /// The rest of a member's name's gradient in a server, as
+    /// [`Server::gradient`] has it.
+    pub fn gradient(&self, server: &Server, user: &str) -> Option<(u32, Option<u32>)> {
+        server.gradient(self.read_names().roles(&server.id, user))
+    }
+
     /// [`Discord::render`], with the users and roles the message mentions and
     /// where.
     pub fn render_mentions(

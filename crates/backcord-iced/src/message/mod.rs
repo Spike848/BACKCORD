@@ -808,6 +808,37 @@ fn sent_time<'a>(ctx: crate::ctx::Ctx<'a>, index: usize, message: &'a ChatMessag
         .map_or(message.time.as_str(), |look| &*look.time)
 }
 
+/// A name's letters in a role's gradient, from its colour through its
+/// second (and a holographic role's third), as Discord draws such a name.
+pub(crate) fn gradient_letters(
+    name: &str,
+    first: u32,
+    (second, third): (u32, Option<u32>),
+) -> Vec<(String, u32)> {
+    let stops: Vec<u32> = [first, second].into_iter().chain(third).collect();
+    let count = name.chars().count();
+    name.chars()
+        .enumerate()
+        .map(|(at, letter)| {
+            let along = if count > 1 {
+                at as f32 / (count - 1) as f32
+            } else {
+                0.0
+            } * (stops.len() - 1) as f32;
+            let low = (along.floor() as usize).min(stops.len() - 2);
+            let share = along - low as f32;
+            let channel = |shift: u32| {
+                let (a, b) = (
+                    ((stops[low] >> shift) & 255) as f32,
+                    ((stops[low + 1] >> shift) & 255) as f32,
+                );
+                ((a + (b - a) * share).round() as u32) << shift
+            };
+            (letter.to_string(), channel(16) | channel(8) | channel(0))
+        })
+        .collect()
+}
+
 /// A message's author line: the name in its style's font (only the font, in
 /// a server) and role colour, the server tag chip, APP for a bot, the time.
 fn author_line<'a>(
@@ -831,34 +862,30 @@ fn author_line<'a>(
         Some(style) if !ctx.in_server => style.colors.first().map_or(color, |rgb| hex(*rgb)),
         _ => color,
     };
-    let name = Piece::new(
-        vec![
-            span(
-                shown_name(
-                    &message.author,
-                    style.as_ref().and_then(crate::looks::NameLook::font),
-                )
-                .into_owned(),
-            )
-            .font(style_font(
-                style.as_ref().and_then(crate::looks::NameLook::font),
-                500,
-            )),
-        ],
-        index,
-        0,
-        Message::Link,
-        Message::Select,
+    let font = style_font(style.as_ref().and_then(crate::looks::NameLook::font), 500);
+    let shown = shown_name(
+        &message.author,
+        style.as_ref().and_then(crate::looks::NameLook::font),
     )
-    .item(Some(ctx.row_item(index)))
-    .size(text_size(ctx), AUTHOR_LINE)
-    .color(color)
-    .starts(false)
-    .selection(
-        ctx.selected(index, 0),
-        ctx.lanes.timeline.selecting,
-        theme.selection,
-    );
+    .into_owned();
+    // A gradient or holographic role draws the name in its colours.
+    let spans = match (message.gradient, message.color) {
+        (Some(rest), Some(first)) if ctx.in_server => gradient_letters(&shown, first, rest)
+            .into_iter()
+            .map(|(letter, rgb)| span(letter).font(font).color(hex(rgb)))
+            .collect(),
+        _ => vec![span(shown).font(font)],
+    };
+    let name = Piece::new(spans, index, 0, Message::Link, Message::Select)
+        .item(Some(ctx.row_item(index)))
+        .size(text_size(ctx), AUTHOR_LINE)
+        .color(color)
+        .starts(false)
+        .selection(
+            ctx.selected(index, 0),
+            ctx.lanes.timeline.selecting,
+            theme.selection,
+        );
     let name = mouse_area(name)
         .interaction(iced::mouse::Interaction::Pointer)
         .on_press(Message::Timeline(crate::timeline::Event::OpenAuthor(
@@ -1131,4 +1158,21 @@ fn ephemeral_line<'a>(ctx: crate::ctx::Ctx<'a>, message: &ChatMessage) -> Elemen
 pub fn content_width_of(ctx: crate::ctx::Ctx<'_>, row: usize) -> f32 {
     let (lane, _) = ctx.lane_place(row);
     (lane.width - GUTTER - END_PAD).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_gradient_name_runs_from_its_first_colour_to_its_last() {
+        let letters = super::gradient_letters("abc", 0x000000, (0xff0000, None));
+        let colours: Vec<u32> = letters.iter().map(|(_, rgb)| *rgb).collect();
+        assert_eq!(colours, [0x000000, 0x800000, 0xff0000]);
+        let holographic = super::gradient_letters("abcde", 0x0000ff, (0x00ff00, Some(0xff0000)));
+        assert_eq!(holographic[2].1, 0x00ff00);
+        assert_eq!(holographic[4].1, 0xff0000);
+        assert_eq!(
+            super::gradient_letters("a", 0x123456, (0, None))[0].1,
+            0x123456
+        );
+    }
 }

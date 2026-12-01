@@ -14,8 +14,14 @@ pub enum RoleInput {
     Open(Option<String>),
     Tab(RoleTab),
     Name(String),
-    /// One of Discord's colours, or its default for none, or any other.
+    /// One of Discord's colours, or its default for none, or any other;
+    /// a gradient keeps its second.
     Color(u32),
+    /// A gradient's second colour.
+    SecondaryColor(u32),
+    /// Role Style: Solid, Gradient or Holographic, where the server's
+    /// boosts allow the last two.
+    Style(RoleStyle),
     /// A Unicode emoji for the role's icon, in a picture's place.
     Emoji(String),
     Hoist,
@@ -161,6 +167,8 @@ impl Application {
             }
             RoleInput::Name(_)
             | RoleInput::Color(_)
+            | RoleInput::SecondaryColor(_)
+            | RoleInput::Style(_)
             | RoleInput::Hoist
             | RoleInput::Mentionable
             | RoleInput::Permission(_)
@@ -178,15 +186,51 @@ impl Application {
                 match input {
                     RoleInput::Name(text) if !everyone => draft.name = text,
                     RoleInput::Color(color) if !everyone => {
-                        // A colour of Discord's makes the role a solid one.
-                        draft.color = if color == DEFAULT_ROLE_COLOR {
-                            0
+                        // A gradient keeps its second colour; a solid or
+                        // holographic role becomes a solid one.
+                        if draft.style() == RoleStyle::Gradient {
+                            draft.color = color;
                         } else {
-                            color
-                        };
-                        draft.secondary_color = None;
-                        draft.tertiary_color = None;
+                            draft.color = if color == DEFAULT_ROLE_COLOR {
+                                0
+                            } else {
+                                color
+                            };
+                            draft.secondary_color = None;
+                            draft.tertiary_color = None;
+                        }
                     }
+                    RoleInput::SecondaryColor(color)
+                        if !everyone && draft.style() == RoleStyle::Gradient =>
+                    {
+                        draft.secondary_color = Some(color);
+                    }
+                    RoleInput::Style(style) if !everyone => match style {
+                        RoleStyle::Solid => {
+                            draft.secondary_color = None;
+                            draft.tertiary_color = None;
+                        }
+                        _ if !page.original.role_styles => {}
+                        RoleStyle::Gradient => {
+                            let was = draft.style();
+                            if was == RoleStyle::Holographic || draft.color == 0 {
+                                draft.color = DEFAULT_ROLE_COLOR;
+                            }
+                            draft.secondary_color = Some(match was {
+                                RoleStyle::Gradient => {
+                                    draft.secondary_color.unwrap_or(DEFAULT_ROLE_COLOR)
+                                }
+                                _ => DEFAULT_ROLE_COLOR,
+                            });
+                            draft.tertiary_color = None;
+                        }
+                        RoleStyle::Holographic => {
+                            let (first, second, third) = HOLOGRAPHIC;
+                            draft.color = first;
+                            draft.secondary_color = Some(second);
+                            draft.tertiary_color = Some(third);
+                        }
+                    },
                     RoleInput::Hoist if !everyone => draft.hoist = !draft.hoist,
                     RoleInput::Mentionable if !everyone => draft.mentionable = !draft.mentionable,
                     RoleInput::Permission(bit) => {

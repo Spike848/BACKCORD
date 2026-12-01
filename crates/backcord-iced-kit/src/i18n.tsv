@@ -752,6 +752,14 @@ RELATED EMOJI	EMOJI CORRELATE
 RESOLUTION	RISOLUZIONE
 RNNoise	RNNoise
 ROLE COLOR	COLORE DEL RUOLO
+ROLE STYLE	STILE DEL RUOLO
+Gradient	Sfumatura
+Holographic	Olografico
+Primary Color	Colore primario
+Secondary Color	Colore secondario
+Unlock new role styles with Boosting.	Sblocca nuovi stili per i ruoli con i potenziamenti.
+The "Holographic" role style doesn't require you to select any colors.	Lo stile del ruolo "Olografico" non richiede di selezionare alcun colore.
+rocks are really old	le rocce sono davvero vecchie
 ROLE ICON	ICONA DEL RUOLO
 ROLE NAME	NOME DEL RUOLO
 ROLES	RUOLI
@@ -2425,6 +2433,8 @@ Allows members to create events.	Consente ai membri di creare eventi.
 Allows members to edit and cancel events.	Consente ai membri di modificare e annullare eventi.
 Advanced Permissions	Permessi avanzati
 This is a dangerous permission to grant.	Concedere questo permesso è pericoloso.
+This role has potentially dangerous permissions: {}.	Questo ruolo ha permessi potenzialmente pericolosi: {}.
+Elevated permissions grant higher levels of access to server settings, and should only be granted to highly trusted mods.	I permessi elevati concedono livelli di accesso più alti alle impostazioni del server e dovrebbero essere concessi solo a moderatori di massima fiducia.
 Members with this permission will have every permission and will also bypass all channel specific permissions or restrictions (for example, these members would get access to all private channels).	I membri con questo permesso avranno tutti i permessi e ignoreranno anche tutti i permessi o le restrizioni specifici dei canali (ad esempio, avranno accesso a tutti i canali privati).
 The server name must be between {} and {} characters.	Il nome del server deve avere tra {} e {} caratteri.
 The description can be up to {} characters.	La descrizione può avere al massimo {} caratteri.

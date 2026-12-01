@@ -20,6 +20,28 @@ pub const ADD_MEMBERS_LIMIT: usize = 30;
 pub const ROLE_ICON_LIMIT: usize = 256 * 1024;
 /// Discord's default role colour, which it saves as none.
 pub const DEFAULT_ROLE_COLOR: u32 = 0x99aab5;
+/// The one three-colour gradient Discord takes, its Holographic style.
+pub const HOLOGRAPHIC: (u32, u32, u32) = (11_127_295, 16_759_788, 16_761_760);
+
+/// How a role's name is drawn, as Role Style offers it: one colour, two
+/// in a gradient, or Discord's holographic three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoleStyle {
+    Solid,
+    Gradient,
+    Holographic,
+}
+
+impl RoleDraft {
+    /// The draft's style, from its colours.
+    pub fn style(&self) -> RoleStyle {
+        match (self.secondary_color, self.tertiary_color) {
+            (_, Some(_)) => RoleStyle::Holographic,
+            (Some(_), None) => RoleStyle::Gradient,
+            (None, None) => RoleStyle::Solid,
+        }
+    }
+}
 /// The colours Discord offers a role, a bright row then a dark one.
 pub const ROLE_COLORS: [u32; 20] = [
     0x1abc9c, 0x2ecc71, 0x3498db, 0x9b59b6, 0xe91e63, 0xf1c40f, 0xe67e22, 0xe74c3c, 0x95a5a6,

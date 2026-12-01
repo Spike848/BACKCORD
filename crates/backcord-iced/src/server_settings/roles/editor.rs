@@ -4,8 +4,9 @@
 use crate::widgets::scroll_view;
 use backcord_core::{
     application::{
-        DEFAULT_ROLE_COLOR, PermissionLock, PictureEdit, ROLE_COLORS, ROLE_PERMISSIONS, RoleInput,
-        RoleRules, RoleTab, RolesPage, ServerSettings,
+        DEFAULT_ROLE_COLOR, HOLOGRAPHIC, PermissionLock, PictureEdit, ROLE_COLORS,
+        ROLE_PERMISSIONS, RoleDraft, RoleInput, RoleRules, RoleStyle, RoleTab, RolesPage,
+        ServerSettings, elevated_permissions,
     },
     chat::{RoleDetail, RoleManager, ServerPicture},
 };
@@ -16,7 +17,8 @@ use iced::{
 
 use super::{
     CUSTOM, DEFAULT_SWATCH, EMOJI, Event, HEX, ICON_BOX, ICON_SHOWN, NAME, PERMISSION_SEARCH,
-    SMALL_FIELD, SWATCH, SWATCH_GAP, TAB, UNDERLINE, input, local, lock_text, role_colour, search,
+    SMALL_FIELD, STYLE_TILE, SWATCH, SWATCH_GAP, TAB, UNDERLINE, input, local, lock_text,
+    role_colour, search,
 };
 use crate::server_settings::View;
 use crate::server_settings::{Event as SettingsEvent, Screen, message};
@@ -29,6 +31,23 @@ use crate::{
     style::{hex, rounded, scrollbar},
     widgets::Pic,
 };
+
+/// Discord's warning over a role's permissions when it holds elevated
+/// ones: "This role has potentially dangerous permissions: …".
+pub(crate) fn dangerous_warning(permissions: u64) -> Option<String> {
+    let named = elevated_permissions(permissions);
+    if named.is_empty() {
+        return None;
+    }
+    let permissions = named
+        .into_iter()
+        .map(backcord_iced_kit::i18n::tr)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(backcord_iced_kit::i18n::t(format!(
+        "This role has potentially dangerous permissions: {permissions}."
+    )))
+}
 
 /// A colour written as hex, "#rrggbb" or without its "#".
 pub(super) fn hex_colour(text: &str) -> Option<u32> {
@@ -221,7 +240,8 @@ impl<'a> View<'a> {
                     theme,
                     backcord_iced_kit::i18n::tr("Members use the color of the highest role they have on the roles list.")
                 ),
-                self.role_colours(draft.color, &draft.id, editable, screen),
+                self.role_style(page, draft, editable, screen),
+                self.role_sample(draft),
             ]),
             self.role_icon(core, page, role, rules, editable, screen),
             form::switch(
@@ -244,14 +264,219 @@ impl<'a> View<'a> {
         .into()
     }
 
+    /// Role Style, as Discord's: Solid, Gradient and Holographic tiles
+    /// (the last two where the server's boosts allow them, else Discord's
+    /// "Unlock new role styles with Boosting."), then the colours: a
+    /// gradient's Primary Color or Secondary Color, picked between, and
+    /// none for Holographic, which says it needs none.
+    fn role_style(
+        self,
+        page: &'a RolesPage,
+        draft: &'a RoleDraft,
+        editable: bool,
+        screen: &'a Screen,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let style = draft.style();
+        let allowed = page.original.role_styles;
+        let (first, second, third) = HOLOGRAPHIC;
+        let tile = |label: &'static str,
+                    which: RoleStyle,
+                    fill: iced::Background,
+                    open: bool|
+         -> Element<'a, Message> {
+            let chosen = style == which;
+            let (accent, line) = (theme.accent, theme.line);
+            let face = column![
+                container(Space::new())
+                    .width(Length::Fill)
+                    .height(28)
+                    .style(move |_| container::Style {
+                        background: Some(fill),
+                        border: crate::style::round(4),
+                        ..Default::default()
+                    }),
+                text(backcord_iced_kit::i18n::tr(label))
+                    .size(14)
+                    .font(SEMIBOLD)
+                    .color(if open { theme.text } else { theme.muted }),
+            ]
+            .spacing(6)
+            .align_x(Alignment::Center);
+            button(face)
+                .padding(8)
+                .width(STYLE_TILE)
+                .on_press_maybe(
+                    (editable && open && !chosen).then(|| input(RoleInput::Style(which))),
+                )
+                .style(move |_, _| button::Style {
+                    background: None,
+                    border: iced::Border {
+                        color: if chosen { accent } else { line },
+                        width: if chosen { 2.0 } else { 1.0 },
+                        radius: 8.0.into(),
+                    },
+                    ..Default::default()
+                })
+                .into()
+        };
+        let mut parts = column![
+            form::heading(theme, backcord_iced_kit::i18n::tr("ROLE STYLE")),
+            row![
+                tile(
+                    "Solid",
+                    RoleStyle::Solid,
+                    role_colour(draft.color).into(),
+                    true
+                ),
+                tile(
+                    "Gradient",
+                    RoleStyle::Gradient,
+                    super::role_fill(
+                        if style == RoleStyle::Gradient {
+                            draft.color
+                        } else {
+                            0x5865f2
+                        },
+                        Some(
+                            draft
+                                .secondary_color
+                                .filter(|_| style == RoleStyle::Gradient)
+                                .unwrap_or(0xeb459e)
+                        ),
+                        None,
+                    ),
+                    allowed
+                ),
+                tile(
+                    "Holographic",
+                    RoleStyle::Holographic,
+                    super::role_fill(first, Some(second), Some(third)),
+                    allowed
+                ),
+            ]
+            .spacing(SWATCH_GAP),
+        ]
+        .spacing(8);
+        if !allowed {
+            parts = parts.push(form::note(
+                theme,
+                backcord_iced_kit::i18n::tr("Unlock new role styles with Boosting."),
+            ));
+        }
+        match style {
+            RoleStyle::Holographic => {
+                parts = parts.push(form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr(
+                        "The \"Holographic\" role style doesn't require you to select any colors.",
+                    ),
+                ));
+            }
+            RoleStyle::Gradient => {
+                let secondary = screen.roles.secondary;
+                let which = |label: &'static str, colour: u32, on: bool| -> Element<'a, Message> {
+                    let fill = role_colour(colour);
+                    let (accent, line) = (theme.accent, theme.line);
+                    button(
+                        row![
+                            container(Space::new())
+                                .width(16)
+                                .height(16)
+                                .style(move |_| crate::style::rounded(fill, 8.0)),
+                            text(backcord_iced_kit::i18n::tr(label)).size(14),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([6, 10])
+                    .on_press(local(Event::EditSecondary(label == "Secondary Color")))
+                    .style(move |_, _| button::Style {
+                        background: None,
+                        text_color: theme.text,
+                        border: iced::Border {
+                            color: if on { accent } else { line },
+                            width: 1.0,
+                            radius: 6.0.into(),
+                        },
+                        ..Default::default()
+                    })
+                    .into()
+                };
+                let second = draft.secondary_color.unwrap_or(DEFAULT_ROLE_COLOR);
+                parts = parts.push(
+                    row![
+                        which("Primary Color", draft.color, !secondary),
+                        which("Secondary Color", second, secondary),
+                    ]
+                    .spacing(8),
+                );
+                parts = parts.push(if secondary {
+                    self.role_colours(second, &draft.id, editable, screen, true)
+                } else {
+                    self.role_colours(draft.color, &draft.id, editable, screen, false)
+                });
+            }
+            RoleStyle::Solid => {
+                parts =
+                    parts.push(self.role_colours(draft.color, &draft.id, editable, screen, false));
+            }
+        }
+        parts.into()
+    }
+
+    /// How a member's name looks in the role, as Discord's editor shows
+    /// it: Wumpus saying "rocks are really old".
+    fn role_sample(self, draft: &RoleDraft) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let name = "Wumpus";
+        let letters: Vec<(String, u32)> = match draft.secondary_color {
+            Some(second) => {
+                crate::message::gradient_letters(name, draft.color, (second, draft.tertiary_color))
+            }
+            None => name
+                .chars()
+                .map(|letter| {
+                    (
+                        letter.to_string(),
+                        if draft.color == 0 {
+                            DEFAULT_ROLE_COLOR
+                        } else {
+                            draft.color
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let shown = row(letters
+            .into_iter()
+            .map(|(letter, rgb)| text(letter).size(16).font(SEMIBOLD).color(hex(rgb)).into()));
+        let sunken = theme.sunken;
+        container(
+            column![
+                shown,
+                text(backcord_iced_kit::i18n::tr("rocks are really old"))
+                    .size(14)
+                    .color(theme.text),
+            ]
+            .spacing(2),
+        )
+        .padding([10, 12])
+        .width(Length::Fill)
+        .style(move |_| crate::style::rounded(sunken, 8.0))
+        .into()
+    }
+
     /// The colours: Discord's default, its colours in a bright row and a
-    /// dark one, and any other as hex, applied on Enter.
+    /// dark one, and any other as hex, applied on Enter; a gradient's
+    /// second colour when `secondary`.
     pub(super) fn role_colours(
         self,
         colour: u32,
         role: &str,
         editable: bool,
         screen: &'a Screen,
+        secondary: bool,
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let is_default = colour == 0 || colour == DEFAULT_ROLE_COLOR;
@@ -278,7 +503,15 @@ impl<'a> View<'a> {
                 })
                 .into()
         };
-        let pick = |picked: u32| editable.then(|| input(RoleInput::Color(picked)));
+        let pick = |picked: u32| {
+            editable.then(|| {
+                input(if secondary {
+                    RoleInput::SecondaryColor(picked)
+                } else {
+                    RoleInput::Color(picked)
+                })
+            })
+        };
         let swatches = |colours: &[u32]| {
             row(colours.iter().map(|picked| {
                 swatch(
@@ -571,7 +804,7 @@ impl<'a> View<'a> {
         } else {
             form::note(theme, backcord_iced_kit::i18n::tr("No permissions found"))
         };
-        column![
+        let mut parts = column![
             row![
                 search(
                     theme,
@@ -584,10 +817,36 @@ impl<'a> View<'a> {
             ]
             .spacing(12)
             .align_y(Alignment::Center),
-            list
         ]
         .spacing(form::GAP)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+        if let Some(warning) = dangerous_warning(draft.permissions) {
+            let (loud, ink) = (theme.loud, theme.text);
+            parts = parts.push(
+                container(
+                    column![
+                        text(warning).size(14).font(SEMIBOLD).color(ink),
+                        text(backcord_iced_kit::i18n::tr(
+                            "Elevated permissions grant higher levels of access to server settings, and should only be granted to highly trusted mods."
+                        ))
+                        .size(14)
+                        .color(ink),
+                    ]
+                    .spacing(4),
+                )
+                .padding([10, 12])
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Color { a: 0.1, ..loud }.into()),
+                    border: iced::Border {
+                        color: loud,
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    ..Default::default()
+                }),
+            );
+        }
+        parts.push(list).into()
     }
 }

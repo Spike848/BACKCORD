@@ -708,6 +708,47 @@ fn roles_lock_what_ranks_at_or_above_her_highest() {
 }
 
 #[test]
+fn a_roles_style_is_solid_a_gradient_or_holographic_where_boosts_allow() {
+    use crate::application::{HOLOGRAPHIC, RoleStyle};
+    let role = |app: &Application| match app.state.server_settings.as_ref().unwrap().change() {
+        Some(ServerSettingsChange::Roles { role, .. }) => role,
+        _ => None,
+    };
+    let colours = |app: &Application| {
+        let role = role(app).unwrap();
+        (role.color, role.secondary_color, role.tertiary_color)
+    };
+    // Without the server's ENHANCED_ROLE_COLORS, only Solid.
+    let mut app = roles_page();
+    app.dispatch(Action::Roles(RoleInput::Open(Some("30".into()))));
+    app.dispatch(Action::Roles(RoleInput::Style(RoleStyle::Gradient)));
+    assert!(role(&app).is_none());
+
+    let mut boosted = roles();
+    boosted.role_styles = true;
+    let mut app = roles_page_with(boosted);
+    app.dispatch(Action::Roles(RoleInput::Open(Some("30".into()))));
+    app.dispatch(Action::Roles(RoleInput::Color(0x123456)));
+    app.dispatch(Action::Roles(RoleInput::Style(RoleStyle::Gradient)));
+    assert_eq!(colours(&app), (0x123456, Some(DEFAULT_ROLE_COLOR), None));
+    app.dispatch(Action::Roles(RoleInput::SecondaryColor(0x00ff00)));
+    app.dispatch(Action::Roles(RoleInput::Color(0x111111)));
+    assert_eq!(colours(&app), (0x111111, Some(0x00ff00), None));
+    app.dispatch(Action::Roles(RoleInput::Style(RoleStyle::Holographic)));
+    let (first, second, third) = HOLOGRAPHIC;
+    assert_eq!(colours(&app), (first, Some(second), Some(third)));
+    // A colour picked makes a holographic role solid.
+    app.dispatch(Action::Roles(RoleInput::Color(0x222222)));
+    assert_eq!(colours(&app), (0x222222, None, None));
+    app.dispatch(Action::Roles(RoleInput::SecondaryColor(0x00ff00)));
+    assert_eq!(
+        colours(&app),
+        (0x222222, None, None),
+        "a solid role has no second"
+    );
+}
+
+#[test]
 fn a_role_takes_any_colour_and_an_emoji_in_its_pictures_place() {
     let mut boosted = roles();
     boosted.role_icons = true;
