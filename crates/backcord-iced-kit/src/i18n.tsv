@@ -662,6 +662,16 @@ Partnered or Verified servers must reach out to the Community team for ownership
 Password(..)	Password(..)
 Paste	Incolla
 Paste as Plain Text	Incolla come testo semplice
+Add to Dictionary	Aggiungi al dizionario
+Remove from Dictionary	Rimuovi dal dizionario
+No suggestions	Nessun suggerimento
+Spellcheck	Controllo ortografico
+Languages	Lingue
+No dictionary on this device	Nessun dizionario su questo dispositivo
+English	Inglese
+Italian	Italiano
+Words the dictionary doesn't know are underlined as you write. Right-click one for suggestions, or to add it to the dictionary.	Le parole che il dizionario non conosce vengono sottolineate mentre scrivi. Fai clic destro su una per i suggerimenti o per aggiungerla al dizionario.
+SPELLCHECK LANGUAGES	LINGUE DEL CONTROLLO ORTOGRAFICO
 Paste an invite link or code to join a server you were invited to.	Incolla un link o un codice di invito per entrare in un server a cui sei stato invitato.
 Pause	Pausa
 Pause DMs	Sospendi i DM
@@ -4346,6 +4356,37 @@ How long after you send a message it's deleted. Turning Auto Delete off forgets 
 Voice limiter	Limitatore voci
 Holds each person's voice under this level, so nobody plays louder however loud they send. Streams, the soundboard and other sounds aren't limited.	Tiene la voce di ogni persona sotto questo livello, così nessuno si sente più forte, per quanto alto trasmetta. Stream, soundboard e altri suoni non vengono limitati.
 Record a voice message	Registra un messaggio vocale
+Keyboard Combos	Combinazioni di tasti
+Master these to be the greatest Discord Discord Revolution player	Imparale tutte per diventare il miglior giocatore di Discord Discord Revolution
+Navigate between servers	Naviga tra i server
+Navigate between channels	Naviga tra i canali
+Navigate between unread channels	Naviga tra i canali non letti
+Navigate between unread channels with mentions	Naviga tra i canali non letti con menzioni
+Navigate forward and backward in page history	Vai avanti e indietro nella cronologia delle pagine
+Toggle between last server and DMs	Passa tra l'ultimo server e i messaggi diretti
+Navigate to current call	Vai alla chiamata in corso
+Mark channel as read	Segna il canale come letto
+Mark server read	Segna il server come letto
+Jump to oldest unread message	Vai al messaggio non letto più vecchio
+Toggle QuickSwitcher	Apri o chiudi il Quick Switcher
+Create a private group	Crea un gruppo privato
+Create or join a server	Crea un server o unisciti a uno
+Create a thread	Crea un thread
+Toggle pins popout	Apri o chiudi i messaggi fissati
+Toggle inbox popout	Apri o chiudi la posta in arrivo
+Mark top inbox channel read	Segna come letto il primo canale della posta in arrivo
+Toggle channel member list	Mostra o nascondi l'elenco membri del canale
+Toggle emoji picker	Apri o chiudi il selettore di emoji
+Toggle GIF picker	Apri o chiudi il selettore di GIF
+Toggle sticker picker	Apri o chiudi il selettore di sticker
+Upload a file	Carica un file
+Open context menu	Apri il menu contestuale
+Edit Message	Modifica messaggio
+Add Reaction	Aggiungi reazione
+Forward Message	Inoltra messaggio
+Shift	Maiusc
+Page Up	Pag su
+Enter	Invio
 Send voice message	Invia messaggio vocale
 BACKCORD couldn't record from the microphone.	BACKCORD non è riuscito a registrare dal microfono.
 Voice compressor	Compressore voci

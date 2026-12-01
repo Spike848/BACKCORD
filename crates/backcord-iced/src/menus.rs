@@ -218,6 +218,8 @@ pub enum MenuAct {
     RemoveReactions,
     RemoveAllReactions,
     Field(crate::composer::Writing, MenuEdit),
+    /// A field's spellcheck rows (`spelling.rs`).
+    Spelling(crate::spelling::Act),
     /// The composer's + menu; its "Upload your message as a file".
     Upload,
     UploadText,
@@ -984,6 +986,9 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             focus
         }
         MenuAct::PopOut => Task::batch([focus, crate::call::popout::pop_out(app, row.key.clone())]),
+        MenuAct::Spelling(spelling) => {
+            Task::batch([focus, crate::spelling::act(app, spelling, &row.key)])
+        }
         MenuAct::Upscale => {
             let on = ticked.unwrap_or(!app.call.upscaled.contains(&row.key));
             if on {
@@ -1218,7 +1223,8 @@ pub fn act(
         // A section's header, which `choose` unfolds.
         | MenuAct::Fold
         | MenuAct::TogglePinTab
-        | MenuAct::CloseTab => focus,
+        | MenuAct::CloseTab
+        | MenuAct::Spelling(_) => focus,
     }
 }
 

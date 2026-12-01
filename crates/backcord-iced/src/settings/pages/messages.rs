@@ -132,6 +132,13 @@ impl<'a> Page<'a> {
                 Pref::LinkPreviews,
             ),
             self.flip(
+                backcord_iced_kit::i18n::tr("Spellcheck"),
+                backcord_iced_kit::i18n::tr("Words the dictionary doesn't know are underlined as you write. Right-click one for suggestions, or to add it to the dictionary."),
+                crate::spelling::on(prefs),
+                Pref::Spellcheck,
+            ),
+            self.spelling_languages(),
+            self.flip(
                 backcord_iced_kit::i18n::tr("Collapse long messages"),
                 backcord_iced_kit::i18n::tr("Long messages and code show their first lines, with Show more to see the rest."),
                 self.cx.layout.collapse_long,
@@ -164,5 +171,31 @@ impl<'a> Page<'a> {
                 Pref::StripTracking,
             ),
         ])
+    }
+
+    /// The languages the spellcheck checks, each a switch, while it's on.
+    fn spelling_languages(self) -> Element<'a, Message> {
+        let prefs = &self.cx.layout.prefs;
+        if !crate::spelling::on(prefs) {
+            return column![].into();
+        }
+        let theme = self.cx.look.theme;
+        let chosen = crate::spelling::languages(prefs);
+        let mut rows = vec![form::heading(
+            theme,
+            backcord_iced_kit::i18n::tr("SPELLCHECK LANGUAGES"),
+        )];
+        for language in backcord_core::spelling::Language::ALL {
+            let on = chosen.contains(&language);
+            rows.push(
+                switch(
+                    backcord_iced_kit::i18n::tr(language.name()),
+                    on,
+                    Some(pref(Pref::SpellcheckLanguage(language, !on))),
+                )
+                .view(self.cx.look),
+            );
+        }
+        form::group(rows)
     }
 }

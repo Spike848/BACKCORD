@@ -42,6 +42,8 @@ pub enum Layer {
     ChatExport,
     /// A rail folder's name and colour.
     FolderColour,
+    /// Keyboard Combos.
+    Combos,
     /// Modify Attachment, for a file waiting to go.
     ModifyAttachment,
     /// A search's Filters dialog.
@@ -91,7 +93,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 51] = [
+const LAYERS: [Layer; 52] = [
     Layer::Inbox,
     Layer::Mfa,
     Layer::ConfirmDelete,
@@ -107,6 +109,7 @@ const LAYERS: [Layer; 51] = [
     Layer::ServerDialog,
     Layer::ChatExport,
     Layer::FolderColour,
+    Layer::Combos,
     Layer::ModifyAttachment,
     Layer::SearchFilters,
     Layer::Badges,
@@ -215,6 +218,7 @@ impl Layer {
                 | Layer::ServerDialog
                 | Layer::ChatExport
                 | Layer::FolderColour
+                | Layer::Combos
                 | Layer::ModifyAttachment
                 | Layer::SearchFilters
                 | Layer::Badges
@@ -342,6 +346,7 @@ impl App {
             Layer::ServerDialog => crate::server_dialogs::is_open(state),
             Layer::ChatExport => state.chat_export.is_some(),
             Layer::FolderColour => self.folder_colour.is_some(),
+            Layer::Combos => self.combos,
             Layer::ModifyAttachment => self.modify_attachment.is_some(),
             Layer::StatusEditor => state.status_editor.is_some(),
             Layer::AccountPopover => self.status.popover.is_some(),
@@ -522,8 +527,8 @@ impl App {
     }
 
     /// Keys no field took: the first open layer that takes every key has
-    /// them; else a voice message's volume open has its own, then the
-    /// keyboard's steps through messages, Ctrl+C for the
+    /// them; else Discord's shortcuts (`shortcuts.rs`), a voice message's
+    /// volume open has its own, then the keyboard's steps through messages, Ctrl+C for the
     /// timeline's selection, Escape for the first thing it closes, and
     /// typing and Ctrl+V for the composer.
     pub fn key(&mut self, key: keyboard::Key, modifiers: keyboard::Modifiers) -> Task<Message> {
@@ -540,6 +545,9 @@ impl App {
         let taker = self.layers().find(|layer| layer.takes_keys());
         if let Some(layer) = taker {
             return self.layer_key(layer, &key, named, modifiers);
+        }
+        if let Some(shortcut) = crate::shortcuts::of(&key, modifiers) {
+            return self.shortcut(shortcut);
         }
         if let Some(task) = crate::picker::gifs_key(self, &key, modifiers) {
             return task;
@@ -598,6 +606,20 @@ impl App {
                 self.person.key(named, &mut cx)
             }
             (Layer::Menu, _) => crate::menus::menu_key(self, named),
+            // Ctrl+P again closes the pins.
+            (Layer::HeaderPopover, _)
+                if crate::shortcuts::of(pressed, modifiers)
+                    == Some(crate::shortcuts::Shortcut::Pins) =>
+            {
+                self.shortcut(crate::shortcuts::Shortcut::Pins)
+            }
+            // Ctrl+/ again closes Keyboard Combos.
+            (Layer::Combos, _)
+                if crate::shortcuts::of(pressed, modifiers)
+                    == Some(crate::shortcuts::Shortcut::Combos) =>
+            {
+                self.shut(layer)
+            }
             (Layer::ClipFull, _) => crate::playback::clip_key(self, named),
             (Layer::SwitchVoice, Some(key::Named::Enter)) => {
                 crate::call::update(self, crate::call::Event::Switch(true))
@@ -616,11 +638,15 @@ impl App {
         let first = self.layers().find(|layer| layer.closes_on_escape());
         match first {
             Some(layer) => self.shut(layer),
-            None => {
-                // Then the messages picked with Ctrl.
+            // Shift+Escape marks the server read, as Discord's does.
+            None if self.modifiers.shift() => self.mark_server_read(),
+            // Then the messages picked with Ctrl.
+            None if !self.timeline.picked.is_empty() => {
                 self.timeline.picked.clear();
                 Task::none()
             }
+            // With nothing to close, Escape marks the channel read.
+            None => self.mark_channel_read(),
         }
     }
 
@@ -644,6 +670,10 @@ impl App {
             }
             Layer::FolderColour => {
                 self.folder_colour = None;
+                Task::none()
+            }
+            Layer::Combos => {
+                self.combos = false;
                 Task::none()
             }
             Layer::Mfa => {

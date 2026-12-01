@@ -52,6 +52,9 @@ pub enum Pref {
     TextSize(usize),
     Animate(usize),
     LinkPreviews(bool),
+    /// The composer's spellcheck, and a language it checks, or no longer.
+    Spellcheck(bool),
+    SpellcheckLanguage(backcord_core::spelling::Language, bool),
     Reactions(bool),
     Compact(bool),
     Spoilers(usize),
@@ -246,6 +249,22 @@ impl Settings {
                 let animate = ANIMATES[index.min(2)];
                 prefs.animate = animate;
                 cx.keep("animate", animate);
+            }
+            Pref::Spellcheck(on) => {
+                prefs.spellcheck = Some(on);
+                cx.keep("spellcheck", on);
+                cx.request(Request::Spelling);
+            }
+            Pref::SpellcheckLanguage(language, on) => {
+                let mut chosen = crate::spelling::languages(prefs);
+                chosen.retain(|each| *each != language);
+                if on {
+                    chosen.push(language);
+                }
+                let tags = crate::spelling::tags(&chosen);
+                prefs.spellcheck_languages = Some(tags.clone());
+                cx.keep("spellcheck_languages", tags);
+                cx.request(Request::Spelling);
             }
             Pref::LinkPreviews(on) => {
                 prefs.link_previews = Some(on);

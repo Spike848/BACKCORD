@@ -203,6 +203,41 @@ messages are read, the message at the view's top stays where it is as
 rows change height, new messages come, or the oldest go; sending goes
 back to the newest message.
 
+### Spellcheck
+
+The composer's fields (the channel's, the thread's beside it, a new
+thread's or post's, and an edit's) check what's written, as Discord's text
+areas do (`spelling.rs`, the core's `spelling`). A word a dictionary of the
+languages chosen doesn't know gets a red wavy line under it, but the one the
+caret is at the end of while the field has the keys, as it's still being
+typed. Code, links, mentions, channels, custom emoji, timestamps,
+`:emoji:`, words with digits and words written in capitals are never
+checked; after an apostrophe (`dell'anno`, `c'è`) the word is checked
+alone. The field finds the misspelled words again only as its text or the
+speller changes (`field::Spelling`'s generation and a hash of the text).
+
+A right click puts the caret where it was (unless it's in the selection),
+and the field's menu starts, for a misspelled word under the caret, with up
+to five suggestions, which replace it, and Add to Dictionary; a word added
+offers Remove from Dictionary. Then come Cut, Copy, Paste, Paste as Plain
+Text and Select All, and at the end Discord's Spellcheck checkbox and its
+Languages submenu (English, Italian), which Settings › Messages also has.
+Spellcheck is on unless turned off; unchosen, the languages are English,
+and Italian too where the window is in Italian. They're kept in
+`layout.json` as `spellcheck`, `spellcheck_languages` (`en-US`,
+`it-IT`) and `learned_words`, the words added on this device, as Discord
+keeps its own; nothing goes to Discord.
+
+On Windows the system's spell checker answers (the Spell Checking API,
+`ISpellChecker`, as Chromium and Discord's desktop app use there), for a
+language Windows has one for. Elsewhere, or for a language Windows lacks,
+Hunspell's dictionaries are read with `spellbook`: `en_US` and `it_IT`
+`.aff` and `.dic` in the data folder's `dictionaries` folder, or the
+system's (`/usr/share/hunspell`, `myspell`, under `XDG_DATA_DIRS`). A
+language with neither marks nothing, and the submenu says "No dictionary on
+this device". The speller is made as the window opens or the choice
+changes, and let go of when spellcheck is off.
+
 ### Long messages
 
 Discord takes 2,000 characters in a message, 4,000 with Nitro (not Nitro

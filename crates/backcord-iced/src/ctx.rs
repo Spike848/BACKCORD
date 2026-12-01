@@ -127,6 +127,8 @@ pub struct Open {
 pub enum Request {
     /// Stream Proof's settings changed: its rows and the window again.
     StreamProof,
+    /// The spellcheck's settings changed: its speller made again, or let go.
+    Spelling,
     /// A screen the window opened closes, its own close run.
     Close(Screen),
     /// The menu open, if any, closes.

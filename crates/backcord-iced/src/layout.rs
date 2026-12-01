@@ -216,6 +216,13 @@ pub struct Prefs {
     pub reply_ping: Option<bool>,
     pub strip_tracking: Option<bool>,
     pub share_typing: Option<bool>,
+    /// The composer's spellcheck (on unless turned off), the languages it
+    /// checks by their tags (`en-US`, `it-IT`; unset, English and the
+    /// window's language), and the words added to this device's
+    /// dictionary, as Discord keeps its `learnedWords`.
+    pub spellcheck: Option<bool>,
+    pub spellcheck_languages: Option<Vec<String>>,
+    pub learned_words: Vec<String>,
     pub animate: Animate,
     /// Appearance's profile switches, and nameplates.
     pub nameplates: Option<bool>,

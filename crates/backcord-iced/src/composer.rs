@@ -68,6 +68,8 @@ pub struct Composer {
     /// When this account may send again in the slowed channels it sent in
     /// last, by room; each goes once it's passed.
     pub slow_until: Vec<(String, std::time::Instant)>,
+    /// The fields' spellcheck.
+    pub spelling: crate::spelling::Spelling,
 }
 
 impl Composer {
@@ -597,7 +599,9 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
         field::Event::Gifs => Task::none(),
         field::Event::Menu(at) => {
             let row = MenuRow::new;
-            let mut rows = Vec::new();
+            // A misspelled word's suggestions first, and Spellcheck last.
+            let (mut rows, spelling) = crate::spelling::menu_rows(app, which);
+            let start = rows.len();
             if writing(app.ctx(), which).selection().is_some() {
                 rows.push(row(
                     MenuAct::Field(which, MenuEdit::Cut),
@@ -625,6 +629,10 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
                 backcord_iced_kit::i18n::tr("Select All"),
                 Icon::TextSelect,
             ));
+            if let Some(cut) = rows.get_mut(start).filter(|_| start > 0) {
+                cut.separated = true;
+            }
+            rows.extend(spelling);
             app.win.menu = Some(Menu::new(at, rows).width(crate::menus::FIELD_WIDTH));
             operation::focus(NOBODY)
         }
@@ -1239,6 +1247,8 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     })
     .enabled(look.enabled)
     .markdown()
+    .spelling(&ctx.composer.spelling, theme.danger)
+    .passes(crate::shortcuts::passes)
     .emoji(field_emoji(ctx, &ctx.composer.draft))
     .pastes()
     .tabs(commanding)

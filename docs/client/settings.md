@@ -144,7 +144,9 @@ recording. Each change is kept at once in
   where this account has Manage Messages, or Always, which uncovers text
   and attachment spoilers alike), "Show emoji reactions" (off, the chips
   under messages go; reacting stays in the menu), link previews (hidden ones leave "A card, hidden while link
-  previews are off." where a card was the whole message), long messages
+  previews are off." where a card was the whole message), Spellcheck
+  and, while it's on, its languages (see
+  [Writing](writing.md#spellcheck)), long messages
   folding, boost gems in the member list, sharing that this account types
   (off, the core's typing commands go nowhere), mentioning those replied
   to and tracking taken out of links.

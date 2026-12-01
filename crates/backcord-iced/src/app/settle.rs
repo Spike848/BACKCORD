@@ -222,6 +222,10 @@ impl App {
                         }
                     }
                     Request::StreamProof => tasks.push(self.refresh_stream_proof()),
+                    Request::Spelling => {
+                        let root = self.client.root().to_owned();
+                        self.composer.spelling.follow(&self.layout.prefs, &root);
+                    }
                     Request::TitleBar(system) => {
                         tasks.push(crate::window_bar::choose_title_bar(self, system));
                     }

@@ -236,7 +236,7 @@ slash command, where one may write, is written in the composer
   anyone's, comes off from its row.
   Forward opens Discord's dialog (`forward.rs`): up to five conversations
   the core finds, an optional message, the slowmode warning, Send.
-- The keyboard steps through messages (`timeline/keys.rs`): Alt+Up from the
+- The keyboard steps through messages (`timeline/keys.rs`): Shift+Tab from the
   composer lands on the newest, lit with its hover bar and a 3 px
   marigold edge down its left (`Lanes::keyed`); the arrows, Page
   Up and Down, Home and End step; Enter (or the Menu key, or Shift+F10)
