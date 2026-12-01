@@ -104,7 +104,8 @@ slash command, where one may write, is written in the composer
   Text)". A spoiler's
   picture is blurred under a cover until clicked. Copies at a tile's size
   are made off the window's thread (`pictures::Fitter`) and dropped once
-  no view shows them. On the message under the pointer each picture and
+  no view shows them; while the copy at a new size is made (the window
+  zoomed or resized), the one drawn before stands in, stretched. On the message under the pointer each picture and
   video has Save in its top right corner, and a GIF under the pointer a
   star in its top left (iced's `hover`, so pointing at it costs no
   message) that adds it to the favourite GIFs or takes it out, asking for
@@ -126,7 +127,9 @@ slash command, where one may write, is written in the composer
   room between the bars, a drag moves it, held against its edges, and the
   picture already loaded is drawn larger by the renderer
   (`widgets::Zoomed`), with no copy made at each size, a moving picture
-  held at its first frame. Stepping to another picture fits it again. A right click on a
+  held at its first frame. Zoomed back out, the fitted picture shows at
+  once: the picture itself stands in until its copy at the fitted size is
+  made again, and a moving one goes on from the frame it was at. Stepping to another picture fits it again. A right click on a
   picture or video, there or in the timeline, offers Copy Image, Save
   Image or Video, Copy Link and Open Link, after the message's own rows
   (alone when the message has none).

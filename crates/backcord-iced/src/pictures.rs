@@ -584,7 +584,10 @@ pub struct Fitted {
 /// Copies of the core's pictures at the sizes messages show them at (a
 /// gallery's tiles, a preview narrower than it came, a spoiler's blur),
 /// made on a thread of their own so the window never waits on one, and let
-/// go of once no view shows them; until a copy comes its place shows its
+/// go of once no view shows them. Until a copy comes, a picture the last
+/// view drew at another size (the window zoomed or resized, its box grew
+/// or shrank) is drawn from what that view drew, stretched, so its place
+/// never goes bare for a frame; one drawn for the first time shows its
 /// ground. A copy made comes back as a [`Fitted`].
 pub struct Fitter {
     jobs: std::sync::mpsc::Sender<(FitKey, Arc<Picture>)>,
@@ -595,6 +598,12 @@ pub struct Fitter {
     asked: std::collections::HashSet<FitKey>,
     /// What the view being built shows.
     shown: std::collections::HashSet<FitKey>,
+    /// What each picture was drawn with in the last view, and in the view
+    /// being built: a copy, or the picture itself at its own size
+    /// ([`Fitter::drew`]), by the picture and whether it's cut to cover.
+    /// Handles on what's kept anyway, for one view more.
+    last: HashMap<(usize, bool), (Weak<Picture>, Handle)>,
+    drawn: HashMap<(usize, bool), (Weak<Picture>, Handle)>,
 }
 
 impl Fitter {
@@ -636,12 +645,15 @@ impl Fitter {
             done: HashMap::new(),
             asked: Default::default(),
             shown: Default::default(),
+            last: HashMap::new(),
+            drawn: HashMap::new(),
         };
         (fitter, copies)
     }
 
-    /// `picture` at `width` by `height`, once its copy is made; asks for it
-    /// the first time.
+    /// `picture` at `width` by `height`, once its copy is made, and what
+    /// the last view drew of it until then ([`Fitter::stand_in`]); asks for
+    /// the copy the first time.
     pub fn get(
         &mut self,
         picture: &Arc<Picture>,
@@ -654,13 +666,53 @@ impl Fitter {
         }
         let key = (Arc::as_ptr(picture) as usize, width, height, cover);
         self.shown.insert(key);
-        if let Some((_, handle)) = self.done.get(&key) {
-            return Some(handle.clone());
-        }
-        if self.asked.insert(key) {
-            self.jobs.send((key, picture.clone())).ok();
-        }
-        None
+        let handle = match self.done.get(&key) {
+            Some((_, handle)) => handle.clone(),
+            None => {
+                if self.asked.insert(key) {
+                    self.jobs.send((key, picture.clone())).ok();
+                }
+                self.stand_in(picture, width, height, cover)?
+            }
+        };
+        self.drew(picture, cover, &handle);
+        Some(handle)
+    }
+
+    /// `picture` is drawn with `handle` in the view being built: a copy,
+    /// or the picture itself where it's drawn at its own size, which a
+    /// later view's copy at another size stands in with until it comes.
+    pub fn drew(&mut self, picture: &Arc<Picture>, cover: bool, handle: &Handle) {
+        self.drawn.insert(
+            (Arc::as_ptr(picture) as usize, cover),
+            (Arc::downgrade(picture), handle.clone()),
+        );
+    }
+
+    /// What the last view drew of `picture`, to draw at `width` by
+    /// `height` until its copy comes: of about the same shape, so
+    /// stretching it doesn't show, and no smaller than half the size, so a
+    /// spoiler's blur doesn't stand in for the picture.
+    fn stand_in(
+        &self,
+        picture: &Arc<Picture>,
+        width: u32,
+        height: u32,
+        cover: bool,
+    ) -> Option<Handle> {
+        let key = (Arc::as_ptr(picture) as usize, cover);
+        let (_, handle) = self
+            .drawn
+            .get(&key)
+            .or_else(|| self.last.get(&key))
+            .filter(|(drawn, _)| drawn.strong_count() > 0)?;
+        let (from_width, from_height) = match handle {
+            Handle::Rgba { width, height, .. } => (*width, *height),
+            _ => return None,
+        };
+        let shape = |width: u32, height: u32| width as f32 / height.max(1) as f32;
+        let alike = (shape(from_width, from_height) / shape(width, height) - 1.0).abs() < 0.1;
+        (alike && from_width * 2 >= width && from_height * 2 >= height).then(|| handle.clone())
     }
 
     /// A copy came. One of a picture the core let go of meanwhile, or that
@@ -677,6 +729,8 @@ impl Fitter {
         self.done.clear();
         self.asked.clear();
         self.shown.clear();
+        self.last.clear();
+        self.drawn.clear();
     }
 
     #[cfg(test)]
@@ -711,17 +765,28 @@ impl Fitter {
         }
     }
 
+    /// The size of what the last view drew of `picture`, a copy or the
+    /// picture itself.
+    #[cfg(test)]
+    pub fn last_drawn(&self, picture: &Arc<Picture>, cover: bool) -> Option<(u32, u32)> {
+        match self.last.get(&(Arc::as_ptr(picture) as usize, cover)) {
+            Some((_, Handle::Rgba { width, height, .. })) => Some((*width, *height)),
+            _ => None,
+        }
+    }
+
     /// A view begins: what it shows is noted afresh.
     pub fn begin(&mut self) {
         self.shown.clear();
     }
 
     /// A view was built: copies it didn't show, and those of pictures the
-    /// core let go of, go.
+    /// core let go of, go; what it drew stands in for the next view.
     pub fn end(&mut self) {
         let shown = &self.shown;
         self.done
             .retain(|key, (picture, _)| shown.contains(key) && picture.strong_count() > 0);
+        self.last = std::mem::take(&mut self.drawn);
     }
 }
 
@@ -745,7 +810,12 @@ impl<'a> crate::ctx::Ctx<'a> {
             return None;
         }
         if picture.width == width && picture.height == height {
-            return Some(self.pictures.previews.borrow_mut().get(picture, shared));
+            let handle = self.pictures.previews.borrow_mut().get(picture, shared);
+            self.pictures
+                .fitter
+                .borrow_mut()
+                .drew(picture, cover, &handle);
+            return Some(handle);
         }
         // A large picture drawn smaller is copied on the fitter's thread, so
         // the view never waits on scaling it: its place shows its ground,

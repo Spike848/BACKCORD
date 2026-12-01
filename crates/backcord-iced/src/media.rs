@@ -194,7 +194,8 @@ pub fn coming_size(attachment: &Attachment) -> Size {
 impl<'a> crate::ctx::Ctx<'a> {
     /// A picture in its box: the core's own pixels when it fills the box
     /// at its own size, else a copy at the box's size (made off the window's
-    /// thread, its ground showing until then); a moving one plays.
+    /// thread; until then what the last view drew of it, stretched, or its
+    /// ground for one not drawn before); a moving one plays.
     pub fn shot(self, shot: Shot<'_>) -> Element<'a, Message> {
         let Shot {
             picture,
@@ -263,6 +264,12 @@ impl<'a> crate::ctx::Ctx<'a> {
                     .previews
                     .borrow_mut()
                     .get(picture, crate::pictures::shared);
+                // Drawn at another size later, it stands in until its copy
+                // comes.
+                self.pictures
+                    .fitter
+                    .borrow_mut()
+                    .drew(picture, fit == Fit::Cover, &handle);
                 hidden = at.size() == size && self.pictures.opaque(picture);
                 Pic::new(handle, size).at(at).radius(radius).into()
             }

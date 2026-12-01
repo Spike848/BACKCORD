@@ -383,19 +383,23 @@ impl<'a> View<'a> {
         // the wheel and a click over it to zoom.
         let still = shown
             .filter(|picture| picture.width > 0 && picture.height > 0)
-            .map(|picture| {
-                self.cx
-                    .pictures
+            .filter(|_| zoomed);
+        let (picture, size): (Element<'a, Message>, Size) = match still {
+            Some(picture) => {
+                let pictures = self.cx.pictures;
+                let still = pictures
                     .previews
                     .borrow_mut()
-                    .get(picture, crate::pictures::shared)
-            });
-        let (picture, size): (Element<'a, Message>, Size) = match still {
-            Some(still) if zoomed => {
+                    .get(picture, crate::pictures::shared);
+                // Zoomed back out, the fitted picture shows again at once:
+                // drawn from this one until its copy at the fitted size
+                // comes, and a moving one at the frame it was at.
+                pictures.fitter.borrow_mut().drew(picture, false, &still);
+                pictures.players.keep(picture);
                 let room = backcord_iced_kit::viewer::room(self.cx.look.window);
                 (self.zoomed(Some(still), fitted, room), room)
             }
-            _ => {
+            None => {
                 let shot = self.cx.shot(Shot {
                     fit: Fit::Contain,
                     ground: false,

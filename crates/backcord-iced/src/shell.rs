@@ -281,13 +281,7 @@ impl App {
                 self.shell.frame = size;
                 self.shell.sized = self.shell.sized.wrapping_add(1);
                 self.fit_zoom();
-                let fitted = crate::active_now::active_now_fits(self.ctx());
-                crate::window_bar::fit_window(self);
-                if crate::active_now::active_now_fits(self.ctx()) == fitted {
-                    return crate::window_bar::read_window_state(self);
-                }
-                crate::active_now::active_now_sync(self);
-                Task::batch([crate::window_bar::read_window_state(self), self.ask()])
+                Task::batch([crate::window_bar::read_window_state(self), self.refit()])
             }
             Event::Zoom(key, physical) => self.zoom_key(&key, physical).unwrap_or_else(Task::none),
             Event::ZoomStep(step) => self.zoom_step(step),
@@ -940,18 +934,36 @@ impl App {
         let width = (self.shell.frame.width * level) as u32;
         let height = (self.shell.frame.height * level) as u32;
         let next = zoom::stepped(level, step, zoom::most(width, height, 1.0));
+        let mut refitted = Task::none();
         if (next - level).abs() >= f32::EPSILON {
             self.shell.zoom = next;
-            // The layout gets fewer logical pixels to fill; the next resize
-            // says so exactly.
+            // The layout gets fewer logical pixels to fill, in the same
+            // frame as the new scale: what's laid out by the window's room
+            // follows now, not a frame later.
             self.shell.frame = self.shell.frame * (level / next);
-            crate::window_bar::fit_window(self);
+            refitted = self.refit();
             crate::call::stage::place_videos(self);
             crate::layout::store(self.client.root(), "zoom", next);
         }
         let count = self.shell.zoom_note.map_or(0, |count| count + 1);
         self.shell.zoom_note = Some(count);
-        after(ZOOM_NOTE, Message::Shell(Event::ZoomNoted(count)))
+        Task::batch([
+            refitted,
+            after(ZOOM_NOTE, Message::Shell(Event::ZoomNoted(count))),
+        ])
+    }
+
+    /// The window's room changed, by a resize or a zoom: the room under the
+    /// title bar, and the Activity panel of the Friends screen, which is
+    /// made only while it has room, follow; its pictures are asked for.
+    fn refit(&mut self) -> Task<Message> {
+        let fitted = crate::active_now::active_now_fits(self.ctx());
+        crate::window_bar::fit_window(self);
+        if crate::active_now::active_now_fits(self.ctx()) == fitted {
+            return Task::none();
+        }
+        crate::active_now::active_now_sync(self);
+        self.ask()
     }
 
     /// The first window's size is known: a level kept from a larger

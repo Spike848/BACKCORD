@@ -23,9 +23,10 @@ use crate::{
     widgets::{Renderer, draw_picture},
 };
 
-/// A moving picture on screen: its decoder and the frame showing.
+/// A moving picture on screen: its decoder, made on the first redraw that
+/// finds it in view, and the frame showing.
 pub struct Playing {
-    player: Player,
+    player: Option<Player>,
     frame: Option<Handle>,
 }
 
@@ -62,12 +63,43 @@ impl Players {
         animated
     }
 
-    /// A view was built: the players of what it didn't show go.
+    /// Keeps `picture`'s players, each at the frame it's showing, through
+    /// a view that shows the picture but not them: the picture viewer
+    /// zoomed in, which draws its still, and which zooming back out shows
+    /// playing again at once.
+    pub fn keep(&self, picture: &Arc<CorePicture>) {
+        let at = Arc::as_ptr(picture) as usize;
+        let playing = self.playing.borrow();
+        self.shown
+            .borrow_mut()
+            .extend(playing.keys().filter(|key| key.0 == at));
+    }
+
+    /// A view was built: the players of what it didn't show go. A picture
+    /// it shows at a new size (the window zoomed or resized) keeps the
+    /// frame it was at, stretched, until its player at that size has one,
+    /// so its place never goes bare meanwhile.
     pub fn end(&self) {
         let shown = self.shown.borrow();
-        self.playing
-            .borrow_mut()
-            .retain(|key, _| shown.contains(key));
+        let mut playing = self.playing.borrow_mut();
+        let mut left = Vec::new();
+        playing.retain(|key, entry| {
+            let keep = shown.contains(key);
+            if !keep && let Some(frame) = entry.frame.take() {
+                left.push((key.0, frame));
+            }
+            keep
+        });
+        // The picture is the one that went: its player held it until now,
+        // so no other picture can have its address.
+        for (picture, frame) in left {
+            for key in shown.iter().filter(|key| key.0 == picture) {
+                playing.entry(*key).or_insert_with(|| Playing {
+                    player: None,
+                    frame: Some(frame.clone()),
+                });
+            }
+        }
     }
 
     /// Every player goes.
@@ -235,34 +267,40 @@ impl Animated<'_> {
         }
         let key = self.key();
         let mut playing = self.playing.borrow_mut();
-        let entry = match playing.entry(key) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Playing {
-                player: {
-                    let player = Player::drawn(
-                        &self.picture,
-                        (self.at.width as u32, self.at.height as u32),
-                        self.cover,
-                    )?;
-                    if self.forever {
-                        player.forever()
-                    } else {
-                        player
-                    }
-                },
-                frame: None,
-            }),
-        };
-        if let Some(due) = entry.player.due()
+        let made = playing
+            .get(&key)
+            .is_some_and(|entry| entry.player.is_some());
+        if !made {
+            let player = Player::drawn(
+                &self.picture,
+                (self.at.width as u32, self.at.height as u32),
+                self.cover,
+            )?;
+            let player = if self.forever {
+                player.forever()
+            } else {
+                player
+            };
+            playing
+                .entry(key)
+                .or_insert(Playing {
+                    player: None,
+                    frame: None,
+                })
+                .player = Some(player);
+        }
+        let entry = playing.get_mut(&key)?;
+        let player = entry.player.as_mut()?;
+        if let Some(due) = player.due()
             && due <= now + Duration::from_millis(4)
-            && let Some(rgba) = entry.player.next(due.max(now))
+            && let Some(rgba) = player.next(due.max(now))
         {
             // In the renderer's order and fitted to the size drawn already,
             // so it's copied in one to one.
-            let (width, height) = entry.player.size();
+            let (width, height) = player.size();
             entry.frame = Some(Handle::from_rgba(width, height, rgba));
         }
-        entry.player.due()
+        player.due()
     }
 
     /// The frame showing, or the still until there is one, laid out at
@@ -283,5 +321,64 @@ impl Animated<'_> {
 impl<'a, M: 'a> From<Animated<'a>> for Element<'a, M> {
     fn from(animated: Animated<'a>) -> Self {
         Element::new(animated)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Zoomed or resized, a moving picture drawn at a new size has a new
+    /// player, whose first frame a large picture's thread makes: until it
+    /// comes, the frame the picture was at shows, so it never goes bare.
+    #[test]
+    fn a_moving_picture_at_a_new_size_shows_its_frame_until_its_player_has_one() {
+        let gif = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testing/fixtures/gifs/hello.gif"
+        );
+        let picture = Arc::new(
+            backcord_core::chat::decode_picture_at(std::path::Path::new(gif), 220, 165)
+                .expect("decoded"),
+        );
+        let players = Players::default();
+        let viewport = Rectangle::new(Point::ORIGIN, Size::new(1000.0, 1000.0));
+        let at = |width: f32, height: f32| Rectangle::with_size(Size::new(width, height));
+        let frame = |key: &PlayKey| {
+            players
+                .playing
+                .borrow()
+                .get(key)
+                .and_then(|entry| entry.frame.as_ref().map(Handle::id))
+        };
+        players.begin();
+        let first = players.animated(&picture, at(220.0, 165.0).size(), at(220.0, 165.0), false);
+        players.end();
+        let started = Instant::now();
+        while frame(&first.key()).is_none() {
+            let _ = first.step(Point::ORIGIN, &viewport, Instant::now());
+            assert!(started.elapsed() < Duration::from_secs(2), "a frame came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let shown = frame(&first.key());
+        // A step of the zoom: drawn 231 by 173.
+        players.begin();
+        let zoomed = players.animated(&picture, at(231.0, 173.0).size(), at(231.0, 173.0), false);
+        players.end();
+        assert_eq!(frame(&zoomed.key()), shown, "the frame it was at");
+        assert_eq!(players.keys(), [zoomed.key()], "its old player gone");
+        // Its own player starts, and its first frame replaces that one.
+        let started = Instant::now();
+        while frame(&zoomed.key()) == shown {
+            let _ = zoomed.step(Point::ORIGIN, &viewport, Instant::now());
+            assert!(started.elapsed() < Duration::from_secs(2), "its own came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Kept through views that don't draw it, as the viewer zoomed in.
+        let kept = frame(&zoomed.key());
+        players.begin();
+        players.keep(&picture);
+        players.end();
+        assert_eq!(frame(&zoomed.key()), kept);
     }
 }
