@@ -223,6 +223,7 @@ fn favorite_star<'a>(
 /// Whether a message's attachment `at` is a spoiler not yet uncovered.
 pub fn covered(ctx: crate::ctx::Ctx<'_>, message: &ChatMessage, at: usize) -> bool {
     message.attachments[at].spoiler
+        && !ctx.spoilers_shown()
         && !ctx
             .lanes
             .timeline

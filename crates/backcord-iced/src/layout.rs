@@ -198,6 +198,11 @@ pub struct Prefs {
     pub date_format: Option<i32>,
     pub text_size: Option<i32>,
     pub link_previews: Option<bool>,
+    /// Chat's "Show emoji reactions", and "Show spoiler content": 0 on
+    /// click, 1 on servers this account moderates, 2 always, as Discord's
+    /// `render_spoilers` keeps them.
+    pub reactions: Option<bool>,
+    pub spoilers: u8,
     pub boost_gems: Option<bool>,
     pub reply_ping: Option<bool>,
     pub strip_tracking: Option<bool>,

@@ -113,6 +113,23 @@ pub fn fold_key(item: &str) -> String {
 
 /// What `revealed` holds for a message's attachment shown past its
 /// spoiler's cover.
+/// Whether spoilers in `room` show uncovered, as Settings' "Show spoiler
+/// content" says: always, or on servers where this account may Manage
+/// Messages, as Discord's `IF_MODERATOR` does.
+pub fn spoilers_shown(
+    prefs: &crate::layout::Prefs,
+    app: &backcord_core::application::Application,
+    room: Option<&str>,
+) -> bool {
+    match prefs.spoilers {
+        2 => true,
+        1 => {
+            room.is_some_and(|room| app.may(room, backcord_core::chat::Permission::ManageMessages))
+        }
+        _ => false,
+    }
+}
+
 pub fn reveal_key(item: &str, index: usize) -> String {
     format!("{item}/a{index}")
 }
@@ -325,7 +342,7 @@ pub fn message_content<'a>(
     if let Some(thread) = &message.thread {
         content = content.push(thread_chip(ctx, thread));
     }
-    if !message.reactions.is_empty() {
+    if !message.reactions.is_empty() && ctx.layout.prefs.reactions.unwrap_or(true) {
         content = content.push(
             container(crate::message::reaction_chips::reactions(
                 ctx, index, message,

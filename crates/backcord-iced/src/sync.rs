@@ -688,6 +688,11 @@ impl App {
         );
         let revealed = &self.timeline.revealed;
         let prefs = &self.layout.prefs;
+        let spoilers = crate::message::spoilers_shown(
+            prefs,
+            &self.client.app,
+            self.client.state().selected.as_deref(),
+        );
         let clock = timeline::Clock {
             twelve_hour: prefs.twelve_hour_clock,
             seconds: prefs.clock_seconds,
@@ -703,7 +708,7 @@ impl App {
                 }
                 let message = &messages[index];
                 Arc::new(timeline::body_of(message, mention, ink, muted, |spoiler| {
-                    revealed.contains(&format!("{}/{spoiler}", message.item))
+                    spoilers || revealed.contains(&format!("{}/{spoiler}", message.item))
                 }))
             },
         );

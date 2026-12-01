@@ -659,6 +659,7 @@ ROLES	RUOLI
 ROLES/MEMBERS	RUOLI/MEMBRI
 React to post	Reagisci al post
 Reactions	Reazioni
+Reactions under messages. Hidden, you can still react from a message's menu.	Le reazioni sotto i messaggi. Nascoste, puoi ancora reagire dal menu di un messaggio.
 Reading the picture...	Lettura dell'immagine...
 Reading...	Lettura...
 Recent Members	Membri recenti
@@ -783,6 +784,7 @@ Show avatar decorations	Mostra le decorazioni degli avatar
 Show boost gems	Mostra le gemme dei boost
 Show channels you can't access	Mostra i canali a cui non hai accesso
 Show desktop notifications	Mostra le notifiche sul desktop
+Show emoji reactions	Mostra le reazioni emoji
 Show it	Mostralo
 Show link previews	Mostra le anteprime dei link
 Show me as idle when I'm away	Mostrami come inattivo quando sono via
@@ -795,6 +797,7 @@ Show profile frames	Mostra le cornici del profilo
 Show results	Mostra risultati
 Show seconds	Mostra i secondi
 Show server tags	Mostra i tag dei server
+SHOW SPOILER CONTENT	MOSTRA IL CONTENUTO SPOILER
 Show the code	Mostra il codice
 ShowCode	ShowCode
 Showing	In mostra
@@ -2765,6 +2768,7 @@ all members 	tutti i membri
 Turned	Ha
 Turned 	Ha 
 on 	attivato 
+On click	Al clic
 off 	disattivato 
 Detected by rule	Rilevato dalla regola
 Detected by rule 	Rilevato dalla regola 
@@ -3266,6 +3270,7 @@ new role	nuovo ruolo
 Discord didn't send the role's members: {}	Discord non ha inviato i membri del ruolo: {}
 Discord friend	Amico su Discord
 On Discord	Su Discord
+On servers I moderate	Nei server che modero
 Could not start the DM: {}	Impossibile avviare il messaggio diretto: {}
 Could not send or accept the friend request: {}	Impossibile inviare o accettare la richiesta di amicizia: {}
 Could not remove the friend request: {}	Impossibile rimuovere la richiesta di amicizia: {}

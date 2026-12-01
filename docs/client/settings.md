@@ -135,7 +135,10 @@ recording. Each change is kept at once in
 - Messages: a message as the clock and text size show it; the text size
   (which the timeline's text takes), the clock and its seconds, the date's
   order (message times are worked out again for each), when GIFs and emoji
-  play, link previews (hidden ones leave "A card, hidden while link
+  play, Discord's "Show spoiler content" (On click, On servers I moderate,
+  where this account has Manage Messages, or Always, which uncovers text
+  and attachment spoilers alike), "Show emoji reactions" (off, the chips
+  under messages go; reacting stays in the menu), link previews (hidden ones leave "A card, hidden while link
   previews are off." where a card was the whole message), long messages
   folding, boost gems in the member list, sharing that this account types
   (off, the core's typing commands go nowhere), mentioning those replied

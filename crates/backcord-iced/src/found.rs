@@ -53,12 +53,13 @@ pub fn found_marked(
     words: &backcord_core::search_words::Words,
 ) -> Found {
     let revealed = &app.timeline.revealed;
+    let spoilers = app.spoilers_shown();
     let mut body = crate::timeline::body_of(
         &message,
         crate::theme::rgb(app.theme.mention),
         crate::theme::rgb(app.theme.text),
         crate::theme::rgb(app.theme.muted),
-        |spoiler| revealed.contains(&format!("{}/{spoiler}", message.item)),
+        |spoiler| spoilers || revealed.contains(&format!("{}/{spoiler}", message.item)),
     );
     crate::markdown::highlight(&mut body.body, words);
     let now = backcord_core::clock::now_ms() / 1000;
@@ -135,7 +136,7 @@ pub fn found_view<'a>(
             let shot = ctx.shot(
                 Shot::new(attachment.preview.as_ref(), cell.size())
                     .radius(crate::message::PICTURE_RADIUS)
-                    .covered(attachment.spoiler),
+                    .covered(attachment.spoiler && !ctx.spoilers_shown()),
             );
             let shot: Element<'a, Message> = if attachment.video && !attachment.spoiler {
                 stack![

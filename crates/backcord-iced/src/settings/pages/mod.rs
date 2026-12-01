@@ -50,6 +50,8 @@ pub enum Pref {
     TextSize(usize),
     Animate(usize),
     LinkPreviews(bool),
+    Reactions(bool),
+    Spoilers(usize),
     CollapseLong(bool),
     BoostGems(bool),
     ShareTyping(bool),
@@ -242,6 +244,17 @@ impl Settings {
             Pref::LinkPreviews(on) => {
                 prefs.link_previews = Some(on);
                 cx.keep("link_previews", on);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::Reactions(on) => {
+                prefs.reactions = Some(on);
+                cx.keep("reactions", on);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::Spoilers(index) => {
+                let spoilers = index.min(2) as u8;
+                prefs.spoilers = spoilers;
+                cx.keep("spoilers", spoilers);
                 cx.request(Request::Changed(Shown::Rows));
             }
             Pref::CollapseLong(on) => {

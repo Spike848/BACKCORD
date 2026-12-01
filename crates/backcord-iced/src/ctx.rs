@@ -229,6 +229,13 @@ pub struct Cx<'a> {
     pub dirty: &'a mut bool,
 }
 
+impl Ctx<'_> {
+    /// [`crate::message::spoilers_shown`] in the open room.
+    pub fn spoilers_shown(self) -> bool {
+        crate::message::spoilers_shown(&self.layout.prefs, self.app, self.state.selected.as_deref())
+    }
+}
+
 impl Cx<'_> {
     pub fn state(&self) -> &AppState {
         self.client.state()
