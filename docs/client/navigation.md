@@ -112,8 +112,11 @@ More (Permissions Viewer, Cancella tutto, Export Chat, View Icon and
 Banner, Copy link and ID) folded between. A server's
 menu mutes it (for a time, in a submenu, or until it's turned back on
 with a click on the row itself) or unmutes it, saying until when; its
-Notification settings' submenu picks the level and ticks Suppress
-@everyone and @here and Suppress all role @mentions; Hide muted channels
+Notification settings' submenu picks the level (@mentions + Unreads
+among them) and ticks Suppress @everyone and @here, Suppress all role
+@mentions, Suppress Highlights, Mute New Events and Mobile Push
+Notifications, and a click on the row itself opens the Notification
+Settings dialog ([dialogs](dialogs.md)); Hide muted channels
 and Show all channels are boxes ticked in place. A channel's or category's
 mutes it the same way and picks its level (or its category's or server's
 default, named under it); the header's bell opens the open channel's

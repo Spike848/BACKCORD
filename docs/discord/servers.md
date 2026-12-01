@@ -185,6 +185,9 @@ body of `max_age`, in seconds or 0 for good, `max_uses`, 0 for any number,
 and `temporary`, true when Grant temporary membership is on (off at
 first), which has Discord kick those who join with it when they
 disconnect unless they were given a role; the answer's `code` makes `https://discord.gg/{code}`.
+A voice channel's dialog also has Invite a Guest, which sends `"flags": 1`
+(`GUEST`): those who join with it are kicked when they leave the voice
+channel and see no other channel. Discord refuses it elsewhere.
 The dialog asks for one at once with the defaults of Discord's dialog,
 7 days and any number of uses, and makes another when asked with its
 other choices. Discord answers 204, with no invite, when a server paused

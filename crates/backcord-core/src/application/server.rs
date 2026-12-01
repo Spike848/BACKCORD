@@ -9,7 +9,6 @@ use crate::chat::{
     ServerPreview, ServerRole, TagServerAnswer,
 };
 
-#[cfg(feature = "discord")]
 use crate::chat::NotifyLevel;
 #[cfg(feature = "discord")]
 use backcord_discord::{marked::MarkedServer, notifications::Level, ready::permission};
@@ -30,6 +29,17 @@ fn level(level: Level) -> NotifyLevel {
         Level::All => NotifyLevel::All,
         Level::Mentions => NotifyLevel::Mentions,
         Level::Nothing => NotifyLevel::Nothing,
+    }
+}
+
+/// A server's or override's own level, "@mentions + Unreads" where its
+/// flags say so.
+#[cfg(feature = "discord")]
+fn own_level(own: Option<Level>, hybrid: bool) -> Option<NotifyLevel> {
+    if hybrid {
+        Some(NotifyLevel::Hybrid)
+    } else {
+        own.map(level)
     }
 }
 
@@ -230,7 +240,8 @@ impl Application {
         if let Some((server, channel, _)) = self.discord_place(place) {
             let settings = &server.marks.notifications;
             let now = crate::clock::now_ms();
-            let server_level = settings.level.unwrap_or(server.default_level);
+            let server_level = own_level(settings.level, settings.hybrid())
+                .unwrap_or_else(|| level(server.default_level));
             // A thread's are its own, from this account's thread member;
             // without a level of its own it notifies as its channel does.
             if let Some(known) = channel.and_then(|channel| server.server.channel(channel))
@@ -241,7 +252,7 @@ impl Application {
                     .as_deref()
                     .map(|parent| discord::room_id(&server.id, parent))
                     .and_then(|parent| self.notifications(&parent))
-                    .map_or(level(server_level), |parent| {
+                    .map_or(server_level, |parent| {
                         parent.level.unwrap_or(parent.inherited)
                     });
                 return Some(Notifications {
@@ -261,19 +272,20 @@ impl Application {
                         .find(|known| known.id == channel)
                         .and_then(|known| known.parent.as_deref());
                     let inherited = category
-                        .and_then(|category| settings.of(category).level)
+                        .map(|category| settings.of(category))
+                        .and_then(|category| own_level(category.level, category.hybrid()))
                         .unwrap_or(server_level);
                     Notifications {
                         muted: own.mute.active(now),
                         muted_until: own.mute.until.filter(|_| own.mute.active(now)),
-                        level: own.level.map(level),
-                        inherited: level(inherited),
+                        level: own_level(own.level, own.hybrid()),
+                        inherited,
                     }
                 }
                 None => Notifications {
                     muted: settings.mute.active(now),
                     muted_until: settings.mute.until.filter(|_| settings.mute.active(now)),
-                    level: settings.level.map(level),
+                    level: own_level(settings.level, settings.hybrid()),
                     inherited: level(server.default_level),
                 },
             });
@@ -312,6 +324,9 @@ impl Application {
                 suppress_roles: settings.suppress_roles,
                 hide_muted: settings.hide_muted_channels,
                 show_all: known.community.then_some(!settings.follows_only()),
+                suppress_highlights: settings.suppress_highlights,
+                mute_events: settings.mute_events,
+                mobile_push: settings.mobile_push,
             });
         }
         let _ = own;
@@ -332,6 +347,9 @@ impl Application {
             NotificationChange::HideMuted(_)
                 | NotificationChange::SuppressEveryone(_)
                 | NotificationChange::SuppressRoles(_)
+                | NotificationChange::SuppressHighlights(_)
+                | NotificationChange::MuteEvents(_)
+                | NotificationChange::MobilePush(_)
         );
         let known = discord::parse_room(&place)
             .filter(|(guild, _)| *guild != discord::DM_GUILD)
@@ -343,7 +361,7 @@ impl Application {
             let ours = matches!(
                 change,
                 NotificationChange::Mute(_) | NotificationChange::Level(Some(_))
-            );
+            ) && change != NotificationChange::Level(Some(NotifyLevel::Hybrid));
             if !(joined && ours && self.state.discord_online) {
                 return vec![];
             }
@@ -354,14 +372,45 @@ impl Application {
                 },
             ))];
         }
+        let channel_only = change == NotificationChange::Clear;
         match known {
-            Some(server) if self.state.discord_online && (server || !server_only) => {
+            Some(server)
+                if self.state.discord_online
+                    && (server || !server_only)
+                    && !(server && channel_only) =>
+            {
+                let flags = self.notification_flags(&place, change);
                 vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::Notifications { place, change },
+                    DiscordCommand::Notifications {
+                        place,
+                        change,
+                        flags,
+                    },
                 ))]
             }
             _ => vec![],
         }
+    }
+
+    /// The server's or override's flags to write with a change of level or
+    /// an override taken off: unreads on every message for "@mentions +
+    /// Unreads", else neither unread flag, the rest as they are.
+    fn notification_flags(&self, place: &str, change: NotificationChange) -> Option<u64> {
+        let hybrid = match change {
+            NotificationChange::Level(level) => level == Some(NotifyLevel::Hybrid),
+            NotificationChange::Clear => false,
+            _ => return None,
+        };
+        #[cfg(feature = "discord")]
+        if let Some((server, channel, _)) = self.discord_place(place) {
+            let settings = &server.marks.notifications;
+            return Some(match channel {
+                Some(channel) => settings.of(channel).preset_flags(hybrid),
+                None => settings.preset_flags(hybrid),
+            });
+        }
+        let _ = (place, hybrid);
+        None
     }
 
     /// Asks Discord what a server's card shows, for the card an emoji of it

@@ -249,9 +249,12 @@
 // /users/@me/guilds/settings changes several servers' at once, as Discord's
 // client pins a channel to the top with its override's flags. POST
 // /channels/{id}/invites makes an invite to a channel of "Server" or of a
-// `--servers` filler, which @everyone may, as on Discord, and GET
+// `--servers` filler, which @everyone may, as on Discord, a guest invite
+// (`flags` 1) only to a voice channel, and GET
 // /_control/invites lists them, each with the location its
-// X-Context-Properties named, as Invite to Server's does.
+// X-Context-Properties named, as Invite to Server's does. GET
+// /channels/{id}/invites lists a channel's, with Manage Channels, and GET
+// /channels/{id}/webhooks its webhooks, with Manage Webhooks.
 // Alice's Crew role may manage channels: POST /guilds/{id}/channels makes a
 // channel or category in "Server", and GET, PATCH and DELETE /channels/{id}
 // read, change and delete one, each with its CHANNEL_ event. Deleting a
@@ -597,7 +600,10 @@ const wireRelationship = (id: string, type: number) => ({
 // category's override, whose flags pin a channel to the top of her list
 // (FAVORITED, 1 << 11) and follow it (OPT_IN_ENABLED, 1 << 12), and the
 // server's own flags, which list only the channels she follows
-// (OPT_IN_CHANNELS_ON, 1 << 14) in a Community server; POST /_control/guild
+// (OPT_IN_CHANNELS_ON, 1 << 14) in a Community server, or mark it unread on
+// every message (UNREADS_ALL_MESSAGES, 1 << 11, a channel's 1 << 10), as
+// "@mentions + Unreads" does, and her highlights, new events and mobile
+// push switches; POST /_control/guild
 // `{"features": ["COMMUNITY"]}` makes "Server" one. PATCH
 // /users/@me/guilds/{id}/settings changes them, or PATCH
 // /users/@me/guilds/settings several servers' at once.
@@ -612,6 +618,9 @@ type GuildSettings = {
   hide_muted_channels: boolean;
   overrides: Map<string, ChannelOverride>;
   flags: number;
+  mobile_push: boolean;
+  mute_scheduled_events: boolean;
+  notify_highlights: number;
 };
 const guildSettings = new Map<string, GuildSettings>();
 const settingsOf = (guild: string) => {
@@ -627,6 +636,9 @@ const settingsOf = (guild: string) => {
       hide_muted_channels: false,
       overrides: new Map(),
       flags: 0,
+      mobile_push: true,
+      mute_scheduled_events: false,
+      notify_highlights: 0,
     };
     guildSettings.set(guild, settings);
   }
@@ -642,9 +654,9 @@ const wireGuildSettings = (guild: string) => {
     suppress_everyone: settings.suppress_everyone,
     suppress_roles: settings.suppress_roles,
     hide_muted_channels: settings.hide_muted_channels,
-    mobile_push: true,
-    mute_scheduled_events: false,
-    notify_highlights: 0,
+    mobile_push: settings.mobile_push,
+    mute_scheduled_events: settings.mute_scheduled_events,
+    notify_highlights: settings.notify_highlights,
     flags: settings.flags,
     version: 1,
     channel_overrides: [...settings.overrides].map(([channel_id, override]) => ({ channel_id, ...override })),
@@ -6945,6 +6957,11 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (!aliceMay(29)) return json({ message: "Missing Permissions", code: 50013 }, 403);
     return json(webhooks);
   }
+  if ((m = path.match(/^\/channels\/(\d+)\/webhooks$/)) && method === "GET") {
+    if (!aliceMay(29)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    if (!guildChannels().some((channel) => channel.id === m![1])) return notFound("Unknown Channel", 10003);
+    return json(webhooks.filter((hook) => hook.channel_id === m![1]));
+  }
   if (((m = path.match(/^\/channels\/(\d+)\/webhooks$/)) && method === "POST") || ((m = path.match(/^\/webhooks\/(\d+)$/)) && (method === "PATCH" || method === "DELETE"))) {
     if (!aliceMay(29)) return json({ message: "Missing Permissions", code: 50013 }, 403);
     const body: any = method === "DELETE" ? {} : await req.json().catch(() => ({}));
@@ -7107,6 +7124,13 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
     if (!aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
     return json(serverInvites());
+  }
+  // A channel's, as Invites in its settings lists them, with Manage
+  // Channels: those made to it.
+  if ((m = path.match(/^\/channels\/(\d+)\/invites$/)) && method === "GET") {
+    if (!guildChannels().some((channel) => channel.id === m![1])) return notFound("Unknown Channel", 10003);
+    if (!aliceMay(4)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    return json(serverInvites().filter((invite: any) => invite.channel.id === m![1]));
   }
   if ((m = path.match(/^\/invites\/([\w-]+)$/)) && method === "DELETE") {
     const code = m[1]!;
@@ -8878,7 +8902,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   const knownGuild = (guild: string) => guild === GUILD || fillers.some((filler) => filler.id === guild) || !!world?.byId.has(guild);
   const changeGuildSettings = (guild: string, body: any) => {
     const settings = settingsOf(guild);
-    for (const key of ["muted", "message_notifications", "suppress_everyone", "suppress_roles", "hide_muted_channels", "flags"] as const) {
+    for (const key of ["muted", "message_notifications", "suppress_everyone", "suppress_roles", "hide_muted_channels", "flags", "mobile_push", "mute_scheduled_events", "notify_highlights"] as const) {
       if (key in body) (settings as any)[key] = body[key];
     }
     if ("mute_config" in body) settings.mute_config = body.mute_config;
@@ -9311,6 +9335,11 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     }
     const maxAge = body.max_age ?? 86400;
     const maxUses = body.max_uses ?? 0;
+    // Only IS_GUEST_INVITE may be asked for here, and only to a voice channel.
+    const flags = body.flags ?? 0;
+    if (flags !== 0 && (flags !== 1 || channel.type !== 2)) {
+      return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    }
     if (!Number.isInteger(maxAge) || maxAge < 0 || maxAge > 5184000 || !Number.isInteger(maxUses) || maxUses < 0 || maxUses > 100) {
       return json({ message: "Invalid Form Body", code: 50035 }, 400);
     }
@@ -9329,6 +9358,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       uses: 0,
       max_uses: maxUses,
       temporary: body.temporary === true,
+      flags,
     };
     invites.push({ ...invite, location: where() });
     const { guild: _, channel: wire, ...rest } = invite;

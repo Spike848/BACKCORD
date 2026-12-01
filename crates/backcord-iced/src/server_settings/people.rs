@@ -25,7 +25,7 @@ use super::{Drop, Event as Settings, Screen, message, moderation, roles::role_co
 use crate::{
     app::Message,
     controls::{self, Kind, action},
-    ctx::{Cx, Request},
+    ctx::{Ctx, Cx, Request},
     dialog,
     elide::elide,
     fonts::{BOLD, SEMIBOLD},
@@ -762,15 +762,7 @@ impl<'a> View<'a> {
         if page.invites.is_empty() {
             return parts.into();
         }
-        let headings = columns(
-            INVITE_COLUMNS
-                .iter()
-                .map(|(words, share)| {
-                    heading(theme, backcord_iced_kit::i18n::tr(words), 12, *share)
-                })
-                .collect(),
-            Space::new().width(BUTTON).into(),
-        );
+        let headings = invite_headings(theme);
         let roles = app.server_roles(&core.server);
         let alpha = if paused { PAUSED } else { 1.0 };
         let list = column(
@@ -789,99 +781,129 @@ impl<'a> View<'a> {
             .into()
     }
 
-    /// An invite: who made it and to where, its code, uses, countdown and
-    /// roles, `alpha` of it showing; the pointer on it shows its X.
     fn invite_row(
         self,
         listed: &'a backcord_core::chat::ServerInvite,
         roles: &[ServerRole],
         alpha: f32,
     ) -> Element<'a, Message> {
-        let theme = self.cx.look.theme;
-        let ink = |colour: Color| faded(colour, alpha);
-        // Discord's list names the inviter by their username.
-        let (inviter, avatar) = listed.inviter.as_ref().map_or(("", ""), |inviter| {
-            (
-                inviter.username.as_deref().unwrap_or(&inviter.name),
-                inviter.avatar.as_str(),
-            )
-        });
-        let expires = listed.expires;
-        let uses = if listed.max_uses > 0 {
-            format!("{}/{}", listed.uses, listed.max_uses)
-        } else {
-            listed.uses.to_string()
-        };
-        let who = row![
-            self.cx.avatar(
-                Some(avatar).filter(|url| !url.is_empty()),
-                inviter,
-                INVITE_AVATAR,
-                INVITE_AVATAR / 2.0,
-                alpha,
-            ),
-            container(
-                column![
-                    elide(inviter)
-                        .size(16)
-                        .font(SEMIBOLD)
-                        .color(ink(theme.text)),
-                    elide(listed.channel.as_str())
-                        .size(14)
-                        .color(ink(theme.secondary)),
-                ]
-                .spacing(1)
-            )
-            .width(Length::Fill)
-            .clip(true),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-        let cells = vec![
-            container(who)
-                .width(Length::FillPortion(INVITE_COLUMNS[0].1))
-                .into(),
-            cell(
-                listed.code.as_str(),
-                14,
-                ink(theme.text),
-                INVITE_COLUMNS[1].1,
-            ),
-            cell(uses, 14, ink(theme.text), INVITE_COLUMNS[2].1),
-            // It counts down by itself, each second: no message, no view.
-            container(
-                crate::widgets::live_text(std::time::Duration::from_secs(1), move || {
-                    countdown(expires, clock::now_ms() / 1000)
-                })
-                .size(14)
-                .color(ink(theme.text)),
-            )
-            .width(Length::FillPortion(INVITE_COLUMNS[3].1))
+        invite_row(
+            self.cx,
+            listed,
+            roles,
+            alpha,
+            invite(InviteInput::Revoke(listed.code.clone())),
+        )
+    }
+}
+
+/// Invites' column headings.
+pub(crate) fn invite_headings<'a>(theme: &Theme) -> Element<'a, Message> {
+    columns(
+        INVITE_COLUMNS
+            .iter()
+            .map(|(words, share)| heading(theme, backcord_iced_kit::i18n::tr(words), 12, *share))
+            .collect(),
+        Space::new().width(BUTTON).into(),
+    )
+}
+
+/// An invite: who made it and to where, its code, uses, countdown and
+/// roles, `alpha` of it showing; the pointer on it shows its X, which
+/// sends `revoke`. A server's Invites and a channel's list them so.
+pub(crate) fn invite_row<'a>(
+    cx: Ctx<'a>,
+    listed: &'a backcord_core::chat::ServerInvite,
+    roles: &[ServerRole],
+    alpha: f32,
+    revoke: Message,
+) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    let ink = |colour: Color| faded(colour, alpha);
+    // Discord's list names the inviter by their username.
+    let (inviter, avatar) = listed.inviter.as_ref().map_or(("", ""), |inviter| {
+        (
+            inviter.username.as_deref().unwrap_or(&inviter.name),
+            inviter.avatar.as_str(),
+        )
+    });
+    let expires = listed.expires;
+    let uses = if listed.max_uses > 0 {
+        format!("{}/{}", listed.uses, listed.max_uses)
+    } else {
+        listed.uses.to_string()
+    };
+    let who = row![
+        cx.avatar(
+            Some(avatar).filter(|url| !url.is_empty()),
+            inviter,
+            INVITE_AVATAR,
+            INVITE_AVATAR / 2.0,
+            alpha,
+        ),
+        container(
+            column![
+                elide(inviter)
+                    .size(16)
+                    .font(SEMIBOLD)
+                    .color(ink(theme.text)),
+                elide(listed.channel.as_str())
+                    .size(14)
+                    .color(ink(theme.secondary)),
+            ]
+            .spacing(1)
+        )
+        .width(Length::Fill)
+        .clip(true),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+    let cells = vec![
+        container(who)
+            .width(Length::FillPortion(INVITE_COLUMNS[0].1))
+            .into(),
+        cell(
+            listed.code.as_str(),
+            14,
+            ink(theme.text),
+            INVITE_COLUMNS[1].1,
+        ),
+        cell(uses, 14, ink(theme.text), INVITE_COLUMNS[2].1),
+        // It counts down by itself, each second: no message, no view.
+        container(
+            crate::widgets::live_text(std::time::Duration::from_secs(1), move || {
+                countdown(expires, clock::now_ms() / 1000)
+            })
+            .size(14)
+            .color(ink(theme.text)),
+        )
+        .width(Length::FillPortion(INVITE_COLUMNS[3].1))
+        .clip(true)
+        .into(),
+        container(role_chip(theme, &listed.roles, roles, alpha))
+            .width(Length::FillPortion(INVITE_COLUMNS[4].1))
             .clip(true)
             .into(),
-            container(role_chip(theme, &listed.roles, roles, alpha))
-                .width(Length::FillPortion(INVITE_COLUMNS[4].1))
-                .clip(true)
-                .into(),
-        ];
-        let base = container(columns(cells, Space::new().width(BUTTON).into()))
-            .center_y(ROW)
-            .width(Length::Fill);
-        let remove = self.cx.look.face_button(
-            self.cx.look.glyph(Icon::X, BUTTON_GLYPH, theme.danger),
-            BUTTON,
-            backcord_iced_kit::i18n::tr("Remove"),
-            invite(InviteInput::Revoke(listed.code.clone())),
-        );
-        let wash = theme.wash(0.06);
-        let over = container(remove)
-            .padding([0, 8])
-            .align_right(Length::Fill)
-            .center_y(ROW)
-            .style(move |_| rounded(wash, 6));
-        Hover::new(base, over).into()
-    }
+    ];
+    let base = container(columns(cells, Space::new().width(BUTTON).into()))
+        .center_y(ROW)
+        .width(Length::Fill);
+    let remove = cx.look.face_button(
+        cx.look.glyph(Icon::X, BUTTON_GLYPH, theme.danger),
+        BUTTON,
+        backcord_iced_kit::i18n::tr("Remove"),
+        revoke,
+    );
+    let wash = theme.wash(0.06);
+    let over = container(remove)
+        .padding([0, 8])
+        .align_right(Length::Fill)
+        .center_y(ROW)
+        .style(move |_| rounded(wash, 6));
+    Hover::new(base, over).into()
+}
 
+impl<'a> View<'a> {
     /// Security Actions: how long to pause for, whether invites, DMs or
     /// both, and Save once something changed.
     pub(super) fn security_dialog(

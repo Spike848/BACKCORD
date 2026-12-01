@@ -78,7 +78,7 @@ fn changes(app: &mut App) -> Vec<(String, NotificationChange)> {
     std::mem::take(&mut app.client.sent)
         .into_iter()
         .filter_map(|command| match command {
-            Command::Discord(DiscordCommand::Notifications { place, change }) => {
+            Command::Discord(DiscordCommand::Notifications { place, change, .. }) => {
                 Some((place, change))
             }
             _ => None,
@@ -163,10 +163,14 @@ fn a_servers_menu_shows_and_changes_its_notifications() {
         submenu(&app, "Notification settings"),
         [
             ("All messages".into(), Check::None),
+            ("@mentions + Unreads".into(), Check::None),
             ("Only @mentions".into(), Check::Current),
             ("Nothing".into(), Check::None),
             ("Suppress @everyone and @here".into(), Check::Box(false)),
             ("Suppress all role @mentions".into(), Check::Box(true)),
+            ("Suppress Highlights".into(), Check::Box(false)),
+            ("Mute New Events".into(), Check::Box(false)),
+            ("Mobile Push Notifications".into(), Check::Box(true)),
         ]
     );
 
@@ -192,19 +196,20 @@ fn a_servers_menu_shows_and_changes_its_notifications() {
     );
 
     // A level, then a switch, which turns over and keeps the menu open, as
-    // Hide muted channels does in the menu itself.
+    // Hide muted channels does in the menu itself. The pointer opens the
+    // submenu.
     let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(100.0, 100.0), false);
-    let _ = app.update(Message::Menu(crate::menus::Event::Choose(3)));
+    let _ = app.update(Message::Menu(crate::menus::Event::Light(3)));
     assert_eq!(app.win.menu.as_ref().and_then(|menu| menu.sub), Some(3));
-    let _ = app.update(Message::Menu(crate::menus::Event::SubChoose(4)));
+    let _ = app.update(Message::Menu(crate::menus::Event::SubChoose(5)));
     assert_eq!(
-        submenu(&app, "Notification settings")[4].1,
+        submenu(&app, "Notification settings")[5].1,
         Check::Box(false)
     );
     let _ = app.update(Message::Menu(crate::menus::Event::Choose(4)));
     assert_eq!(rows(&app)[4].2, Check::Box(false));
-    let _ = app.update(Message::Menu(crate::menus::Event::Choose(3)));
-    let _ = app.update(Message::Menu(crate::menus::Event::SubChoose(2)));
+    let _ = app.update(Message::Menu(crate::menus::Event::Light(3)));
+    let _ = app.update(Message::Menu(crate::menus::Event::SubChoose(3)));
     assert!(app.win.menu.is_none());
     assert_eq!(
         changes(&mut app),
@@ -269,6 +274,82 @@ fn a_servers_menu_shows_and_changes_its_notifications() {
 }
 
 #[test]
+fn notification_settings_open_from_the_servers_menu_as_a_dialog() {
+    use backcord_core::backcord_discord::notifications::{Level, Override};
+    // Talk has a level of its own.
+    let (mut app, _folder) = discord_server(0, |_, marks| {
+        std::sync::Arc::make_mut(&mut marks.notifications)
+            .overrides
+            .insert(
+                "4".into(),
+                Override {
+                    level: Some(Level::All),
+                    ..Default::default()
+                },
+            );
+    });
+    open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    let at = index(&app, "Notification settings");
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(at)));
+    assert!(app.win.menu.is_none());
+    assert_eq!(
+        app.client.state().notification_settings.as_deref(),
+        Some(SERVER)
+    );
+    for words in [
+        "Notification Settings",
+        "@mentions + Unreads",
+        "Suppress Highlights",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    // The rest scrolls into view, with Talk's override.
+    for words in [
+        "Mute New Events",
+        "Mobile Push Notifications",
+        "NOTIFICATION OVERRIDES",
+        "Select a channel or category",
+        "Channel or Category",
+        "Mentions + Unreads",
+        "TALK",
+        "2 channels",
+    ] {
+        assert!(super::present(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("@mentions + Unreads").expect("the level");
+    });
+    assert_eq!(
+        changes(&mut app),
+        [(
+            SERVER.into(),
+            NotificationChange::Level(Some(NotifyLevel::Hybrid))
+        )]
+    );
+    // A channel added takes the level it follows as its own; one taken
+    // off has its own cleared.
+    let _ = app.update(Message::ServerDialog(
+        crate::server_dialogs::Event::NotifyAdd(GENERAL.into()),
+    ));
+    let _ = app.update(Message::ServerDialog(crate::server_dialogs::Event::Notify(
+        TALK.into(),
+        NotificationChange::Clear,
+    )));
+    assert_eq!(
+        changes(&mut app),
+        [
+            (
+                GENERAL.into(),
+                NotificationChange::Level(Some(NotifyLevel::All))
+            ),
+            (TALK.into(), NotificationChange::Clear),
+        ]
+    );
+    key(&mut app, key::Named::Escape);
+    assert!(app.client.state().notification_settings.is_none());
+}
+
+#[test]
 fn the_bell_and_a_channels_menu_offer_the_same_notification_choices() {
     let (mut app, _folder) = discord_server(0, |_, _| {});
     app.client
@@ -285,12 +366,13 @@ fn the_bell_and_a_channels_menu_offer_the_same_notification_choices() {
             row("Mute channel", "", Check::None),
             row("Use category default", "Only @mentions", Check::Current),
             row("All messages", "", Check::None),
+            row("@mentions + Unreads", "", Check::None),
             row("Only @mentions", "", Check::None),
             row("Nothing", "", Check::None),
         ]
     );
     assert_eq!(submenu(&app, "Mute channel").len(), MUTE_TIMES.len());
-    let _ = app.update(Message::Menu(crate::menus::Event::Choose(3)));
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(4)));
     assert_eq!(
         changes(&mut app),
         [(
@@ -303,7 +385,7 @@ fn the_bell_and_a_channels_menu_offer_the_same_notification_choices() {
     open_place(&mut app, GENERAL, Point::new(100.0, 100.0), false);
     let at = index(&app, "Notification settings");
     assert_eq!(rows(&app)[at].1, "Only @mentions");
-    assert_eq!(submenu(&app, "Notification settings").len(), 4);
+    assert_eq!(submenu(&app, "Notification settings").len(), 5);
     assert!(labels(&app).contains(&"Mute channel".to_owned()));
 
     // A category's says what it is.

@@ -681,6 +681,14 @@ that changed, as Discord's client sends them.
 Names are 1 to 100 characters, a text channel's lower case with dashes
 for spaces, and topics up to 1024, checked before asking.
 
+With Manage Channels, a channel (not a category) also has Invites: its
+active invites, `GET /channels/{id}/invites`, with the server's Invites
+rows, each revoked with `DELETE /invites/{code}` (asking for two-factor
+when the server wants it), and the list read again. With Manage Webhooks,
+a text channel has Integrations: the server's Webhooks page for the
+channel's own, `GET /channels/{id}/webhooks`, New Webhook making one in
+it, each changed or deleted as the server's are.
+
 Permissions is Discord's Channel Permissions page:
 
 - **Sync notice.** A channel in a category whose permissions this account

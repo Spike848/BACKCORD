@@ -203,6 +203,76 @@ fn a_voice_channels_overview_sets_its_limit_bitrate_quality_and_region() {
 }
 
 #[test]
+fn a_channels_invites_and_webhooks_have_tabs_of_their_own() {
+    use backcord_core::chat::{Command, DiscordCommand, RoleMember, ServerInvite};
+    let (mut app, _folder) = discord_server(
+        permission::MANAGE_CHANNELS | permission::MANAGE_WEBHOOKS,
+        |_, _| {},
+    );
+    open(&mut app);
+    let sent = |app: &mut App| -> Vec<String> {
+        std::mem::take(&mut app.client.sent)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Discord(DiscordCommand::ChannelInvites { room, revoke }) => {
+                    Some(format!("invites {room} {revoke:?}"))
+                }
+                Command::Discord(DiscordCommand::ChannelWebhooks { room, action }) => {
+                    Some(format!("webhooks {room} {}", action.is_some()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let _ = sent(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Invites").expect("Invites");
+    });
+    assert_eq!(sent(&mut app), [format!("invites {GENERAL} None")]);
+    assert!(shows(&app, "Loading..."));
+    app.client.apply(Event::ChannelInvitesLoaded {
+        room: GENERAL.into(),
+        result: Ok(vec![ServerInvite {
+            code: "abc".into(),
+            inviter: Some(RoleMember {
+                id: "2".into(),
+                name: "BOB".into(),
+                username: Some("bob".into()),
+                avatar: String::new(),
+            }),
+            channel: "#general".into(),
+            uses: 1,
+            max_uses: 5,
+            expires: None,
+            roles: vec![],
+            bypass: false,
+        }]),
+    });
+    let _ = app.sync();
+    for words in [
+        "Here's a list of all active invite links. You can revoke any one.",
+        "bob",
+        "abc",
+        "1/5",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    input(&mut app, ChannelInput::Revoke("abc".into()));
+    assert_eq!(sent(&mut app), [format!("invites {GENERAL} Some(\"abc\")")]);
+
+    interact(&mut app, |ui| {
+        ui.click("Integrations").expect("Integrations");
+    });
+    assert_eq!(sent(&mut app), [format!("webhooks {GENERAL} false")]);
+    app.client.apply(Event::ChannelWebhooksLoaded {
+        room: GENERAL.into(),
+        result: Ok(vec![]),
+    });
+    let _ = app.sync();
+    assert!(shows(&app, "New Webhook") && shows(&app, "You have no webhooks!"));
+}
+
+#[test]
 fn channel_settings_keep_their_sidebar_while_discord_is_away() {
     let (mut app, _folder) = discord_server(
         permission::MANAGE_CHANNELS | permission::MANAGE_ROLES,

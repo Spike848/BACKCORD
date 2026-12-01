@@ -163,6 +163,9 @@ pub struct InviteDialog {
     pub max_uses: u32,
     /// Whether those who join with it get only temporary membership.
     pub temporary: bool,
+    /// Whether it's a guest invite, which lets whoever takes it only into
+    /// its voice channel, for as long as they stay there.
+    pub guest: bool,
     /// The link, once Discord made it.
     pub link: Option<String>,
     pub making: bool,
@@ -763,6 +766,7 @@ impl Application {
             max_age: FIRST_INVITE.0,
             max_uses: FIRST_INVITE.1,
             temporary: false,
+            guest: false,
             link: None,
             making: false,
             error: None,
@@ -770,7 +774,7 @@ impl Application {
             sending: vec![],
             sent: vec![],
         });
-        self.make_invite(FIRST_INVITE.0, FIRST_INVITE.1, false)
+        self.make_invite(FIRST_INVITE.0, FIRST_INVITE.1, false, false)
     }
 
     /// Who the invite dialog lists: friends, then the members of the open
@@ -844,6 +848,7 @@ impl Application {
         max_age: u32,
         max_uses: u32,
         temporary: bool,
+        guest: bool,
     ) -> Vec<Effect> {
         let offered = INVITE_AGES.contains(&max_age) && INVITE_USES.contains(&max_uses);
         let Some(invite) = self
@@ -857,6 +862,8 @@ impl Application {
         invite.max_age = max_age;
         invite.max_uses = max_uses;
         invite.temporary = temporary;
+        // Only a voice channel takes guests.
+        invite.guest = guest && invite.voice;
         invite.making = true;
         invite.error = None;
         vec![Effect::Backend(Command::Discord(
@@ -865,6 +872,7 @@ impl Application {
                 max_age,
                 max_uses,
                 temporary,
+                guest: invite.guest,
             },
         ))]
     }

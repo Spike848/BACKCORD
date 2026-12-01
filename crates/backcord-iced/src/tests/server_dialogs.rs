@@ -98,9 +98,15 @@ fn the_invite_dialog_shows_its_link_and_how_long_it_lasts() {
         ui.click("Edit invite link.").expect("Edit invite link.");
     });
     assert!(shows(&app, "Invite link settings"));
+    // A voice channel's may invite a guest.
+    assert!(shows(
+        &app,
+        "Guests are automatically kicked when they leave the voice channel. They cannot see other channels in the server."
+    ));
     interact(&mut app, |ui| {
         ui.click("Never").expect("Never");
         ui.click("100").expect("100");
+        ui.click("Invite a Guest").expect("Invite a Guest");
     });
     show(
         &mut app,
@@ -115,7 +121,11 @@ fn the_invite_dialog_shows_its_link_and_how_long_it_lasts() {
             .expect("Generate a new link");
     });
     let asked = app.client.state().invite.clone().expect("open");
-    assert_eq!((asked.max_age, asked.max_uses), (0, 100), "{asked:?}");
+    assert_eq!(
+        (asked.max_age, asked.max_uses, asked.guest),
+        (0, 100, true),
+        "{asked:?}"
+    );
     // Back to the people, and the link once made.
     assert!(shows(&app, "Making a link...") && shows(&app, "Dev"));
     show(

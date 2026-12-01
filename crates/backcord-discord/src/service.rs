@@ -2932,6 +2932,17 @@ impl Discord {
             .collect())
     }
 
+    /// A channel's invites, as Invites in its settings lists them.
+    pub async fn channel_invites(&self, channel: &str) -> Result<Vec<server_settings::Invite>> {
+        let invites = self.api.channel_invites(channel).await?;
+        Ok(invites
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(server_settings::parse_invite)
+            .collect())
+    }
+
     pub async fn revoke_invite(&self, code: &str) -> Result<()> {
         self.api.revoke_invite(code).await
     }
@@ -4455,6 +4466,18 @@ impl Discord {
         Ok(hooks)
     }
 
+    /// A channel's webhooks, oldest first, as Integrations in its settings
+    /// lists them.
+    pub async fn channel_webhooks(&self, channel: &str) -> Result<Vec<Webhook>> {
+        let answer = self.api.channel_webhooks(channel).await?;
+        let mut hooks: Vec<Webhook> = answer
+            .as_array()
+            .map(|hooks| hooks.iter().filter_map(Webhook::of).collect())
+            .unwrap_or_default();
+        hooks.sort_by_key(|hook| hook.id.parse::<u64>().unwrap_or_default());
+        Ok(hooks)
+    }
+
     /// Makes a webhook named `name` posting in `channel`.
     pub async fn create_webhook(&self, channel: &str, name: &str) -> Result<()> {
         self.api.create_webhook(channel, name).await.map(drop)
@@ -4640,9 +4663,10 @@ impl Discord {
         max_age: u32,
         max_uses: u32,
         temporary: bool,
+        guest: bool,
     ) -> Result<String> {
         self.api
-            .create_invite(channel, max_age, max_uses, temporary)
+            .create_invite(channel, max_age, max_uses, temporary, guest)
             .await
     }
 

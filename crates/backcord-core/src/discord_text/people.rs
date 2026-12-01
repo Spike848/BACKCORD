@@ -54,6 +54,14 @@ pub(super) fn command(
             webhooks(discord, events, server, action);
             return None;
         }
+        Command::Discord(DiscordCommand::ChannelInvites { room, revoke }) => {
+            channel_invites(discord, events, room, revoke);
+            return None;
+        }
+        Command::Discord(DiscordCommand::ChannelWebhooks { room, action }) => {
+            channel_webhooks(discord, events, room, action);
+            return None;
+        }
         Command::Discord(DiscordCommand::Applications { server, action }) => {
             applications(discord, events, server, action);
             return None;
@@ -587,6 +595,101 @@ fn listed(member: FoundMember, now: u64) -> ListedMember {
     }
 }
 
+/// Revokes a channel's invite, if asked, then lists the channel's.
+fn channel_invites(
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+    room: String,
+    revoke: Option<String>,
+) {
+    let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
+    let Some((discord, channel)) = discord.ok().zip(channel) else {
+        let _ = events.send(Event::ChannelInvitesLoaded {
+            room,
+            result: Err(NOT_DISCORD.to_owned()),
+        });
+        return;
+    };
+    let (discord, events) = (discord.clone(), events.clone());
+    tokio::spawn(async move {
+        let revoked = match &revoke {
+            Some(code) => discord
+                .stepping_up(|| discord.revoke_invite(code))
+                .await
+                .map_err(|error| {
+                    tracing::info!(error = format!("{error:#}"), "Discord kept an invite");
+                    format!("Couldn't revoke the invite: {error}")
+                }),
+            None => Ok(()),
+        };
+        let result = match revoked {
+            Ok(()) => discord
+                .channel_invites(&channel)
+                .await
+                .map(|invites| invites.into_iter().map(invite).collect())
+                .map_err(|error| {
+                    tracing::warn!(error = format!("{error:#}"), "could not fetch invites");
+                    format!("Discord didn't send the invites: {error}")
+                }),
+            Err(error) => Err(error),
+        };
+        let _ = events.send(Event::ChannelInvitesLoaded { room, result });
+    });
+}
+
+/// Makes, changes or deletes a channel's webhook, if asked, then lists the
+/// channel's.
+fn channel_webhooks(
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+    room: String,
+    action: Option<WebhooksAction>,
+) {
+    let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
+    let Some((discord, channel)) = discord.ok().zip(channel) else {
+        let _ = events.send(Event::ChannelWebhooksLoaded {
+            room,
+            result: Err(NOT_DISCORD.to_owned()),
+        });
+        return;
+    };
+    let (discord, events) = (discord.clone(), events.clone());
+    tokio::spawn(async move {
+        let done = match &action {
+            Some(action) => {
+                discord
+                    .stepping_up(|| change_webhook(&discord, action))
+                    .await
+            }
+            None => Ok(()),
+        };
+        let result = match done {
+            Ok(()) => discord
+                .channel_webhooks(&channel)
+                .await
+                .map(|hooks| hooks.into_iter().map(webhook).collect()),
+            Err(error) => Err(error),
+        }
+        .map_err(|error| {
+            tracing::info!(
+                error = format!("{error:#}"),
+                "Discord didn't list or change a channel's webhooks"
+            );
+            format!("Couldn't change the webhooks: {error}")
+        });
+        let _ = events.send(Event::ChannelWebhooksLoaded { room, result });
+    });
+}
+
+/// What Webhooks or a channel's Integrations asks of Discord.
+async fn change_webhook(discord: &Discord, action: &WebhooksAction) -> anyhow::Result<()> {
+    match action {
+        WebhooksAction::Create { channel, name } => discord.create_webhook(channel, name).await,
+        WebhooksAction::Edit { id, name, channel } => discord.edit_webhook(id, name, channel).await,
+        WebhooksAction::Delete(id) => discord.delete_webhook(id).await,
+    }
+}
+
 /// Makes, changes or deletes a webhook, then lists the server's again.
 fn webhooks(
     discord: Result<&Discord, &str>,
@@ -604,20 +707,7 @@ fn webhooks(
     let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
     tokio::spawn(async move {
         let done = discord
-            .stepping_up(|| {
-                let (discord, action) = (&discord, &action);
-                async move {
-                    match action {
-                        WebhooksAction::Create { channel, name } => {
-                            discord.create_webhook(channel, name).await
-                        }
-                        WebhooksAction::Edit { id, name, channel } => {
-                            discord.edit_webhook(id, name, channel).await
-                        }
-                        WebhooksAction::Delete(id) => discord.delete_webhook(id).await,
-                    }
-                }
-            })
+            .stepping_up(|| change_webhook(&discord, &action))
             .await;
         let result = match done {
             Ok(()) => discord
