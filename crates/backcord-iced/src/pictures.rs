@@ -173,13 +173,6 @@ impl Pictures {
         }
     }
 
-    /// Whether `picture` is opaque all over: one that is hides the box
-    /// it's drawn in, whose ground isn't drawn then. The core looked as it
-    /// decoded it.
-    pub fn opaque(&self, picture: &Arc<Picture>) -> bool {
-        picture.rgba.opaque()
-    }
-
     /// A view is being built until the guard drops: what it shows is noted
     /// afresh, and then the moving pictures' decoders and the copies it
     /// didn't show go, whatever the view returned.

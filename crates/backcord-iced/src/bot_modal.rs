@@ -318,6 +318,7 @@ impl<'a> View<'a> {
                 let boxed = crate::components::select_box(
                     self.cx,
                     shown,
+                    &[],
                     picked,
                     !saving,
                     (!saving).then_some(Message::Modal(Event::OpenSelect(index))),

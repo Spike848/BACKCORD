@@ -1150,6 +1150,7 @@ mod tests {
                 rows: vec![chat::CardRow::Buttons(
                     ids.iter()
                         .map(|id| chat::CardButton {
+                            emoji: None,
                             label: id.to_string(),
                             style: chat::ButtonStyle::Primary,
                             url: None,
@@ -1352,6 +1353,7 @@ mod tests {
             flags: 1 << 15,
             cards: vec![chat::Card {
                 rows: vec![chat::CardRow::Buttons(vec![chat::CardButton {
+                    emoji: None,
                     label: "Approve".into(),
                     style: chat::ButtonStyle::Success,
                     url: None,

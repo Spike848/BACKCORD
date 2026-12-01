@@ -44,8 +44,9 @@ pub struct Shot<'a> {
     pub radius: f32,
     /// Under a spoiler's cover.
     pub covered: bool,
-    /// Its ground shows behind it while it comes, and behind a picture
-    /// with see-through parts; a sticker has none.
+    /// Its ground shows in its place while it comes (or its copy at this
+    /// size is made); a sticker has none. Once drawn, a picture's
+    /// see-through parts show what is behind its box, as Discord's do.
     pub ground: bool,
 }
 
@@ -229,7 +230,8 @@ impl<'a> crate::ctx::Ctx<'a> {
             _ => Rectangle::with_size(size),
         };
         let (width, height) = (at.width as u32, at.height as u32);
-        // A still that fills the whole box and is opaque hides its ground.
+        // A picture drawn takes its ground's place: its see-through parts
+        // show what is behind it, as Discord's do.
         let mut hidden = false;
         let inner: Element<'_, Message> = match shown {
             Some(picture) if covered => {
@@ -246,18 +248,23 @@ impl<'a> crate::ctx::Ctx<'a> {
                     .borrow_mut()
                     .get(picture, small.0, small.1, false)
                 {
-                    Some(blur) => Pic::new(blur, size)
-                        .at(Rectangle::with_size(size))
-                        .radius(radius)
-                        .into(),
+                    Some(blur) => {
+                        hidden = true;
+                        Pic::new(blur, size)
+                            .at(Rectangle::with_size(size))
+                            .radius(radius)
+                            .into()
+                    }
                     None => Space::new().width(size.width).height(size.height).into(),
                 }
             }
-            Some(picture) if picture.animation.is_some() && self.plays => self
-                .pictures
-                .animated(picture, size, at, fit == Fit::Cover)
-                .radius(radius)
-                .into(),
+            Some(picture) if picture.animation.is_some() && self.plays => {
+                hidden = true;
+                self.pictures
+                    .animated(picture, size, at, fit == Fit::Cover)
+                    .radius(radius)
+                    .into()
+            }
             Some(picture) if (picture.width, picture.height) == (width, height) => {
                 let handle = self
                     .pictures
@@ -270,7 +277,7 @@ impl<'a> crate::ctx::Ctx<'a> {
                     .fitter
                     .borrow_mut()
                     .drew(picture, fit == Fit::Cover, &handle);
-                hidden = at.size() == size && self.pictures.opaque(picture);
+                hidden = true;
                 Pic::new(handle, size).at(at).radius(radius).into()
             }
             Some(picture) => {
@@ -281,7 +288,7 @@ impl<'a> crate::ctx::Ctx<'a> {
                     fit == Fit::Cover,
                 ) {
                     Some(handle) => {
-                        hidden = at.size() == size && self.pictures.opaque(picture);
+                        hidden = true;
                         Pic::new(handle, size).at(at).radius(radius).into()
                     }
                     None => Space::new().width(size.width).height(size.height).into(),

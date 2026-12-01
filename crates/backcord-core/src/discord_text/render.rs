@@ -846,12 +846,11 @@ pub(super) fn chat_card(
 ) -> Card {
     use backcord_discord::components::{Beside as DiscordBeside, Row, Style};
     let button = |button: &backcord_discord::components::Button| CardButton {
-        label: match &button.emoji {
-            Some(emoji) => format!("{} {}", discord.render(server, emoji), button.label)
-                .trim_end()
-                .to_owned(),
-            None => button.label.clone(),
-        },
+        emoji: button
+            .emoji
+            .as_ref()
+            .map(|emoji| discord.render(server, emoji)),
+        label: button.label.clone(),
         style: match button.style {
             Style::Primary => ButtonStyle::Primary,
             Style::Secondary => ButtonStyle::Secondary,
