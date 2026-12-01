@@ -451,6 +451,7 @@ impl App {
             crate::call::fit_screen(self),
             crate::backdrop::follow_layers(self),
         ]);
+        crate::timeline::selection::forget_gone_bio(self);
         if let Some(top) = top {
             self.focus_backstop(top);
         }

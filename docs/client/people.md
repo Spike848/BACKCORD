@@ -74,7 +74,8 @@ member list, the DMs, and the lists still to come build on it.
   profile, as the avatar does), the username, pronouns and server tag,
   the plain name and the username line selectable, to copy
   (`widgets::Selectable`; Ctrl+C sends `Event::Copy`, which the clipboard
-  takes, and a press on them clears the timeline's selection),
+  takes, a right click on what's selected offers Copy, and a press on them
+  clears the timeline's selection),
   badges twelve to a row (beside the username, up to six on the floating
   card and any number in the DM's panel; more on the floating card go
   under the name, 2 px below it; on the full profile a row of their own
@@ -96,7 +97,16 @@ member list, the DMs, and the lists still to come build on it.
   (which opens the full profile on its tab; in the docked card with no
   mutual friend it leads with the first three mutual servers' icons, 16 px
   and overlapping, then the servers' count), the bio cut to three lines
-  with View full bio, the roles, and a box that messages them. The full
+  with View full bio, the roles, and a box that messages them. The bio
+  selects as a message's text does, its links, emoji and formatting kept,
+  on the card, the full profile, the DM's panel and one's own card from
+  the account panel: its pieces are in the timeline's selection, each
+  profile's in a row of its own (`body::bio_row`) and named by its
+  person, so one thing is selected at a time. A press on the profile's
+  blank space clears it, Ctrl+C copies it (custom emoji by name, as a
+  message's do), and a right click on the bio offers Copy for what's
+  selected, Copy Text for all of it, and Copy Link and Open Link on a
+  link. The selection goes with the profile it's in. The full
   profile (`full.rs`) has the card down its left, with Friends, Message and
   More under the name, Member Since, Friends Since, the roles, connections
   and the note (saved on Enter, and as the profile closes, grows or goes

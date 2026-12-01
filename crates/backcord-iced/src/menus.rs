@@ -266,6 +266,9 @@ pub enum MenuAct {
     /// copied or opened.
     CopyTextLink,
     OpenTextLink,
+    /// Words on a profile, selected or its whole bio, in the row's `key`:
+    /// copied.
+    CopyWords,
     /// An activity's more menu on a profile's card: the full profile's
     /// Activity tab, and one's own game's privacy.
     AllActivity,
@@ -938,7 +941,9 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
                 crate::image_viewer::media_act(app, row.act, item, index),
             ])
         }
-        MenuAct::CopyTextLink => Task::batch([focus, iced::clipboard::write(row.key.clone())]),
+        MenuAct::CopyTextLink | MenuAct::CopyWords => {
+            Task::batch([focus, iced::clipboard::write(row.key.clone())])
+        }
         MenuAct::TogglePinTab | MenuAct::CloseTab => {
             let index = row.key.parse().unwrap_or(usize::MAX);
             let event = if row.act == MenuAct::CloseTab {
@@ -1208,6 +1213,7 @@ pub fn act(
         | MenuAct::OpenMediaLink
         | MenuAct::CopyTextLink
         | MenuAct::OpenTextLink
+        | MenuAct::CopyWords
         | MenuAct::RemoveReactions
         // A section's header, which `choose` unfolds.
         | MenuAct::Fold

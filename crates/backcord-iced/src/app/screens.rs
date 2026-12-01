@@ -215,6 +215,15 @@ impl App {
                 );
                 iced::widget::operation::focus(crate::app::NOBODY)
             }
+            Event::CopyMenu(words) => {
+                let rows = vec![copy_row(
+                    backcord_iced_kit::i18n::tr("Copy"),
+                    crate::pictures::Icon::Copy,
+                    words,
+                )];
+                self.copy_menu(rows)
+            }
+            Event::BioMenu(row) => self.bio_menu(row),
             Event::ActivityPrivacy => {
                 self.client
                     .dispatch(backcord_core::application::Action::CloseProfile);
@@ -235,6 +244,55 @@ impl App {
                 self.profiles.update(event, &mut cx)
             }
         }
+    }
+
+    /// A bio's menu at the right press: Copy for what's selected of it,
+    /// Copy Text for all of it, and Copy Link and Open Link for the link
+    /// the press was on.
+    fn bio_menu(&mut self, row: usize) -> Task<Message> {
+        let pressed = self.pressed.get();
+        let link = self
+            .timeline
+            .pressed_link
+            .take()
+            .filter(|(_, at)| *at == pressed)
+            .map(|(link, _)| link);
+        let Some(shown) = crate::profile::body::shown_at(&self.profiles, row) else {
+            return Task::none();
+        };
+        let Some(bio) = shown.look.bio.as_deref() else {
+            return Task::none();
+        };
+        let whole = crate::timeline::selection::copied_whole(bio, row);
+        let user = shown.look.profile().id.clone();
+        let mut rows = Vec::new();
+        if let Some(selected) = crate::timeline::selection::bio_selection(self, row, &user) {
+            rows.push(copy_row(
+                backcord_iced_kit::i18n::tr("Copy"),
+                crate::pictures::Icon::Copy,
+                selected,
+            ));
+        }
+        rows.push(copy_row(
+            backcord_iced_kit::i18n::tr("Copy Text"),
+            crate::pictures::Icon::Copy,
+            whole,
+        ));
+        let task = self.copy_menu(rows);
+        if let Some(link) = link {
+            crate::menus::add_link_rows(self, &link);
+        }
+        task
+    }
+
+    /// A menu of what a profile's text copies, at the right press.
+    fn copy_menu(&mut self, rows: Vec<crate::menus::MenuRow>) -> Task<Message> {
+        let at = self.pressed.get();
+        self.win.menu = Some(
+            crate::menus::Menu::new(iced::Point::new(at.x + 4.0, at.y - 8.0), rows)
+                .width(crate::menus::FIELD_WIDTH),
+        );
+        iced::widget::operation::focus(crate::app::NOBODY)
     }
 
     /// The info cards': someone on a role's card opens their card, and a
@@ -282,4 +340,13 @@ impl App {
     pub fn pressed_spot(&self, from_press: iced::Rectangle) -> iced::Rectangle {
         from_press + (self.pressed.get() - iced::Point::ORIGIN)
     }
+}
+
+/// A menu row that copies `words`, which it carries in its key.
+fn copy_row(
+    label: &'static str,
+    icon: crate::pictures::Icon,
+    words: String,
+) -> crate::menus::MenuRow {
+    crate::menus::MenuRow::new(crate::menus::MenuAct::CopyWords, label, icon).key(words)
 }

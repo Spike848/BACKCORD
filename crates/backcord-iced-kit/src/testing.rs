@@ -11,6 +11,8 @@ pub enum Message {
     Scrolled(Viewport),
     /// What Ctrl+C copied of a `widgets::Selectable`.
     Copied(String),
+    /// What a right press on a `widgets::Selectable` sent, selected.
+    Menu(String),
 }
 
 /// The window's fonts, once, without Twemoji.

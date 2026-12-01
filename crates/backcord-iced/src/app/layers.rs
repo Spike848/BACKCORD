@@ -531,6 +531,12 @@ impl App {
             keyboard::Key::Named(named) => Some(*named),
             _ => None,
         };
+        let ctrl_c = modifiers.command() && key.as_ref() == keyboard::Key::Character("c");
+        // A bio's selection copies over the layer it's in: one's own card
+        // from the account panel takes the keys.
+        if ctrl_c && let Some(copied) = crate::timeline::selection::copied_bio(self) {
+            return iced::clipboard::write(copied);
+        }
         let taker = self.layers().find(|layer| layer.takes_keys());
         if let Some(layer) = taker {
             return self.layer_key(layer, &key, named, modifiers);
@@ -546,10 +552,7 @@ impl App {
         {
             return task;
         }
-        if modifiers.command()
-            && key.as_ref() == keyboard::Key::Character("c")
-            && let Some(copied) = crate::timeline::selection::copied_selection(self)
-        {
+        if ctrl_c && let Some(copied) = crate::timeline::selection::copied_selection(self) {
             return iced::clipboard::write(copied);
         }
         if named == Some(key::Named::Escape) {
