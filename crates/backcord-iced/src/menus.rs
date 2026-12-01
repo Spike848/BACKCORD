@@ -176,6 +176,9 @@ pub struct Context {
 pub enum MenuAct {
     /// A camera's or stream's Upscale, by its video's key.
     Upscale,
+    /// A camera or stream popped out into a window of its own, by its
+    /// video's key.
+    PopOut,
     AddReaction,
     ViewReactions,
     Edit,
@@ -872,6 +875,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             crate::call::mute_stream(app, &row.key, muted);
             focus
         }
+        MenuAct::PopOut => Task::batch([focus, crate::call::popout::pop_out(app, row.key.clone())]),
         MenuAct::Upscale => {
             let on = ticked.unwrap_or(!app.call.upscaled.contains(&row.key));
             if on {
@@ -1061,6 +1065,7 @@ pub fn act(
         | MenuAct::StopWatchingStream
         | MenuAct::MuteStream
         | MenuAct::Upscale
+        | MenuAct::PopOut
         | MenuAct::Notify(_)
         | MenuAct::MuteDm(_)
         | MenuAct::ShowAll

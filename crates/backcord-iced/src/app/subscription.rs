@@ -33,10 +33,10 @@ impl App {
         });
         // What the overlays are placed by: the window's size as it is,
         // not as it was asked for.
-        let sizes = iced::event::listen_with(|event, _, _| match event {
+        let sizes = iced::event::listen_with(|event, _, id| match event {
             iced::Event::Window(
                 iced::window::Event::Resized(size) | iced::window::Event::Opened { size, .. },
-            ) => Some(Message::Shell(crate::shell::Event::Resized(size))),
+            ) => Some(Message::Shell(crate::shell::Event::ResizedIn(id, size))),
             _ => None,
         });
         // Ctrl with + or - zooms wherever the keys are.

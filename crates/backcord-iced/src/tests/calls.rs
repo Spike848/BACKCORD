@@ -978,6 +978,70 @@ fn cameras_are_made_at_the_windows_pixels_on_a_scaled_display() {
     );
 }
 
+/// Pop Out User: someone's camera in a window of its own, made at that
+/// window's size, which can float above other apps; closing it gives the
+/// tile back to the call, as does their camera going.
+#[test]
+fn a_camera_pops_out_into_its_own_window_and_back() {
+    let (mut app, _folder, _) = in_call();
+    let feed = backcord_core::picture::Feed::new();
+    let camera = feed.clone();
+    super::change(&mut app, move |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.video = Some(camera);
+        state.voice.participants.push(bob);
+    });
+    app.video.put("preview-bob", (64, 36));
+    let frame = app.shell.frame;
+    let _ = crate::call::update(&mut app, Event::PopOut("preview-bob".into()));
+    let id = app.call.popout.as_ref().expect("popped out").id;
+    assert_ne!(Some(id), app.shell.window, "a window of its own");
+    assert_eq!(app.title(id), "Bob - BACKCORD");
+    assert!(crate::call::stage::corner(&app) == crate::call::stage::Pip::None);
+    // Resized, its camera is made at its size; the main window keeps its own.
+    let _ = app.update(crate::app::Message::Shell(crate::shell::Event::ResizedIn(
+        id,
+        Size::new(800.0, 450.0),
+    )));
+    assert_eq!(app.shell.frame, frame);
+    let scale = app.device_scale();
+    assert_eq!(
+        feed.shown_at(),
+        Some((
+            (800.0 * scale).round() as u32,
+            (450.0 * scale).round() as u32
+        ))
+    );
+    let mut ui = iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        Size::new(800.0, 450.0),
+        app.view_of(id),
+    );
+    assert!(ui.find("Bob").is_ok(), "its name, under the pointer");
+    drop(ui);
+    let _ = crate::call::update(&mut app, Event::PopoutOnTop(true));
+    assert!(app.call.popout.as_ref().unwrap().on_top);
+    // Its close button returns it.
+    let _ = app.update(crate::app::Message::Shell(
+        crate::shell::Event::CloseRequested(id),
+    ));
+    assert!(app.call.popout.is_none());
+    // Out again, it closes by itself as the camera goes.
+    let _ = crate::call::update(&mut app, Event::PopOut("preview-bob".into()));
+    assert!(app.call.popout.is_some());
+    super::change(&mut app, |state| {
+        state
+            .voice
+            .participants
+            .retain(|person| person.id != "preview-bob");
+    });
+    assert!(app.call.popout.is_none());
+}
+
 #[test]
 fn a_camera_without_a_frame_yet_shows_a_placeholder_and_their_name() {
     let (mut app, _folder, _) = in_call();

@@ -60,7 +60,11 @@ the core.
 The client runs as an iced daemon (`lib.rs`, `shell.rs`): it lives without
 a window, so closing to the tray drops the window, its renderer, its
 widgets and every picture made to draw (`pictures::Pictures`), and the
-tray's Open BACKCORD makes a new one at the size it had.
+tray's Open BACKCORD makes a new one at the size it had. A video popped
+out of the call is a second window beside it (`call/popout.rs`, see
+[calls](calls.md)): `view_of` and `title` tell them apart by id, and
+the size each window opens at or takes comes as `ResizedIn` with its id,
+so only the main window's sets the layout's.
 The window's size while it isn't maximized, and whether it was, are kept
 in `layout.json` (`placement`, in the desktop's own units, so the zoom
 doesn't change them) as either changes, and the next start opens with

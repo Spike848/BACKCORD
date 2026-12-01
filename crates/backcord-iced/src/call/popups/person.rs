@@ -247,6 +247,21 @@ pub(in crate::call) fn open_voice_menu(
             });
         }
     }
+    // Their stream, or their camera, in a window of its own.
+    for (video, label) in [
+        (
+            format!("stream:{person}"),
+            backcord_iced_kit::i18n::tr("Pop Out Stream"),
+        ),
+        (person.clone(), backcord_iced_kit::i18n::tr("Pop Out User")),
+    ] {
+        if app.video.has(&video) {
+            rows.push(MenuRow {
+                key: video,
+                ..MenuRow::plain(MenuAct::PopOut, label)
+            });
+        }
+    }
     if rows.is_empty() && volumes.is_none() {
         return Task::none();
     }

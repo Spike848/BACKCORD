@@ -436,6 +436,7 @@ impl App {
         // Images of pictures the core let go of go too.
         self.win.pictures.prune();
         crate::call::call_sync(self);
+        tasks.push(crate::call::popout::popout_sync(self));
         {
             let mut cx = crate::ctx::cx!(self);
             tasks.push(self.viewer.sync(&mut cx));

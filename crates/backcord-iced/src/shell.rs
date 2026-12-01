@@ -131,6 +131,9 @@ pub enum Event {
     DismissGpuNotice,
     /// The window took another size, or opened at one.
     Resized(Size),
+    /// A window, by its id, took another size or opened at one: the
+    /// main window's is [`Event::Resized`], the popped out video's its own.
+    ResizedIn(window::Id, Size),
     /// A key pressed with Ctrl, which may zoom.
     Zoom(keyboard::Key, key::Physical),
     /// Ctrl and the wheel.
@@ -191,6 +194,9 @@ impl App {
             Event::Heard(heard) => self.heard(heard),
             Event::Opened(id) => self.opened(id),
             Event::CloseRequested(id) if self.shell.window == Some(id) => self.close_requested(),
+            Event::CloseRequested(id) if crate::call::popout::is_popout(self, id) => {
+                crate::call::popout::pop_in(self)
+            }
             Event::CloseRequested(_) => Task::none(),
             Event::Focused(id, focused) if self.shell.window == Some(id) => {
                 self.focus_changed(focused);
@@ -220,6 +226,7 @@ impl App {
                     self.shell.window = None;
                     return self.forget_window(crate::app::Keep::default());
                 }
+                crate::call::popout::closed(self, id);
                 Task::none()
             }
             Event::Release => {
@@ -265,6 +272,11 @@ impl App {
                 }
                 Task::none()
             }
+            Event::ResizedIn(id, size) if crate::call::popout::is_popout(self, id) => {
+                crate::call::popout::resized(self, size);
+                Task::none()
+            }
+            Event::ResizedIn(_, size) => self.shell_event(Event::Resized(size)),
             Event::Resized(size) => {
                 self.shell.frame = size;
                 self.shell.sized = self.shell.sized.wrapping_add(1);
@@ -798,8 +810,11 @@ impl App {
         }
     }
 
-    /// Each window's view: BACKCORD has one.
+    /// Each window's view: BACKCORD's, and a video popped out of the call.
     pub fn view_of(&self, id: window::Id) -> iced::Element<'_, Message> {
+        if crate::call::popout::is_popout(self, id) {
+            return crate::call::popout::popout_view(self);
+        }
         if self.shell.window == Some(id) {
             let start = std::time::Instant::now();
             let view = self.view();
@@ -812,7 +827,10 @@ impl App {
 
     /// The window's title, counting the mentions waiting, as a browser
     /// tab's does; every message in a DM counts as one.
-    pub fn title(&self, _: window::Id) -> String {
+    pub fn title(&self, id: window::Id) -> String {
+        if crate::call::popout::is_popout(self, id) {
+            return crate::call::popout::title(self);
+        }
         let waiting: u64 = self
             .client
             .state()
