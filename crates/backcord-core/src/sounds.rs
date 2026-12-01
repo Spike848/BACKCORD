@@ -198,7 +198,11 @@ fn download(path: &Path, sound: Sound) -> anyhow::Result<Vec<u8>> {
 
 /// Plays interleaved stereo samples to the end, `volume` times as loud.
 #[cfg(feature = "discord")]
-fn play_samples(samples: &[i16], volume: f32, speaker: Option<&str>) -> anyhow::Result<()> {
+pub(crate) fn play_samples(
+    samples: &[i16],
+    volume: f32,
+    speaker: Option<&str>,
+) -> anyhow::Result<()> {
     use anyhow::Context;
     // Speakers that are gone play on the default ones.
     let mut output = Output::<i16>::open_or_default(speaker, "Sound", RATE, 2, None)

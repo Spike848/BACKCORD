@@ -571,6 +571,9 @@ pub struct Snapshot {
     /// which is [`soundboard::DEFAULT_VOLUME`].
     #[serde(skip)]
     pub soundboard_volume: Option<f32>,
+    /// How loud Soundmoji play, as the soundboard's volume.
+    #[serde(skip)]
+    pub soundmoji_volume: Option<f32>,
     #[serde(skip)]
     pub join_sounds: Arc<[soundboard::JoinSound]>,
     /// Friend requests waiting for an answer: those sent to this account
@@ -847,6 +850,9 @@ pub enum Live {
     /// The account's favourite sounds, all of them in order, as another
     /// client or this one changed them.
     FavoriteSounds(Vec<String>),
+    /// The sounds this account played and how often, as Discord's client
+    /// counts them.
+    PlayedSounds(Vec<(String, crate::frecency::Uses)>),
 }
 
 /// What a call needs to open the voice connection Discord assigned.
@@ -5863,6 +5869,17 @@ impl Discord {
         self.read_names().render_mentions(server, content)
     }
 
+    /// [`Self::render_mentions`] of a message with its Soundmoji's sounds.
+    pub fn render_mentions_with(
+        &self,
+        server: Option<&Server>,
+        content: &str,
+        sounds: &[message::SoundTag],
+    ) -> (String, Vec<message::Mention>) {
+        self.read_names()
+            .render_mentions_with(server, content, sounds)
+    }
+
     /// The members known to hold `role` in a server, by user id.
     pub fn members_with_role(&self, guild: &str, role: &str) -> Vec<String> {
         self.read_names().members_with_role(guild, role)
@@ -5994,6 +6011,19 @@ impl Discord {
         Ok(soundboard::read_favorites(&settings).unwrap_or_default())
     }
 
+    /// The account's favourite sounds, as [`Self::favorite_sounds`], and
+    /// those it played and how often, as Discord's client counts them for
+    /// its suggestions, from one request.
+    pub async fn sound_frecency(
+        &self,
+    ) -> Result<(Vec<String>, Vec<(String, crate::frecency::Uses)>)> {
+        let settings = self.api.frecency_settings().await?;
+        Ok((
+            soundboard::read_favorites(&settings).unwrap_or_default(),
+            soundboard::read_played(&settings).unwrap_or_default(),
+        ))
+    }
+
     /// Keeps `favorites` as the account's favourite sounds, in place of
     /// the old.
     pub async fn set_favorite_sounds(&self, favorites: &[String]) -> Result<()> {
@@ -6019,6 +6049,15 @@ impl Discord {
         let current = self.api.user_settings().await?;
         self.api
             .set_user_settings(&soundboard::write_volume(&current, volume))
+            .await
+    }
+
+    /// Sets how loud Soundmoji play, from 0 to 100, as
+    /// [`Self::set_soundboard_volume`] the soundboard.
+    pub async fn set_soundmoji_volume(&self, volume: f32) -> Result<()> {
+        let current = self.api.user_settings().await?;
+        self.api
+            .set_user_settings(&soundboard::write_soundmoji_volume(&current, volume))
             .await
     }
 

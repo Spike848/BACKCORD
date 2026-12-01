@@ -148,7 +148,8 @@ pub fn tabs<'a>(theme: &Theme, chosen: Tab) -> Element<'a, Message> {
         row![
             tab(backcord_iced_kit::i18n::tr("GIFs"), Tab::Gifs),
             tab(backcord_iced_kit::i18n::tr("Emoji"), Tab::Emoji),
-            tab(backcord_iced_kit::i18n::tr("Stickers"), Tab::Stickers)
+            tab(backcord_iced_kit::i18n::tr("Stickers"), Tab::Stickers),
+            tab(backcord_iced_kit::i18n::tr("Soundmoji"), Tab::Soundmoji)
         ]
         .spacing(8),
     )

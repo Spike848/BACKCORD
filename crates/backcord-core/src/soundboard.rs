@@ -13,6 +13,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use backcord_discord::{
+    frecency::Uses,
     ready::{self, PRIVATE, permission},
     service::{Discord, Live, Snapshot},
     soundboard::{DEFAULT_VOLUME, JoinSound, MOST_FAVORITES, Sound},
@@ -99,6 +100,8 @@ pub(crate) struct Soundboard {
     servers: HashMap<String, Vec<Sound>>,
     /// The account's favourite sounds, in order.
     favorites: Vec<String>,
+    /// The sounds this account played and how often.
+    played: Vec<(String, Uses)>,
     /// What may be played as of the last [`Self::groups`]; none until it
     /// runs, and again once the sounds change.
     shown: Option<Option<Allowed>>,
@@ -134,6 +137,7 @@ impl Soundboard {
             defaults: Arc::from([]),
             servers: HashMap::new(),
             favorites: Vec::new(),
+            played: Vec::new(),
             shown: None,
             files: Arc::default(),
         }
@@ -149,6 +153,24 @@ impl Soundboard {
             self.favorites = favorites;
             self.shown = None;
         }
+    }
+
+    pub(crate) fn set_played(&mut self, played: Vec<(String, Uses)>) {
+        if played != self.played {
+            self.played = played;
+            self.shown = None;
+        }
+    }
+
+    /// The sounds played most lately, the most first, by id.
+    pub(crate) fn suggested(&self, now_ms: u64) -> Arc<[String]> {
+        ranked(&self.played, now_ms).into()
+    }
+
+    /// The sound with this id, whoever may play it, as a call shows it.
+    pub(crate) fn describe(&self, id: &str) -> Option<SoundChoice> {
+        let sound = self.all().find(|sound| sound.id == id)?;
+        Some(choice(sound, self.favorites.contains(&sound.id)))
     }
 
     /// Adds the sound `id` to the favourites, last, or takes it out: the
@@ -344,6 +366,67 @@ pub fn grouped(
     groups
 }
 
+/// What a play counts for by its age in days, as Discord's client weighs
+/// what it suggests.
+fn weight(days: i64) -> u32 {
+    match days {
+        ..=3 => 100,
+        4..=15 => 70,
+        16..=30 => 50,
+        31..=45 => 30,
+        46..=80 => 10,
+        _ => 1,
+    }
+}
+
+/// The sounds `played`, the most played lately first, by id.
+pub(crate) fn ranked(played: &[(String, Uses)], now_ms: u64) -> Vec<String> {
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+    let mut scored: Vec<(&str, u64)> = played
+        .iter()
+        .filter(|(_, uses)| !uses.recent.is_empty())
+        .map(|(id, uses)| {
+            let recent: u64 = uses
+                .recent
+                .iter()
+                .rev()
+                .take(10)
+                .map(|at| u64::from(weight((now_ms as i64 - *at as i64) / DAY_MS)))
+                .sum();
+            let score = u64::from(uses.total.max(1)) * recent / uses.recent.len() as u64;
+            (id.as_str(), score)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    scored.into_iter().map(|(id, _)| id.to_owned()).collect()
+}
+
+/// Plays the sound `id` here, outside any call, as Soundmoji do: at
+/// `volume`, on `speaker`, downloading it first.
+pub fn play_here(discord: &Discord, id: &str, volume: f32, speaker: Option<String>) {
+    if volume <= 0.0 {
+        return;
+    }
+    let (discord, id) = (discord.clone(), id.to_owned());
+    tokio::spawn(async move {
+        let played = async {
+            let data = discord.sound_file(&id).await?;
+            tokio::task::spawn_blocking(move || {
+                let samples = decode(&data)?;
+                crate::sounds::play_samples(&samples, volume, speaker.as_deref())
+            })
+            .await?
+        };
+        if let Err(error) = played.await {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                sound = id,
+                "could not play a Soundmoji"
+            );
+        }
+    });
+}
+
 /// The gain the account's soundboard volume plays sounds at, on top of
 /// their own; Discord keeps it already on its slider's curve.
 pub(crate) fn gain(snapshot: &Snapshot) -> f32 {
@@ -524,6 +607,20 @@ mod tests {
         files.keep("3", half);
         assert!(files.get("2").is_none());
         assert!(files.get("1").is_some() && files.get("3").is_some());
+    }
+
+    #[test]
+    fn suggests_the_sounds_played_most_lately_first() {
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let now = 100 * DAY;
+        let uses = |total, recent: Vec<u64>| Uses { total, recent };
+        let played = vec![
+            ("old".to_owned(), uses(50, vec![now - 90 * DAY])),
+            ("lately".to_owned(), uses(3, vec![now - DAY, now - DAY / 2])),
+            ("often".to_owned(), uses(20, vec![now - 20 * DAY])),
+            ("never".to_owned(), uses(0, vec![])),
+        ];
+        assert_eq!(ranked(&played, now), ["often", "lately", "old"]);
     }
 
     #[test]

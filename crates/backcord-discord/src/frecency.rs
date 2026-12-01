@@ -70,7 +70,7 @@ pub fn read_places(encoded: &str) -> Option<Vec<(String, Uses)>> {
 }
 
 /// A `FrecencyItem`'s uses, the recent ones oldest first.
-fn read_uses(item: &[u8]) -> Uses {
+pub(crate) fn read_uses(item: &[u8]) -> Uses {
     let mut uses = Uses::default();
     for (number, value) in fields(item) {
         match (number, value) {

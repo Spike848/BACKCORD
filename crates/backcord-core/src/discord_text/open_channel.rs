@@ -15,7 +15,7 @@ use super::{
     channels::SharedPreviews,
     render::{
         chat_card, chat_embed, chat_notice, chat_poll, chat_voice, custom_emoji, rendered,
-        reply_snippet, sent_id, system_body, used_command,
+        rendered_with, reply_snippet, sent_id, system_body, used_command,
     },
     *,
 };
@@ -2020,7 +2020,7 @@ impl OpenChannel {
         let author = name(&message.author_id, &message.author);
         let marks = server.map(|server| &*server.marks);
         let server = server.map(|server| &*server.server);
-        let (body, mentions) = rendered(discord, server, &message.content);
+        let (body, mentions) = rendered_with(discord, server, &message.content, &message.sounds);
         let body = match &message.system {
             Some(system) => system_body(&author, system),
             None => body,

@@ -197,8 +197,11 @@
 // has someone play one where they are in voice, the applause unless named,
 // and POST /_control/soundboard-add?name=Bell adds a sound to "Server", with
 // GUILD_SOUNDBOARD_SOUND_CREATE. Alice's favourite sounds, the applause and
-// the airhorn, are in /users/@me/settings-proto/2; her soundboard volume and
-// join sounds in GET /users/@me/settings-proto/1, none set to start with. POST
+// the airhorn, and the sounds she played (the quack most), are in
+// /users/@me/settings-proto/2; her soundboard and Soundmoji volumes and
+// join sounds in GET /users/@me/settings-proto/1, none set to start with. A
+// message's Soundmoji, `<sound:GUILD:SOUND>`, come with it as its
+// soundboard_sounds. POST
 // /channels/{id}/custom-call-sounds, as she joins a call with Nitro, plays
 // the join sound her settings give for its server, or for every server, to
 // the others there; GET /_control/custom-call-sounds lists those she asked
@@ -1657,6 +1660,12 @@ function wireMessage(message: Message, origin: string, nested = false): Record<s
     wire.interaction = { id: message.interaction.id, type: 2, name: message.interaction.name, user: wireUser(users.alice) };
   }
   if (message.stickers) wire.sticker_items = message.stickers;
+  // Soundmoji, `<sound:GUILD:SOUND>` (GUILD 0 for Discord's own): the
+  // sounds the text plays, as soundboard_sounds.
+  const sounds = [...message.content.matchAll(/<sound:\d+:(\d+)>/g)]
+    .map((found) => [...DEFAULT_SOUNDS, ...serverSounds].find((sound) => sound.sound_id === found[1]))
+    .filter((sound, i, all) => sound && all.indexOf(sound) === i);
+  if (sounds.length) wire.soundboard_sounds = sounds;
   if (message.call) {
     wire.call = {
       participants: [...message.call.participants],
@@ -6540,7 +6549,7 @@ function favoriteGifs(origin: string): string {
       ...entry("https://klipy.com/gifs/hello-9000", `${origin}/_gifs/hello.gif`, 220, 165, 1),
       ...entry(linkedGif("wave", "webp"), `${origin}/_gifs/wave.webp`, 220, 165, 2),
     ]);
-  return Buffer.from(new Uint8Array([...protoBytes(2, gifs), ...emojisUsed(), ...placesUsed(), ...favoriteSounds()])).toString("base64");
+  return Buffer.from(new Uint8Array([...protoBytes(2, gifs), ...emojisUsed(), ...placesUsed(), ...favoriteSounds(), ...playedSounds()])).toString("base64");
 }
 
 // Alice's favorite_emojis and emoji_frecency, as every client of hers keeps
@@ -6580,6 +6589,24 @@ function favoriteSounds(): Uint8Array {
   const packed = new Uint8Array(ids.length * 8);
   ids.forEach((id, i) => new DataView(packed.buffer).setBigUint64(i * 8, BigInt(id), true));
   return protoBytes(8, new Uint8Array([...protoBytes(1, packed), ...protoBytes(2, packed)]));
+}
+
+// Alice's played_sound_frecency, by each sound's id: the quack played most
+// lately, and the applause once a while ago.
+function playedSounds(): Uint8Array {
+  const varint = (value: bigint) => {
+    const out: number[] = [];
+    for (; value >= 0x80n; value >>= 7n) out.push(Number(value & 0x7fn) | 0x80);
+    out.push(Number(value));
+    return out;
+  };
+  const day = 86_400_000;
+  const sound = (id: string, total: number, ago: number[]) => {
+    const recent = ago.flatMap((ms) => varint(BigInt(Date.now() - ms)));
+    const item = new Uint8Array([...protoNumber(1, total), ...protoBytes(2, new Uint8Array(recent))]);
+    return protoBytes(1, new Uint8Array([...protoBytes(1, text(id)), ...protoBytes(2, item)]));
+  };
+  return protoBytes(11, new Uint8Array([...sound("1", 6, [600_000, 3_600_000]), ...sound(SOUND_APPLAUSE, 1, [40 * day])]));
 }
 
 // Alice's guild_and_channel_frecency, which ranks where the Forward To

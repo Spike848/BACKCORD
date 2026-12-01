@@ -41,7 +41,9 @@ pub(crate) const SOUNDBOARD_SPAN: f32 = SOUNDBOARD_WIDTH + soundboard::BOARD_RAI
 pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
     // A second click closes it, or cancels the share menu's listing.
     let listing = popup == Popup::Share && app.call.share_listing.is_some();
-    if app.call.popup == Some(popup) || listing {
+    // The soundboard's button closes the soundboard its See All opened.
+    let board = popup == Popup::QuickSounds && app.call.popup == Some(Popup::Soundboard);
+    if app.call.popup == Some(popup) || listing || board {
         close_popup(app);
         return Task::none();
     }
@@ -64,7 +66,7 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
             }
             app.call.popup = Some(popup);
         }
-        Popup::Soundboard => {
+        Popup::Soundboard | Popup::QuickSounds => {
             let pictures: Vec<String> = app
                 .client
                 .state()
@@ -80,6 +82,9 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
                     .dispatch(backcord_core::application::Action::LoadPictures(pictures));
             }
             app.call.popup = Some(popup);
+            if popup == Popup::QuickSounds {
+                return Task::batch([app.sync(), operation::focus(NOBODY)]);
+            }
             // It opens with its search empty and taking the keys, as
             // Discord's, so typing finds a sound at once.
             app.call.board_query.reset("");
@@ -124,6 +129,7 @@ pub fn close_popup(app: &mut App) {
     }
     app.call.share = None;
     app.call.share_listing = None;
+    app.call.board_menu = None;
     app.call.listing = false;
     app.call.meter = None;
     stop_mic_test(app);
@@ -181,6 +187,10 @@ pub fn call_popup_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
             crate::call::popups::soundboard::soundboard(ctx),
             SOUNDBOARD_SPAN,
         ),
+        Popup::QuickSounds => (
+            crate::call::popups::soundboard::quick_sounds(ctx),
+            SOUNDBOARD_WIDTH,
+        ),
         // Under its signal, or above it without room.
         Popup::Link => {
             let spot = ctx.call.spot.get();
@@ -205,7 +215,7 @@ pub fn call_popup_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
     );
     // The soundboard grows as it opens, as Phoenix's does (with its
     // animations on); the menus show at once.
-    let panel: Element<'a, Message> = if popup == Popup::Soundboard {
+    let panel: Element<'a, Message> = if matches!(popup, Popup::Soundboard | Popup::QuickSounds) {
         crate::widgets::motion::grow(opaque(panel))
     } else {
         opaque(panel)

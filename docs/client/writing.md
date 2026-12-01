@@ -134,7 +134,7 @@ text, and `Action::Send` runs the command.
 The expression picker (`picker/`): in a Discord
 room the composer's GIF and sticker button (one for both: the GIFs, or
 the stickers where there are no GIFs; lit and closing it while either
-shows) and its emoji button open one panel of three tabs over them, on
+shows) and its emoji button open one panel of four tabs over them, on
 the menus' frosted glass (`widgets::frost`) as the text formatting panel
 is (498 by 486; its left edge drags it wider, up to 8 px
 right of the server rail or the window's edge, its grids following, the
@@ -164,7 +164,10 @@ typing still searches, and a search, which changes the header, asks for
 the keys to stay in its field. The stickers tab lists Favorites,
 Frequently Used, every server's own (the open server's first) and
 Discord's packs in 96 px tiles; the foot names the sticker pointed at, or
-the collection on the rail. A click anywhere in the picker leaves the keys
+the collection on the rail. The Soundmoji tab is the soundboard's board
+(`soundboard::sound_board`) over the core's `sound_catalog`, its search
+the picker's field; a click puts the sound's tag in the composer (see
+[Soundmoji](../discord/messages.md#soundmoji)). A click anywhere in the picker leaves the keys
 with its search (a press nothing in it takes comes to the frame as
 `Event::Pressed`), so typing goes on searching. The tabs share
 `picker::kit`; each holds

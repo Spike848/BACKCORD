@@ -336,7 +336,307 @@ fn sound_button<'a>(
         .spacing(4)
         .into(),
     );
-    mouse_area(Hover::new(base, over)).into()
+    let face = mouse_area(Hover::new(base, over))
+        .on_right_press(Message::Call(Event::SoundMenu(Some(sound.id.clone()))));
+    let open = ctx.call.board_menu.as_deref() == Some(sound.id.as_str());
+    crate::popover::Popover::new(
+        face,
+        open.then(|| sound_menu(ctx, sound)),
+        crate::popover::Side::Below,
+    )
+    .width(crate::popover::Width::Own(MENU_WIDTH))
+    .gap(4.0)
+    .outside(Message::Call(Event::SoundMenu(None)))
+    .into()
+}
+
+/// A sound's menu's width.
+const MENU_WIDTH: f32 = 240.0;
+
+/// A sound's menu, from a right click on it, as Phoenix's: Download Sound,
+/// with Nitro the entrance sound for every server or this one, and Copy
+/// Sound ID.
+fn sound_menu<'a>(ctx: crate::ctx::Ctx<'a>, sound: &'a voice::SoundChoice) -> Element<'a, Message> {
+    use crate::controls::Check;
+    let row = |label: &'static str, icon, message| {
+        super::popup_row(
+            ctx,
+            backcord_iced_kit::i18n::tr(label),
+            None,
+            Some(icon),
+            Check::None,
+            Some(message),
+        )
+    };
+    let mut rows = column![row(
+        "Download Sound",
+        Icon::Download,
+        Message::Call(Event::DownloadSound(sound.id.clone(), sound.name.clone())),
+    )]
+    .spacing(2);
+    if ctx.app.discord_nitro() {
+        rows = rows.push(row(
+            "Set as Global Entrance Sound",
+            Icon::Volume,
+            Message::Call(Event::EntranceSound(sound.id.clone(), None)),
+        ));
+        if let Some(guild) = call_server(ctx) {
+            rows = rows.push(row(
+                "Set as Server Entrance Sound",
+                Icon::Volume,
+                Message::Call(Event::EntranceSound(
+                    sound.id.clone(),
+                    Some(guild.to_owned()),
+                )),
+            ));
+        }
+    }
+    rows = rows.push(row(
+        "Copy Sound ID",
+        Icon::Id,
+        Message::Call(Event::CopySoundId(sound.id.clone())),
+    ));
+    iced::widget::opaque(
+        container(rows)
+            .padding(6)
+            .width(Length::Fill)
+            .style(controls::menu_panel(ctx.look.theme)),
+    )
+}
+
+/// The server of the call's voice channel; none in a DM's call.
+fn call_server(ctx: crate::ctx::Ctx<'_>) -> Option<&str> {
+    let room = ctx.state.voice.room.as_deref()?;
+    let (guild, _) = backcord_core::discord::parse_room(room)?;
+    (guild != backcord_core::backcord_discord::ready::PRIVATE).then_some(guild)
+}
+
+/// Asks where to save a sound, offering its name, as Discord's Download
+/// Sound; the core downloads it there.
+pub(crate) fn download(app: &App, id: String, name: String) -> Task<Message> {
+    if app.client.state().preview {
+        return Task::none();
+    }
+    let file = format!("{}.mp3", crate::image_viewer::suggested_name(&name));
+    Task::perform(
+        async move {
+            rfd::AsyncFileDialog::new()
+                .set_title(backcord_iced_kit::i18n::tr("Download Sound"))
+                .set_file_name(file)
+                .save_file()
+                .await
+                .map(|file| file.path().to_owned())
+        },
+        move |path| Message::Call(Event::SoundSaveTo(id, name, path)),
+    )
+}
+
+/// The most sounds the soundboard's button suggests, two to a row.
+pub(crate) const SUGGESTED: usize = 8;
+
+/// The sounds the soundboard's button suggests, of those the call offers:
+/// those this account played most, then the favourites, the call's
+/// server's and the rest in the soundboard's order, each once.
+pub(crate) fn suggested(voice: &voice::State) -> Vec<&voice::SoundChoice> {
+    let groups = voice.soundboard.as_deref().unwrap_or(&[]);
+    let all = || groups.iter().flat_map(|group| &group.sounds);
+    let played = voice
+        .played_sounds
+        .iter()
+        .filter_map(|id| all().find(|sound| &sound.id == id));
+    let mut picked: Vec<&voice::SoundChoice> = Vec::with_capacity(SUGGESTED);
+    for sound in played.chain(all()) {
+        if picked.len() == SUGGESTED {
+            break;
+        }
+        if !picked.iter().any(|kept| kept.id == sound.id) {
+            picked.push(sound);
+        }
+    }
+    picked
+}
+
+/// What the soundboard's button opens, as Phoenix's quick access: the
+/// Suggested Sounds, two to a row, each played on a click, and See All,
+/// which opens the soundboard.
+pub(super) fn quick_sounds<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let voice = &ctx.state.voice;
+    let note = why_not(voice);
+    let see_all = button(
+        text(backcord_iced_kit::i18n::tr("See All"))
+            .size(14)
+            .font(BOLD)
+            .color(theme.text),
+    )
+    .padding([4, 10])
+    .on_press(Message::Call(Event::Open(Popup::Soundboard)))
+    .style(move |_, status| button::Style {
+        background: Some(
+            if controls::lights(status) {
+                theme.button_default_hover
+            } else {
+                theme.button_default
+            }
+            .into(),
+        ),
+        border: crate::style::round(8),
+        ..Default::default()
+    });
+    let mut body = column![
+        row![
+            text(backcord_iced_kit::i18n::tr("Suggested Sounds"))
+                .size(16)
+                .font(BOLD)
+                .color(theme.text)
+                .width(Length::Fill),
+            see_all,
+        ]
+        .align_y(Alignment::Center)
+    ]
+    .spacing(8)
+    .padding(14);
+    if let Some(note) = note {
+        body = body.push(
+            text(backcord_iced_kit::i18n::t(note))
+                .size(14)
+                .color(theme.muted),
+        );
+    }
+    let sounds = suggested(voice);
+    if sounds.is_empty() {
+        body = body.push(
+            text(backcord_iced_kit::i18n::tr("Loading sounds..."))
+                .size(14)
+                .color(theme.muted),
+        );
+    }
+    let cell = (SOUNDBOARD_WIDTH - 28.0 - 6.0) / 2.0;
+    for pair in sounds.chunks(2) {
+        let mut line = row![].spacing(6).align_y(Alignment::Center);
+        for &sound in pair {
+            let press = note
+                .is_none()
+                .then(|| Message::Call(Event::Play(sound.id.clone())));
+            line = line.push(sound_button(ctx, sound, cell, press, true));
+        }
+        body = body.push(line);
+    }
+    body.width(SOUNDBOARD_WIDTH).into()
+}
+
+/// The sounds played in the call lately, as Discord's soundboard echo: each
+/// one's emoji and name, the faces of who played it and how many times,
+/// its tooltip saying who; a click plays it again, where this account may
+/// play it. None while there are none.
+pub(crate) fn echoes<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    let voice = &ctx.state.voice;
+    if voice.echoes.is_empty() {
+        return None;
+    }
+    let theme = ctx.look.theme;
+    let may = why_not(voice).is_none();
+    let offered = |id: &str| {
+        voice
+            .soundboard
+            .iter()
+            .flat_map(|groups| groups.iter())
+            .flat_map(|group| &group.sounds)
+            .any(|sound| sound.id == id)
+    };
+    let name_of = |user: &str| {
+        voice
+            .participants
+            .iter()
+            .find(|person| person.person == user || person.id == user)
+            .map_or_else(|| user.to_owned(), |person| person.user.clone())
+    };
+    let mut line = row![].spacing(8).align_y(Alignment::Center);
+    for echo in &voice.echoes {
+        let sound = &echo.sound;
+        let mut face = row![].spacing(6).align_y(Alignment::Center);
+        let picture = match &sound.picture {
+            Some(url) => ctx.picture(url, 18, 18, false),
+            None => {
+                emojis::get(&sound.emoji).and_then(|emoji| ctx.emoji_picture(emoji.as_str(), 18))
+            }
+        };
+        match picture {
+            Some(picture) => face = face.push(Pic::square(picture, 18.0)),
+            None => face = face.push(ctx.look.glyph(Icon::Soundboard, 16, theme.text)),
+        }
+        if !sound.name.is_empty() {
+            face = face.push(text(sound.name.as_str()).size(14).color(theme.text));
+        }
+        // The latest players' faces, overlapping.
+        let mut faces = row![].spacing(-6.0);
+        for user in echo.players.iter().rev().take(3) {
+            let avatar = voice
+                .participants
+                .iter()
+                .find(|person| person.person == *user || person.id == *user)
+                .and_then(|person| person.avatar.as_deref());
+            faces = faces.push(ctx.avatar(avatar, &name_of(user), 20.0, 10.0, 1.0));
+        }
+        face = face.push(faces);
+        if echo.count > 1 {
+            face = face.push(
+                text(format!("×{}", echo.count))
+                    .size(14)
+                    .font(BOLD)
+                    .color(theme.text),
+            );
+        }
+        let press =
+            (may && offered(&sound.id)).then(|| Message::Call(Event::Play(sound.id.clone())));
+        let pill = button(face)
+            .padding([6, 12])
+            .on_press_maybe(press)
+            .style(move |_, status| button::Style {
+                background: Some(
+                    if controls::lights(status) {
+                        theme.button_default_hover
+                    } else {
+                        theme.button_default
+                    }
+                    .into(),
+                ),
+                border: crate::style::round(16),
+                ..Default::default()
+            });
+        let names: Vec<String> = echo
+            .players
+            .iter()
+            .rev()
+            .map(|user| name_of(user))
+            .collect();
+        line = line.push(
+            iced::widget::tooltip(
+                pill,
+                controls::tip(theme, played_by(&names)),
+                iced::widget::tooltip::Position::Top,
+            )
+            .gap(6),
+        );
+    }
+    Some(line.into())
+}
+
+/// Who played a sound, the latest first, as Discord's echo's tooltip says
+/// it: up to three by name, and how many others.
+pub(crate) fn played_by(names: &[String]) -> String {
+    use backcord_iced_kit::i18n::t;
+    match names {
+        [] => String::new(),
+        [a] => t(format!("Played by {a}")),
+        [a, b] => t(format!("Played by {a} and {b}")),
+        [a, b, c] => t(format!("Played by {a}, {b}, and {c}")),
+        [a, b, c, _] => t(format!("Played by {a}, {b}, {c}, and 1 other")),
+        [a, b, c, rest @ ..] => t(format!(
+            "Played by {a}, {b}, {c}, and {} others",
+            rest.len()
+        )),
+    }
 }
 
 /// Why no sound plays now: deafened, or server muted.

@@ -541,7 +541,16 @@ one, haven't been checked by hand yet.
 ## Soundboard
 
 The soundboard button, before the camera in the dock and among the call's
-controls, opens Discord's sounds: the account's favourites first, then the
+controls, opens Suggested Sounds first, as Phoenix's quick access does: up
+to eight of the sounds the call offers, those the account played most
+lately first, then the favourites and the soundboard's order, two to a
+row, each played on a click, and See All, which opens the soundboard (the
+button again closes it). What it played is Discord's count, kept for every
+client in `FrecencyUserSettings.played_sound_frecency` (field 11, a map
+from a sound's id to its uses), which BACKCORD reads with the favourites
+and ranks by its uses, the latest weighing most; Discord's own client
+counts each play there, which BACKCORD doesn't write. The soundboard lists
+Discord's sounds: the account's favourites first, then the
 call's server's, then with Nitro the account's other servers', then
 Discord's own, each with its emoji. A click plays one for everyone in the
 call. Hovering over one offers hearing it first, here only, and a star that
@@ -551,6 +560,21 @@ client checks, and other servers' sounds take Use External Sounds too; a DM
 call always has the soundboard. While deafened or muted by the server, it
 says so and plays nothing, as Discord's does. A sound the server can't keep
 without its boosts (`available: false`) doesn't show.
+
+A right click on a sound opens its menu, as Phoenix's: Download Sound asks
+where to save it and downloads its file from the CDN there; with Nitro, Set
+as Global Entrance Sound and, in a server's call, Set as Server Entrance
+Sound make it the entrance sound (see below); Copy Sound ID.
+
+A sound played in the call, by anyone this account doesn't mute the
+soundboard of, shows over the foot of the stage for 8 s after it last
+played, as Discord's soundboard echo: its emoji and name, the faces of the
+last three who played it, and how many times, its tooltip saying who
+("Played by Ann and Bob", Discord's words); a click plays it again, where
+this account may play it. Each play counts on the same sound's echo, and
+three show at most, the oldest going. The core keeps them
+(`voice::State::echoes`), counting this account's own plays as they're
+sent and others' from VOICE_CHANNEL_EFFECT_SEND.
 
 Sounds don't go through the voice connection. Playing one posts
 `POST /channels/{id}/send-soundboard-sound` with its id and emoji, and for a
@@ -597,6 +621,12 @@ client in the first settings, `PreloadedUserSettings`. The volume is
 Discord stores on its slider's curve, (slider / 100)^2.8 × 100, the same
 curve as the volume sliders; sounds play at that over 100. Letting go of
 the slider writes it.
+
+Under it, Soundmoji Volume, "Control how loud Soundmoji sounds are for you
+personally.", is `voice_and_video.soundmoji_volume` (fields 5, 11), a
+`FloatValue` on the same curve, 100 unless set; it's written the same
+way, and a message's Soundmoji play at it (see
+[messages.md](messages.md#soundmoji)).
 
 An entrance sound, a join sound in Discord's code, plays to everyone in a
 voice channel as the account joins it, with Nitro. Each server's settings

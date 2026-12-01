@@ -574,6 +574,20 @@ pub fn call_panel(app: &App) -> Element<'_, Message> {
     };
     // The controls whole at the bottom whatever's over the stage: should
     // it come out taller than the room left, its foot is cut, not them.
+    // The sounds played lately over the stage's foot, as Discord's echo.
+    let stage: Element<'_, Message> = match crate::call::popups::soundboard::echoes(app.ctx()) {
+        Some(echoes) => stack![
+            stage,
+            container(echoes)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(Padding::ZERO.bottom(12))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::End),
+        ]
+        .into(),
+        None => stage,
+    };
     column![line]
         .push(crate::call::stage_channel::bar(app))
         .push(container(stage).height(Length::Fill).clip(true))
@@ -1507,7 +1521,7 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
             backcord_iced_kit::i18n::tr("Open Soundboard"),
             theme.raised,
             theme,
-            when(Message::Call(Event::Open(Popup::Soundboard))),
+            when(Message::Call(Event::Open(Popup::QuickSounds))),
         )));
     }
     // As in the dock, the camera's button opens its menu: the camera, its

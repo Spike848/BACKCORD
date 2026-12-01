@@ -241,7 +241,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 backcord_iced_kit::i18n::tr("Open Soundboard"),
                 false,
                 theme,
-                when(Message::Call(Event::Open(Popup::Soundboard))),
+                when(Message::Call(Event::Open(Popup::QuickSounds))),
             )));
         }
         dock = dock.push(buttons);
