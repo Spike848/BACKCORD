@@ -646,6 +646,10 @@ impl App {
                 let mut cx = crate::ctx::cx!(self);
                 crate::permissions::update(event, &mut cx)
             }
+            Message::Badges(event) => {
+                let mut cx = crate::ctx::cx!(self);
+                crate::badge_directory::update(event, &mut cx)
+            }
             Message::ChatExport(event) => {
                 let mut cx = crate::ctx::cx!(self);
                 crate::chat_export::update(event, &mut cx)

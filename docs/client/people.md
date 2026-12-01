@@ -82,7 +82,14 @@ member list, the DMs, and the lists still to come build on it.
   their tooltips after half a second's
   rest; a
   badge that levels up has Discord's card, its level's picture over the
-  kind, the level and the progress), the activities with their times (on the
+  kind, the level and the progress; a click on one opens Discord's badge
+  directory at it, `badge_directory.rs`, a dialog 700 px wide: their
+  badges as 48 px tiles four to a row, the chosen one ringed in the
+  accent, and View Your Badges at the foot; the chosen badge's picture
+  112 px high, its name in 24 px black capitals, its dates in 12 px, and a
+  box with how it's unlocked, Get Nitro, and its tiers four to a row with a
+  lock on those not reached;
+  [people](../discord/people.md#the-badge-directory)), the activities with their times (on the
   floating card each with Discord's more menu: View All Activity opens the
   full profile on Activity, and one's own game's Manage Privacy opens Game
   Activity's settings), the mutual line

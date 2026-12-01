@@ -275,6 +275,53 @@ async fn shows_profiles() {
             .picture
             .ends_with("d7a2df844cda56877b016e667f2fecead85a65c68a1487d4b2f94300d9d20f71.svg")
     );
+    // A badge clicked shows Discord's badge directory of their badges: those
+    // they own, with when each was unlocked and the tiers of one that levels up.
+    let directory = discord.badges_of(&bob).await.unwrap();
+    assert_eq!(
+        directory
+            .iter()
+            .map(|badge| badge.name.as_str())
+            .collect::<Vec<_>>(),
+        ["HypeSquad Bravery", "Active Developer", "Spielzeit"],
+        "not the one they don't own"
+    );
+    assert_eq!(directory[0].obtained_ms, Some(1_725_148_800_000));
+    assert!(
+        directory[0]
+            .icon
+            .as_deref()
+            .is_some_and(|icon| icon.ends_with("/badge-icons/8a88d63823d8a71cd5e390baa45efa02.png")),
+        "the same picture as the profile's badge"
+    );
+    let time = &directory[2];
+    assert_eq!(time.current_tier.as_deref(), Some("ironclad"));
+    assert_eq!(
+        time.tiers
+            .iter()
+            .map(|tier| (tier.name.as_str(), tier.milestone.as_str(), tier.owned))
+            .collect::<Vec<_>>(),
+        [
+            ("Locker", "10 Stunden", true),
+            ("Eisern", "1.000 Stunden", true),
+            ("Legendär", "5.000 Stunden", false)
+        ]
+    );
+    // This account's own, for View Your Badges: every badge, owned or not.
+    let mine = discord.own_badges().await.unwrap();
+    assert_eq!(
+        mine.iter()
+            .map(|badge| (badge.name.as_str(), badge.owned, badge.earnable))
+            .collect::<Vec<_>>(),
+        [
+            ("Nitro", true, true),
+            ("Discord Staff", false, false),
+            ("Quest", false, true)
+        ]
+    );
+    assert_eq!(mine[0].info, "Subscriber since 11/19/26");
+    assert_eq!(mine[0].tiers.len(), 9);
+    assert_eq!(mine[0].tiers[8].milestone, "6+ years");
     let own = discord.profile(PRIVATE, &bob, |_| {}).await.unwrap();
     assert!(own.bio.is_some_and(|bio| bio.starts_with("Plays bass")));
     assert!(own.roles.is_empty() && own.joined.is_none());

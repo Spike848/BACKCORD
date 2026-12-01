@@ -128,6 +128,20 @@ pub fn profile_day(seconds: u64) -> String {
     profile_day_in(&Local, seconds)
 }
 
+/// A date in numbers, as Discord's client writes a short one in the date
+/// format chosen: `19/11/26`, `11/19/26` or `26-11-19`; empty when unknown.
+pub fn short_day(seconds: u64) -> String {
+    if seconds == 0 {
+        return String::new();
+    }
+    let format = match format_for(false) {
+        DateFormat::DayMonthYear => "%d/%m/%y",
+        DateFormat::MonthDayYear => "%-m/%-d/%y",
+        DateFormat::YearMonthDay => "%y-%m-%d",
+    };
+    at(&Local, seconds).format(format).to_string()
+}
+
 /// A month as Discord's client writes when a server was made, such as
 /// `Nov 2026`; empty when unknown.
 pub fn month(seconds: u64) -> String {

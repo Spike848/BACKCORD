@@ -76,6 +76,7 @@ mod header;
 mod highlight;
 use backcord_iced_kit::icons;
 mod backdrop;
+mod badge_directory;
 mod image_viewer;
 mod info_cards;
 mod island;

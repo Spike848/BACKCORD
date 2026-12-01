@@ -665,6 +665,8 @@ pub(super) fn chat_badges(badges: Vec<backcord_discord::profile::Badge>) -> Vec<
     badges
         .into_iter()
         .map(|badge| ProfileBadge {
+            id: badge.id,
+            level_icon: badge.level_icon,
             description: badge.description,
             icon: badge.icon,
             link: badge.link,

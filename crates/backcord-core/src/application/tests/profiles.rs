@@ -1099,10 +1099,12 @@ fn badge_spoofer_dresses_only_this_accounts_profile_and_tells_discord_nothing() 
     let mut app = Application::default();
     app.state.discord_user = Some("42".into());
     let bravery = crate::chat::ProfileBadge {
+        id: "hypesquad_house_1".into(),
         description: "HypeSquad Bravery".into(),
         icon: crate::badge_spoofer::icon("8a88d63823d8a71cd5e390baa45efa02"),
         link: None,
         level: None,
+        level_icon: None,
     };
     let profile = |id: &str| Profile {
         id: id.into(),
