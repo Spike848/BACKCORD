@@ -180,6 +180,11 @@ pub enum MenuChoice {
     /// Name and colour a Discord server folder of the rail, in a dialog
     /// of Discord's preset colours and a colour pad.
     FolderColour,
+    /// Fold every category of a Discord server's channel list, from a
+    /// category's menu; close every folder of the rail, from a folder's.
+    /// The window keeps both.
+    CollapseAllCategories,
+    CloseAllFolders,
 }
 
 /// How long [`MenuChoice::Mute`] mutes for, as Discord's client offers.
@@ -454,6 +459,7 @@ impl AppState {
             choices.push(MenuChoice::MarkRead);
         }
         choices.push(MenuChoice::FolderColour);
+        choices.push(MenuChoice::CloseAllFolders);
         choices
     }
 

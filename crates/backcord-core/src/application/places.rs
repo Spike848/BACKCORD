@@ -1273,6 +1273,7 @@ impl Application {
         }
         // Following it comes before its notifications, as in Discord's menu.
         choices.extend(self.list_choice(id));
+        choices.push(MenuChoice::CollapseAllCategories);
         choices.extend_from_slice(listed);
         if self.edits(id) {
             choices.push(MenuChoice::EditChannel);

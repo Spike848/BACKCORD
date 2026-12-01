@@ -55,7 +55,8 @@ layer): a dialog with the folder's name, Discord's preset colours as
 swatches, the kit's colour pad with the colour's code under it
 (`form::colour_card`), a tile of how the folder will look, Reset (Discord's
 default colour), Cancel and Save, greyed until something changed. Enter in
-either field saves; Escape or a click outside closes it.
+either field saves; Escape or a click outside closes it. It also offers
+Discord's Close All Folders, which closes every folder of the rail.
 
 The sidebar's right edge and the member list's left are each a kit
 `Splitter` laid over the panel's edge (`app/view.rs`, `members.rs`): a drag
@@ -78,7 +79,8 @@ Close DM does, or for a group asks to leave it as Leave Group does; in a
 server its name, which opens the server's menu, then its pinned channels,
 then each category's heading and channels. A category folds on a click,
 keeping the open channel, unread ones and busy voice channels, as
-Discord's does; under the pointer its heading offers a "+" that makes a
+Discord's does, and its menu's Collapse All Categories folds every
+category of the server at once; under the pointer its heading offers a "+" that makes a
 channel in it, where this account may. A channel's row shows its kind's
 icon, its unread mark at the sidebar's edge, its mentions, and muted or
 locked faint; a forum's row counts its unread posts in a bold number

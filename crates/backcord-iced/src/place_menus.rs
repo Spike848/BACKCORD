@@ -355,6 +355,11 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         MenuChoice::FolderColour => {
             return app.folder_colour_event(crate::folder_colour::Event::Open(place));
         }
+        MenuChoice::CollapseAllCategories => {
+            crate::sidebar::collapse_all(app, &place);
+            return Task::none();
+        }
+        MenuChoice::CloseAllFolders => return crate::rail::close_all_folders(app),
         MenuChoice::ChannelsRoles => Action::OpenMembership(place),
         MenuChoice::EditChannel => Action::OpenChannelSettings(place),
         MenuChoice::Invite => Action::OpenInvite(place),
@@ -821,6 +826,7 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::DeleteAll
         | MenuChoice::StopDeleteAll
         | MenuChoice::DeleteDmFolder => 7,
+        MenuChoice::CollapseAllCategories | MenuChoice::CloseAllFolders => 12,
         _ => 0,
     }
 }
@@ -889,6 +895,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::SetChannelStatus => Icon::Pencil,
         C::JoinThread => Icon::Thread,
         C::FolderColour => Icon::Folder,
+        C::CollapseAllCategories | C::CloseAllFolders => Icon::ChevronUp,
     }
 }
 
@@ -984,5 +991,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::ServerSettings => backcord_iced_kit::i18n::tr("Server settings"),
         MenuChoice::ChannelsRoles => backcord_iced_kit::i18n::tr("Channels & Roles"),
         MenuChoice::FolderColour => backcord_iced_kit::i18n::tr("Folder colour"),
+        MenuChoice::CollapseAllCategories => backcord_iced_kit::i18n::tr("Collapse All Categories"),
+        MenuChoice::CloseAllFolders => backcord_iced_kit::i18n::tr("Close All Folders"),
     }
 }

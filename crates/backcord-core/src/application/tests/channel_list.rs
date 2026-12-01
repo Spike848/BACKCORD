@@ -435,6 +435,7 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
         app.menu_choices("discord:10:4"),
         [
             MarkRead,
+            CollapseAllCategories,
             ChannelMute,
             ChannelNotifications,
             EditChannel,

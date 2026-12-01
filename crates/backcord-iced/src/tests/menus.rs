@@ -275,12 +275,13 @@ fn the_bell_and_a_channels_menu_offer_the_same_notification_choices() {
         labels(&app),
         [
             "Mark as read",
+            "Collapse All Categories",
             "Mute category",
             "Notification settings",
             "My Permissions"
         ]
     );
-    assert_eq!(rows(&app)[2].1, "Only @mentions");
+    assert_eq!(rows(&app)[3].1, "Only @mentions");
 }
 
 #[test]
@@ -957,6 +958,52 @@ fn emulate_platforms_marks_where_someone_is_online_while_on() {
     assert!(app.ctx().platforms("nobody-online", 14, 1.0).is_none());
     app.layout.prefs.platform_indicators = Some(false);
     assert!(app.ctx().platforms(user, 14, 1.0).is_none());
+}
+
+#[test]
+fn collapse_all_categories_and_close_all_folders_fold_everything_at_once() {
+    use backcord_core::application::MenuChoice;
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    let _ = crate::place_menus::open_place_menu(
+        &mut app,
+        "discord:10:4",
+        Point::new(100.0, 100.0),
+        false,
+    );
+    crate::menu_folds::unfold_all(&mut app);
+    assert!(labels(&app).contains(&"Collapse All Categories".to_owned()));
+    let _ = crate::place_menus::choose_place(
+        &mut app,
+        "discord:10:4".into(),
+        MenuChoice::CollapseAllCategories,
+    );
+    let folded = &app.layout.collapsed["discord:10"];
+    assert!(folded.contains("discord:10:4") && folded.contains("discord:10:5"));
+
+    super::change(&mut app, |state| {
+        for server in &mut state.servers {
+            std::sync::Arc::make_mut(server).folder = Some(backcord_core::chat::ServerFolder {
+                id: "discord-folder:7".into(),
+                name: Some("Games".into()),
+                color: None,
+            });
+        }
+    });
+    app.layout.open_folders.insert("discord-folder:7".into());
+    let _ = crate::place_menus::open_place_menu(
+        &mut app,
+        "discord-folder:7",
+        Point::new(100.0, 100.0),
+        false,
+    );
+    crate::menu_folds::unfold_all(&mut app);
+    assert!(labels(&app).contains(&"Close All Folders".to_owned()));
+    let _ = crate::place_menus::choose_place(
+        &mut app,
+        "discord-folder:7".into(),
+        MenuChoice::CloseAllFolders,
+    );
+    assert!(app.layout.open_folders.is_empty());
 }
 
 #[test]

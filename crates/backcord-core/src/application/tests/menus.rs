@@ -27,7 +27,7 @@ fn a_folder_marks_its_servers_read() {
     }));
     assert_eq!(
         app.state.menu_choices("discord-folder:7"),
-        [MenuChoice::FolderColour],
+        [MenuChoice::FolderColour, MenuChoice::CloseAllFolders],
         "nothing unread"
     );
 
@@ -37,7 +37,11 @@ fn a_folder_marks_its_servers_read() {
     app.apply(Event::Rooms(RoomIndex { rooms, servers }));
     assert_eq!(
         app.state.menu_choices("discord-folder:7"),
-        [MenuChoice::MarkRead, MenuChoice::FolderColour]
+        [
+            MenuChoice::MarkRead,
+            MenuChoice::FolderColour,
+            MenuChoice::CloseAllFolders
+        ]
     );
     let marked: Vec<String> = app
         .dispatch(Action::MarkRead("discord-folder:7".into()))
