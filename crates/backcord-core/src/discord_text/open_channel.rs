@@ -1135,6 +1135,70 @@ impl OpenChannel {
         });
     }
 
+    /// Removes every reaction to `item`, or every one with `key`, as a
+    /// moderator.
+    pub fn remove_reactions(
+        &self,
+        discord: &Discord,
+        done: &UnboundedSender<Done>,
+        item: &str,
+        key: Option<&str>,
+    ) {
+        let Some(message) =
+            sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
+        else {
+            return;
+        };
+        let emoji = match key {
+            Some(key) => match message
+                .reactions
+                .iter()
+                .find(|reaction| reaction.key == key)
+            {
+                Some(reaction) => Some(reaction.emoji.clone()),
+                None => return,
+            },
+            None => None,
+        };
+        let (discord, done) = (discord.clone(), done.clone());
+        let (room, channel, id) = (self.room.clone(), self.channel.clone(), message.id.clone());
+        tokio::spawn(async move {
+            if let Err(error) = discord
+                .remove_reactions(&channel, &id, emoji.as_deref())
+                .await
+            {
+                let _ = done.send(Done::Failed {
+                    room,
+                    message: format!("Couldn't remove the reactions: {error}"),
+                });
+            }
+        });
+    }
+
+    /// Removes `item`'s embeds for everyone.
+    pub fn suppress_embeds(&self, discord: &Discord, done: &UnboundedSender<Done>, item: &str) {
+        let Some(message) =
+            sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
+        else {
+            return;
+        };
+        let (discord, done) = (discord.clone(), done.clone());
+        let (room, channel, id, flags) = (
+            self.room.clone(),
+            self.channel.clone(),
+            message.id.clone(),
+            message.flags,
+        );
+        tokio::spawn(async move {
+            if let Err(error) = discord.suppress_embeds(&channel, &id, flags).await {
+                let _ = done.send(Done::Failed {
+                    room,
+                    message: format!("Couldn't remove the embeds: {error}"),
+                });
+            }
+        });
+    }
+
     /// Who reacted to `item` with `key`: a page of them, as
     /// [`Event::Reactors`].
     pub fn reactors(
@@ -1594,6 +1658,46 @@ impl OpenChannel {
                 .await
                 .map_err(|_| "BACKCORD couldn't copy this picture. Save it instead.");
             let _ = done.send(Done::Copied { room, picture });
+        });
+    }
+
+    /// Downloads a text file attachment within [`chat::FILE_PREVIEW_LIMIT`]
+    /// for its card's preview, keeping its start.
+    pub fn preview_file(
+        &mut self,
+        discord: &Discord,
+        done: &UnboundedSender<Done>,
+        item: String,
+        index: usize,
+    ) {
+        let room = self.room.clone();
+        let url = self
+            .attachment(&item, index)
+            .filter(|attachment| {
+                attachment
+                    .size
+                    .is_none_or(|size| size <= crate::chat::FILE_PREVIEW_LIMIT)
+            })
+            .map(|attachment| attachment.url.clone());
+        let (discord, done) = (discord.clone(), done.clone());
+        self.tasks.spawn(async move {
+            let text = match url {
+                Some(url) => discord
+                    .download_now(&url, crate::chat::FILE_PREVIEW_LIMIT as usize)
+                    .await
+                    .map_err(|_| "BACKCORD couldn't load this file's preview.")
+                    .and_then(|bytes| {
+                        crate::chat::file_preview_text(&bytes)
+                            .ok_or("This file can't be previewed.")
+                    }),
+                None => Err("This file can't be previewed."),
+            };
+            let _ = done.send(Done::FileText {
+                room,
+                item,
+                index,
+                text,
+            });
         });
     }
 

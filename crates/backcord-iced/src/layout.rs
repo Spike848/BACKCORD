@@ -61,6 +61,9 @@ pub struct Layout {
     pub last_voice: Option<LastVoice>,
     /// Long messages fold to twelve lines, with Show more.
     pub collapse_long: bool,
+    /// The sites whose masked links open without asking, by host, as
+    /// Discord keeps them on its device: trusted from the question.
+    pub trusted_domains: BTreeSet<String>,
     /// DMs pinned to the top of the list, by room id, the first pinned
     /// first.
     pub pinned: Vec<String>,
@@ -197,6 +200,18 @@ pub struct Prefs {
     pub date_format: Option<i32>,
     pub text_size: Option<i32>,
     pub link_previews: Option<bool>,
+    /// Chat's "Show emoji reactions", and "Show spoiler content": 0 on
+    /// click, 1 on servers this account moderates, 2 always, as Discord's
+    /// `render_spoilers` keeps them.
+    pub reactions: Option<bool>,
+    pub spoilers: u8,
+    /// The emoji picker's skin tone, 0 none then 1 light to 5 dark, as
+    /// Discord's `diversity_surrogate` names one.
+    pub skin_tone: u8,
+    /// Chat Message Display: Compact, each message's time in the gutter and
+    /// its author before its text, no avatars, as Discord's
+    /// `message_display_compact`; else Default.
+    pub compact: bool,
     pub boost_gems: Option<bool>,
     pub reply_ping: Option<bool>,
     pub strip_tracking: Option<bool>,

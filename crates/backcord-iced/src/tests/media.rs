@@ -63,6 +63,41 @@ fn closing_the_viewer_lets_go_of_its_picture() {
 }
 
 #[test]
+fn the_viewer_zooms_with_its_keys_buttons_wheel_and_a_click_and_pans() {
+    use crate::{app::Message, image_viewer::Event};
+    let (mut app, _folder) = preview();
+    viewing(&mut app);
+    let key = |app: &mut crate::app::App, character: &str| {
+        let _ = app.update(Message::Key(
+            keyboard::Key::Character(character.into()),
+            keyboard::Modifiers::default(),
+        ));
+    };
+    key(&mut app, "+");
+    assert_eq!(app.viewer.zoom().0, 1.25);
+    key(&mut app, "-");
+    key(&mut app, "-");
+    assert_eq!(app.viewer.zoom().0, 1.0, "never smaller than fitting");
+    // A click zooms in where it was, and keeps that point under it.
+    let _ = app.update(Message::Image(Event::ZoomClick(iced::Vector::new(
+        10.0, 0.0,
+    ))));
+    let (level, pan) = app.viewer.zoom();
+    assert_eq!(level, 2.0);
+    assert!(pan.x <= 0.0, "{pan:?}");
+    // The wheel zooms further; a drag moves it, held to its edges.
+    let _ = app.update(Message::Image(Event::Wheel(3.0, iced::Vector::ZERO)));
+    assert!(app.viewer.zoom().0 > 2.0);
+    let _ = app.update(Message::Image(Event::Pan(iced::Vector::new(-5.0, 0.0))));
+    assert_eq!(app.viewer.zoom().1, iced::Vector::new(-5.0, 0.0));
+    key(&mut app, "0");
+    assert_eq!(app.viewer.zoom(), (1.0, iced::Vector::ZERO));
+    let _ = app.update(Message::Image(Event::ZoomIn));
+    let _ = app.update(Message::Image(Event::Step(1)));
+    assert_eq!(app.viewer.zoom().0, 1.0, "another picture starts fitted");
+}
+
+#[test]
 fn the_viewer_closes_when_its_message_goes_and_gives_the_keys_back() {
     let (mut app, _folder) = preview();
     viewing(&mut app);
@@ -538,4 +573,79 @@ fn a_store_button_on_a_bots_message_without_its_app_opens_the_bots_store() {
         )),
         "the bot's store"
     );
+}
+
+#[test]
+fn the_question_before_removing_reactions_or_embeds_says_discords_words() {
+    use backcord_core::application::{Asked, MessageAsk};
+    let (mut app, _folder) = preview();
+    let ask = |app: &mut crate::app::App, ask: MessageAsk| {
+        change(app, |state| {
+            state.asked = Some(Asked {
+                item: "i0".into(),
+                ask,
+            });
+        });
+    };
+    ask(&mut app, MessageAsk::RemoveAllReactions);
+    assert!(shows(
+        &app,
+        "Are you sure you want to remove all reactions from this message?"
+    ));
+    assert!(shows(&app, "Yes") && shows(&app, "No"));
+    // Escape says no.
+    let _ = app.update(crate::app::Message::Key(
+        keyboard::Key::Named(key::Named::Escape),
+        keyboard::Modifiers::default(),
+    ));
+    assert!(app.client.state().asked.is_none());
+    ask(&mut app, MessageAsk::RemoveEmbeds);
+    assert!(shows(
+        &app,
+        "This will remove all embeds on this message for everyone."
+    ));
+    assert!(shows(
+        &app,
+        "Hold shift when clearing embeds to skip this modal."
+    ));
+}
+
+#[test]
+fn a_text_files_card_expands_to_its_first_lines_coloured() {
+    use backcord_core::chat::{Attachment, ChatMessage, Placement};
+    let (mut app, _folder) = preview();
+    let notes = ChatMessage {
+        item: "n".into(),
+        author: "Sam".into(),
+        body: "The fix".into(),
+        timestamp: 1,
+        attachments: vec![Attachment {
+            name: "main.rs".into(),
+            size: Some(64),
+            image: false,
+            dimensions: None,
+            preview: None,
+            preview_failed: false,
+            placement: Placement::Message,
+            gif: None,
+            spoiler: false,
+            video: false,
+            url: Some("https://cdn.example/main.rs".into()),
+            description: None,
+        }],
+        ..Default::default()
+    };
+    change(&mut app, |state| {
+        state.messages = std::sync::Arc::new(vec![std::sync::Arc::new(notes)]);
+    });
+    let _ = app.update(crate::app::Message::Timeline(
+        crate::timeline::Event::PreviewFile("n".into(), 0),
+    ));
+    assert!(!app.client.state().file_previews.is_empty(), "previewed");
+    // Drawn, its rich text with it.
+    super::redraw(&app);
+    let _ = app.update(crate::app::Message::Timeline(
+        crate::timeline::Event::PreviewFile("n".into(), 0),
+    ));
+    assert!(app.client.state().file_previews.is_empty(), "collapsed");
 }

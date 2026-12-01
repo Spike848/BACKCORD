@@ -359,6 +359,14 @@ pub enum Event {
     RowMenu(Arc<str>, Point),
     /// The right press that asks for a row's menu next was on this link.
     RowLink(String),
+    /// A code block's Copy: its code to the clipboard.
+    CopyCode(String),
+    /// The X over a message's embeds, by its item: asked first, unless
+    /// Shift is held.
+    RemoveEmbeds(String),
+    /// A text file's card's Expand or Collapse, by its message's item and
+    /// its place among the attachments.
+    PreviewFile(String, usize),
     /// The pointer came onto a reaction chip or left it, and its tooltip
     /// fell due.
     PointReaction(String, String, bool),
@@ -440,6 +448,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Some(row) => crate::message::open_author(app, row),
             None => Task::none(),
         },
+        Event::CopyCode(code) => iced::clipboard::write(code),
+        Event::PreviewFile(item, index) => {
+            app.client.dispatch(Action::PreviewFile { item, index });
+            app.sync()
+        }
+        Event::RemoveEmbeds(item) => {
+            let ask = backcord_core::application::MessageAsk::RemoveEmbeds;
+            app.client.dispatch(if app.modifiers.shift() {
+                Action::ActOnMessage { item, ask }
+            } else {
+                Action::AskAboutMessage { item, ask }
+            });
+            Task::batch([
+                app.sync(),
+                iced::widget::operation::focus(crate::app::NOBODY),
+            ])
+        }
         Event::RowLink(link) => {
             app.timeline.pressed_link = Some((link, app.pressed.get()));
             Task::none()
@@ -542,9 +567,10 @@ pub fn recolour(app: &mut App, old: &crate::theme::Theme) {
     }
     let (mention, ink, muted) = (rgb(theme.mention), rgb(theme.text), rgb(theme.muted));
     let revealed = &app.timeline.revealed;
+    let spoilers = app.spoilers_shown();
     let lay = |message: &ChatMessage| {
         Arc::new(body_of(message, mention, ink, muted, |spoiler| {
-            revealed.contains(&format!("{}/{spoiler}", message.item))
+            spoilers || revealed.contains(&format!("{}/{spoiler}", message.item))
         }))
     };
     for (look, message) in app
@@ -563,6 +589,17 @@ pub fn recolour(app: &mut App, old: &crate::theme::Theme) {
     // The linked messages' cards' text too.
     app.timeline.linked.clear();
     crate::message::linked::linked_sync(app);
+}
+
+impl App {
+    /// [`crate::message::spoilers_shown`] in the open room.
+    pub fn spoilers_shown(&self) -> bool {
+        crate::message::spoilers_shown(
+            &self.layout.prefs,
+            &self.client.app,
+            self.client.state().selected.as_deref(),
+        )
+    }
 }
 
 /// A spoiler over a message's attachment was clicked: it shows.
@@ -586,12 +623,13 @@ pub fn unfold(app: &mut App, item: &str) -> Task<Message> {
 pub fn body_for(app: &App, index: usize) -> Option<Laid> {
     let message = row_message(app, index)?;
     let revealed = &app.timeline.revealed;
+    let spoilers = app.spoilers_shown();
     Some(body_of(
         message,
         rgb(app.theme.mention),
         rgb(app.theme.text),
         rgb(app.theme.muted),
-        |spoiler| revealed.contains(&format!("{}/{spoiler}", message.item)),
+        |spoiler| spoilers || revealed.contains(&format!("{}/{spoiler}", message.item)),
     ))
 }
 

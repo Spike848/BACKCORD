@@ -248,6 +248,10 @@ and the app uses them with its one `Message`, so nothing is mapped:
   ground (a title bar with its buttons and a `subtitle`, the content
   fitted between, a foot under it, layers `over` it), for the stage full
   screen, a message's video full screen and the picture viewer.
+- `widgets::Zoomed`: a picture zoomed and panned in its box, drawn larger
+  by the renderer from the one already loaded, which says the wheel's
+  notches, a click and where a drag left it; `held_pan` keeps it against
+  the box's edges.
 - `controls::round_button`, `call_button` and `dock_button`: the call's
   round controls, the DM call's answer buttons and the dock's buttons;
   `controls::live_pill` LIVE; `controls::Slider` a volume slider;

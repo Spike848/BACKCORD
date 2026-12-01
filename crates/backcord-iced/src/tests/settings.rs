@@ -1848,3 +1848,52 @@ fn the_window_corners_slider_takes_what_windows_draws() {
     assert_eq!(app.layout.prefs.window_corners, None);
     assert_eq!(stored(&folder)["window_corners"], serde_json::Value::Null);
 }
+
+#[test]
+fn messages_hide_reactions_and_show_spoilers_as_chosen() {
+    use backcord_core::chat::{Attachment, ChatMessage, Reaction};
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Messages);
+    assert!(shows(&app, "Show emoji reactions"));
+    assert!(shows(&app, "On servers I moderate"));
+    let message = ChatMessage {
+        item: "r".into(),
+        author: "Sam".into(),
+        body: "Look".into(),
+        reactions: vec![Reaction {
+            key: "👍".into(),
+            count: 42,
+            mine: false,
+        }],
+        attachments: vec![Attachment {
+            name: "plot.png".into(),
+            size: None,
+            image: true,
+            dimensions: Some((64, 64)),
+            preview: None,
+            preview_failed: false,
+            placement: backcord_core::chat::Placement::Message,
+            gif: None,
+            spoiler: true,
+            video: false,
+            url: None,
+            description: None,
+        }],
+        ..Default::default()
+    };
+    change(&mut app, |state| {
+        state.messages = std::sync::Arc::new(vec![std::sync::Arc::new(message.clone())]);
+    });
+    let pref = |pref| Message::Settings(Event::Pref(pref));
+    let covered = |app: &App| crate::message::attachments::covered(app.ctx(), &message, 0);
+    assert!(covered(&app), "on click, by default");
+    let _ = app.update(pref(crate::settings::Pref::Spoilers(2)));
+    assert!(!covered(&app), "always");
+    assert_eq!(stored(&folder)["spoilers"], 2);
+    // The preview's room isn't a server this account moderates.
+    let _ = app.update(pref(crate::settings::Pref::Spoilers(1)));
+    assert!(covered(&app));
+    let _ = app.update(pref(crate::settings::Pref::Reactions(false)));
+    assert_eq!(app.layout.prefs.reactions, Some(false));
+    assert_eq!(stored(&folder)["reactions"], false);
+}

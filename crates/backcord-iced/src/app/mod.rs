@@ -124,8 +124,10 @@ pub struct App {
     pub keyed: Option<String>,
     /// What the timeline's voice messages and videos show of their playing.
     pub playback: crate::playback::Playback,
-    /// A masked link clicked, while the question before it shows.
+    /// A masked link clicked, while the question before it shows, and
+    /// whether its "Trust ... links from now on" is ticked.
     pub leaving: Option<String>,
+    pub trust_leaving: bool,
     /// The text formatting panel, while open.
     pub format: Option<crate::format::Open>,
     /// The profiles on screen.
@@ -351,6 +353,7 @@ impl App {
             keyed: None,
             playback: Default::default(),
             leaving: None,
+            trust_leaving: false,
             format: None,
             profiles: Default::default(),
             pressed: Default::default(),

@@ -72,6 +72,7 @@ use backcord_iced_kit::frames;
 mod friends;
 mod graphics;
 mod header;
+mod highlight;
 use backcord_iced_kit::icons;
 mod backdrop;
 mod image_viewer;

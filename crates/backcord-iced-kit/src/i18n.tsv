@@ -119,6 +119,8 @@ Are you sure you want to delete 	Vuoi davvero eliminare
 Are you sure you want to delete this message?	Vuoi davvero eliminare questo messaggio?
 Are you sure you want to go?	Vuoi davvero andare via?
 Are you sure you want to make {name} the owner of {group}? You will no longer be able to remove people from it or give it away.	Vuoi davvero rendere {name} proprietario di {group}? Non potrai più rimuovere persone dal gruppo né cederlo.
+Are you sure you want to remove all of the reactions for this emoji from this message?	Vuoi davvero rimuovere da questo messaggio tutte le reazioni con questa emoji?
+Are you sure you want to remove all reactions from this message?	Vuoi davvero rimuovere tutte le reazioni da questo messaggio?
 Are you sure you want to remove {name} from {group}?	Vuoi davvero rimuovere {name} da {group}?
 As BACKCORD starts, what changed while it was closed.	All'avvio di BACKCORD, ciò che è cambiato mentre era chiuso.
 Attach files	Allega file
@@ -308,6 +310,7 @@ Even out your voice	Uniforma la tua voce
 Executable name or full path	Nome dell'eseguibile o percorso completo
 Exit	Esci
 Exit full screen	Esci dallo schermo intero
+Expand	Espandi
 Explore local preview	Esplora l'anteprima locale
 FILE	FILE
 FRAME RATE	FRAME RATE
@@ -452,6 +455,7 @@ Loading the board...	Caricamento della bacheca...
 Loading the full image...	Caricamento dell'immagine completa...
 Loading the wishlist...	Caricamento della lista dei desideri...
 Loading...	Caricamento...
+Loading…	Caricamento…
 Local preview: sample data. Nothing leaves this computer.	Anteprima locale: dati di esempio. Niente esce da questo computer.
 Login	Accedi
 Long messages and code show their first lines, with Show more to see the rest.	I messaggi lunghi e il codice mostrano le prime righe, con "Mostra altro" per vedere il resto.
@@ -673,6 +677,7 @@ ROLES	RUOLI
 ROLES/MEMBERS	RUOLI/MEMBRI
 React to post	Reagisci al post
 Reactions	Reazioni
+Reactions under messages. Hidden, you can still react from a message's menu.	Le reazioni sotto i messaggi. Nascoste, puoi ancora reagire dal menu di un messaggio.
 Reading the picture...	Lettura dell'immagine...
 Reading...	Lettura...
 Recent Members	Membri recenti
@@ -692,6 +697,8 @@ Remove From Group	Rimuovi dal gruppo
 Remove Icon	Rimuovi icona
 Remove Keybind	Rimuovi scorciatoia
 Remove Reaction	Rimuovi reazione
+Remove Reactions	Rimuovi reazioni
+Remove Reactions for Emoji	Rimuovi le reazioni per l'emoji
 Remove answer	Rimuovi risposta
 Remove friend	Rimuovi amico
 Remove from channel list	Rimuovi dall'elenco dei canali
@@ -751,6 +758,7 @@ Search posts	Cerca post
 Secure connection	Connessione sicura
 Security Actions	Azioni di sicurezza
 Select All	Seleziona tutto
+Select emoji skin tone	Seleziona la tonalità della pelle delle emoji
 Select Friends	Seleziona amici
 Select one answer	Seleziona una risposta
 Select one or more answers	Seleziona una o più risposte
@@ -797,6 +805,7 @@ Show channels you can't access	Mostra i canali a cui non hai accesso
 Show desktop notifications	Mostra le notifiche sul desktop
 Someone reacts to my messages	Qualcuno reagisce ai miei messaggi
 Only Direct Messages	Solo messaggi diretti
+Show emoji reactions	Mostra le reazioni emoji
 Show it	Mostralo
 Show link previews	Mostra le anteprime dei link
 Show me as idle when I'm away	Mostrami come inattivo quando sono via
@@ -809,6 +818,7 @@ Show profile frames	Mostra le cornici del profilo
 Show results	Mostra risultati
 Show seconds	Mostra i secondi
 Show server tags	Mostra i tag dei server
+SHOW SPOILER CONTENT	MOSTRA IL CONTENUTO SPOILER
 Show the code	Mostra il codice
 ShowCode	ShowCode
 Showing	In mostra
@@ -903,6 +913,7 @@ This one only shows in Discord for now.	Per ora questo si vede solo su Discord.
 This progress bar will display in your channel list, attached to your server name (or server banner if you have one set).	Questa barra di avanzamento comparirà nell'elenco dei canali, sotto il nome del server (o il banner del server, se ne hai uno).
 This role is automatically managed by an integration.	Questo ruolo è gestito automaticamente da un'integrazione.
 This will determine whether members who have not explicitly set their notification settings receive a notification for every message sent in this server or not.	Questo stabilisce se i membri che non hanno impostato le notifiche ricevono una notifica per ogni messaggio inviato in questo server.
+This will remove all embeds on this message for everyone.	Questa azione rimuoverà tutti gli embed da questo messaggio per tutti.
 This will transfer ownership of 	Questo trasferirà la proprietà di 
 This wishlist is private.	Questa lista dei desideri è privata.
 Threads	Thread
@@ -1314,6 +1325,7 @@ Time to impress them with your taste...drop an invite link to your favorite serv
 Today	Oggi
 Transferring...	Trasferimento...
 True	Vero
+Trust {} links from now on	Considera attendibili i link di {} da ora in poi
 Try again	Riprova
 Turn off camera	Disattiva la fotocamera
 Turn off noise suppression	Disattiva la riduzione del rumore
@@ -1368,9 +1380,6 @@ Game Activity	Attività di gioco
 Imposta stato	Imposta stato
 24-hour	24 ore
 12-hour	12 ore
-Day/Month/Year	GG/MM/AAAA
-Month/Day/Year	MM/GG/AAAA
-Year-Month-Day	AAAA-MM-GG
 Extra Features	Funzioni aggiuntive
 EXTRA FEATURES	FUNZIONI AGGIUNTIVE
 Silent Typing	Scrittura silenziosa
@@ -1400,6 +1409,7 @@ Stream Proof	Protezione stream
 Hides messages on your screen while you stream, until you show one. Turn it on and off with its button.	Nasconde i messaggi sul tuo schermo mentre sei in diretta, finché non ne mostri uno. Si accende e spegne col suo pulsante.
 BUTTON LOCATION	POSIZIONE DEL PULSANTE
 Chat bar	Barra della chat
+CHAT MESSAGE DISPLAY	VISUALIZZAZIONE DEI MESSAGGI
 Header bar	Barra in alto
 Title bar	Barra del titolo
 Disabled	Nessuno
@@ -1424,10 +1434,11 @@ Gaming	Gaming
 Screenshare	Condivisione schermo
 Custom	Personalizzata
 Custom length	Durata personalizzata
+Zoom In	Ingrandisci
+Zoom Out	Riduci
 {} people picked	{} utenti selezionati
 Resolution	Risoluzione
 Frame rate	Frequenza
-CAMERA	FOTOCAMERA
 e.g. 60s, 90m, 2h 30m, 3d (up to 28 days)	es. 60s, 90m, 2h 30m, 3g (fino a 28 giorni)
 Write how long, such as 60s, 90m, 2h 30m or 3d, up to 28 days.	Scrivi quanto dura, per esempio 60s, 90m, 2h 30m o 3g, fino a 28 giorni.
 Smoother video (1080p, 60fps)	Video più fluido (1080p, 60fps)
@@ -2633,6 +2644,7 @@ the Custom Invite Link	il link d'invito personalizzato
  the Custom Invite Link 	 il link d'invito personalizzato 
  the Custom Invite Link	 il link d'invito personalizzato
 the explicit content filter	il filtro dei contenuti espliciti
+The file goes on: save it to read the rest.	Il file continua: salvalo per leggere il resto.
  the explicit content filter 	 il filtro dei contenuti espliciti 
  the explicit content filter	 il filtro dei contenuti espliciti
 the Boost progress bar	la barra di avanzamento dei potenziamenti
@@ -2777,6 +2789,7 @@ all members 	tutti i membri
 Turned	Ha
 Turned 	Ha 
 on 	attivato 
+On click	Al clic
 off 	disattivato 
 Detected by rule	Rilevato dalla regola
 Detected by rule 	Rilevato dalla regola 
@@ -2870,6 +2883,7 @@ Set the gradient to [{}]	Ha impostato il gradiente su [{}]
 Set the gradient to [{}] 	Ha impostato il gradiente su [{}] 
 Hoisted	Mostrato separatamente
 Hoisted 	Mostrato separatamente 
+Hold shift when clearing embeds to skip this modal.	Tieni premuto Maiusc mentre rimuovi gli embed per saltare questa finestra.
 Not hoisted	Non mostrato separatamente
 Not hoisted 	Non mostrato separatamente 
 Mentionable	Menzionabile
@@ -3277,6 +3291,7 @@ new role	nuovo ruolo
 Discord didn't send the role's members: {}	Discord non ha inviato i membri del ruolo: {}
 Discord friend	Amico su Discord
 On Discord	Su Discord
+On servers I moderate	Nei server che modero
 Could not start the DM: {}	Impossibile avviare il messaggio diretto: {}
 Could not send or accept the friend request: {}	Impossibile inviare o accettare la richiesta di amicizia: {}
 Could not remove the friend request: {}	Impossibile rimuovere la richiesta di amicizia: {}
@@ -3534,6 +3549,7 @@ could not convert the video's picture	impossibile convertire l'immagine del vide
 could not move to {} ms in the video	impossibile spostarsi a {} ms nel video
 Discord didn't accept that token.	Discord non ha accettato quel token.
 BACKCORD couldn't link Discord: {}	BACKCORD non è riuscito a collegare Discord: {}
+BACKCORD couldn't load this file's preview.	BACKCORD non è riuscito a caricare l'anteprima di questo file.
 Message requests	Richieste di messaggi
 Sent {} files	Ha inviato {} file
 Games	Giochi
@@ -3788,6 +3804,7 @@ Only a server has that setting.	Solo un server ha quell'impostazione.
 This invite isn't to a server.	Questo invito non è per un server.
 Discord didn't answer with a server.	Discord non ha risposto con un server.
 This event is not in that server.	Questo evento non è in quel server.
+This file can't be previewed.	Questo file non si può visualizzare in anteprima.
 Discord didn't answer with a gift.	Discord non ha risposto con un regalo.
 Discord authorized it without saying where to go next.	Discord l'ha autorizzato senza indicare dove andare dopo.
 Discord made no channel.	Discord non ha creato alcun canale.
@@ -4364,6 +4381,8 @@ PASSWORD AND AUTHENTICATION	PASSWORD E AUTENTICAZIONE
 Change Password	Cambia password
 View Backup Codes	Mostra codici di backup
 Remove 2FA	Rimuovi 2FA
+Remove All Embeds	Rimuovi tutti gli embed
+Remove All Reactions	Rimuovi tutte le reazioni
 Two-factor authentication is on: signing in and changing what Discord protects asks for a code from your authenticator app.	L'autenticazione a due fattori è attiva: per accedere e per cambiare ciò che Discord protegge serve un codice della tua app di autenticazione.
 Enable Authenticator App	Attiva app di autenticazione
 Two-factor authentication is off. An authenticator app adds a code to your password, so your account stays yours if your password leaks.	L'autenticazione a due fattori è disattivata. Un'app di autenticazione aggiunge un codice alla password, così il tuo account resta tuo anche se la password viene scoperta.
@@ -4531,6 +4550,7 @@ Your account is suspended	Il tuo account è sospeso
 Due to serious policy violations, your account is permanently suspended. You can no longer use Discord.	A causa di gravi violazioni delle regole, il tuo account è sospeso definitivamente. Non puoi più usare Discord.
 Terms of Service	Termini di servizio
 Community Guidelines	Linee guida della community
+Compact	Compatta
 ACTIVE VIOLATIONS — {}	VIOLAZIONI ATTIVE — {}
 These affect your account status until they expire.	Influiscono sullo stato del tuo account finché non scadono.
 Your account doesn't have any active violations. If you break Discord's rules, we'll let you know about it here.	Il tuo account non ha violazioni attive. Se infrangi le regole di Discord, te lo diremo qui.
@@ -4631,6 +4651,7 @@ Coal black with an infernal red and ember glows.	Nero carbone, rosso infernale e
 Dark graphite with neon violet and electric magenta accents.	Grafite scuro, viola neon e accenti magenta elettrico.
 Obsidian black, satin gold and elegant surfaces.	Nero ossidiana, oro satinato e superfici eleganti.
 Cold black, ice blue and steel surfaces.	Nero freddo, blu ghiaccio e superfici acciaio.
+Collapse	Comprimi
 Upscale	Upscale
 Upscale Camera	Upscale videocamera
 Upscale Stream	Upscale stream

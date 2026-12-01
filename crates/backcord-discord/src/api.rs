@@ -1469,6 +1469,34 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
+    /// Removes every reaction to a message, or with `emoji` (as
+    /// [`Self::react`] takes it) every one of that emoji, as Discord's
+    /// Remove All Reactions and Remove Reactions do; it takes Manage
+    /// Messages.
+    pub async fn remove_reactions(
+        &self,
+        channel: &str,
+        message: &str,
+        emoji: Option<&str>,
+    ) -> Result<()> {
+        let mut path = format!("/channels/{channel}/messages/{message}/reactions");
+        if let Some(emoji) = emoji {
+            let _ = write!(path, "/{}", encode(emoji));
+        }
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
+    /// Sets a message's flags, as Discord's client does to remove its
+    /// embeds (`SUPPRESS_EMBEDS`): its author's, or anyone's with Manage
+    /// Messages.
+    pub async fn set_message_flags(&self, channel: &str, message: &str, flags: u64) -> Result<()> {
+        let path = format!("/channels/{channel}/messages/{message}");
+        let body = json!({"flags": flags});
+        self.json(with_json(self.request(Method::PATCH, &path), &body))
+            .await
+            .map(drop)
+    }
+
     /// Who reacted to a message with `emoji` (itself, or `name:id` for a
     /// custom one), as user objects: up to `limit`, by user id, after the
     /// user `after`. Super reactions aren't among them.

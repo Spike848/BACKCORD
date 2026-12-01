@@ -44,6 +44,7 @@ mod link_prompts;
 mod linked;
 mod members;
 mod membership;
+mod message_asks;
 mod messages;
 mod mfa;
 mod new_post;
@@ -100,6 +101,7 @@ pub use members::{BAN_HISTORY, LONGEST_TIMEOUT, RoleChoice, TIMEOUT_TIMES, timeo
 #[cfg(all(feature = "discord", any(test, feature = "test-fixtures")))]
 pub use members::{member_server, with_clubs};
 pub use membership::{MembershipDialog, MembershipStep};
+pub use message_asks::{Asked, FilePreview, MessageAsk, file_preview_key};
 pub use mfa::MfaPrompt;
 pub use new_post::{NewPost, POST_TAGS, POST_TITLE_LIMIT};
 pub use new_server::{
@@ -904,6 +906,13 @@ pub struct AppState {
     pub confirm_delete_more: Vec<String>,
     /// The message whose poll the user is asked to confirm closing now.
     pub confirm_end_poll: Option<String>,
+    /// A question before acting on a message for everyone: removing its
+    /// reactions or its embeds.
+    pub asked: Option<Asked>,
+    /// Text files' previews in the open room, by
+    /// [`message_asks::file_preview_key`]: while one loads, its start as
+    /// kept, or why there's none.
+    pub file_previews: HashMap<String, FilePreview>,
     /// The poll being made, while its dialog is open.
     pub poll_draft: Option<PollDraft>,
     /// A message being forwarded, while its dialog is open.
@@ -1199,6 +1208,7 @@ impl AppState {
             || self.poll_draft.is_some()
             || self.confirm_delete.is_some()
             || self.confirm_end_poll.is_some()
+            || self.asked.is_some()
             || self.reactions.is_some()
             || self.add_people.is_some()
             || self.switch_voice.is_some()
@@ -2007,6 +2017,22 @@ pub enum Action {
     CancelEndPoll,
     /// Close the poll asked about now.
     EndPoll,
+    /// Ask before removing a message's reactions or embeds for everyone,
+    /// by item; the answer; and doing it without asking (Shift).
+    AskAboutMessage {
+        item: String,
+        ask: MessageAsk,
+    },
+    /// Show a text file attachment's first lines in its card, or hide them.
+    PreviewFile {
+        item: String,
+        index: usize,
+    },
+    AnswerAboutMessage(bool),
+    ActOnMessage {
+        item: String,
+        ask: MessageAsk,
+    },
     /// Open the Reactions window on who voted in a message's poll, by
     /// item: for one answer, or the first.
     ShowVoters {
@@ -4370,6 +4396,10 @@ impl Application {
                 vec![]
             }
             Action::EndPoll => self.end_poll(),
+            Action::AskAboutMessage { item, ask } => self.ask_about_message(item, ask),
+            Action::PreviewFile { item, index } => self.preview_file(item, index),
+            Action::AnswerAboutMessage(yes) => self.answer_about_message(yes),
+            Action::ActOnMessage { item, ask } => self.act_on_message(item, ask),
             Action::ShowVoters { item, answer } => self.show_voters(item, answer),
             Action::PinMessage(item) => self.pin_message(item),
             Action::MarkUnread(item) => self.mark_unread(item),
@@ -6134,6 +6164,16 @@ impl Application {
                 }
             }
             // Asked for just now, from the conversation or the thread beside it.
+            Event::FilePreview { item, index, text } => {
+                let key = file_preview_key(&item, index);
+                // One hidden, or of a room left, while it loaded stays so.
+                if let Some(preview) = self.state.file_previews.get_mut(&key) {
+                    *preview = match text {
+                        Ok((text, cut)) => FilePreview::Shown(text.into(), cut),
+                        Err(why) => FilePreview::Failed(why),
+                    };
+                }
+            }
             Event::Copied(picture) => match picture {
                 Ok(picture) => return vec![Effect::CopyPicture(picture)],
                 Err(error) => self.state.notice = Some(error.into()),

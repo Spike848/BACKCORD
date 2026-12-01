@@ -1754,6 +1754,99 @@ async fn a_sent_picture_has_a_link_and_downloads_to_copy() {
     assert_eq!(copied, Ok(picture));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_sent_text_file_previews_its_start() {
+    let discord = fake_discord().await;
+    let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let mut channels = Channels::default();
+    let room = discord::room_id(FAKE_GUILD, FAKE_GENERAL);
+    command(
+        Command::Open(room.clone()),
+        Ok(&discord),
+        &mut channels,
+        &done,
+        &events,
+    );
+    until(
+        &discord,
+        &mut channels,
+        &done,
+        &mut finished,
+        &mut received,
+        |event| matches!(event, Event::Timeline { .. }).then_some(()),
+    )
+    .await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("notes.rs");
+    let picture = b"fn main() {}\n".to_vec();
+    std::fs::write(&path, &picture).unwrap();
+    command(
+        Command::Send {
+            room: room.clone(),
+            body: String::new(),
+            reply: None,
+            options: Default::default(),
+            files: vec![OutgoingFile {
+                path,
+                spoiler: false,
+                voice: None,
+            }],
+        },
+        Ok(&discord),
+        &mut channels,
+        &done,
+        &events,
+    );
+    let (item, url) = until(
+        &discord,
+        &mut channels,
+        &done,
+        &mut finished,
+        &mut received,
+        |event| match event {
+            Event::Timeline { messages, .. } => messages
+                .iter()
+                .find(|message| {
+                    message.delivery == Delivery::Sent
+                        && message
+                            .attachments
+                            .iter()
+                            .any(|file| file.name == "notes.rs")
+                })
+                .map(|message| (message.item.clone(), message.attachments[0].url.clone())),
+            _ => None,
+        },
+    )
+    .await;
+    assert!(url.is_some_and(|url| url.ends_with("notes.rs")));
+    command(
+        Command::PreviewFile {
+            room,
+            item,
+            index: 0,
+        },
+        Ok(&discord),
+        &mut channels,
+        &done,
+        &events,
+    );
+    let copied = until(
+        &discord,
+        &mut channels,
+        &done,
+        &mut finished,
+        &mut received,
+        |event| match event {
+            Event::FilePreview { text, .. } => Some(text.clone()),
+            _ => None,
+        },
+    )
+    .await;
+    assert_eq!(copied, Ok(("fn main() {}\n".to_owned(), false)));
+}
+
 #[test]
 fn changing_the_view_drops_old_previews_and_ignores_late_downloads() {
     let mut open = OpenChannel::new("discord:10:11").unwrap();

@@ -68,7 +68,11 @@ A message shows the line above it (the reply it quotes, or who used the
 command it answers), the author line, its text, `(edited)`, its pictures,
 a file's card (its name and size; a sound file sent on Discord, by its
 extension, plays in place, with a button, a bar to move through it and its
-time, on the voice messages' player), link previews and bots' cards (a bar of
+time, on the voice messages' player; a text or code file up to 512 KiB, by
+its extension, has Expand, which downloads it once from Discord's CDN
+(`Command::PreviewFile`), keeps its first 32 KiB while shown and shows
+up to 100 lines under the card, coloured by `highlight` as a code block
+in its language, scrolling past 15; Collapse lets it go), link previews and bots' cards (a bar of
 their colour, site, author, title, description, fields, pictures,
 thumbnail and footer), stickers, a poll, a voice message, an app's
 components, and reactions. The author line has the name (in its role
@@ -108,10 +112,18 @@ slash command, where one may write, is written in the composer
   picture clicked shows large (`image_viewer.rs`):
   the core's full picture once it
   comes, the preview until then at the size it opened at, fitted beside
-  its bars; its name and place among the message's pictures, Save and
-  Close above, round buttons and the arrow keys stepping through them, a
-  note while the full one loads or why it can't; Escape, Close or a click
-  outside closes it, and the core lets go of it. A right click on a
+  its bars; its name and place among the message's pictures, Zoom Out,
+  Zoom In, Save and Close above, round buttons and the arrow keys
+  stepping through them, a note while the full one loads or why it
+  can't; Escape, Close or a click outside closes it, and the core lets go
+  of it. It zooms as Discord's does: + and - (and the buttons) by a
+  quarter about the middle, the wheel at the pointer, a click on the
+  fitted picture to twice at that point and a click on a zoomed one back
+  to fitting, 0 back to fitting, up to eight times; zoomed, it takes the
+  room between the bars, a drag moves it, held against its edges, and the
+  picture already loaded is drawn larger by the renderer
+  (`widgets::Zoomed`), with no copy made at each size, a moving picture
+  held at its first frame. Stepping to another picture fits it again. A right click on a
   picture or video, there or in the timeline, offers Copy Image, Save
   Image or Video, Copy Link and Open Link, after the message's own rows
   (alone when the message has none).
@@ -194,7 +206,13 @@ slash command, where one may write, is written in the composer
 - A message's menu, on a right click or More: the
   four reactions used most, Add reaction, View Reactions, Edit, Reply,
   Forward, Copy text, Copy selection, End Poll Now (asked about in the poll's card), Pin or
-  Unpin, Mark Unread, Copy Message Link, Delete and Copy Message ID.
+  Unpin, Mark Unread, Copy Message Link, for a moderator Remove
+  Reactions (a submenu of its reactions) and Remove All Reactions, Delete
+  and Copy Message ID. Removing reactions, and the X at the top right of
+  an embed under the pointer (its author's or a moderator's, which
+  removes the message's embeds), ask first over the dimmed window in
+  Discord's words (`dialogs::ask_view`), Yes and No or Cancel and Remove
+  All Embeds; Escape says no, Enter yes, and Shift on the X skips it.
   A right click on a link in its text adds Copy Link and Open Link, with
   the web address the link goes to, which a masked link's words don't say;
   a mention or one of BACKCORD's own links adds none.
@@ -218,12 +236,20 @@ slash command, where one may write, is written in the composer
   and "Blocked message." with Show it, as Discord's does, until asked; with
   blocked messages hidden in Settings, the core leaves them out.
 - A masked link (words that aren't where they go) asks first: Go back,
-  or Visit site. The text, and its embeds', is laid out once per message (`markdown.rs`):
+  or Visit site, with Discord's "Trust {domain} links from now on"; ticked,
+  Visit site keeps the site's host in `layout.json` (`trusted_domains`),
+  as Discord keeps trusted domains on its device, and that site's masked
+  links open at once from then on. The text, and its embeds', is laid out once per message (`markdown.rs`):
 the core's blocks (headings, subtext, quotes, fenced code) apart, and in
 each the inline styles as runs, with mentions of people, roles and
 everyone on pills of their colour (a channel's and a notice's coloured text
 in its colour alone),
-links, and spoilers covered until clicked. A web address opens the browser; a
+links, and spoilers covered until clicked. A code block is coloured by the
+language its fence names (`highlight.rs`, a scanner of its own for about
+thirty languages, keywords, strings, comments, numbers and the like, in
+colours for a dark or a light theme; one over 32 KiB or in a language it
+doesn't know shows plain), and the pointer on it shows Copy at its top
+right, which copies its code. A web address opens the browser; a
 mention or a notice's name opens the person's card, and a role's mention
 the role's card beside it (`info_cards.rs`):
 the role in its colour, then who BACKCORD has seen with it, each opening

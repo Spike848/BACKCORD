@@ -168,7 +168,7 @@ fn found_card<'a>(
                     ctx.shot(
                         Shot::new(attachment.preview.as_ref(), gallery.size)
                             .radius(PICTURE_RADIUS)
-                            .covered(attachment.spoiler),
+                            .covered(attachment.spoiler && !ctx.spoilers_shown()),
                     ),
                 )
                 .padding(Padding::ZERO.top(4)),

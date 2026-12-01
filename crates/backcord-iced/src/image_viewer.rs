@@ -17,9 +17,10 @@ use backcord_core::{
     chat::Attachment,
     links,
 };
+use backcord_iced_kit::widgets::{Zoomed, held_pan};
 use iced::{
-    Alignment, Color, Element, Length, Padding, Size, Task,
-    widget::{Space, button, container, row, text},
+    Alignment, Color, Element, Length, Padding, Size, Task, Vector,
+    widget::{Space, button, container, row, stack, text},
 };
 
 use crate::{
@@ -45,6 +46,12 @@ const STEP_GROUND: Color = Color::from_rgba(1.0, 1.0, 1.0, 0x1a as f32 / 255.0);
 const STEP_LIT: Color = Color::from_rgba(1.0, 1.0, 1.0, 0x33 as f32 / 255.0);
 /// The note's ink, on its pill.
 const NOTE_INK: Color = Color::from_rgba(1.0, 1.0, 1.0, 0xd9 as f32 / 255.0);
+/// How much a step of the zoom (a key, a button, a notch of the wheel)
+/// zooms in or out, how far a click on the fitted picture zooms in, and
+/// how far past fitting the window it zooms at most.
+const ZOOM_STEP: f32 = 1.25;
+const CLICK_ZOOM: f32 = 2.0;
+const MOST_ZOOM: f32 = 8.0;
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -69,6 +76,17 @@ pub enum Event {
     /// The pointer came onto a GIF's star: the favourites are asked for,
     /// if they haven't come.
     WantFavorites,
+    /// Zoom In and Zoom Out (their buttons, + and -), and back to fitting
+    /// the window (0), about the middle.
+    ZoomIn,
+    ZoomOut,
+    ZoomFit,
+    /// The wheel turned over the picture, by notches (up zooms in), the
+    /// pointer this far from the middle; a click there; the picture,
+    /// zoomed, dragged to sit this far from the middle.
+    Wheel(f32, Vector),
+    ZoomClick(Vector),
+    Pan(Vector),
 }
 
 /// What the window keeps of the viewer: the size it opened at, for its
@@ -76,6 +94,47 @@ pub enum Event {
 #[derive(Default)]
 pub struct Viewed {
     pub size: Option<(String, usize, Size)>,
+    /// How far it's zoomed, which another picture starts again.
+    zoom: Zoom,
+}
+
+/// How far past fitting the window the picture is zoomed (1 fits), and how
+/// far its middle sits from the middle of the room it has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Zoom {
+    level: f32,
+    pan: Vector,
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self {
+            level: 1.0,
+            pan: Vector::ZERO,
+        }
+    }
+}
+
+impl Zoom {
+    /// Zoomed to `level` (held between fitting and the most) keeping the
+    /// point `at` from the middle where it is, for a picture `fitted`
+    /// across when it fits, in a room `room` across.
+    fn to(self, level: f32, at: Vector, fitted: Size, room: Size) -> Self {
+        let level = level.clamp(1.0, MOST_ZOOM);
+        if level <= 1.0 {
+            return Self::default();
+        }
+        let scale = level / self.level;
+        let pan = at - (at - self.pan) * scale;
+        Self {
+            level,
+            pan: held_pan(
+                pan,
+                Size::new(fitted.width * level, fitted.height * level),
+                room,
+            ),
+        }
+    }
 }
 
 impl Viewed {
@@ -84,6 +143,7 @@ impl Viewed {
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         match event {
             Event::Open(item, index) => {
+                self.zoom = Zoom::default();
                 cx.dispatch(Action::ViewImage { item, index });
                 return iced::widget::operation::focus(crate::app::NOBODY);
             }
@@ -91,9 +151,38 @@ impl Viewed {
             Event::Close => {
                 cx.dispatch(Action::CloseImage);
                 self.size = None;
+                self.zoom = Zoom::default();
                 cx.request(Request::Focus(Focus::Default));
             }
-            Event::Step(step) => cx.dispatch(Action::StepImage(step)),
+            Event::Step(step) => {
+                self.zoom = Zoom::default();
+                cx.dispatch(Action::StepImage(step));
+            }
+            Event::ZoomIn | Event::ZoomOut | Event::ZoomFit => {
+                let level = match event {
+                    Event::ZoomIn => self.zoom.level * ZOOM_STEP,
+                    Event::ZoomOut => self.zoom.level / ZOOM_STEP,
+                    _ => 1.0,
+                };
+                self.zoom_to(level, Vector::ZERO, cx);
+            }
+            Event::Wheel(notches, at) => {
+                self.zoom_to(self.zoom.level * ZOOM_STEP.powf(notches), at, cx);
+            }
+            Event::ZoomClick(at) => {
+                let level = if self.zoom.level > 1.0 {
+                    1.0
+                } else {
+                    CLICK_ZOOM
+                };
+                self.zoom_to(level, at, cx);
+            }
+            Event::Pan(pan) => {
+                if self.zoom.level > 1.0 {
+                    self.zoom.pan = pan;
+                    cx.touch();
+                }
+            }
             Event::Saved(item, index, path) => {
                 if let Some(path) = path {
                     cx.dispatch(Action::SaveAttachment { item, index, path });
@@ -109,6 +198,55 @@ impl Viewed {
         Task::none()
     }
 
+    /// How far past fitting the window the picture is zoomed, and where
+    /// its middle sits.
+    #[cfg(test)]
+    pub fn zoom(&self) -> (f32, Vector) {
+        (self.zoom.level, self.zoom.pan)
+    }
+
+    /// Zooms to `level` about the point `at` from the middle, for the
+    /// picture being viewed.
+    fn zoom_to(&mut self, level: f32, at: Vector, cx: &mut Cx<'_>) {
+        let state = cx.state();
+        let Some(natural) = state.viewer.as_ref().and_then(|viewer| {
+            let attachment = state.message(&viewer.item)?.attachments.get(viewer.index)?;
+            Some(self.natural(viewer, attachment))
+        }) else {
+            return;
+        };
+        let zoom = self.zoom.to(
+            level,
+            at,
+            fitted(natural, cx.window),
+            backcord_iced_kit::viewer::room(cx.window),
+        );
+        if zoom != self.zoom {
+            self.zoom = zoom;
+            cx.touch();
+        }
+    }
+
+    /// The viewed picture's size before it's fitted: the one kept, else
+    /// what's known of it.
+    fn natural(
+        &self,
+        viewer: &backcord_core::application::Viewer,
+        attachment: &Attachment,
+    ) -> Size {
+        self.size
+            .as_ref()
+            .filter(|(item, index, _)| *item == viewer.item && *index == viewer.index)
+            .map(|(_, _, size)| *size)
+            .unwrap_or_else(|| {
+                let full = match viewer.pictures.get(&viewer.index) {
+                    Some(Some(Ok(picture))) => Some((picture.width, picture.height)),
+                    _ => None,
+                };
+                natural_size(full, attachment)
+            })
+    }
+
     /// Keeps the size the viewer opened at, once its picture is known, so
     /// the full picture coming doesn't move it. A viewer whose message the
     /// core let go of (a busy channel lets the oldest go) closes, its full
@@ -117,6 +255,7 @@ impl Viewed {
         let state = cx.state();
         let Some(viewer) = state.viewer.as_ref() else {
             self.size = None;
+            self.zoom = Zoom::default();
             return Task::none();
         };
         if state.message(&viewer.item).is_none() {
@@ -153,17 +292,18 @@ impl Viewed {
         Task::none()
     }
 
-    /// The viewer's keys: Escape closes it, the arrows step.
-    pub fn key(
-        &mut self,
-        named: Option<iced::keyboard::key::Named>,
-        cx: &mut Cx<'_>,
-    ) -> Task<Message> {
-        use iced::keyboard::key::Named;
-        match named {
-            Some(Named::Escape) => self.update(Event::Close, cx),
-            Some(Named::ArrowLeft) => self.update(Event::Step(-1), cx),
-            Some(Named::ArrowRight) => self.update(Event::Step(1), cx),
+    /// The viewer's keys: Escape closes it, the arrows step, + and -
+    /// zoom in and out and 0 fits the picture to the window again, as in
+    /// Discord's viewer.
+    pub fn key(&mut self, key: &iced::keyboard::Key, cx: &mut Cx<'_>) -> Task<Message> {
+        use iced::keyboard::{Key, key::Named};
+        match key.as_ref() {
+            Key::Named(Named::Escape) => self.update(Event::Close, cx),
+            Key::Named(Named::ArrowLeft) => self.update(Event::Step(-1), cx),
+            Key::Named(Named::ArrowRight) => self.update(Event::Step(1), cx),
+            Key::Character("+" | "=") => self.update(Event::ZoomIn, cx),
+            Key::Character("-" | "_") => self.update(Event::ZoomOut, cx),
+            Key::Character("0") => self.update(Event::ZoomFit, cx),
             _ => Task::none(),
         }
     }
@@ -196,6 +336,7 @@ pub fn save(item: String, index: usize, state: &AppState) -> Task<Message> {
 pub fn view<'a>(viewed: &'a Viewed, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
     View {
         s: &viewed.size,
+        zoom: viewed.zoom,
         cx,
     }
     .view()
@@ -205,6 +346,7 @@ pub fn view<'a>(viewed: &'a Viewed, cx: Ctx<'a>) -> Option<Element<'a, Message>>
 #[derive(Clone, Copy)]
 struct View<'a> {
     s: &'a Option<(String, usize, Size)>,
+    zoom: Zoom,
     cx: Ctx<'a>,
 }
 
@@ -233,23 +375,40 @@ impl<'a> View<'a> {
             .unwrap_or_else(|| {
                 natural_size(full.map(|full| (full.width, full.height)), attachment)
             });
-        let room = Size::new(
-            (self.cx.look.window.width - SIDES).max(1.0),
-            (self.cx.look.window.height - ENDS).max(1.0),
-        );
-        let scale = 1f32
-            .min(room.width / natural.width)
-            .min(room.height / natural.height);
-        let size = Size::new(
-            (natural.width * scale).round().max(1.0),
-            (natural.height * scale).round().max(1.0),
-        );
+        let fitted = fitted(natural, self.cx.look.window);
         let shown = full.or(attachment.preview.as_ref());
-        let picture = self.cx.shot(Shot {
-            fit: Fit::Contain,
-            ground: false,
-            ..Shot::new(shown, size)
-        });
+        let zoomed = self.zoom.level > 1.0;
+        // Zoomed, the picture already loaded is drawn larger, the room
+        // around it its own; fitted, it's drawn as everywhere else, with
+        // the wheel and a click over it to zoom.
+        let still = shown
+            .filter(|picture| picture.width > 0 && picture.height > 0)
+            .map(|picture| {
+                self.cx
+                    .pictures
+                    .previews
+                    .borrow_mut()
+                    .get(picture, crate::pictures::shared)
+            });
+        let (picture, size): (Element<'a, Message>, Size) = match still {
+            Some(still) if zoomed => {
+                let room = backcord_iced_kit::viewer::room(self.cx.look.window);
+                (self.zoomed(Some(still), fitted, room), room)
+            }
+            _ => {
+                let shot = self.cx.shot(Shot {
+                    fit: Fit::Contain,
+                    ground: false,
+                    ..Shot::new(shown, fitted)
+                });
+                let picture = if shown.is_some() {
+                    stack![shot, self.zoomed(None, fitted, fitted)].into()
+                } else {
+                    shot
+                };
+                (picture, fitted)
+            }
+        };
         let (item, index) = (viewer.item.clone(), viewer.index);
         let picture = RightPress::new(picture, move |_| {
             Message::Image(Event::Menu(item.clone(), index, false))
@@ -262,7 +421,22 @@ impl<'a> View<'a> {
             .map(|(index, _)| index)
             .collect();
         let place = images.iter().position(|index| *index == viewer.index);
-        let mut buttons: Vec<Element<'a, Message>> = Vec::new();
+        let zoom_button = |icon: Icon, label: &'static str, event: Event| -> Element<'a, Message> {
+            self.cx
+                .look
+                .face_button(
+                    self.cx.look.glyph(icon, 20, Color::WHITE),
+                    32.0,
+                    backcord_iced_kit::i18n::tr(label),
+                    Message::Image(event),
+                )
+                .below()
+                .into()
+        };
+        let mut buttons: Vec<Element<'a, Message>> = vec![
+            zoom_button(Icon::ZoomOut, "Zoom Out", Event::ZoomOut),
+            zoom_button(Icon::ZoomIn, "Zoom In", Event::ZoomIn),
+        ];
         if !state.preview {
             buttons.push(
                 self.cx
@@ -319,6 +493,27 @@ impl<'a> View<'a> {
             );
         }
         Some(shown.view(self.cx.look))
+    }
+
+    /// What takes the wheel, clicks and drags over the picture, drawing it
+    /// zoomed when given `still`, in a box `size` across.
+    fn zoomed(
+        self,
+        still: Option<iced::advanced::image::Handle>,
+        fitted: Size,
+        size: Size,
+    ) -> Element<'a, Message> {
+        Zoomed::new(
+            still,
+            fitted,
+            size,
+            self.zoom.level,
+            self.zoom.pan,
+            |notches, at| Message::Image(Event::Wheel(notches, at)),
+            |at| Message::Image(Event::ZoomClick(at)),
+            |pan| Message::Image(Event::Pan(pan)),
+        )
+        .into()
     }
 
     /// The round buttons either side that step to the previous and next
@@ -478,6 +673,22 @@ pub fn media_rows(index: usize, video: bool, preview: bool, link: bool) -> Vec<M
         ));
     }
     rows
+}
+
+/// A picture `natural` across shrunk to fit a window `window` across, beside
+/// the bars, keeping its shape, as it shows unzoomed.
+fn fitted(natural: Size, window: Size) -> Size {
+    let room = Size::new(
+        (window.width - SIDES).max(1.0),
+        (window.height - ENDS).max(1.0),
+    );
+    let scale = 1f32
+        .min(room.width / natural.width)
+        .min(room.height / natural.height);
+    Size::new(
+        (natural.width * scale).round().max(1.0),
+        (natural.height * scale).round().max(1.0),
+    )
 }
 
 /// A picture's full size where it's known, else the size its full picture

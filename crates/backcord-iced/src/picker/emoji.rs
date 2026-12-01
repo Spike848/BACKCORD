@@ -296,7 +296,10 @@ impl Picker {
     /// Lays the grid out again when what it shows changed.
     pub(super) fn build_emoji(&mut self, cx: &Cx<'_>) {
         let lists = self.emoji_lists(&cx.client.app);
-        let signature = lists.signature();
+        // Unicode's emoji in the skin tone chosen, where they have tones.
+        let skin = cx.layout.prefs.skin_tone;
+        let tone = move |key: &'static str| names::toned(key, skin).unwrap_or(key);
+        let signature = lists.signature() ^ u64::from(skin).rotate_right(8);
         let picker = &mut *self;
         if picker.built == signature {
             return;
@@ -313,7 +316,13 @@ impl Picker {
             frequent,
             sets,
         } = lists;
-        let starred: HashSet<&str> = favorites.iter().map(|(key, _)| key.as_str()).collect();
+        let starred: HashSet<&str> = favorites
+            .iter()
+            .map(|(key, _)| match emojis::get(key) {
+                Some(emoji) => tone(emoji.as_str()),
+                None => key.as_str(),
+            })
+            .collect();
         let custom: HashMap<&str, &CustomEmoji> = sets
             .iter()
             .flat_map(|set| &set.emoji)
@@ -322,7 +331,7 @@ impl Picker {
         // A key of the account's lists as the grid shows it.
         let face = |key: &str| match key.rsplit_once(':') {
             Some((_, id)) => custom.get(id).map(|emoji| Face::Custom((*emoji).clone())),
-            None => emojis::get(key).map(|emoji| Face::Unicode(emoji.as_str())),
+            None => emojis::get(key).map(|emoji| Face::Unicode(tone(emoji.as_str()))),
         };
         let mut grid = Grid::default();
         let mut headings = HashMap::new();
@@ -386,7 +395,7 @@ impl Picker {
                     .filter(|key| {
                         emojis::get(key).is_some_and(|emoji| names::matches(emoji, &query))
                     })
-                    .map(|key| (Face::Unicode(key), true)),
+                    .map(|key| (Face::Unicode(tone(key)), true)),
             );
             section(&mut grid, None, cells);
         } else {
@@ -435,7 +444,7 @@ impl Picker {
                     category
                         .emoji
                         .iter()
-                        .map(|key| (Face::Unicode(key), true))
+                        .map(|key| (Face::Unicode(tone(key)), true))
                         .collect(),
                 );
             }
@@ -553,7 +562,48 @@ impl Picker {
     }
 }
 
+/// The hand the skin tone button shows, as Discord's.
+const TONE_HAND: &str = "✋";
+
 impl<'a> View<'a> {
+    /// Discord's skin tone button beside the search: the hand in the tone
+    /// chosen, and while open each tone's, the chosen one first.
+    fn tones_view(&self, tab: &Emoji, open: bool) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let chosen = self.cx.layout.prefs.skin_tone.min(5);
+        let hand = |tone: u8| -> Element<'a, Message> {
+            let key = names::toned(TONE_HAND, tone).unwrap_or(TONE_HAND);
+            let pressed = if open {
+                Event::Tone(tone)
+            } else {
+                Event::Tones
+            };
+            button(self.face_view(tab, &Face::Unicode(key), 32.0, 24, 1.0))
+                .padding(0)
+                .on_press(Message::Picker(pressed))
+                .style(lit_style(None, theme.wash(0.12), 6.0))
+                .into()
+        };
+        let tones: Vec<Element<'a, Message>> = if open {
+            std::iter::once(chosen)
+                .chain((0..=5).filter(|tone| *tone != chosen))
+                .map(hand)
+                .collect()
+        } else {
+            vec![hand(chosen)]
+        };
+        let tip = backcord_iced_kit::i18n::tr("Select emoji skin tone");
+        let tones = iced::widget::tooltip(
+            row(tones).spacing(2),
+            backcord_iced_kit::controls::tip(theme, tip),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6);
+        container(tones)
+            .padding(iced::Padding::ZERO.right(10).top(4))
+            .into()
+    }
+
     /// An emoji as the grid, rail or foot draws it, `size` across.
     fn face_view(
         &self,
@@ -764,6 +814,7 @@ impl<'a> View<'a> {
                 theme,
             ),
         };
+        let field = row![field, self.tones_view(tab, picker.tones)].align_y(Alignment::Center);
         let view = column![
             field,
             row![rail, grid].height(Length::Fill),

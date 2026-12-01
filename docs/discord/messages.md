@@ -272,6 +272,15 @@ BACKCORD is back, rather than showing an error.
   nicknames, as Discord's client shows them. A moderator removes someone's
   reaction with `DELETE …/reactions/{emoji}/0/{user}?location=Message&burst=false`.
   Super reactions aren't listed apart yet.
+- A moderator (Manage Messages) clears a message's reactions as Discord's
+  menu does, each asked first in Discord's words: Remove Reactions, a
+  submenu of its reactions, sends `DELETE …/reactions/{emoji}`, and Remove
+  All Reactions `DELETE /channels/{c}/messages/{m}/reactions`; the
+  gateway's MESSAGE_REACTION_REMOVE_EMOJI and _ALL take them off. The X
+  over a message's embeds, for its author or a moderator, asks "Remove All
+  Embeds" (Shift skips it) and sends `PATCH /channels/{c}/messages/{m}`
+  with `{"flags"}` holding the message's flags and SUPPRESS_EMBEDS, as
+  Discord's client does; the MESSAGE_UPDATE that follows has no embeds.
 - Messages support text, replies, edits, deletions, reactions, mentions and
   attachments. Up to ten files go with a message, uploaded to Discord's
   storage first and then named in the message. As in Discord's client,

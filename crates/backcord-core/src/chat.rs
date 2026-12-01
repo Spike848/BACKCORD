@@ -2205,6 +2205,97 @@ pub struct VoiceMessage {
     pub waveform: Arc<[u8]>,
 }
 
+/// The largest text file whose card previews it: up to this many bytes
+/// are downloaded, and the preview keeps the first [`FILE_PREVIEW_KEPT`].
+pub const FILE_PREVIEW_LIMIT: u64 = 512 * 1024;
+pub const FILE_PREVIEW_KEPT: usize = 32 * 1024;
+
+/// A text or code file, by its name's extension, whose card can show its
+/// first lines, as Discord's client previews them.
+pub fn is_text_file(name: &str) -> bool {
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    matches!(
+        extension.as_deref(),
+        Some(
+            "txt"
+                | "md"
+                | "log"
+                | "json"
+                | "toml"
+                | "yaml"
+                | "yml"
+                | "xml"
+                | "csv"
+                | "ini"
+                | "cfg"
+                | "conf"
+                | "rs"
+                | "py"
+                | "js"
+                | "mjs"
+                | "ts"
+                | "tsx"
+                | "jsx"
+                | "c"
+                | "h"
+                | "cpp"
+                | "hpp"
+                | "cc"
+                | "cs"
+                | "java"
+                | "kt"
+                | "go"
+                | "rb"
+                | "php"
+                | "sh"
+                | "bash"
+                | "zsh"
+                | "ps1"
+                | "bat"
+                | "lua"
+                | "luau"
+                | "sql"
+                | "html"
+                | "css"
+                | "scss"
+                | "diff"
+                | "patch"
+                | "swift"
+                | "dart"
+                | "zig"
+                | "nix"
+                | "gradle"
+                | "vue"
+                | "svelte"
+                | "env"
+                | "gitignore"
+        )
+    )
+}
+
+/// The start of a downloaded text file as its preview keeps it: at most
+/// [`FILE_PREVIEW_KEPT`] bytes, cut at a character, and whether it was
+/// cut. One that isn't text has none.
+pub fn file_preview_text(bytes: &[u8]) -> Option<(String, bool)> {
+    let cut = bytes.len() > FILE_PREVIEW_KEPT;
+    let mut kept = &bytes[..bytes.len().min(FILE_PREVIEW_KEPT)];
+    // A character cut in two at the end goes.
+    let text = loop {
+        match std::str::from_utf8(kept) {
+            Ok(text) => break text,
+            Err(error)
+                if cut && kept.len() - error.valid_up_to() < 4 && error.error_len().is_none() =>
+            {
+                kept = &kept[..error.valid_up_to()];
+            }
+            Err(_) => return None,
+        }
+    };
+    (!text.contains('\0')).then(|| (text.to_owned(), cut))
+}
+
 /// A file that plays as sound, by its name's extension: its card plays it
 /// in place, as a voice message's does.
 pub fn is_audio_file(name: &str) -> bool {
@@ -2757,6 +2848,18 @@ pub enum Command {
         key: String,
         user: String,
     },
+    /// Remove every reaction to a Discord message, or with `key` every one
+    /// of that reaction, as a moderator.
+    RemoveReactions {
+        room: String,
+        item: String,
+        key: Option<String>,
+    },
+    /// Remove a Discord message's embeds for everyone.
+    SuppressEmbeds {
+        room: String,
+        item: String,
+    },
     Delete {
         room: String,
         item: String,
@@ -2785,6 +2888,13 @@ pub enum Command {
     /// Download the picture of the attachment at `index` in an item's
     /// attachments, for the clipboard; it arrives as [`Event::Copied`].
     CopyAttachment {
+        room: String,
+        item: String,
+        index: usize,
+    },
+    /// Download a text file attachment, within [`FILE_PREVIEW_LIMIT`], for
+    /// its card's preview; it arrives as [`Event::FilePreview`].
+    PreviewFile {
         room: String,
         item: String,
         index: usize,
@@ -5460,12 +5570,15 @@ impl Command {
             | Command::EndPoll { room, .. }
             | Command::Voters { room, .. }
             | Command::RemoveReactor { room, .. }
+            | Command::RemoveReactions { room, .. }
+            | Command::SuppressEmbeds { room, .. }
             | Command::Delete { room, .. }
             | Command::Pin { room, .. }
             | Command::Retry { room, .. }
             | Command::Cancel { room, .. }
             | Command::SaveAttachment { room, .. }
             | Command::CopyAttachment { room, .. }
+            | Command::PreviewFile { room, .. }
             | Command::ViewImage { room, .. }
             | Command::PlayVideo { room, .. }
             | Command::PlayVoiceMessage { room, .. }
@@ -6288,6 +6401,13 @@ pub enum Event {
     /// The picture [`Command::CopyAttachment`] downloaded: the file as it
     /// came, for the clipboard; or why it couldn't.
     Copied(Result<Vec<u8>, &'static str>),
+    /// The start of the file [`Command::PreviewFile`] downloaded, as
+    /// [`file_preview_text`] keeps it, or why there's none.
+    FilePreview {
+        item: String,
+        index: usize,
+        text: Result<(String, bool), &'static str>,
+    },
     Trust {
         trusted: bool,
         error: Option<&'static str>,

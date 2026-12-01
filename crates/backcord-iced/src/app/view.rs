@@ -326,6 +326,9 @@ impl App {
         if let Some(modal) = crate::dialogs::delete_view(self.confirm_focus, self.ctx()) {
             layers = layers.push(modal);
         }
+        if let Some(modal) = crate::dialogs::ask_view(self.ctx()) {
+            layers = layers.push(modal);
+        }
         if let Some(dialog) = crate::person_menu::view(&self.person, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::PersonDialog), dialog));
         }
@@ -335,7 +338,9 @@ impl App {
         if let Some(forward) = crate::forward::view(&self.forward, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Forwarding), forward));
         }
-        if let Some(leaving) = crate::dialogs::leaving_view(self.leaving.as_deref(), self.ctx()) {
+        if let Some(leaving) =
+            crate::dialogs::leaving_view(self.leaving.as_deref(), self.trust_leaving, self.ctx())
+        {
             layers = layers.push(self.popup(L(Layer::Leaving), leaving));
         }
         if let Some(drop) = crate::uploads::drop_view(self.ctx()) {

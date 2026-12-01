@@ -172,12 +172,15 @@ pub fn command(
         | Command::EndPoll { room, .. }
         | Command::Voters { room, .. }
         | Command::RemoveReactor { room, .. }
+        | Command::RemoveReactions { room, .. }
+        | Command::SuppressEmbeds { room, .. }
         | Command::Delete { room, .. }
         | Command::Pin { room, .. }
         | Command::Retry { room, .. }
         | Command::Cancel { room, .. }
         | Command::SaveAttachment { room, .. }
         | Command::CopyAttachment { room, .. }
+        | Command::PreviewFile { room, .. }
         | Command::ViewImage { room, .. }
         | Command::VisibleMessages { room, .. }
         | Command::Earlier(room)
@@ -356,6 +359,10 @@ pub fn command(
         Command::RemoveReactor {
             item, key, user, ..
         } => channel.remove_reactor(discord, done, &item, &key, user),
+        Command::RemoveReactions { item, key, .. } => {
+            channel.remove_reactions(discord, done, &item, key.as_deref());
+        }
+        Command::SuppressEmbeds { item, .. } => channel.suppress_embeds(discord, done, &item),
         Command::Delete { item, .. } => channel.delete(discord, done, &item),
         Command::Pin { item, pinned, .. } => channel.pin(discord, done, &item, pinned),
         Command::Retry { item, .. } => {
@@ -376,6 +383,9 @@ pub fn command(
             item, index, path, ..
         } => channel.save(discord, done, &item, index, path),
         Command::CopyAttachment { item, index, .. } => channel.copy(discord, done, &item, index),
+        Command::PreviewFile { item, index, .. } => {
+            channel.preview_file(discord, done, item, index);
+        }
         Command::ViewImage {
             item, index, ahead, ..
         } => channel.view_image(discord, done, (item, index), ahead),
@@ -509,6 +519,7 @@ pub fn finished(
         | Done::Image { room, .. }
         | Done::Saved { room, .. }
         | Done::Copied { room, .. }
+        | Done::FileText { room, .. }
         | Done::Failed { room, .. } => room.clone(),
         Done::Typing { room } => {
             channels.typing_changed(room, events);
@@ -550,6 +561,14 @@ pub fn finished(
         }
         (Done::Copied { picture, .. }, _) => {
             let _ = events.send(Event::Copied(picture));
+        }
+        (
+            Done::FileText {
+                item, index, text, ..
+            },
+            _,
+        ) => {
+            let _ = events.send(Event::FilePreview { item, index, text });
         }
         (
             Done::Image {

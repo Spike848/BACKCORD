@@ -466,3 +466,41 @@ fn the_pointed_animated_emoji_plays_at_the_pickers_foot_too() {
     app.layout.prefs.animate = crate::layout::Animate::Never;
     assert!(sizes(&app).is_empty());
 }
+
+#[test]
+fn the_skin_tone_chosen_tones_the_picker_and_what_it_places() {
+    let (mut app, folder) = preview();
+    let _ = app.update(Message::OpenPicker(Target::Composer, Tab::Emoji));
+    let _ = app.update(Message::Picker(Event::Tones));
+    let _ = app.update(Message::Picker(Event::Tone(4)));
+    assert_eq!(app.layout.prefs.skin_tone, 4);
+    let kept = crate::layout::Layout::read(folder.path());
+    assert_eq!(kept.prefs.skin_tone, 4, "kept in layout.json");
+    let search = |app: &mut App, text: &str| {
+        interact(app, |ui| {
+            ui.click(Id::new(FIELD)).expect("the picker's search");
+            ui.typewrite(text);
+        });
+        interact(app, |ui| {
+            ui.click(Id::new(FIELD)).expect("the picker's search");
+            ui.tap_key(keyboard::Key::Named(key::Named::Enter));
+        });
+    };
+    search(&mut app, "thumbs up");
+    assert!(
+        app.composer.draft.text().contains("👍🏾"),
+        "{:?}",
+        app.composer.draft.text()
+    );
+    // One without tones stays as it is; None takes the tone away.
+    let _ = app.update(Message::Picker(Event::Tone(0)));
+    interact(&mut app, |ui| {
+        ui.click(Id::new(FIELD)).expect("the picker's search");
+        ui.tap_key(keyboard::Key::Named(key::Named::Enter));
+    });
+    assert!(
+        app.composer.draft.text().ends_with("👍"),
+        "{:?}",
+        app.composer.draft.text()
+    );
+}

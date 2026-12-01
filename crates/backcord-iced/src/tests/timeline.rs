@@ -1803,3 +1803,67 @@ fn a_right_click_elsewhere_opens_its_menu_in_place_of_the_open_one() {
     });
     assert!(app.win.menu.is_none());
 }
+
+#[test]
+fn compact_puts_the_author_before_the_text_and_the_time_in_the_gutter() {
+    use backcord_core::chat::ChatMessage;
+    let (mut app, folder) = preview();
+    let said = |item: &str, body: &str| {
+        Arc::new(ChatMessage {
+            item: item.into(),
+            author: "Quinn".into(),
+            body: body.into(),
+            time: "Today at 21:41".into(),
+            timestamp: 1,
+            ..Default::default()
+        })
+    };
+    change(&mut app, |state| {
+        state.messages = Arc::new(vec![
+            said("c1", "First words here"),
+            said("c2", "Then more"),
+        ]);
+    });
+    // Where the name and the text are, and whether the time shows.
+    let places = |app: &mut crate::app::App| {
+        let mut places = None;
+        interact(app, |ui| {
+            let name = ui.find("Quinn").expect("the author").bounds();
+            let words = ui.find("First words here").expect("the text").bounds();
+            places = Some((name, words));
+        });
+        places.expect("found")
+    };
+    let (name, words) = places(&mut app);
+    assert!(
+        name.y + name.height <= words.y + 1.0,
+        "over the text by default"
+    );
+    let _ = app.update(Message::Settings(crate::settings::Event::Open(
+        crate::settings::Section::Messages,
+    )));
+    assert!(shows(&app, "CHAT MESSAGE DISPLAY"));
+    let _ = app.update(Message::Settings(crate::settings::Event::Pref(
+        crate::settings::Pref::Compact(true),
+    )));
+    let _ = app.update(Message::Settings(crate::settings::Event::Close));
+    let kept = crate::layout::Layout::read(folder.path());
+    assert!(kept.prefs.compact, "kept in layout.json");
+    let (name, words) = places(&mut app);
+    assert!(
+        name.x + name.width <= words.x && (name.center_y() - words.center_y()).abs() < 6.0,
+        "before it: {name:?} {words:?}"
+    );
+    let time = app
+        .timeline
+        .looks
+        .iter()
+        .find(|look| &*look.item == "c1")
+        .map(|look| look.time.to_string())
+        .expect("its look");
+    let clock = time
+        .split_whitespace()
+        .find(|word| word.contains(':'))
+        .expect("a clock");
+    assert!(shows(&app, clock), "the time in the gutter: {clock}");
+}

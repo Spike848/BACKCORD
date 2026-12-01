@@ -201,6 +201,11 @@ pub enum MenuAct {
     DeleteNow,
     /// Message Logger: a deleted message kept in the chat goes from it.
     Forget,
+    /// A moderator's Remove Reactions (a submenu of the message's
+    /// reactions, each by its key) and Remove All Reactions, each asked
+    /// first.
+    RemoveReactions,
+    RemoveAllReactions,
     Field(crate::composer::Writing, MenuEdit),
     /// The composer's + menu.
     Upload,
@@ -606,10 +611,47 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             Icon::Chain,
         ));
     }
-    if message.can_delete && writes {
+    // A moderator's, before Delete Message, as in Discord's menu.
+    let moderates = app.client.app.removes_reactions(&message.item);
+    if moderates {
+        let reactions = message
+            .reactions
+            .iter()
+            .map(|reaction| {
+                let custom = message
+                    .emoji
+                    .iter()
+                    .find(|emoji| emoji.text == reaction.key);
+                MenuRow {
+                    picture: custom.map(|emoji| emoji.picture.clone()),
+                    ..MenuRow::plain(MenuAct::RemoveReactions, reaction.key.clone())
+                        .key(reaction.key.clone())
+                }
+            })
+            .collect();
         rows.push(MenuRow {
             danger: true,
             separated: true,
+            submenu: reactions,
+            ..row(
+                MenuAct::RemoveReactions,
+                backcord_iced_kit::i18n::tr("Remove Reactions"),
+                Icon::Smile,
+            )
+        });
+        rows.push(MenuRow {
+            danger: true,
+            ..row(
+                MenuAct::RemoveAllReactions,
+                backcord_iced_kit::i18n::tr("Remove All Reactions"),
+                Icon::Trash,
+            )
+        });
+    }
+    if message.can_delete && writes {
+        rows.push(MenuRow {
+            danger: true,
+            separated: !moderates,
             ..row(
                 MenuAct::Delete,
                 backcord_iced_kit::i18n::tr("Delete message"),
@@ -884,6 +926,14 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             };
             Task::batch([focus, crate::tabs::update(app, event)])
         }
+        MenuAct::RemoveReactions => {
+            let item = menu.item.clone().unwrap_or_default();
+            app.client.dispatch(Action::AskAboutMessage {
+                item,
+                ask: backcord_core::application::MessageAsk::RemoveReactions(row.key.clone()),
+            });
+            Task::batch([app.sync(), operation::focus(NOBODY)])
+        }
         MenuAct::SearchSort => {
             let sort = crate::search::sort_of(&row.key);
             app.client
@@ -1027,6 +1077,13 @@ pub fn act(
             app.client.dispatch(Action::AskEndPoll(item));
             Task::batch([app.sync(), operation::focus(NOBODY)])
         }
+        MenuAct::RemoveAllReactions => {
+            app.client.dispatch(Action::AskAboutMessage {
+                item,
+                ask: backcord_core::application::MessageAsk::RemoveAllReactions,
+            });
+            Task::batch([app.sync(), operation::focus(NOBODY)])
+        }
         MenuAct::Pin => {
             app.client.dispatch(Action::PinMessage(item));
             Task::batch([app.sync(), focus])
@@ -1121,6 +1178,7 @@ pub fn act(
         | MenuAct::OpenMediaLink
         | MenuAct::CopyTextLink
         | MenuAct::OpenTextLink
+        | MenuAct::RemoveReactions
         // A section's header, which `choose` unfolds.
         | MenuAct::Fold
         | MenuAct::TogglePinTab

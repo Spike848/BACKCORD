@@ -1021,6 +1021,56 @@ async fn lists_who_reacted_as_discords_client_does() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn moderators_clear_reactions_and_remove_embeds() {
+    let fixture = Fixture::start("moderators_clear_reactions_and_remove_embeds").await;
+    let discord = &fixture.discord;
+    let server = fixture.server;
+    let guild = fixture.guild.as_str();
+    let general = fixture.general.as_str();
+    let latest = discord.history(guild, general, Span::Latest).await.unwrap();
+    let newest = latest
+        .messages
+        .iter()
+        .find(|message| {
+            message
+                .reactions
+                .iter()
+                .any(|reaction| reaction.key == "🎉")
+        })
+        .expect("the fixture's newest message, with reactions");
+    let (id, flags) = (newest.id.clone(), newest.flags);
+    // Without Manage Messages, Discord refuses.
+    assert!(discord.remove_reactions(general, &id, None).await.is_err());
+    assert!(discord.suppress_embeds(general, &id, flags).await.is_err());
+    let alice = discord.snapshots().borrow().user_id.clone().unwrap();
+    let mods = "1400000000000000110";
+    discord
+        .member_role(guild, &alice, mods, true)
+        .await
+        .unwrap();
+    snapshot_where(discord, |snapshot| {
+        snapshot.servers[0]
+            .marks
+            .roles
+            .iter()
+            .any(|role| role == mods)
+    })
+    .await;
+    discord
+        .remove_reactions(general, &id, Some("🎉"))
+        .await
+        .unwrap();
+    discord.remove_reactions(general, &id, None).await.unwrap();
+    let cleared = self::control(server, "GET", "/_control/reaction-clears", "");
+    assert!(cleared.contains(&format!("{id} 🎉")), "{cleared}");
+    assert!(cleared.contains(&format!("{id} all")), "{cleared}");
+    discord.suppress_embeds(general, &id, flags).await.unwrap();
+    let edits = self::control(server, "GET", "/_control/flag-edits", "");
+    assert!(edits.contains(&format!("{id} {}", flags | 4)), "{edits}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn deletes_all_of_its_own_messages_in_a_dm_or_a_server() {
     use backcord_discord::service::Purged;
     use std::sync::{

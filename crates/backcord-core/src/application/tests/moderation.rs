@@ -315,3 +315,86 @@ fn automod_loads_with_manage_server_and_sends_each_change_at_once() {
     assert_eq!(page(&app).len(), 1);
     assert!(!settings(&app).changed());
 }
+
+/// Alice's #general holding Bob's message "d:5", with a reaction and a
+/// link's embed, and her own "d:6" with an embed.
+fn general_with_reactions(app: &mut Application) {
+    let room = "discord:10:11";
+    app.dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    app.dispatch(Action::SelectRoom(room.into()));
+    let decorated = |item: &str, own: bool| ChatMessage {
+        reactions: vec![crate::chat::Reaction {
+            key: "🎉".into(),
+            count: 2,
+            mine: false,
+        }],
+        embeds: vec![crate::chat::Embed::default()],
+        ..message(item, own)
+    };
+    app.apply(Event::Timeline {
+        room: room.into(),
+        messages: timeline(vec![decorated("d:5", false), decorated("d:6", true)]),
+    });
+}
+
+#[test]
+fn a_moderator_removes_reactions_and_embeds_once_asked() {
+    use crate::application::MessageAsk;
+    let mut app = granting(permission::MANAGE_MESSAGES);
+    general_with_reactions(&mut app);
+    assert!(app.removes_reactions("d:5") && app.removes_embeds("d:5"));
+    let ask = |app: &mut Application, ask: MessageAsk| {
+        app.dispatch(Action::AskAboutMessage {
+            item: "d:5".into(),
+            ask,
+        })
+    };
+    assert!(ask(&mut app, MessageAsk::RemoveAllReactions).is_empty());
+    assert!(app.state.asked.is_some(), "asked first");
+    assert!(app.dispatch(Action::AnswerAboutMessage(false)).is_empty());
+    assert!(app.state.asked.is_none());
+    ask(&mut app, MessageAsk::RemoveAllReactions);
+    assert!(matches!(
+        app.dispatch(Action::AnswerAboutMessage(true)).as_slice(),
+        [Effect::Backend(Command::RemoveReactions { key: None, item, .. })] if item == "d:5"
+    ));
+    ask(&mut app, MessageAsk::RemoveReactions("🎉".into()));
+    assert!(matches!(
+        app.dispatch(Action::AnswerAboutMessage(true)).as_slice(),
+        [Effect::Backend(Command::RemoveReactions { key: Some(key), .. })] if key == "🎉"
+    ));
+    // A reaction the message hasn't isn't asked about.
+    ask(&mut app, MessageAsk::RemoveReactions("👍".into()));
+    assert!(app.state.asked.is_none());
+    // Shift on the embeds' X removes them without asking.
+    assert!(matches!(
+        app.dispatch(Action::ActOnMessage {
+            item: "d:5".into(),
+            ask: MessageAsk::RemoveEmbeds,
+        })
+        .as_slice(),
+        [Effect::Backend(Command::SuppressEmbeds { item, .. })] if item == "d:5"
+    ));
+}
+
+#[test]
+fn without_manage_messages_only_ones_own_embeds_go() {
+    use crate::application::MessageAsk;
+    let mut app = granting(0);
+    general_with_reactions(&mut app);
+    assert!(!app.removes_reactions("d:5"));
+    assert!(!app.removes_embeds("d:5"));
+    assert!(app.removes_embeds("d:6"), "her own");
+    app.dispatch(Action::AskAboutMessage {
+        item: "d:5".into(),
+        ask: MessageAsk::RemoveAllReactions,
+    });
+    assert!(app.state.asked.is_none());
+    assert!(
+        app.dispatch(Action::ActOnMessage {
+            item: "d:5".into(),
+            ask: MessageAsk::RemoveEmbeds,
+        })
+        .is_empty()
+    );
+}

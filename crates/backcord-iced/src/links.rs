@@ -78,8 +78,15 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         };
     }
     // A masked link, whose words aren't where it goes, asks first.
+    // One to a site trusted from that question opens at once.
     if let Some(target) = backcord_core::links::masked(link) {
+        let host = backcord_core::links::host(target).to_ascii_lowercase();
+        if app.layout.trusted_domains.contains(&host) && backcord_core::links::openable(target) {
+            crate::browser::open(target);
+            return Task::none();
+        }
         app.leaving = Some(target.to_owned());
+        app.trust_leaving = false;
         return operation::focus(crate::app::NOBODY);
     }
     if backcord_core::links::openable(link) {

@@ -223,6 +223,7 @@ fn favorite_star<'a>(
 /// Whether a message's attachment `at` is a spoiler not yet uncovered.
 pub fn covered(ctx: crate::ctx::Ctx<'_>, message: &ChatMessage, at: usize) -> bool {
     message.attachments[at].spoiler
+        && !ctx.spoilers_shown()
         && !ctx
             .lanes
             .timeline
@@ -358,19 +359,49 @@ pub fn file_card<'a>(
                 .into()
         }
     };
-    let card = row![
-        icon,
-        container(words).width(Length::Fill).clip(true),
+    let previewing = ctx
+        .state
+        .file_previews
+        .get(&backcord_core::application::file_preview_key(item, index));
+    let previews = attachment.url.is_some()
+        && chat::is_text_file(&attachment.name)
+        && attachment
+            .size
+            .is_none_or(|size| size <= chat::FILE_PREVIEW_LIMIT);
+    let mut card = row![icon, container(words).width(Length::Fill).clip(true)]
+        .spacing(12)
+        .align_y(Alignment::Center);
+    if previews {
+        let (glyph, label) = if previewing.is_some() {
+            (Icon::ChevronUp, "Collapse")
+        } else {
+            (Icon::ChevronDown, "Expand")
+        };
+        card = card.push(
+            ctx.look
+                .icon_button(
+                    glyph,
+                    backcord_iced_kit::i18n::tr(label),
+                    Message::Timeline(crate::timeline::Event::PreviewFile(item.to_owned(), index)),
+                )
+                .size(32.0, 20),
+        );
+    }
+    let card = card.push(
         ctx.look
             .icon_button(
                 Icon::Download,
                 backcord_iced_kit::i18n::tr("Save"),
-                Message::Image(crate::image_viewer::Event::Save(item.to_owned(), index))
+                Message::Image(crate::image_viewer::Event::Save(item.to_owned(), index)),
             )
             .size(32.0, 20),
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center);
+    );
+    let card: Element<'a, Message> = match previewing {
+        Some(preview) => column![card, file_preview(ctx, &attachment.name, preview)]
+            .spacing(10)
+            .into(),
+        None => card.into(),
+    };
     let (ground, edge) = (theme.sidebar, theme.edge);
     container(card)
         .padding(Padding {
@@ -381,6 +412,79 @@ pub fn file_card<'a>(
         })
         .max_width(FILE_CARD_WIDTH)
         .style(move |_| crate::style::outlined(ground, edge, 8.0))
+        .into()
+}
+
+/// The most lines of a text file its card shows; more scroll.
+const PREVIEW_LINES: usize = 100;
+
+/// A text file's first lines under its card, coloured as a code block in
+/// its language is, as Discord's client previews them; or while they
+/// load, or why there are none.
+fn file_preview<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    name: &str,
+    preview: &'a backcord_core::application::FilePreview,
+) -> Element<'a, Message> {
+    use backcord_core::application::FilePreview;
+    let theme = ctx.look.theme;
+    let (text_shown, cut) = match preview {
+        FilePreview::Loading => {
+            return text(backcord_iced_kit::i18n::tr("Loading…"))
+                .size(12)
+                .color(theme.muted)
+                .into();
+        }
+        FilePreview::Failed(why) => {
+            return text(backcord_iced_kit::i18n::tr(why))
+                .size(12)
+                .color(theme.muted)
+                .into();
+        }
+        FilePreview::Shown(text, cut) => (&**text, *cut),
+    };
+    // Up to its hundredth line; the highlighter reads only those.
+    let end = text_shown
+        .match_indices('\n')
+        .nth(PREVIEW_LINES - 1)
+        .map_or(text_shown.len(), |(at, _)| at);
+    let shown = &text_shown[..end];
+    let language = name.rsplit_once('.').map_or("", |(_, extension)| extension);
+    let dark = theme.text.r + theme.text.g + theme.text.b > 1.5;
+    let spans: Vec<_> = crate::highlight::stretches(language, shown)
+        .into_iter()
+        .map(|(range, tint)| {
+            iced::widget::text::Span::new(&shown[range])
+                .font(iced::Font::MONOSPACE)
+                .color(tint.map_or(theme.text, |tint| tint.color(dark)))
+        })
+        .collect();
+    let code = iced::widget::rich_text(spans)
+        .size(13)
+        .line_height(iced::Pixels(18.0))
+        .on_link_click(iced::never);
+    let lines = shown.lines().count().max(1);
+    let mut body = column![
+        iced::widget::scrollable(container(code).padding(8))
+            .direction(iced::widget::scrollable::Direction::Both {
+                vertical: Default::default(),
+                horizontal: Default::default(),
+            })
+            .height((lines.min(15) as f32 * 18.0 + 16.0 + 10.0).min(296.0))
+    ];
+    if cut || end < text_shown.len() {
+        body = body.push(
+            text(backcord_iced_kit::i18n::tr(
+                "The file goes on: save it to read the rest.",
+            ))
+            .size(12)
+            .color(theme.muted),
+        );
+    }
+    let sunken = theme.sunken;
+    container(body.spacing(4))
+        .width(Length::Fill)
+        .style(move |_| rounded(sunken, 4))
         .into()
 }
 
