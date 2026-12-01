@@ -110,6 +110,12 @@ ALL THE BITS! Going above 64 kbps may adversely affect people on poor connection
 Sets camera video quality for all channel participants. Choose Auto for optimal performance.	Imposta la qualità video della videocamera per tutti i partecipanti del canale. Scegli Automatica per le prestazioni migliori.
 Anyone in this channel will attempt to connect to the region you set, regardless of where they live. Regions affect voice and video quality. Leave it on Automatic and Discord will figure out what works best.	Chiunque sia in questo canale proverà a connettersi alla regione che imposti, ovunque viva. Le regioni influiscono sulla qualità di voce e video. Lascia Automatica e Discord sceglierà quella migliore.
 Users can Follow this channel in their own servers. Posts you "Publish" from this channel will appear in those servers.	Gli utenti possono seguire questo canale nei propri server. I post che "pubblichi" da questo canale appariranno in quei server.
+Hide After Inactivity	Nascondi dopo inattività
+1 Hour	1 ora
+24 Hours	24 ore
+3 Days	3 giorni
+1 Week	1 settimana
+New threads will not show in the channel list after being inactive for the specified duration.	I nuovi thread non verranno mostrati nell'elenco dei canali dopo essere rimasti inattivi per la durata specificata.
 Aiming for:	Obiettivo:
 All Messages	Tutti i messaggi
 All messages	Tutti i messaggi
@@ -479,6 +485,8 @@ Longer slowmode	Slowmode più lunga
 Looking for accounts you've blocked or ignored?	Cerchi gli account che hai bloccato o ignorato?
 MATRIX ID	ID MATRIX
 MAX NUMBER OF USES	NUMERO MASSIMO DI UTILIZZI
+Grant temporary membership	Concedi abbonamento temporaneo
+Temporary members are automatically kicked when they disconnect unless a role has been assigned	I membri temporanei vengono espulsi automaticamente quando si disconnettono, a meno che non sia stato assegnato loro un ruolo
 MEMBERS	MEMBRI
 MIC TEST	TEST DEL MICROFONO
 MICROPHONE	MICROFONO
@@ -1734,6 +1742,107 @@ Timed out for {}	In timeout per {}
 members of {}	membri su {}
 Showing {} member	{} membro mostrato
 Showing {} members	{} membri mostrati
+Past 1 hr	Ultima ora
+Past 24 hrs	Ultime 24 ore
+Past 7 days	Ultimi 7 giorni
+Past 2 weeks	Ultime 2 settimane
+Past 4 weeks	Ultime 4 settimane
+Past 3 months	Ultimi 3 mesi
+Server Invite	Invito al server
+Vanity URL	URL personalizzato
+Unusual DM Activity	Attività insolita nei messaggi diretti
+Timed Out	In timeout
+Unusual Account Activity	Attività insolita dell'account
+Quarantined	In quarantena
+Joined Discord	Su Discord da
+Join Method	Metodo di accesso
+Signals	Segnali
+{} selected	{} selezionati
+Edit Roles	Modifica ruoli
+Timeout	Timeout
+Remove Timeout	Rimuovi timeout
+Clear selection	Annulla selezione
+Ban {} member?	Bannare {} membro?
+Ban {} members?	Bannare {} membri?
+Kick {} member?	Espellere {} membro?
+Kick {} members?	Espellere {} membri?
+Timeout {} member	Timeout per {} membro
+Timeout {} members	Timeout per {} membri
+Remove timeout from {} member?	Rimuovere il timeout da {} membro?
+Remove timeout from {} members?	Rimuovere il timeout da {} membri?
+Edit roles for {} member	Modifica i ruoli di {} membro
+Edit roles for {} members	Modifica i ruoli di {} membri
+They can rejoin with a new invite. Each kick is recorded in the audit log, and members you can't kick are skipped.	Potranno rientrare con un nuovo invito. Ogni espulsione viene registrata nel registro attività e i membri che non puoi espellere vengono saltati.
+Reason for kick	Motivo dell'espulsione
+Enter a reason. This will only be visible in the Audit Log and will not be shown to the member.	Inserisci un motivo. Sarà visibile solo nel registro attività e non verrà mostrato al membro.
+Reason	Motivo
+Remove it now to let them post and react to messages, and join voice and stage channels.	Rimuovilo ora per permettere di scrivere, reagire ai messaggi ed entrare nei canali vocali e Stage.
+Reason for ban	Motivo del ban
+Delete message history	Elimina cronologia messaggi
+Add 1 Role	Aggiungi 1 ruolo
+Add {} Roles	Aggiungi {} ruoli
+Remove 1 Role	Rimuovi 1 ruolo
+Remove {} Roles	Rimuovi {} ruoli
+Roles to add	Ruoli da aggiungere
+Roles to remove	Ruoli da rimuovere
+There are no roles you can add.	Non ci sono ruoli che puoi aggiungere.
+None of the selected members have a role you can remove.	Nessuno dei membri selezionati ha un ruolo che puoi rimuovere.
+Select Members by List	Seleziona membri da elenco
+Paste up to {} user IDs or usernames, separated by commas, spaces, or new lines.	Incolla fino a {} ID utente o nomi utente, separati da virgole, spazi o a capo.
+User IDs or usernames	ID utente o nomi utente
+Found {} member	Trovato {} membro
+Found {} members	Trovati {} membri
+Found {} member. Not matched: {}	Trovato {} membro. Non trovati: {}
+Found {} members. Not matched: {}	Trovati {} membri. Non trovati: {}
+Select 1 Member	Seleziona 1 membro
+Select {} Members	Seleziona {} membri
+Find Members	Trova membri
+Select by List	Seleziona da elenco
+Suspicious or spam account	Account sospetto o di spam
+Compromised or hacked account	Account compromesso o violato
+Breaking server rules	Violazione delle regole del server
+Other	Altro
+Ban reason must be provided	Devi indicare un motivo per il ban
+There are no actionable members	Non ci sono membri su cui agire
+Enter at least one user ID or username	Inserisci almeno un ID utente o nome utente
+Enter {} entries or fewer	Inserisci al massimo {} voci
+Couldn't look up members. Try again.	Impossibile cercare i membri. Riprova.
+Select {} or fewer members	Seleziona al massimo {} membri
+You can pick up to {} roles at a time	Puoi scegliere fino a {} ruoli alla volta
+Kicked {} member	{} membro espulso
+Kicked {} members	{} membri espulsi
+Kicked {} member, {} failed	{} membro espulso, {} non riusciti
+Kicked {} members, {} failed	{} membri espulsi, {} non riusciti
+Kick failed	Espulsione non riuscita
+Banned {} member	{} membro bannato
+Banned {} members	{} membri bannati
+Banned {} member, {} failed	{} membro bannato, {} non riusciti
+Banned {} members, {} failed	{} membri bannati, {} non riusciti
+Mass ban failed	Ban di massa non riuscito
+Timed out {} member	{} membro in timeout
+Timed out {} members	{} membri in timeout
+Timed out {} member, {} failed	{} membro in timeout, {} non riusciti
+Timed out {} members, {} failed	{} membri in timeout, {} non riusciti
+Timeout failed	Timeout non riuscito
+Removed timeout for {} member	Timeout rimosso per {} membro
+Removed timeout for {} members	Timeout rimosso per {} membri
+Removed timeout for {} member, {} failed	Timeout rimosso per {} membro, {} non riusciti
+Removed timeout for {} members, {} failed	Timeout rimosso per {} membri, {} non riusciti
+Couldn't remove timeouts	Impossibile rimuovere i timeout
+Roles updated for {} member	Ruoli aggiornati per {} membro
+Roles updated for {} members	Ruoli aggiornati per {} membri
+Roles updated for {} member, {} failed	Ruoli aggiornati per {} membro, {} non riusciti
+Roles updated for {} members, {} failed	Ruoli aggiornati per {} membri, {} non riusciti
+Role update failed	Aggiornamento dei ruoli non riuscito
+Prune	Elimina
+Last Seen	Ultimo accesso
+Also include members with these roles	Includi anche i membri con questi ruoli
+1 member will be kicked.	Verrà espulso 1 membro.
+{} members will be kicked.	Verranno espulsi {} membri.
+Pruned 1 member	1 membro eliminato
+Pruned {} members	{} membri eliminati
+Pruned	Eliminazione eseguita
+Couldn't prune: {}	Impossibile eliminare i membri: {}
 Select up to 30 members to add to role {}	Seleziona fino a 30 membri da aggiungere al ruolo {}
 ROLES – {}	RUOLI – {}
 {} • applies to all server members	{} • si applica a tutti i membri del server
@@ -5128,3 +5237,62 @@ Hide controls	Nascondi controlli
 Show controls	Mostra controlli
 Advanced mode	Modalità avanzata
 Off, the page is simplified: it shows only the voice settings Discord has. On, it also shows BACKCORD's own audio extras. Hiding them doesn't turn them off: they keep working as set.	Disattivata, la pagina è semplificata: mostra solo le impostazioni vocali che ha Discord. Attivata, mostra anche le funzioni audio aggiuntive di BACKCORD. Nasconderle non le disattiva: continuano a funzionare come impostate.
+Webhooks	Webhook
+Webhooks are a simple way to post messages from other apps and websites into Discord using internet magic.	I webhook sono un modo semplice per pubblicare messaggi da altre app e siti web su Discord usando la magia di internet.
+New Webhook	Nuovo webhook
+You have no webhooks!	Non hai nessun webhook!
+Created on {} by {}	Creato il {} da {}
+Created on {}	Creato il {}
+Copy Webhook URL	Copia URL webhook
+Delete {}	Elimina {}
+Are you sure you want to delete the {} webhook? This action cannot be undone.	Vuoi davvero eliminare il webhook {}? Questa azione non può essere annullata.
+Integrations	Integrazioni
+APPS	APP
+Activity Alerts	Avvisi di attività
+Receive notifications for DM or join activity that exceeds usual numbers for your server. Each notification will contain information about the activity, including time period and approximate number of joins or DMs.	Ricevi notifiche quando l'attività di messaggi diretti o di ingressi supera i valori abituali del tuo server. Ogni notifica conterrà informazioni sull'attività, compresi il periodo di tempo e il numero approssimativo di ingressi o messaggi diretti.
+Select a channel to turn on Activity Alerts.	Seleziona un canale per attivare gli avvisi di attività.
+SAFETY NOTIFICATIONS CHANNEL	CANALE DELLE NOTIFICHE DI SICUREZZA
+Anyone with access to this text channel will be able to see the notifications.	Chiunque abbia accesso a questo canale testuale potrà vedere le notifiche.
+EVENT FREQUENCY	FREQUENZA DELL'EVENTO
+Does not repeat	Non si ripete
+Weekly on {}	Ogni settimana di {}
+Every other {}	A settimane alterne di {}
+Monthly on the {} {}	Ogni mese il {} {}
+Annually on {}	Ogni anno il {}
+Every day	Ogni giorno
+Every weekday (Monday to Friday)	Ogni giorno feriale (da lunedì a venerdì)
+Every weekend (Saturday and Sunday)	Ogni fine settimana (sabato e domenica)
+first	primo
+second	secondo
+third	terzo
+fourth	quarto
+fifth	quinto
+Upload custom sound reactions that anyone in this server can use. Nitro members will be able to access these sounds in any server on Discord.	Carica reazioni sonore personalizzate che chiunque in questo server può usare. I membri Nitro potranno usare questi suoni in qualsiasi server di Discord.
+Upload Sound	Carica suono
+Upload a Sound	Carica un suono
+Edit Sound	Modifica suono
+File	File
+Sound Name	Nome del suono
+Related Emoji	Emoji correlata
+Sound Volume	Volume del suono
+Never mind	Lascia perdere
+Are you sure you want to delete {}? This action cannot be undone.	Vuoi davvero eliminare {}? Questa azione non può essere annullata.
+The sound must be 512 KB or less.	Il suono deve essere di 512 KB o meno.
+Discord takes MP3 or Ogg sounds.	Discord accetta suoni MP3 o Ogg.
+Couldn't change the sounds: {}	Impossibile modificare i suoni: {}
+Couldn't change the webhooks: {}	Impossibile modificare i webhook: {}
+Review Applications	Esamina candidature
+Pending ({})	In attesa ({})
+Approved	Approvate
+Rejected	Rifiutate
+Approve	Approva
+Reject	Rifiuta
+There are no pending applications.	Non ci sono candidature in attesa.
+You'll be able to manage new member applications here.	Qui potrai gestire le nuove candidature dei membri.
+There are no approved applications.	Non ci sono candidature approvate.
+You'll be able to view approved member applications here.	Qui potrai vedere le candidature approvate dei membri.
+There are no rejected applications.	Non ci sono candidature rifiutate.
+You'll be able to view rejected applications here.	Qui potrai vedere le candidature rifiutate.
+Member Applications	Candidature dei membri
+Reason: {}	Motivo: {}
+Couldn't review the applications: {}	Impossibile esaminare le candidature: {}

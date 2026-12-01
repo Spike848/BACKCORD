@@ -102,11 +102,15 @@ fn listing(app: &mut Application, listed: Vec<ListedMember>, total: Option<u64>)
 
 #[test]
 fn members_shows_for_moderators_and_invites_for_manage_server() {
-    // Alice's Mods kick and manage roles.
+    // Alice's Mods kick and manage roles; kicking reviews applications.
     let app = discord_server();
     assert_eq!(
         app.settings_sections(SERVER),
-        [SettingsSection::Members, SettingsSection::Roles]
+        [
+            SettingsSection::Members,
+            SettingsSection::Applications,
+            SettingsSection::Roles
+        ]
     );
     let app = granting(permission::MANAGE_NICKNAMES);
     assert_eq!(app.settings_sections(SERVER), [SettingsSection::Members]);
@@ -379,4 +383,138 @@ fn security_actions_pause_invites_and_dms_for_some_hours() {
         result: Ok((Some(now + 6 * 3600), Some(now + 6 * 3600))),
     });
     assert!(invites(&app).security.is_none() && invites(&app).paused(now));
+}
+
+/// Members' filters search again from the start, and the members selected
+/// are kicked at once, those this account may kick, after which the page
+/// says how it went and searches again; Select by List looks entries up.
+#[test]
+fn members_filters_and_acts_on_those_selected() {
+    let mut app = discord_server();
+    listing(&mut app, vec![member(1002, 20), member(1001, 10)], Some(2));
+    let filtered = app.dispatch(Action::Members(MemberInput::FilterRole("20".into())));
+    let query = searched(&filtered).expect("a search");
+    assert_eq!(query.filter.roles, ["20"]);
+    assert!(members(&app).searched() && members(&app).members.is_empty());
+    let query = query.clone();
+    app.apply(Event::MembersFound {
+        server: SERVER.into(),
+        query,
+        result: Ok((vec![member(1002, 20), member(1001, 10)], Some(2))),
+    });
+    app.dispatch(Action::Members(MemberInput::Select("1001".into())));
+    app.dispatch(Action::Members(MemberInput::SelectPage));
+    assert_eq!(members(&app).selected.len(), 2);
+    assert!(members(&app).page_selected());
+    app.dispatch(Action::Members(MemberInput::Bulk(BulkKind::Kick)));
+    app.dispatch(Action::Members(MemberInput::BulkReason("raid".into())));
+    let sent = app.dispatch(Action::Members(MemberInput::BulkConfirm));
+    let [Effect::Backend(Command::Discord(DiscordCommand::MembersBulk { users, action, .. }))] =
+        sent.as_slice()
+    else {
+        panic!("{} effects", sent.len());
+    };
+    assert_eq!(users, &["1001", "1002"]);
+    assert_eq!(
+        action,
+        &crate::chat::BulkAction::Kick {
+            reason: "raid".into()
+        }
+    );
+    let action = action.clone();
+    let again = app.apply(Event::MembersBulkDone {
+        server: SERVER.into(),
+        action,
+        succeeded: 1,
+        failed: 1,
+    });
+    let page = members(&app);
+    assert!(page.bulk.is_none() && page.selected.is_empty());
+    assert_eq!(page.notice.as_deref(), Some("Kicked 1 member, 1 failed"));
+    assert!(searched(&again).is_some());
+
+    // A ban asks for a reason first.
+    app.dispatch(Action::Members(MemberInput::SelectPage));
+    app.dispatch(Action::Members(MemberInput::Bulk(BulkKind::Ban)));
+    assert!(
+        app.dispatch(Action::Members(MemberInput::BulkConfirm))
+            .is_empty()
+    );
+    assert_eq!(
+        members(&app).bulk.as_ref().unwrap().error.as_deref(),
+        Some("Ban reason must be provided")
+    );
+    app.dispatch(Action::Members(MemberInput::BulkCancel));
+
+    app.dispatch(Action::Members(MemberInput::ListOpen));
+    assert!(
+        app.dispatch(Action::Members(MemberInput::ListFind))
+            .is_empty()
+    );
+    app.dispatch(Action::Members(MemberInput::ListText(
+        "bob\n1400000000000000901".into(),
+    )));
+    let find = app.dispatch(Action::Members(MemberInput::ListFind));
+    assert!(matches!(
+        find.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::MembersByList { entries, .. }))]
+            if entries == &["bob", "1400000000000000901"]
+    ));
+    app.apply(Event::MembersListed {
+        server: SERVER.into(),
+        result: Ok(crate::chat::MemberLookup {
+            found: vec![member(1400000000000000901, 5)],
+            unmatched: vec!["bob (no member found)".into()],
+        }),
+    });
+    app.dispatch(Action::Members(MemberInput::ListSelect));
+    let page = members(&app);
+    assert!(page.list.is_none() && page.is_selected("1400000000000000901"));
+}
+
+/// Prune Members counts with Discord as its choices change, and only the
+/// count for what it shows is taken; pruning closes it and searches again.
+#[test]
+fn prune_counts_then_prunes() {
+    let mut app = discord_server();
+    listing(&mut app, vec![member(1001, 10)], Some(1));
+    let asked = app.dispatch(Action::Members(MemberInput::PruneOpen));
+    assert!(matches!(
+        asked.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Prune {
+            days: 7,
+            prune: false,
+            ..
+        }))]
+    ));
+    app.dispatch(Action::Members(MemberInput::PruneDays(30)));
+    let counted = |days, prune, result| Event::Pruned {
+        server: SERVER.into(),
+        days,
+        roles: vec![],
+        prune,
+        result,
+    };
+    app.apply(counted(7, false, Ok(Some(9))));
+    assert_eq!(
+        members(&app).prune.as_ref().unwrap().count,
+        None,
+        "an old count"
+    );
+    app.apply(counted(30, false, Ok(Some(2))));
+    assert_eq!(members(&app).prune.as_ref().unwrap().count, Some(2));
+    let sent = app.dispatch(Action::Members(MemberInput::PruneConfirm));
+    assert!(matches!(
+        sent.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Prune {
+            days: 30,
+            prune: true,
+            ..
+        }))]
+    ));
+    let again = app.apply(counted(30, true, Ok(Some(2))));
+    assert!(searched(&again).is_some());
+    let page = members(&app);
+    assert!(page.prune.is_none());
+    assert_eq!(page.notice.as_deref(), Some("Pruned 2 members"));
 }

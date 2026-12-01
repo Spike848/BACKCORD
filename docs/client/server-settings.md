@@ -54,8 +54,15 @@ dialog over the page, then the settings.
   timed out with what's left, spam, quarantined) as icons with tips. A
   click opens the member's profile over the settings, More Options and a
   right click their menu; Escape closes either before the settings, and
-  the composer under them doesn't take the keys back. The footer: the
-  page size, how many in all, and the pager.
+  the composer under them doesn't take the keys back. Over the headings,
+  the filters as dropdowns (`selection.rs`): Member Since and Joined
+  Discord one time each, Join Method, Roles and Signals ticking several
+  and staying open while ticked, and Clear; a box begins each row and the
+  headings, and with members selected a bar over the headings holds how
+  many and Discord's actions, each opening its dialog over the settings,
+  as Select by List's and Prune's do; Escape closes them first. What the last
+  action came to shows over the list. The footer: the page size, how many
+  in all, and the pager.
 - Invites: Pause or Enable Invites (Security Actions: how long, invites,
   DMs, Save once changed), Create Invite Link (the invite dialog), and
   the invites with their inviter, code, uses, a countdown read each
@@ -65,7 +72,9 @@ dialog over the page, then the settings.
   filters as the kit's radio `options`, in Discord's colours, and those a
   Community server can't choose in Discord's words why; the switch
   requiring 2FA for moderators, locked with why unless its owner has 2FA,
-  with Discord's note. Each choice goes to Discord as it's made.
+  with Discord's note; Activity Alerts' switch, locked until they have a
+  channel, over the channel's dropdown. Each choice goes to Discord as
+  it's made.
 - Audit Log: filters by user and action, the rows in bordered cards (who
   did what in bold, when on the chosen clock, an arrow for a row with
   lines), an open row's numbered lines in its kind's colour; Load More,
@@ -89,6 +98,20 @@ dialog over the page, then the settings.
   the pointer, and Upload Sticker where the next one goes. The sticker
   form: the preview, Browse for a new one's file, the related emoji, name
   and description, Upload or Update.
+- Webhooks (`webhooks.rs`), under Apps as Integrations: Discord's
+  words, New Webhook, and a card for each with its name and when and by
+  whom it was made; a click opens it with its name, its channel as a
+  dropdown, Copy Webhook URL (onto the clipboard), Delete Webhook and Save
+  Changes. Delete asks Discord's question first.
+- Member Applications (`applications.rs`): Pending, Approved and
+  Rejected as buttons, each application a card with who applied and when,
+  opening to the answers, Approve and Reject on a pending one, and
+  Discord's words for an empty tab.
+- Soundboard (`soundboard.rs`): Discord's words, Upload Sound, and a row
+  per sound with its emoji, name, who added it, and Edit and Delete for
+  one this account may change; Upload a Sound's and Edit Sound's form
+  over the settings (Browse opens the system's dialog for MP3 and Ogg
+  files, Sound Volume is the kit's slider), and Delete's question.
 - Delete Server and Transfer Ownership (`ownership.rs`): Discord's
   question with the server's (and the new owner's) name in bold. Delete
   Server asks for the server's name without two-factor authentication;
@@ -117,7 +140,8 @@ settings with changes shakes it. Escape closes Add, then the question,
 then the settings.
 
 - Overview: the name, and for a text channel the topic, slowmode stepped
-  through Discord's intervals with the arrows either side of it, and the
+  through Discord's intervals with the arrows either side of it, Hide
+  After Inactivity's four choices with Discord's note, and the
   Age-Restricted Channel switch.
 - Permissions (the page fills the frame and scrolls its own list): the
   notice of whether a channel's permissions follow its category, with

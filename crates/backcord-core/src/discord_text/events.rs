@@ -192,6 +192,14 @@ fn event_form(draft: &EventDraft) -> Result<EventForm, String> {
         start: iso(draft.start),
         end: draft.end.map(iso),
         image: cover.and_then(|cover| cover.as_str().map(str::to_owned)),
+        repeat: draft.repeat.into(),
+        day: {
+            use chrono::TimeZone;
+            chrono::Local
+                .timestamp_opt(draft.start, 0)
+                .single()
+                .map(|start| start.date_naive())
+        },
     })
 }
 

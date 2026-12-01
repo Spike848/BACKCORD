@@ -428,6 +428,10 @@ pub struct Dropdown<'a, M> {
     width: Length,
     height: f32,
     enabled: bool,
+    /// Several ticked at once, each by its box.
+    ticks: Option<Vec<bool>>,
+    /// What the box reads, in place of the option chosen.
+    face: Option<String>,
 }
 
 pub fn dropdown<'a, M: Clone + 'a>(
@@ -446,6 +450,8 @@ pub fn dropdown<'a, M: Clone + 'a>(
         width: Length::Fill,
         height: DROPDOWN,
         enabled: true,
+        ticks: None,
+        face: None,
     }
 }
 
@@ -461,6 +467,19 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
         self
     }
 
+    /// Options ticked each by its box, several at once, as a filter's
+    /// are: a pick ticks or unticks one.
+    pub fn ticks(mut self, ticked: Vec<bool>) -> Self {
+        self.ticks = Some(ticked);
+        self
+    }
+
+    /// What the box reads, in place of the option chosen.
+    pub fn face(mut self, face: String) -> Self {
+        self.face = Some(face);
+        self
+    }
+
     /// Greyed, its list closed, while not `enabled`.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
@@ -470,11 +489,14 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
     pub fn view(self, look: Look<'a>) -> Element<'a, M> {
         let theme = look.theme;
         let enabled = self.enabled && !self.options.is_empty();
-        let shown = self
-            .current
-            .and_then(|index| self.options.get(index))
-            .cloned()
-            .unwrap_or_default();
+        let shown = match &self.face {
+            Some(face) => face.clone(),
+            None => self
+                .current
+                .and_then(|index| self.options.get(index))
+                .cloned()
+                .unwrap_or_default(),
+        };
         let ink = if enabled { theme.text } else { theme.faint };
         // The chevron keeps its place however long the choice's name.
         let face = row![
@@ -535,10 +557,10 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
                     slot: false,
                     disabled: false,
                     subtitle: None,
-                    check: if Some(index) == self.current {
-                        Check::Current
-                    } else {
-                        Check::None
+                    check: match &self.ticks {
+                        Some(ticked) => Check::Box(ticked.get(index).copied().unwrap_or_default()),
+                        None if Some(index) == self.current => Check::Current,
+                        None => Check::None,
                     },
                 };
                 rows = rows.push(look.menu_item(item, Light::Pointer, (self.pick)(index)));

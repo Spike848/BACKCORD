@@ -14,6 +14,7 @@ use crate::{
     },
 };
 
+mod applications;
 mod audit_log;
 mod automod;
 mod bans;
@@ -29,7 +30,10 @@ mod profile;
 mod role_input;
 mod roles;
 mod safety;
+mod soundboard;
+mod webhooks;
 
+pub use applications::{ApplicationInput, ApplicationsPage};
 use audit_log::Known;
 pub use audit_log::{
     AUDIT_ACTIONS, AUDIT_PAGE, AuditInput, AuditKind, AuditLine, AuditLogPage, AuditRow,
@@ -47,7 +51,11 @@ pub use expressions::{
     StickersPage, emoji_name,
 };
 pub use invites::{InviteInput, InvitesPage, PAUSE_HOURS, SecurityDraft};
-pub use members::{MEMBER_PAGE_SIZES, MEMBER_SORTS, MEMBERS_CHUNK, MemberInput, MembersPage};
+pub use members::{
+    BAN_REASONS, BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, MEMBER_DATES,
+    MEMBER_JOIN_METHODS, MEMBER_PAGE_SIZES, MEMBER_SIGNALS, MEMBER_SORTS, MEMBERS_CHUNK,
+    MemberFilters, MemberInput, MembersPage, PRUNE_DAYS, PruneDialog, SELECT_LIMIT, list_entries,
+};
 pub use ownership::{DeleteAsk, Ownership, OwnershipInput, TransferAsk};
 pub use permissions::{PermissionGroup, PermissionInfo, ROLE_PERMISSIONS};
 pub use profile::{DESCRIPTION_LIMIT, ProfilePage, SettingsText};
@@ -58,6 +66,8 @@ pub use roles::{
     RolesPage,
 };
 pub use safety::{FILTER_ALL, HIGHEST_VERIFICATION, MfaRule, SafetyChoice, SafetyPage};
+pub use soundboard::{SOUND_NAME_LIMIT, SOUND_NAME_MIN, SoundForm, SoundInput, SoundsPage};
+pub use webhooks::{WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WebhookDraft, WebhookInput, WebhooksPage};
 
 /// The settings of a Discord server, while they're open.
 #[derive(Clone, Debug)]
@@ -94,6 +104,9 @@ pub enum Page {
     AutoMod(Box<AutomodPage>),
     AuditLog(Box<AuditLogPage>),
     Bans(Box<BansPage>),
+    Webhooks(Box<WebhooksPage>),
+    Soundboard(Box<SoundsPage>),
+    Applications(Box<ApplicationsPage>),
 }
 
 /// A switch of a settings page: one of Engagement's system messages, by
@@ -145,7 +158,10 @@ impl ServerSettings {
             | Page::Safety(_)
             | Page::AutoMod(_)
             | Page::AuditLog(_)
-            | Page::Bans(_) => None,
+            | Page::Bans(_)
+            | Page::Webhooks(_)
+            | Page::Soundboard(_)
+            | Page::Applications(_) => None,
         }
     }
 
@@ -161,6 +177,9 @@ impl ServerSettings {
                 | SettingsSection::AutoMod
                 | SettingsSection::AuditLog
                 | SettingsSection::Bans
+                | SettingsSection::Webhooks
+                | SettingsSection::Soundboard
+                | SettingsSection::Applications
         )
     }
 
@@ -178,7 +197,10 @@ impl ServerSettings {
             | Page::Safety(_)
             | Page::AutoMod(_)
             | Page::AuditLog(_)
-            | Page::Bans(_) => None,
+            | Page::Bans(_)
+            | Page::Webhooks(_)
+            | Page::Soundboard(_)
+            | Page::Applications(_) => None,
         }
     }
 
@@ -208,7 +230,11 @@ impl Application {
         if self.may(server, Permission::ManageExpressions)
             || self.may(server, Permission::CreateExpressions)
         {
-            sections.extend([SettingsSection::Emoji, SettingsSection::Stickers]);
+            sections.extend([
+                SettingsSection::Emoji,
+                SettingsSection::Stickers,
+                SettingsSection::Soundboard,
+            ]);
         }
         // Discord's People.
         let moderates = [
@@ -221,6 +247,11 @@ impl Application {
         ];
         if moderates.into_iter().any(|bit| self.may(server, bit)) {
             sections.push(SettingsSection::Members);
+        }
+        // Member Applications, which Discord's client shows beside Members
+        // to those who may kick.
+        if self.may(server, Permission::Kick) {
+            sections.push(SettingsSection::Applications);
         }
         if self.may(server, Permission::ManageRoles) {
             sections.push(SettingsSection::Roles);
@@ -237,6 +268,10 @@ impl Application {
         }
         if self.may(server, Permission::Ban) || self.may(server, Permission::ViewAuditLog) {
             sections.push(SettingsSection::Bans);
+        }
+        // Discord's Apps: Integrations, its Webhooks.
+        if self.may(server, Permission::ManageWebhooks) {
+            sections.push(SettingsSection::Webhooks);
         }
         sections
     }
@@ -501,7 +536,7 @@ impl Application {
         let Some(Page::Safety(page)) = settings.page.as_mut().filter(|_| !settings.saving) else {
             return vec![];
         };
-        let Some(change) = page.choose(choice, rule) else {
+        let Some(change) = page.choose(&choice, rule) else {
             return vec![];
         };
         page.choosing = Some(choice);
@@ -907,7 +942,10 @@ impl Application {
                 | Page::Safety(_)
                 | Page::AutoMod(_)
                 | Page::AuditLog(_)
-                | Page::Bans(_),
+                | Page::Bans(_)
+                | Page::Webhooks(_)
+                | Page::Soundboard(_)
+                | Page::Applications(_),
             )
             | None => {}
         }
@@ -995,7 +1033,10 @@ impl Application {
                 | Page::Roles(_)
                 | Page::AutoMod(_)
                 | Page::AuditLog(_)
-                | Page::Bans(_),
+                | Page::Bans(_)
+                | Page::Webhooks(_)
+                | Page::Soundboard(_)
+                | Page::Applications(_),
             )
             | None => {}
         }
@@ -1090,6 +1131,16 @@ impl Page {
             (SettingsSection::Invites, ServerSettingsPage::Invites { invites, settings }) => {
                 Self::Invites(Box::new(InvitesPage::new(invites, settings)))
             }
+            (SettingsSection::Webhooks, ServerSettingsPage::Webhooks(hooks)) => {
+                Self::Webhooks(Box::new(WebhooksPage::new(hooks)))
+            }
+            (SettingsSection::Soundboard, ServerSettingsPage::Soundboard(sounds)) => {
+                Self::Soundboard(Box::new(SoundsPage::new(sounds)))
+            }
+            (
+                SettingsSection::Applications,
+                ServerSettingsPage::Applications { requests, total },
+            ) => Self::Applications(Box::new(ApplicationsPage::new(requests, total))),
             (SettingsSection::Bans, ServerSettingsPage::Bans(bans)) => {
                 Self::Bans(Box::new(BansPage::new(bans)))
             }

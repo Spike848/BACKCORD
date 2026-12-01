@@ -1187,6 +1187,7 @@ pub(super) fn command(
         room,
         max_age,
         max_uses,
+        temporary,
     }) = command
     {
         let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
@@ -1195,7 +1196,7 @@ pub(super) fn command(
                 let (discord, events) = (discord.clone(), events.clone());
                 tokio::spawn(async move {
                     let result = discord
-                        .create_invite(&channel, max_age, max_uses)
+                        .create_invite(&channel, max_age, max_uses, temporary)
                         .await
                         .map_err(|error| {
                             tracing::warn!(
@@ -1776,6 +1777,7 @@ fn manage_channel(
             bitrate: settings.bitrate,
             region: settings.region.clone(),
             video_quality: settings.video_quality,
+            archive_after: settings.archive_after,
         };
     tokio::spawn(async move {
         let (result, what) = match command {
@@ -1794,6 +1796,7 @@ fn manage_channel(
                             bitrate: known.bitrate,
                             region: known.region,
                             video_quality: known.video_quality,
+                            archive_after: known.archive_after,
                         })
                         .map_err(|error| format!("Couldn't load the channel: {error}")),
                     None => Err(NOT_DISCORD.into()),

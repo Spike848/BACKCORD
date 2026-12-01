@@ -292,6 +292,7 @@ async fn manages_channels_and_categories() {
                 topic: "Soon".into(),
                 slowmode: 0,
                 nsfw: true,
+                archive_after: 10080,
                 ..settings.clone()
             },
         )
@@ -312,6 +313,21 @@ async fn manages_channels_and_categories() {
     assert_eq!(
         (copied.name.as_str(), copied.topic.as_str(), copied.nsfw),
         ("plans-copy", "Soon", true)
+    );
+    // Hide After Inactivity, kept and copied, and only Discord's choices.
+    assert_eq!(copied.archive_after, 10080);
+    assert!(
+        discord
+            .edit_channel(
+                &copy,
+                &copied,
+                &ChannelSettings {
+                    archive_after: 99,
+                    ..copied.clone()
+                }
+            )
+            .await
+            .is_err()
     );
     let snapshot = snapshot_where(&discord, |snapshot| {
         snapshot.servers[0]
@@ -935,11 +951,11 @@ async fn changes_channel_permissions_as_discords_client_does() {
     .await;
 
     // Only what she holds herself, as Discord checks.
-    let webhooks = Overwrite {
-        allow: permission::MANAGE_WEBHOOKS,
+    let threads = Overwrite {
+        allow: permission::MANAGE_THREADS,
         ..allowed.clone()
     };
-    assert!(discord.put_overwrites(general, &[webhooks]).await.is_err());
+    assert!(discord.put_overwrites(general, &[threads]).await.is_err());
 
     discord.delete_overwrite(general, crew).await.unwrap();
     snapshot_where(discord, |known| overwrites(known) == Some(vec![])).await;
@@ -997,6 +1013,27 @@ async fn moderates_as_discords_client_does() {
             .is_err(),
         "a Community server can't have none"
     );
+    // Activity Alerts take a channel, then turn off and on.
+    let off = json!({"features": ["COMMUNITY", "RAID_ALERTS_DISABLED"]});
+    let on = json!({"features": ["COMMUNITY"]});
+    assert!(discord.save_guild_settings(guild, &on).await.is_err());
+    let settings = discord
+        .save_guild_settings(guild, &json!({"safety_alerts_channel_id": fixture.general}))
+        .await
+        .unwrap();
+    assert_eq!(
+        settings.safety_alerts_channel.as_deref(),
+        Some(fixture.general.as_str())
+    );
+    let settings = discord.save_guild_settings(guild, &off).await.unwrap();
+    assert!(
+        settings
+            .features
+            .iter()
+            .any(|f| f == "RAID_ALERTS_DISABLED")
+    );
+    let settings = discord.save_guild_settings(guild, &on).await.unwrap();
+    assert_eq!(settings.features, ["COMMUNITY"]);
 
     // Only the owner, with 2FA on, has moderators need it, and confirms.
     assert!(discord.set_mfa_level(guild, 1).await.is_err());
@@ -1189,6 +1226,159 @@ async fn lists_members_and_invites_as_discords_client_does() {
     )
     .await;
     assert_eq!(names(&found), ["bob", "carol"]);
+    // Members' filters: those who joined since Carol did, and by their
+    // join method.
+    let (all, _) = search(json!({"or_query": {}, "and_query": {}, "limit": 250})).await;
+    let (found, _) = search(json!({"or_query": {}, "and_query": {
+        "guild_joined_at": {"range": {"gte": all[1].joined_at}}}, "limit": 250}))
+    .await;
+    assert_eq!(names(&found), ["dave", "carol"]);
+    let (found, _) = search(json!({"or_query": {}, "and_query": {
+        "join_source_type": {"or_query": [1, 2]}}, "limit": 250}))
+    .await;
+    assert!(found.is_empty(), "{:?}", names(&found));
+    // Banning several at once: those Discord may ban, and the rest it
+    // refuses; none at all is an error.
+    let dave = all[0].user.id.clone();
+    let bob = all[3].user.id.clone();
+    let banned = discord
+        .bulk_ban(guild, &[dave.clone(), bob], 0, "raid")
+        .await
+        .unwrap();
+    assert_eq!(banned, std::slice::from_ref(&dave));
+    assert!(discord.bulk_ban(guild, &[dave], 0, "").await.is_err());
+    post_control(server, "/_control/members-reset", "");
+    // Member Applications: Frank's waits with his answers, then is approved
+    // and can't be decided again.
+    let (pending, total) = discord.join_requests(guild, "SUBMITTED").await.unwrap();
+    assert_eq!((pending.len(), total), (1, 1));
+    assert_eq!(pending[0].user, "Free Nitro");
+    assert_eq!(
+        pending[0].answers,
+        [
+            (
+                "Why do you want to join?".to_owned(),
+                "To meet people".to_owned()
+            ),
+            ("How did you find us?".to_owned(), "Search".to_owned()),
+        ]
+    );
+    discord
+        .act_on_join_request(guild, &pending[0].id, true)
+        .await
+        .unwrap();
+    assert!(
+        discord
+            .act_on_join_request(guild, &pending[0].id, false)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        discord.join_requests(guild, "SUBMITTED").await.unwrap().1,
+        0
+    );
+    assert_eq!(discord.join_requests(guild, "APPROVED").await.unwrap().1, 1);
+    // Soundboard: Bob's and Carol's, then Alice's, changed and deleted;
+    // Bob's isn't hers to change.
+    let sounds = discord.guild_sounds(guild).await.unwrap();
+    assert_eq!(sounds.len(), 2);
+    assert_eq!(sounds[0].user.as_deref(), Some("Bob"));
+    let ogg = "data:audio/ogg;base64,T2dnUw==";
+    assert!(
+        discord
+            .save_guild_sound(guild, None, "x", 1.0, None, Some(ogg))
+            .await
+            .is_err(),
+        "a name of 2 to 32"
+    );
+    discord
+        .save_guild_sound(guild, None, "Bell", 0.5, Some("🔔"), Some(ogg))
+        .await
+        .unwrap();
+    let sounds = discord.guild_sounds(guild).await.unwrap();
+    let bell = sounds.iter().find(|sound| sound.name == "Bell").unwrap();
+    assert_eq!(
+        (
+            bell.volume,
+            bell.emoji_name.as_deref(),
+            bell.user_id.as_deref()
+        ),
+        (0.5, Some("🔔"), Some("1400000000000000001"))
+    );
+    discord
+        .save_guild_sound(guild, Some(&bell.id), "Gong", 1.0, None, None)
+        .await
+        .unwrap();
+    assert!(
+        discord
+            .save_guild_sound(guild, Some(&sounds[0].id), "Mine", 1.0, None, None)
+            .await
+            .is_err()
+    );
+    let sounds = discord.guild_sounds(guild).await.unwrap();
+    assert!(sounds.iter().any(|sound| sound.name == "Gong"));
+    let gong = sounds.iter().find(|sound| sound.name == "Gong").unwrap();
+    discord.delete_guild_sound(guild, &gong.id).await.unwrap();
+    assert_eq!(discord.guild_sounds(guild).await.unwrap().len(), 2);
+    // Webhooks: one made and renamed, refused a forum and a long name, deleted.
+    const IDEAS: &str = "1400000000000000106";
+    assert!(discord.webhooks(guild).await.unwrap().is_empty());
+    discord
+        .create_webhook(&fixture.general, "Captain Hook")
+        .await
+        .unwrap();
+    let hooks = discord.webhooks(guild).await.unwrap();
+    assert_eq!(
+        (
+            hooks[0].name.as_str(),
+            hooks[0].channel.as_str(),
+            hooks[0].kind
+        ),
+        ("Captain Hook", fixture.general.as_str(), 1)
+    );
+    assert!(
+        hooks[0]
+            .url
+            .as_deref()
+            .is_some_and(|url| url.contains(&hooks[0].id))
+    );
+    assert_eq!(hooks[0].creator.as_deref(), Some("Alice"));
+    discord
+        .edit_webhook(&hooks[0].id, "Deploys", &fixture.general)
+        .await
+        .unwrap();
+    assert!(
+        discord
+            .edit_webhook(&hooks[0].id, "Deploys", IDEAS)
+            .await
+            .is_err()
+    );
+    assert!(
+        discord
+            .edit_webhook(&hooks[0].id, &"x".repeat(81), &fixture.general)
+            .await
+            .is_err()
+    );
+    let renamed = discord.webhooks(guild).await.unwrap();
+    assert_eq!(
+        (renamed[0].name.as_str(), renamed[0].channel.as_str()),
+        ("Deploys", fixture.general.as_str())
+    );
+    discord.delete_webhook(&hooks[0].id).await.unwrap();
+    assert!(discord.webhooks(guild).await.unwrap().is_empty());
+    // Prune Members: the count, more with a role included, and the prune.
+    let roles = discord.roles_page(guild).await.unwrap().roles;
+    let count = discord.prune_count(guild, 7, &[]).await.unwrap();
+    let every: Vec<String> = roles.iter().map(|role| role.id.clone()).collect();
+    let with_roles = discord.prune_count(guild, 7, &every).await.unwrap();
+    assert!(with_roles > count, "{count} then {with_roles}");
+    assert_eq!(
+        discord.prune(guild, 30, &every).await.unwrap(),
+        Some(with_roles)
+    );
+    assert_eq!(discord.prune_count(guild, 7, &every).await.unwrap(), 0);
+    assert!(discord.prune_count(guild, 31, &[]).await.is_err());
+    post_control(server, "/_control/members-reset", "");
     // A chunk at a time, after the last member of the one before.
     post_control(server, "/_control/members", r#"{"count": 260}"#);
     let (first, total) = search(json!({"or_query": {}, "and_query": {}, "limit": 250})).await;

@@ -2561,9 +2561,9 @@ const SERVER_ROLES = () => [
   serverRole(GUILD, "@everyone", EVERYONE, 0),
   serverRole(MODS, "Mods", bit(13), 1, 3447003, true, true),
   serverRole(BOTS, "Bots", 0, 2),
-  // Crew may manage channels, the server and pin messages, and add emoji
-  // and stickers.
-  serverRole(CREW, "Crew", bit(4) + bit(5) + bit(51) + bit(43), 3),
+  // Crew may manage channels, the server, webhooks and pin messages, and
+  // add emoji and stickers.
+  serverRole(CREW, "Crew", bit(4) + bit(5) + bit(29) + bit(51) + bit(43), 3),
   serverRole(STAFF, "Staff", MODERATION, 4),
   serverRole(LEADS, "Leads", 0, 5),
 ];
@@ -2762,7 +2762,9 @@ function guildChannels(): GuildChannel[] {
 // and `explicit_content_filter`, 0 to 2, a Community server neither the
 // lowest. POST /guilds/{id}/mfa `{"level": 1}` has moderators need 2FA,
 // as /_control/mfa does, or 0 not; only the owner may, with 2FA on, and
-// Discord asks her to confirm it.
+// Discord asks her to confirm it. Activity Alerts: `safety_alerts_channel_id`,
+// a text channel, and `features` with or without RAID_ALERTS_DISABLED,
+// which turning them on refuses without a channel.
 const SERVER_SETTINGS = {
   name: "Server",
   icon: "server1" as string | null,
@@ -2783,6 +2785,7 @@ const SERVER_SETTINGS = {
   alice_mfa: false,
   invites_disabled_until: null as string | null,
   dms_disabled_until: null as string | null,
+  safety_alerts_channel_id: null as string | null,
   // The code PUT /guilds/{id}/pincode "emailed" last.
   pincode: null as string | null,
 };
@@ -2974,6 +2977,7 @@ function guild() {
     system_channel_flags: serverSettings.system_channel_flags,
     afk_channel_id: serverSettings.afk_channel_id,
     afk_timeout: serverSettings.afk_timeout,
+    safety_alerts_channel_id: serverSettings.safety_alerts_channel_id,
     incidents_data: incidents(),
   };
   return {
@@ -3016,6 +3020,8 @@ const memberSources: Record<string, [number, number, string | null]> = {
 };
 /** Members added by POST /_control/members. */
 const extraMembers: User[] = [];
+/** The server's webhooks, as Integrations made them. */
+const webhooks: any[] = [];
 let membersIndexing = false;
 
 /** "Server"'s members as Members searches them. */
@@ -6351,6 +6357,37 @@ function eventSubscription(response = 1) {
 const madeEvents = new Map<string, any>();
 const eventWrites: Record<string, unknown>[] = [];
 
+/** "Server"'s applications to join: Frank's, waiting to be reviewed. */
+const FRANK = "1400000000000000006";
+const joinRequests: any[] = [
+  {
+    id: "1400000000000000950", join_request_id: "1400000000000000950", guild_id: GUILD, user_id: FRANK,
+    created_at: "2026-11-30T09:00:00.000Z", application_status: "SUBMITTED", rejection_reason: null, actioned_at: null,
+    form_responses: [
+      { field_type: "TEXT_INPUT", label: "Why do you want to join?", response: "To meet people", required: true },
+      { field_type: "MULTIPLE_CHOICE", label: "How did you find us?", choices: ["A friend", "Search"], response: 1, required: true },
+      { field_type: "TERMS", label: "Read and agree to the server rules", values: ["Be kind"], response: true, required: true },
+    ],
+  },
+];
+
+/** Whether a `recurrence_rule` is one Discord takes: none, or weekly or
+ * every other week on one weekday, monthly on one weekday's place in the
+ * month, yearly on one date, or daily, on every day, the weekdays or the
+ * weekend. Weekdays go 0 Monday to 6 Sunday. */
+function recurrenceValid(rule: any): boolean {
+  if (rule === undefined || rule === null) return true;
+  if (typeof rule.start !== "string") return false;
+  const days = JSON.stringify(rule.by_weekday ?? null);
+  switch (rule.frequency) {
+    case 2: return [1, 2].includes(rule.interval) && /^\[[0-6]\]$/.test(days);
+    case 1: return rule.interval === 1 && rule.by_n_weekday?.length === 1 && rule.by_n_weekday[0].n >= 1 && rule.by_n_weekday[0].n <= 5;
+    case 0: return rule.interval === 1 && rule.by_month?.length === 1 && rule.by_month_day?.length === 1;
+    case 3: return rule.interval === 1 && ["null", "[0,1,2,3,4]", "[5,6]"].includes(days);
+    default: return false;
+  }
+}
+
 /** A made event as Discord gives it, counted when asked. */
 function madeEvent(event: any, counted = false) {
   const { count, alice, ...wire } = event;
@@ -6895,7 +6932,108 @@ async function api(req: Request, path: string, origin: string): Promise<Response
 // Manage Nicknames allows. POST /_control/members with `{"count": n}`
 // adds n members who joined by invite, 0 taking them away again, and
 // `{"indexing": true}` has the next search answer 202 while Discord
-// "indexes" the server.
+// "indexes" the server. Its filters, as the page sends them: `role_ids`
+// (all of them), `guild_joined_at` and `user_id` ranges, `join_source_type`,
+// and `or_query.safety_signals`' timeouts.
+  // Webhooks, as Integrations manages them with Manage Webhooks: the
+  // server's list, one made in a text channel with a name of 1 to 80
+  // characters, renamed or moved to another, and deleted; each change sends
+  // WEBHOOKS_UPDATE and logs Discord's audit action.
+  if (path === `/guilds/${GUILD}/webhooks` && method === "GET") {
+    if (!aliceMay(29)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    return json(webhooks);
+  }
+  if (((m = path.match(/^\/channels\/(\d+)\/webhooks$/)) && method === "POST") || ((m = path.match(/^\/webhooks\/(\d+)$/)) && (method === "PATCH" || method === "DELETE"))) {
+    if (!aliceMay(29)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    const body: any = method === "DELETE" ? {} : await req.json().catch(() => ({}));
+    const textChannel = (id: unknown) => guildChannels().some((channel) => channel.id === id && channel.type === 0);
+    const named = (name: unknown) => typeof name === "string" && name.trim().length >= 1 && name.trim().length <= 80;
+    if (method === "POST") {
+      if (!textChannel(m[1])) return notFound("Unknown Channel", 10003);
+      if (!named(body.name)) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      const id = nextId(Date.now());
+      const token = `token${id}`;
+      const hook = { id, type: 1, guild_id: GUILD, channel_id: m[1], name: body.name.trim(), avatar: null, application_id: null, token, url: `https://discord.com/api/webhooks/${id}/${token}`, user: wireUser(users.alice) };
+      webhooks.push(hook);
+      dispatch("WEBHOOKS_UPDATE", { guild_id: GUILD, channel_id: m[1] });
+      logAudit(50, id);
+      return json(hook);
+    }
+    const at = webhooks.findIndex((hook) => hook.id === m![1]);
+    if (at < 0) return notFound("Unknown Webhook", 10015);
+    const hook = webhooks[at]!;
+    if (method === "DELETE") {
+      webhooks.splice(at, 1);
+      dispatch("WEBHOOKS_UPDATE", { guild_id: GUILD, channel_id: hook.channel_id });
+      logAudit(52, hook.id);
+      return empty();
+    }
+    if (("name" in body && !named(body.name)) || ("channel_id" in body && !textChannel(body.channel_id))) {
+      return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    }
+    if ("name" in body) hook.name = body.name.trim();
+    if ("channel_id" in body) hook.channel_id = body.channel_id;
+    dispatch("WEBHOOKS_UPDATE", { guild_id: GUILD, channel_id: hook.channel_id });
+    logAudit(51, hook.id);
+    return json(hook);
+  }
+  // Prune Members: GET /guilds/{id}/prune?days=&include_roles= counts the
+  // members holding no role but those included, as if none had been seen
+  // lately, but Alice and the owner, and POST kicks them, sending
+  // GUILD_MEMBER_REMOVE; both take Kick Members and Manage Server.
+  if ((m = path.match(/^\/guilds\/(\d+)\/prune$/)) && (method === "GET" || method === "POST")) {
+    if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
+    if (!aliceMay(1) || !aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    const body: any = method === "POST" ? await req.json().catch(() => ({})) : {};
+    const days = Number(method === "POST" ? body.days : url.searchParams.get("days")) || 7;
+    if (days < 1 || days > 30) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    const included: string[] = method === "POST" ? (body.include_roles ?? []).map(String) : url.searchParams.getAll("include_roles");
+    const owner = guild().owner_id;
+    const inactive = searchable()
+      .map(({ user }) => user)
+      .filter((user) => user.id !== ALICE && user.id !== owner)
+      .filter((user) => (memberRoles.get(user.id) ?? []).every((role) => included.includes(role)));
+    if (method === "POST") {
+      changeMembers(() => {
+        for (const user of inactive) {
+          removed.add(user.id);
+          dispatch("GUILD_MEMBER_REMOVE", { guild_id: GUILD, user: wireUser(user) });
+        }
+      });
+      logAudit(21, null);
+    }
+    return json({ pruned: inactive.length });
+  }
+  // Members' bulk ban: POST /guilds/{id}/bulk-ban bans each of `user_ids`
+  // as PUT .../bans/{user} does, with Ban Members and Manage Server, and
+  // answers with `banned_users` and `failed_users`; banning none is 500000.
+  if ((m = path.match(/^\/guilds\/(\d+)\/bulk-ban$/)) && method === "POST") {
+    if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
+    if (!aliceMay(2) || !aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    const body: any = await req.json().catch(() => ({}));
+    const banned: string[] = [];
+    const failed: string[] = [];
+    for (const id of (body.user_ids ?? []).map(String)) {
+      // One already banned fails, as Discord's does.
+      if (bans.has(id)) {
+        failed.push(id);
+        continue;
+      }
+      const one = `/guilds/${GUILD}/bans/${id}`;
+      const answer = await api(
+        new Request(`http://fake${one}`, {
+          method: "PUT",
+          headers: req.headers,
+          body: JSON.stringify({ delete_message_seconds: body.delete_message_seconds ?? 0 }),
+        }),
+        one,
+        origin,
+      );
+      (answer.ok ? banned : failed).push(id);
+    }
+    if (banned.length === 0) return json({ message: "Failed to ban users", code: 500000 }, 400);
+    return json({ banned_users: banned, failed_users: failed });
+  }
   if ((m = path.match(/^\/guilds\/(\d+)\/members-search$/)) && method === "POST") {
     if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
     if (![1, 2, 5, 27, 28, 40].some((bit) => aliceMay(bit))) {
@@ -6914,6 +7052,19 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         .some((name) => name && names.some((prefix) => name.toLowerCase().startsWith(prefix)));
       // Both, as `and_query` has it, each any of its terms.
       return (names.length === 0 || named) && (ids.length === 0 || ids.includes(user.id));
+    }).filter(({ user, joined, source }) => {
+      const roles: string[] = and.role_ids?.and_query ?? [];
+      const held = memberRoles.get(user.id) ?? [];
+      const joinedSince = and.guild_joined_at?.range?.gte;
+      const idSince = and.user_id?.range?.gte;
+      const methods: number[] = and.join_source_type?.or_query ?? [];
+      const timedOut = body.or_query?.safety_signals?.communication_disabled_until?.range?.gte;
+      const until = timeouts.get(user.id);
+      return roles.every((role) => held.includes(role)) &&
+        (joinedSince === undefined || joined >= Number(joinedSince)) &&
+        (idSince === undefined || BigInt(user.id) >= BigInt(idSince)) &&
+        (methods.length === 0 || methods.includes(source[0])) &&
+        (timedOut === undefined || (until !== undefined && Date.parse(until) >= Number(timedOut)));
     });
     const sort = Number(body.sort) || 1;
     const order = (a: { user: User; joined: number }, b: { user: User; joined: number }) => {
@@ -7192,6 +7343,22 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         changes.default_message_notifications = body.default_message_notifications;
       }
       if ("premium_progress_bar_enabled" in body) changes.premium_progress_bar_enabled = !!body.premium_progress_bar_enabled;
+      // Activity Alerts: their text channel, and `features`, of which only
+      // RAID_ALERTS_DISABLED may change here; alerts take a channel.
+      if ("safety_alerts_channel_id" in body) {
+        if (!channel(body.safety_alerts_channel_id, 0)) {
+          return invalid("safety_alerts_channel_id", "CHANNEL_TYPE_INVALID", "Invalid channel type");
+        }
+        changes.safety_alerts_channel_id = body.safety_alerts_channel_id;
+      }
+      if (Array.isArray(body.features)) {
+        const off = body.features.includes("RAID_ALERTS_DISABLED");
+        const alertsTo = changes.safety_alerts_channel_id ?? serverSettings.safety_alerts_channel_id;
+        if (!off && alertsTo === null) {
+          return invalid("features", "GUILD_SAFETY_ALERTS_CHANNEL_REQUIRED", "Select a channel to turn on Activity Alerts.");
+        }
+        changes.features = [...serverSettings.features.filter((feature) => feature !== "RAID_ALERTS_DISABLED"), ...(off ? ["RAID_ALERTS_DISABLED"] : [])];
+      }
       // Safety Setup's; a Community server can't go below its lowest.
       const community = has("COMMUNITY");
       if ("verification_level" in body) {
@@ -7253,6 +7420,84 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   }
 
   if (method === "GET" && path === "/soundboard-default-sounds") return json(DEFAULT_SOUNDS);
+
+  // Member Applications: GET /guilds/{id}/requests?status=SUBMITTED (or
+  // APPROVED, REJECTED) lists "Server"'s applications to join with that
+  // status, newest first, as {guild_join_requests, total, limit}: Frank's,
+  // waiting, with his answers. PATCH .../requests/id/{id} {action} approves
+  // or rejects a waiting one, sending GUILD_JOIN_REQUEST_UPDATE. Each takes
+  // Kick Members.
+  if ((m = path.match(/^\/guilds\/(\d+)\/requests(?:\/id\/(\d+))?$/)) && m[1] === GUILD) {
+    if (!aliceMay(1)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    if (method === "GET" && !m[2]) {
+      const status = url.searchParams.get("status") ?? "SUBMITTED";
+      const listed = joinRequests.filter((request) => request.application_status === status);
+      return json({ guild_join_requests: listed.map((request) => ({ ...request, user: wireUser(userById.get(FRANK)!) })), total: listed.length, limit: 100 });
+    }
+    const found = joinRequests.find((request) => request.id === m![2]);
+    if (method === "PATCH" && found) {
+      const body: any = await req.json().catch(() => ({}));
+      if (!["APPROVED", "REJECTED"].includes(body.action) || found.application_status !== "SUBMITTED") {
+        return json({ message: "Invalid Form Body", code: 50035, errors: { action: { _errors: [{ code: "BASE_TYPE_CHOICES", message: "Value must be one of {'APPROVED', 'REJECTED'}." }] } } }, 400);
+      }
+      found.application_status = body.action;
+      found.actioned_at = new Date().toISOString();
+      if (body.action === "REJECTED") found.rejection_reason = body.rejection_reason ?? null;
+      const wired = { ...found, user: wireUser(userById.get(FRANK)!) };
+      dispatch("GUILD_JOIN_REQUEST_UPDATE", { guild_id: GUILD, request: wired, status: body.action });
+      return json(wired);
+    }
+    if (m[2]) return notFound("Unknown Guild Member Verification Form", 10068);
+  }
+
+  // Soundboard in Server Settings: GET /guilds/{id}/soundboard-sounds lists
+  // "Server"'s with who added each; POST adds one from `sound`, an MP3 or
+  // Ogg data URI of at most 512 KiB, named 2 to 32 characters, with Create
+  // Expressions; PATCH changes the name, volume and emoji of one Alice
+  // added, or anyone's with Manage Expressions, and DELETE deletes it, each
+  // sending GUILD_SOUNDBOARD_SOUND_CREATE, _UPDATE or _DELETE.
+  if ((m = path.match(/^\/guilds\/(\d+)\/soundboard-sounds(?:\/(\d+))?$/)) && m[1] === GUILD) {
+    const wire = (sound: SoundboardSound) => ({ ...sound, user: wireUser(Object.values(users).find((user) => user.id === sound.user_id) ?? users.bob) });
+    if (method === "GET" && !m[2]) return json({ items: serverSounds.map(wire) });
+    const invalid = (field: string, message: string) =>
+      json({ message: "Invalid Form Body", code: 50035, errors: { [field]: { _errors: [{ code: "BASE_TYPE_BAD_LENGTH", message }] } } }, 400);
+    const body: any = method === "DELETE" ? {} : await req.json().catch(() => ({}));
+    if ("name" in body && (typeof body.name !== "string" || body.name.length < 2 || body.name.length > 32)) {
+      return invalid("name", "Must be between 2 and 32 in length.");
+    }
+    if ("volume" in body && (typeof body.volume !== "number" || body.volume < 0 || body.volume > 1)) {
+      return invalid("volume", "Must be between 0 and 1.");
+    }
+    if (method === "POST" && !m[2]) {
+      if (!aliceMay(43) && !aliceMay(30)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+      const sound = String(body.sound ?? "");
+      const kind = sound.match(/^data:audio\/(mpeg|ogg);base64,(.+)$/);
+      if (!kind || Buffer.from(kind[2]!, "base64").length > 512 * 1024) return invalid("sound", "Invalid sound file.");
+      if (typeof body.name !== "string") return invalid("name", "This field is required");
+      const added: SoundboardSound = {
+        sound_id: nextId(Date.now()), name: body.name, volume: body.volume ?? 1, emoji_id: null,
+        emoji_name: body.emoji_name ?? null, guild_id: GUILD, user_id: ALICE, available: true,
+      };
+      serverSounds.push(added);
+      dispatch("GUILD_SOUNDBOARD_SOUND_CREATE", added);
+      return json(wire(added));
+    }
+    const found = serverSounds.find((sound) => sound.sound_id === m![2]);
+    if (!found) return notFound("Unknown Sound", 10097);
+    if (!aliceMay(30) && !(found.user_id === ALICE && aliceMay(43))) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    if (method === "DELETE") {
+      serverSounds.splice(serverSounds.indexOf(found), 1);
+      dispatch("GUILD_SOUNDBOARD_SOUND_DELETE", { sound_id: found.sound_id, guild_id: GUILD });
+      return empty();
+    }
+    if (method === "PATCH") {
+      for (const key of ["name", "volume", "emoji_id", "emoji_name"] as const) {
+        if (key in body) (found as any)[key] = body[key];
+      }
+      dispatch("GUILD_SOUNDBOARD_SOUND_UPDATE", found);
+      return json(wire(found));
+    }
+  }
 
   // Playing a sound: only in the call Alice is in, neither deafened nor
   // muted by the server; a server's sound only in its own channels, unless
@@ -8376,7 +8621,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       typeof body.name !== "string" || body.name.length < 1 || body.name.length > 100 || ![0, 2, 4].includes(type) ||
       (parent !== null && (type === 4 || !known.some((channel) => channel.id === parent && channel.type === 4))) ||
       (body.topic != null && String(body.topic).length > 4096) ||
-      (body.rate_limit_per_user != null && !(body.rate_limit_per_user >= 0 && body.rate_limit_per_user <= 21600));
+      (body.rate_limit_per_user != null && !(body.rate_limit_per_user >= 0 && body.rate_limit_per_user <= 21600)) ||
+      (body.default_auto_archive_duration != null && ![60, 1440, 4320, 10080].includes(body.default_auto_archive_duration));
     if (invalid) return json({ message: "Invalid Form Body", code: 50035 }, 400);
     const id = nextId(Date.now());
     // Discord makes text channel names lower case, with dashes for spaces.
@@ -8387,6 +8633,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (type === 0) {
       messages.set(id, []);
       Object.assign(channel, { topic: body.topic ?? null, nsfw: body.nsfw === true, rate_limit_per_user: body.rate_limit_per_user ?? 0 });
+      if (body.default_auto_archive_duration != null) (channel as any).default_auto_archive_duration = body.default_auto_archive_duration;
     }
     madeChannels.set(id, channel);
     dispatch("CHANNEL_CREATE", channel);
@@ -8460,7 +8707,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       const before = channel();
       if (("name" in body && (typeof body.name !== "string" || body.name.length < 1 || body.name.length > 100)) ||
         (body.topic != null && String(body.topic).length > 4096) ||
-        (body.rate_limit_per_user != null && !(body.rate_limit_per_user >= 0 && body.rate_limit_per_user <= 21600))) {
+        (body.rate_limit_per_user != null && !(body.rate_limit_per_user >= 0 && body.rate_limit_per_user <= 21600)) ||
+        (body.default_auto_archive_duration != null && ![60, 1440, 4320, 10080].includes(body.default_auto_archive_duration))) {
         return json({ message: "Invalid Form Body", code: 50035 }, 400);
       }
       const edit: Partial<GuildChannel> = { ...channelEdits.get(id) };
@@ -8473,7 +8721,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       if ("name" in body) edit.name = before.type === 0 ? body.name.trim().toLowerCase().replace(/\s+/g, "-") : body.name.trim();
       for (const key of ["position", "parent_id"] as const) if (key in body) (edit as any)[key] = body[key];
       if (before.type === 0 || before.type === 5) {
-        for (const key of ["topic", "nsfw", "rate_limit_per_user"] as const) if (key in body) (edit as any)[key] = body[key];
+        for (const key of ["topic", "nsfw", "rate_limit_per_user", "default_auto_archive_duration"] as const) if (key in body) (edit as any)[key] = body[key];
         // Announcement Channel turns a text channel into one, and back,
         // only in a server with announcement channels (a Community one).
         if ("type" in body) {
@@ -9070,7 +9318,9 @@ async function api(req: Request, path: string, origin: string): Promise<Response
 
   // "Server"'s events: the list with their counts, who's interested, and
   // making, changing and deleting the ones Alice made, each sending the
-  // gateway event Discord sends; see "madeEvents".
+  // gateway event Discord sends; see "madeEvents". A `recurrence_rule`
+  // repeats one, in the shapes Discord takes (see recurrenceValid), or null
+  // stops it.
   if (method === "GET" && (m = path.match(/^\/guilds\/(\d+)\/scheduled-events$/))) {
     if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
     const counted = url.searchParams.get("with_user_count") === "true";
@@ -9095,6 +9345,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       return invalid("entity_metadata", "An event somewhere else needs a location and an end time");
     }
     if (body.entity_type !== 3 && !body.channel_id) return invalid("channel_id", "This field is required");
+    if (!recurrenceValid(body.recurrence_rule)) return invalid("recurrence_rule", "Invalid recurrence rule");
     const id = nextId(Date.now());
     const event = {
       id, guild_id: GUILD, channel_id: body.entity_type === 3 ? null : body.channel_id, creator_id: ALICE,
@@ -9102,7 +9353,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       scheduled_start_time: body.scheduled_start_time, scheduled_end_time: body.scheduled_end_time ?? null,
       privacy_level: body.privacy_level ?? 2, status: 1, entity_type: body.entity_type, entity_id: null,
       entity_metadata: body.entity_metadata ?? null, image: body.image ? `cover${id}` : null,
-      recurrence_rule: null, guild_scheduled_event_exceptions: [], count: 1, alice: true,
+      recurrence_rule: body.recurrence_rule ?? null, guild_scheduled_event_exceptions: [], count: 1, alice: true,
     };
     madeEvents.set(id, event);
     eventWrites.push({ method, event: id, body });
@@ -9125,7 +9376,10 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       const allowed = (event.status === 1 && [2, 4].includes(body.status)) || (event.status === 2 && body.status === 3);
       if (!allowed) return json({ message: "Cannot update event status", code: 180002 }, 400);
     }
-    for (const key of ["name", "description", "scheduled_start_time", "scheduled_end_time", "entity_type", "channel_id", "entity_metadata", "status", "privacy_level"]) {
+    if (body && !recurrenceValid(body.recurrence_rule)) {
+      return json({ message: "Invalid Form Body", code: 50035, errors: { recurrence_rule: { _errors: [{ code: "BASE_TYPE_INVALID", message: "Invalid recurrence rule" }] } } }, 400);
+    }
+    for (const key of ["name", "description", "scheduled_start_time", "scheduled_end_time", "entity_type", "channel_id", "entity_metadata", "status", "privacy_level", "recurrence_rule"]) {
       if (key in body) event[key] = body[key];
     }
     if (body.image) event.image = `cover${event.id}e`;

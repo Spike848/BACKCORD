@@ -182,7 +182,9 @@ anyone. Dragging needs a pointer; Move to in their menu does the same.
 Invite to server, in a server's menu or its header, and Invite to channel,
 in a channel's, make an invite with `POST /channels/{id}/invites` and a
 body of `max_age`, in seconds or 0 for good, `max_uses`, 0 for any number,
-and `temporary` false; the answer's `code` makes `https://discord.gg/{code}`.
+and `temporary`, true when Grant temporary membership is on (off at
+first), which has Discord kick those who join with it when they
+disconnect unless they were given a role; the answer's `code` makes `https://discord.gg/{code}`.
 The dialog asks for one at once with the defaults of Discord's dialog,
 7 days and any number of uses, and makes another when asked with its
 other choices. Discord answers 204, with no invite, when a server paused
@@ -506,8 +508,12 @@ with Create Events, as Discord allows.
   Else), the channel among the server's voice channels or a location of
   at most 100 characters, a topic of at most 100, a start and an end date
   and time on this computer's clock (`YYYY-MM-DD` and `HH:MM`; a new
-  event starts at the next full hour), a description of at most 1000, and
-  a cover picture. Somewhere else needs a location and an end, a new
+  event starts at the next full hour), Event Frequency, a description of
+  at most 1000, and a cover picture. Event Frequency offers Discord's
+  choices, worded by the start's day: Does not repeat, Weekly on
+  Thursday, Every other Thursday, Monthly on the first Thursday, Annually
+  on May 1, Every day, Every weekday (Monday to Friday) and Every weekend
+  (Saturday and Sunday). Somewhere else needs a location and an end, a new
   event a start in the future, and an end comes after the start; the form
   says so in its own words.
 - It sends `POST /guilds/{id}/scheduled-events`, or `PATCH` on the
@@ -517,7 +523,15 @@ with Create Events, as Discord allows.
   elsewhere) and `entity_metadata` with `location` (null in a channel).
   A cover goes as `image`, a data URI of the picture cropped to 2.5 by 1,
   at most 800 by 320; an edit without a new cover leaves it out, which
-  keeps the one it has. Recurrence isn't offered.
+  keeps the one it has. `recurrence_rule` is how it repeats, or null:
+  `start`, `frequency` (0 yearly, 1 monthly, 2 weekly, 3 daily) and
+  `interval` (2 for every other week), with `by_weekday` (0 Monday to 6
+  Sunday) for weekly and for weekdays or weekends, `by_n_weekday` (`n`,
+  the week of the month, and `day`) for monthly, and `by_month` and
+  `by_month_day` for yearly, from the start's day on this computer's
+  calendar. An event's own rule reads back as the choice it is, one
+  Discord's client doesn't offer as Does not repeat. Changing a single
+  occurrence of a recurring event isn't offered.
 - Start Event, End Event and Cancel Event send `PATCH` with `status` 2, 3
   or 4, Discord's manual steps; Delete asks first, then `DELETE`. An
   ended or canceled event leaves the list with its UPDATE.

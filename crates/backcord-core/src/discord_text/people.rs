@@ -13,8 +13,16 @@ use serde_json::{Map, Value, json};
 
 use super::{commands::NOT_DISCORD, *};
 use crate::chat::{
-    InvitesAction, JoinMethod, ListedMember, MembersQuery, RoleMember, ServerInvite,
+    ApplicationStatus, ApplicationsAction, BulkAction, InvitesAction, JoinMethod, JoinRequest,
+    ListedMember, MemberLookup, MemberSignal, MembersQuery, RoleMember, ServerInvite, Webhook,
+    WebhooksAction,
 };
+
+/// How many values Discord takes in one of a search's queries.
+const QUERY_VALUES: usize = 10;
+
+/// How many members a role is given to at once, as Add Members does.
+const ROLE_CHUNK: usize = 30;
 
 /// How many times Members asks again while Discord indexes the server, as
 /// Discord's client does.
@@ -33,6 +41,72 @@ pub(super) fn command(
     discord: Result<&Discord, &str>,
     events: &UnboundedSender<Event>,
 ) -> Option<Command> {
+    let command = match command {
+        Command::Discord(DiscordCommand::MembersBulk {
+            server,
+            users,
+            action,
+        }) => {
+            bulk(discord, events, server, users, action);
+            return None;
+        }
+        Command::Discord(DiscordCommand::Webhooks { server, action }) => {
+            webhooks(discord, events, server, action);
+            return None;
+        }
+        Command::Discord(DiscordCommand::Applications { server, action }) => {
+            applications(discord, events, server, action);
+            return None;
+        }
+        Command::Discord(DiscordCommand::Sounds { server, action }) => {
+            super::expressions::sounds(discord, events, server, *action);
+            return None;
+        }
+        Command::Discord(DiscordCommand::MembersByList { server, entries }) => {
+            by_list(discord, events, server, entries);
+            return None;
+        }
+        Command::Discord(DiscordCommand::Prune {
+            server,
+            days,
+            roles,
+            prune,
+        }) => {
+            let Some((discord, guild)) = discord.ok().zip(discord::parse_server(&server)) else {
+                let _ = events.send(Event::Pruned {
+                    server,
+                    days,
+                    roles,
+                    prune,
+                    result: Err(NOT_DISCORD.to_owned()),
+                });
+                return None;
+            };
+            let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+            tokio::spawn(async move {
+                let result = if prune {
+                    discord
+                        .stepping_up(|| discord.prune(&guild, days, &roles))
+                        .await
+                } else {
+                    discord.prune_count(&guild, days, &roles).await.map(Some)
+                }
+                .map_err(|error| {
+                    tracing::info!(error = format!("{error:#}"), "Discord didn't prune");
+                    format!("Couldn't prune: {error}")
+                });
+                let _ = events.send(Event::Pruned {
+                    server,
+                    days,
+                    roles,
+                    prune,
+                    result,
+                });
+            });
+            return None;
+        }
+        other => other,
+    };
     let (server, work) = match command {
         Command::Discord(DiscordCommand::Members { server, query }) => (server, Ok(query)),
         Command::Discord(DiscordCommand::Invites { server, action }) => (server, Err(action)),
@@ -68,6 +142,197 @@ pub(super) fn command(
         }
     });
     None
+}
+
+/// Does `action` to each of `users`, counting those Discord took it for:
+/// a ban with Discord's bulk ban, the rest one member after another, as
+/// Discord's client does, each confirmed with two-factor authentication
+/// when the server asks for it.
+fn bulk(
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+    server: String,
+    users: Vec<String>,
+    action: BulkAction,
+) {
+    let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
+        let _ = events.send(Event::MembersBulkDone {
+            server,
+            action,
+            succeeded: 0,
+            failed: users.len(),
+        });
+        return;
+    };
+    let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+    tokio::spawn(async move {
+        let total = users.len();
+        let succeeded = match &action {
+            BulkAction::Ban {
+                delete_seconds,
+                reason,
+            } => discord
+                .stepping_up(|| discord.bulk_ban(&guild, &users, *delete_seconds, reason))
+                .await
+                .map_or_else(
+                    |error| {
+                        tracing::info!(error = format!("{error:#}"), "Discord banned none");
+                        0
+                    },
+                    |banned| banned.len(),
+                ),
+            BulkAction::Roles { add, remove } => {
+                let mut refused: Vec<&String> = Vec::new();
+                for role in add {
+                    for chunk in users.chunks(ROLE_CHUNK) {
+                        let given = discord
+                            .stepping_up(|| discord.add_role_members(&guild, role, chunk))
+                            .await;
+                        if let Err(error) = given {
+                            tracing::info!(error = format!("{error:#}"), "a role wasn't given");
+                            refused.extend(chunk);
+                        }
+                    }
+                }
+                for user in &users {
+                    for role in remove {
+                        let taken = discord
+                            .stepping_up(|| discord.member_role(&guild, user, role, false))
+                            .await;
+                        if let Err(error) = taken {
+                            tracing::info!(error = format!("{error:#}"), "a role wasn't taken");
+                            refused.push(user);
+                        }
+                    }
+                }
+                users.iter().filter(|user| !refused.contains(user)).count()
+            }
+            _ => {
+                let mut done = 0;
+                for user in &users {
+                    let result = match &action {
+                        BulkAction::Kick { reason } => {
+                            discord
+                                .stepping_up(|| discord.kick(&guild, user, reason))
+                                .await
+                        }
+                        BulkAction::Timeout { until_ms, reason } => {
+                            discord
+                                .stepping_up(|| {
+                                    discord.time_out(&guild, user, Some(*until_ms), reason)
+                                })
+                                .await
+                        }
+                        _ => {
+                            discord
+                                .stepping_up(|| discord.time_out(&guild, user, None, ""))
+                                .await
+                        }
+                    };
+                    match result {
+                        Ok(()) => done += 1,
+                        Err(error) => {
+                            tracing::info!(error = format!("{error:#}"), "a member wasn't changed");
+                        }
+                    }
+                }
+                done
+            }
+        };
+        let _ = events.send(Event::MembersBulkDone {
+            server,
+            action,
+            succeeded,
+            failed: total - succeeded,
+        });
+    });
+}
+
+/// Finds the members Select by List names: ids ten at a time, names one
+/// by one, each matching a username, display name or nickname exactly.
+fn by_list(
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+    server: String,
+    entries: Vec<String>,
+) {
+    let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
+        let why = discord.err().unwrap_or(NOT_DISCORD).to_owned();
+        let _ = events.send(Event::MembersListed {
+            server,
+            result: Err(why),
+        });
+        return;
+    };
+    let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+    tokio::spawn(async move {
+        let result = lookup(&discord, &guild, &server, &entries, &events).await;
+        let _ = events.send(Event::MembersListed { server, result });
+    });
+}
+
+async fn lookup(
+    discord: &Discord,
+    guild: &str,
+    server: &str,
+    entries: &[String],
+    events: &UnboundedSender<Event>,
+) -> Result<MemberLookup, String> {
+    let (ids, names): (Vec<&String>, Vec<&String>) =
+        entries.iter().partition(|entry| is_user_id(entry));
+    let mut found: Vec<ListedMember> = Vec::new();
+    for chunk in ids.chunks(QUERY_VALUES) {
+        let query = MembersQuery {
+            text: chunk
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>()
+                .join(","),
+            limit: QUERY_VALUES,
+            ..MembersQuery::default()
+        };
+        let (members, _) = members(discord, guild, server, &query, events).await?;
+        found.extend(members);
+    }
+    let mut unmatched: Vec<String> = ids
+        .iter()
+        .filter(|id| !found.iter().any(|member| member.person.id == ***id))
+        .map(|id| format!("{id} (not a member of this server)"))
+        .collect();
+    for name in names {
+        let query = MembersQuery {
+            text: format!("{name},"),
+            limit: 25,
+            ..MembersQuery::default()
+        };
+        let (members, _) = members(discord, guild, server, &query, events).await?;
+        let mut exact = members.into_iter().filter(|member| {
+            let person = &member.person;
+            person.name.eq_ignore_ascii_case(name)
+                || person
+                    .username
+                    .as_deref()
+                    .is_some_and(|username| username.eq_ignore_ascii_case(name))
+        });
+        match (exact.next(), exact.next()) {
+            (Some(member), None) => {
+                if !found
+                    .iter()
+                    .any(|known| known.person.id == member.person.id)
+                {
+                    found.push(member);
+                }
+            }
+            (Some(_), Some(_)) => unmatched.push(format!("{name} (matches more than one member)")),
+            (None, _) => unmatched.push(format!("{name} (no member found)")),
+        }
+    }
+    Ok(MemberLookup { found, unmatched })
+}
+
+/// A Discord user id, 17 to 19 digits.
+fn is_user_id(term: &str) -> bool {
+    (17..=19).contains(&term.len()) && term.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// What an invites action answers when it fails.
@@ -214,9 +479,7 @@ pub(super) fn search_body(query: &MembersQuery) -> Value {
             .split(',')
             .map(str::trim)
             .filter(|term| !term.is_empty())
-            .partition(|term| {
-                (17..=19).contains(&term.len()) && term.bytes().all(|byte| byte.is_ascii_digit())
-            });
+            .partition(|term| is_user_id(term));
         if !names.is_empty() {
             and.insert("usernames".into(), json!({ "or_query": names }));
         }
@@ -224,7 +487,9 @@ pub(super) fn search_body(query: &MembersQuery) -> Value {
             and.insert("user_id".into(), json!({ "or_query": ids }));
         }
     }
-    let mut body = json!({"or_query": {}, "and_query": and, "limit": query.chunk()});
+    let mut or = Map::new();
+    filter_body(&query.filter, &mut and, &mut or);
+    let mut body = json!({"or_query": or, "and_query": and, "limit": query.chunk()});
     if query.sort != 0 {
         body["sort"] = json!(query.sort);
     }
@@ -232,6 +497,53 @@ pub(super) fn search_body(query: &MembersQuery) -> Value {
         body["after"] = json!({"guild_joined_at": joined, "user_id": user});
     }
     body
+}
+
+/// Members' filters in a search's queries: the roles held, all of them,
+/// the times joined as ranges (Discord's account age by the ids it made
+/// then), the join methods, and the signals, any of them.
+fn filter_body(
+    filter: &crate::chat::MembersFilter,
+    and: &mut Map<String, Value>,
+    or: &mut Map<String, Value>,
+) {
+    if !filter.roles.is_empty() {
+        and.insert("role_ids".into(), json!({ "and_query": filter.roles }));
+    }
+    if let Some(since) = filter.joined_since {
+        and.insert("guild_joined_at".into(), json!({"range": {"gte": since}}));
+    }
+    if let Some(since) = filter.created_since {
+        // Discord's ids count milliseconds from 2015, 22 bits up.
+        let id = since.saturating_sub(1_420_070_400_000) << 22;
+        let user = and.entry("user_id").or_insert_with(|| json!({}));
+        user["range"] = json!({"gte": id.to_string()});
+    }
+    if !filter.join_methods.is_empty() {
+        and.insert(
+            "join_source_type".into(),
+            json!({ "or_query": filter.join_methods }),
+        );
+    }
+    if !filter.signals.is_empty() {
+        let mut signals = Map::new();
+        for signal in &filter.signals {
+            let (key, value) = match signal {
+                MemberSignal::UnusualDms => (
+                    "unusual_dm_activity_until",
+                    json!({"range": {"gte": filter.now.saturating_sub(UNUSUAL_DMS_MS)}}),
+                ),
+                MemberSignal::TimedOut => (
+                    "communication_disabled_until",
+                    json!({"range": {"gte": filter.now}}),
+                ),
+                MemberSignal::Spammer => ("unusual_account_activity", json!(true)),
+                MemberSignal::Quarantined => ("automod_quarantined_username", json!(true)),
+            };
+            signals.insert(key.into(), value);
+        }
+        or.insert("safety_signals".into(), Value::Object(signals));
+    }
 }
 
 /// A found member as Members lists them, with their name here.
@@ -275,9 +587,173 @@ fn listed(member: FoundMember, now: u64) -> ListedMember {
     }
 }
 
+/// Makes, changes or deletes a webhook, then lists the server's again.
+fn webhooks(
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+    server: String,
+    action: WebhooksAction,
+) {
+    let Some((discord, guild)) = discord.ok().zip(discord::parse_server(&server)) else {
+        let _ = events.send(Event::WebhooksLoaded {
+            server,
+            result: Err(NOT_DISCORD.to_owned()),
+        });
+        return;
+    };
+    let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+    tokio::spawn(async move {
+        let done = discord
+            .stepping_up(|| {
+                let (discord, action) = (&discord, &action);
+                async move {
+                    match action {
+                        WebhooksAction::Create { channel, name } => {
+                            discord.create_webhook(channel, name).await
+                        }
+                        WebhooksAction::Edit { id, name, channel } => {
+                            discord.edit_webhook(id, name, channel).await
+                        }
+                        WebhooksAction::Delete(id) => discord.delete_webhook(id).await,
+                    }
+                }
+            })
+            .await;
+        let result = match done {
+            Ok(()) => discord
+                .webhooks(&guild)
+                .await
+                .map(|hooks| hooks.into_iter().map(webhook).collect()),
+            Err(error) => Err(error),
+        }
+        .map_err(|error| {
+            tracing::info!(
+                error = format!("{error:#}"),
+                "Discord didn't change a webhook"
+            );
+            format!("Couldn't change the webhooks: {error}")
+        });
+        let _ = events.send(Event::WebhooksLoaded { server, result });
+    });
+}
+
+/// Approves or rejects an application to join, then lists the pending
+/// ones again, or lists a tab's.
+fn applications(
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+    server: String,
+    action: ApplicationsAction,
+) {
+    let status = match &action {
+        ApplicationsAction::Load(status) => *status,
+        ApplicationsAction::Decide { .. } => ApplicationStatus::Pending,
+    };
+    let Some((discord, guild)) = discord.ok().zip(discord::parse_server(&server)) else {
+        let _ = events.send(Event::ApplicationsLoaded {
+            server,
+            status,
+            result: Err(NOT_DISCORD.to_owned()),
+        });
+        return;
+    };
+    let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+    tokio::spawn(async move {
+        let done = match &action {
+            ApplicationsAction::Load(_) => Ok(()),
+            ApplicationsAction::Decide { id, approve } => {
+                discord
+                    .stepping_up(|| discord.act_on_join_request(&guild, id, *approve))
+                    .await
+            }
+        };
+        let result = match done {
+            Ok(()) => join_requests(&discord, &guild, status).await,
+            Err(error) => Err(error),
+        }
+        .map_err(|error| {
+            tracing::info!(
+                error = format!("{error:#}"),
+                "Discord didn't review an application"
+            );
+            format!("Couldn't review the applications: {error}")
+        });
+        let _ = events.send(Event::ApplicationsLoaded {
+            server,
+            status,
+            result,
+        });
+    });
+}
+
+/// A tab of a server's applications to join, and how many it has.
+pub(super) async fn join_requests(
+    discord: &Discord,
+    guild: &str,
+    status: ApplicationStatus,
+) -> anyhow::Result<(Vec<JoinRequest>, u64)> {
+    let (requests, total) = discord.join_requests(guild, status.discord()).await?;
+    let requests = requests
+        .into_iter()
+        .map(|request| JoinRequest {
+            id: request.id,
+            user_id: request.user_id,
+            user: request.user,
+            created_ms: request.created_ms,
+            answers: request.answers,
+            rejection_reason: request.rejection_reason,
+        })
+        .collect();
+    Ok((requests, total))
+}
+
+/// A webhook as the core keeps it.
+pub(super) fn webhook(hook: backcord_discord::service::Webhook) -> Webhook {
+    Webhook {
+        id: hook.id,
+        name: hook.name,
+        channel: hook.channel,
+        kind: hook.kind,
+        url: hook.url,
+        creator: hook.creator,
+        created_ms: hook.created_ms,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filters_go_in_discords_queries() {
+        let body = search_body(&MembersQuery {
+            filter: Box::new(crate::chat::MembersFilter {
+                roles: vec!["30".into()],
+                joined_since: Some(1_700_000_000_000),
+                created_since: Some(1_420_070_400_000 + 1),
+                join_methods: vec![5, 6],
+                signals: vec![MemberSignal::TimedOut, MemberSignal::Spammer],
+                now: 1_800_000_000_000,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(
+            body,
+            json!({
+                "or_query": {"safety_signals": {
+                    "communication_disabled_until": {"range": {"gte": 1_800_000_000_000_u64}},
+                    "unusual_account_activity": true,
+                }},
+                "and_query": {
+                    "role_ids": {"and_query": ["30"]},
+                    "guild_joined_at": {"range": {"gte": 1_700_000_000_000_u64}},
+                    "user_id": {"range": {"gte": "4194304"}},
+                    "join_source_type": {"or_query": [5, 6]},
+                },
+                "limit": 250,
+            })
+        );
+    }
 
     #[test]
     fn a_search_sends_names_and_ids_as_discords_client_does() {
@@ -299,6 +775,7 @@ mod tests {
             sort: 2,
             after: Some((1_700_000_000_000, "5".into())),
             limit: 500,
+            ..Default::default()
         });
         assert_eq!(
             body,

@@ -672,6 +672,71 @@ pub struct ServerEvent {
     /// Who made it: their Discord id, and their name when Discord gave it.
     pub creator_id: Option<String>,
     pub creator: Option<String>,
+    pub repeat: EventRepeat,
+}
+
+/// How an event repeats, as Discord's Event Frequency offers it: never,
+/// weekly or every other week on its weekday, monthly on its weekday's
+/// place in the month, yearly on its date, every day, every weekday, or
+/// every weekend.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EventRepeat {
+    #[default]
+    Never,
+    Weekly,
+    EveryOtherWeek,
+    Monthly,
+    Yearly,
+    Daily,
+    Weekdays,
+    Weekends,
+}
+
+impl EventRepeat {
+    /// Each, in the order Discord's Event Frequency lists them.
+    pub const ALL: [Self; 8] = [
+        Self::Never,
+        Self::Weekly,
+        Self::EveryOtherWeek,
+        Self::Monthly,
+        Self::Yearly,
+        Self::Daily,
+        Self::Weekdays,
+        Self::Weekends,
+    ];
+}
+
+#[cfg(feature = "discord")]
+impl From<backcord_discord::scheduled_event::Repeat> for EventRepeat {
+    fn from(repeat: backcord_discord::scheduled_event::Repeat) -> Self {
+        use backcord_discord::scheduled_event::Repeat;
+        match repeat {
+            Repeat::Never => Self::Never,
+            Repeat::Weekly => Self::Weekly,
+            Repeat::EveryOtherWeek => Self::EveryOtherWeek,
+            Repeat::Monthly => Self::Monthly,
+            Repeat::Yearly => Self::Yearly,
+            Repeat::Daily => Self::Daily,
+            Repeat::Weekdays => Self::Weekdays,
+            Repeat::Weekends => Self::Weekends,
+        }
+    }
+}
+
+#[cfg(feature = "discord")]
+impl From<EventRepeat> for backcord_discord::scheduled_event::Repeat {
+    fn from(repeat: EventRepeat) -> Self {
+        match repeat {
+            EventRepeat::Never => Self::Never,
+            EventRepeat::Weekly => Self::Weekly,
+            EventRepeat::EveryOtherWeek => Self::EveryOtherWeek,
+            EventRepeat::Monthly => Self::Monthly,
+            EventRepeat::Yearly => Self::Yearly,
+            EventRepeat::Daily => Self::Daily,
+            EventRepeat::Weekdays => Self::Weekdays,
+            EventRepeat::Weekends => Self::Weekends,
+        }
+    }
 }
 
 /// Where a Discord channel or category goes in its server's channel list.
@@ -759,6 +824,8 @@ pub enum Permission {
     RequestToSpeak,
     /// Change, start, end, cancel and delete anyone's scheduled events.
     ManageEvents,
+    /// Make, change and delete the server's webhooks.
+    ManageWebhooks,
 }
 
 /// Which messages notify, in a Discord server or channel.
@@ -825,7 +892,9 @@ pub enum ChannelKind {
 
 /// What a Discord channel's dialog sets: its name, and for a text channel
 /// its topic, how many seconds its slowmode makes each person wait between
-/// messages, and whether it's age-restricted.
+/// messages, whether it's age-restricted, and after how many minutes of
+/// quiet its new threads hide (Discord's Hide After Inactivity), 0 while
+/// it has none of its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelSettings {
     pub name: String,
@@ -842,6 +911,7 @@ pub struct ChannelSettings {
     pub bitrate: u32,
     pub region: Option<String>,
     pub video_quality: u8,
+    pub archive_after: u32,
 }
 
 /// A voice region a Discord voice channel may be set to: its id and name.
@@ -3305,6 +3375,8 @@ pub struct EventDraft {
     pub end: Option<i64>,
     /// A picture file to make its cover; none keeps the one it has.
     pub cover: Option<String>,
+    /// How it repeats, from its start's day on this computer's calendar.
+    pub repeat: EventRepeat,
 }
 
 /// What Discord answered an [`EventsCommand`].
@@ -3895,6 +3967,9 @@ pub enum DiscordCommand {
         room: String,
         max_age: u32,
         max_uses: u32,
+        /// Discord's "Grant temporary membership": those who join with it
+        /// are kicked when they disconnect unless given a role.
+        temporary: bool,
     },
     /// Invite a Discord user to a server: make an invite to its channel,
     /// by its room id, that works once and lasts a day, and send its link
@@ -4382,6 +4457,46 @@ pub enum DiscordCommand {
         server: String,
         query: MembersQuery,
     },
+    /// Do something to several members at once, as Members' selection
+    /// does; [`Event::MembersBulkDone`] follows.
+    MembersBulk {
+        server: String,
+        users: Vec<String>,
+        action: BulkAction,
+    },
+    /// How many members a prune of those not seen for `days` would kick,
+    /// counting those holding only `roles` too, or with `prune` kick
+    /// them; [`Event::Pruned`] follows.
+    Prune {
+        server: String,
+        days: u8,
+        roles: Vec<String>,
+        prune: bool,
+    },
+    /// Find the members a list names, by id or username, as Select by
+    /// List does; [`Event::MembersListed`] follows.
+    MembersByList {
+        server: String,
+        entries: Vec<String>,
+    },
+    /// What Webhooks asks of Discord; [`Event::WebhooksLoaded`] follows,
+    /// with the list again.
+    Webhooks {
+        server: String,
+        action: WebhooksAction,
+    },
+    /// What Review Applications asks of Discord;
+    /// [`Event::ApplicationsLoaded`] follows with the tab's list.
+    Applications {
+        server: String,
+        action: ApplicationsAction,
+    },
+    /// What Soundboard asks of Discord; [`Event::SoundsLoaded`] follows,
+    /// with the list again.
+    Sounds {
+        server: String,
+        action: Box<SoundsAction>,
+    },
     /// What Invites asks of Discord; [`Event::InvitesLoaded`],
     /// [`Event::InviteRevoked`] or [`Event::ServerPaused`] follows.
     Invites {
@@ -4464,6 +4579,79 @@ pub struct MembersQuery {
     pub sort: u8,
     pub after: Option<(u64, String)>,
     pub limit: usize,
+    /// Members' filters, as Discord's client sends them with the search.
+    pub filter: Box<MembersFilter>,
+}
+
+/// Members' filters, as Discord's client puts them in its search's
+/// `and_query` and `or_query`: the roles members hold (all of them), when
+/// they joined the server or Discord, how they joined, and Discord's
+/// safety signals (any of them). Times are Unix milliseconds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MembersFilter {
+    pub roles: Vec<String>,
+    /// Joined the server at this time or later.
+    pub joined_since: Option<u64>,
+    /// Joined Discord at this time or later.
+    pub created_since: Option<u64>,
+    /// Discord's `join_source_type`s.
+    pub join_methods: Vec<u8>,
+    pub signals: Vec<MemberSignal>,
+    /// When the search was made, from which a timeout or unusual DMs
+    /// still count.
+    pub now: u64,
+}
+
+impl MembersFilter {
+    pub fn is_empty(&self) -> bool {
+        self.roles.is_empty()
+            && self.joined_since.is_none()
+            && self.created_since.is_none()
+            && self.join_methods.is_empty()
+            && self.signals.is_empty()
+    }
+}
+
+/// One of Discord's safety signals on a member, which Members filters by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MemberSignal {
+    UnusualDms,
+    TimedOut,
+    Spammer,
+    Quarantined,
+}
+
+/// What Members does to the members selected, all at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BulkAction {
+    /// Ban them with Discord's bulk ban, deleting what they wrote in the
+    /// last `delete_seconds`.
+    Ban {
+        delete_seconds: u32,
+        reason: String,
+    },
+    Kick {
+        reason: String,
+    },
+    /// Time them out until then, in Unix milliseconds.
+    Timeout {
+        until_ms: u64,
+        reason: String,
+    },
+    RemoveTimeout,
+    /// Give them these roles and take these away.
+    Roles {
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+}
+
+/// What Select by List found: the members, and each entry it didn't
+/// match, in Discord's words ("bob (no member found)").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberLookup {
+    pub found: Vec<ListedMember>,
+    pub unmatched: Vec<String>,
 }
 
 impl MembersQuery {
@@ -5016,6 +5204,12 @@ pub enum SettingsSection {
     AutoMod,
     AuditLog,
     Bans,
+    /// Discord's Integrations, its Webhooks.
+    Webhooks,
+    Soundboard,
+    /// Discord's Member Applications, where those with Kick Members review
+    /// applications to join.
+    Applications,
 }
 
 /// A picture of a Discord server's.
@@ -5066,6 +5260,13 @@ pub enum ServerSettingsPage {
     Stickers {
         stickers: Vec<ServerSticker>,
         settings: GuildSettings,
+    },
+    Webhooks(Vec<Webhook>),
+    Soundboard(Vec<ServerSound>),
+    /// The pending applications to join, and how many there are.
+    Applications {
+        requests: Vec<JoinRequest>,
+        total: u64,
     },
 }
 
@@ -5384,6 +5585,112 @@ pub struct ServerSticker {
     pub picture: Option<String>,
 }
 
+/// A server's webhook, as Discord's Integrations lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Webhook {
+    pub id: String,
+    pub name: String,
+    /// The channel it posts in, by Discord id.
+    pub channel: String,
+    /// 1 for an incoming webhook, 2 for a followed channel's, 3 for an
+    /// app's.
+    pub kind: u8,
+    /// The link that posts with it, for an incoming one.
+    pub url: Option<String>,
+    /// Who made it.
+    pub creator: Option<String>,
+    /// When it was made, in Unix milliseconds.
+    pub created_ms: u64,
+}
+
+/// An application to join a server, as Review Applications lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct JoinRequest {
+    pub id: String,
+    pub user_id: String,
+    pub user: String,
+    /// When they applied, in Unix milliseconds.
+    pub created_ms: u64,
+    /// Each of the server's questions and their answer.
+    pub answers: Vec<(String, String)>,
+    pub rejection_reason: Option<String>,
+}
+
+/// A tab of Review Applications: those waiting, approved or rejected.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ApplicationStatus {
+    #[default]
+    Pending,
+    Approved,
+    Rejected,
+}
+
+impl ApplicationStatus {
+    pub const ALL: [Self; 3] = [Self::Pending, Self::Approved, Self::Rejected];
+
+    /// Discord's `application_status`.
+    pub fn discord(self) -> &'static str {
+        match self {
+            Self::Pending => "SUBMITTED",
+            Self::Approved => "APPROVED",
+            Self::Rejected => "REJECTED",
+        }
+    }
+}
+
+/// What Review Applications asks of Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApplicationsAction {
+    /// A tab's applications.
+    Load(ApplicationStatus),
+    /// Approve or reject a pending one, by id; the pending tab follows.
+    Decide { id: String, approve: bool },
+}
+
+/// A server's soundboard sound, as Soundboard lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerSound {
+    pub id: String,
+    pub name: String,
+    /// How loud it plays, from 0 to 100.
+    pub volume: u8,
+    /// Its emoji: a Unicode one, or a custom one's name.
+    pub emoji: Option<String>,
+    /// Who added it: their Discord id, and their name.
+    pub user_id: Option<String>,
+    pub user: Option<String>,
+}
+
+/// What Soundboard asks of Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SoundsAction {
+    /// Adds a sound from a file (`id` none), or changes one, by id.
+    Save {
+        id: Option<String>,
+        name: String,
+        volume: u8,
+        emoji: Option<String>,
+        file: Option<String>,
+    },
+    Delete(String),
+}
+
+/// What Webhooks asks of Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebhooksAction {
+    /// New Webhook, in a channel, by Discord id.
+    Create {
+        channel: String,
+        name: String,
+    },
+    Edit {
+        id: String,
+        name: String,
+        channel: String,
+    },
+    Delete(String),
+}
+
 /// An invite to a Discord server, as Invites lists it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerInvite {
@@ -5447,6 +5754,8 @@ pub struct GuildSettings {
     pub dms_paused_until: Option<u64>,
     /// The emoji slots its boosts add to each kind's 50, when Discord says.
     pub extra_emoji_slots: Option<u16>,
+    /// The text channel Activity Alerts go to, by its Discord id.
+    pub safety_alerts_channel: Option<String>,
 }
 
 impl GuildSettings {
@@ -5493,6 +5802,13 @@ pub enum ServerSettingsChange {
     /// Whether moderators need two-factor authentication, 1, or not, 0,
     /// saved with `POST /guilds/{id}/mfa`.
     MfaLevel(u8),
+    /// Safety Setup's Activity Alerts, saved with `PATCH /guilds/{id}`:
+    /// the server's features with `RAID_ALERTS_DISABLED` taken off or put
+    /// on, and the channel they go to, each when it changes.
+    ActivityAlerts {
+        features: Option<Vec<String>>,
+        channel: Option<String>,
+    },
     /// Roles': the roles that move, as `(id, position)`, then the open
     /// role, if it changed.
     Roles {
@@ -6186,6 +6502,44 @@ pub enum Event {
     MembersIndexing {
         server: String,
         query: MembersQuery,
+    },
+    /// How many of [`DiscordCommand::MembersBulk`]'s members Discord took
+    /// it for, and how many it refused.
+    MembersBulkDone {
+        server: String,
+        action: BulkAction,
+        succeeded: usize,
+        failed: usize,
+    },
+    /// How many [`DiscordCommand::Prune`] counted, or kicked, or why not.
+    Pruned {
+        server: String,
+        days: u8,
+        roles: Vec<String>,
+        prune: bool,
+        result: Result<Option<u64>, String>,
+    },
+    /// What [`DiscordCommand::MembersByList`] found, or why not.
+    MembersListed {
+        server: String,
+        result: Result<MemberLookup, String>,
+    },
+    /// A server's webhooks after a change, or why it failed.
+    WebhooksLoaded {
+        server: String,
+        result: Result<Vec<Webhook>, String>,
+    },
+    /// A tab of a server's applications to join, with how many it has,
+    /// or why it failed.
+    ApplicationsLoaded {
+        server: String,
+        status: ApplicationStatus,
+        result: Result<(Vec<JoinRequest>, u64), String>,
+    },
+    /// A server's soundboard sounds after a change, or why it failed.
+    SoundsLoaded {
+        server: String,
+        result: Result<Vec<ServerSound>, String>,
     },
     /// A server's invites again, or why not.
     InvitesLoaded {

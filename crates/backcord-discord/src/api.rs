@@ -2620,17 +2620,141 @@ impl Api {
         self.empty(audit_reason(request, reason)).await
     }
 
+    /// A server's webhooks, as Integrations' Webhooks lists them; takes
+    /// Manage Webhooks.
+    pub async fn guild_webhooks(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/webhooks");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Makes a webhook posting in a channel, as New Webhook does.
+    pub async fn create_webhook(&self, channel: &str, name: &str) -> Result<Value> {
+        let path = format!("/channels/{channel}/webhooks");
+        self.json(with_json(
+            self.request(Method::POST, &path),
+            &json!({"name": name}),
+        ))
+        .await
+    }
+
+    /// Renames a webhook and moves it to another channel.
+    pub async fn edit_webhook(&self, webhook: &str, name: &str, channel: &str) -> Result<Value> {
+        let path = format!("/webhooks/{webhook}");
+        let body = json!({"name": name, "channel_id": channel});
+        self.json(with_json(self.request(Method::PATCH, &path), &body))
+            .await
+    }
+
+    pub async fn delete_webhook(&self, webhook: &str) -> Result<()> {
+        let path = format!("/webhooks/{webhook}");
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
+    /// Up to 100 of a server's applications to join with a status,
+    /// `SUBMITTED`, `APPROVED` or `REJECTED`, as Review Applications
+    /// lists them: `{guild_join_requests, total}`.
+    pub async fn join_requests(&self, guild: &str, status: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/requests?status={status}&limit=100");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Approves or rejects an application to join, `action` `APPROVED` or
+    /// `REJECTED`.
+    pub async fn act_on_join_request(
+        &self,
+        guild: &str,
+        request: &str,
+        action: &str,
+    ) -> Result<Value> {
+        let path = format!("/guilds/{guild}/requests/id/{request}");
+        self.json(with_json(
+            self.request(Method::PATCH, &path),
+            &json!({"action": action}),
+        ))
+        .await
+    }
+
+    /// A server's soundboard sounds, as its settings' Soundboard lists
+    /// them: `{items: [sound]}`.
+    pub async fn guild_sounds(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/soundboard-sounds");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Adds a sound, `body` holding its `name`, `sound` (a data URI),
+    /// `volume` and emoji; or changes one, without `sound`.
+    pub async fn save_guild_sound(
+        &self,
+        guild: &str,
+        sound: Option<&str>,
+        body: &Value,
+    ) -> Result<Value> {
+        let request = match sound {
+            Some(sound) => self.request(
+                Method::PATCH,
+                &format!("/guilds/{guild}/soundboard-sounds/{sound}"),
+            ),
+            None => self.request(Method::POST, &format!("/guilds/{guild}/soundboard-sounds")),
+        };
+        self.json(with_json(request, body)).await
+    }
+
+    pub async fn delete_guild_sound(&self, guild: &str, sound: &str) -> Result<()> {
+        let path = format!("/guilds/{guild}/soundboard-sounds/{sound}");
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
+    /// How many members a prune would kick: those not seen for `days`
+    /// holding no role but `roles`.
+    pub async fn prune_count(&self, guild: &str, days: u8, roles: &[String]) -> Result<Value> {
+        let mut path = format!("/guilds/{guild}/prune?days={days}");
+        for role in roles {
+            let _ = write!(path, "&include_roles={}", encode(role));
+        }
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Kicks the members a prune counts, as Prune Members does, waiting
+    /// for Discord's count of them.
+    pub async fn prune(&self, guild: &str, days: u8, roles: &[String]) -> Result<Value> {
+        let path = format!("/guilds/{guild}/prune");
+        let body = json!({"days": days, "compute_prune_count": true, "include_roles": roles});
+        self.json(with_json(self.request(Method::POST, &path), &body))
+            .await
+    }
+
+    /// Bans several members at once, as Members' selection does, deleting
+    /// what they wrote in the last `delete_seconds`: Discord answers with
+    /// `banned_users` and `failed_users`, and refuses when it bans none.
+    pub async fn bulk_ban(
+        &self,
+        guild: &str,
+        users: &[String],
+        delete_seconds: u32,
+        reason: &str,
+    ) -> Result<Value> {
+        let path = format!("/guilds/{guild}/bulk-ban");
+        let body = json!({
+            "user_ids": users,
+            "delete_message_seconds": delete_seconds.min(MAX_BAN_DELETE),
+        });
+        let request = with_json(self.request(Method::POST, &path), &body);
+        self.json(audit_reason(request, reason)).await
+    }
+
     /// Makes an invite to a server's channel that lasts `max_age` seconds,
     /// 0 for good, and works `max_uses` times, 0 for any number, as
-    /// Discord's invite dialog asks; its code.
+    /// Discord's invite dialog asks, `temporary` granting only temporary
+    /// membership; its code.
     pub async fn create_invite(
         &self,
         channel: &str,
         max_age: u32,
         max_uses: u32,
+        temporary: bool,
     ) -> Result<String> {
         let path = format!("/channels/{channel}/invites");
-        let body = json!({"max_age": max_age, "max_uses": max_uses, "temporary": false});
+        let body = json!({"max_age": max_age, "max_uses": max_uses, "temporary": temporary});
         self.invite(with_json(self.request(Method::POST, &path), &body))
             .await
     }

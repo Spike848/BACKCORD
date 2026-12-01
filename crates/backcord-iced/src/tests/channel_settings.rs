@@ -63,12 +63,20 @@ fn channel_settings_cover_the_window_with_overview_and_permissions() {
             slowmode: 300,
             nsfw: true,
             announcement: Some(false),
+            archive_after: 1440,
             ..Default::default()
         }),
     });
     let _ = app.sync();
     assert!(!shows(&app, "Loading..."));
-    for words in ["CHANNEL TOPIC", "Say hi", "5m", "Age-Restricted Channel"] {
+    for words in [
+        "CHANNEL TOPIC",
+        "Say hi",
+        "5m",
+        "Hide After Inactivity",
+        "24 Hours",
+        "Age-Restricted Channel",
+    ] {
         assert!(shows(&app, words), "{words}");
     }
     assert!(!shows(&app, "Save Changes"));

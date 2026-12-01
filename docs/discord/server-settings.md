@@ -23,11 +23,15 @@ permission:
 - [Emoji](#emoji) and [Stickers](#stickers), under Expression, with
   Manage Expressions or Create Expressions: the server's custom emoji and
   stickers.
+- [Soundboard](#soundboard), under Expression, with the same: the
+  server's soundboard sounds.
 - [Members](#members), under People, with any of Manage Server, Kick, Ban
   or Time Out Members, Manage Roles and Manage Nicknames: the server's
   members, found by name or id.
 - Roles, with Manage Roles, under People: the server's roles, their order,
   and each role's name, colour, icon, permissions and members.
+- [Member Applications](#member-applications), with Kick Members, under
+  People: the server's applications to join.
 - [Invites](#invites), with Manage Server, under People: the server's
   invites, and pausing invites and DMs.
 - [Safety Setup](#safety-setup), with Manage Server, under Moderation: the
@@ -39,6 +43,8 @@ permission:
   what in the server.
 - [Bans](#bans), with Ban Members or View Audit Log, under Moderation: the
   server's bans, and revoking one, which takes Ban Members.
+- [Webhooks](#webhooks), with Manage Webhooks, under Apps, where Discord's
+  Integrations is: the server's webhooks.
 - [Delete Server](#delete-server-and-transfer-ownership), last, in red
   after a line, for the owner: deleting the server.
 
@@ -236,6 +242,27 @@ Discord's refusal shows in the form, in its words. GUILD_STICKERS_UPDATE
 keeps the open page current, keeping who uploaded each sticker, which it
 doesn't say.
 
+## Soundboard
+
+Soundboard is Discord's page of that name: its words, Upload Sound for
+those with either expressions permission, and the server's sounds, oldest
+first, from `GET /guilds/{id}/soundboard-sounds` (`{items}`), each with its
+emoji, name and who added it. Edit and Delete show on any sound with Manage
+Expressions, and on this account's own with Create Expressions, as with
+emoji. Upload Sound opens Upload a Sound: File with Browse (MP3 or Ogg),
+Sound Name (2 to 32 characters, a new one named after its file), Related
+Emoji (a Unicode emoji, or none) and Sound Volume, 0 to 100%; Edit opens
+Edit Sound, the same without the file. The file goes as `sound`, a data
+URI of at most 512 KB read when Upload is pressed, in `POST
+/guilds/{id}/soundboard-sounds` with `name`, `volume` (0 to 1),
+`emoji_name` and `emoji_id` null; Save sends the same but the file with
+`PATCH .../soundboard-sounds/{sound}`. Delete asks "Are you sure you want
+to delete {name}? This action cannot be undone." and sends `DELETE`. Each
+may wait for [two-factor authentication](#two-factor-authentication),
+then the list is asked for again; a refusal shows in the form or the
+question. A custom emoji can't be chosen for a sound, and the boost slots
+Discord's page shows aren't.
+
 ## Members
 
 Members is Discord's Server Members page for a server that isn't a
@@ -270,13 +297,86 @@ asks again, three times at most. With no match the page says "No members
 match these search results."; a refused search shows nothing new, as in
 Discord's client.
 
-The page holds the members fetched, and only the page shown has rows and
-asks for avatars.
+Filters over the list narrow the search, as Discord's do, each change
+searching again from the start: Member Since and Joined Discord, one of
+All, Past 1 hr, 24 hrs, 7 days, 2 weeks, 4 weeks or 3 months, sent as
+`and_query.guild_joined_at` and an `and_query.user_id` range from the id
+Discord made then; Join Method, with Manage Server, any of Discord's
+methods as `join_source_type`; Roles, all of those ticked, as
+`role_ids.and_query`; and Signals, any of them, in
+`or_query.safety_signals` (a timeout or unusual DMs still running, spam,
+a quarantined name). Clear takes them all away.
 
-Left out, as with the rest of the plan's: the date, role, signal and join
-method filters, Prune, selecting members to ban several at once, the mod
-view, the count of members who joined since the page opened, and Show
-Members In Channel List.
+Each row has a box, and the headings' box selects the page, up to 200
+members at once (Discord's bulk ban's limit); "Select 200 or fewer
+members" says when more are asked for. Select by List opens "Select
+Members by List": up to 200 ids or usernames, split at commas, spaces and
+new lines; Find Members looks ids up ten at a time with `user_id` and
+each name with `usernames`, keeping only an exact username, display name
+or nickname, and says "Found 3 members. Not matched: bob (no member
+found)", "(not a member of this server)" or "(matches more than one
+member)"; Select adds those found. While members are selected, a bar
+says how many, with Edit Roles (Manage Roles), Timeout and Remove Timeout
+(Time Out Members), Kick and Ban Members, and the X letting them go. Each
+opens Discord's dialog: "Kick 3 members?" with its note and a reason;
+"Timeout 3 members" with a length and a reason; "Remove timeout from 3
+members?"; "Ban 3 members?" with Discord's preset reasons (Suspicious or
+spam account, Compromised or hacked account, Breaking server rules, or
+Other, written), which it needs ("Ban reason must be provided"), and the
+message history to delete; "Edit roles for 3 members", with the roles to
+add and those to remove, each with how many of them hold it, up to 10.
+Only those this account may act on, as each one's own menu decides, are
+sent; with none, "There are no actionable members". A member's own Ban,
+from their menu, offers the same three presets over its reason, each
+filling it.
+
+A ban goes as one `POST /guilds/{id}/bulk-ban`, `{user_ids,
+delete_message_seconds}` with the reason in the audit log header, which
+answers with `banned_users` and `failed_users`; the rest go one member at
+a time as their menus send them, roles added with `PATCH
+/guilds/{id}/roles/{role}/members` thirty at a time and removed with
+`DELETE .../members/{user}/roles/{role}`, each confirmed with
+[two-factor authentication](#two-factor-authentication) where Discord
+asks. The page then says what came of it in Discord's words, "Kicked 3
+members, 1 failed" or "Kick failed", lets the selection go and searches
+again.
+
+The page holds the members fetched and those selected, and only the page
+shown has rows and asks for avatars.
+
+Prune, with Kick Members and Manage Server, opens Discord's Prune Members:
+Last Seen, 1, 7 or 30 days (7 at first), and "Also include members with
+these roles", the roles this account may give. Each change asks `GET
+/guilds/{id}/prune?days=&include_roles=` how many would go, shown as "4
+members will be kicked." once the answer is for what the dialog still
+shows; Prune, while some would, sends `POST /guilds/{id}/prune` with
+`{days, compute_prune_count: true, include_roles}` and the page says
+"Pruned 4 members" and searches again. A server that restricts pruning
+to administrators (`PRUNE_REQUIRES_ADMIN`) refuses otherwise, in
+Discord's words.
+
+Left out, as with the rest of the plan's: the mod view, the count
+of members who joined since the page opened, a custom date range and the
+invite-code search in Join Method, and Show Members In Channel List.
+
+## Member Applications
+
+Member Applications is Discord's Review Applications, which its client
+shows as a tab beside Members; BACKCORD gives it its own page under People,
+for those with Kick Members. Its tabs are Pending (with how many wait),
+Approved and Rejected, each `GET
+/guilds/{id}/requests?status=SUBMITTED&limit=100` (`APPROVED`,
+`REJECTED`), giving `guild_join_requests` and `total`. Each application
+shows who applied and when; a click opens their answers, each question
+with its answer, a multiple choice by the choice's words (an agreement to
+the rules isn't shown), and a rejected one's reason. On Pending, Approve and
+Reject send `PATCH /guilds/{id}/requests/id/{request}` with `action`
+`APPROVED` or `REJECTED`, which may wait for
+[two-factor authentication](#two-factor-authentication), then Pending is
+asked for again. Discord's words show for an empty tab. A rejection's
+reason can't be written, and the interview channel, Ban User and turning
+applications on or off (Member Verification) aren't offered; the list
+doesn't follow GUILD_JOIN_REQUEST_* while open.
 
 ## Invites
 
@@ -302,8 +402,8 @@ client asks after resuming go only to its analytics, and are left out.
 ## Safety Setup
 
 Safety Setup is Discord's page of that name for a server that isn't a
-Community one, without what BACKCORD leaves out: member prune, Activity
-Alerts, the mod queue and Member Verification. Each choice goes to Discord
+Community one, without what BACKCORD leaves out: member prune, the mod
+queue and Member Verification. Each choice goes to Discord
 as it's made, without the bar, and shows while Discord takes it; a refusal
 puts back what Discord has, with its words.
 
@@ -325,6 +425,15 @@ puts back what Discord has, with its words.
 - **Sensitive content filters**: everyone's images, those of members
   without roles, or no one's; a Community server filters everyone's. Saved
   with `PATCH /guilds/{id}`, `{explicit_content_filter}`.
+- **Activity Alerts**: a switch with Discord's description, and under it
+  the Safety Notifications Channel, any text channel. They are on while
+  the server has a channel for them (`safety_alerts_channel_id`) and not
+  the `RAID_ALERTS_DISABLED` feature. Without a channel the switch is
+  locked, saying "Select a channel to turn on Activity Alerts."; choosing
+  one sends `PATCH /guilds/{id}`, `{safety_alerts_channel_id}`, and the
+  switch sends `{features}`, the server's own with
+  `RAID_ALERTS_DISABLED` taken off or put on. Discord's Report Raid isn't
+  offered: no endpoint for it could be confirmed.
 
 On a Community server Discord's client spreads these over its own Safety
 Setup pages; BACKCORD keeps them on one, with Discord's Community wording.
@@ -476,6 +585,23 @@ Bans is open, GUILD_BAN_ADD adds a ban made elsewhere, without a reason as
 in Discord's client, and GUILD_BAN_REMOVE takes one off. The page holds the
 bans fetched, and only the page shown has rows and asks for avatars.
 
+## Webhooks
+
+Webhooks is the webhooks part of Discord's Integrations, which BACKCORD's
+sidebar calls Integrations under Apps. `GET /guilds/{id}/webhooks` lists
+them, shown by id, the oldest first, each with its name and "Created on
+{date} by {user}". New Webhook sends `POST /channels/{id}/webhooks` to the
+first text channel, named as Discord's client names them, Captain Hook
+then Spidey Bot. A webhook opens to its name (up to 80 characters) and
+channel, any text channel; Save Changes sends `PATCH /webhooks/{id}` with
+`name` and `channel_id`, and Copy Webhook URL copies its URL, or
+`https://discord.com/api/webhooks/{id}/{token}` made from its token. Delete
+Webhook asks Discord's question, then sends `DELETE /webhooks/{id}`. Each
+may wait for [two-factor authentication](#two-factor-authentication), and
+after each the list is asked for again; a refusal shows on the page. The
+avatar isn't offered, nor the other parts of Integrations (bots, followed
+channels).
+
 ## Delete Server and Transfer Ownership
 
 Both are the owner's, as in Discord's client: an owner who may give the
@@ -536,7 +662,11 @@ changes shakes the bar, and the settings close once this account may
 change neither, or the channel is gone.
 
 Overview is the name, and for a text channel its topic, slowmode, one of
-Discord's from 0 to 6 hours, and age restriction. In a Community server
+Discord's from 0 to 6 hours, Hide After Inactivity
+(`default_auto_archive_duration`, 1 Hour, 24 Hours, 3 Days or 1 Week, in
+minutes; shown as 3 Days, Discord's default, while the channel has none,
+and sent only once chosen), which new threads take, and age restriction;
+Duplicate Channel copies it too. In a Community server
 a text or announcement channel also has Discord's Announcement Channel
 switch, which saves its `type`, 0 or 5; a forum has none. A voice
 channel (not a stage) has Discord's User Limit (a slider from No Limit to

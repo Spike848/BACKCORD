@@ -352,6 +352,9 @@ pub struct ScheduledEvent {
     /// event carries its `creator`.
     pub creator_id: Option<String>,
     pub creator: Option<String>,
+    /// How it repeats, from its `recurrence_rule`.
+    #[serde(default)]
+    pub repeat: crate::scheduled_event::Repeat,
 }
 
 /// An event happening in a stage channel, a voice channel, or somewhere
@@ -396,6 +399,7 @@ impl ScheduledEvent {
                 .as_str()
                 .or_else(|| value["creator"]["username"].as_str())
                 .map(str::to_owned),
+            repeat: crate::scheduled_event::Repeat::parse(&value["recurrence_rule"]),
         })
     }
 

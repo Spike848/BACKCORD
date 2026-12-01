@@ -1,7 +1,17 @@
-//! What's done on Members and Invites, and what Discord answers.
+//! What's done on Members, Invites and Webhooks, and what Discord answers.
 
+use super::applications::{ApplicationInput, ApplicationsPage};
+use super::members::{
+    BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, PRUNE_DAYS, PruneDialog, bulk_notice,
+    list_entries,
+};
+use super::soundboard::{SoundInput, SoundsPage};
+use super::webhooks::{WebhookInput, WebhooksPage};
 use super::*;
-use crate::chat::{InvitesAction, ListedMember, MembersQuery, ServerInvite};
+use crate::chat::{
+    ApplicationStatus, BulkAction, InvitesAction, JoinRequest, ListedMember, MemberLookup,
+    MembersQuery, ServerInvite, ServerSound, Webhook,
+};
 
 impl Application {
     /// Something done on Members.
@@ -14,11 +24,343 @@ impl Application {
             MemberInput::Sort(sort) => page.sort_by(sort),
             MemberInput::Page(to) => page.go(to),
             MemberInput::PageSize(size) => page.resize(size),
+            MemberInput::Joined(_)
+            | MemberInput::AccountAge(_)
+            | MemberInput::FilterRole(_)
+            | MemberInput::FilterJoin(_)
+            | MemberInput::FilterSignal(_)
+            | MemberInput::ClearFilters => page.filter(input),
+            MemberInput::Select(user) => {
+                page.notice = None;
+                page.select(&user);
+                None
+            }
+            MemberInput::SelectPage => {
+                page.notice = None;
+                page.select_page();
+                None
+            }
+            MemberInput::ClearSelection => {
+                page.selected.clear();
+                None
+            }
+            other => return self.member_dialog_input(other),
         };
         query
             .map(|query| members(server, query))
             .into_iter()
             .collect()
+    }
+
+    /// Something done in the selection's dialogs, or Select by List's.
+    fn member_dialog_input(&mut self, input: MemberInput) -> Vec<Effect> {
+        let grantable: Vec<String> = match self.state.server_settings.as_ref() {
+            Some(settings) => self
+                .server_roles(&settings.server)
+                .into_iter()
+                .filter(|role| self.may_grant(&settings.server, &role.id))
+                .map(|role| role.id)
+                .collect(),
+            None => vec![],
+        };
+        let Some((server, page)) = self.members_page(None) else {
+            return vec![];
+        };
+        let sending = page.bulk.as_ref().is_some_and(|dialog| dialog.sending)
+            || page.list.as_ref().is_some_and(|dialog| dialog.finding)
+            || page.prune.as_ref().is_some_and(|dialog| dialog.pruning);
+        if sending && input != MemberInput::BulkCancel {
+            return vec![];
+        }
+        match input {
+            MemberInput::Bulk(kind) if !page.selected.is_empty() => {
+                page.notice = None;
+                page.bulk = Some(BulkDialog::new(kind));
+            }
+            MemberInput::BulkChoice(choice) => {
+                if let Some(dialog) = page.bulk.as_mut() {
+                    dialog.choice = choice;
+                }
+            }
+            MemberInput::BulkPreset(preset) if preset < BAN_REASONS.len() => {
+                if let Some(dialog) = page.bulk.as_mut() {
+                    dialog.preset = Some(preset);
+                    dialog.error = None;
+                }
+            }
+            MemberInput::BulkReason(reason) => {
+                if let Some(dialog) = page.bulk.as_mut() {
+                    dialog.reason = reason;
+                    dialog.error = None;
+                }
+            }
+            MemberInput::BulkRole { role, add } if grantable.contains(&role) => {
+                if let Some(dialog) = page.bulk.as_mut() {
+                    let list = if add {
+                        &mut dialog.add
+                    } else {
+                        &mut dialog.remove
+                    };
+                    match list.iter().position(|known| *known == role) {
+                        Some(at) => {
+                            list.remove(at);
+                            dialog.error = None;
+                        }
+                        None if list.len() >= BULK_ROLES_LIMIT => {
+                            dialog.error = Some(format!(
+                                "You can pick up to {BULK_ROLES_LIMIT} roles at a time"
+                            ));
+                        }
+                        None => list.push(role),
+                    }
+                }
+            }
+            MemberInput::BulkConfirm => return self.bulk_confirm(),
+            MemberInput::BulkCancel => {
+                if !page.bulk.as_ref().is_some_and(|dialog| dialog.sending) {
+                    page.bulk = None;
+                }
+            }
+            MemberInput::ListOpen => {
+                page.notice = None;
+                page.list = Some(ListDialog::default());
+            }
+            MemberInput::ListText(text) => {
+                if let Some(dialog) = page.list.as_mut() {
+                    dialog.text = text;
+                    dialog.found = None;
+                    dialog.error = None;
+                }
+            }
+            MemberInput::ListFind => {
+                let Some(dialog) = page.list.as_mut() else {
+                    return vec![];
+                };
+                let entries = list_entries(&dialog.text);
+                dialog.found = None;
+                if entries.is_empty() {
+                    dialog.error = Some("Enter at least one user ID or username".to_owned());
+                    return vec![];
+                }
+                if entries.len() > SELECT_LIMIT {
+                    dialog.error = Some(format!("Enter {SELECT_LIMIT} entries or fewer"));
+                    return vec![];
+                }
+                dialog.error = None;
+                dialog.finding = true;
+                return vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::MembersByList { server, entries },
+                ))];
+            }
+            MemberInput::ListSelect => {
+                if let Some(found) = page.list.take().and_then(|dialog| dialog.found) {
+                    page.select_found(found.found);
+                }
+            }
+            MemberInput::ListCancel => page.list = None,
+            MemberInput::PruneOpen => {
+                page.notice = None;
+                let dialog = PruneDialog {
+                    days: PRUNE_DAYS[1],
+                    roles: Vec::new(),
+                    count: None,
+                    pruning: false,
+                    error: None,
+                };
+                let effect = prune(server, &dialog, false);
+                page.prune = Some(dialog);
+                return vec![effect];
+            }
+            MemberInput::PruneDays(_) | MemberInput::PruneRole(_) => {
+                let Some(dialog) = page.prune.as_mut().filter(|dialog| !dialog.pruning) else {
+                    return vec![];
+                };
+                match input {
+                    MemberInput::PruneDays(days) if PRUNE_DAYS.contains(&days) => {
+                        dialog.days = days;
+                    }
+                    MemberInput::PruneRole(role) if grantable.contains(&role) => {
+                        match dialog.roles.iter().position(|known| *known == role) {
+                            Some(at) => {
+                                dialog.roles.remove(at);
+                            }
+                            None => dialog.roles.push(role),
+                        }
+                    }
+                    _ => return vec![],
+                }
+                dialog.count = None;
+                dialog.error = None;
+                return vec![prune(server, dialog, false)];
+            }
+            MemberInput::PruneConfirm => {
+                let Some(dialog) = page.prune.as_mut().filter(|dialog| !dialog.pruning) else {
+                    return vec![];
+                };
+                dialog.pruning = true;
+                dialog.error = None;
+                return vec![prune(server, dialog, true)];
+            }
+            MemberInput::PruneCancel
+                if !page.prune.as_ref().is_some_and(|dialog| dialog.pruning) =>
+            {
+                page.prune = None;
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    /// Discord counted a prune, or did it: the count shows if it's still
+    /// for what the dialog has; once done, the dialog closes, the page says
+    /// how many went, and the search runs again.
+    pub(in crate::application) fn pruned(
+        &mut self,
+        server: String,
+        days: u8,
+        roles: Vec<String>,
+        done: bool,
+        result: Result<Option<u64>, String>,
+    ) -> Vec<Effect> {
+        let Some((server, page)) = self.members_page(Some(&server)) else {
+            return vec![];
+        };
+        let Some(dialog) = page
+            .prune
+            .as_mut()
+            .filter(|dialog| dialog.days == days && dialog.roles == roles)
+            .filter(|dialog| dialog.pruning == done)
+        else {
+            return vec![];
+        };
+        match result {
+            Ok(count) if done => {
+                page.prune = None;
+                page.notice = Some(match count {
+                    Some(1) => "Pruned 1 member".to_owned(),
+                    Some(count) => format!("Pruned {count} members"),
+                    None => "Pruned".to_owned(),
+                });
+                return vec![members(server, page.again())];
+            }
+            Ok(count) => dialog.count = count,
+            Err(error) => {
+                dialog.pruning = false;
+                dialog.error = Some(error);
+            }
+        }
+        vec![]
+    }
+
+    /// Sends the selection's dialog's action for the members this account
+    /// may do it to; those it may not are skipped, as in Discord's client.
+    fn bulk_confirm(&mut self) -> Vec<Effect> {
+        let Some(settings) = self.state.server_settings.as_ref() else {
+            return vec![];
+        };
+        let server = settings.server.clone();
+        let Some(Page::Members(page)) = settings.page.as_ref() else {
+            return vec![];
+        };
+        let Some(dialog) = page.bulk.as_ref() else {
+            return vec![];
+        };
+        let kind = dialog.kind;
+        let action = dialog.action();
+        let users: Vec<String> = page
+            .selected
+            .iter()
+            .map(|member| member.person.id.clone())
+            .filter(|user| self.bulk_allowed(&server, user, kind))
+            .collect();
+        let Some((_, page)) = self.members_page(None) else {
+            return vec![];
+        };
+        let Some(dialog) = page.bulk.as_mut() else {
+            return vec![];
+        };
+        let action = match action {
+            Ok(action) => action,
+            Err(why) => {
+                dialog.error = (!why.is_empty()).then(|| why.to_owned());
+                return vec![];
+            }
+        };
+        if users.is_empty() {
+            dialog.error = Some("There are no actionable members".to_owned());
+            return vec![];
+        }
+        dialog.sending = true;
+        dialog.error = None;
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::MembersBulk {
+                server,
+                users,
+                action,
+            },
+        ))]
+    }
+
+    /// Whether this account may do `kind` to a member of `server`, as each
+    /// one's own menu allows it.
+    fn bulk_allowed(&self, server: &str, user: &str, kind: BulkKind) -> bool {
+        #[cfg(feature = "discord")]
+        {
+            match kind {
+                BulkKind::Ban => self.member_ask_allowed(server, user, PersonAsk::Ban),
+                BulkKind::Kick => self.member_ask_allowed(server, user, PersonAsk::Kick),
+                BulkKind::Timeout | BulkKind::RemoveTimeout => self
+                    .member_choices(server, user)
+                    .contains(&MenuChoice::RemoveTimeout),
+                BulkKind::Roles => self.may(server, Permission::ManageRoles),
+            }
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = (server, user, kind);
+            false
+        }
+    }
+
+    /// Discord did the selection's action for some, or all, of them: the
+    /// dialog closes, the page says how it went, and the search runs again.
+    pub(in crate::application) fn members_bulk_done(
+        &mut self,
+        server: String,
+        action: BulkAction,
+        succeeded: usize,
+        failed: usize,
+    ) -> Vec<Effect> {
+        let Some((server, page)) = self.members_page(Some(&server)) else {
+            return vec![];
+        };
+        page.bulk = None;
+        page.notice = Some(bulk_notice(&action, succeeded, failed));
+        if succeeded == 0 {
+            return vec![];
+        }
+        page.selected.clear();
+        vec![members(server, page.again())]
+    }
+
+    /// What Select by List found.
+    pub(in crate::application) fn members_listed(
+        &mut self,
+        server: String,
+        result: Result<MemberLookup, String>,
+    ) {
+        let Some(dialog) = self
+            .members_page(Some(&server))
+            .and_then(|(_, page)| page.list.as_mut())
+            .filter(|dialog| dialog.finding)
+        else {
+            return;
+        };
+        dialog.finding = false;
+        match result {
+            Ok(found) => dialog.found = Some(found),
+            Err(_) => dialog.error = Some("Couldn't look up members. Try again.".to_owned()),
+        }
     }
 
     /// Members searches again, as after one of them changed.
@@ -215,8 +557,189 @@ impl Application {
     }
 }
 
+fn prune(server: String, dialog: &PruneDialog, prune: bool) -> Effect {
+    Effect::Backend(Command::Discord(DiscordCommand::Prune {
+        server,
+        days: dialog.days,
+        roles: dialog.roles.clone(),
+        prune,
+    }))
+}
+
 fn members(server: String, query: MembersQuery) -> Effect {
     Effect::Backend(Command::Discord(DiscordCommand::Members { server, query }))
+}
+
+impl Application {
+    /// The text channels of a server a webhook may post in, by Discord id,
+    /// with their names, in the channel list's order.
+    pub fn webhook_channels(&self, server: &str) -> Vec<(String, String)> {
+        let Some(listed) = self.state.servers.iter().find(|known| known.id == server) else {
+            return vec![];
+        };
+        listed
+            .channels
+            .iter()
+            .filter(|room| self.channel_kind(room) == crate::chat::ChannelKind::Text)
+            .filter_map(|room| {
+                let (_, id) = discord::parse_room(room)?;
+                Some((id.to_owned(), self.channel_title(room)))
+            })
+            .collect()
+    }
+
+    /// Something done on Webhooks.
+    pub(in crate::application) fn webhook_input(&mut self, input: WebhookInput) -> Vec<Effect> {
+        let Some(server) = self
+            .state
+            .server_settings
+            .as_ref()
+            .map(|s| s.server.clone())
+        else {
+            return vec![];
+        };
+        let first = self
+            .webhook_channels(&server)
+            .into_iter()
+            .next()
+            .map(|(id, _)| id);
+        let Some(page) = self.webhooks_page(&server) else {
+            return vec![];
+        };
+        page.input(input, first)
+            .map(|action| {
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::Webhooks { server, action },
+                ))]
+            })
+            .unwrap_or_default()
+    }
+
+    pub(in crate::application) fn webhooks_loaded(
+        &mut self,
+        server: String,
+        result: Result<Vec<Webhook>, String>,
+    ) {
+        if let Some(page) = self.webhooks_page(&server) {
+            page.loaded(result);
+        }
+    }
+
+    /// Something done on Review Applications.
+    pub(in crate::application) fn application_input(
+        &mut self,
+        input: ApplicationInput,
+    ) -> Vec<Effect> {
+        let Some(server) = self
+            .state
+            .server_settings
+            .as_ref()
+            .map(|s| s.server.clone())
+        else {
+            return vec![];
+        };
+        let Some(page) = self.applications_page(&server) else {
+            return vec![];
+        };
+        page.input(input)
+            .map(|action| {
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::Applications { server, action },
+                ))]
+            })
+            .unwrap_or_default()
+    }
+
+    pub(in crate::application) fn applications_loaded(
+        &mut self,
+        server: String,
+        status: ApplicationStatus,
+        result: Result<(Vec<JoinRequest>, u64), String>,
+    ) {
+        if let Some(page) = self.applications_page(&server) {
+            page.loaded(status, result);
+        }
+    }
+
+    fn applications_page(&mut self, server: &str) -> Option<&mut ApplicationsPage> {
+        let settings = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server)?;
+        match settings.page.as_mut()? {
+            Page::Applications(page) => Some(page),
+            _ => None,
+        }
+    }
+
+    /// Something done on Soundboard.
+    pub(in crate::application) fn sound_input(&mut self, input: SoundInput) -> Vec<Effect> {
+        let Some(server) = self
+            .state
+            .server_settings
+            .as_ref()
+            .map(|s| s.server.clone())
+        else {
+            return vec![];
+        };
+        let rules = self.expression_rules(&server);
+        let (manage, create) = (rules.manage, rules.create);
+        let me = self.state.discord_user.clone();
+        let Some(page) = self.sounds_page(&server) else {
+            return vec![];
+        };
+        let may_change = |uploader: Option<&str>| {
+            super::ExpressionRules {
+                manage,
+                create,
+                me: me.as_deref(),
+            }
+            .may_change(uploader)
+        };
+        page.input(input, manage || create, may_change)
+            .map(|action| {
+                vec![Effect::Backend(Command::Discord(DiscordCommand::Sounds {
+                    server,
+                    action: Box::new(action),
+                }))]
+            })
+            .unwrap_or_default()
+    }
+
+    pub(in crate::application) fn sounds_loaded(
+        &mut self,
+        server: String,
+        result: Result<Vec<ServerSound>, String>,
+    ) {
+        if let Some(page) = self.sounds_page(&server) {
+            page.loaded(result);
+        }
+    }
+
+    fn sounds_page(&mut self, server: &str) -> Option<&mut SoundsPage> {
+        let settings = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server)?;
+        match settings.page.as_mut()? {
+            Page::Soundboard(page) => Some(page),
+            _ => None,
+        }
+    }
+
+    fn webhooks_page(&mut self, server: &str) -> Option<&mut WebhooksPage> {
+        let settings = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server)?;
+        match settings.page.as_mut()? {
+            Page::Webhooks(page) => Some(page),
+            _ => None,
+        }
+    }
 }
 
 fn invites(server: String, action: InvitesAction) -> Effect {

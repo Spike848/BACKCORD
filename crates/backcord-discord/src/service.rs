@@ -984,6 +984,146 @@ enum Request {
     },
 }
 
+/// A server's webhook, as Discord's Integrations lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Webhook {
+    pub id: String,
+    pub name: String,
+    /// The channel it posts in.
+    pub channel: String,
+    /// 1 for an incoming webhook, 2 for a followed channel's, 3 for an
+    /// app's.
+    pub kind: u8,
+    /// The link that posts with it, for an incoming one.
+    pub url: Option<String>,
+    /// Who made it, by the name Discord shows.
+    pub creator: Option<String>,
+    /// When it was made, in Unix milliseconds, from its id.
+    pub created_ms: u64,
+}
+
+impl Webhook {
+    fn of(hook: &Value) -> Option<Self> {
+        let id = hook["id"].as_str()?.to_owned();
+        let url = hook["url"].as_str().map(str::to_owned).or_else(|| {
+            hook["token"]
+                .as_str()
+                .map(|token| format!("https://discord.com/api/webhooks/{id}/{token}"))
+        });
+        let user = &hook["user"];
+        Some(Self {
+            created_ms: id
+                .parse::<u64>()
+                .map(|id| (id >> 22) + 1_420_070_400_000)
+                .unwrap_or_default(),
+            name: hook["name"].as_str().unwrap_or_default().to_owned(),
+            channel: hook["channel_id"].as_str().unwrap_or_default().to_owned(),
+            kind: hook["type"]
+                .as_u64()
+                .and_then(|kind| u8::try_from(kind).ok())
+                .unwrap_or(1),
+            url,
+            creator: user["global_name"]
+                .as_str()
+                .or_else(|| user["username"].as_str())
+                .map(str::to_owned),
+            id,
+        })
+    }
+}
+
+/// An application to join a server, as Review Applications lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct JoinRequest {
+    pub id: String,
+    pub user_id: String,
+    /// The name Discord shows for them.
+    pub user: String,
+    /// When they applied, in Unix milliseconds.
+    pub created_ms: u64,
+    /// Their answers to the server's questions: each question and answer.
+    pub answers: Vec<(String, String)>,
+    pub rejection_reason: Option<String>,
+}
+
+impl JoinRequest {
+    fn of(request: &Value) -> Option<Self> {
+        let user = &request["user"];
+        let answers = request["form_responses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|field| {
+                let label = field["label"].as_str()?.to_owned();
+                let answer = match &field["response"] {
+                    Value::String(text) => text.clone(),
+                    Value::Number(index) => {
+                        let index = usize::try_from(index.as_u64()?).ok()?;
+                        field["choices"][index].as_str()?.to_owned()
+                    }
+                    _ => return None,
+                };
+                Some((label, answer))
+            })
+            .collect();
+        Some(Self {
+            id: request["id"].as_str()?.to_owned(),
+            user_id: request["user_id"]
+                .as_str()
+                .or_else(|| user["id"].as_str())?
+                .to_owned(),
+            user: user["global_name"]
+                .as_str()
+                .or_else(|| user["username"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            created_ms: request["created_at"]
+                .as_str()
+                .and_then(crate::message::iso_ms)
+                .unwrap_or_default(),
+            answers,
+            rejection_reason: request["rejection_reason"].as_str().map(str::to_owned),
+        })
+    }
+}
+
+/// A server's soundboard sound, as its settings' Soundboard lists it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GuildSound {
+    pub id: String,
+    pub name: String,
+    /// How loud it plays, from 0 to 1.
+    pub volume: f32,
+    /// Its emoji: a custom one's id and name, or a Unicode one's name.
+    pub emoji_id: Option<String>,
+    pub emoji_name: Option<String>,
+    /// Who added it: their id, and the name Discord shows.
+    pub user_id: Option<String>,
+    pub user: Option<String>,
+}
+
+impl GuildSound {
+    fn of(sound: &Value) -> Option<Self> {
+        let parsed = crate::soundboard::parse(sound)?;
+        let user = &sound["user"];
+        Some(Self {
+            id: parsed.id,
+            name: parsed.name,
+            volume: parsed.volume,
+            emoji_id: parsed.emoji_id,
+            emoji_name: parsed.emoji_name,
+            user_id: sound["user_id"]
+                .as_str()
+                .or_else(|| user["id"].as_str())
+                .map(str::to_owned),
+            user: user["global_name"]
+                .as_str()
+                .or_else(|| user["username"].as_str())
+                .map(str::to_owned),
+        })
+    }
+}
+
 /// What a channel's dialog edits; see [`Discord::channel_settings`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelSettings {
@@ -1000,6 +1140,8 @@ pub struct ChannelSettings {
     pub bitrate: u32,
     pub region: Option<String>,
     pub video_quality: u8,
+    /// `default_auto_archive_duration`, in minutes; 0 without one.
+    pub archive_after: u32,
 }
 
 /// A voice region a voice channel's Region Override may name, from
@@ -1038,6 +1180,10 @@ impl ChannelSettings {
                 .as_u64()
                 .and_then(|mode| u8::try_from(mode).ok())
                 .unwrap_or(1),
+            archive_after: channel["default_auto_archive_duration"]
+                .as_u64()
+                .and_then(|minutes| u32::try_from(minutes).ok())
+                .unwrap_or_default(),
         }
     }
 
@@ -1071,6 +1217,10 @@ impl ChannelSettings {
         }
         if self.video_quality != was.video_quality {
             body["video_quality_mode"] = json!(self.video_quality);
+        }
+        // None of its own stays none until one is chosen.
+        if self.archive_after != was.archive_after && self.archive_after != 0 {
+            body["default_auto_archive_duration"] = json!(self.archive_after);
         }
         body
     }
@@ -4286,6 +4436,138 @@ impl Discord {
         self.api.ban(guild, user, delete_seconds, reason).await
     }
 
+    /// A server's webhooks, as Integrations lists them, oldest first.
+    pub async fn webhooks(&self, guild: &str) -> Result<Vec<Webhook>> {
+        let answer = self.api.guild_webhooks(guild).await?;
+        let mut hooks: Vec<Webhook> = answer
+            .as_array()
+            .map(|hooks| hooks.iter().filter_map(Webhook::of).collect())
+            .unwrap_or_default();
+        hooks.sort_by_key(|hook| hook.id.parse::<u64>().unwrap_or_default());
+        Ok(hooks)
+    }
+
+    /// Makes a webhook named `name` posting in `channel`.
+    pub async fn create_webhook(&self, channel: &str, name: &str) -> Result<()> {
+        self.api.create_webhook(channel, name).await.map(drop)
+    }
+
+    /// Renames a webhook and sets the channel it posts in.
+    pub async fn edit_webhook(&self, webhook: &str, name: &str, channel: &str) -> Result<()> {
+        self.api
+            .edit_webhook(webhook, name, channel)
+            .await
+            .map(drop)
+    }
+
+    pub async fn delete_webhook(&self, webhook: &str) -> Result<()> {
+        self.api.delete_webhook(webhook).await
+    }
+
+    /// A server's applications to join with a status, newest first, and
+    /// how many it has.
+    pub async fn join_requests(
+        &self,
+        guild: &str,
+        status: &str,
+    ) -> Result<(Vec<JoinRequest>, u64)> {
+        let answer = self.api.join_requests(guild, status).await?;
+        let requests: Vec<JoinRequest> = answer["guild_join_requests"]
+            .as_array()
+            .map(|requests| requests.iter().filter_map(JoinRequest::of).collect())
+            .unwrap_or_default();
+        let total = answer["total"].as_u64().unwrap_or(requests.len() as u64);
+        Ok((requests, total))
+    }
+
+    /// Approves an application to join, or rejects it.
+    pub async fn act_on_join_request(
+        &self,
+        guild: &str,
+        request: &str,
+        approve: bool,
+    ) -> Result<()> {
+        let action = if approve { "APPROVED" } else { "REJECTED" };
+        self.api
+            .act_on_join_request(guild, request, action)
+            .await
+            .map(drop)
+    }
+
+    /// A server's soundboard sounds, oldest first.
+    pub async fn guild_sounds(&self, guild: &str) -> Result<Vec<GuildSound>> {
+        let answer = self.api.guild_sounds(guild).await?;
+        let mut sounds: Vec<GuildSound> = answer["items"]
+            .as_array()
+            .map(|sounds| sounds.iter().filter_map(GuildSound::of).collect())
+            .unwrap_or_default();
+        sounds.sort_by_key(|sound| sound.id.parse::<u64>().unwrap_or_default());
+        Ok(sounds)
+    }
+
+    /// Adds a sound (`sound` none, `file` its data URI) or changes one:
+    /// its name, volume from 0 to 1, and emoji, a Unicode one or none.
+    pub async fn save_guild_sound(
+        &self,
+        guild: &str,
+        sound: Option<&str>,
+        name: &str,
+        volume: f32,
+        emoji: Option<&str>,
+        file: Option<&str>,
+    ) -> Result<()> {
+        let mut body = json!({
+            "name": name,
+            "volume": volume,
+            "emoji_id": null,
+            "emoji_name": emoji,
+        });
+        if let Some(file) = file {
+            body["sound"] = Value::String(file.to_owned());
+        }
+        self.api
+            .save_guild_sound(guild, sound, &body)
+            .await
+            .map(drop)
+    }
+
+    pub async fn delete_guild_sound(&self, guild: &str, sound: &str) -> Result<()> {
+        self.api.delete_guild_sound(guild, sound).await
+    }
+
+    /// How many members a prune would kick; see
+    /// [`crate::api::Api::prune_count`].
+    pub async fn prune_count(&self, guild: &str, days: u8, roles: &[String]) -> Result<u64> {
+        let answer = self.api.prune_count(guild, days, roles).await?;
+        Ok(answer["pruned"].as_u64().unwrap_or_default())
+    }
+
+    /// Prunes members, and how many Discord kicked, if it says.
+    pub async fn prune(&self, guild: &str, days: u8, roles: &[String]) -> Result<Option<u64>> {
+        let answer = self.api.prune(guild, days, roles).await?;
+        Ok(answer["pruned"].as_u64())
+    }
+
+    /// Bans several members at once; the ids Discord banned.
+    pub async fn bulk_ban(
+        &self,
+        guild: &str,
+        users: &[String],
+        delete_seconds: u32,
+        reason: &str,
+    ) -> Result<Vec<String>> {
+        let answer = self
+            .api
+            .bulk_ban(guild, users, delete_seconds, reason)
+            .await?;
+        Ok(answer["banned_users"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect())
+    }
+
     /// Closes a DM; the DM list changes when Discord confirms it.
     pub async fn close_dm(&self, channel: &str) -> Result<()> {
         self.api.close_dm(channel).await
@@ -4349,8 +4631,11 @@ impl Discord {
         channel: &str,
         max_age: u32,
         max_uses: u32,
+        temporary: bool,
     ) -> Result<String> {
-        self.api.create_invite(channel, max_age, max_uses).await
+        self.api
+            .create_invite(channel, max_age, max_uses, temporary)
+            .await
     }
 
     /// Invites `user` to a server as Discord's Invite to Server does: makes
@@ -4593,6 +4878,7 @@ impl Discord {
                 "topic",
                 "nsfw",
                 "rate_limit_per_user",
+                "default_auto_archive_duration",
                 "bitrate",
                 "user_limit",
                 "rtc_region",
@@ -4605,6 +4891,9 @@ impl Discord {
             body["topic"] = json!(Some(settings.topic.as_str()).filter(|topic| !topic.is_empty()));
             body["rate_limit_per_user"] = json!(settings.slowmode);
             body["nsfw"] = json!(settings.nsfw);
+            if settings.archive_after != 0 {
+                body["default_auto_archive_duration"] = json!(settings.archive_after);
+            }
         }
         if let Some(parent) = parent.filter(|_| copy_of.is_none()) {
             body["parent_id"] = json!(parent);
@@ -4618,9 +4907,9 @@ impl Discord {
 
     /// Changes a channel's or category's settings from `was` to
     /// `settings`, sending only what changed, as Discord's client does:
-    /// its name, a text channel's topic, slowmode, age restriction and
-    /// type (0 text, 5 announcement), a voice channel's user limit,
-    /// bitrate, region and video quality.
+    /// its name, a text channel's topic, slowmode, age restriction, Hide
+    /// After Inactivity and type (0 text, 5 announcement), a voice
+    /// channel's user limit, bitrate, region and video quality.
     pub async fn edit_channel(
         &self,
         channel: &str,

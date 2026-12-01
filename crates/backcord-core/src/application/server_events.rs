@@ -8,7 +8,8 @@
 
 use super::*;
 use crate::chat::{
-    EventDraft, EventPerson, EventPreview, EventsAnswer, EventsCommand, Permission, ServerEvent,
+    EventDraft, EventPerson, EventPreview, EventRepeat, EventsAnswer, EventsCommand, Permission,
+    ServerEvent,
 };
 
 /// The longest an event's name, location and description may be, as
@@ -68,6 +69,8 @@ pub struct EventForm {
     /// A picture file chosen as its cover; whether it has one already.
     pub cover: Option<String>,
     pub has_cover: bool,
+    /// How it repeats, by its start's day.
+    pub repeat: EventRepeat,
 }
 
 /// What's done in the Events dialog.
@@ -105,6 +108,7 @@ pub enum EventField {
     EndDate(String),
     EndTime(String),
     Cover(Option<String>),
+    Repeat(EventRepeat),
 }
 
 impl EventsDialog {
@@ -431,6 +435,7 @@ fn form_of(event: &ServerEvent) -> EventForm {
         end_time,
         cover: None,
         has_cover: event.cover.is_some(),
+        repeat: event.repeat,
     }
 }
 
@@ -448,6 +453,27 @@ impl EventForm {
             EventField::EndDate(date) => self.end_date = date,
             EventField::EndTime(time) => self.end_time = time,
             EventField::Cover(cover) => self.cover = cover,
+            EventField::Repeat(repeat) => self.repeat = repeat,
+        }
+    }
+
+    /// Event Frequency's words for a repeat, in Discord's, by the start's
+    /// day as written (today's while it isn't a date).
+    pub fn repeat_words(&self, repeat: EventRepeat) -> String {
+        use chrono::Datelike;
+        let day = chrono::NaiveDate::parse_from_str(self.start_date.trim(), "%Y-%m-%d")
+            .unwrap_or_else(|_| chrono::Local::now().date_naive());
+        let weekday = day.format("%A");
+        let nth = ["first", "second", "third", "fourth", "fifth"][(day.day0() / 7) as usize];
+        match repeat {
+            EventRepeat::Never => "Does not repeat".into(),
+            EventRepeat::Weekly => format!("Weekly on {weekday}"),
+            EventRepeat::EveryOtherWeek => format!("Every other {weekday}"),
+            EventRepeat::Monthly => format!("Monthly on the {nth} {weekday}"),
+            EventRepeat::Yearly => format!("Annually on {}", day.format("%B %-d")),
+            EventRepeat::Daily => "Every day".into(),
+            EventRepeat::Weekdays => "Every weekday (Monday to Friday)".into(),
+            EventRepeat::Weekends => "Every weekend (Saturday and Sunday)".into(),
         }
     }
 
@@ -500,6 +526,7 @@ impl EventForm {
             start,
             end,
             cover: self.cover.clone(),
+            repeat: self.repeat,
         })
     }
 }

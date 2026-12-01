@@ -79,11 +79,15 @@ pub struct Dialogs {
     explore_shown: bool,
     /// Follow's open list: its server's (false) or its channel's (true).
     follow_open: Option<bool>,
+    /// Whether the event form's Event Frequency is open.
+    frequency: bool,
 }
 
 struct InviteChoice {
     age: usize,
     uses: usize,
+    /// Grant temporary membership.
+    temporary: bool,
     copied: Option<String>,
     /// What's typed in its search, and whether it shows the choices for a
     /// new link rather than the people.
@@ -100,6 +104,7 @@ struct ChannelDraft {
 pub enum Event {
     InviteAge(usize),
     InviteUses(usize),
+    InviteTemporary,
     InviteSearch(String),
     /// Edit invite link, or Cancel back from its choices.
     EditInvite,
@@ -159,6 +164,8 @@ pub enum Event {
     /// file and the one chosen, and copying an event's link.
     Events(backcord_core::application::EventsAction),
     PickCover,
+    /// Open or close the event form's Event Frequency.
+    Frequency,
     CoverPicked(Option<String>),
     CopyEventLink(String),
     /// Create a server: what's done in it, and choosing its icon.
@@ -273,6 +280,7 @@ impl Dialogs {
                 local.invite = Some(InviteChoice {
                     age: index(&INVITE_AGES, invite.max_age),
                     uses: index(&INVITE_USES, invite.max_uses),
+                    temporary: invite.temporary,
                     copied: None,
                     search: String::new(),
                     editing: false,
@@ -337,6 +345,12 @@ impl Dialogs {
                 }
                 return Task::none();
             }
+            Event::InviteTemporary => {
+                if let Some(invite) = &mut local.invite {
+                    invite.temporary = !invite.temporary;
+                }
+                return Task::none();
+            }
             Event::Copy(link) => {
                 if let Some(invite) = &mut local.invite {
                     invite.copied = Some(link.clone());
@@ -364,6 +378,7 @@ impl Dialogs {
                 Action::MakeInvite {
                     max_age: INVITE_AGES[invite.age],
                     max_uses: INVITE_USES[invite.uses],
+                    temporary: invite.temporary,
                 }
             }
             Event::CloseInvite => Action::CloseInvite,
@@ -506,7 +521,14 @@ impl Dialogs {
                 local.follow_open = (local.follow_open != Some(channel)).then_some(channel);
                 return Task::none();
             }
-            Event::Events(action) => Action::Events(action),
+            Event::Frequency => {
+                local.frequency = !local.frequency;
+                return Task::none();
+            }
+            Event::Events(action) => {
+                local.frequency = false;
+                Action::Events(action)
+            }
             Event::PickCover => {
                 return pick_picture("Copertina dell'evento", |picked| {
                     message(Event::CoverPicked(picked))
@@ -882,6 +904,15 @@ impl<'a> View<'a> {
             controls::choices_within(theme, &uses, choice.uses, CHOICES_WIDTH, |index| {
                 message(Event::InviteUses(index))
             }),
+            form::switch(
+                tr("Grant temporary membership"),
+                choice.temporary,
+                Some(message(Event::InviteTemporary)),
+            )
+            .description(tr(
+                "Temporary members are automatically kicked when they disconnect unless a role has been assigned",
+            ))
+            .view(self.cx.look),
         ];
         if let Some(error) = &invite.error {
             body.push(form::note_in(

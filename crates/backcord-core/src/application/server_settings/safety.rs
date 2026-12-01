@@ -1,8 +1,8 @@
 //! Safety Setup: what members must have done before they may talk, whose
 //! images Discord filters, and whether moderators need two-factor
-//! authentication. As in Discord's client, each choice is saved as it's
-//! made, without the bar: the first two with `PATCH /guilds/{id}`, the
-//! last with `POST /guilds/{id}/mfa`.
+//! authentication, and where Activity Alerts go. As in Discord's client,
+//! each choice is saved as it's made, without the bar: with `PATCH
+//! /guilds/{id}`, but the two-factor rule with `POST /guilds/{id}/mfa`.
 
 use crate::chat::{GuildSettings, ServerSettingsChange};
 
@@ -11,8 +11,11 @@ pub const HIGHEST_VERIFICATION: u8 = 4;
 /// The explicit content filter's widest, everyone's images.
 pub const FILTER_ALL: u8 = 2;
 
+/// The feature that turns a server's Activity Alerts off.
+const ALERTS_OFF: &str = "RAID_ALERTS_DISABLED";
+
 /// A choice on Safety Setup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SafetyChoice {
     /// 0 none to 4 a verified phone.
     Verification(u8),
@@ -20,6 +23,10 @@ pub enum SafetyChoice {
     ContentFilter(u8),
     /// Moderators need two-factor authentication.
     RequireMfa(bool),
+    /// Activity Alerts on or off; on takes a channel for them.
+    ActivityAlerts(bool),
+    /// The text channel Activity Alerts go to, by its Discord id.
+    AlertsChannel(String),
 }
 
 /// Who may change whether moderators need two-factor authentication, as
@@ -77,6 +84,23 @@ impl SafetyPage {
         }
     }
 
+    /// Whether Activity Alerts are on: they have a channel and the server
+    /// hasn't turned them off.
+    pub fn activity_alerts(&self) -> bool {
+        match self.choosing {
+            Some(SafetyChoice::ActivityAlerts(on)) => on,
+            _ => self.settings.safety_alerts_channel.is_some() && !self.settings.has(ALERTS_OFF),
+        }
+    }
+
+    /// The channel Activity Alerts go to, by its Discord id.
+    pub fn alerts_channel(&self) -> Option<&str> {
+        match &self.choosing {
+            Some(SafetyChoice::AlertsChannel(channel)) => Some(channel),
+            _ => self.settings.safety_alerts_channel.as_deref(),
+        }
+    }
+
     /// Whether Discord offers a verification level: a Community server
     /// can't have none.
     pub fn offers_verification(&self, level: u8) -> bool {
@@ -109,7 +133,7 @@ impl SafetyPage {
     /// What a choice sends, if Discord offers it and it changes anything.
     pub(super) fn choose(
         &self,
-        choice: SafetyChoice,
+        choice: &SafetyChoice,
         rule: MfaRule,
     ) -> Option<ServerSettingsChange> {
         let settings = &self.settings;
@@ -125,7 +149,7 @@ impl SafetyPage {
             verification_level,
             explicit_content_filter,
         };
-        match choice {
+        match *choice {
             SafetyChoice::Verification(level)
                 if self.offers_verification(level) && level != settings.verification_level =>
             {
@@ -140,6 +164,34 @@ impl SafetyPage {
                 if self.mfa_lock(rule).is_none() && on != (settings.mfa_level == 1) =>
             {
                 Some(ServerSettingsChange::MfaLevel(u8::from(on)))
+            }
+            // Turning them on takes a channel first, as Discord's client
+            // says: "Select a channel to turn on Activity Alerts."
+            SafetyChoice::ActivityAlerts(on)
+                if on != self.activity_alerts()
+                    && (!on || settings.safety_alerts_channel.is_some()) =>
+            {
+                let mut features: Vec<String> = settings
+                    .features
+                    .iter()
+                    .filter(|feature| *feature != ALERTS_OFF)
+                    .cloned()
+                    .collect();
+                if !on {
+                    features.push(ALERTS_OFF.to_owned());
+                }
+                Some(ServerSettingsChange::ActivityAlerts {
+                    features: Some(features),
+                    channel: None,
+                })
+            }
+            SafetyChoice::AlertsChannel(ref channel)
+                if settings.safety_alerts_channel.as_ref() != Some(channel) =>
+            {
+                Some(ServerSettingsChange::ActivityAlerts {
+                    features: None,
+                    channel: Some(channel.clone()),
+                })
             }
             _ => None,
         }
@@ -161,11 +213,11 @@ mod tests {
         assert!(!page.offers_verification(0) && page.offers_verification(4));
         assert!(!page.offers_filter(1) && page.offers_filter(2));
         assert!(
-            page.choose(SafetyChoice::Verification(0), MfaRule::May)
+            page.choose(&SafetyChoice::Verification(0), MfaRule::May)
                 .is_none()
         );
         assert!(matches!(
-            page.choose(SafetyChoice::Verification(3), MfaRule::May),
+            page.choose(&SafetyChoice::Verification(3), MfaRule::May),
             Some(ServerSettingsChange::Guild {
                 verification_level: Some(3),
                 explicit_content_filter: None,
@@ -175,13 +227,47 @@ mod tests {
     }
 
     #[test]
+    fn activity_alerts_take_a_channel_then_turn_on_and_off() {
+        let alerts = |change| match change {
+            Some(ServerSettingsChange::ActivityAlerts { features, channel }) => {
+                Some((features, channel))
+            }
+            _ => None,
+        };
+        let mut page = SafetyPage::new(GuildSettings {
+            features: vec!["COMMUNITY".into()],
+            ..Default::default()
+        });
+        assert!(!page.activity_alerts());
+        let on = SafetyChoice::ActivityAlerts(true);
+        assert!(page.choose(&on, MfaRule::May).is_none());
+        assert_eq!(
+            alerts(page.choose(&SafetyChoice::AlertsChannel("7".into()), MfaRule::May)),
+            Some((None, Some("7".into())))
+        );
+        page.settings.safety_alerts_channel = Some("7".into());
+        page.settings.features.push(ALERTS_OFF.into());
+        assert!(!page.activity_alerts());
+        assert_eq!(
+            alerts(page.choose(&on, MfaRule::May)),
+            Some((Some(vec!["COMMUNITY".into()]), None))
+        );
+        page.settings.features.pop();
+        assert!(page.activity_alerts() && page.choose(&on, MfaRule::May).is_none());
+        assert_eq!(
+            alerts(page.choose(&SafetyChoice::ActivityAlerts(false), MfaRule::May)),
+            Some((Some(vec!["COMMUNITY".into(), ALERTS_OFF.into()]), None))
+        );
+    }
+
+    #[test]
     fn only_an_owner_with_2fa_changes_whether_moderators_need_it() {
         let mut page = SafetyPage::new(GuildSettings::default());
         let on = SafetyChoice::RequireMfa(true);
-        assert!(page.choose(on, MfaRule::NotOwner).is_none());
-        assert!(page.choose(on, MfaRule::OwnerWithoutMfa).is_none());
+        assert!(page.choose(&on, MfaRule::NotOwner).is_none());
+        assert!(page.choose(&on, MfaRule::OwnerWithoutMfa).is_none());
         assert!(matches!(
-            page.choose(on, MfaRule::May),
+            page.choose(&on, MfaRule::May),
             Some(ServerSettingsChange::MfaLevel(1))
         ));
         page.settings.mfa_level = 1;

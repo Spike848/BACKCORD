@@ -178,8 +178,12 @@ impl Application {
             return None;
         };
         let (server, _, _) = self.discord_place(place)?;
-        (discord::server_id(&server.id) == settings.server)
-            .then(|| page.members.iter().find(|member| member.person.id == user))?
+        (discord::server_id(&server.id) == settings.server).then(|| {
+            page.members
+                .iter()
+                .chain(&page.selected)
+                .find(|member| member.person.id == user)
+        })?
     }
 
     /// Whether someone's menu in `place` is a Discord server member's.

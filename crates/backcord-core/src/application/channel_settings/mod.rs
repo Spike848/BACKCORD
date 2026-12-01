@@ -83,6 +83,8 @@ pub enum ChannelInput {
     Bitrate(u32),
     Region(Option<String>),
     VideoQuality(u8),
+    /// Hide After Inactivity, in minutes, one of [`places::ARCHIVE_AFTER`].
+    ArchiveAfter(u32),
     /// Shows a role's or member's overwrite, by its id.
     Select(String),
     /// Sets a permission, by its bit number, in the shown overwrite.
@@ -605,6 +607,13 @@ impl Application {
                     && places::SLOWMODES.contains(&seconds)
                 {
                     draft.slowmode = seconds;
+                }
+            }
+            ChannelInput::ArchiveAfter(minutes) => {
+                if let Some((_, draft)) = &mut screen.overview
+                    && places::ARCHIVE_AFTER.contains(&minutes)
+                {
+                    draft.archive_after = minutes;
                 }
             }
             ChannelInput::Nsfw(on) => {

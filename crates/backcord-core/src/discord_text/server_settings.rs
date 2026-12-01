@@ -17,8 +17,8 @@ use super::{
     *,
 };
 use crate::chat::{
-    Ban, BansAction, GuildSettings, MfaMethod, RoleMember, ServerPicture, ServerProfile,
-    ServerSettingsChange, ServerSettingsPage, SettingsSection,
+    ApplicationStatus, Ban, BansAction, GuildSettings, MfaMethod, RoleMember, ServerPicture,
+    ServerProfile, ServerSettingsChange, ServerSettingsPage, SettingsSection,
 };
 
 /// A server icon as Discord's client crops it, and its preview at the
@@ -171,6 +171,24 @@ pub(super) fn command(
                             (_, Err(error)) => Err(error),
                         }
                     }
+                    SettingsSection::Webhooks => discord.webhooks(&guild).await.map(|hooks| {
+                        ServerSettingsPage::Webhooks(
+                            hooks.into_iter().map(super::people::webhook).collect(),
+                        )
+                    }),
+                    SettingsSection::Applications => {
+                        super::people::join_requests(&discord, &guild, ApplicationStatus::Pending)
+                            .await
+                            .map(|(requests, total)| ServerSettingsPage::Applications {
+                                requests,
+                                total,
+                            })
+                    }
+                    SettingsSection::Soundboard => {
+                        super::expressions::guild_sounds(&discord, &guild)
+                            .await
+                            .map(ServerSettingsPage::Soundboard)
+                    }
                     SettingsSection::Bans => discord
                         .bans(&guild, None)
                         .await
@@ -246,6 +264,20 @@ pub(super) fn command(
                     }
                     ServerSettingsChange::Roles { positions, role } => {
                         super::roles::save(&discord, &guild, positions, role).await
+                    }
+                    ServerSettingsChange::ActivityAlerts { features, channel } => {
+                        let mut body = Map::new();
+                        if let Some(features) = features {
+                            body.insert("features".into(), features.into());
+                        }
+                        if let Some(channel) = channel {
+                            body.insert("safety_alerts_channel_id".into(), channel.into());
+                        }
+                        let body = Value::Object(body);
+                        discord
+                            .stepping_up(|| discord.save_guild_settings(&guild, &body))
+                            .await
+                            .map(|settings| ServerSettingsPage::Guild(guild_settings(settings)))
                     }
                     ServerSettingsChange::MfaLevel(level) => discord
                         .stepping_up(|| discord.set_mfa_level(&guild, level))
@@ -395,6 +427,7 @@ pub(super) fn guild_settings(settings: DiscordSettings) -> GuildSettings {
         invites_paused_until: settings.invites_paused_until,
         dms_paused_until: settings.dms_paused_until,
         extra_emoji_slots: settings.extra_emoji_slots,
+        safety_alerts_channel: settings.safety_alerts_channel,
     }
 }
 

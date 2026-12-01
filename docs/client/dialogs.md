@@ -62,7 +62,8 @@ Escape closes it.
   server) each with Invite, which sends them the link in a DM and turns to
   Sent, then the link with Copy (Copied once copied), how long it lasts
   and how often it works, and Edit invite link, which turns the dialog to
-  Expire after and Max number of uses, starting from the link's, with
+  Expire after, Max number of uses and the Grant temporary membership
+  switch with Discord's explanation, starting from the link's, with
   Cancel and Generate a new link. Every word is in the Italian table, and
   the title wraps rather than runs out of the dialog.
 - Create Your Server, from the rail's button or a clicked `discord.new`
@@ -75,8 +76,8 @@ Escape closes it.
   (`server_dialogs/events.rs`): a card per event, its cover the only
   picture, with Interested, "N interested" (Who's interested, with
   avatars), Share, and Edit, Start or End, Cancel and Delete for those who
-  may; Create Event's form, every field the core's, Upload Image for the
-  cover; and a question before deleting. Escape closes it.
+  may; Create Event's form, every field the core's, Event Frequency a
+  dropdown worded by the core, Upload Image for the cover; and a question before deleting. Escape closes it.
 - Join a Server, from Create Your Server or a clicked invite link: the
   field (Join's alone; Enter finds the invite), the server once found
   with its icon and who is online, how joining goes (looking up, joining,
