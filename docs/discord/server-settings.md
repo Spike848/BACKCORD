@@ -254,13 +254,56 @@ asks again, three times at most. With no match the page says "No members
 match these search results."; a refused search shows nothing new, as in
 Discord's client.
 
-The page holds the members fetched, and only the page shown has rows and
-asks for avatars.
+Filters over the list narrow the search, as Discord's do, each change
+searching again from the start: Member Since and Joined Discord, one of
+All, Past 1 hr, 24 hrs, 7 days, 2 weeks, 4 weeks or 3 months, sent as
+`and_query.guild_joined_at` and an `and_query.user_id` range from the id
+Discord made then; Join Method, with Manage Server, any of Discord's
+methods as `join_source_type`; Roles, all of those ticked, as
+`role_ids.and_query`; and Signals, any of them, in
+`or_query.safety_signals` (a timeout or unusual DMs still running, spam,
+a quarantined name). Clear takes them all away.
 
-Left out, as with the rest of the plan's: the date, role, signal and join
-method filters, Prune, selecting members to ban several at once, the mod
-view, the count of members who joined since the page opened, and Show
-Members In Channel List.
+Each row has a box, and the headings' box selects the page, up to 200
+members at once (Discord's bulk ban's limit); "Select 200 or fewer
+members" says when more are asked for. Select by List opens "Select
+Members by List": up to 200 ids or usernames, split at commas, spaces and
+new lines; Find Members looks ids up ten at a time with `user_id` and
+each name with `usernames`, keeping only an exact username, display name
+or nickname, and says "Found 3 members. Not matched: bob (no member
+found)", "(not a member of this server)" or "(matches more than one
+member)"; Select adds those found. While members are selected, a bar
+says how many, with Edit Roles (Manage Roles), Timeout and Remove Timeout
+(Time Out Members), Kick and Ban Members, and the X letting them go. Each
+opens Discord's dialog: "Kick 3 members?" with its note and a reason;
+"Timeout 3 members" with a length and a reason; "Remove timeout from 3
+members?"; "Ban 3 members?" with Discord's preset reasons (Suspicious or
+spam account, Compromised or hacked account, Breaking server rules, or
+Other, written), which it needs ("Ban reason must be provided"), and the
+message history to delete; "Edit roles for 3 members", with the roles to
+add and those to remove, each with how many of them hold it, up to 10.
+Only those this account may act on, as each one's own menu decides, are
+sent; with none, "There are no actionable members". A member's own Ban,
+from their menu, offers the same three presets over its reason, each
+filling it.
+
+A ban goes as one `POST /guilds/{id}/bulk-ban`, `{user_ids,
+delete_message_seconds}` with the reason in the audit log header, which
+answers with `banned_users` and `failed_users`; the rest go one member at
+a time as their menus send them, roles added with `PATCH
+/guilds/{id}/roles/{role}/members` thirty at a time and removed with
+`DELETE .../members/{user}/roles/{role}`, each confirmed with
+[two-factor authentication](#two-factor-authentication) where Discord
+asks. The page then says what came of it in Discord's words, "Kicked 3
+members, 1 failed" or "Kick failed", lets the selection go and searches
+again.
+
+The page holds the members fetched and those selected, and only the page
+shown has rows and asks for avatars.
+
+Left out, as with the rest of the plan's: Prune, the mod view, the count
+of members who joined since the page opened, a custom date range and the
+invite-code search in Join Method, and Show Members In Channel List.
 
 ## Invites
 

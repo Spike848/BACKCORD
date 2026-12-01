@@ -134,17 +134,18 @@ pub use server_events::{
 pub use server_settings::{
     ADD_MEMBERS_LIMIT, AFK_TIMEOUTS, AUDIT_ACTIONS, AUDIT_PAGE, AUTOMOD_PRESETS, AUTOMOD_TIMEOUTS,
     AddMembers, AuditInput, AuditKind, AuditLine, AuditLogPage, AuditRow, AuditSpan, AuditWords,
-    AutomodForm, AutomodInput, AutomodPage, AutomodText, BANS_BATCH, BANS_PER_PAGE, BOOSTED,
-    BanInput, BansPage, BoostPage, DEFAULT_ROLE_COLOR, DESCRIPTION_LIMIT, DeleteAsk,
-    EMOJI_NAME_LIMIT, EmojiInput, EmojiPage, EmojiUpload, EngagementPage, ExpressionRules,
-    FILTER_ALL, HIGHEST_VERIFICATION, InviteInput, InvitesPage, LEVEL_BOOSTS, MEMBER_PAGE_SIZES,
-    MEMBER_SORTS, MEMBERS_CHUNK, MemberInput, MembersPage, MfaRule, Ownership, OwnershipInput,
-    PAUSE_HOURS, Page as SettingsPage, PermissionGroup, PermissionInfo, PermissionLock,
-    ProfilePage, ROLE_COLORS, ROLE_NAME_LIMIT, ROLE_PERMISSIONS, RoleConfirm, RoleDraft, RoleInput,
-    RoleLock, RoleRules, RoleTab, RolesPage, SETUP_TIPS, STICKER_DESCRIPTION_LIMIT,
-    STICKER_NAME_LIMIT, SafetyChoice, SafetyPage, SecurityDraft, ServerSettings, SettingsChoice,
-    SettingsText, SettingsToggle, StickerCard, StickerDraft, StickerInput, StickersPage,
-    TransferAsk, WELCOME, WELCOME_STICKER, emoji_name,
+    AutomodForm, AutomodInput, AutomodPage, AutomodText, BAN_REASONS, BANS_BATCH, BANS_PER_PAGE,
+    BOOSTED, BULK_ROLES_LIMIT, BanInput, BansPage, BoostPage, BulkDialog, BulkKind,
+    DEFAULT_ROLE_COLOR, DESCRIPTION_LIMIT, DeleteAsk, EMOJI_NAME_LIMIT, EmojiInput, EmojiPage,
+    EmojiUpload, EngagementPage, ExpressionRules, FILTER_ALL, HIGHEST_VERIFICATION, InviteInput,
+    InvitesPage, LEVEL_BOOSTS, ListDialog, MEMBER_DATES, MEMBER_JOIN_METHODS, MEMBER_PAGE_SIZES,
+    MEMBER_SIGNALS, MEMBER_SORTS, MEMBERS_CHUNK, MemberFilters, MemberInput, MembersPage, MfaRule,
+    Ownership, OwnershipInput, PAUSE_HOURS, Page as SettingsPage, PermissionGroup, PermissionInfo,
+    PermissionLock, ProfilePage, ROLE_COLORS, ROLE_NAME_LIMIT, ROLE_PERMISSIONS, RoleConfirm,
+    RoleDraft, RoleInput, RoleLock, RoleRules, RoleTab, RolesPage, SELECT_LIMIT, SETUP_TIPS,
+    STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT, SafetyChoice, SafetyPage, SecurityDraft,
+    ServerSettings, SettingsChoice, SettingsText, SettingsToggle, StickerCard, StickerDraft,
+    StickerInput, StickersPage, TransferAsk, WELCOME, WELCOME_STICKER, emoji_name, list_entries,
 };
 pub use slash::{CommandDraft, CommandRow, OptionDraft};
 pub use stage::{CallStage, STAGE_TOPIC_LIMIT, StageInput, StageRole, StageState, TopicEditor};
@@ -5807,6 +5808,13 @@ impl Application {
                 result,
             } => return self.members_found(server, query, result),
             Event::MembersIndexing { server, query } => self.members_indexing(server, query),
+            Event::MembersBulkDone {
+                server,
+                action,
+                succeeded,
+                failed,
+            } => return self.members_bulk_done(server, action, succeeded, failed),
+            Event::MembersListed { server, result } => self.members_listed(server, result),
             Event::InvitesLoaded { server, result } => self.invites_loaded(server, result),
             Event::InviteRevoked {
                 server,

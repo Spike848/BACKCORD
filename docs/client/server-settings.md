@@ -54,8 +54,15 @@ dialog over the page, then the settings.
   timed out with what's left, spam, quarantined) as icons with tips. A
   click opens the member's profile over the settings, More Options and a
   right click their menu; Escape closes either before the settings, and
-  the composer under them doesn't take the keys back. The footer: the
-  page size, how many in all, and the pager.
+  the composer under them doesn't take the keys back. Over the headings,
+  the filters as dropdowns (`selection.rs`): Member Since and Joined
+  Discord one time each, Join Method, Roles and Signals ticking several
+  and staying open while ticked, and Clear; a box begins each row and the
+  headings, and with members selected a bar over the headings holds how
+  many and Discord's actions, each opening its dialog over the settings,
+  as Select by List's does; Escape closes them first. What the last
+  action came to shows over the list. The footer: the page size, how many
+  in all, and the pager.
 - Invites: Pause or Enable Invites (Security Actions: how long, invites,
   DMs, Save once changed), Create Invite Link (the invite dialog), and
   the invites with their inviter, code, uses, a countdown read each

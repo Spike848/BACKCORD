@@ -499,6 +499,36 @@ impl<'a> View<'a> {
                 .on_submit(Message::Person(Event::Answer)),
             );
         }
+        // A ban's reason: Discord's presets fill the field, which takes any
+        // other.
+        if dialog.ask == PersonAsk::Ban {
+            let mut reasons = column![
+                text(backcord_iced_kit::i18n::tr("Reason for ban"))
+                    .size(12)
+                    .font(BOLD)
+                    .color(theme.muted)
+            ]
+            .spacing(2);
+            let presets = &backcord_core::application::BAN_REASONS;
+            for reason in &presets[..presets.len() - 1] {
+                let words = backcord_iced_kit::i18n::tr(reason);
+                reasons = reasons.push(self.cx.look.menu_item(
+                    Item {
+                        picture: None,
+                        label: words.into(),
+                        icon: None,
+                        danger: false,
+                        slot: false,
+                        disabled: false,
+                        subtitle: None,
+                        check: crate::controls::Check::Box(self.s.text == words),
+                    },
+                    Light::Pointer,
+                    Message::Person(Event::Text(words.to_owned())),
+                ));
+            }
+            body = body.push(reasons);
+        }
         let loading = dialog.text.is_none();
         if !prompt.field.is_empty() {
             let placeholder = if loading {

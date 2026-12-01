@@ -2531,6 +2531,25 @@ impl Api {
         self.empty(audit_reason(request, reason)).await
     }
 
+    /// Bans several members at once, as Members' selection does, deleting
+    /// what they wrote in the last `delete_seconds`: Discord answers with
+    /// `banned_users` and `failed_users`, and refuses when it bans none.
+    pub async fn bulk_ban(
+        &self,
+        guild: &str,
+        users: &[String],
+        delete_seconds: u32,
+        reason: &str,
+    ) -> Result<Value> {
+        let path = format!("/guilds/{guild}/bulk-ban");
+        let body = json!({
+            "user_ids": users,
+            "delete_message_seconds": delete_seconds.min(MAX_BAN_DELETE),
+        });
+        let request = with_json(self.request(Method::POST, &path), &body);
+        self.json(audit_reason(request, reason)).await
+    }
+
     /// Makes an invite to a server's channel that lasts `max_age` seconds,
     /// 0 for good, and works `max_uses` times, 0 for any number, as
     /// Discord's invite dialog asks; its code.

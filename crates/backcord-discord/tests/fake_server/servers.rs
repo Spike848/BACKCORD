@@ -1102,6 +1102,28 @@ async fn lists_members_and_invites_as_discords_client_does() {
     )
     .await;
     assert_eq!(names(&found), ["bob", "carol"]);
+    // Members' filters: those who joined since Carol did, and by their
+    // join method.
+    let (all, _) = search(json!({"or_query": {}, "and_query": {}, "limit": 250})).await;
+    let (found, _) = search(json!({"or_query": {}, "and_query": {
+        "guild_joined_at": {"range": {"gte": all[1].joined_at}}}, "limit": 250}))
+    .await;
+    assert_eq!(names(&found), ["dave", "carol"]);
+    let (found, _) = search(json!({"or_query": {}, "and_query": {
+        "join_source_type": {"or_query": [1, 2]}}, "limit": 250}))
+    .await;
+    assert!(found.is_empty(), "{:?}", names(&found));
+    // Banning several at once: those Discord may ban, and the rest it
+    // refuses; none at all is an error.
+    let dave = all[0].user.id.clone();
+    let bob = all[3].user.id.clone();
+    let banned = discord
+        .bulk_ban(guild, &[dave.clone(), bob], 0, "raid")
+        .await
+        .unwrap();
+    assert_eq!(banned, std::slice::from_ref(&dave));
+    assert!(discord.bulk_ban(guild, &[dave], 0, "").await.is_err());
+    post_control(server, "/_control/members-reset", "");
     // A chunk at a time, after the last member of the one before.
     post_control(server, "/_control/members", r#"{"count": 260}"#);
     let (first, total) = search(json!({"or_query": {}, "and_query": {}, "limit": 250})).await;

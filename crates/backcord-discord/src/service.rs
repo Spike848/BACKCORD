@@ -4105,6 +4105,26 @@ impl Discord {
         self.api.ban(guild, user, delete_seconds, reason).await
     }
 
+    /// Bans several members at once; the ids Discord banned.
+    pub async fn bulk_ban(
+        &self,
+        guild: &str,
+        users: &[String],
+        delete_seconds: u32,
+        reason: &str,
+    ) -> Result<Vec<String>> {
+        let answer = self
+            .api
+            .bulk_ban(guild, users, delete_seconds, reason)
+            .await?;
+        Ok(answer["banned_users"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect())
+    }
+
     /// Closes a DM; the DM list changes when Discord confirms it.
     pub async fn close_dm(&self, channel: &str) -> Result<()> {
         self.api.close_dm(channel).await

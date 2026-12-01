@@ -19,6 +19,7 @@ mod ownership;
 pub(crate) mod people;
 mod profile;
 pub(crate) mod roles;
+mod selection;
 
 use std::path::PathBuf;
 
@@ -58,6 +59,13 @@ pub enum Drop {
     AuditAction,
     MembersSort,
     MembersPage,
+    MembersJoined,
+    MembersAge,
+    MembersJoin,
+    MembersRoles,
+    MembersSignals,
+    BulkTime,
+    BulkHistory,
     InviteAge,
     InviteUses,
     PauseHours,
@@ -260,7 +268,15 @@ impl Screen {
             }
             Event::RoleLocal(event) => return self.roles_local(event, cx),
             Event::Member(input) => {
-                self.open = None;
+                // A filter's list stays open while its boxes are ticked.
+                if !matches!(
+                    input,
+                    MemberInput::FilterRole(_)
+                        | MemberInput::FilterJoin(_)
+                        | MemberInput::FilterSignal(_)
+                ) {
+                    self.open = None;
+                }
                 Action::Members(input)
             }
             Event::MemberLocal(event) => return self.members_local(event, cx),
@@ -352,6 +368,12 @@ fn dialog_cancel(core: Option<&ServerSettings>) -> Option<Event> {
             if page.deleting.is_some() || page.form.is_some() || page.picking =>
         {
             Some(Event::Automod(AutomodInput::Cancel))
+        }
+        SettingsPage::Members(page) if page.bulk.is_some() => {
+            Some(Event::Member(MemberInput::BulkCancel))
+        }
+        SettingsPage::Members(page) if page.list.is_some() => {
+            Some(Event::Member(MemberInput::ListCancel))
         }
         SettingsPage::Invites(page) if page.security.is_some() => {
             Some(Event::Invite(InviteInput::CloseSecurity))
@@ -456,6 +478,7 @@ impl<'a> View<'a> {
             Some(SettingsPage::Bans(page)) => dialogs.extend(self.ban_dialog(core, page)),
             Some(SettingsPage::AutoMod(page)) => dialogs.extend(self.automod_dialog(page)),
             Some(SettingsPage::Invites(page)) => dialogs.extend(self.security_dialog(page, screen)),
+            Some(SettingsPage::Members(page)) => dialogs.extend(self.members_dialogs(core, page)),
             Some(SettingsPage::Emoji(page)) => dialogs.extend(self.emoji_dialog(page)),
             Some(SettingsPage::Stickers(page)) => dialogs.extend(self.sticker_dialog(core, page)),
             _ => {}

@@ -399,27 +399,44 @@ impl<'a> View<'a> {
             .width(Length::Fill),
             search,
             sort,
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Select by List"),
+                Kind::Plain,
+                Some(member(MemberInput::ListOpen)),
+            ),
         ]
         .spacing(12)
         .align_y(Alignment::Center);
-        let headings = columns(
+        let mut cells = vec![super::selection::tick(
+            self,
+            page.page_selected(),
+            member(MemberInput::SelectPage),
+        )];
+        cells.extend(
             MEMBER_COLUMNS
                 .iter()
                 .enumerate()
                 .filter(|(index, _)| *index != JOIN_COLUMN || join_method)
                 .map(|(_, (words, share))| {
                     heading(theme, backcord_iced_kit::i18n::tr(words), 11, *share)
-                })
-                .collect(),
-            Space::new().width(BUTTON).into(),
+                }),
         );
+        let headings = columns(cells, Space::new().width(BUTTON).into());
         let mut parts = column![
             form::title(theme, backcord_iced_kit::i18n::tr("Server Members")),
             head,
-            headings
+            self.member_filters(core, page),
         ]
         .spacing(form::GAP)
         .height(Length::Fill);
+        if let Some(notice) = &page.notice {
+            parts = parts.push(super::selection::notice(self, notice));
+        }
+        if !page.selected.is_empty() {
+            parts = parts.push(self.selection_bar(core, page));
+        }
+        parts = parts.push(headings);
         if page.indexing {
             parts = parts.push(form::note(
                 theme,
@@ -457,7 +474,13 @@ impl<'a> View<'a> {
                     crate::app::key(&listed.person.id),
                     index as f32 * ROW,
                     ROW,
-                    self.listed_member_row(listed, &roles, join_method, now),
+                    self.listed_member_row(
+                        listed,
+                        &roles,
+                        join_method,
+                        now,
+                        page.is_selected(&listed.person.id),
+                    ),
                 );
             }
             parts = parts.push(
@@ -479,6 +502,7 @@ impl<'a> View<'a> {
         roles: &[ServerRole],
         join_method: bool,
         now: u64,
+        selected: bool,
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let person = &listed.person;
@@ -503,6 +527,11 @@ impl<'a> View<'a> {
             .parse::<u64>()
             .map_or(now, |id| (id >> 22) + DISCORD_EPOCH);
         let mut cells = vec![
+            super::selection::tick(
+                self,
+                selected,
+                member(MemberInput::Select(person.id.clone())),
+            ),
             container(
                 row![
                     moderation::face(self.cx, &person.avatar, &person.name, MEMBER_AVATAR),

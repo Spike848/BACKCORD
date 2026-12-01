@@ -6851,7 +6851,39 @@ async function api(req: Request, path: string, origin: string): Promise<Response
 // Manage Nicknames allows. POST /_control/members with `{"count": n}`
 // adds n members who joined by invite, 0 taking them away again, and
 // `{"indexing": true}` has the next search answer 202 while Discord
-// "indexes" the server.
+// "indexes" the server. Its filters, as the page sends them: `role_ids`
+// (all of them), `guild_joined_at` and `user_id` ranges, `join_source_type`,
+// and `or_query.safety_signals`' timeouts.
+  // Members' bulk ban: POST /guilds/{id}/bulk-ban bans each of `user_ids`
+  // as PUT .../bans/{user} does, with Ban Members and Manage Server, and
+  // answers with `banned_users` and `failed_users`; banning none is 500000.
+  if ((m = path.match(/^\/guilds\/(\d+)\/bulk-ban$/)) && method === "POST") {
+    if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
+    if (!aliceMay(2) || !aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    const body: any = await req.json().catch(() => ({}));
+    const banned: string[] = [];
+    const failed: string[] = [];
+    for (const id of (body.user_ids ?? []).map(String)) {
+      // One already banned fails, as Discord's does.
+      if (bans.has(id)) {
+        failed.push(id);
+        continue;
+      }
+      const one = `/guilds/${GUILD}/bans/${id}`;
+      const answer = await api(
+        new Request(`http://fake${one}`, {
+          method: "PUT",
+          headers: req.headers,
+          body: JSON.stringify({ delete_message_seconds: body.delete_message_seconds ?? 0 }),
+        }),
+        one,
+        origin,
+      );
+      (answer.ok ? banned : failed).push(id);
+    }
+    if (banned.length === 0) return json({ message: "Failed to ban users", code: 500000 }, 400);
+    return json({ banned_users: banned, failed_users: failed });
+  }
   if ((m = path.match(/^\/guilds\/(\d+)\/members-search$/)) && method === "POST") {
     if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
     if (![1, 2, 5, 27, 28, 40].some((bit) => aliceMay(bit))) {
@@ -6870,6 +6902,19 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         .some((name) => name && names.some((prefix) => name.toLowerCase().startsWith(prefix)));
       // Both, as `and_query` has it, each any of its terms.
       return (names.length === 0 || named) && (ids.length === 0 || ids.includes(user.id));
+    }).filter(({ user, joined, source }) => {
+      const roles: string[] = and.role_ids?.and_query ?? [];
+      const held = memberRoles.get(user.id) ?? [];
+      const joinedSince = and.guild_joined_at?.range?.gte;
+      const idSince = and.user_id?.range?.gte;
+      const methods: number[] = and.join_source_type?.or_query ?? [];
+      const timedOut = body.or_query?.safety_signals?.communication_disabled_until?.range?.gte;
+      const until = timeouts.get(user.id);
+      return roles.every((role) => held.includes(role)) &&
+        (joinedSince === undefined || joined >= Number(joinedSince)) &&
+        (idSince === undefined || BigInt(user.id) >= BigInt(idSince)) &&
+        (methods.length === 0 || methods.includes(source[0])) &&
+        (timedOut === undefined || (until !== undefined && Date.parse(until) >= Number(timedOut)));
     });
     const sort = Number(body.sort) || 1;
     const order = (a: { user: User; joined: number }, b: { user: User; joined: number }) => {

@@ -4167,6 +4167,19 @@ pub enum DiscordCommand {
         server: String,
         query: MembersQuery,
     },
+    /// Do something to several members at once, as Members' selection
+    /// does; [`Event::MembersBulkDone`] follows.
+    MembersBulk {
+        server: String,
+        users: Vec<String>,
+        action: BulkAction,
+    },
+    /// Find the members a list names, by id or username, as Select by
+    /// List does; [`Event::MembersListed`] follows.
+    MembersByList {
+        server: String,
+        entries: Vec<String>,
+    },
     /// What Invites asks of Discord; [`Event::InvitesLoaded`],
     /// [`Event::InviteRevoked`] or [`Event::ServerPaused`] follows.
     Invites {
@@ -4249,6 +4262,79 @@ pub struct MembersQuery {
     pub sort: u8,
     pub after: Option<(u64, String)>,
     pub limit: usize,
+    /// Members' filters, as Discord's client sends them with the search.
+    pub filter: Box<MembersFilter>,
+}
+
+/// Members' filters, as Discord's client puts them in its search's
+/// `and_query` and `or_query`: the roles members hold (all of them), when
+/// they joined the server or Discord, how they joined, and Discord's
+/// safety signals (any of them). Times are Unix milliseconds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MembersFilter {
+    pub roles: Vec<String>,
+    /// Joined the server at this time or later.
+    pub joined_since: Option<u64>,
+    /// Joined Discord at this time or later.
+    pub created_since: Option<u64>,
+    /// Discord's `join_source_type`s.
+    pub join_methods: Vec<u8>,
+    pub signals: Vec<MemberSignal>,
+    /// When the search was made, from which a timeout or unusual DMs
+    /// still count.
+    pub now: u64,
+}
+
+impl MembersFilter {
+    pub fn is_empty(&self) -> bool {
+        self.roles.is_empty()
+            && self.joined_since.is_none()
+            && self.created_since.is_none()
+            && self.join_methods.is_empty()
+            && self.signals.is_empty()
+    }
+}
+
+/// One of Discord's safety signals on a member, which Members filters by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MemberSignal {
+    UnusualDms,
+    TimedOut,
+    Spammer,
+    Quarantined,
+}
+
+/// What Members does to the members selected, all at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BulkAction {
+    /// Ban them with Discord's bulk ban, deleting what they wrote in the
+    /// last `delete_seconds`.
+    Ban {
+        delete_seconds: u32,
+        reason: String,
+    },
+    Kick {
+        reason: String,
+    },
+    /// Time them out until then, in Unix milliseconds.
+    Timeout {
+        until_ms: u64,
+        reason: String,
+    },
+    RemoveTimeout,
+    /// Give them these roles and take these away.
+    Roles {
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+}
+
+/// What Select by List found: the members, and each entry it didn't
+/// match, in Discord's words ("bob (no member found)").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberLookup {
+    pub found: Vec<ListedMember>,
+    pub unmatched: Vec<String>,
 }
 
 impl MembersQuery {
@@ -5940,6 +6026,19 @@ pub enum Event {
     MembersIndexing {
         server: String,
         query: MembersQuery,
+    },
+    /// How many of [`DiscordCommand::MembersBulk`]'s members Discord took
+    /// it for, and how many it refused.
+    MembersBulkDone {
+        server: String,
+        action: BulkAction,
+        succeeded: usize,
+        failed: usize,
+    },
+    /// What [`DiscordCommand::MembersByList`] found, or why not.
+    MembersListed {
+        server: String,
+        result: Result<MemberLookup, String>,
     },
     /// A server's invites again, or why not.
     InvitesLoaded {
