@@ -107,7 +107,15 @@ Escape cancels.
 Over the field typed in last (`suggest.rs`), an `@` or `#` word suggests
 the people, roles and channels the core finds, and a `:name` word of two
 letters or more the emoji whose names hold it, a server's own first
-(`backcord_core::emoji`), and a `<t:` word Discord's timestamp formats
+(`backcord_core::emoji`), and in the composer, once Chat's "Show stickers
+in autocomplete results" is on (Discord's
+`include_stickers_in_autocomplete`, off unless set, kept in the account's
+settings), up to four stickers under "Stickers matching" the word, those
+whose names start with it first (`Application::sticker_suggestions`): the
+open server's, another server's with Nitro where external stickers are
+allowed, and Discord's packs, Lottie ones left out. Taking a sticker sends
+it at once and takes the word out of the draft
+(`Action::SendSuggestedSticker`). A `<t:` word Discord's timestamp formats
 ("Time formats", or "Time formats for" the seconds typed after it): Short
 and Long Time, Short and Long Date, Short and Long Date/Time and Relative
 Time, each shown as it will read, for the seconds typed or now. Taking one

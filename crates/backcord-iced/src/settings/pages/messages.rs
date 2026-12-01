@@ -149,6 +149,26 @@ impl<'a> Page<'a> {
                 prefs.reply_ping.unwrap_or(true),
                 Pref::ReplyPing,
             ),
+            {
+                // Discord keeps it in the account's settings.
+                let on = self.cx.state.discord_privacy.stickers_in_autocomplete;
+                switch(
+                    backcord_iced_kit::i18n::tr("Show stickers in autocomplete results"),
+                    on,
+                    self.linked().then(|| {
+                        Message::Settings(crate::settings::Event::Privacy(
+                            super::privacy::PrivacyEvent::Change(
+                                backcord_core::chat::PrivacyChange::StickersInAutocomplete(!on),
+                            ),
+                        ))
+                    }),
+                )
+                .description(backcord_iced_kit::i18n::tr(
+                    "Typing :word in the message box suggests the stickers named for it too, to send at once.",
+                ))
+                .locked(backcord_iced_kit::i18n::tr("Link a Discord account first."))
+                .view(self.cx.look)
+            },
             self.flip(
                 backcord_iced_kit::i18n::tr("Mark messages read on Discord"),
                 backcord_iced_kit::i18n::tr(

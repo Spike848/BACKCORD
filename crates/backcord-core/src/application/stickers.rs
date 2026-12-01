@@ -34,6 +34,10 @@ pub struct StickerUse {
 /// How many stickers Frequently Used offers, as Discord's client does.
 pub const FREQUENT_STICKERS: usize = 8;
 
+/// Discord's `format_type` for a Lottie sticker, which has no picture.
+#[cfg(feature = "discord")]
+const LOTTIE: u64 = 3;
+
 /// A server's own stickers, by its id.
 #[derive(Clone, Debug, Default)]
 pub struct ServerStickers {
@@ -595,6 +599,105 @@ impl Application {
             ))),
         }
         effects
+    }
+
+    /// The stickers the composer's `:word` suggests, at most `most`, as
+    /// Discord's autocomplete lists them under "Stickers matching" once Chat's
+    /// "Show stickers in autocomplete results" is on: those this account may
+    /// send in the open room (the open server's, another's with Nitro where
+    /// external stickers are allowed, and Discord's packs) whose names start
+    /// with `word`, then those whose names hold it. Lottie stickers, which
+    /// have no picture to show, are left out.
+    pub fn sticker_suggestions(&self, word: &str, most: usize) -> Vec<Sticker> {
+        #[cfg(feature = "discord")]
+        {
+            let word = word.trim().to_lowercase();
+            if word.is_empty()
+                || !self.state.discord_privacy.stickers_in_autocomplete
+                || !self.state.can_pick_stickers()
+            {
+                return vec![];
+            }
+            let mut found: Vec<(bool, Sticker)> = self
+                .sendable_stickers()
+                .into_iter()
+                .filter_map(|sticker| {
+                    let name = sticker.name.to_lowercase();
+                    let starts = name.starts_with(&word);
+                    (starts || name.contains(&word)).then_some((!starts, sticker))
+                })
+                .collect();
+            found.sort_by_key(|found| found.0);
+            found
+                .into_iter()
+                .map(|(_, sticker)| sticker)
+                .take(most)
+                .collect()
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = (word, most);
+            vec![]
+        }
+    }
+
+    /// Every sticker this account may send in the open room as it is,
+    /// picker or not: the open server's, every other server's with Nitro
+    /// where external stickers are allowed, and Discord's packs.
+    #[cfg(feature = "discord")]
+    fn sendable_stickers(&self) -> Vec<Sticker> {
+        let here = self.state.selected.as_deref().and_then(room_server);
+        let others = self.discord_nitro() && self.may_use_external(Permission::UseExternalStickers);
+        let mut seen = HashSet::new();
+        self.snapshot_stickers()
+            .into_iter()
+            .filter(|(id, _, _)| others || here.as_deref() == Some(id.as_str()))
+            .flat_map(|(_, _, stickers)| stickers)
+            .chain(
+                self.state
+                    .stickers
+                    .packs
+                    .iter()
+                    .flat_map(|pack| pack.stickers.iter().cloned()),
+            )
+            .filter(|sticker| sticker.format != LOTTIE && seen.insert(sticker.id.clone()))
+            .collect()
+    }
+
+    /// A sticker the composer's suggestions offered, chosen: sent as a
+    /// message of its own in the open room, as Discord's autocomplete
+    /// sends it, and counted for Frequently Used. One this account may no
+    /// longer send there goes nowhere.
+    pub(super) fn send_suggested_sticker(&mut self, id: String) -> Vec<Effect> {
+        #[cfg(feature = "discord")]
+        {
+            let Some(room) = self.state.selected.clone() else {
+                return vec![];
+            };
+            if !self.state.can_pick_stickers() {
+                return vec![];
+            }
+            let Some(sticker) = self
+                .sendable_stickers()
+                .into_iter()
+                .find(|sticker| sticker.id == id)
+            else {
+                return vec![];
+            };
+            let uses = &mut self.state.stickers.uses;
+            match uses.iter_mut().find(|used| used.sticker.id == sticker.id) {
+                Some(used) => used.uses = used.uses.saturating_add(1),
+                None => uses.push(StickerUse { sticker, uses: 1 }),
+            }
+            vec![Effect::Backend(Command::Discord(
+                DiscordCommand::SendSticker { room, id },
+            ))]
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = id;
+            vec![]
+        }
     }
 
     /// The search field changed.

@@ -2376,6 +2376,9 @@ pub enum Action {
     WantedPictures(Vec<String>),
     /// Keep a sticker among the favorites, or let it go, by its id.
     FavoriteSticker(String),
+    /// Send a sticker the composer's `:word` suggested, by its id
+    /// (`Application::sticker_suggestions`).
+    SendSuggestedSticker(String),
     /// Open a message's Reactions window, by item, on the reaction `key`,
     /// or the one most reacted with.
     ShowReactions {
@@ -4732,6 +4735,7 @@ impl Application {
             Action::StickersShown(shown) => self.stickers_shown(shown),
             Action::SearchStickers(query) => self.search_stickers(query),
             Action::PickSticker(id) => self.pick_sticker(id),
+            Action::SendSuggestedSticker(id) => self.send_suggested_sticker(id),
             Action::FavoriteSticker(id) => self.favorite_sticker(id),
             Action::FavoriteEmoji(key) => self.favorite_emoji(key),
             Action::WantedPictures(urls) => self.wanted_pictures(urls),

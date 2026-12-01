@@ -568,6 +568,78 @@ fn server_icons_are_fetched_ahead_once_for_the_pickers_rails() {
     assert!(!asked(&again, &icon));
 }
 
+/// Chat's "Show stickers in autocomplete results" on, a `:word` suggests
+/// the stickers this account may send here, those starting with it first,
+/// Lottie ones left out; one chosen is sent and counted.
+#[test]
+#[cfg(feature = "discord")]
+fn stickers_named_for_a_word_are_suggested_once_discord_says_so() {
+    use backcord_discord::ready::{Channel, Server};
+    use backcord_discord::stickers::Sticker;
+    use std::sync::Arc;
+    let sticker = |id: &str, name: &str, format: u64| Sticker {
+        id: id.into(),
+        name: name.into(),
+        format,
+        unavailable: false,
+    };
+    let mut app = connected();
+    app.apply(discord_event(backcord_discord::service::Snapshot {
+        status: backcord_discord::service::Status::Online,
+        servers: vec![MarkedServer::from(Server {
+            id: "10".into(),
+            name: "Test".into(),
+            text_channels: vec![Channel {
+                id: "21".into(),
+                name: "general".into(),
+                ..Default::default()
+            }],
+            stickers: Arc::new(vec![
+                sticker("5", "Big wave", 1),
+                sticker("6", "Wave", 1),
+                sticker("7", "Wavy lottie", 3),
+                sticker("8", "Cat", 1),
+            ]),
+            ..Default::default()
+        })],
+        ..Default::default()
+    }));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom("discord:10:21".into()));
+    app.apply(Event::Timeline {
+        room: "discord:10:21".into(),
+        messages: timeline(vec![]),
+    });
+    assert!(
+        app.sticker_suggestions("wav", 4).is_empty(),
+        "off unless Discord's setting is on"
+    );
+    app.state.discord_privacy = Arc::new(crate::chat::Privacy {
+        stickers_in_autocomplete: true,
+        ..Default::default()
+    });
+    let names = |app: &Application, word: &str| {
+        app.sticker_suggestions(word, 4)
+            .into_iter()
+            .map(|sticker| sticker.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&app, "wav"), ["Wave", "Big wave"]);
+    assert_eq!(names(&app, "cat"), ["Cat"]);
+    let sent = app.dispatch(Action::SendSuggestedSticker("6".into()));
+    assert!(matches!(
+        sent.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::SendSticker { room, id }))]
+            if room == "discord:10:21" && id == "6"
+    ));
+    assert_eq!(app.state.stickers.uses[0].uses, 1);
+    // A Lottie one, which isn't offered, isn't sent either.
+    assert!(
+        app.dispatch(Action::SendSuggestedSticker("7".into()))
+            .is_empty()
+    );
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn the_sticker_picker_opens_sends_and_lists_the_servers_stickers() {

@@ -528,6 +528,8 @@ Members use the color of the highest role they have on this list. Drag roles to 
 Members will be restricted to sending one message and creating one thread per this interval, unless they have Bypass Slowmode, Manage Channel or Manage Messages permissions.	I membri potranno inviare un solo messaggio e creare un solo thread per ogni intervallo, a meno che non abbiano i permessi Ignora slowmode, Gestisci canale o Gestisci messaggi.
 Mention	Menziona
 Mention people you reply to	Menziona le persone a cui rispondi
+Show stickers in autocomplete results	Mostra gli sticker nei risultati del completamento automatico
+Typing :word in the message box suggests the stickers named for it too, to send at once.	Scrivendo :parola nel campo del messaggio vengono suggeriti anche gli sticker con quel nome, da inviare subito.
 Mention the person you reply to	Menziona la persona a cui rispondi
 Mentions	Menzioni
 Filter	Filtra
@@ -1940,6 +1942,7 @@ Up to {}	Fino a {}
 Search {}	Cerca in {}
 CHANNELS	CANALI
 EMOJI MATCHING :{}	EMOJI CORRISPONDENTI A :{}
+STICKERS MATCHING {}	STICKER CORRISPONDENTI A {}
 Stop covering {}	Togli lo spoiler da {}
 Mark {} as a spoiler	Segna {} come spoiler
 less than a minute	meno di un minuto
