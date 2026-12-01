@@ -580,3 +580,43 @@ fn a_privacy_change_shows_at_once_and_goes_back_if_refused() {
         Some("Couldn't change your privacy settings: Discord said no.")
     );
 }
+
+#[test]
+#[cfg(feature = "discord")]
+fn a_friend_request_that_comes_notifies_with_its_sender() {
+    use backcord_discord::service::{FriendRequest, Snapshot, Status};
+    let mut app = Application::default();
+    let snapshot = |requests: Vec<FriendRequest>| Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        friend_requests: requests.into(),
+        ..Default::default()
+    };
+    let request = |id: &str, spam: bool| FriendRequest {
+        user_id: id.into(),
+        name: format!("User {id}"),
+        username: None,
+        avatar: String::new(),
+        incoming: true,
+        spam,
+    };
+    let alerts = |effects: Vec<Effect>| -> Vec<chat::Alert> {
+        effects
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Notify(alert) => Some(alert),
+                _ => None,
+            })
+            .collect()
+    };
+    // Those READY lists don't.
+    assert!(alerts(app.apply(discord_event(snapshot(vec![request("2", false)])))).is_empty());
+    let shown = alerts(app.apply(discord_event(snapshot(vec![
+        request("2", false),
+        request("3", false),
+        request("4", true),
+    ]))));
+    assert_eq!(shown.len(), 1, "the new one, not spam");
+    assert_eq!(shown[0].friend.as_deref(), Some("3"));
+    assert_eq!(shown[0].title, "User 3");
+}

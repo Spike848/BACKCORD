@@ -141,6 +141,7 @@ impl Application {
             call: false,
             mention: false,
             relationship: true,
+            friend: None,
         }
     }
 

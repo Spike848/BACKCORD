@@ -429,6 +429,20 @@ impl App {
                 self.client.dispatch(Action::OpenChat(room));
                 Task::batch([open, closed, self.sync()])
             }
+            // Answered from the notification, the window stays as it is.
+            Heard::Replied { room, text } => {
+                self.client
+                    .dispatch(Action::ReplyFromNotification { room, text });
+                self.sync()
+            }
+            Heard::FriendRequest { user, accept } => {
+                self.client.dispatch(if accept {
+                    Action::Befriend(user)
+                } else {
+                    Action::RemoveFriendRequest(user)
+                });
+                self.sync()
+            }
             Heard::Launched { token, link } => {
                 tracing::info!("BACKCORD started again; showing the window");
                 if let Some(link) = link {
@@ -720,7 +734,8 @@ impl App {
     fn alert(&self, alert: Alert) -> Task<Message> {
         // Relationship Notifier's come in English, and tell of what shows
         // nowhere else but the inbox, so they notify in front too.
-        let alert = if alert.relationship {
+        // So does a friend request's.
+        let alert = if alert.relationship || alert.friend.is_some() {
             Alert {
                 body: backcord_iced_kit::i18n::t(&alert.body),
                 ..alert

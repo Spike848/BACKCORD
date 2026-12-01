@@ -192,6 +192,7 @@ impl Application {
                         call: true,
                         mention: false,
                         relationship: false,
+                        friend: None,
                     }));
                 }
             }
@@ -604,7 +605,35 @@ impl Application {
                 started_ms: playing.started_ms,
             });
         }
+        let mut requested = Vec::new();
         if changed(|a, b| Arc::ptr_eq(&a.friend_requests, &b.friend_requests)) {
+            // A request that comes while BACKCORD runs notifies, as on
+            // Discord, with Accept and Ignore; not those READY lists.
+            if earlier.is_some() && !self.state.do_not_disturb() {
+                requested = snapshot
+                    .friend_requests
+                    .iter()
+                    .filter(|request| request.incoming && !request.spam)
+                    .filter(|request| {
+                        !self
+                            .state
+                            .friend_requests
+                            .iter()
+                            .any(|known| known.id == request.user_id)
+                    })
+                    .map(|request| chat::Alert {
+                        room: String::new(),
+                        title: request.name.clone(),
+                        body: "Sent a friend request.".into(),
+                        picture: self.state.pictures.get(&request.avatar).cloned(),
+                        call: false,
+                        mention: false,
+                        relationship: false,
+                        friend: Some(request.user_id.clone()),
+                    })
+                    .map(Effect::Notify)
+                    .collect();
+            }
             self.state.friend_requests = snapshot
                 .friend_requests
                 .iter()
@@ -657,6 +686,7 @@ impl Application {
         let watched = self.watch_relationships(&snapshot);
         self.discord = Some(snapshot);
         let mut effects = self.list_discord();
+        effects.extend(requested);
         effects.extend(watched);
         self.refresh_browse();
         effects.extend(self.follow_server_settings());

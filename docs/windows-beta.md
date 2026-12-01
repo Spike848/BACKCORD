@@ -201,7 +201,11 @@ plays its own sounds.
 Clicking a toast while BACKCORD runs opens its conversation, through the toast's
 `Activated` event, for the last 20 shown: as many as the notification center
 keeps of an app's. BACKCORD registers no COM activator, so a toast clicked after
-it quit doesn't start it.
+it quit doesn't start it. A message's toast has a text input and Reply, a
+friend request's Accept and Ignore, all `activationType="foreground"`: the same
+`Activated` event brings the button's `Arguments` and the input's text
+(`ToastActivatedEventArgs::UserInput`), so they too work while BACKCORD runs.
+Not tried on real Windows yet.
 
 Wine has no toast service: BACKCORD logs `starting toasts: 0x80040154` (class
 not registered) as it starts and goes on without notifications. The app ID's

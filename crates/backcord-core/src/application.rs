@@ -2217,6 +2217,12 @@ pub enum Action {
     ShowProfilePanel(bool),
     /// Ignore a Discord user's friend request, or cancel this account's.
     RemoveFriendRequest(String),
+    /// Send a message in a conversation from its notification's reply
+    /// field, without opening it.
+    ReplyFromNotification {
+        room: String,
+        text: String,
+    },
     /// Pin a DM to the top of the DM list, or unpin it.
     Pin {
         room: String,
@@ -4542,6 +4548,12 @@ impl Application {
                 }
                 _ => vec![],
             },
+            Action::ReplyFromNotification { room, text } => {
+                if text.trim().is_empty() {
+                    return vec![];
+                }
+                self.send_text_in(room, text)
+            }
             Action::Pin { room, pinned } => self.pin(room, pinned),
             Action::SetDmFolders(folders) => {
                 self.state.dm_folders = folders;
@@ -5423,6 +5435,7 @@ impl Application {
             call: false,
             mention,
             relationship: false,
+            friend: None,
         }
     }
 

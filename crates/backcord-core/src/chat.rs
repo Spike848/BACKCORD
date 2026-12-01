@@ -6808,6 +6808,9 @@ pub struct Alert {
     /// [`crate::relationship_alerts`] tells. The window translates its
     /// English body, and shows it while BACKCORD is in front too.
     pub relationship: bool,
+    /// A friend request someone sent this account, by their user id: its
+    /// notification offers Accept and Ignore.
+    pub friend: Option<String>,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

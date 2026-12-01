@@ -33,6 +33,16 @@ pub enum Heard {
     Tray(TrayChoice),
     /// A notification was clicked: its conversation, or [`ABOUT`].
     Opened(String),
+    /// A notification's reply field sent: its conversation and the words.
+    Replied {
+        room: String,
+        text: String,
+    },
+    /// A friend request's notification: Accept, or Ignore.
+    FriendRequest {
+        user: String,
+        accept: bool,
+    },
     /// BACKCORD was started again on this folder: the desktop's activation
     /// token for that start, and the link it brought.
     Launched {
