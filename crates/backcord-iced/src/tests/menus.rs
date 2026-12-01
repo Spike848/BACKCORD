@@ -148,6 +148,7 @@ fn a_servers_menu_shows_and_changes_its_notifications() {
             "Mute server",
             "Notification settings",
             "Hide muted channels",
+            "Privacy Settings",
             "Edit server profile",
             "More",
             "Leave server",
@@ -223,11 +224,47 @@ fn a_servers_menu_shows_and_changes_its_notifications() {
         labels(&app),
         [
             "Notification settings",
+            "Privacy Settings",
             "Edit server profile",
             "Hide muted channels",
             "Leave server",
             "My Permissions"
         ]
+    );
+
+    // Its Privacy Settings, ticked as the account's settings say; a box
+    // turned over changes them for the server.
+    open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    assert_eq!(
+        submenu(&app, "Privacy Settings"),
+        [
+            ("Direct Messages".into(), Check::Box(true)),
+            ("Activity Status".into(), Check::Box(true)),
+            ("Activity Joining".into(), Check::Box(true)),
+        ]
+    );
+    let privacy = index(&app, "Privacy Settings");
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(privacy)));
+    let _ = app.update(Message::Menu(crate::menus::Event::SubChoose(0)));
+    let sent: Vec<_> = std::mem::take(&mut app.client.sent)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Discord(DiscordCommand::Privacy(change)) => Some(change),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [backcord_core::chat::PrivacyChange::DmsIn {
+            server: "10".into(),
+            allowed: false
+        }]
+    );
+    open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    assert_eq!(
+        submenu(&app, "Privacy Settings")[0],
+        ("Direct Messages".into(), Check::Box(false)),
+        "it shows at once"
     );
 }
 
@@ -296,7 +333,7 @@ fn a_submenu_opens_beside_its_row_and_follows_the_keys() {
         "its first row level with the row: {first:?} {row:?}"
     );
     // The pointer onto another row closes it.
-    let _ = app.update(Message::Menu(crate::menus::Event::Light(5)));
+    let _ = app.update(Message::Menu(crate::menus::Event::Light(6)));
     assert_eq!(app.win.menu.as_ref().and_then(|menu| menu.sub), None);
 
     // In a window too short for it the menu scrolls, and says how far...

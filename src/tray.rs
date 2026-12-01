@@ -1,7 +1,8 @@
 //! BACKCORD's icon in the system tray, which keeps BACKCORD running with its window
 //! closed: a StatusNotifierItem on Linux, on the session bus BACKCORD is given,
 //! and a notification-area icon on Windows. Clicking it opens the window; its
-//! menu opens BACKCORD, leaves a call and quits.
+//! menu, as Discord's, opens BACKCORD, sets the status, toggles Mute and
+//! Deafen, opens Settings, leaves a call and quits.
 
 use std::cell::Cell;
 
@@ -35,15 +36,38 @@ pub enum Choice {
     Quit,
     /// A tray came or went, which decides what closing the window does.
     Available,
+    Mute,
+    Deafen,
+    Settings,
+    Status(Status),
 }
 
 /// What the icon and its menu show.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Shown {
-    /// A mention or a DM waits unread: the icon has a dot.
-    pub unread: bool,
-    /// In a call: the menu offers Disconnect.
-    pub call: bool,
+pub use backcord_iced::TrayShown as Shown;
+/// The statuses the menu sets.
+pub use backcord_iced::TrayStatus as Status;
+
+/// The menu's rows, top to bottom, for what `shown` says: a label, the
+/// choice and whether it's ticked, or `None` for a separator. Labels are in
+/// the language BACKCORD shows.
+fn menu(shown: Shown) -> Vec<Option<(&'static str, Choice, bool)>> {
+    let tr = backcord_iced::tr;
+    let mut rows = vec![Some((tr("Open BACKCORD"), Choice::Open, false)), None];
+    if let Some(status) = shown.status {
+        rows.extend(
+            Status::ALL.map(|each| Some((each.label(), Choice::Status(each), each == status))),
+        );
+        rows.push(None);
+    }
+    rows.push(Some((tr("Mute"), Choice::Mute, shown.muted)));
+    rows.push(Some((tr("Deafen"), Choice::Deafen, shown.deafened)));
+    if shown.call {
+        rows.push(Some((tr("Disconnect"), Choice::Disconnect, false)));
+    }
+    rows.push(Some((tr("Settings"), Choice::Settings, false)));
+    rows.push(None);
+    rows.push(Some((tr("Quit"), Choice::Quit, false)));
+    rows
 }
 
 /// Where the tray's choices go. It runs off the window's event loop, so it
@@ -140,7 +164,10 @@ mod linux {
         mpsc,
     };
 
-    use ksni::{MenuItem, menu::StandardItem};
+    use ksni::{
+        MenuItem,
+        menu::{CheckmarkItem, StandardItem},
+    };
 
     use super::{Choice, Shown};
 
@@ -279,21 +306,33 @@ mod linux {
         }
 
         fn menu(&self) -> Vec<MenuItem<Self>> {
-            let item = |label: &str, choice| {
-                StandardItem {
-                    label: label.into(),
-                    activate: Box::new(move |item: &mut Self| choose(&item.chosen, choice)),
-                    ..Default::default()
-                }
-                .into()
-            };
-            let mut menu = vec![item("Open BACKCORD", Choice::Open)];
-            if self.shown.call {
-                menu.push(item("Disconnect", Choice::Disconnect));
-            }
-            menu.push(MenuItem::Separator);
-            menu.push(item("Quit", Choice::Quit));
-            menu
+            super::menu(self.shown)
+                .into_iter()
+                .map(|row| match row {
+                    None => MenuItem::Separator,
+                    Some((label, choice, ticked)) => {
+                        let activate =
+                            Box::new(move |item: &mut Self| choose(&item.chosen, choice));
+                        match choice {
+                            Choice::Mute | Choice::Deafen => CheckmarkItem {
+                                label: label.into(),
+                                checked: ticked,
+                                activate,
+                                ..Default::default()
+                            }
+                            .into(),
+                            _ => StandardItem {
+                                label: label.into(),
+                                icon_name: if ticked { "object-select-symbolic" } else { "" }
+                                    .into(),
+                                activate,
+                                ..Default::default()
+                            }
+                            .into(),
+                        }
+                    }
+                })
+                .collect()
         }
 
         fn watcher_online(&self) {
@@ -328,10 +367,11 @@ mod windows {
                 WindowsAndMessaging::{
                     AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
                     DestroyIcon, DestroyMenu, DestroyWindow, GetCursorPos, GetSystemMetrics, HICON,
-                    MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassW, RegisterWindowMessageW,
-                    SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem, TPM_NONOTIFY,
-                    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU,
-                    WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_OVERLAPPED,
+                    MF_CHECKED, MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassW,
+                    RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem,
+                    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
+                    WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_USER, WNDCLASSW,
+                    WS_OVERLAPPED,
                 },
             },
         },
@@ -345,9 +385,9 @@ mod windows {
     /// Keyboard selection, which the shell sends as `NIN_SELECT` and `NIN_KEYSELECT`.
     const NIN_SELECT: u32 = WM_USER;
     const NIN_KEYSELECT: u32 = WM_USER + 1;
-    const OPEN: usize = 1;
-    const DISCONNECT: usize = 2;
-    const QUIT: usize = 3;
+    /// A menu row's id: its place among the rows, after 0, which
+    /// `TrackPopupMenu` returns for nothing picked.
+    const FIRST: usize = 1;
 
     thread_local! {
         /// What the hidden window's procedure needs: the tray runs on the UI
@@ -541,18 +581,27 @@ mod windows {
 
     /// The icon's menu, at the pointer.
     fn menu(window: HWND) {
-        let call = ICON.with_borrow(|icon| icon.as_ref().is_some_and(|icon| icon.shown.call));
+        let shown = ICON.with_borrow(|icon| icon.as_ref().map(|icon| icon.shown));
+        let rows = super::menu(shown.unwrap_or_default());
         // SAFETY: the menu is made, shown and destroyed here, for a window of
-        // this thread.
+        // this thread; each label lives across its call.
         let picked = unsafe {
             let menu = CreatePopupMenu();
-            AppendMenuW(menu, MF_STRING, OPEN, w!("Open BACKCORD"));
-            if call {
-                AppendMenuW(menu, MF_STRING, DISCONNECT, w!("Disconnect"));
+            for (place, row) in rows.iter().enumerate() {
+                match row {
+                    None => AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null()),
+                    Some((label, _, ticked)) => {
+                        let label: Vec<u16> = label.encode_utf16().chain([0]).collect();
+                        let flags = if *ticked {
+                            MF_STRING | MF_CHECKED
+                        } else {
+                            MF_STRING
+                        };
+                        AppendMenuW(menu, flags, FIRST + place, label.as_ptr())
+                    }
+                };
             }
-            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            AppendMenuW(menu, MF_STRING, QUIT, w!("Quit"));
-            SetMenuDefaultItem(menu, OPEN as u32, 0);
+            SetMenuDefaultItem(menu, FIRST as u32, 0);
             let mut at = POINT { x: 0, y: 0 };
             GetCursorPos(&mut at);
             // Without this the menu stays open when clicking elsewhere.
@@ -570,11 +619,8 @@ mod windows {
             DestroyMenu(menu);
             picked as usize
         };
-        match picked {
-            OPEN => choose(Choice::Open),
-            DISCONNECT => choose(Choice::Disconnect),
-            QUIT => choose(Choice::Quit),
-            _ => {}
+        if let Some(Some((_, choice, _))) = picked.checked_sub(FIRST).and_then(|at| rows.get(at)) {
+            choose(*choice);
         }
     }
 }
@@ -600,6 +646,42 @@ mod none {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_menu_offers_the_status_and_ticks_mute_and_deafen() {
+        use super::{Choice, Shown, Status};
+        let picked = |shown| -> Vec<Choice> {
+            super::menu(shown)
+                .into_iter()
+                .flatten()
+                .map(|(_, choice, _)| choice)
+                .collect()
+        };
+        assert_eq!(
+            picked(Shown::default()),
+            [
+                Choice::Open,
+                Choice::Mute,
+                Choice::Deafen,
+                Choice::Settings,
+                Choice::Quit
+            ]
+        );
+        let rows = super::menu(Shown {
+            call: true,
+            muted: true,
+            status: Some(Status::Idle),
+            ..Shown::default()
+        });
+        let ticked: Vec<Choice> = rows
+            .iter()
+            .flatten()
+            .filter(|row| row.2)
+            .map(|row| row.1)
+            .collect();
+        assert_eq!(ticked, [Choice::Status(Status::Idle), Choice::Mute]);
+        assert!(rows.iter().flatten().any(|row| row.1 == Choice::Disconnect));
+    }
+
     #[test]
     fn the_logo_is_drawn_and_unread_adds_a_red_dot() {
         let plain = super::logo(32, false).unwrap();

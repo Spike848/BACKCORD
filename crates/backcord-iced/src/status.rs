@@ -38,6 +38,16 @@ const DIALOG: f32 = 460.0;
 pub const FIELD: &str = "status-text";
 /// What Clear After offers, as minutes where it's a time.
 const CLEAR: [&str; 5] = ["Never", "30 min", "1 hour", "4 hours", "Today"];
+/// How long Idle, Do Not Disturb and Invisible last, as Discord's status
+/// menu offers: minutes, or none for Forever.
+const DURATIONS: [(&str, Option<u64>); 6] = [
+    ("For 15 Minutes", Some(15)),
+    ("For 1 Hour", Some(60)),
+    ("For 8 Hours", Some(8 * 60)),
+    ("For 24 Hours", Some(24 * 60)),
+    ("For 3 Days", Some(3 * 24 * 60)),
+    ("Forever", None),
+];
 /// Discord's statuses: its key, name and what it means.
 const STATUSES: [(&str, &str, &str); 4] = [
     ("online", "Online", ""),
@@ -58,6 +68,10 @@ pub enum Event {
     /// The status row: its choices show or go.
     Expand,
     Choose(&'static str),
+    /// A status's chevron: how long it lasts shows, or goes.
+    Durations(&'static str),
+    /// A status for a while, in minutes, or Forever with none.
+    ChooseFor(&'static str, Option<u64>),
     EditProfile,
     CustomStatus,
     CopyId,
@@ -89,6 +103,8 @@ fn message(event: Event) -> Message {
 #[derive(Default)]
 pub struct AccountPopover {
     expanded: bool,
+    /// The status whose durations show.
+    durations: Option<&'static str>,
     /// Switch Accounts' list shows.
     accounts: bool,
 }
@@ -131,6 +147,19 @@ impl Status {
             Event::Choose(status) => {
                 self.popover = None;
                 cx.dispatch(Action::SetStatus(status.to_owned()));
+            }
+            Event::Durations(status) => {
+                if let Some(popover) = &mut self.popover {
+                    popover.durations = (popover.durations != Some(status)).then_some(status);
+                }
+                return Task::none();
+            }
+            Event::ChooseFor(status, minutes) => {
+                self.popover = None;
+                cx.dispatch(match minutes {
+                    Some(minutes) => Action::SetStatusFor(status.to_owned(), minutes),
+                    None => Action::SetStatus(status.to_owned()),
+                });
             }
             Event::EditProfile => {
                 self.popover = None;
@@ -306,7 +335,13 @@ impl<'a> View<'a> {
                     backcord_iced_kit::i18n::tr(name),
                     backcord_iced_kit::i18n::tr(note),
                     key == status,
+                    popover.durations == Some(key),
                 ));
+                if popover.durations == Some(key) {
+                    for (label, minutes) in DURATIONS {
+                        options = options.push(self.duration_option(key, label, minutes));
+                    }
+                }
             }
             first = first.push(options);
         }
@@ -608,22 +643,27 @@ impl<'a> View<'a> {
         if let Some(dot) = self.cx.mark(Mark::Dot(presence(status), rgb(theme.raised))) {
             line = line.push(Pic::square(dot, 16.0));
         }
-        line = line
-            .push(
-                text(name)
-                    .size(16)
-                    .color(theme.secondary)
-                    .width(Length::Fill),
-            )
-            .push(self.cx.look.glyph(
-                if expanded {
-                    Icon::ChevronDown
-                } else {
-                    Icon::ChevronRight
-                },
-                16,
-                theme.muted,
-            ));
+        let mut words = column![text(name).size(16).color(theme.secondary)]
+            .spacing(2)
+            .width(Length::Fill);
+        if let Some(until) = self.cx.state.discord_status_until {
+            let when =
+                crate::place_menus::until(until / 1000, self.cx.layout.prefs.twelve_hour_clock);
+            words = words.push(
+                text(backcord_iced_kit::i18n::t(format!("Until {when}")))
+                    .size(12)
+                    .color(theme.muted),
+            );
+        }
+        line = line.push(words).push(self.cx.look.glyph(
+            if expanded {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            },
+            16,
+            theme.muted,
+        ));
         let active = theme.active;
         button(
             container(line)
@@ -631,7 +671,11 @@ impl<'a> View<'a> {
                 .align_y(Alignment::Center),
         )
         .padding([0, 8])
-        .height(ROW)
+        .height(if self.cx.state.discord_status_until.is_some() {
+            ROW + 12.0
+        } else {
+            ROW
+        })
         .width(Length::Fill)
         .on_press(message(Event::Expand))
         .style(controls::lit_style(None, active, 4.0))
@@ -646,6 +690,7 @@ impl<'a> View<'a> {
         name: &'a str,
         note: &'a str,
         checked: bool,
+        durations: bool,
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let mut words = column![
@@ -668,12 +713,62 @@ impl<'a> View<'a> {
             line = line.push(self.cx.look.glyph(Icon::Check, 16, theme.accent));
         }
         let active = theme.active;
-        button(line)
+        let chosen = button(line)
             .padding([6, 8])
             .width(Length::Fill)
             .on_press(message(Event::Choose(key)))
-            .style(controls::lit_style(None, active, 4.0))
+            .style(controls::lit_style(None, active, 4.0));
+        if key == "online" {
+            return chosen.into();
+        }
+        // How long it lasts, as Discord's submenu offers.
+        let chevron = button(
+            container(self.cx.look.glyph(
+                if durations {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                },
+                16,
+                theme.muted,
+            ))
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
+        )
+        .padding([0, 6])
+        .height(Length::Fill)
+        .on_press(message(Event::Durations(key)))
+        .style(controls::lit_style(None, active, 4.0));
+        row![chosen, chevron]
+            .spacing(2)
+            .height(Length::Shrink)
             .into()
+    }
+
+    /// How long a status lasts, under it.
+    fn duration_option(
+        self,
+        key: &'static str,
+        label: &'static str,
+        minutes: Option<u64>,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let active = theme.active;
+        button(
+            text(backcord_iced_kit::i18n::tr(label))
+                .size(14)
+                .color(theme.secondary),
+        )
+        .padding(Padding {
+            top: 6.0,
+            right: 8.0,
+            bottom: 6.0,
+            left: 34.0,
+        })
+        .width(Length::Fill)
+        .on_press(message(Event::ChooseFor(key, minutes)))
+        .style(controls::lit_style(None, active, 4.0))
+        .into()
     }
 }
 

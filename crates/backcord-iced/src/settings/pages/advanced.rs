@@ -67,6 +67,7 @@ impl<'a> Page<'a> {
                 Pref::DeveloperMode,
             ),
             self.media_cache(),
+            self.folders(),
             text(backcord_iced_kit::i18n::tr("Icons from Solar by 480 Design (CC BY 4.0), many of them adapted, and from Lucide (ISC)."))
                 .size(12)
                 .color(theme.faint)
@@ -118,6 +119,43 @@ impl<'a> Page<'a> {
             ),
             form::buttons(sizes),
             form::beside(text(taken).size(14).color(theme.text), clear),
+        ])
+    }
+
+    /// Folders: BACKCORD's data, cache and (on Windows) logs, each opened in
+    /// the file manager, as Discord's Folders.
+    fn folders(self) -> Element<'a, Message> {
+        use crate::settings::Folder;
+        let theme = self.cx.look.theme;
+        let mut folders = vec![
+            (
+                Folder::Data,
+                backcord_iced_kit::i18n::tr("Open data folder"),
+            ),
+            (
+                Folder::Cache,
+                backcord_iced_kit::i18n::tr("Open cache folder"),
+            ),
+        ];
+        if cfg!(windows) {
+            folders.push((
+                Folder::Logs,
+                backcord_iced_kit::i18n::tr("Open logs folder"),
+            ));
+        }
+        let buttons = folders.into_iter().map(|(folder, label)| {
+            action(
+                theme,
+                label,
+                Kind::Plain,
+                Some(Message::Settings(Event::OpenFolder(folder))),
+            )
+            .small()
+            .into()
+        });
+        form::group([
+            form::heading(theme, backcord_iced_kit::i18n::tr("FOLDERS")),
+            form::buttons(buttons),
         ])
     }
 

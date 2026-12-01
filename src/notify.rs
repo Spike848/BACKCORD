@@ -1,6 +1,8 @@
 //! Desktop notifications. On Linux they go to the freedesktop notification service,
 //! which GNOME, KDE and the other desktops run; on Windows they're toasts, which stay
-//! in the notification center. Clicking one opens its conversation.
+//! in the notification center. Clicking one opens its conversation; a message's
+//! has a field to reply in, and a friend request's Accept and Ignore, where the
+//! desktop offers them.
 
 use std::path::Path;
 
@@ -14,9 +16,60 @@ pub struct Style {
     pub text: bool,
 }
 
-/// Where a clicked notification's conversation goes. It runs off the window's
-/// event loop, so it only hands the conversation on.
-pub type Opened = std::sync::Arc<dyn Fn(String) + Send + Sync>;
+/// What was done with a notification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Click {
+    /// Clicked: its conversation.
+    Open(String),
+    /// Its reply field sent, in its conversation.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    Reply { room: String, text: String },
+    /// A friend request's Accept or Ignore.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    Friend { user: String, accept: bool },
+}
+
+/// Where what's done with a notification goes. It runs off the window's event
+/// loop, so it only hands it on.
+pub type Opened = std::sync::Arc<dyn Fn(Click) + Send + Sync>;
+
+/// Whether a notification offers a reply: a message's, in a conversation.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn replies(alert: &Alert) -> bool {
+    !alert.call
+        && !alert.relationship
+        && alert.friend.is_none()
+        && !alert.room.is_empty()
+        && !alert.room.starts_with("backcord:")
+}
+
+/// What a notification's button or reply did, from the desktop's action
+/// name and what was typed.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn click(
+    alert_room: &str,
+    friend: Option<&str>,
+    action: &str,
+    typed: Option<String>,
+) -> Option<Click> {
+    match (action, friend) {
+        ("accept" | "ignore", Some(user)) => Some(Click::Friend {
+            user: user.to_owned(),
+            accept: action == "accept",
+        }),
+        ("reply" | "inline-reply", _) => {
+            typed
+                .filter(|text| !text.trim().is_empty())
+                .map(|text| Click::Reply {
+                    room: alert_room.to_owned(),
+                    text,
+                })
+        }
+        // A friend request's own click opens nothing but the window.
+        (_, Some(_)) => Some(Click::Open(String::new())),
+        _ => Some(Click::Open(alert_room.to_owned())),
+    }
+}
 
 /// Shows notifications from a thread of its own, so a slow notification service never
 /// holds up the window.
@@ -108,11 +161,14 @@ mod linux {
             .call_method(Some(SERVICE), PATH, Some(SERVICE), "GetCapabilities", &())
             .and_then(|reply| reply.body().deserialize())
             .unwrap_or_default();
-        let markup = capabilities
-            .iter()
-            .any(|capability| capability == "body-markup");
-        // Which conversation each notification shown is from, by its id.
-        let shown = Arc::new(Mutex::new(HashMap::<u32, String>::new()));
+        let offers = |wanted: &str| capabilities.iter().any(|capability| capability == wanted);
+        let markup = offers("body-markup");
+        let buttons = offers("actions");
+        // KDE's reply field, which other servers leave out.
+        let inline_reply = offers("inline-reply");
+        // Which conversation each notification shown is from, and whose
+        // friend request, by its id.
+        let shown = Arc::new(Mutex::new(HashMap::<u32, Shown>::new()));
         let clicks = connection.clone();
         let rooms = shown.clone();
         let listening = std::thread::Builder::new()
@@ -137,7 +193,18 @@ mod linux {
             {
                 hints.insert("image-data", image);
             }
-            let actions = ["default", "Open"];
+            let mut actions = vec!["default", "Open"];
+            if buttons && alert.friend.is_some() {
+                let tr = backcord_iced::tr;
+                actions.extend(["accept", tr("Accept"), "ignore", tr("Ignore")]);
+            }
+            if inline_reply && super::replies(&alert) {
+                actions.extend(["inline-reply", backcord_iced::tr("Reply")]);
+                hints.insert(
+                    "x-kde-reply-placeholder-text",
+                    Value::from(backcord_iced::tr("Reply")),
+                );
+            }
             let request = (
                 "BACKCORD",
                 0u32,
@@ -156,15 +223,27 @@ mod linux {
                     shown
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .insert(id, alert.room);
+                        .insert(
+                            id,
+                            Shown {
+                                room: alert.room,
+                                friend: alert.friend,
+                            },
+                        );
                 }
                 Err(error) => tracing::warn!(%error, "could not show a notification"),
             }
         }
     }
 
-    /// Opens the conversation of a notification that's clicked, and forgets those closed.
-    fn listen(connection: &Connection, shown: &Mutex<HashMap<u32, String>>, opened: super::Opened) {
+    /// A notification shown: its conversation, and whose friend request.
+    struct Shown {
+        room: String,
+        friend: Option<String>,
+    }
+
+    /// Hands on what's done with a notification, and forgets those closed.
+    fn listen(connection: &Connection, shown: &Mutex<HashMap<u32, Shown>>, opened: super::Opened) {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface(SERVICE)
@@ -191,9 +270,22 @@ mod linux {
                     let Ok((id, action)) = message.body().deserialize::<(u32, String)>() else {
                         continue;
                     };
-                    let room = shown().get(&id).cloned();
-                    if let (Some(room), "default") = (room, action.as_str()) {
-                        opened(room);
+                    let click = shown().get(&id).and_then(|known| {
+                        super::click(&known.room, known.friend.as_deref(), &action, None)
+                    });
+                    if let Some(click) = click {
+                        opened(click);
+                    }
+                }
+                Some("NotificationReplied") => {
+                    let Ok((id, text)) = message.body().deserialize::<(u32, String)>() else {
+                        continue;
+                    };
+                    let click = shown().get(&id).and_then(|known| {
+                        super::click(&known.room, None, "inline-reply", Some(text))
+                    });
+                    if let Some(click) = click {
+                        opened(click);
                     }
                 }
                 Some("NotificationClosed") => {
@@ -228,6 +320,27 @@ mod linux {
         text.replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
+    }
+}
+
+/// A toast's buttons: a friend request's Accept and Ignore, or a message's
+/// reply field with Reply, each brought to the running BACKCORD.
+#[cfg(any(windows, test))]
+fn toast_actions(alert: &Alert) -> String {
+    let tr = |label| xml_text(backcord_iced::tr(label));
+    if alert.friend.is_some() {
+        format!(
+            r#"<actions><action content="{}" arguments="accept" activationType="foreground"/><action content="{}" arguments="ignore" activationType="foreground"/></actions>"#,
+            tr("Accept"),
+            tr("Ignore"),
+        )
+    } else if replies(alert) {
+        let reply = tr("Reply");
+        format!(
+            r#"<actions><input id="reply" type="text" placeHolderContent="{reply}"/><action content="{reply}" arguments="reply" hint-inputId="reply" activationType="foreground"/></actions>"#
+        )
+    } else {
+        String::new()
     }
 }
 
@@ -297,9 +410,11 @@ mod windows {
 
     use ::windows::{
         Data::Xml::Dom::XmlDocument,
-        Foundation::TypedEventHandler,
-        UI::Notifications::{ToastNotification, ToastNotificationManager, ToastNotifier},
-        core::HSTRING,
+        Foundation::{IPropertyValue, TypedEventHandler},
+        UI::Notifications::{
+            ToastActivatedEventArgs, ToastNotification, ToastNotificationManager, ToastNotifier,
+        },
+        core::{HSTRING, Interface},
     };
     use anyhow::Context;
     use backcord_core::chat::{Alert, Picture};
@@ -388,16 +503,37 @@ mod windows {
             .unwrap_or_default();
         // BACKCORD plays its own sounds, and rings for a call itself.
         let xml = format!(
-            r#"<toast><visual><binding template="ToastGeneric">{picture}<text>{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>"#,
+            r#"<toast><visual><binding template="ToastGeneric">{picture}<text>{}</text><text>{}</text></binding></visual>{}<audio silent="true"/></toast>"#,
             super::xml_text(&alert.title),
             super::xml_text(&super::body(alert, style)),
+            super::toast_actions(alert),
         );
         let document = XmlDocument::new()?;
         document.LoadXml(&HSTRING::from(xml))?;
         let toast = ToastNotification::CreateToastNotification(&document)?;
-        let room = alert.room.clone();
-        toast.Activated(&TypedEventHandler::new(move |_, _| {
-            opened(room.clone());
+        let (room, friend) = (alert.room.clone(), alert.friend.clone());
+        toast.Activated(&TypedEventHandler::<
+            ToastNotification,
+            ::windows::core::IInspectable,
+        >::new(move |_, args| {
+            let args = args
+                .ok()
+                .ok()
+                .and_then(|args| args.cast::<ToastActivatedEventArgs>().ok());
+            let action = args
+                .as_ref()
+                .and_then(|args| args.Arguments().ok())
+                .map(|action| action.to_string())
+                .unwrap_or_default();
+            let typed = args
+                .and_then(|args| args.UserInput().ok())
+                .and_then(|input| input.Lookup(&HSTRING::from("reply")).ok())
+                .and_then(|value| value.cast::<IPropertyValue>().ok())
+                .and_then(|value| value.GetString().ok())
+                .map(|text| text.to_string());
+            if let Some(click) = super::click(&room, friend.as_deref(), &action, typed) {
+                opened(click);
+            }
             Ok(())
         }))?;
         notifier.Show(&toast)?;
@@ -429,6 +565,60 @@ mod tests {
         assert_eq!(
             super::file_uri(r"C:\Users\Zoë K\AppData\Local\0.png"),
             "file:///C:/Users/Zo%C3%AB%20K/AppData/Local/0.png"
+        );
+    }
+
+    fn alert(room: &str) -> backcord_core::chat::Alert {
+        backcord_core::chat::Alert {
+            room: room.into(),
+            title: "Sam".into(),
+            body: "Around?".into(),
+            picture: None,
+            call: false,
+            mention: false,
+            relationship: false,
+            friend: None,
+        }
+    }
+
+    #[test]
+    fn a_message_offers_a_reply_and_a_friend_request_accept_and_ignore() {
+        use super::Click;
+        let message = alert("discord:@me:1");
+        assert!(super::toast_actions(&message).contains(r#"hint-inputId="reply""#));
+        let call = backcord_core::chat::Alert {
+            call: true,
+            ..alert("discord:@me:1")
+        };
+        assert_eq!(super::toast_actions(&call), "");
+        assert_eq!(super::toast_actions(&alert("backcord:about")), "");
+        let request = backcord_core::chat::Alert {
+            friend: Some("7".into()),
+            ..alert("")
+        };
+        assert!(super::toast_actions(&request).contains(r#"arguments="accept""#));
+        assert_eq!(
+            super::click("", Some("7"), "accept", None),
+            Some(Click::Friend {
+                user: "7".into(),
+                accept: true
+            })
+        );
+        assert_eq!(
+            super::click("", Some("7"), "", None),
+            Some(Click::Open(String::new()))
+        );
+        assert_eq!(
+            super::click("r", None, "reply", Some("On my way".into())),
+            Some(Click::Reply {
+                room: "r".into(),
+                text: "On my way".into()
+            })
+        );
+        assert_eq!(super::click("r", None, "reply", Some("  ".into())), None);
+        assert_eq!(
+            super::click("r", None, "", None),
+            Some(Click::Open("r".into()))
         );
     }
 

@@ -15,8 +15,11 @@ scrolls them when the window is shorter than they are.
   status, the name in its style with the server tag, and the badges; then
   the custom status, the game played and for how long (to the minute),
   and its 40 px rows: Edit Profile, the Discord status (its row shows the
-  four to choose), Set or Change custom status, Copy User ID and User
-  Settings.
+  four to choose, and "Until" when it ends by itself, to the time today
+  or with the day; Idle, Do Not Disturb and Invisible each have a chevron
+  that shows Discord's For 15 Minutes, For 1 Hour, For 8 Hours, For 24
+  Hours, For 3 Days and Forever under it), Set or Change custom status,
+  Copy User ID and User Settings.
 - Set a custom status (`status.rs`): an emoji from the picker (opened over
   the dialog, beside its button; its badge takes it off), the words, and
   Clear After; it starts from the status set, and Save, Clear status and

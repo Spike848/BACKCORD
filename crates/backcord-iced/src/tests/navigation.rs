@@ -535,6 +535,34 @@ fn the_account_cards_avatar_opens_the_status_popover_only_with_discord_linked() 
 }
 
 #[test]
+fn a_status_chosen_for_a_while_says_until_when() {
+    use crate::status::Event;
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.discord_linked = true;
+        state.discord_presence = Some("dnd".into());
+    });
+    let _ = app.update(Message::Status(Event::Toggle));
+    let _ = app.update(Message::Status(Event::Expand));
+    assert!(!shows(&app, "For 1 Hour"));
+    let _ = app.update(Message::Status(Event::Durations("dnd")));
+    for duration in [
+        "For 15 Minutes",
+        "For 1 Hour",
+        "For 8 Hours",
+        "For 24 Hours",
+        "For 3 Days",
+        "Forever",
+    ] {
+        assert!(shows(&app, duration), "{duration}");
+    }
+    let at = backcord_core::clock::now_ms() + 60 * 60 * 1000;
+    change(&mut app, |state| state.discord_status_until = Some(at));
+    let when = crate::place_menus::until(at / 1000, app.layout.prefs.twelve_hour_clock);
+    assert!(shows(&app, &format!("Until {when}")));
+}
+
+#[test]
 fn the_account_cards_cog_opens_settings_where_they_were_last() {
     use crate::settings::{Event, Section};
     let (mut app, _folder) = preview();

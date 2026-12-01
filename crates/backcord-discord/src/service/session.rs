@@ -27,7 +27,7 @@ use crate::{
     member_list::Presence,
     message::{self, Names},
     ready,
-    settings::Away,
+    settings::{self, Away},
     token,
 };
 
@@ -313,6 +313,7 @@ async fn connected_session(
         publisher: Publisher::new(shared.snapshots.clone()),
         acks: ReadAcks::new(shared.api.clone()),
         status_ends: Box::pin(tokio::time::sleep(status_left(&tracker))),
+        status_lapses: Box::pin(tokio::time::sleep(until(tracker.status_until))),
         mute_end: tracker.unreads.next_mute_end(),
         mutes_end: Box::pin(tokio::time::sleep(until(tracker.unreads.next_mute_end()))),
         quiet,
@@ -364,6 +365,8 @@ struct Session<'a> {
     acks: ReadAcks,
     /// When the custom status ends by itself.
     status_ends: Pin<Box<Sleep>>,
+    /// When the status set for a while ends, and goes back to online.
+    status_lapses: Pin<Box<Sleep>>,
     /// When the soonest mute in force ends, in Unix milliseconds, and the
     /// wait for it, after which what shows muted changes by itself.
     mute_end: Option<u64>,
@@ -442,6 +445,9 @@ impl Session<'_> {
                     self.tracker.custom_status = None;
                     self.publisher.changed();
                     self.show_presence().await
+                }
+                () = self.status_lapses.as_mut(), if self.tracker.status_until.is_some() => {
+                    self.status_lapsed().await
                 }
                 () = activity_changed(&mut self.shared.activity) => self.show_presence().await,
                 () = activity_changed(&mut self.shared.music) => self.show_presence().await,
@@ -654,8 +660,10 @@ impl Session<'_> {
                 self.publisher.changed();
                 Ok(())
             }
-            Request::Status(status) => {
+            Request::Status(status, ends) => {
                 self.tracker.status = status;
+                self.tracker.status_until = ends;
+                self.custom_status_changed();
                 self.publisher.changed();
                 self.show_presence().await
             }
@@ -1061,10 +1069,36 @@ impl Session<'_> {
     }
 
     /// Waits for the custom status as it is now to end by itself.
+    /// Also waits for a status set for a while to end.
     fn custom_status_changed(&mut self) {
         self.status_ends
             .as_mut()
             .reset(Instant::now() + status_left(&self.tracker));
+        self.status_lapses
+            .as_mut()
+            .reset(Instant::now() + until(self.tracker.status_until));
+    }
+
+    /// A status set for a while ended: as in Discord's client, it goes back
+    /// to online, shown at once and kept in the settings, everywhere the
+    /// account is signed in.
+    async fn status_lapsed(&mut self) -> Result<()> {
+        self.tracker.status_until = None;
+        self.tracker.status = "online".into();
+        self.publisher.changed();
+        if let Some(current) = self.tracker.status_settings.clone() {
+            let written = settings::write_status(&current, "online", now_ms());
+            let api = self.shared.api.clone();
+            tokio::spawn(async move {
+                if let Err(error) = api
+                    .set_user_settings(&settings::encode_status(&written))
+                    .await
+                {
+                    tracing::warn!(error = format!("{error:#}"), "could not end the status");
+                }
+            });
+        }
+        self.show_presence().await
     }
 }
 
@@ -1225,9 +1259,13 @@ mod tests {
             sent = sent_activities(&mut peer).await;
         }
         // Invisible shares none of it, as Discord's client doesn't.
-        requests.send(Request::Status("invisible".into())).unwrap();
+        requests
+            .send(Request::Status("invisible".into(), None))
+            .unwrap();
         assert_eq!(sent_activities(&mut peer).await, json!([]));
-        requests.send(Request::Status("online".into())).unwrap();
+        requests
+            .send(Request::Status("online".into(), None))
+            .unwrap();
         assert_eq!(sent_activities(&mut peer).await, json!([song]));
         // A pause takes the song out at once.
         music.send_replace(None);

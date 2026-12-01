@@ -116,7 +116,13 @@ own, which a stream hands to the event loop as messages; nothing polls.
   the conversation in front; while BACKCORD isn't in front the taskbar
   flashes and a notification shows, as Settings › Notifications allows. A click on the
   notification opens its conversation, closing Settings, and brings the
-  window back.
+  window back. A message's notification has a Reply field (Windows' toast,
+  and KDE's inline reply where the notification service offers it) whose
+  words go to that conversation without opening it
+  (`Action::ReplyFromNotification`). A friend request that comes while
+  BACKCORD runs notifies too ("Sent a friend request."), unless set to Do
+  Not Disturb, with Accept and Ignore where the desktop shows buttons; they
+  answer it without opening the window.
 - A later start of BACKCORD on the same data folder hands over to the
   running one and ends: the window comes forward with that start's token,
   and a Discord link it brought (a `LINK` on its command line, or a

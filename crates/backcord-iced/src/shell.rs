@@ -413,6 +413,27 @@ impl App {
                 self.sync()
             }
             Heard::Tray(TrayChoice::Quit) => self.quit(),
+            Heard::Tray(TrayChoice::Mute) => {
+                let toggled = crate::account::update(self, crate::account::Event::Mute);
+                Task::batch([toggled, self.sync()])
+            }
+            Heard::Tray(TrayChoice::Deafen) => {
+                let toggled = crate::account::update(self, crate::account::Event::Deafen);
+                Task::batch([toggled, self.sync()])
+            }
+            Heard::Tray(TrayChoice::Status(status)) => {
+                self.client
+                    .dispatch(Action::SetStatus(status.key().to_owned()));
+                self.sync()
+            }
+            Heard::Tray(TrayChoice::Settings) => {
+                self.shell.token = desktop::desktop().tray_token();
+                let open = self.open_window();
+                Task::batch([
+                    open,
+                    self.update(Message::Settings(crate::settings::Event::Reopen)),
+                ])
+            }
             Heard::Tray(TrayChoice::Available) => {
                 let available = self
                     .shell
@@ -440,6 +461,20 @@ impl App {
                 let closed = self.close_settings();
                 self.client.dispatch(Action::OpenChat(room));
                 Task::batch([open, closed, self.sync()])
+            }
+            // Answered from the notification, the window stays as it is.
+            Heard::Replied { room, text } => {
+                self.client
+                    .dispatch(Action::ReplyFromNotification { room, text });
+                self.sync()
+            }
+            Heard::FriendRequest { user, accept } => {
+                self.client.dispatch(if accept {
+                    Action::Befriend(user)
+                } else {
+                    Action::RemoveFriendRequest(user)
+                });
+                self.sync()
             }
             Heard::Launched { token, link } => {
                 tracing::info!("BACKCORD started again; showing the window");
@@ -699,13 +734,26 @@ impl App {
             return;
         };
         let state = self.client.state();
-        tray.show(
-            state
+        let join = (
+            self.layout.unmute_on_join.unwrap_or(true),
+            self.layout.deafen_on_join,
+        );
+        tray.show(desktop::TrayShown {
+            unread: state
                 .rooms
                 .iter()
                 .any(|room| room.mentions > 0 || (room.direct && !room.muted && room.unread > 0)),
-            state.voice.active(),
-        );
+            call: state.voice.active(),
+            muted: self.account.shown_muted(join),
+            deafened: self.account.shown_deafened(join),
+            status: (state.discord_online && !state.preview && !cfg!(feature = "matrix"))
+                .then_some(match state.discord_presence.as_deref() {
+                    Some("idle") => desktop::TrayStatus::Idle,
+                    Some("dnd") => desktop::TrayStatus::DoNotDisturb,
+                    Some("invisible") => desktop::TrayStatus::Invisible,
+                    _ => desktop::TrayStatus::Online,
+                }),
+        });
     }
 
     /// After each change: the tray's icon, the alerts the core raised, and a
@@ -732,7 +780,8 @@ impl App {
     fn alert(&self, alert: Alert) -> Task<Message> {
         // Relationship Notifier's come in English, and tell of what shows
         // nowhere else but the inbox, so they notify in front too.
-        let alert = if alert.relationship {
+        // So does a friend request's.
+        let alert = if alert.relationship || alert.friend.is_some() {
             Alert {
                 body: backcord_iced_kit::i18n::t(&alert.body),
                 ..alert

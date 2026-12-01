@@ -421,7 +421,7 @@ fn sets_the_status_and_holds_notifications_while_busy() {
     );
     assert!(matches!(
         app.dispatch(Action::SetStatus("dnd".into())).as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::SetStatus(status)))] if status == "dnd"
+        [Effect::Backend(Command::Discord(DiscordCommand::SetStatus(status, None)))] if status == "dnd"
     ));
     app.apply(Event::StatusSet(Ok(())));
     app.apply(discord_event(snapshot("dnd")));
@@ -517,4 +517,106 @@ fn a_folder_is_coloured_by_discords_own_id() {
         colour(&mut app, "discord:20").is_empty(),
         "a server isn't a folder"
     );
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn a_status_for_a_while_says_when_it_ends() {
+    use backcord_discord::service::{Snapshot, Status};
+    let mut app = Application::default();
+    let snapshot = |presence: &str, until: Option<u64>| Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        presence: presence.into(),
+        status_until: until,
+        ..Default::default()
+    };
+    app.apply(discord_event(snapshot("dnd", None)));
+    let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap();
+    let effects = app.dispatch(Action::SetStatusFor("dnd".into(), 60));
+    let [Effect::Backend(Command::Discord(DiscordCommand::SetStatus(status, Some(until))))] =
+        effects.as_slice()
+    else {
+        panic!("sets the status with its end");
+    };
+    assert_eq!(status, "dnd");
+    assert!(
+        (now + 3_590_000..now + 3_610_000).contains(until),
+        "an hour on"
+    );
+    app.apply(discord_event(snapshot("dnd", Some(*until))));
+    assert_eq!(app.state.discord_status_until, Some(*until));
+    // Forever, while it's set for a while, takes the end away.
+    assert!(matches!(
+        app.dispatch(Action::SetStatus("dnd".into())).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::SetStatus(_, None)
+        ))]
+    ));
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn a_privacy_change_shows_at_once_and_goes_back_if_refused() {
+    use backcord_discord::privacy::Change;
+    use backcord_discord::service::{Snapshot, Status};
+    let mut app = Application::default();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        ..Default::default()
+    }));
+    let server = crate::discord::server_id("42");
+    assert!(matches!(
+        app.dispatch(Action::Privacy(Change::DmsIn { server, allowed: false })).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Privacy(Change::DmsIn { server, allowed: false })))]
+            if server == "42"
+    ));
+    assert!(!app.state.discord_privacy.dms_allowed_in("42"));
+    app.apply(Event::PrivacySet(Err("Discord said no.".into())));
+    assert!(app.state.discord_privacy.dms_allowed_in("42"));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Couldn't change your privacy settings: Discord said no.")
+    );
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn a_friend_request_that_comes_notifies_with_its_sender() {
+    use backcord_discord::service::{FriendRequest, Snapshot, Status};
+    let mut app = Application::default();
+    let snapshot = |requests: Vec<FriendRequest>| Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        friend_requests: requests.into(),
+        ..Default::default()
+    };
+    let request = |id: &str, spam: bool| FriendRequest {
+        user_id: id.into(),
+        name: format!("User {id}"),
+        username: None,
+        avatar: String::new(),
+        incoming: true,
+        spam,
+    };
+    let alerts = |effects: Vec<Effect>| -> Vec<chat::Alert> {
+        effects
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Notify(alert) => Some(alert),
+                _ => None,
+            })
+            .collect()
+    };
+    // Those READY lists don't.
+    assert!(alerts(app.apply(discord_event(snapshot(vec![request("2", false)])))).is_empty());
+    let shown = alerts(app.apply(discord_event(snapshot(vec![
+        request("2", false),
+        request("3", false),
+        request("4", true),
+    ]))));
+    assert_eq!(shown.len(), 1, "the new one, not spam");
+    assert_eq!(shown[0].friend.as_deref(), Some("3"));
+    assert_eq!(shown[0].title, "User 3");
 }

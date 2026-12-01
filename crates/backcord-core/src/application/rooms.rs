@@ -177,6 +177,10 @@ pub enum MenuChoice {
     /// Open a Discord server's settings, to the pages this account may
     /// change.
     ServerSettings,
+    /// Whether a Discord server's members can send this account DMs, see
+    /// its activity and join it: boxes to tick in a submenu, as Discord's
+    /// Privacy Settings.
+    PrivacySettings,
     /// Open a Discord Community server's rules and questions for its
     /// members, to answer them again.
     ChannelsRoles,

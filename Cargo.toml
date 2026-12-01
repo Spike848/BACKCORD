@@ -125,7 +125,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 # Keybinds' hook names keys as the window's winit does.
 winit = { version = "0.30.13", default-features = false, optional = true }
 # Toasts, through WinRT, in the version backcord-core already builds.
-windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications"], optional = true }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications"], optional = true }
 
 [dev-dependencies]
 backcord-core = { path = "crates/backcord-core", default-features = false, features = ["test-fixtures"] }

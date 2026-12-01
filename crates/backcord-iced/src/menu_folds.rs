@@ -93,7 +93,8 @@ fn choice_fold(choice: MenuChoice, kind: &str) -> Fold {
         | C::UnmuteServer
         | C::ServerNotifications
         | C::ShowAllChannels
-        | C::HideMuted => Fold::Notifications,
+        | C::HideMuted
+        | C::PrivacySettings => Fold::Notifications,
         C::ServerSettings | C::EditServerProfile | C::CreateChannel | C::CreateCategory
             if kind == "server" =>
         {
@@ -173,6 +174,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
     match row.act {
         MenuAct::Place(choice) | MenuAct::Person(choice) => choice_fold(choice, kind),
         MenuAct::Notify(_) | MenuAct::MuteDm(_) | MenuAct::ShowAll => Fold::Notifications,
+        MenuAct::ServerPrivacy(_) => Fold::Notifications,
         MenuAct::Role => Fold::Manage,
         MenuAct::InviteTo | MenuAct::AddTo => Fold::Social,
         MenuAct::App => Fold::Apps,

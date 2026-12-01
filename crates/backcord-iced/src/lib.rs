@@ -157,9 +157,12 @@ use backcord_core::{application::Action, runtime::BackgroundRuntime};
 use iced::Task;
 
 use crate::{app::App, client::Client};
+/// Labels in the language BACKCORD shows, for the desktop's own menus and
+/// notifications.
+pub use backcord_iced_kit::i18n::tr;
 pub use desktop::{
     Desktop, Drag, Heard, Notifier, Offered, PasteReader, PointerAt, Tell, Toggled, Tray,
-    TrayChoice, UpdateChoices, UpdateStatus, Updates, UpdatesShown,
+    TrayChoice, TrayShown, TrayStatus, UpdateChoices, UpdateStatus, Updates, UpdatesShown,
 };
 /// The window the desktop's parts act on, by its handles.
 pub use iced::window::Window;

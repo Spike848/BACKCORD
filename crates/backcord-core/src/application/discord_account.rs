@@ -192,6 +192,7 @@ impl Application {
                         call: true,
                         mention: false,
                         relationship: false,
+                        friend: None,
                     }));
                 }
             }
@@ -563,6 +564,10 @@ impl Application {
             .account
             .as_ref()
             .map_or(0, |account| account.reaction_notifications);
+        self.state.discord_status_until = snapshot.status_until;
+        if changed(|a, b| Arc::ptr_eq(&a.privacy, &b.privacy)) {
+            self.state.discord_privacy = snapshot.privacy.clone();
+        }
         self.state.soundboard_volume = snapshot
             .soundboard_volume
             .unwrap_or(backcord_discord::soundboard::DEFAULT_VOLUME);
@@ -604,7 +609,35 @@ impl Application {
                 started_ms: playing.started_ms,
             });
         }
+        let mut requested = Vec::new();
         if changed(|a, b| Arc::ptr_eq(&a.friend_requests, &b.friend_requests)) {
+            // A request that comes while BACKCORD runs notifies, as on
+            // Discord, with Accept and Ignore; not those READY lists.
+            if earlier.is_some() && !self.state.do_not_disturb() {
+                requested = snapshot
+                    .friend_requests
+                    .iter()
+                    .filter(|request| request.incoming && !request.spam)
+                    .filter(|request| {
+                        !self
+                            .state
+                            .friend_requests
+                            .iter()
+                            .any(|known| known.id == request.user_id)
+                    })
+                    .map(|request| chat::Alert {
+                        room: String::new(),
+                        title: request.name.clone(),
+                        body: "Sent a friend request.".into(),
+                        picture: self.state.pictures.get(&request.avatar).cloned(),
+                        call: false,
+                        mention: false,
+                        relationship: false,
+                        friend: Some(request.user_id.clone()),
+                    })
+                    .map(Effect::Notify)
+                    .collect();
+            }
             self.state.friend_requests = snapshot
                 .friend_requests
                 .iter()
@@ -657,6 +690,7 @@ impl Application {
         let watched = self.watch_relationships(&snapshot);
         self.discord = Some(snapshot);
         let mut effects = self.list_discord();
+        effects.extend(requested);
         effects.extend(watched);
         self.refresh_browse();
         effects.extend(self.follow_server_settings());
@@ -817,10 +851,76 @@ impl Application {
         self.state.people_changed();
         self.state.custom_status = None;
         self.state.discord_show_game = false;
+        self.state.discord_status_until = None;
+        self.state.discord_privacy = Arc::default();
         self.state.discord_playing = None;
         self.state.discord_activities = Default::default();
         self.state.join_sounds.clear();
         self.state.sound_catalog = None;
         self.show_lists()
+    }
+}
+
+impl Application {
+    /// A change to the privacy settings: shown at once, and sent. A
+    /// server's change names it by its room id or its Discord id.
+    pub(super) fn change_privacy(&mut self, change: chat::PrivacyChange) -> Vec<Effect> {
+        if self.state.preview || self.state.discord_user.is_none() {
+            return vec![];
+        }
+        #[cfg(feature = "discord")]
+        {
+            use backcord_discord::privacy::Change;
+            let guild = |server: String| {
+                discord::parse_server(&server)
+                    .map(str::to_owned)
+                    .unwrap_or(server)
+            };
+            let change = match change {
+                Change::DmsInNewServers {
+                    allowed,
+                    existing: Some(_),
+                } => Change::DmsInNewServers {
+                    allowed,
+                    existing: Some(
+                        self.state
+                            .servers
+                            .iter()
+                            .filter(|server| server.discord)
+                            .filter_map(|server| discord::parse_server(&server.id))
+                            .map(str::to_owned)
+                            .collect(),
+                    ),
+                },
+                Change::DmsIn { server, allowed } => Change::DmsIn {
+                    server: guild(server),
+                    allowed,
+                },
+                Change::ActivityIn { server, shared } => Change::ActivityIn {
+                    server: guild(server),
+                    shared,
+                },
+                Change::JoiningIn { server, allowed } => Change::JoiningIn {
+                    server: guild(server),
+                    allowed,
+                },
+                other => other,
+            };
+            Arc::make_mut(&mut self.state.discord_privacy).apply(&change);
+            vec![Effect::Backend(Command::Discord(DiscordCommand::Privacy(
+                change,
+            )))]
+        }
+        #[cfg(not(feature = "discord"))]
+        match change {}
+    }
+
+    /// Discord refused a change: the settings show as Discord last sent
+    /// them.
+    pub(super) fn privacy_refused(&mut self) {
+        #[cfg(feature = "discord")]
+        if let Some(snapshot) = self.discord.as_deref() {
+            self.state.discord_privacy = snapshot.privacy.clone();
+        }
     }
 }

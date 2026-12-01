@@ -536,6 +536,13 @@ pub struct Snapshot {
     /// READY sends it again.
     #[serde(skip)]
     pub status_settings: Option<Arc<[u8]>>,
+    /// When the status ends by itself and goes back to online, in Unix
+    /// milliseconds: none when it stays until changed.
+    #[serde(skip)]
+    pub status_until: Option<u64>,
+    /// The privacy and safety settings, as Discord last sent them.
+    #[serde(skip)]
+    pub privacy: Arc<crate::privacy::Privacy>,
     /// The game this account shows it plays now.
     #[serde(skip)]
     pub playing: Option<Arc<crate::own_activity::Playing>>,
@@ -941,7 +948,8 @@ enum Request {
     /// The custom status changed in the settings; this session shows it.
     CustomStatus(Option<CustomStatus>),
     /// The status changed in the settings; this session shows it.
-    Status(String),
+    /// The status, and when it ends by itself.
+    Status(String, Option<u64>),
     /// Sharing the game played changed in the settings.
     ShowGame(bool),
     /// The server list's order and folders, as this session set them.
@@ -3563,11 +3571,31 @@ impl Discord {
     /// Sets the status, `online`, `idle`, `dnd` or `invisible`, everywhere
     /// this account is signed in, and shows it from this session.
     pub fn set_status(&self, status: &str) -> impl Future<Output = Result<()>> + Send + 'static {
+        self.set_status_until(status, None)
+    }
+
+    /// Sets the status until `until`, in Unix milliseconds, as Discord's
+    /// "For 1 Hour" and the like do, after which it goes back to online;
+    /// with none, until it's changed.
+    pub fn set_status_until(
+        &self,
+        status: &str,
+        until: Option<u64>,
+    ) -> impl Future<Output = Result<()>> + Send + 'static {
         let status = status.to_owned();
         self.change_status_settings(
-            move |current| settings::write_status(current, &status, now_ms()),
-            |now| Request::Status(now.status.unwrap_or_else(|| "online".into())),
+            move |current| settings::write_status_until(current, &status, until, now_ms()),
+            move |now| Request::Status(now.status.unwrap_or_else(|| "online".into()), until),
         )
+    }
+
+    /// Makes a change to the privacy and safety settings, everywhere this
+    /// account is signed in; Discord's settings update brings it back.
+    pub async fn set_privacy(&self, change: crate::privacy::Change) -> Result<()> {
+        let current = self.api.user_settings().await?;
+        self.api
+            .set_user_settings(&crate::privacy::write(&current, &change))
+            .await
     }
 
     /// Asks the linked Spotify's player to play, pause, skip or like, for

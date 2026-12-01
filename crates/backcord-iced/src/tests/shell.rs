@@ -31,8 +31,8 @@ impl Tray for Kept {
         self.available
     }
 
-    fn show(&self, unread: bool, _call: bool) {
-        self.shown.lock().expect("shown").push(unread);
+    fn show(&self, shown: crate::desktop::TrayShown) {
+        self.shown.lock().expect("shown").push(shown.unread);
     }
 }
 

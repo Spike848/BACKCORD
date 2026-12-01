@@ -685,6 +685,12 @@ pub struct AppState {
     /// Which reactions to this account's messages notify it, as Discord's
     /// settings keep it: 0 for all, 1 for those in DMs, 2 for none.
     pub reaction_notifications: u8,
+    /// When the Discord status ends by itself and goes back to online, in
+    /// Unix milliseconds.
+    pub discord_status_until: Option<u64>,
+    /// The Discord account's privacy and safety settings, a change showing
+    /// at once and going back if Discord refuses it.
+    pub discord_privacy: Arc<chat::Privacy>,
     pub discord_playing: Option<chat::Playing>,
     /// What the linked Spotify plays, paused or not, and whether a Spotify
     /// sharing what it plays is linked.
@@ -2244,6 +2250,12 @@ pub enum Action {
     ShowProfilePanel(bool),
     /// Ignore a Discord user's friend request, or cancel this account's.
     RemoveFriendRequest(String),
+    /// Send a message in a conversation from its notification's reply
+    /// field, without opening it.
+    ReplyFromNotification {
+        room: String,
+        text: String,
+    },
     /// Pin a DM to the top of the DM list, or unpin it.
     Pin {
         room: String,
@@ -2794,6 +2806,13 @@ pub enum Action {
     CloseStatusEditor,
     /// Set the Discord status: `online`, `idle`, `dnd` or `invisible`.
     SetStatus(String),
+    /// Set the Discord status for a number of minutes, as Discord's "For 1
+    /// Hour" and the like, after which it goes back to online.
+    SetStatusFor(String, u64),
+    /// Change the Discord account's privacy and safety settings. Allowing
+    /// or not DMs in new servers with `existing` set applies to every
+    /// server joined already.
+    Privacy(chat::PrivacyChange),
     /// Share the game the Discord account plays, or stop.
     ShowGame(bool),
     /// Ask the linked Spotify's player to play, pause, skip or like.
@@ -4576,6 +4595,12 @@ impl Application {
                 }
                 _ => vec![],
             },
+            Action::ReplyFromNotification { room, text } => {
+                if text.trim().is_empty() {
+                    return vec![];
+                }
+                self.send_text_in(room, text)
+            }
             Action::Pin { room, pinned } => self.pin(room, pinned),
             Action::SetDmFolders(folders) => {
                 self.state.dm_folders = folders;
@@ -5066,14 +5091,27 @@ impl Application {
             Action::SetStatus(status) => {
                 if self.state.preview
                     || self.state.discord_user.is_none()
-                    || self.state.discord_presence.as_ref() == Some(&status)
+                    || (self.state.discord_presence.as_ref() == Some(&status)
+                        && self.state.discord_status_until.is_none())
                 {
                     return vec![];
                 }
                 vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::SetStatus(status),
+                    DiscordCommand::SetStatus(status, None),
                 ))]
             }
+            Action::SetStatusFor(status, minutes) => {
+                if self.state.preview || self.state.discord_user.is_none() {
+                    return vec![];
+                }
+                let until = u64::try_from(chrono::Utc::now().timestamp_millis())
+                    .unwrap_or_default()
+                    .saturating_add(minutes.saturating_mul(60_000));
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::SetStatus(status, Some(until)),
+                ))]
+            }
+            Action::Privacy(change) => self.change_privacy(change),
             Action::ShowGame(shown) => {
                 if self.state.preview
                     || self.state.discord_user.is_none()
@@ -5459,6 +5497,7 @@ impl Application {
             call: false,
             mention,
             relationship: false,
+            friend: None,
         }
     }
 
@@ -6019,6 +6058,13 @@ impl Application {
                         Some(format!("Couldn't list the soundboard's sounds: {error}"));
                 }
             },
+            Event::PrivacySet(result) => {
+                if let Err(error) = result {
+                    self.privacy_refused();
+                    self.state.notice =
+                        Some(format!("Couldn't change your privacy settings: {error}"));
+                }
+            }
             Event::ShowGameSet(result) => {
                 if let Err(error) = result {
                     self.state.discord_show_game = !self.state.discord_show_game;

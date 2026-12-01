@@ -741,6 +741,15 @@ fn thought_bubble<'a>(
     let bubble_box = mouse_area(bubble_box)
         .on_enter(Message::Profile(Event::Bubble(true)))
         .on_exit(Message::Profile(Event::Bubble(false)));
+    // Someone else's, with the box to message them: a click replies to it.
+    let look = &shown.look;
+    let bubble_box = if !look.own && look.can_message && !status.words.trim().is_empty() {
+        bubble_box
+            .on_press(Message::Profile(Event::ReplyToStatus))
+            .interaction(iced::mouse::Interaction::Pointer)
+    } else {
+        bubble_box
+    };
     thought(inks, dots, at, bubble_box.into())
 }
 
@@ -1550,7 +1559,15 @@ fn message_box<'a>(
     inks: &Inks,
 ) -> Element<'a, Message> {
     let (ground, ink, hint, accent) = (inks.message, inks.ink, inks.ink2, ctx.look.theme.accent);
-    let field = text_input(&shown.look.message_hint, &ctx.profiles.field)
+    let replying;
+    let words = if ctx.profiles.status_reply {
+        replying =
+            backcord_iced_kit::i18n::t(format!("Reply to {}'s status", shown.look.profile().name));
+        &replying
+    } else {
+        &shown.look.message_hint
+    };
+    let field = text_input(words, &ctx.profiles.field)
         .id(iced::widget::Id::new(MESSAGE_FIELD))
         .size(14)
         .padding(iced::Padding {

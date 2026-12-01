@@ -37,6 +37,18 @@ pub enum Activity {}
 #[cfg(not(feature = "discord"))]
 pub type Activities = Arc<[Activity]>;
 
+/// The Discord account's privacy and safety settings, and a change to them.
+#[cfg(feature = "discord")]
+pub use backcord_discord::privacy::{self, Change as PrivacyChange, Privacy};
+
+/// Only Discord has privacy settings.
+#[cfg(not(feature = "discord"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrivacyChange {}
+#[cfg(not(feature = "discord"))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Privacy;
+
 /// What the member list's Activity panel shows, from Discord's feed.
 #[cfg(feature = "discord")]
 pub use backcord_discord::activity_feed::{Entry as FeedEntry, Person as FeedPerson};
@@ -4035,9 +4047,13 @@ pub enum DiscordCommand {
     /// Set the Discord custom status, or clear it with `None`;
     /// [`Event::CustomStatusSet`] follows.
     SetCustomStatus(Option<CustomStatus>),
-    /// Set the Discord status: `online`, `idle`, `dnd` or `invisible`;
+    /// Set the Discord status: `online`, `idle`, `dnd` or `invisible`,
+    /// until a time in Unix milliseconds, or until changed with `None`;
     /// [`Event::StatusSet`] follows.
-    SetStatus(String),
+    SetStatus(String, Option<u64>),
+    /// Change the Discord account's privacy and safety settings;
+    /// [`Event::PrivacySet`] follows.
+    Privacy(PrivacyChange),
     /// Share the game the Discord account plays, or stop;
     /// [`Event::ShowGameSet`] follows.
     ShowGame(bool),
@@ -5868,6 +5884,8 @@ pub enum Event {
     StatusSet(Result<(), String>),
     /// Whether [`DiscordCommand::ShowGame`] changed it, or why not.
     ShowGameSet(Result<(), String>),
+    /// Whether [`DiscordCommand::Privacy`] changed them, or why not.
+    PrivacySet(Result<(), String>),
     /// Whether [`DiscordCommand::SoundboardVolume`] changed it, or why not.
     SoundboardVolumeSet(Result<(), String>),
     /// [`DiscordCommand::SoundCatalog`]'s sounds, in groups as the
@@ -6947,6 +6965,9 @@ pub struct Alert {
     /// [`crate::relationship_alerts`] tells. The window translates its
     /// English body, and shows it while BACKCORD is in front too.
     pub relationship: bool,
+    /// A friend request someone sent this account, by their user id: its
+    /// notification offers Accept and Ignore.
+    pub friend: Option<String>,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

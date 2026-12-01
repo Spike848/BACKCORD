@@ -630,11 +630,32 @@ pub(super) fn command(
         }
         return None;
     }
-    if let Command::Discord(DiscordCommand::SetStatus(status)) = command {
+    if let Command::Discord(DiscordCommand::Privacy(change)) = command {
+        match discord {
+            Ok(discord) => {
+                let (discord, events) = (discord.clone(), events.clone());
+                tokio::spawn(async move {
+                    let result = discord.set_privacy(change).await.map_err(|error| {
+                        tracing::warn!(
+                            error = format!("{error:#}"),
+                            "could not change the privacy settings"
+                        );
+                        error.to_string()
+                    });
+                    let _ = events.send(Event::PrivacySet(result));
+                });
+            }
+            Err(why) => {
+                let _ = events.send(Event::PrivacySet(Err(why.into())));
+            }
+        }
+        return None;
+    }
+    if let Command::Discord(DiscordCommand::SetStatus(status, until)) = command {
         match discord {
             Ok(discord) => {
                 let events = events.clone();
-                let change = discord.set_status(&status);
+                let change = discord.set_status_until(&status, until);
                 tokio::spawn(async move {
                     let result = change.await.map_err(|error| {
                         tracing::warn!(error = format!("{error:#}"), "could not set the status");
