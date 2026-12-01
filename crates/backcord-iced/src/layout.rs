@@ -34,6 +34,27 @@ pub struct LastVoice {
     pub room: String,
 }
 
+/// The inbox Mentions' filters, Discord's: `@everyone` and `@here`, role
+/// mentions, and every server's rather than the open one's; all on unless
+/// turned off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct MentionFilters {
+    pub everyone: bool,
+    pub roles: bool,
+    pub all_servers: bool,
+}
+
+impl Default for MentionFilters {
+    fn default() -> Self {
+        Self {
+            everyone: true,
+            roles: true,
+            all_servers: true,
+        }
+    }
+}
+
 /// What this client reads of `layout.json`.
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
@@ -69,6 +90,8 @@ pub struct Layout {
     pub pinned: Vec<String>,
     /// The channel tabs open, and those closed lately (`tabs.rs`).
     pub channel_tabs: crate::tabs::Tabs,
+    /// The inbox Mentions' filters, which Discord keeps on its device.
+    pub mention_filters: MentionFilters,
     /// The DM list's folders, in order.
     pub dm_folders: Vec<backcord_core::application::DmFolder>,
     /// A one-to-one DM's profile beside it is hidden; messages from people

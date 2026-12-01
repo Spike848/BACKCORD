@@ -552,7 +552,18 @@ Mentions tab lists the messages themselves), and Bookmarks, the messages
 bookmarked from their menu ([Bookmarks](discord/messages.md#bookmarks)).
 Its Mark all as read asks Discord's "Mark all as read?" first, with Cancel
 and Mark As Read, Escape or a click outside cancelling; the title bar's own
-check, BACKCORD's, marks at once. Unreads lists at most 20
+check, BACKCORD's, marks at once. Mentions has Discord's Filter button,
+whose list ticks "Include @everyone mentions", "Include @role mentions" and
+"Include all servers" (off, only the open channel's server's; from a DM,
+all of them); each change asks Discord again
+([Recent mentions](discord/messages.md#recent-mentions)), and
+`layout.json` keeps them under `mention_filters`, as Discord keeps them on
+its device. Empty, Unreads says Discord's "You're all caught up!" with its
+tip on CTRL+I and CTRL+Shift+E, and Mentions "You made it through
+everything!" and that mentions stay there for 7 days. Marking the top item
+read (`window_bar::Event::InboxMarkTopRead`, for a keybind) marks the
+Unreads' first channel read, or takes the Mentions' newest message off
+the list and off Discord's recent mentions. Unreads lists at most 20
 (`chat::INBOX_ROOMS`), a Discord one with its newest unread messages, up to
 five: the newest page of the channel, less what was read. A row opens
 its conversation, and

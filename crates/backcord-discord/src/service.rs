@@ -4333,9 +4333,20 @@ impl Discord {
             .ok_or_else(|| anyhow!("could not understand Discord's answer"))
     }
 
-    /// The latest messages that mention this account, newest first.
-    pub async fn recent_mentions(&self) -> Result<Vec<Value>> {
-        self.api.recent_mentions().await
+    /// The latest messages that mention this account, newest first, with
+    /// `@everyone` and role mentions or not, and of one server or all.
+    pub async fn recent_mentions(
+        &self,
+        everyone: bool,
+        roles: bool,
+        guild: Option<&str>,
+    ) -> Result<Vec<Value>> {
+        self.api.recent_mentions(everyone, roles, guild).await
+    }
+
+    /// Takes a message off the recent mentions.
+    pub async fn delete_recent_mention(&self, message: &str) -> Result<()> {
+        self.api.delete_recent_mention(message).await
     }
 
     /// A page of a channel's messages after `after`, or its newest

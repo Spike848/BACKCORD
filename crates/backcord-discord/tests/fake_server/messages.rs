@@ -1352,6 +1352,96 @@ async fn sends_a_voice_message() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn lists_recent_mentions_with_the_inboxs_filters() {
+    let fixture = Fixture::start("lists_recent_mentions_with_the_inboxs_filters").await;
+    let discord = &fixture.discord;
+    let server = fixture.server;
+    let guild = fixture.guild.as_str();
+    self::control(server, "POST", "/_control/mentions", "");
+    let said = |found: &[serde_json::Value]| -> Vec<String> {
+        found
+            .iter()
+            .map(|message| message["content"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    let name = "can you check the route?";
+    let all = said(&discord.recent_mentions(true, true, None).await.unwrap());
+    for words in [
+        name,
+        "meet at the bridge",
+        "the ferry is cancelled",
+        "anyone still online?",
+    ] {
+        assert!(
+            all.iter().any(|text| text.contains(words)),
+            "{words} in {all:?}"
+        );
+    }
+    assert!(
+        !all.iter().any(|text| text.contains("please pin the plan")),
+        "{all:?}"
+    );
+    // Without @everyone and @here, then without roles too.
+    let some = said(&discord.recent_mentions(false, true, None).await.unwrap());
+    assert!(some.iter().any(|text| text.contains("meet at the bridge")));
+    assert!(
+        !some
+            .iter()
+            .any(|text| text.contains("ferry") || text.contains("still online"))
+    );
+    let named = said(&discord.recent_mentions(false, false, None).await.unwrap());
+    assert!(
+        named
+            .iter()
+            .all(|text| !text.contains("meet at the bridge")),
+        "{named:?}"
+    );
+    assert!(named.iter().any(|text| text.contains(name)));
+    // Of another server, none of these.
+    let elsewhere = said(
+        &discord
+            .recent_mentions(true, true, Some("1"))
+            .await
+            .unwrap(),
+    );
+    assert!(
+        !elsewhere.iter().any(|text| text.contains(name)),
+        "{elsewhere:?}"
+    );
+    let here = discord
+        .recent_mentions(true, true, Some(guild))
+        .await
+        .unwrap();
+    let top = here[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(here[0]["guild_id"], guild);
+
+    // Marked read, the top one leaves the list.
+    discord.delete_recent_mention(&top).await.unwrap();
+    let left = discord
+        .recent_mentions(true, true, Some(guild))
+        .await
+        .unwrap();
+    assert!(left.iter().all(|message| message["id"] != top.as_str()));
+    let sent: serde_json::Value = serde_json::from_str(&self::control(
+        server,
+        "GET",
+        "/_control/recent-mentions",
+        "",
+    ))
+    .unwrap();
+    assert_eq!(sent["deleted"], serde_json::json!([top]));
+    assert_eq!(
+        sent["queries"][1], "limit=25&roles=true&everyone=false",
+        "{sent}"
+    );
+    assert_eq!(
+        sent["queries"][4],
+        format!("limit=25&roles=true&everyone=true&guild_id={guild}")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn bookmarks_messages_as_discords_client_does() {
     let fixture = Fixture::start("bookmarks_messages_as_discords_client_does").await;
     let discord = &fixture.discord;

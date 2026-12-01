@@ -1118,6 +1118,20 @@ messages; a click shows it in its channel. One whose message is gone says
 "A message you bookmarked could not be found.", as Discord's does, and can
 be removed. With none, it says what Discord's empty tab says.
 
+## Recent mentions
+
+The inbox's Mentions tab lists `GET /users/@me/mentions` with `limit=25`,
+the last 7 days' messages that mention this account, newest first: with
+`roles` and `everyone` as Discord's filters "Include @role mentions" and
+"Include @everyone mentions" say, and with `guild_id`, the open channel's
+server, while "Include all servers" is off. Each message comes with its
+`guild_id`, which names its room. A change of filters asks again, and an
+answer for filters no longer chosen is dropped. Marking the top item read
+takes the newest mention off the list at once and sends `DELETE
+/users/@me/mentions/{message}`, which Discord answers with
+RECENT_MENTION_DELETE; a failure is only logged, and the next load shows
+the list as Discord has it.
+
 ## Stickers
 
 A Stickers tab in the same picker, beside GIFs and Emoji, and a sticker button

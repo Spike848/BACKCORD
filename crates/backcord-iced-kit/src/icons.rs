@@ -104,6 +104,8 @@ pub enum Icon {
     /// Discord's bookmark, outlined and filled.
     Bookmark,
     BookmarkFilled,
+    /// Discord's Filter, the inbox Mentions' filters.
+    Filter,
     Users,
     X,
     Scissors,
@@ -434,6 +436,7 @@ impl Icon {
             Icon::Pin => icon!("pin.svg"),
             Icon::Bookmark => include_str!("../icons/discord/bookmark.svg"),
             Icon::BookmarkFilled => include_str!("../icons/discord/bookmark-filled.svg"),
+            Icon::Filter => include_str!("../icons/discord/filter.svg"),
             Icon::Users => icon!("users.svg"),
             Icon::X => icon!("x.svg"),
             Icon::Scissors => icon!("scissors.svg"),

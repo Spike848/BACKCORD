@@ -530,6 +530,12 @@ Mention	Menziona
 Mention people you reply to	Menziona le persone a cui rispondi
 Mention the person you reply to	Menziona la persona a cui rispondi
 Mentions	Menzioni
+Filter	Filtra
+Include @everyone mentions	Includi le menzioni @everyone
+Include @role mentions	Includi le menzioni @ruolo
+Include all servers	Includi tutti i server
+You made it through everything!	Hai visto tutto!
+Whenever someone mentions you it will be saved here for 7 days.	Quando qualcuno ti menziona, la menzione resterà qui per 7 giorni.
 Mentions User	Menziona utente
 Mentions any of the selected users	Menziona uno qualsiasi degli utenti selezionati
 Menus offer Copy ID for servers, channels and people, which helps when you write apps that use the Discord API.	I menu offrono "Copia ID" per server, canali e persone, utile se scrivi app che usano l'API di Discord.
@@ -610,7 +616,6 @@ Note (only visible to you)	Nota (visibile solo a te)
 Nothing	Niente
 Nothing goes by that name.	Niente con questo nome.
 Nothing going on right now.	Non sta succedendo niente ora.
-Nothing mentions you right now.	Nessuno ti menziona ora.
 Nothing on the board yet.	Ancora niente sulla bacheca.
 Nothing on their wishlist.	Niente nella loro lista dei desideri.
 Nothing on your board yet.	Ancora niente sulla tua bacheca.
@@ -1033,8 +1038,9 @@ Unmute server	Riattiva server
 Unpin	Togli dall'alto
 Unpin channel	Rimuovi il canale dall'alto
 Unpin message	Rimuovi il messaggio fissato
-Unread messages from your unmuted channels show up here.	I messaggi non letti dei canali non silenziati compaiono qui.
 Unreads	Non letti
+You're all caught up!	Sei in pari!
+Open the Inbox by pressing CTRL+I, and mark your top message as read with CTRL+Shift+E.	Apri la Posta in arrivo premendo CTRL+I e segna come letto il primo messaggio con CTRL+Shift+E.
 Update and restart	Aggiorna e riavvia
 Upgrade Nitro	Passa a Nitro superiore
 Upload	Carica

@@ -1471,13 +1471,34 @@ impl Application {
     }
 
     /// Asks Discord for the inbox's messages: those that mention this
-    /// account, or the unread ones of the rooms the inbox lists, unmuted.
-    pub(super) fn load_inbox(&mut self, mentions: bool) -> Vec<Effect> {
+    /// account, as the Mentions tab's filters say, or the unread ones of the
+    /// rooms the inbox lists, unmuted. Without `all_servers`, the mentions
+    /// are the open room's server's, or all of them from a DM.
+    pub(super) fn load_inbox(
+        &mut self,
+        mentions: bool,
+        everyone: bool,
+        roles: bool,
+        all_servers: bool,
+    ) -> Vec<Effect> {
+        let filter = crate::chat::MentionFilter {
+            everyone,
+            roles,
+            server: (!all_servers)
+                .then(|| {
+                    self.state
+                        .selected
+                        .as_deref()
+                        .and_then(stickers::room_server)
+                })
+                .flatten(),
+        };
         let inbox = &mut self.state.inbox;
-        if inbox.mentions != mentions {
+        if inbox.mentions != mentions || (mentions && inbox.filter != filter) {
             inbox.messages.clear();
         }
         inbox.mentions = mentions;
+        inbox.filter = filter.clone();
         inbox.loading = true;
         inbox.error = None;
         let rooms = if mentions {
@@ -1497,7 +1518,22 @@ impl Application {
         vec![Effect::Backend(Command::Discord(DiscordCommand::Inbox {
             mentions,
             rooms,
+            filter,
         }))]
+    }
+
+    /// The inbox's Mentions marks a message read: it leaves the list at
+    /// once, and Discord's recent mentions.
+    pub(super) fn mark_mention_read(&mut self, message: String) -> Vec<Effect> {
+        let messages = &mut self.state.inbox.messages;
+        let before = messages.len();
+        messages.retain(|known| known.id != message);
+        if messages.len() == before || !self.state.inbox.mentions {
+            return vec![];
+        }
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::DeleteRecentMention { message },
+        ))]
     }
 
     /// The file chosen as the group's new icon in its dialog.

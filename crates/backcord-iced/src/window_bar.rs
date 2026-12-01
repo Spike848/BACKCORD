@@ -101,6 +101,13 @@ pub enum Event {
     InboxJump(String, String),
     /// Remove Bookmark, by the message's item.
     InboxUnbookmark(String),
+    /// The Mentions' filters button: its list opened or closed; one of
+    /// them flipped.
+    InboxFilters,
+    InboxFilter(MentionFilter),
+    /// Discord's mark the top item read, for a keybind: the Unreads' first
+    /// channel, or the Mentions' newest message, off the list.
+    InboxMarkTopRead,
     CloseInbox,
     Help,
     /// Stream Proof's button, by the Inbox.
@@ -132,6 +139,34 @@ pub enum Tab {
     FriendAlerts,
 }
 
+/// The inbox Mentions' filters, as Discord's list offers them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MentionFilter {
+    Everyone,
+    Roles,
+    AllServers,
+}
+
+impl MentionFilter {
+    pub const ALL: [Self; 3] = [Self::Everyone, Self::Roles, Self::AllServers];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Everyone => "Include @everyone mentions",
+            Self::Roles => "Include @role mentions",
+            Self::AllServers => "Include all servers",
+        }
+    }
+
+    fn of(self, filters: &mut crate::layout::MentionFilters) -> &mut bool {
+        match self {
+            Self::Everyone => &mut filters.everyone,
+            Self::Roles => &mut filters.roles,
+            Self::AllServers => &mut filters.all_servers,
+        }
+    }
+}
+
 /// The inbox popout while it's open: its tab, its channels, and their
 /// messages' text laid out.
 #[derive(Default)]
@@ -146,6 +181,8 @@ pub struct Inbox {
     pub bodies: std::collections::HashMap<String, crate::markdown::Body>,
     /// Discord's "Mark all as read?" asked over it.
     pub asking_read: bool,
+    /// The Mentions' filters' list is open.
+    pub filters_open: bool,
 }
 
 /// One line of the inbox: a channel or conversation with something waiting.
@@ -342,6 +379,24 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             inbox_sync(app);
             app.sync()
         }
+        Event::InboxFilters => {
+            if let Some(inbox) = &mut app.inbox {
+                inbox.filters_open = !inbox.filters_open;
+            }
+            Task::none()
+        }
+        Event::InboxFilter(which) => {
+            let on = which.of(&mut app.layout.mention_filters);
+            *on = !*on;
+            crate::layout::store(
+                app.client.root(),
+                "mention_filters",
+                app.layout.mention_filters,
+            );
+            load_inbox(app);
+            app.sync()
+        }
+        Event::InboxMarkTopRead => mark_top_read(app),
         Event::InboxOpen(room) => {
             app.inbox = None;
             app.client
@@ -476,9 +531,40 @@ fn load_inbox(app: &mut App) {
             .dispatch(backcord_core::application::Action::LoadBookmarks);
         return;
     }
-    let mentions = inbox.tab == Tab::Mentions;
+    let filters = app.layout.mention_filters;
     app.client
-        .dispatch(backcord_core::application::Action::LoadInbox { mentions });
+        .dispatch(backcord_core::application::Action::LoadInbox {
+            mentions: inbox.tab == Tab::Mentions,
+            everyone: filters.everyone,
+            roles: filters.roles,
+            all_servers: filters.all_servers,
+        });
+}
+
+/// Marks the open inbox's top item read, as Discord's keybind does: the
+/// Unreads' first channel, or the Mentions' newest message, which leaves
+/// Discord's recent mentions too.
+pub fn mark_top_read(app: &mut App) -> Task<Message> {
+    let Some(inbox) = &app.inbox else {
+        return Task::none();
+    };
+    let action = match inbox.tab {
+        Tab::Unreads => inbox
+            .rows
+            .first()
+            .map(|row| backcord_core::application::Action::MarkRead(row.id.clone())),
+        Tab::Mentions => inbox
+            .messages
+            .first()
+            .map(|message| backcord_core::application::Action::MarkMentionRead(message.id.clone())),
+        Tab::Bookmarks | Tab::FriendAlerts => None,
+    };
+    let Some(action) = action else {
+        return Task::none();
+    };
+    app.client.dispatch(action);
+    inbox_sync(app);
+    app.sync()
 }
 
 /// The pictures the open inbox shows: its channels' servers' icons and
@@ -1059,6 +1145,15 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
     } else if inbox.tab == Tab::Bookmarks {
         head.push(tool(Icon::Refresh, "Aggiorna", Event::InboxReload))
     } else {
+        let head = if inbox.tab == Tab::Mentions {
+            head.push(tool(
+                Icon::Filter,
+                backcord_iced_kit::i18n::tr("Filter"),
+                Event::InboxFilters,
+            ))
+        } else {
+            head
+        };
         head.push(tool(Icon::Refresh, "Aggiorna", Event::InboxReload))
             .push(tool(
                 Icon::Check,
@@ -1082,6 +1177,28 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
     ]
     .spacing(4)
     .padding([0, 12]);
+    // Discord's empty inbox: its header, and a tip under it.
+    let caught_up = |header: &'static str, tip: &'static str| -> Element<'_, Message> {
+        container(
+            column![
+                text(backcord_iced_kit::i18n::tr(header))
+                    .size(16)
+                    .font(BOLD)
+                    .color(theme.text),
+                text(backcord_iced_kit::i18n::tr(tip))
+                    .size(14)
+                    .color(theme.muted)
+                    .align_x(Alignment::Center),
+            ]
+            .spacing(6)
+            .width(Length::Fill)
+            .align_x(Alignment::Center),
+        )
+        .padding(16)
+        .height(136)
+        .align_y(Alignment::Center)
+        .into()
+    };
     let note = |words: String| -> Element<'_, Message> {
         container(
             text(words)
@@ -1135,17 +1252,15 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
             note("Caricamento…".to_owned())
         } else if let Some(error) = feed.error.as_ref().filter(|_| inbox.tab == Tab::Mentions) {
             note(error.clone())
+        } else if inbox.tab == Tab::Unreads {
+            caught_up(
+                "You're all caught up!",
+                "Open the Inbox by pressing CTRL+I, and mark your top message as read with CTRL+Shift+E.",
+            )
         } else {
-            note(
-                match inbox.tab {
-                    Tab::Unreads => backcord_iced_kit::i18n::tr(
-                        "Unread messages from your unmuted channels show up here.",
-                    ),
-                    Tab::Mentions | Tab::Bookmarks | Tab::FriendAlerts => {
-                        backcord_iced_kit::i18n::tr("Nothing mentions you right now.")
-                    }
-                }
-                .to_owned(),
+            caught_up(
+                "You made it through everything!",
+                "Whenever someone mentions you it will be saved here for 7 days.",
             )
         }
     } else {
@@ -1162,17 +1277,18 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
             .into()
     };
     let (raised, line) = (theme.raised, theme.line);
-    let panel = container(column![
-        head,
-        tabs,
-        controls::bar(theme.line, Length::Fill, 1),
-        body
-    ])
-    .width(INBOX_WIDTH)
-    // `window` is the room under the bar already: the panel starts 4 px
-    // under it and stops 12 px over the window's foot.
-    .height((app.window.height - 4.0 - 12.0).min(INBOX_MOST))
-    .style(move |_| crate::style::panel(raised, line, 8.0));
+    let mut parts = column![head, tabs, controls::bar(theme.line, Length::Fill, 1)];
+    if inbox.filters_open && inbox.tab == Tab::Mentions {
+        parts = parts
+            .push(mention_filters(app))
+            .push(controls::bar(theme.line, Length::Fill, 1));
+    }
+    let panel = container(parts.push(body))
+        .width(INBOX_WIDTH)
+        // `window` is the room under the bar already: the panel starts 4 px
+        // under it and stops 12 px over the window's foot.
+        .height((app.window.height - 4.0 - 12.0).min(INBOX_MOST))
+        .style(move |_| crate::style::panel(raised, line, 8.0));
     let at = Point::new(
         (app.window.width - INBOX_WIDTH - 8.0).max(0.0),
         HEIGHT + 4.0,
@@ -1185,6 +1301,35 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         layers = layers.push(mark_all_read_question(app));
     }
     Some(layers.into())
+}
+
+/// The Mentions' filters, each a row with its checkbox, as Discord's list
+/// has them.
+fn mention_filters(app: &App) -> Element<'_, Message> {
+    let theme = &app.theme;
+    let mut filters = app.layout.mention_filters;
+    let mut list = column![].spacing(2).padding([6, 12]);
+    for which in MentionFilter::ALL {
+        let ticked = *which.of(&mut filters);
+        list = list.push(
+            button(
+                row![
+                    text(backcord_iced_kit::i18n::tr(which.label()))
+                        .size(14)
+                        .color(theme.text)
+                        .width(Length::Fill),
+                    app.look().checkbox(ticked, false),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 8])
+            .width(Length::Fill)
+            .on_press(Message::Bar(Event::InboxFilter(which)))
+            .style(lit_style(None, theme.wash(0.06), 4.0)),
+        );
+    }
+    list.into()
 }
 
 /// Discord's question before the inbox marks everything read, over the

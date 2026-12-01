@@ -551,6 +551,8 @@ pub struct Editing {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inbox {
     pub mentions: bool,
+    /// The Mentions tab's filters its messages were asked with.
+    pub filter: crate::chat::MentionFilter,
     pub messages: Vec<crate::chat::InboxMessage>,
     /// Asked for, and not come yet.
     pub loading: bool,
@@ -2634,10 +2636,17 @@ pub enum Action {
     /// The file chosen as a group's new icon in its dialog.
     GroupIcon(Option<String>),
     /// The inbox's messages for its tab: those that mention this account,
-    /// or the unread ones.
+    /// as Discord's filters say, or the unread ones. Without
+    /// `all_servers`, only the mentions of the open room's server.
     LoadInbox {
         mentions: bool,
+        everyone: bool,
+        roles: bool,
+        all_servers: bool,
     },
+    /// The inbox's Mentions marks a message, by its Discord id, read: it
+    /// leaves the list, here and on Discord.
+    MarkMentionRead(String),
     /// Empty the inbox's Friend Alerts.
     ClearRelationshipAlerts,
     /// Ask Discord for the bookmarks, as the inbox's Bookmarks opens.
@@ -4932,7 +4941,13 @@ impl Application {
             Action::ChannelSettings(input) => self.channel_input(input),
             Action::SaveChannel { kind, settings } => self.save_channel(kind, settings),
             Action::GroupIcon(icon) => self.group_icon(icon),
-            Action::LoadInbox { mentions } => self.load_inbox(mentions),
+            Action::LoadInbox {
+                mentions,
+                everyone,
+                roles,
+                all_servers,
+            } => self.load_inbox(mentions, everyone, roles, all_servers),
+            Action::MarkMentionRead(message) => self.mark_mention_read(message),
             Action::ClearRelationshipAlerts => self.clear_relationship_alerts(),
             Action::LoadBookmarks => self.load_bookmarks(),
             Action::Bookmark { item, saved } => self.bookmark(item, saved),
@@ -6122,8 +6137,14 @@ impl Application {
             event @ (Event::Bookmarks(_) | Event::Bookmarked { .. }) => {
                 return self.bookmarks_event(event);
             }
-            Event::Inbox { mentions, result } => {
-                if self.state.inbox.mentions == mentions {
+            Event::Inbox {
+                mentions,
+                filter,
+                result,
+            } => {
+                if self.state.inbox.mentions == mentions
+                    && (!mentions || self.state.inbox.filter == filter)
+                {
                     self.state.inbox.loading = false;
                     match result {
                         Ok(messages) => {

@@ -140,6 +140,12 @@
 // reminder with `due_at`) and take it away, with SAVED_MESSAGE_CREATE and
 // SAVED_MESSAGE_DELETE. GET /_control/saved-messages lists them as
 // "channel/message", the newest saved first.
+// GET /users/@me/mentions lists the last 7 days' messages that mention Alice,
+// newest first: by name, and through Crew and with @everyone or @here unless
+// `roles` or `everyone` is false, of the server `guild_id` names or all;
+// DELETE /users/@me/mentions/{message} takes one off her list, with
+// RECENT_MENTION_DELETE. GET /_control/recent-mentions gives each GET's query
+// string, oldest first, in `queries`, and the ids taken off in `deleted`.
 // POST /_control/react makes Carol add or take back a reaction on the newest
 // message in #general.
 // A moderator's DELETE of a message's reactions, all or one emoji's, sends
@@ -8209,6 +8215,34 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     return empty();
   }
 
+  // Alice's recent mentions, as the inbox's Mentions asks for them.
+  if (method === "GET" && path === "/users/@me/mentions") {
+    const params = url.searchParams;
+    mentionQueries.push(url.search.replace(/^\?/, ""));
+    const everyone = params.get("everyone") !== "false";
+    const roles = params.get("roles") !== "false";
+    const guild = params.get("guild_id");
+    const limit = Math.min(Number(params.get("limit") ?? 25) || 25, 100);
+    const since = Date.now() - 7 * 24 * 3600 * 1000;
+    const found = [...byId.values()]
+      .filter((message) => message.author.id !== ALICE && !mentionsDeleted.has(message.id))
+      .filter((message) => timeOf(message.id) > since)
+      .filter((message) => !guild || guildOf(message.channel).guild_id === guild)
+      .map((message) => ({ ...wireMessage(message, origin), ...guildOf(message.channel) }))
+      .filter((wire: any) =>
+        wire.mentions.some((user: any) => user.id === ALICE) ||
+        (everyone && wire.mention_everyone) ||
+        (roles && wire.mention_roles.includes(CREW)))
+      .sort((a: any, b: any) => (BigInt(b.id) > BigInt(a.id) ? 1 : -1))
+      .slice(0, limit);
+    return json(found);
+  }
+  if (method === "DELETE" && (m = path.match(/^\/users\/@me\/mentions\/(\d+)$/))) {
+    mentionsDeleted.add(m[1]!);
+    dispatch("RECENT_MENTION_DELETE", { message_id: m[1] });
+    return empty();
+  }
+
   if (method === "GET" && path === "/users/@me/saved-messages") {
     // Discord's `results`: each save's message, or none once it's gone.
     const results = saved.map((save) => {
@@ -10505,6 +10539,10 @@ const typed: string[] = [];
 const acks: string[][] = [];
 /** Alice's manual acknowledgements, Mark Unread's, oldest first. */
 const manualAcks: { channel_id: string; message_id: string; mention_count: number }[] = [];
+/** Each GET /users/@me/mentions's query string, oldest first, and the
+ *  mentions Alice took off her list. */
+const mentionQueries: string[] = [];
+const mentionsDeleted = new Set<string>();
 /** Alice's saved messages, the newest saved first, as PUT and DELETE
  *  /users/@me/saved-messages/{channel}/{message} leave them. */
 const saved: {
@@ -11470,6 +11508,9 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/manual-acks") {
       return Response.json(manualAcks);
+    }
+    if (req.method === "GET" && path === "/_control/recent-mentions") {
+      return Response.json({ queries: mentionQueries, deleted: [...mentionsDeleted] });
     }
     if (req.method === "GET" && path === "/_control/saved-messages") {
       return Response.json(saved.map((save) => `${save.channel_id}/${save.message_id}`));

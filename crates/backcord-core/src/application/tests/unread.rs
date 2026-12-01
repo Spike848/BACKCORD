@@ -41,6 +41,68 @@ fn unread_channel(unread: bool, last_read: u64) -> Event {
     })
 }
 
+/// The inbox's Mentions asks with its filters: without all servers, only
+/// the open channel's server's; marked read, a mention leaves the list and
+/// Discord's.
+#[test]
+#[cfg(feature = "discord")]
+fn the_inbox_mentions_ask_with_their_filters_and_mark_one_read() {
+    let mut app = connected();
+    app.apply(unread_channel(false, 0));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom("discord:10:21".into()));
+    let asked = |effects: Vec<Effect>| {
+        effects.into_iter().find_map(|effect| match effect {
+            Effect::Backend(Command::Discord(DiscordCommand::Inbox {
+                mentions: true,
+                filter,
+                ..
+            })) => Some(filter),
+            _ => None,
+        })
+    };
+    let all = asked(app.dispatch(Action::LoadInbox {
+        mentions: true,
+        everyone: true,
+        roles: true,
+        all_servers: true,
+    }));
+    assert_eq!(all, Some(chat::MentionFilter::default()));
+    let here = asked(app.dispatch(Action::LoadInbox {
+        mentions: true,
+        everyone: false,
+        roles: true,
+        all_servers: false,
+    }))
+    .expect("asked");
+    assert_eq!(here.server.as_deref(), Some("10"));
+    assert!(!here.everyone && here.roles);
+    // An answer for other filters is late, and left.
+    app.apply(Event::Inbox {
+        mentions: true,
+        filter: chat::MentionFilter::default(),
+        result: Ok(vec![chat::InboxMessage::default()]),
+    });
+    assert!(app.state.inbox.messages.is_empty());
+    let found = |id: &str| chat::InboxMessage {
+        id: id.into(),
+        ..Default::default()
+    };
+    app.apply(Event::Inbox {
+        mentions: true,
+        filter: here,
+        result: Ok(vec![found("9"), found("8")]),
+    });
+    assert_eq!(app.state.inbox.messages.len(), 2);
+    let effects = app.dispatch(Action::MarkMentionRead("9".into()));
+    assert_eq!(app.state.inbox.messages, vec![found("8")]);
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::DeleteRecentMention { message }))
+            if message == "9"
+    )));
+}
+
 /// Bob's Discord messages with these snowflakes, and Alice's where `own`.
 #[cfg(feature = "discord")]
 fn discord_messages(ids: impl IntoIterator<Item = u64>, own: &[u64]) -> Vec<ChatMessage> {

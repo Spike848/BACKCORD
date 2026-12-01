@@ -845,6 +845,71 @@ fn the_inbox_lists_bookmarks_until_they_are_removed() {
     ));
 }
 
+/// The inbox's Mentions: Discord's filters ask for what they tick and stay
+/// in `layout.json`, an empty list says what Discord's does, and marking
+/// the top item read takes the newest mention off, here and on Discord.
+#[test]
+fn the_inbox_mentions_filter_and_mark_their_top_one_read() {
+    use backcord_core::chat::{Command, DiscordCommand, InboxMessage};
+    let (mut app, _folder) = preview();
+    own_bar(&mut app);
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    assert!(shows(&app, "You're all caught up!"));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxTab(
+        window_bar::Tab::Mentions,
+    )));
+    app.client.app.state.inbox.loading = false;
+    let _ = app.update(Message::Nothing);
+    assert!(shows(&app, "You made it through everything!"));
+    assert!(shows(
+        &app,
+        "Whenever someone mentions you it will be saved here for 7 days."
+    ));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxFilters));
+    assert!(shows(&app, "Include @everyone mentions"));
+    assert!(shows(&app, "Include @role mentions"));
+    assert!(shows(&app, "Include all servers"));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxFilter(
+        window_bar::MentionFilter::Everyone,
+    )));
+    let asked = app.client.sent.iter().rev().find_map(|sent| match sent {
+        Command::Discord(DiscordCommand::Inbox {
+            mentions: true,
+            filter,
+            ..
+        }) => Some(filter.clone()),
+        _ => None,
+    });
+    let asked = asked.expect("the mentions asked for again");
+    assert!(!asked.everyone && asked.roles, "{asked:?}");
+    assert!(!app.layout.mention_filters.everyone);
+    let kept = crate::layout::Layout::read(app.client.root()).mention_filters;
+    assert!(!kept.everyone && kept.roles && kept.all_servers);
+    let _ = app.update(Message::Bar(window_bar::Event::InboxFilters));
+    assert!(!shows(&app, "Include all servers"));
+
+    let room = app.client.state().rooms[0].id.clone();
+    // Message text is drawn as rich text; the authors tell them apart.
+    let mention = |id: &str, author: &str| InboxMessage {
+        id: id.into(),
+        room: room.clone(),
+        author: author.into(),
+        text: "a mention".into(),
+        ..InboxMessage::default()
+    };
+    app.client.app.state.inbox.messages = vec![mention("9", "Annie"), mention("8", "Bruno")];
+    app.client.app.state.inbox.loading = false;
+    window_bar::inbox_sync(&mut app);
+    assert!(shows(&app, "Annie"));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxMarkTopRead));
+    assert!(!shows(&app, "Annie"));
+    assert!(shows(&app, "Bruno"));
+    assert!(app.client.sent.iter().any(|sent| matches!(
+        sent,
+        Command::Discord(DiscordCommand::DeleteRecentMention { message }) if message == "9"
+    )));
+}
+
 /// The inbox's Mark all as read asks Discord's question first: Escape
 /// takes the question away and leaves the inbox; Mark As Read marks.
 #[test]
