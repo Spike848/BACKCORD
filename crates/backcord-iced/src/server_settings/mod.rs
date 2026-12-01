@@ -12,6 +12,7 @@
 //! the pages' pictures, when the settings close. Each page's view and
 //! controls are in its module.
 
+mod applications;
 mod automod;
 mod expressions;
 mod moderation;
@@ -27,9 +28,9 @@ use std::path::PathBuf;
 
 use backcord_core::{
     application::{
-        Action, AppState, AuditInput, AutomodInput, BanInput, EmojiInput, InviteInput, MemberInput,
-        OwnershipInput, RoleInput, ServerSettings, SettingsChoice, SettingsPage, SettingsText,
-        SettingsToggle, SoundInput, StickerInput, WebhookInput,
+        Action, AppState, ApplicationInput, AuditInput, AutomodInput, BanInput, EmojiInput,
+        InviteInput, MemberInput, OwnershipInput, RoleInput, ServerSettings, SettingsChoice,
+        SettingsPage, SettingsText, SettingsToggle, SoundInput, StickerInput, WebhookInput,
     },
     chat::{ServerPicture, SettingsSection},
 };
@@ -129,6 +130,7 @@ pub enum Event {
     /// Copy Webhook URL.
     CopyWebhook(String),
     Sound(SoundInput),
+    Application(ApplicationInput),
     /// Upload a Sound's Browse: the system's dialog for a sound file.
     PickSound,
     Ban(BanInput),
@@ -301,6 +303,7 @@ impl Screen {
             }
             Event::CopyWebhook(url) => return iced::clipboard::write(url),
             Event::Sound(input) => Action::Sounds(input),
+            Event::Application(input) => Action::Applications(input),
             Event::PickSound => {
                 return Task::perform(
                     async {
@@ -473,6 +476,7 @@ impl<'a> View<'a> {
                 SettingsPage::Stickers(page) => (self.stickers_page(core, page), false),
                 SettingsPage::Webhooks(page) => (self.webhooks_page(core, page), true),
                 SettingsPage::Soundboard(page) => (self.sounds_page(core, page), true),
+                SettingsPage::Applications(page) => (self.applications_page(page), true),
             };
             fill = fills;
             page = page.push(view);
@@ -558,9 +562,10 @@ impl<'a> View<'a> {
                 SettingsSection::Emoji
                 | SettingsSection::Stickers
                 | SettingsSection::Soundboard => backcord_iced_kit::i18n::tr("EXPRESSION"),
-                SettingsSection::Members | SettingsSection::Roles | SettingsSection::Invites => {
-                    backcord_iced_kit::i18n::tr("PEOPLE")
-                }
+                SettingsSection::Members
+                | SettingsSection::Applications
+                | SettingsSection::Roles
+                | SettingsSection::Invites => backcord_iced_kit::i18n::tr("PEOPLE"),
                 SettingsSection::Safety
                 | SettingsSection::AutoMod
                 | SettingsSection::AuditLog
@@ -629,6 +634,10 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
         SettingsSection::Emoji => (backcord_iced_kit::i18n::tr("Emoji"), Icon::Smile),
         SettingsSection::Stickers => (backcord_iced_kit::i18n::tr("Stickers"), Icon::StickyNote),
         SettingsSection::Soundboard => (backcord_iced_kit::i18n::tr("Soundboard"), Icon::Volume),
+        SettingsSection::Applications => (
+            backcord_iced_kit::i18n::tr("Member Applications"),
+            Icon::UserCheck,
+        ),
         SettingsSection::Webhooks => (backcord_iced_kit::i18n::tr("Integrations"), Icon::Chain),
     }
 }

@@ -14,6 +14,7 @@ use crate::{
     },
 };
 
+mod applications;
 mod audit_log;
 mod automod;
 mod bans;
@@ -32,6 +33,7 @@ mod safety;
 mod soundboard;
 mod webhooks;
 
+pub use applications::{ApplicationInput, ApplicationsPage};
 use audit_log::Known;
 pub use audit_log::{
     AUDIT_ACTIONS, AUDIT_PAGE, AuditInput, AuditKind, AuditLine, AuditLogPage, AuditRow,
@@ -104,6 +106,7 @@ pub enum Page {
     Bans(Box<BansPage>),
     Webhooks(Box<WebhooksPage>),
     Soundboard(Box<SoundsPage>),
+    Applications(Box<ApplicationsPage>),
 }
 
 /// A switch of a settings page: one of Engagement's system messages, by
@@ -157,7 +160,8 @@ impl ServerSettings {
             | Page::AuditLog(_)
             | Page::Bans(_)
             | Page::Webhooks(_)
-            | Page::Soundboard(_) => None,
+            | Page::Soundboard(_)
+            | Page::Applications(_) => None,
         }
     }
 
@@ -175,6 +179,7 @@ impl ServerSettings {
                 | SettingsSection::Bans
                 | SettingsSection::Webhooks
                 | SettingsSection::Soundboard
+                | SettingsSection::Applications
         )
     }
 
@@ -194,7 +199,8 @@ impl ServerSettings {
             | Page::AuditLog(_)
             | Page::Bans(_)
             | Page::Webhooks(_)
-            | Page::Soundboard(_) => None,
+            | Page::Soundboard(_)
+            | Page::Applications(_) => None,
         }
     }
 
@@ -241,6 +247,11 @@ impl Application {
         ];
         if moderates.into_iter().any(|bit| self.may(server, bit)) {
             sections.push(SettingsSection::Members);
+        }
+        // Member Applications, which Discord's client shows beside Members
+        // to those who may kick.
+        if self.may(server, Permission::Kick) {
+            sections.push(SettingsSection::Applications);
         }
         if self.may(server, Permission::ManageRoles) {
             sections.push(SettingsSection::Roles);
@@ -933,7 +944,8 @@ impl Application {
                 | Page::AuditLog(_)
                 | Page::Bans(_)
                 | Page::Webhooks(_)
-                | Page::Soundboard(_),
+                | Page::Soundboard(_)
+                | Page::Applications(_),
             )
             | None => {}
         }
@@ -1023,7 +1035,8 @@ impl Application {
                 | Page::AuditLog(_)
                 | Page::Bans(_)
                 | Page::Webhooks(_)
-                | Page::Soundboard(_),
+                | Page::Soundboard(_)
+                | Page::Applications(_),
             )
             | None => {}
         }
@@ -1124,6 +1137,10 @@ impl Page {
             (SettingsSection::Soundboard, ServerSettingsPage::Soundboard(sounds)) => {
                 Self::Soundboard(Box::new(SoundsPage::new(sounds)))
             }
+            (
+                SettingsSection::Applications,
+                ServerSettingsPage::Applications { requests, total },
+            ) => Self::Applications(Box::new(ApplicationsPage::new(requests, total))),
             (SettingsSection::Bans, ServerSettingsPage::Bans(bans)) => {
                 Self::Bans(Box::new(BansPage::new(bans)))
             }

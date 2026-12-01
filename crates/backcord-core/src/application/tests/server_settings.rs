@@ -93,11 +93,16 @@ fn server_settings_open_only_with_a_page_she_may_change() {
         app.dispatch(Action::OpenServerSettings("discord:10".into()))
             .is_empty()
     );
-    // Manage Roles opens Roles, and Members with Kick Members.
+    // Manage Roles opens Roles, and Members and Member Applications with
+    // Kick Members.
     grant_mods(&mut app, 0);
     assert_eq!(
         app.settings_sections("discord:10"),
-        [SettingsSection::Members, SettingsSection::Roles]
+        [
+            SettingsSection::Members,
+            SettingsSection::Applications,
+            SettingsSection::Roles
+        ]
     );
 
     grant_mods(&mut app, backcord_discord::ready::permission::MANAGE_GUILD);
@@ -116,6 +121,7 @@ fn server_settings_open_only_with_a_page_she_may_change() {
             SettingsSection::Engagement,
             SettingsSection::BoostPerks,
             SettingsSection::Members,
+            SettingsSection::Applications,
             SettingsSection::Roles,
             SettingsSection::Invites,
             SettingsSection::Safety,

@@ -103,6 +103,10 @@ dialog over the page, then the settings.
   whom it was made; a click opens it with its name, its channel as a
   dropdown, Copy Webhook URL (onto the clipboard), Delete Webhook and Save
   Changes. Delete asks Discord's question first.
+- Member Applications (`applications.rs`): Pending, Approved and
+  Rejected as buttons, each application a card with who applied and when,
+  opening to the answers, Approve and Reject on a pending one, and
+  Discord's words for an empty tab.
 - Soundboard (`soundboard.rs`): Discord's words, Upload Sound, and a row
   per sound with its emoji, name, who added it, and Edit and Delete for
   one this account may change; Upload a Sound's and Edit Sound's form

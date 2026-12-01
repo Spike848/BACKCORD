@@ -13,8 +13,9 @@ use serde_json::{Map, Value, json};
 
 use super::{commands::NOT_DISCORD, *};
 use crate::chat::{
-    BulkAction, InvitesAction, JoinMethod, ListedMember, MemberLookup, MemberSignal, MembersQuery,
-    RoleMember, ServerInvite, Webhook, WebhooksAction,
+    ApplicationStatus, ApplicationsAction, BulkAction, InvitesAction, JoinMethod, JoinRequest,
+    ListedMember, MemberLookup, MemberSignal, MembersQuery, RoleMember, ServerInvite, Webhook,
+    WebhooksAction,
 };
 
 /// How many values Discord takes in one of a search's queries.
@@ -51,6 +52,10 @@ pub(super) fn command(
         }
         Command::Discord(DiscordCommand::Webhooks { server, action }) => {
             webhooks(discord, events, server, action);
+            return None;
+        }
+        Command::Discord(DiscordCommand::Applications { server, action }) => {
+            applications(discord, events, server, action);
             return None;
         }
         Command::Discord(DiscordCommand::Sounds { server, action }) => {
@@ -630,6 +635,76 @@ fn webhooks(
         });
         let _ = events.send(Event::WebhooksLoaded { server, result });
     });
+}
+
+/// Approves or rejects an application to join, then lists the pending
+/// ones again, or lists a tab's.
+fn applications(
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+    server: String,
+    action: ApplicationsAction,
+) {
+    let status = match &action {
+        ApplicationsAction::Load(status) => *status,
+        ApplicationsAction::Decide { .. } => ApplicationStatus::Pending,
+    };
+    let Some((discord, guild)) = discord.ok().zip(discord::parse_server(&server)) else {
+        let _ = events.send(Event::ApplicationsLoaded {
+            server,
+            status,
+            result: Err(NOT_DISCORD.to_owned()),
+        });
+        return;
+    };
+    let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+    tokio::spawn(async move {
+        let done = match &action {
+            ApplicationsAction::Load(_) => Ok(()),
+            ApplicationsAction::Decide { id, approve } => {
+                discord
+                    .stepping_up(|| discord.act_on_join_request(&guild, id, *approve))
+                    .await
+            }
+        };
+        let result = match done {
+            Ok(()) => join_requests(&discord, &guild, status).await,
+            Err(error) => Err(error),
+        }
+        .map_err(|error| {
+            tracing::info!(
+                error = format!("{error:#}"),
+                "Discord didn't review an application"
+            );
+            format!("Couldn't review the applications: {error}")
+        });
+        let _ = events.send(Event::ApplicationsLoaded {
+            server,
+            status,
+            result,
+        });
+    });
+}
+
+/// A tab of a server's applications to join, and how many it has.
+pub(super) async fn join_requests(
+    discord: &Discord,
+    guild: &str,
+    status: ApplicationStatus,
+) -> anyhow::Result<(Vec<JoinRequest>, u64)> {
+    let (requests, total) = discord.join_requests(guild, status.discord()).await?;
+    let requests = requests
+        .into_iter()
+        .map(|request| JoinRequest {
+            id: request.id,
+            user_id: request.user_id,
+            user: request.user,
+            created_ms: request.created_ms,
+            answers: request.answers,
+            rejection_reason: request.rejection_reason,
+        })
+        .collect();
+    Ok((requests, total))
 }
 
 /// A webhook as the core keeps it.

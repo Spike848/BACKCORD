@@ -5083,3 +5083,18 @@ The sound must be 512 KB or less.	Il suono deve essere di 512 KB o meno.
 Discord takes MP3 or Ogg sounds.	Discord accetta suoni MP3 o Ogg.
 Couldn't change the sounds: {}	Impossibile modificare i suoni: {}
 Couldn't change the webhooks: {}	Impossibile modificare i webhook: {}
+Review Applications	Esamina candidature
+Pending ({})	In attesa ({})
+Approved	Approvate
+Rejected	Rifiutate
+Approve	Approva
+Reject	Rifiuta
+There are no pending applications.	Non ci sono candidature in attesa.
+You'll be able to manage new member applications here.	Qui potrai gestire le nuove candidature dei membri.
+There are no approved applications.	Non ci sono candidature approvate.
+You'll be able to view approved member applications here.	Qui potrai vedere le candidature approvate dei membri.
+There are no rejected applications.	Non ci sono candidature rifiutate.
+You'll be able to view rejected applications here.	Qui potrai vedere le candidature rifiutate.
+Member Applications	Candidature dei membri
+Reason: {}	Motivo: {}
+Couldn't review the applications: {}	Impossibile esaminare le candidature: {}

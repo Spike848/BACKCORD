@@ -2561,6 +2561,30 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
+    /// Up to 100 of a server's applications to join with a status,
+    /// `SUBMITTED`, `APPROVED` or `REJECTED`, as Review Applications
+    /// lists them: `{guild_join_requests, total}`.
+    pub async fn join_requests(&self, guild: &str, status: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/requests?status={status}&limit=100");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Approves or rejects an application to join, `action` `APPROVED` or
+    /// `REJECTED`.
+    pub async fn act_on_join_request(
+        &self,
+        guild: &str,
+        request: &str,
+        action: &str,
+    ) -> Result<Value> {
+        let path = format!("/guilds/{guild}/requests/id/{request}");
+        self.json(with_json(
+            self.request(Method::PATCH, &path),
+            &json!({"action": action}),
+        ))
+        .await
+    }
+
     /// A server's soundboard sounds, as its settings' Soundboard lists
     /// them: `{items: [sound]}`.
     pub async fn guild_sounds(&self, guild: &str) -> Result<Value> {

@@ -997,6 +997,61 @@ impl Webhook {
     }
 }
 
+/// An application to join a server, as Review Applications lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct JoinRequest {
+    pub id: String,
+    pub user_id: String,
+    /// The name Discord shows for them.
+    pub user: String,
+    /// When they applied, in Unix milliseconds.
+    pub created_ms: u64,
+    /// Their answers to the server's questions: each question and answer.
+    pub answers: Vec<(String, String)>,
+    pub rejection_reason: Option<String>,
+}
+
+impl JoinRequest {
+    fn of(request: &Value) -> Option<Self> {
+        let user = &request["user"];
+        let answers = request["form_responses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|field| {
+                let label = field["label"].as_str()?.to_owned();
+                let answer = match &field["response"] {
+                    Value::String(text) => text.clone(),
+                    Value::Number(index) => {
+                        let index = usize::try_from(index.as_u64()?).ok()?;
+                        field["choices"][index].as_str()?.to_owned()
+                    }
+                    _ => return None,
+                };
+                Some((label, answer))
+            })
+            .collect();
+        Some(Self {
+            id: request["id"].as_str()?.to_owned(),
+            user_id: request["user_id"]
+                .as_str()
+                .or_else(|| user["id"].as_str())?
+                .to_owned(),
+            user: user["global_name"]
+                .as_str()
+                .or_else(|| user["username"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            created_ms: request["created_at"]
+                .as_str()
+                .and_then(crate::message::iso_ms)
+                .unwrap_or_default(),
+            answers,
+            rejection_reason: request["rejection_reason"].as_str().map(str::to_owned),
+        })
+    }
+}
+
 /// A server's soundboard sound, as its settings' Soundboard lists it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GuildSound {
@@ -4222,6 +4277,36 @@ impl Discord {
 
     pub async fn delete_webhook(&self, webhook: &str) -> Result<()> {
         self.api.delete_webhook(webhook).await
+    }
+
+    /// A server's applications to join with a status, newest first, and
+    /// how many it has.
+    pub async fn join_requests(
+        &self,
+        guild: &str,
+        status: &str,
+    ) -> Result<(Vec<JoinRequest>, u64)> {
+        let answer = self.api.join_requests(guild, status).await?;
+        let requests: Vec<JoinRequest> = answer["guild_join_requests"]
+            .as_array()
+            .map(|requests| requests.iter().filter_map(JoinRequest::of).collect())
+            .unwrap_or_default();
+        let total = answer["total"].as_u64().unwrap_or(requests.len() as u64);
+        Ok((requests, total))
+    }
+
+    /// Approves an application to join, or rejects it.
+    pub async fn act_on_join_request(
+        &self,
+        guild: &str,
+        request: &str,
+        approve: bool,
+    ) -> Result<()> {
+        let action = if approve { "APPROVED" } else { "REJECTED" };
+        self.api
+            .act_on_join_request(guild, request, action)
+            .await
+            .map(drop)
     }
 
     /// A server's soundboard sounds, oldest first.

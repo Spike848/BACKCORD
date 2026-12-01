@@ -4270,6 +4270,12 @@ pub enum DiscordCommand {
         server: String,
         action: WebhooksAction,
     },
+    /// What Review Applications asks of Discord;
+    /// [`Event::ApplicationsLoaded`] follows with the tab's list.
+    Applications {
+        server: String,
+        action: ApplicationsAction,
+    },
     /// What Soundboard asks of Discord; [`Event::SoundsLoaded`] follows,
     /// with the list again.
     Sounds {
@@ -4986,6 +4992,9 @@ pub enum SettingsSection {
     /// Discord's Integrations, its Webhooks.
     Webhooks,
     Soundboard,
+    /// Discord's Member Applications, where those with Kick Members review
+    /// applications to join.
+    Applications,
 }
 
 /// A picture of a Discord server's.
@@ -5039,6 +5048,11 @@ pub enum ServerSettingsPage {
     },
     Webhooks(Vec<Webhook>),
     Soundboard(Vec<ServerSound>),
+    /// The pending applications to join, and how many there are.
+    Applications {
+        requests: Vec<JoinRequest>,
+        total: u64,
+    },
 }
 
 /// A page of a Discord server's audit log, as Discord sends it: its
@@ -5372,6 +5386,50 @@ pub struct Webhook {
     pub creator: Option<String>,
     /// When it was made, in Unix milliseconds.
     pub created_ms: u64,
+}
+
+/// An application to join a server, as Review Applications lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct JoinRequest {
+    pub id: String,
+    pub user_id: String,
+    pub user: String,
+    /// When they applied, in Unix milliseconds.
+    pub created_ms: u64,
+    /// Each of the server's questions and their answer.
+    pub answers: Vec<(String, String)>,
+    pub rejection_reason: Option<String>,
+}
+
+/// A tab of Review Applications: those waiting, approved or rejected.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ApplicationStatus {
+    #[default]
+    Pending,
+    Approved,
+    Rejected,
+}
+
+impl ApplicationStatus {
+    pub const ALL: [Self; 3] = [Self::Pending, Self::Approved, Self::Rejected];
+
+    /// Discord's `application_status`.
+    pub fn discord(self) -> &'static str {
+        match self {
+            Self::Pending => "SUBMITTED",
+            Self::Approved => "APPROVED",
+            Self::Rejected => "REJECTED",
+        }
+    }
+}
+
+/// What Review Applications asks of Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApplicationsAction {
+    /// A tab's applications.
+    Load(ApplicationStatus),
+    /// Approve or reject a pending one, by id; the pending tab follows.
+    Decide { id: String, approve: bool },
 }
 
 /// A server's soundboard sound, as Soundboard lists it.
@@ -6224,6 +6282,13 @@ pub enum Event {
     WebhooksLoaded {
         server: String,
         result: Result<Vec<Webhook>, String>,
+    },
+    /// A tab of a server's applications to join, with how many it has,
+    /// or why it failed.
+    ApplicationsLoaded {
+        server: String,
+        status: ApplicationStatus,
+        result: Result<(Vec<JoinRequest>, u64), String>,
     },
     /// A server's soundboard sounds after a change, or why it failed.
     SoundsLoaded {

@@ -30,6 +30,8 @@ permission:
   members, found by name or id.
 - Roles, with Manage Roles, under People: the server's roles, their order,
   and each role's name, colour, icon, permissions and members.
+- [Member Applications](#member-applications), with Kick Members, under
+  People: the server's applications to join.
 - [Invites](#invites), with Manage Server, under People: the server's
   invites, and pausing invites and DMs.
 - [Safety Setup](#safety-setup), with Manage Server, under Moderation: the
@@ -340,6 +342,25 @@ Discord's words.
 Left out, as with the rest of the plan's: the mod view, the count
 of members who joined since the page opened, a custom date range and the
 invite-code search in Join Method, and Show Members In Channel List.
+
+## Member Applications
+
+Member Applications is Discord's Review Applications, which its client
+shows as a tab beside Members; BACKCORD gives it its own page under People,
+for those with Kick Members. Its tabs are Pending (with how many wait),
+Approved and Rejected, each `GET
+/guilds/{id}/requests?status=SUBMITTED&limit=100` (`APPROVED`,
+`REJECTED`), giving `guild_join_requests` and `total`. Each application
+shows who applied and when; a click opens their answers, each question
+with its answer, a multiple choice by the choice's words (an agreement to
+the rules isn't shown), and a rejected one's reason. On Pending, Approve and
+Reject send `PATCH /guilds/{id}/requests/id/{request}` with `action`
+`APPROVED` or `REJECTED`, which may wait for
+[two-factor authentication](#two-factor-authentication), then Pending is
+asked for again. Discord's words show for an empty tab. A rejection's
+reason can't be written, and the interview channel, Ban User and turning
+applications on or off (Member Verification) aren't offered; the list
+doesn't follow GUILD_JOIN_REQUEST_* while open.
 
 ## Invites
 

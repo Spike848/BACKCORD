@@ -17,8 +17,8 @@ use super::{
     *,
 };
 use crate::chat::{
-    Ban, BansAction, GuildSettings, MfaMethod, RoleMember, ServerPicture, ServerProfile,
-    ServerSettingsChange, ServerSettingsPage, SettingsSection,
+    ApplicationStatus, Ban, BansAction, GuildSettings, MfaMethod, RoleMember, ServerPicture,
+    ServerProfile, ServerSettingsChange, ServerSettingsPage, SettingsSection,
 };
 
 /// A server icon as Discord's client crops it, and its preview at the
@@ -176,6 +176,14 @@ pub(super) fn command(
                             hooks.into_iter().map(super::people::webhook).collect(),
                         )
                     }),
+                    SettingsSection::Applications => {
+                        super::people::join_requests(&discord, &guild, ApplicationStatus::Pending)
+                            .await
+                            .map(|(requests, total)| ServerSettingsPage::Applications {
+                                requests,
+                                total,
+                            })
+                    }
                     SettingsSection::Soundboard => {
                         super::expressions::guild_sounds(&discord, &guild)
                             .await

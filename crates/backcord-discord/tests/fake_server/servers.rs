@@ -1161,6 +1161,36 @@ async fn lists_members_and_invites_as_discords_client_does() {
     assert_eq!(banned, std::slice::from_ref(&dave));
     assert!(discord.bulk_ban(guild, &[dave], 0, "").await.is_err());
     post_control(server, "/_control/members-reset", "");
+    // Member Applications: Frank's waits with his answers, then is approved
+    // and can't be decided again.
+    let (pending, total) = discord.join_requests(guild, "SUBMITTED").await.unwrap();
+    assert_eq!((pending.len(), total), (1, 1));
+    assert_eq!(pending[0].user, "Free Nitro");
+    assert_eq!(
+        pending[0].answers,
+        [
+            (
+                "Why do you want to join?".to_owned(),
+                "To meet people".to_owned()
+            ),
+            ("How did you find us?".to_owned(), "Search".to_owned()),
+        ]
+    );
+    discord
+        .act_on_join_request(guild, &pending[0].id, true)
+        .await
+        .unwrap();
+    assert!(
+        discord
+            .act_on_join_request(guild, &pending[0].id, false)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        discord.join_requests(guild, "SUBMITTED").await.unwrap().1,
+        0
+    );
+    assert_eq!(discord.join_requests(guild, "APPROVED").await.unwrap().1, 1);
     // Soundboard: Bob's and Carol's, then Alice's, changed and deleted;
     // Bob's isn't hers to change.
     let sounds = discord.guild_sounds(guild).await.unwrap();

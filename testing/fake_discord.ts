@@ -6320,6 +6320,20 @@ function eventSubscription(response = 1) {
 const madeEvents = new Map<string, any>();
 const eventWrites: Record<string, unknown>[] = [];
 
+/** "Server"'s applications to join: Frank's, waiting to be reviewed. */
+const FRANK = "1400000000000000006";
+const joinRequests: any[] = [
+  {
+    id: "1400000000000000950", join_request_id: "1400000000000000950", guild_id: GUILD, user_id: FRANK,
+    created_at: "2026-11-30T09:00:00.000Z", application_status: "SUBMITTED", rejection_reason: null, actioned_at: null,
+    form_responses: [
+      { field_type: "TEXT_INPUT", label: "Why do you want to join?", response: "To meet people", required: true },
+      { field_type: "MULTIPLE_CHOICE", label: "How did you find us?", choices: ["A friend", "Search"], response: 1, required: true },
+      { field_type: "TERMS", label: "Read and agree to the server rules", values: ["Be kind"], response: true, required: true },
+    ],
+  },
+];
+
 /** Whether a `recurrence_rule` is one Discord takes: none, or weekly or
  * every other week on one weekday, monthly on one weekday's place in the
  * month, yearly on one date, or daily, on every day, the weekdays or the
@@ -7362,6 +7376,35 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   }
 
   if (method === "GET" && path === "/soundboard-default-sounds") return json(DEFAULT_SOUNDS);
+
+  // Member Applications: GET /guilds/{id}/requests?status=SUBMITTED (or
+  // APPROVED, REJECTED) lists "Server"'s applications to join with that
+  // status, newest first, as {guild_join_requests, total, limit}: Frank's,
+  // waiting, with his answers. PATCH .../requests/id/{id} {action} approves
+  // or rejects a waiting one, sending GUILD_JOIN_REQUEST_UPDATE. Each takes
+  // Kick Members.
+  if ((m = path.match(/^\/guilds\/(\d+)\/requests(?:\/id\/(\d+))?$/)) && m[1] === GUILD) {
+    if (!aliceMay(1)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    if (method === "GET" && !m[2]) {
+      const status = url.searchParams.get("status") ?? "SUBMITTED";
+      const listed = joinRequests.filter((request) => request.application_status === status);
+      return json({ guild_join_requests: listed.map((request) => ({ ...request, user: wireUser(userById.get(FRANK)!) })), total: listed.length, limit: 100 });
+    }
+    const found = joinRequests.find((request) => request.id === m![2]);
+    if (method === "PATCH" && found) {
+      const body: any = await req.json().catch(() => ({}));
+      if (!["APPROVED", "REJECTED"].includes(body.action) || found.application_status !== "SUBMITTED") {
+        return json({ message: "Invalid Form Body", code: 50035, errors: { action: { _errors: [{ code: "BASE_TYPE_CHOICES", message: "Value must be one of {'APPROVED', 'REJECTED'}." }] } } }, 400);
+      }
+      found.application_status = body.action;
+      found.actioned_at = new Date().toISOString();
+      if (body.action === "REJECTED") found.rejection_reason = body.rejection_reason ?? null;
+      const wired = { ...found, user: wireUser(userById.get(FRANK)!) };
+      dispatch("GUILD_JOIN_REQUEST_UPDATE", { guild_id: GUILD, request: wired, status: body.action });
+      return json(wired);
+    }
+    if (m[2]) return notFound("Unknown Guild Member Verification Form", 10068);
+  }
 
   // Soundboard in Server Settings: GET /guilds/{id}/soundboard-sounds lists
   // "Server"'s with who added each; POST adds one from `sound`, an MP3 or

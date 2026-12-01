@@ -102,11 +102,15 @@ fn listing(app: &mut Application, listed: Vec<ListedMember>, total: Option<u64>)
 
 #[test]
 fn members_shows_for_moderators_and_invites_for_manage_server() {
-    // Alice's Mods kick and manage roles.
+    // Alice's Mods kick and manage roles; kicking reviews applications.
     let app = discord_server();
     assert_eq!(
         app.settings_sections(SERVER),
-        [SettingsSection::Members, SettingsSection::Roles]
+        [
+            SettingsSection::Members,
+            SettingsSection::Applications,
+            SettingsSection::Roles
+        ]
     );
     let app = granting(permission::MANAGE_NICKNAMES);
     assert_eq!(app.settings_sections(SERVER), [SettingsSection::Members]);

@@ -1,5 +1,6 @@
 //! What's done on Members, Invites and Webhooks, and what Discord answers.
 
+use super::applications::{ApplicationInput, ApplicationsPage};
 use super::members::{
     BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, PRUNE_DAYS, PruneDialog, bulk_notice,
     list_entries,
@@ -8,8 +9,8 @@ use super::soundboard::{SoundInput, SoundsPage};
 use super::webhooks::{WebhookInput, WebhooksPage};
 use super::*;
 use crate::chat::{
-    BulkAction, InvitesAction, ListedMember, MemberLookup, MembersQuery, ServerInvite, ServerSound,
-    Webhook,
+    ApplicationStatus, BulkAction, InvitesAction, JoinRequest, ListedMember, MemberLookup,
+    MembersQuery, ServerInvite, ServerSound, Webhook,
 };
 
 impl Application {
@@ -621,6 +622,54 @@ impl Application {
     ) {
         if let Some(page) = self.webhooks_page(&server) {
             page.loaded(result);
+        }
+    }
+
+    /// Something done on Review Applications.
+    pub(in crate::application) fn application_input(
+        &mut self,
+        input: ApplicationInput,
+    ) -> Vec<Effect> {
+        let Some(server) = self
+            .state
+            .server_settings
+            .as_ref()
+            .map(|s| s.server.clone())
+        else {
+            return vec![];
+        };
+        let Some(page) = self.applications_page(&server) else {
+            return vec![];
+        };
+        page.input(input)
+            .map(|action| {
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::Applications { server, action },
+                ))]
+            })
+            .unwrap_or_default()
+    }
+
+    pub(in crate::application) fn applications_loaded(
+        &mut self,
+        server: String,
+        status: ApplicationStatus,
+        result: Result<(Vec<JoinRequest>, u64), String>,
+    ) {
+        if let Some(page) = self.applications_page(&server) {
+            page.loaded(status, result);
+        }
+    }
+
+    fn applications_page(&mut self, server: &str) -> Option<&mut ApplicationsPage> {
+        let settings = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server)?;
+        match settings.page.as_mut()? {
+            Page::Applications(page) => Some(page),
+            _ => None,
         }
     }
 
