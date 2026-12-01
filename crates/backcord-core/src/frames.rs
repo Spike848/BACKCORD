@@ -140,10 +140,10 @@ pub struct Frames {
 
 /// What keeps the file's name until [`Frames::unlink`].
 #[cfg(not(windows))]
-type Name = tempfile::TempPath;
+pub(crate) type Name = tempfile::TempPath;
 
 #[cfg(windows)]
-struct Name {
+pub(crate) struct Name {
     path: PathBuf,
     /// Opened to delete the file once every process closes it.
     _file: File,
@@ -158,16 +158,26 @@ impl std::ops::Deref for Name {
     }
 }
 
+/// Creates a file shared with a worker, its name starting with `prefix`,
+/// in the runtime directory.
+pub(crate) fn create_file(prefix: &str) -> std::io::Result<(File, Name)> {
+    let directory = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|directory| directory.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    create_in(directory, prefix)
+}
+
 #[cfg(not(windows))]
-fn create_file(directory: PathBuf) -> std::io::Result<(File, Name)> {
+fn create_in(directory: PathBuf, prefix: &str) -> std::io::Result<(File, Name)> {
     let file = tempfile::Builder::new()
-        .prefix("backcord-frames-")
+        .prefix(prefix)
         .tempfile_in(directory)?;
     Ok(file.into_parts())
 }
 
 #[cfg(windows)]
-fn create_file(directory: PathBuf) -> std::io::Result<(File, Name)> {
+fn create_in(directory: PathBuf, prefix: &str) -> std::io::Result<(File, Name)> {
     use std::{os::windows::fs::OpenOptionsExt, sync::atomic::AtomicUsize};
 
     const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
@@ -175,7 +185,7 @@ fn create_file(directory: PathBuf) -> std::io::Result<(File, Name)> {
     static CREATED: AtomicUsize = AtomicUsize::new(0);
     loop {
         let path = directory.join(format!(
-            "backcord-frames-{}-{}",
+            "{prefix}{}-{}",
             std::process::id(),
             CREATED.fetch_add(1, Ordering::Relaxed)
         ));
@@ -211,12 +221,8 @@ impl std::fmt::Debug for Frames {
 impl Frames {
     /// Creates a file for frames up to `width` by `height` pixels.
     pub fn create(width: u32, height: u32) -> Result<Self> {
-        let directory = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .filter(|directory| directory.is_dir())
-            .unwrap_or_else(std::env::temp_dir);
         let (file, name) =
-            create_file(directory).context("could not create the video frames file")?;
+            create_file("backcord-frames-").context("could not create the video frames file")?;
         let capacity = capacity(width, height);
         file.set_len((HEADER + SLOTS as usize * capacity) as u64)
             .context("could not size the video frames file")?;

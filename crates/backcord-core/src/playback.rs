@@ -52,6 +52,9 @@ pub struct Playback {
     /// Where the worker waits, for the download.
     needs: UnboundedSender<u64>,
     download: tokio::task::JoinHandle<()>,
+    /// Where a screen BACKCORD shares takes the video's sound, as sharing
+    /// starts and stops ([`crate::stream_media`]).
+    media: tokio::sync::watch::Receiver<Option<std::path::PathBuf>>,
     _file: tempfile::TempPath,
 }
 
@@ -59,6 +62,8 @@ pub struct Playback {
 pub enum Wake {
     Report(Option<Report>),
     Arrival(Option<Control>),
+    /// A screen started or stopped being shared.
+    Media,
 }
 
 impl Playback {
@@ -89,6 +94,8 @@ impl Playback {
             .tempfile_in(directory)
             .context("could not keep the video")?;
         let (handle, path) = file.into_parts();
+        let mut media = crate::stream_media::follow();
+        media.mark_unchanged();
         let (worker, frames, reports) =
             Worker::play(path.to_path_buf(), size, frame, speakers, gain(&video))?;
         let (tell, arrivals) = mpsc::unbounded_channel();
@@ -121,6 +128,7 @@ impl Playback {
             arrivals: Some(arrivals),
             needs,
             download,
+            media,
             _file: path,
         })
     }
@@ -130,6 +138,7 @@ impl Playback {
         tokio::select! {
             report = next(&mut self.reports) => Wake::Report(report),
             arrival = next(&mut self.arrivals) => Wake::Arrival(arrival),
+            Ok(()) = self.media.changed() => Wake::Media,
         }
     }
 
@@ -140,6 +149,10 @@ impl Playback {
                 let _ = self.worker.tell(&control);
             }
             Wake::Arrival(None) => self.arrivals = None,
+            Wake::Media => {
+                let path = self.media.borrow_and_update().clone();
+                let _ = self.worker.tell(&Control::Media(path));
+            }
             Wake::Report(Some(Report::Needs { at })) => {
                 let _ = self.needs.send(at);
             }

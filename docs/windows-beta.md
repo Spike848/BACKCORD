@@ -135,8 +135,11 @@ Windows plays except BACKCORD's own process tree, the BACKCORD window and its
 workers. It needs Windows 10's 2004 update or later. Unlike Linux, where
 each application is heard on its own and Discord's own client is left out,
 Windows mixes every other application into one stream and can leave out only
-BACKCORD. Where Windows refuses process loopback, BACKCORD shares without sound and
-logs why, as it does on Linux without a PulseAudio server.
+BACKCORD. The videos and voice messages BACKCORD plays reach a shared screen's
+sound all the same, mixed in by BACKCORD itself ([Go Live](discord/go-live.md));
+a shared window's sound is its application's alone. Where Windows refuses
+process loopback, BACKCORD shares only those, or without sound when nothing of
+BACKCORD's plays, and logs why, as it does on Linux without a PulseAudio server.
 
 The stream's H264 goes to NVIDIA's NVENC, then AMD's AMF, through FFmpeg in
 `crates/backcord-core/native/hwenc.c`, while "Encode streams with the GPU" is

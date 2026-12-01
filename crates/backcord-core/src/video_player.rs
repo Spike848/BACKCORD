@@ -6,7 +6,8 @@
 //!
 //! Three threads share one [`State`]: the decoder fills queues of pictures
 //! and sound, a few hundred milliseconds ahead; the sound thread plays the
-//! sound on PulseAudio, matched to the clock; and the job's own thread shows
+//! sound on PulseAudio, matched to the clock, and hands it to a screen
+//! BACKCORD shares ([`crate::stream_media`]); and the job's own thread shows
 //! each picture when the clock reaches it, takes BACKCORD's controls and reports
 //! back. The clock is the system's, held while there's nothing to play, as
 //! when the download falls behind.
@@ -28,6 +29,7 @@ use anyhow::{Context, Result};
 use crate::{
     audio_io::Output,
     frames::Writer,
+    stream_media::{Lane, Mix},
     stream_worker::{Control, Report},
     video::{Next, Source, Video, fit},
 };
@@ -298,6 +300,8 @@ struct State {
     playing: bool,
     clock: Clock,
     volume: f32,
+    /// The lanes of a screen BACKCORD shares, which its sound goes to too.
+    media: Option<Arc<Mix>>,
     stop: bool,
     opened: Option<Opened>,
     failed: Option<String>,
@@ -328,6 +332,7 @@ impl Shared {
                     since: None,
                 },
                 volume,
+                media: None,
                 stop: false,
                 opened: None,
                 failed: None,
@@ -356,6 +361,9 @@ pub struct Playing {
     pub sound: bool,
     pub speakers: Option<String>,
     pub volume: f32,
+    /// Where its sound goes to a screen BACKCORD shares, while it does
+    /// ([`crate::stream_media`]).
+    pub media: Option<std::path::PathBuf>,
 }
 
 /// Plays the video until BACKCORD stops it, reporting what it does.
@@ -375,6 +383,7 @@ pub fn play(
         interrupt: interrupt.clone(),
     };
     let shared = Arc::new(Shared::new((job.width, job.height), job.volume, interrupt));
+    shared.lock().media = job.media.as_deref().and_then(open_media);
     let speaker = job
         .sound
         .then(|| {
@@ -530,6 +539,7 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
         }
         Control::Seek(time_ms) => move_to(shared, &mut state, time_ms),
         Control::Volume(volume) => state.volume = volume,
+        Control::Media(path) => state.media = path.as_deref().and_then(open_media),
         Control::Size { width, height } => {
             if state.size != (width, height) {
                 state.size = (width, height);
@@ -725,6 +735,19 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
     }
 }
 
+/// The lanes of a screen BACKCORD shares at `path`, for the video's sound.
+fn open_media(path: &std::path::Path) -> Option<Arc<Mix>> {
+    Mix::open(path)
+        .inspect_err(|error| {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "the video's sound won't reach the shared screen"
+            );
+        })
+        .ok()
+        .map(Arc::new)
+}
+
 /// The sound thread: plays queued sound when the clock reaches it.
 fn play_sound(mut output: Output<f32>, shared: &Shared) {
     // 10 ms at a time.
@@ -791,12 +814,17 @@ fn play_sound(mut output: Output<f32>, shared: &Shared) {
         // Nothing to play keeps the speakers fed, so their latency holds.
         chunk.resize(frames * CHANNELS, 0.0);
         let volume = state.volume;
+        let media = state.media.clone();
         drop(state);
         shared.changed.notify_all();
         if volume != 1.0 {
             for sample in &mut chunk {
                 *sample *= volume;
             }
+        }
+        // A screen shared hears what the speakers do; silence it isn't sent.
+        if let Some(media) = media.filter(|_| chunk.iter().any(|&sample| sample != 0.0)) {
+            media.push(Lane::Video, chunk.iter().copied());
         }
         if let Err(error) = output.write(&chunk) {
             tracing::warn!(
@@ -947,6 +975,57 @@ mod tests {
         assert_eq!(clock.now(), 5_000);
     }
 
+    /// A screen BACKCORD shares with its sound hears the video's, once
+    /// told where.
+    #[test]
+    fn its_sound_reaches_a_shared_screen() {
+        let _sharing = crate::stream_media::tests::sharing();
+        let published = crate::stream_media::Published::create().unwrap();
+        let mut stream =
+            crate::stream_media::Reader::new(Arc::new(Mix::open(&published.path()).unwrap()));
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/fixtures/video-aac.mp4");
+        let size = std::fs::metadata(&path).unwrap().len();
+        let frames = crate::frames::Frames::create(160, 90).unwrap();
+        let writer = Writer::open(&frames.path().unwrap()).unwrap();
+        let (controls, received) = channel::channel();
+        controls
+            .send(Control::Downloaded { size: Some(size) })
+            .unwrap();
+        controls
+            .send(Control::Media(Some(published.path())))
+            .unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let job = Playing {
+            path,
+            size: Some(size),
+            width: 80,
+            height: 80,
+            sound: true,
+            speakers: None,
+            volume: 1.0,
+            media: None,
+        };
+        let player = {
+            let stop = stop.clone();
+            std::thread::spawn(move || play(job, writer, received, &stop, &mut |_| {}))
+        };
+        let frame = RATE as usize / 50 * CHANNELS;
+        let started = Instant::now();
+        let mut loudest = 0.0f32;
+        while loudest < 0.01 && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+            let mut out = vec![0.0; frame];
+            stream.mix_into(&mut out, frame * 2, frame * 10);
+            loudest = out
+                .iter()
+                .fold(loudest, |loudest, sample| loudest.max(sample.abs()));
+        }
+        stop.store(true, Ordering::Relaxed);
+        player.join().unwrap().unwrap();
+        assert!(loudest >= 0.01, "the stream heard {loudest}");
+    }
+
     /// Plays a fixture as the worker does, the file arriving after a moment.
     #[test]
     fn plays_a_video_as_it_downloads() {
@@ -977,6 +1056,7 @@ mod tests {
             sound: false,
             speakers: None,
             volume: 1.0,
+            media: None,
         };
         let player = {
             let stop = stop.clone();
@@ -1263,6 +1343,7 @@ mod tests {
             sound: false,
             speakers: None,
             volume: 1.0,
+            media: None,
         };
         let player = {
             let stop = stop.clone();
