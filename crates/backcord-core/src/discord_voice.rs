@@ -140,12 +140,15 @@ async fn started(starting: &mut Starting) -> Result<StreamServer> {
 /// How long the join sound may wait for the sounds to come.
 const JOIN_SOUND_WAIT: Duration = Duration::from_secs(10);
 
+/// The sounds this account played, by id, and how often.
+type Played = Vec<(String, backcord_discord::frecency::Uses)>;
+
 /// What the soundboard's requests came to.
 enum SoundEvent {
     /// Discord's own sounds.
     Defaults(Result<Arc<[backcord_discord::soundboard::Sound]>>),
-    /// The account's favourite sounds.
-    Favorites(Result<Vec<String>>),
+    /// The account's favourite sounds, and those it played and how often.
+    Favorites(Result<(Vec<String>, Played)>),
     /// Discord didn't play a sound for the others.
     Refused(String),
 }
@@ -515,7 +518,7 @@ pub(crate) async fn call(
         let (discord, events) = (discord.clone(), sound_events.clone());
         tokio::spawn(async move {
             let _ = events.send(SoundEvent::Defaults(discord.default_sounds().await));
-            let _ = events.send(SoundEvent::Favorites(discord.favorite_sounds().await));
+            let _ = events.send(SoundEvent::Favorites(discord.sound_frecency().await));
         });
     }
     // The join sound plays once its sound has come, as the call connects,
@@ -673,6 +676,11 @@ pub(crate) async fn call(
             }
             if let Some(groups) = soundboard.groups(&discord_states.borrow(), &me, guild, &channel) {
                 state.soundboard = groups;
+                state.played_sounds = soundboard.suggested(crate::clock::now_ms());
+                snapshots.send_replace(state.clone());
+            }
+            // A sound's combo ends a while after it last played.
+            if state.forget_echoes(std::time::Instant::now()) {
                 snapshots.send_replace(state.clone());
             }
             if let Some(until) = join_sound {
@@ -909,6 +917,10 @@ pub(crate) async fn call(
                             if let Some(sound) = found.filter(|_| !state.deafened && !server_muted) {
                                 let gain = crate::soundboard::gain(&discord_states.borrow());
                                 soundboard.play(discord, &hearing, &sound.id, sound.volume * gain, me.parse().ok());
+                                if let Some(choice) = soundboard.describe(&sound.id) {
+                                    state.echo(choice, &me, std::time::Instant::now());
+                                    snapshots.send_replace(state.clone());
+                                }
                                 let (discord, channel, events) = (discord.clone(), channel.clone(), sound_events.clone());
                                 tokio::spawn(async move {
                                     if let Err(error) = discord.send_sound(&channel, &sound).await {
@@ -1079,7 +1091,10 @@ pub(crate) async fn call(
                         SoundEvent::Defaults(Err(error)) => {
                             tracing::warn!(error = format!("{error:#}"), "could not list Discord's soundboard sounds");
                         }
-                        SoundEvent::Favorites(Ok(favorites)) => soundboard.set_favorites(favorites),
+                        SoundEvent::Favorites(Ok((favorites, played))) => {
+                            soundboard.set_favorites(favorites);
+                            soundboard.set_played(played);
+                        }
                         SoundEvent::Favorites(Err(error)) => {
                             tracing::warn!(error = format!("{error:#}"), "could not read the favourite sounds");
                         }
@@ -1150,17 +1165,32 @@ pub(crate) async fn call(
                     Live::SoundboardSound(sound) => soundboard.changed(sound),
                     Live::SoundboardSoundDeleted { guild, sound } => soundboard.deleted(&guild, &sound),
                     Live::FavoriteSounds(favorites) => soundboard.set_favorites(favorites),
+                    Live::PlayedSounds(played) => soundboard.set_played(played),
                     // Someone else played a sound here, unless muted for
                     // the soundboard; this account's own played as it was
                     // sent.
                     Live::SoundPlayed(played) => {
-                        if played.channel == channel
+                        let theirs = played.channel == channel
                             && played.user != me
-                            && !state.deafened
-                            && !crate::volume::soundboard_muted(&played.user)
-                        {
+                            && !crate::volume::soundboard_muted(&played.user);
+                        if theirs && !state.deafened {
                             let gain = crate::soundboard::gain(&discord_states.borrow());
                             soundboard.play(discord, &hearing, &played.sound, played.volume * gain, played.user.parse().ok());
+                        }
+                        // Shown for playing again, as Discord's echo; a
+                        // sound of a server this account isn't asking for
+                        // shows by its id alone.
+                        if theirs {
+                            let choice = soundboard.describe(&played.sound).unwrap_or_else(|| crate::voice::SoundChoice {
+                                id: played.sound.clone(),
+                                name: String::new(),
+                                emoji: String::new(),
+                                picture: None,
+                                favorite: false,
+                                guild: None,
+                            });
+                            state.echo(choice, &played.user, std::time::Instant::now());
+                            snapshots.send_replace(state.clone());
                         }
                     }
                     // Joined on another client, which takes the call over, as

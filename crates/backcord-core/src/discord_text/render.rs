@@ -93,7 +93,7 @@ pub(super) fn found(
         .unwrap_or_else(|| message.author.clone());
     let ordinary = message.system.is_none();
     let timestamp = message.timestamp();
-    let (body, mentions) = rendered(discord, server, &message.content);
+    let (body, mentions) = rendered_with(discord, server, &message.content, &message.sounds);
     let body = match &message.system {
         Some(system) => system_body(&author, system),
         None => body,
@@ -571,7 +571,17 @@ pub(super) fn rendered(
     server: Option<&backcord_discord::ready::Server>,
     content: &str,
 ) -> (String, Vec<Mentioned>) {
-    let (body, mentions) = discord.render_mentions(server, content);
+    rendered_with(discord, server, content, &[])
+}
+
+/// [`rendered`] for a message, whose Soundmoji show their sounds.
+pub(super) fn rendered_with(
+    discord: &Discord,
+    server: Option<&backcord_discord::ready::Server>,
+    content: &str,
+    sounds: &[backcord_discord::message::SoundTag],
+) -> (String, Vec<Mentioned>) {
+    let (body, mentions) = discord.render_mentions_with(server, content, sounds);
     let mentions = mentions
         .into_iter()
         .map(|mention| {
@@ -591,6 +601,7 @@ pub(super) fn rendered(
                     (Target::Channel(discord::room_id(guild, &id)), None)
                 }
                 MentionTarget::Everyone => (Target::Everyone, None),
+                MentionTarget::Sound(id) => (Target::Sound(id), None),
             };
             Mentioned {
                 text: mention.text,

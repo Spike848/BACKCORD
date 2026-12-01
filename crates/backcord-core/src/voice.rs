@@ -581,6 +581,69 @@ pub struct State {
     /// groups; none where the call has no soundboard, and empty while they
     /// load.
     pub soundboard: Option<Arc<[SoundGroup]>>,
+    /// The sounds this account played most, as Discord counts them, the
+    /// most first: the soundboard's suggestions.
+    pub played_sounds: Arc<[String]>,
+    /// The sounds played in the call lately, the latest last, each until
+    /// [`ECHO_LASTS`] after it last played.
+    pub echoes: Vec<Echo>,
+}
+
+/// How long a sound played in a call shows, for playing again, after it
+/// last played: its combo, as Discord's soundboard echo.
+pub const ECHO_LASTS: std::time::Duration = std::time::Duration::from_secs(8);
+/// The most sounds that show so at once.
+pub const MOST_ECHOES: usize = 3;
+
+/// A sound played in the call lately, as Discord's soundboard echo shows
+/// it: who played it, each once, the latest last, and how many times.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Echo {
+    pub sound: SoundChoice,
+    pub players: Vec<String>,
+    pub count: u32,
+    pub at: std::time::Instant,
+}
+
+impl State {
+    /// `user` played `sound` just now: its echo counts it, or a new one
+    /// starts, the oldest going past [`MOST_ECHOES`].
+    pub fn echo(&mut self, sound: SoundChoice, user: &str, now: std::time::Instant) {
+        self.forget_echoes(now);
+        let mut echo = match self
+            .echoes
+            .iter()
+            .position(|echo| echo.sound.id == sound.id)
+        {
+            Some(at) => {
+                let mut echo = self.echoes.remove(at);
+                echo.count += 1;
+                echo.players.retain(|player| player != user);
+                echo
+            }
+            None => Echo {
+                sound,
+                players: Vec::new(),
+                count: 1,
+                at: now,
+            },
+        };
+        echo.players.push(user.to_owned());
+        echo.at = now;
+        self.echoes.push(echo);
+        if self.echoes.len() > MOST_ECHOES {
+            self.echoes.remove(0);
+        }
+    }
+
+    /// Takes away the echoes played last over [`ECHO_LASTS`] ago; whether
+    /// any went.
+    pub fn forget_echoes(&mut self, now: std::time::Instant) -> bool {
+        let before = self.echoes.len();
+        self.echoes
+            .retain(|echo| now.saturating_duration_since(echo.at) < ECHO_LASTS);
+        self.echoes.len() != before
+    }
 }
 
 /// A join sound the Discord account's settings give.
@@ -672,6 +735,8 @@ impl Default for State {
             link_quality: Quality::Unknown,
             end_to_end: false,
             soundboard: None,
+            played_sounds: Arc::from([]),
+            echoes: Vec::new(),
         }
     }
 }
@@ -696,6 +761,7 @@ impl State {
         self.link_quality = Quality::Unknown;
         self.end_to_end = false;
         self.soundboard = None;
+        self.echoes.clear();
     }
 }
 
@@ -1106,6 +1172,38 @@ mod tests {
 
     /// The soundboard's search, as Discord's: by the sound's name or its
     /// emoji's, whatever the case or accents.
+    #[test]
+    fn a_sound_played_again_counts_on_its_echo_until_it_lasted() {
+        let sound = |id: &str| SoundChoice {
+            id: id.into(),
+            name: id.into(),
+            emoji: String::new(),
+            picture: None,
+            favorite: false,
+            guild: None,
+        };
+        let mut state = State::default();
+        let now = std::time::Instant::now();
+        state.echo(sound("1"), "ann", now);
+        state.echo(sound("1"), "bob", now);
+        state.echo(sound("1"), "ann", now);
+        assert_eq!(state.echoes.len(), 1);
+        assert_eq!(state.echoes[0].count, 3);
+        assert_eq!(state.echoes[0].players, ["bob", "ann"]);
+        for id in ["2", "3", "4"] {
+            state.echo(sound(id), "ann", now);
+        }
+        let ids: Vec<_> = state
+            .echoes
+            .iter()
+            .map(|echo| echo.sound.id.as_str())
+            .collect();
+        assert_eq!(ids, ["2", "3", "4"], "the oldest goes past the most");
+        assert!(!state.forget_echoes(now + ECHO_LASTS / 2));
+        assert!(state.forget_echoes(now + ECHO_LASTS));
+        assert!(state.echoes.is_empty());
+    }
+
     #[test]
     fn a_sound_matches_by_its_name_or_emoji_whatever_the_case_or_accents() {
         let sound = SoundChoice {

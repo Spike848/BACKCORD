@@ -571,6 +571,9 @@ impl Application {
         self.state.soundboard_volume = snapshot
             .soundboard_volume
             .unwrap_or(backcord_discord::soundboard::DEFAULT_VOLUME);
+        self.state.soundmoji_volume = snapshot
+            .soundmoji_volume
+            .unwrap_or(backcord_discord::soundboard::DEFAULT_VOLUME);
         if changed(|a, b| Arc::ptr_eq(&a.join_sounds, &b.join_sounds)) {
             self.state.join_sounds = snapshot
                 .join_sounds

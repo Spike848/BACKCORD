@@ -504,3 +504,41 @@ fn the_skin_tone_chosen_tones_the_picker_and_what_it_places() {
         app.composer.draft.text()
     );
 }
+
+/// The Soundmoji tab lists the sounds a message may play here, Discord's
+/// own and the server's (every server's with Nitro), and one picked goes
+/// into the message as Discord writes it.
+#[test]
+fn a_soundmoji_picked_goes_into_the_message() {
+    use backcord_core::voice::{SoundChoice, SoundGroup};
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    gifs_open(&mut app);
+    let sound = |id: &str, name: &str, guild: Option<&str>| SoundChoice {
+        id: id.into(),
+        name: name.into(),
+        emoji: String::new(),
+        picture: None,
+        favorite: false,
+        guild: guild.map(Into::into),
+    };
+    change(&mut app, |state| {
+        state.sound_catalog = Some(Arc::from([
+            SoundGroup {
+                name: "Elsewhere".into(),
+                sounds: vec![sound("8", "Faraway", Some("99"))],
+                server: Some("99".into()),
+            },
+            SoundGroup {
+                name: "Default".into(),
+                sounds: vec![sound("3", "Airhorn", None)],
+                server: None,
+            },
+        ]));
+    });
+    let _ = app.update(Message::Picker(Event::Tab(Tab::Soundmoji)));
+    assert!(shows(&app, "Airhorn"));
+    assert!(!shows(&app, "Faraway"), "another server's needs Nitro");
+    let _ = app.update(Message::Picker(Event::Sound("<sound:0:3>".into())));
+    let draft = crate::composer::writing(app.ctx(), crate::composer::Writing::Draft);
+    assert!(draft.text().contains("<sound:0:3>"));
+}

@@ -1,5 +1,5 @@
 //! The expression picker: from the composer in a Discord room, a panel of
-//! three tabs over the composer (GIFs, Emoji, Stickers, 498 by 486, each
+//! four tabs over the composer (GIFs, Emoji, Stickers, Soundmoji, 498 by 486, each
 //! grid under the tabs); from the composer elsewhere, the edit or a
 //! message's Add Reaction, the emoji alone at its reaction popup's size
 //! (408 by 432). The tabs are built from one kit ([`kit`]): the search
@@ -57,6 +57,8 @@ pub enum Tab {
     Gifs,
     Emoji,
     Stickers,
+    /// The soundboard's sounds, which a message plays as Soundmoji.
+    Soundmoji,
 }
 
 #[derive(Clone, Debug)]
@@ -94,6 +96,8 @@ pub enum Event {
     /// chosen, 0 none to 5 dark.
     Tones,
     Tone(u8),
+    /// A Soundmoji picked: its tag, for the composer.
+    Sound(String),
 }
 
 /// The expression picker's own width, and its height, as Discord's; its
@@ -142,7 +146,7 @@ impl Picker {
     /// The tab's own grid's width, beside its rail.
     fn grid_width(&self) -> f32 {
         match self.tab {
-            Tab::Gifs => self.size().width,
+            Tab::Gifs | Tab::Soundmoji => self.size().width,
             Tab::Emoji | Tab::Stickers => self.size().width - kit::RAIL,
         }
     }
@@ -240,6 +244,7 @@ impl Picker {
                 self.build_stickers(cx);
                 self.ask_stickers(cx);
             }
+            Tab::Soundmoji => {}
         }
     }
 
@@ -295,6 +300,7 @@ impl Picker {
                     Tab::Gifs => self.ask_gifs(cx),
                     Tab::Stickers => self.ask_stickers(cx),
                     Tab::Emoji => self.emoji_reach(cx),
+                    Tab::Soundmoji => {}
                 }
                 Task::none()
             }
@@ -335,23 +341,30 @@ impl Picker {
                 Tab::Emoji => self.emoji_search(text, cx),
                 Tab::Gifs => self.gifs_typed(text, cx),
                 Tab::Stickers => self.stickers_search(text, cx),
+                Tab::Soundmoji => {
+                    cx.touch();
+                    Task::none()
+                }
             },
             Event::Field(field::Event::Send) => match tab {
                 Tab::Emoji => self.emoji_first(cx),
                 Tab::Gifs => self.gifs_search_now(cx),
                 Tab::Stickers => self.sticker_first(cx),
+                Tab::Soundmoji => Task::none(),
             },
-            Event::Field(_) => Task::none(),
+            Event::Field(_) | Event::Sound(_) => Task::none(),
             Event::Pick(index) => match tab {
                 Tab::Emoji => self.emoji_pick(index, cx),
                 Tab::Gifs => self.gif_pick(index, cx),
                 Tab::Stickers => self.sticker_pick(index, cx),
+                Tab::Soundmoji => Task::none(),
             },
             Event::Star(index) => {
                 match tab {
                     Tab::Emoji => self.emoji_star(index, cx),
                     Tab::Gifs => self.gif_star(index, cx),
                     Tab::Stickers => self.sticker_star(index, cx),
+                    Tab::Soundmoji => {}
                 }
                 cx.touch();
                 Task::none()
@@ -398,7 +411,7 @@ impl Picker {
             match self.tab {
                 Tab::Emoji => tasks.push(self.emoji_search(String::new(), cx)),
                 Tab::Stickers => tasks.push(self.stickers_search(String::new(), cx)),
-                Tab::Gifs => {}
+                Tab::Gifs | Tab::Soundmoji => {}
             }
         }
         let top = match self.tab {
@@ -407,7 +420,7 @@ impl Picker {
                 .stickers
                 .as_ref()
                 .and_then(|tab| tab.section_top(index)),
-            Tab::Gifs => None,
+            Tab::Gifs | Tab::Soundmoji => None,
         };
         tasks.push(self.scroll_grid(top.unwrap_or(0.0)));
         if self.tab == Tab::Emoji {
@@ -471,6 +484,21 @@ fn open_tab(tab: Tab, cx: &mut Cx<'_>) -> String {
             cx.dispatch(Action::CacheEmojiPictures);
             String::new()
         }
+        // Every sound, asked for once; their custom emoji come with them.
+        Tab::Soundmoji => {
+            match &cx.state().sound_catalog {
+                None => cx.dispatch(Action::LoadSoundCatalog),
+                Some(groups) => {
+                    let pictures: Vec<String> = groups
+                        .iter()
+                        .flat_map(|group| &group.sounds)
+                        .filter_map(|sound| sound.picture.clone())
+                        .collect();
+                    cx.dispatch(Action::LoadPictures(pictures));
+                }
+            }
+            String::new()
+        }
     }
 }
 
@@ -484,6 +512,7 @@ fn close_tab(tab: Tab, cx: &mut Cx<'_>) {
             near: Vec::new(),
             first: Vec::new(),
         }),
+        Tab::Soundmoji => {}
     }
 }
 
@@ -593,6 +622,12 @@ pub fn picker_event(app: &mut App, event: Event) -> Task<Message> {
             picker.widen(by, room, &mut cx);
             Task::none()
         }
+        // A Soundmoji goes into the message, the picker staying open for
+        // the next one, as an emoji does.
+        Event::Sound(tag) => {
+            crate::composer::insert(app, Writing::Draft, &tag);
+            Task::none()
+        }
         event => picker.update(event, &mut cx),
     }
 }
@@ -659,12 +694,69 @@ struct View<'a> {
 }
 
 impl<'a> View<'a> {
+    /// The Soundmoji tab: the soundboard's sounds this message may play,
+    /// Discord's own and the server's, with Nitro every server's, by the
+    /// soundboard's board and search; a click puts one in the message.
+    fn soundmoji_view(self, picker: &'a Picker) -> Element<'a, Message> {
+        let cx = self.cx;
+        let theme = cx.look.theme;
+        let catalog = cx.state.sound_catalog.as_deref();
+        let here = cx
+            .state
+            .selected
+            .as_deref()
+            .and_then(backcord_core::discord::parse_room)
+            .map(|(guild, _)| guild);
+        let everywhere = cx.app.discord_nitro();
+        let query = backcord_core::voice::search_fold(picker.field.text().trim());
+        let mut groups = crate::call::popups::soundboard::matching(catalog.unwrap_or(&[]), &query);
+        for listed in &mut groups {
+            listed.sounds.retain(|sound| {
+                everywhere || sound.guild.is_none() || sound.guild.as_deref() == here
+            });
+        }
+        groups.retain(|listed| !listed.sounds.is_empty());
+        let field = kit::search_input(
+            &picker.field,
+            FIELD,
+            backcord_iced_kit::i18n::tr("Find the perfect sound"),
+            theme,
+            |event| Message::Picker(Event::Field(event)),
+        );
+        let none = backcord_iced_kit::i18n::t(format!(
+            "No sounds match \"{}\".",
+            picker.field.text().trim()
+        ));
+        let board = crate::call::popups::soundboard::sound_board(
+            cx,
+            crate::call::popups::soundboard::Board {
+                title: backcord_iced_kit::i18n::tr("Soundmoji"),
+                groups,
+                loading: catalog.is_none(),
+                note: None,
+                extras: false,
+                search: Some((field.into(), none)),
+                corner: None,
+            },
+            |sound| {
+                Message::Picker(Event::Sound(
+                    backcord_core::backcord_discord::message::soundmoji_tag(
+                        sound.guild.as_deref(),
+                        &sound.id,
+                    ),
+                ))
+            },
+        );
+        container(board).center_x(Length::Fill).into()
+    }
+
     fn view(self) -> Element<'a, Message> {
         let picker = self.s;
         let body = match picker.tab {
             Tab::Emoji => self.emoji_view(picker),
             Tab::Gifs => self.gifs_view(picker),
             Tab::Stickers => self.stickers_view(picker),
+            Tab::Soundmoji => self.soundmoji_view(picker),
         };
         let theme = self.cx.look.theme;
         let content: Element<'a, Message> = if picker.tabs {

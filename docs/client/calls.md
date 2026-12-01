@@ -166,6 +166,14 @@ The call's views and what they do are in `call/`.
   capture going on until the new one gives a picture, so the stream
   doesn't stop; where the portal picks, that would open its dialog again,
   so the change waits for the next stream. A camera has no cursor.
+- The soundboard's button opens Suggested Sounds (`Popup::QuickSounds`,
+  `soundboard::quick_sounds`), the board's buttons for the sounds
+  `soundboard::suggested` picks, with See All opening the soundboard; its
+  keybinds open the soundboard itself. A right click on a sound in either
+  opens its menu (`sound_menu`, under it, `Call::board_menu`); closing
+  the popup closes it. The sounds played lately (`soundboard::echoes`)
+  show over the foot of the stage in `call_panel`, pills of the sound,
+  its players' faces and its count, with `played_by` as their tooltip.
 - The soundboard (`call/popups/soundboard.rs`) lists the favourites,
   the call's server's sounds, other servers' and the defaults, two to a
   row, each played on a click, previewed from its speaker under the

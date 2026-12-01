@@ -2422,3 +2422,94 @@ fn a_tile_shows_marks_name_and_game_in_pills() {
     assert!(super::shows(&app, &person.user), "the name's pill");
     backcord_core::platforms::set(&user, Default::default());
 }
+
+/// The soundboard's button suggests sounds as Phoenix's quick access does:
+/// those played most first, then the soundboard's own order; See All opens
+/// the soundboard, and the button again closes it.
+#[test]
+fn the_soundboards_button_suggests_sounds_and_see_all_opens_the_soundboard() {
+    let (mut app, _folder) = soundboard_open();
+    let _ = crate::call::update(&mut app, Event::Close);
+    app.client.app.state.voice.played_sounds = std::sync::Arc::from(["4".to_owned()]);
+    let suggested: Vec<String> =
+        crate::call::popups::soundboard::suggested(&app.client.state().voice)
+            .iter()
+            .map(|sound| sound.id.clone())
+            .collect();
+    assert_eq!(suggested, ["4", "1", "2", "3"]);
+    let _ = crate::call::update(&mut app, Event::Open(Popup::QuickSounds));
+    assert_eq!(app.call.popup, Some(Popup::QuickSounds));
+    assert!(shows(&app, "Suggested Sounds") && shows(&app, "See All"));
+    assert!(shows(&app, "Toot"));
+    let _ = crate::call::update(&mut app, Event::Open(Popup::Soundboard));
+    assert_eq!(app.call.popup, Some(Popup::Soundboard));
+    let _ = crate::call::update(&mut app, Event::Open(Popup::QuickSounds));
+    assert_eq!(
+        app.call.popup, None,
+        "the button closes what See All opened"
+    );
+}
+
+/// A right click on a sound opens its menu, as Phoenix's: Download Sound
+/// and Copy Sound ID; its entrance sound choices need Nitro.
+#[test]
+fn a_sounds_menu_offers_download_and_its_id() {
+    let (mut app, _folder) = soundboard_open();
+    assert!(!shows(&app, "Copy Sound ID"));
+    let _ = crate::call::update(&mut app, Event::SoundMenu(Some("2".into())));
+    assert!(shows(&app, "Download Sound") && shows(&app, "Copy Sound ID"));
+    assert!(
+        !shows(&app, "Set as Global Entrance Sound"),
+        "without Nitro"
+    );
+    let _ = crate::call::update(&mut app, Event::CopySoundId("2".into()));
+    assert_eq!(app.call.board_menu, None, "a choice closes it");
+    let _ = crate::call::update(&mut app, Event::SoundMenu(Some("2".into())));
+    let _ = crate::call::update(&mut app, Event::Close);
+    assert_eq!(app.call.board_menu, None, "so does closing the soundboard");
+}
+
+/// A sound played in the call shows over the stage, as Discord's echo:
+/// its name and how many times, while its combo lasts.
+#[test]
+fn a_sound_played_shows_for_playing_again_while_its_combo_lasts() {
+    let (mut app, _folder) = soundboard_open();
+    let _ = crate::call::update(&mut app, Event::Close);
+    let quack = app.client.state().voice.soundboard.as_ref().unwrap()[0].sounds[1].clone();
+    let now = std::time::Instant::now();
+    app.client.app.state.voice.echo(quack.clone(), "ann", now);
+    app.client.app.state.voice.echo(quack, "bob", now);
+    assert!(shows(&app, "Quack") && shows(&app, "×2"));
+    app.client
+        .app
+        .state
+        .voice
+        .forget_echoes(now + voice::ECHO_LASTS);
+    assert!(!shows(&app, "Quack"));
+}
+
+/// Who played a sound, as Discord's echo's tooltip says it.
+#[test]
+fn the_echo_says_who_played_the_sound() {
+    use crate::call::popups::soundboard::played_by;
+    let names = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(played_by(&names(&["Ann"])), "Played by Ann");
+    assert_eq!(played_by(&names(&["Ann", "Bob"])), "Played by Ann and Bob");
+    assert_eq!(
+        played_by(&names(&["Ann", "Bob", "Cy"])),
+        "Played by Ann, Bob, and Cy"
+    );
+    assert_eq!(
+        played_by(&names(&["Ann", "Bob", "Cy", "Di"])),
+        "Played by Ann, Bob, Cy, and 1 other"
+    );
+    assert_eq!(
+        played_by(&names(&["Ann", "Bob", "Cy", "Di", "Ed"])),
+        "Played by Ann, Bob, Cy, and 2 others"
+    );
+}

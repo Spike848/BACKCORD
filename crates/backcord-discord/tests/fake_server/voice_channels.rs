@@ -107,11 +107,18 @@ async fn keeps_the_soundboards_settings() {
     assert!(snapshot.join_sounds.is_empty());
 
     // The favourites, in their order, and changed, which every session
-    // hears of.
+    // hears of; the same settings count the sounds she played, the quack
+    // most.
     assert_eq!(
         discord.favorite_sounds().await.unwrap(),
         ["1400000000000000321", "2"]
     );
+    let (_, played) = discord.sound_frecency().await.unwrap();
+    let played: Vec<_> = played
+        .iter()
+        .map(|(id, uses)| (id.as_str(), uses.total))
+        .collect();
+    assert_eq!(played, [("1", 6), ("1400000000000000321", 1)]);
     discord
         .set_favorite_sounds(&["2".to_owned(), "1".to_owned()])
         .await
@@ -127,6 +134,7 @@ async fn keeps_the_soundboards_settings() {
     // The volume, and a join sound for the server and one for every
     // server, keeping the custom status beside them.
     discord.set_soundboard_volume(42.5).await.unwrap();
+    discord.set_soundmoji_volume(30.0).await.unwrap();
     discord
         .set_join_sound(Some(&guild), Some(("1400000000000000320", Some(&guild))))
         .await
@@ -137,6 +145,11 @@ async fn keeps_the_soundboards_settings() {
         .unwrap();
     let snapshot = snapshot_where(&discord, |snapshot| snapshot.join_sounds.len() == 2).await;
     assert_eq!(snapshot.soundboard_volume, Some(42.5));
+    assert_eq!(
+        snapshot.soundmoji_volume,
+        Some(30.0),
+        "beside the soundboard's"
+    );
     assert_eq!(
         snapshot
             .custom_status

@@ -301,6 +301,7 @@ pub(super) fn live_events(
             let favorites = crate::gifs::read_favorites(proto).map(Live::FavoriteGifs);
             let places = crate::frecency::read_places(proto).map(Live::PlacesUsed);
             let sounds = crate::soundboard::read_favorites(proto).map(Live::FavoriteSounds);
+            let played = crate::soundboard::read_played(proto).map(Live::PlayedSounds);
             let emojis = crate::frecency::read_emojis(proto).map(Live::Emojis);
             let commands = crate::frecency::read_commands(proto).map(Live::CommandsUsed);
             favorites
@@ -308,6 +309,7 @@ pub(super) fn live_events(
                 .chain(places)
                 .chain(commands)
                 .chain(sounds)
+                .chain(played)
                 .chain(emojis)
                 .collect()
         }

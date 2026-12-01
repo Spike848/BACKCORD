@@ -227,6 +227,7 @@ Copy ID	Copia ID
 Copy Image	Copia immagine
 Copy Link	Copia link
 Copy Message ID	Copia ID messaggio
+Copy Sound ID	Copia ID suono
 Copy Message Link	Copia link del messaggio
 Copy User ID	Copia ID utente
 Copy link	Copia link
@@ -473,6 +474,16 @@ Live	Live
 Load More	Carica altro
 Loading members...	Caricamento membri...
 Loading sounds...	Caricamento suoni...
+Download Sound	Scarica suono
+Suggested Sounds	Suoni suggeriti
+See All	Vedi tutti
+Set as Global Entrance Sound	Imposta come suono d'ingresso globale
+Set as Server Entrance Sound	Imposta come suono d'ingresso del server
+Played by {}	Riprodotto da {}
+Played by {} and {}	Riprodotto da {} e {}
+Played by {}, {}, and {}	Riprodotto da {}, {} e {}
+Played by {}, {}, {}, and 1 other	Riprodotto da {}, {}, {} e un'altra persona
+Played by {}, {}, {}, and {} others	Riprodotto da {}, {}, {} e altre {} persone
 Loading the board...	Caricamento della bacheca...
 Loading the full image...	Caricamento dell'immagine completa...
 Loading the wishlist...	Caricamento della lista dei desideri...
@@ -922,6 +933,10 @@ Soundboard	Soundboard
 Soundboard disabled when deafened	Soundboard disattivata con audio disattivato
 Soundboard disabled when server muted	Soundboard disattivata quando il server ti silenzia
 Soundboard volume	Volume della soundboard
+Soundmoji	Soundmoji
+SOUNDMOJI VOLUME	VOLUME DEI SOUNDMOJI
+Soundmoji Volume	Volume dei Soundmoji
+Control how loud Soundmoji sounds are for you personally.	Regola quanto forte senti i suoni dei Soundmoji.
 Speaker volume	Volume degli altoparlanti
 Start Video Call	Avvia videochiamata
 Start Voice Call	Avvia chiamata vocale
@@ -2103,6 +2118,8 @@ Several people are typing...	Diverse persone stanno scrivendo...
 Couldn't load your note: {}	Impossibile caricare la tua nota: {}
 Couldn't change your status: {}	Impossibile cambiare il tuo stato: {}
 Couldn't change the soundboard volume: {}	Impossibile cambiare il volume della soundboard: {}
+Couldn't change the Soundmoji volume: {}	Impossibile cambiare il volume dei Soundmoji: {}
+Couldn't download {}: {}	Impossibile scaricare {}: {}
 Couldn't change your entrance sound: {}	Impossibile cambiare il tuo suono d'ingresso: {}
 Couldn't list the soundboard's sounds: {}	Impossibile elencare i suoni della soundboard: {}
 Couldn't change sharing the game you play: {}	Impossibile cambiare la condivisione del gioco a cui giochi: {}

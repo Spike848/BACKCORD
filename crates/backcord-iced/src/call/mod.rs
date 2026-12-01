@@ -140,6 +140,8 @@ pub struct Call {
     pub board_group: Option<String>,
     pub board_volume_open: bool,
     pub board_volume: Option<u32>,
+    /// The sound whose menu a right click opened, by id.
+    pub board_menu: Option<String>,
     pub spot: Cell<Rectangle>,
     /// The device list open in a device menu.
     pub listing: bool,
@@ -221,6 +223,9 @@ pub enum Popup {
     /// Room mode's square, from its button while it's on.
     Room,
     Soundboard,
+    /// The soundboard's button's: the suggested sounds, with See All
+    /// opening the soundboard.
+    QuickSounds,
     /// The connection's details, from the signal.
     Link,
 }
@@ -330,6 +335,16 @@ pub enum Event {
     /// whether let go of).
     BoardVolumeOpen(bool),
     BoardVolume(u32, bool),
+    /// A sound's menu, from a right click on it, by its id, or closed.
+    SoundMenu(Option<String>),
+    /// Its Download Sound, by the sound's id and name, and where the
+    /// dialog said to save it.
+    DownloadSound(String, String),
+    SoundSaveTo(String, String, Option<std::path::PathBuf>),
+    CopySoundId(String),
+    /// Its entrance sound choices: the sound for every server, or for
+    /// this server.
+    EntranceSound(String, Option<String>),
     /// Someone's voice's pitch in their menu, on its slider, and whether
     /// it's the drag's last.
     Pitch(u32, bool),
@@ -609,6 +624,31 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.call.board_volume_open = open;
             return Task::none();
         }
+        Event::SoundMenu(sound) => {
+            app.call.board_menu = sound;
+            return Task::none();
+        }
+        Event::DownloadSound(id, name) => {
+            app.call.board_menu = None;
+            return crate::call::popups::soundboard::download(app, id, name);
+        }
+        Event::SoundSaveTo(id, name, path) => {
+            let Some(path) = path else {
+                return Task::none();
+            };
+            backcord_core::application::Action::SaveSound { id, name, path }
+        }
+        Event::CopySoundId(id) => {
+            app.call.board_menu = None;
+            return iced::clipboard::write(id);
+        }
+        Event::EntranceSound(id, server) => {
+            app.call.board_menu = None;
+            backcord_core::application::Action::SetJoinSound {
+                server,
+                sound: Some(id),
+            }
+        }
         Event::BoardVolume(value, done) => {
             let value = value.min(100);
             if done {
@@ -799,8 +839,10 @@ pub fn call_sync(app: &mut App) {
     if !voice.active() {
         app.call.full = false;
         app.call.theatre = false;
-        if matches!(app.call.popup, Some(Popup::Share | Popup::Soundboard))
-            || app.call.share_listing.is_some()
+        if matches!(
+            app.call.popup,
+            Some(Popup::Share | Popup::Soundboard | Popup::QuickSounds)
+        ) || app.call.share_listing.is_some()
         {
             crate::call::popups::close_popup(app);
         }
