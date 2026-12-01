@@ -102,6 +102,7 @@ pub fn lists_key(state: &backcord_core::application::AppState, theme: &str) -> u
             .map(|screen| screen == backcord_core::application::DmScreen::Friends),
         state.discord_online,
         state.preview,
+        backcord_iced_kit::i18n::language(),
         &state.voice.room,
         state
             .topic

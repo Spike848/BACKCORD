@@ -36,7 +36,7 @@ pub use pages::SecurityEvent;
 pub use pages::message_size;
 pub use pages::{
     app_pictures, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
-    emulate_platform, fake_nitro, network, relationship_notifier,
+    emulate_platform, fake_nitro, language, network, relationship_notifier,
 };
 pub mod voice;
 
@@ -117,6 +117,8 @@ pub enum Section {
     /// Where the activity shows and who can join it.
     ActivityPrivacy,
     Keybinds,
+    /// The interface's language.
+    Language,
     About,
     Extras,
     /// The accounts on other services linked to the Discord account.
@@ -152,6 +154,7 @@ impl Section {
             Section::Privacy => backcord_iced_kit::i18n::tr("Privacy & Safety"),
             Section::ActivityPrivacy => backcord_iced_kit::i18n::tr("Activity Privacy"),
             Section::Keybinds => backcord_iced_kit::i18n::tr("Keybinds"),
+            Section::Language => backcord_iced_kit::i18n::tr("Language"),
             Section::About => backcord_iced_kit::i18n::tr("Updates"),
             Section::Extras => backcord_iced_kit::i18n::tr("Extra Features"),
             Section::Connections => backcord_iced_kit::i18n::tr("Connections"),
@@ -176,6 +179,7 @@ impl Section {
             Section::Privacy => Icon::Shield,
             Section::ActivityPrivacy => Icon::Gamepad,
             Section::Keybinds => Icon::Keyboard,
+            Section::Language => Icon::Globe,
             Section::About => Icon::Refresh,
             Section::Extras => Icon::CirclePlus,
             Section::Connections => Icon::Globe,
@@ -196,6 +200,7 @@ impl Section {
                 "Profile Privacy",
             ],
             Section::ActivityPrivacy => &["Activity joining", "Allow friends to join my game"],
+            Section::Language => &["Select a Language"],
             _ => &[],
         }
     }
@@ -252,6 +257,7 @@ const GROUPS: [(&str, &[Section]); 5] = [
             Section::Games,
             Section::ActivityPrivacy,
             Section::Keybinds,
+            Section::Language,
             Section::Advanced,
             Section::Security,
             Section::About,
@@ -898,6 +904,7 @@ impl<'a> Page<'a> {
             Section::Privacy => self.privacy_page(),
             Section::ActivityPrivacy => self.activity_privacy_page(),
             Section::Keybinds => self.keybinds_page(),
+            Section::Language => self.language_page(),
             Section::About => self.about_page(),
             Section::Extras => self.extras_page(),
             Section::Connections => self.connections_page(),

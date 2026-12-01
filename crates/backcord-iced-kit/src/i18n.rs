@@ -2,6 +2,10 @@
 //! `tr`, which looks its English text up in the table beside this file
 //! and gives back the Italian. A text with no entry stays as written.
 //!
+//! The language is chosen at run time ([`set_language`]): in English
+//! both give the text back as written, so a view built after the switch
+//! reads in the new language.
+//!
 //! Text made at run time (a count, a name, a time, an error the core or
 //! Discord wrote) goes through [`t`]: an entry whose English has `{}` in
 //! it is a template, matched against the whole text, each `{}` taking the
@@ -9,7 +13,75 @@
 //! number as `{0}`, `{1}`, each translated in turn.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+/// The interface's languages: English as written, and the table's Italian.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Language {
+    English,
+    Italian,
+}
+
+impl Language {
+    /// In the order Settings lists them.
+    pub const ALL: [Language; 2] = [Language::English, Language::Italian];
+
+    /// Its locale code, as Discord's `locale` names it.
+    pub fn code(self) -> &'static str {
+        match self {
+            Language::English => "en-US",
+            Language::Italian => "it",
+        }
+    }
+
+    /// The language of a locale code ("it", "it-IT", "it_IT.UTF-8"):
+    /// Italian for Italian's, English for any other.
+    pub fn of_code(code: &str) -> Language {
+        let lowercase = code.to_ascii_lowercase();
+        if lowercase == "it" || lowercase.starts_with("it-") || lowercase.starts_with("it_") {
+            Language::Italian
+        } else {
+            Language::English
+        }
+    }
+
+    /// The system's language: Italian on an Italian system, else English,
+    /// whose words every label has.
+    pub fn of_system() -> Language {
+        sys_locale::get_locale().map_or(Language::English, |code| Language::of_code(&code))
+    }
+
+    /// Its name in itself, as Discord's language list shows it.
+    pub fn native(self) -> &'static str {
+        match self {
+            Language::English => "English, US",
+            Language::Italian => "Italiano",
+        }
+    }
+}
+
+/// The interface shows English rather than the table's Italian.
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+
+/// Shows the interface in `language` from the next view on.
+pub fn set_language(language: Language) {
+    ENGLISH.store(language == Language::English, Ordering::Relaxed);
+}
+
+/// The language the interface shows: always English with the `english`
+/// feature.
+pub fn language() -> Language {
+    if english() {
+        Language::English
+    } else {
+        Language::Italian
+    }
+}
+
+fn english() -> bool {
+    cfg!(feature = "english") || ENGLISH.load(Ordering::Relaxed)
+}
 
 const TABLE: &str = include_str!("i18n.tsv");
 
@@ -40,21 +112,21 @@ fn templates() -> &'static [(Vec<&'static str>, &'static str)] {
     })
 }
 
-/// The Italian for an English label, or the label itself when unknown (or
-/// with the `english` feature, as the window's tests build it).
+/// The Italian for an English label, or the label itself when unknown, in
+/// English, or with the `english` feature, as the window's tests build it.
 pub fn tr(english: &'static str) -> &'static str {
-    if cfg!(feature = "english") {
+    if self::english() {
         return english;
     }
     table().get(english).copied().unwrap_or(english)
 }
 
 /// The Italian for any English text, by the table's entry for it or a
-/// template it fits; the text as it is when none does (or with the
-/// `english` feature).
+/// template it fits; the text as it is when none does, in English, or
+/// with the `english` feature.
 pub fn t(english: impl AsRef<str>) -> String {
     let english = english.as_ref();
-    if cfg!(feature = "english") || english.is_empty() {
+    if self::english() || english.is_empty() {
         return english.to_owned();
     }
     static KNOWN: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
@@ -175,5 +247,15 @@ mod tests {
             "b prima di a"
         );
         assert_eq!(fill("Per {} ore", &["3".into()]), "Per 3 ore");
+    }
+
+    #[test]
+    fn a_locale_code_reads_as_its_language() {
+        for italian in ["it", "it-IT", "it_IT.UTF-8", "IT-ch"] {
+            assert_eq!(Language::of_code(italian), Language::Italian, "{italian}");
+        }
+        for english in ["en-US", "en_GB.UTF-8", "fr-FR", "C", "item"] {
+            assert_eq!(Language::of_code(english), Language::English, "{english}");
+        }
     }
 }

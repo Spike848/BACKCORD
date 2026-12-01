@@ -2056,3 +2056,26 @@ fn privacy_and_safety_asks_whether_dms_go_for_the_servers_joined_already() {
         assert!(super::shows(&app, shown), "{shown}");
     }
 }
+
+/// Language lists English and Italian in their own words; one chosen is
+/// kept in `layout.json` by Discord's locale code, and a search for it
+/// finds the page.
+#[test]
+fn a_language_chosen_is_kept_by_its_locale_code() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Language);
+    assert!(shows(&app, "SELECT A LANGUAGE"));
+    assert!(shows(&app, "English, US"));
+    assert_eq!(app.layout.prefs.language, None, "the system's until chosen");
+    interact(&mut app, |ui| {
+        ui.click("Italiano").expect("Italian");
+    });
+    assert_eq!(app.layout.prefs.language.as_deref(), Some("it"));
+    assert_eq!(stored(&folder)["language"], "it");
+    interact(&mut app, |ui| {
+        ui.click("English, US").expect("English");
+    });
+    assert_eq!(stored(&folder)["language"], "en-US");
+    let _ = app.update(Message::Settings(Event::Search("langu".into())));
+    assert!(present(&app, "Language"));
+}

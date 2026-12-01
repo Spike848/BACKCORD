@@ -133,6 +133,17 @@ recording. Each change is kept at once in
   the page's as one list, started again as they change; a toggle's press
   comes as a message and mutes, deafens or switches the input mode as
   its button does. [Keybinds](../keybinds.md) has the rest.
+- Language (`pages/language.rs`), as Discord's page: Select a Language,
+  English, US or Italiano, each in its own words. Until one is chosen the
+  interface follows the system's language (`i18n::Language::of_system`:
+  Italian on an Italian system, English on any other); a choice is kept
+  in `layout.json` as `language` by Discord's locale code (`en-US`,
+  `it`). It shows at once: the kit's `i18n::set_language` makes `tr` and
+  `t` give English back as written, and the sidebar, the rows and the
+  member list are made again (`sync::lists_key` holds the language). It's
+  BACKCORD's own: Discord's account keeps its own locale, which this
+  doesn't change. The tray's menu reads in it as it's next made, after a
+  restart at the latest.
 - Messages: a message as the clock and text size show it; Discord's Chat
   Message Display, Default or Compact (`compact` in `layout.json`:
   no avatars, the first message of a group with its time in the gutter
