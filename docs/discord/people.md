@@ -481,7 +481,10 @@ or none, whatever its presence, as Discord's client does, since the list's
 can be from before it changed. Their
 custom status, or what
 they're doing, sits in a thought bubble beside the picture, as in
-Discord's: two lines at most, and all of it while pointed at. One's
+Discord's: two lines at most, and all of it while pointed at. On someone
+else's card with a message box, a click on the bubble replies to it, as
+Discord's Reply to status: the box says "Reply to NAME's status", and what it
+sends goes to their DM with the status quoted (`> ` lines) above it. One's
 own card, small or full, has Edit Profile in place of the friend and
 message buttons, which opens the [editor](#editing-ones-main-profile).
 The small card and the DM's panel list what they're doing in full; the full

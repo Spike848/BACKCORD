@@ -136,6 +136,9 @@ pub enum Event {
     /// holds it, at the press.
     Role(String),
     Bubble(bool),
+    /// The status's bubble clicked: the message box replies to it, as
+    /// Discord's Reply to status.
+    ReplyToStatus,
     /// A layer of a playing effect shows or goes, by the clock's
     /// generation it was asked in.
     EffectTick(u64),
@@ -223,6 +226,9 @@ pub struct Profiles {
     /// All their roles show, not the first few and how many more.
     pub roles_open: bool,
     pub bubble: bool,
+    /// The message box replies to their custom status: what it sends
+    /// quotes it.
+    pub status_reply: bool,
     /// When the cards' effects began to play.
     effect: cosmetic::EffectClock,
     /// The profile editor, while the core has one open.
@@ -242,6 +248,7 @@ impl Profiles {
         });
         self.card = Some(Card { user, at });
         self.field.clear();
+        self.status_reply = false;
         self.unpoint_card();
     }
 
@@ -384,7 +391,20 @@ impl Profiles {
                 if self.field.trim().is_empty() {
                     return Task::none();
                 }
-                let text = std::mem::take(&mut self.field);
+                let mut text = std::mem::take(&mut self.field);
+                // A reply to their status quotes it, so the DM says what
+                // it answers.
+                let status = [&self.shown, &self.panel]
+                    .into_iter()
+                    .flatten()
+                    .find(|shown| shown.look.profile().id == user)
+                    .map(|shown| shown.look.thought.words.trim())
+                    .filter(|words| !words.is_empty());
+                if std::mem::take(&mut self.status_reply)
+                    && let Some(status) = status
+                {
+                    text = status_reply(status, &text);
+                }
                 self.card = None;
                 cx.dispatch(Action::MessageFromProfile { user, text });
             }
@@ -434,6 +454,10 @@ impl Profiles {
             Event::Bubble(pointed) => {
                 self.bubble = pointed;
                 return Task::none();
+            }
+            Event::ReplyToStatus => {
+                self.status_reply = true;
+                return iced::widget::operation::focus(iced::widget::Id::new(MESSAGE_FIELD));
             }
             Event::EditProfile => {
                 cx.dispatch(Action::CloseProfile);
@@ -1020,4 +1044,9 @@ pub fn inks(ctx: crate::ctx::Ctx<'_>, look: &Look, mode: Mode) -> look::Inks {
 /// Whether the profile panel shows beside the open DM.
 pub fn panel_shown(app: &App) -> bool {
     app.header.profile_available && app.profiles.panel.is_some()
+}
+
+/// A reply to someone's custom status: the status quoted, then the reply.
+pub fn status_reply(status: &str, reply: &str) -> String {
+    format!("> {}\n{reply}", status.replace('\n', "\n> "))
 }

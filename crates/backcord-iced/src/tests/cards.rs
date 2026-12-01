@@ -481,3 +481,48 @@ fn an_authors_card_is_theirs_by_their_discord_id() {
     let card = app.profiles.card.as_ref().expect("their card");
     assert_eq!(card.user, "1450000000000000000");
 }
+
+/// A click on someone's status bubble replies to it, as Discord's Reply to
+/// status: what the card's box sends quotes it, in their DM.
+#[test]
+fn a_reply_to_someones_status_quotes_it_in_their_dm() {
+    use crate::profile::Event;
+    let (mut app, _folder) = preview();
+    let user = app
+        .client
+        .state()
+        .members
+        .iter()
+        .flatten()
+        .flat_map(|members| members.iter())
+        .find(|member| member.name == "Riley")
+        .map(|member| member.id.clone())
+        .expect("Riley in the preview");
+    let _ = app.open_card(user, Point::new(500.0, 200.0));
+    let view = app
+        .client
+        .app
+        .state
+        .profile
+        .as_mut()
+        .map(std::sync::Arc::make_mut)
+        .expect("open");
+    view.profile.activity = Some("Out for a walk".into());
+    view.profile.activities = Default::default();
+    let _ = app.sync();
+    assert!(shows(&app, "Out for a walk"), "the status's bubble");
+    let _ = app.update(Message::Profile(Event::ReplyToStatus));
+    assert!(app.profiles.status_reply);
+    let _ = app.update(Message::Profile(Event::Field("Enjoy it".into())));
+    let _ = app.update(Message::Profile(Event::Send));
+    assert!(!app.profiles.status_reply, "once");
+    assert_eq!(
+        app.client.state().selected.as_deref(),
+        Some("riley"),
+        "their DM, where it goes"
+    );
+    assert_eq!(
+        crate::profile::status_reply("Out\nfor a walk", "Enjoy it"),
+        "> Out\n> for a walk\nEnjoy it"
+    );
+}
