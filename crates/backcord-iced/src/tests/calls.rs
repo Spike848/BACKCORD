@@ -2214,3 +2214,74 @@ fn the_corners_picture_is_cut_round_as_the_tiles_are() {
     }
     backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
 }
+
+/// Someone without a camera has their tile in the colour most of their
+/// avatar is, as Discord's Phoenix client draws it, worked out once and
+/// kept with the avatar's picture; the theme's ground before it comes. Their
+/// name sits on dark glass over it.
+#[test]
+fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
+    use backcord_core::chat::{Picture, Pixels};
+    use iced_test::{Simulator, selector::Candidate};
+    let (mut app, _folder, _) = in_call();
+    let url = "https://cdn.discordapp.com/avatars/1/beige.png?size=64";
+    super::change(&mut app, |state| {
+        let person = &mut state.voice.participants[0];
+        person.avatar = Some(url.into());
+        person.video = None;
+    });
+    let raised = app.theme.raised;
+    assert_eq!(crate::call::stage::avatar_ground(&app, Some(url)), raised);
+    assert_eq!(crate::call::stage::avatar_ground(&app, None), raised);
+    // Mostly beige with a little red: beige, not the vivid red.
+    let rgba: Vec<u8> = (0..64 * 64)
+        .flat_map(|at| {
+            if at % 4 == 0 {
+                [220, 20, 20, 255]
+            } else {
+                [0x8e, 0x7a, 0x6a, 255]
+            }
+        })
+        .collect();
+    let picture = std::sync::Arc::new(Picture {
+        width: 64,
+        height: 64,
+        rgba: Pixels::new(64, 64, rgba),
+        animation: None,
+    });
+    super::change(&mut app, |state| {
+        state.pictures.insert(url.into(), picture.clone());
+    });
+    let beige = iced::Color::from_rgb8(0x8e, 0x7a, 0x6a);
+    assert!(
+        app.win.pictures.grounds.borrow().is_empty(),
+        "not yet asked"
+    );
+    // The stage drawn asks for it, once.
+    let ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    drop(ui);
+    assert!(
+        !app.win.pictures.grounds.borrow().is_empty(),
+        "the tile asked"
+    );
+    assert_eq!(crate::call::stage::avatar_ground(&app, Some(url)), beige);
+    // The name still shows over it.
+    let mut ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let name = app.client.state().voice.participants[0].user.clone();
+    let mut named = false;
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        if let Candidate::Text { content, .. } = candidate {
+            named |= content == name;
+        }
+        None::<()>
+    });
+    assert!(named, "their name on the tile");
+    drop(ui);
+    // The picture let go of, its colour goes with it.
+    drop(picture);
+    super::change(&mut app, |state| {
+        state.pictures.remove(url);
+    });
+    app.win.pictures.prune();
+    assert!(app.win.pictures.grounds.borrow().is_empty(), "let go of");
+}
