@@ -25,6 +25,16 @@ pub const GLASS: Color = Color {
     b: 0.0,
     a: 0xa6 as f32 / 255.0,
 };
+/// The ground of a tile's name and activity pills, as Phoenix's: dark
+/// glass the tile's colour shows through (`#0000008c`).
+pub const PILL: Color = Color {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 0x8c as f32 / 255.0,
+};
+/// The light grey of the marks in a name pill, as Phoenix's.
+pub const MARK: Color = Color::from_rgb8(0xdb, 0xde, 0xe1);
 /// The foot of the shade under a corner picture's title.
 pub const SHADE: Color = Color {
     r: 0.0,
@@ -50,9 +60,11 @@ const INSET: f32 = 10.0;
 const RING: f32 = 3.0;
 /// Every tile's id, for the tests.
 pub const TILE: &str = "call-tile";
-/// A chip's height, and a corner button's side.
-const CHIP: f32 = 26.0;
-/// The corners of a chip on glass ([`on_glass`]).
+/// A pill's height, and a corner button's side.
+const CHIP: f32 = 30.0;
+/// The room LIVE takes after a name, with the gap before it.
+const LIVE_ROOM: f32 = 6.0 + 34.0;
+/// The corners of a pill, and of the "..." button.
 const CHIP_RADIUS: f32 = 8.0;
 pub const BUTTON: f32 = 32.0;
 
@@ -61,6 +73,9 @@ pub struct Tile<'a, M> {
     size: Size,
     radius: f32,
     ground: Option<Color>,
+    /// A ground running from its first colour at the top to its second at
+    /// the foot, over [`Self::ground`].
+    gradient: Option<(Color, Color)>,
     content: Element<'a, M>,
     ring: Option<Color>,
     chip: Option<Element<'a, M>>,
@@ -83,6 +98,7 @@ impl<'a, M: Clone + 'a> Tile<'a, M> {
             size,
             radius: RADIUS,
             ground,
+            gradient: None,
             content: content.into(),
             ring: None,
             chip: None,
@@ -104,13 +120,21 @@ impl<'a, M: Clone + 'a> Tile<'a, M> {
         self
     }
 
+    /// A ground running from `top` down to `bottom`, as Phoenix fills the
+    /// tile of someone whose profile has a theme.
+    pub fn gradient(mut self, top: Color, bottom: Color) -> Self {
+        self.gradient = Some((top, bottom));
+        self
+    }
+
     /// The ring of someone speaking, in `color`.
     pub fn ring(mut self, color: Option<Color>) -> Self {
         self.ring = color;
         self
     }
 
-    /// The chip at its bottom left: their name and marks.
+    /// The pills at its bottom left: their name and marks ([`chip`]), and
+    /// what they're playing ([`activity`]).
     pub fn chip(mut self, chip: Element<'a, M>) -> Self {
         self.chip = Some(chip);
         self
@@ -170,7 +194,15 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
     fn from(tile: Tile<'a, M>) -> Self {
         let Size { width, height } = tile.size;
         let radius = tile.radius;
-        let ground = tile.ground;
+        let ground: Option<iced::Background> = match tile.gradient {
+            Some((top, bottom)) => Some(
+                iced::gradient::Linear::new(iced::Degrees(180.0))
+                    .add_stop(0.0, top)
+                    .add_stop(1.0, bottom)
+                    .into(),
+            ),
+            None => tile.ground.map(Into::into),
+        };
         // Speaking, the tile glows in its ring's colour around its edge.
         let glow = tile
             .ring
@@ -191,9 +223,11 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
         }
         if let Some(chip) = tile.chip {
             over = over.push(
-                pin(container(chip).max_width((width - 2.0 * INSET).max(0.0)))
-                    .x(INSET)
-                    .y(height - CHIP - INSET),
+                pin(container(chip)
+                    .width(Length::Shrink)
+                    .max_width((width - 2.0 * INSET).max(0.0)))
+                .x(INSET)
+                .y(height - CHIP - INSET),
             );
         }
         if let Some(badge) = tile.top_left {
@@ -222,7 +256,7 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
             .height(height)
             .clip(true)
             .style(move |_| container::Style {
-                background: ground.map(Into::into),
+                background: ground,
                 border: Border::default().rounded(radius),
                 shadow: glow,
                 ..Default::default()
@@ -249,37 +283,41 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
     }
 }
 
-/// A tile's name at its foot: marks before it, then the name in white,
-/// LIVE while it's a stream, and a note of what may be wrong in the accent.
+/// A tile's name at its foot, as Phoenix's: a pill of dark glass as wide
+/// as what it says, its marks (muted, deafened, on a phone...) before the
+/// name in white in `font` (their display name style's, else the usual
+/// one), LIVE while it's a stream, and a note of what may be wrong in the
+/// accent.
 pub fn chip<'a, M: Clone + 'a>(
     look: Look<'a>,
     marks: Vec<(Icon, Color)>,
-    name: &'a str,
+    name: impl Into<std::borrow::Cow<'a, str>>,
+    font: iced::Font,
     live: bool,
     note: Option<&'a str>,
 ) -> Element<'a, M> {
     let theme = look.theme;
-    let mut face = row![].spacing(6).align_y(Alignment::Center);
+    let mut face = row![]
+        .spacing(6)
+        .width(Length::Shrink)
+        .align_y(Alignment::Center);
     for (icon, ink) in marks {
-        face = face.push(look.glyph(icon, 14, ink));
+        face = face.push(look.glyph(icon, 16, ink));
     }
-    // No ground behind it: a dark copy a pixel down and right keeps it
-    // readable over a camera or a light picture.
-    let shade = Color {
-        a: 0.85,
-        ..Color::BLACK
-    };
-    // Cut with "…" where the tile is too narrow for it: the row gives the
-    // marks, LIVE and the note their room first, the name what's left, and
-    // it's as wide as its text, so they follow it. Its glyphs from other
-    // fonts sit on its baseline (`Elide`), and the chip cuts what hangs
-    // below its foot.
+    // Cut with "…" where the tile is too narrow for it: the row, as wide
+    // as what it holds, lays its parts out in order, so the name leaves
+    // LIVE and the note their room (the note's guessed from its length),
+    // and it's as wide as its text, so they follow it. Its glyphs from
+    // other fonts sit on its baseline (`Elide`), and the pill cuts what
+    // hangs below its foot.
+    let reserve = if live { LIVE_ROOM } else { 0.0 }
+        + note.map_or(0.0, |note| 6.0 + 8.0 * note.chars().count() as f32);
     face = face.push(
         crate::elide::elide(name)
             .size(14)
-            .font(BOLD)
+            .font(font)
             .color(Color::WHITE)
-            .shade(shade),
+            .reserve(reserve),
     );
     if live {
         face = face.push(controls::live_pill(theme, None));
@@ -292,19 +330,66 @@ pub fn chip<'a, M: Clone + 'a>(
                 .wrapping(text::Wrapping::None),
         );
     }
+    on_glass(face.into())
+}
+
+/// What someone is playing, in a pill of its own beside their name, as
+/// Phoenix's: the game's icon, when it has one, and its name.
+pub fn activity<'a, M: Clone + 'a>(icon: Option<Element<'a, M>>, name: &'a str) -> Element<'a, M> {
+    let mut face = row![]
+        .spacing(6)
+        .width(Length::Shrink)
+        .align_y(Alignment::Center);
+    if let Some(icon) = icon {
+        face = face.push(icon);
+    }
+    face = face.push(crate::elide::elide(name).size(14).color(Color::WHITE));
+    on_glass(face.into())
+}
+
+/// A pill of dark glass, as wide as `face`, which takes the tile's
+/// colour or picture through it: readable on a light one.
+fn on_glass<'a, M: Clone + 'a>(face: Element<'a, M>) -> Element<'a, M> {
     container(face)
         .padding([0, 8])
+        .width(Length::Shrink)
         .height(CHIP)
         .align_y(Alignment::Center)
         .clip(true)
+        .style(|_| rounded(PILL, CHIP_RADIUS))
         .into()
 }
 
-/// A chip on a pill of dark glass, as Phoenix puts the name on a tile
-/// that takes its colour from the avatar: readable on a light one.
-pub fn on_glass<'a, M: Clone + 'a>(chip: Element<'a, M>) -> Element<'a, M> {
-    container(chip)
-        .style(|_| rounded(GLASS, CHIP_RADIUS))
+/// The "..." at a tile's bottom right while the pointer is on it, as
+/// Phoenix's: a square of glass with rounded corners, a faint edge, which
+/// opens the person's menu.
+pub fn more_button<'a, M: Clone + 'a>(
+    look: Look<'a>,
+    label: &'static str,
+    message: M,
+) -> Element<'a, M> {
+    let theme = look.theme;
+    let lit = crate::theme::mix(GLASS, theme.overlay, 0.9);
+    let edge = Color {
+        a: 0.12,
+        ..Color::WHITE
+    };
+    let face = button(look.glyph(Icon::Ellipsis, 20, Color::WHITE).boxed(BUTTON))
+        .padding(0)
+        .width(BUTTON)
+        .height(BUTTON)
+        .on_press(message)
+        .style(move |_, status| button::Style {
+            background: Some(if lights(status) { lit } else { GLASS }.into()),
+            border: Border {
+                color: edge,
+                width: 1.0,
+                radius: CHIP_RADIUS.into(),
+            },
+            ..Default::default()
+        });
+    tooltip(face, controls::tip(theme, label), tooltip::Position::Top)
+        .gap(6)
         .into()
 }
 

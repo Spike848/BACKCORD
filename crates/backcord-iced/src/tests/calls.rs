@@ -2215,10 +2215,10 @@ fn the_corners_picture_is_cut_round_as_the_tiles_are() {
     backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
 }
 
-/// Someone without a camera has their tile in the colour most of their
-/// avatar is, as Discord's Phoenix client draws it, worked out once and
-/// kept with the avatar's picture; the theme's ground before it comes. Their
-/// name sits on dark glass over it.
+/// Someone without a camera has their tile in the colour their avatar
+/// makes as a whole, as Discord's Phoenix client draws it, worked out once
+/// and kept with the avatar's picture; the theme's ground before it comes.
+/// Their name sits on dark glass over it.
 #[test]
 fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
     use backcord_core::chat::{Picture, Pixels};
@@ -2233,7 +2233,7 @@ fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
     let raised = app.theme.raised;
     assert_eq!(crate::call::stage::avatar_ground(&app, Some(url)), raised);
     assert_eq!(crate::call::stage::avatar_ground(&app, None), raised);
-    // Mostly beige with a little red: beige, not the vivid red.
+    // Mostly beige with a little red: the reddish beige they make.
     let rgba: Vec<u8> = (0..64 * 64)
         .flat_map(|at| {
             if at % 4 == 0 {
@@ -2252,7 +2252,7 @@ fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
     super::change(&mut app, |state| {
         state.pictures.insert(url.into(), picture.clone());
     });
-    let beige = iced::Color::from_rgb8(0x8e, 0x7a, 0x6a);
+    let beige = iced::Color::from_rgb8(0xa2, 0x61, 0x55);
     assert!(
         app.win.pictures.grounds.borrow().is_empty(),
         "not yet asked"
@@ -2284,4 +2284,78 @@ fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
     });
     app.win.pictures.prune();
     assert!(app.win.pictures.grounds.borrow().is_empty(), "let go of");
+}
+
+/// Phoenix's foot of a tile: the name in a pill with the person's marks
+/// before it (a phone while they're only on mobile), what they play in a
+/// pill beside it. Someone whose fetched profile has a theme gets its
+/// colours.
+#[test]
+fn a_tile_shows_marks_name_and_game_in_pills() {
+    use backcord_core::chat::{Activity, ActivityKind};
+    let (mut app, _folder, _) = in_call();
+    // Someone else: the preview's call has only this account.
+    let at = 0;
+    super::change(&mut app, |state| state.voice.participants[at].local = false);
+    let id = app.client.state().voice.participants[at].id.clone();
+    let user = backcord_core::application::network_id(&id).to_owned();
+    backcord_core::platforms::learn(
+        &user,
+        &serde_json::json!({"client_status": {"mobile": "online"}}),
+    );
+    let game = Activity {
+        kind: ActivityKind::Playing,
+        name: "Grand Theft Auto VI".into(),
+        details: None,
+        state: None,
+        party: None,
+        party_id: None,
+        application_id: None,
+        start: None,
+        end: None,
+        large_image: None,
+        large_text: None,
+        small_image: None,
+        small_text: None,
+        url: None,
+        link: None,
+        emoji: None,
+        buttons: Default::default(),
+        session_id: None,
+    };
+    super::change(&mut app, |state| {
+        state.voice.participants[at].video = None;
+        state.voice.participants[at].muted = true;
+        let person = state.voice.participants[at].clone();
+        state.friends.push(backcord_core::chat::Friend {
+            id: person.id.clone(),
+            name: person.user.clone(),
+            nickname: None,
+            avatar: None,
+            decoration: None,
+            presence: None,
+            activity: None,
+            activities: std::sync::Arc::from([game.clone()]),
+            since: None,
+        });
+        state
+            .profile_themes
+            .insert(person.id, [0x44_10_07, 0x06_01_00]);
+    });
+    let person = app.client.state().voice.participants[at].clone();
+    assert_eq!(
+        crate::call::stage::game(&app, &person).map(|game| &*game.name),
+        Some("Grand Theft Auto VI")
+    );
+    assert_eq!(
+        crate::call::stage::profile_theme(&app, &person.id),
+        Some([0x44_10_07, 0x06_01_00])
+    );
+    assert_eq!(
+        crate::call::stage::platform_mark(&id),
+        Some(crate::pictures::Icon::Smartphone)
+    );
+    assert!(super::shows(&app, "Grand Theft Auto VI"), "the game's pill");
+    assert!(super::shows(&app, &person.user), "the name's pill");
+    backcord_core::platforms::set(&user, Default::default());
 }

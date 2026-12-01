@@ -819,6 +819,10 @@ pub struct AppState {
     /// The account's own Discord profile, for its card's banner, theme, name
     /// and badges, once its card asked for it.
     pub account_profile: Option<Arc<Profile>>,
+    /// The themes of the Discord profiles fetched so far, by user id, which
+    /// their call tiles run down as Phoenix's do. Two colours each, kept
+    /// until BACKCORD closes; no profile is fetched for them.
+    pub profile_themes: HashMap<String, [u32; 2]>,
     pub account_status: Option<String>,
     pub preview: bool,
     pub busy: bool,

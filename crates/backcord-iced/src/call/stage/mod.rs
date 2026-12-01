@@ -16,9 +16,10 @@ use super::{Event, Popup, voice_ready};
 use crate::{
     app::{App, Message},
     controls::{self, ROUND, ROUND_GLYPH, bar},
+    fonts::MEDIUM,
     header,
     pictures::Icon,
-    style::{faded, fill, rounded},
+    style::{faded, fill, hex, rounded},
     theme::rgb,
     tile::{self, GLASS, Tile},
     video::{self, Video},
@@ -809,6 +810,7 @@ fn stage_tile(
                     app.look(),
                     Vec::new(),
                     backcord_iced_kit::i18n::tr("Your screen"),
+                    MEDIUM,
                     live,
                     note,
                 ))
@@ -833,10 +835,12 @@ fn stage_tile(
             if app.video.zoomed(&format!("stream:{}", person.id)) {
                 base
             } else {
+                let (name, font) = tile_name(app, person);
                 base.chip(tile::chip(
                     app.look(),
-                    vec![(Icon::ScreenShare, Color::WHITE)],
-                    &person.user,
+                    vec![(Icon::ScreenShare, tile::MARK)],
+                    name,
+                    font,
                     true,
                     None,
                 ))
@@ -855,7 +859,7 @@ fn stage_tile(
                 let ringed = speaking(person) && !app.video.zoomed(&person.id);
                 frame(app, &person.id, corners, ringed)
             });
-            let mut avatar_shown = false;
+            let mut theme_colours = None;
             let (content, ground) = if let Some(filmed) = filmed {
                 (filmed, Some(Color::BLACK))
             } else if person.video.is_some() && !video_off {
@@ -899,7 +903,7 @@ fn stage_tile(
                     bottom: below,
                     ..Padding::ZERO
                 });
-                avatar_shown = true;
+                theme_colours = profile_theme(app, &person.id);
                 (
                     content.into(),
                     Some(avatar_ground(app, person.avatar.as_deref())),
@@ -907,15 +911,20 @@ fn stage_tile(
             };
             let mut marks = Vec::new();
             // Each mark as Discord's voice state says, so muted, deafened
-            // and both tell apart, as the voice channel's list does.
+            // and both tell apart, as the voice channel's list does: in
+            // light grey, red where a server's moderator chose it.
+            let ink = |server: bool| if server { theme.danger } else { tile::MARK };
             if person.muted {
-                marks.push((Icon::MicOff, theme.danger));
+                marks.push((Icon::MicOff, ink(person.server_muted)));
             }
             if person.deafened {
-                marks.push((Icon::HeadphoneOff, theme.danger));
+                marks.push((Icon::HeadphoneOff, ink(person.server_deafened)));
+            }
+            if let Some(platform) = platform_mark(&person.id) {
+                marks.push((platform, tile::MARK));
             }
             if video_off {
-                marks.push((Icon::VideoOff, Color::WHITE));
+                marks.push((Icon::VideoOff, tile::MARK));
             }
             let said = status(person);
             let note = (![
@@ -933,14 +942,21 @@ fn stage_tile(
             let zoomed = app.video.zoomed(&person.id);
             let mut tile = Tile::new(size, content, ground)
                 .ring((speaking(person) && !zoomed).then_some(theme.live));
+            if let Some([top, bottom]) = theme_colours {
+                tile = tile.gradient(hex(top), hex(bottom));
+            }
             if !zoomed {
-                let chip = tile::chip(app.look(), marks, &person.user, live, note);
-                // On the avatar's colour, its name on dark glass, so a
-                // light one keeps it readable, as Phoenix's.
-                tile = tile.chip(if avatar_shown {
-                    tile::on_glass(chip)
-                } else {
-                    chip
+                // Their name in their display name style's font, then what
+                // they're playing in a pill of its own, as Phoenix's.
+                let (name, font) = tile_name(app, person);
+                let chip = tile::chip(app.look(), marks, name, font, live, note);
+                tile = tile.chip(match playing(app, person) {
+                    Some(game) => row![chip, game]
+                        .spacing(8)
+                        .width(Length::Shrink)
+                        .align_y(Alignment::Center)
+                        .into(),
+                    None => chip,
                 });
             }
             if person.local && voice.camera_phase == voice::CameraPhase::Starting {
@@ -993,6 +1009,21 @@ fn stage_tile(
                 Message::Call(Event::StreamMenu(user.clone())),
             ));
         }
+    }
+    // Someone's tile: their menu behind a "..." while the pointer is on
+    // it, as Phoenix's.
+    if pointed
+        && stop_user.is_none()
+        && let (Slot::Person(index), Some(room)) = (slot, voice.room.clone())
+    {
+        corner_buttons.push(tile::more_button(
+            app.look(),
+            backcord_iced_kit::i18n::tr("More Options"),
+            Message::Call(Event::PersonMore(
+                room,
+                voice.participants[index].id.clone(),
+            )),
+        ));
     }
     if large && pointed {
         let (icon, label) = if full {
@@ -1048,6 +1079,109 @@ pub fn avatar_ground(app: &App, avatar: Option<&str>) -> Color {
     avatar
         .and_then(|url| app.ctx().avatar_ground(url))
         .unwrap_or(app.theme.raised)
+}
+
+/// Someone's name on their tile, as Phoenix's: their server nickname, else
+/// their name, in their display name style's font where they have one and
+/// styles show, else the usual one.
+fn tile_name<'a>(
+    app: &'a App,
+    person: &'a voice::Participant,
+) -> (std::borrow::Cow<'a, str>, iced::Font) {
+    let state = app.client.state();
+    let style = state
+        .voice
+        .room
+        .as_deref()
+        .and_then(|room| state.rooms.iter().find(|listed| listed.id == room))
+        .and_then(|room| room.people.iter().find(|listed| listed.id == person.id))
+        .and_then(|listed| listed.style.as_deref());
+    let look = crate::looks::name_look(
+        state.cosmetics.style(style),
+        &person.user,
+        true,
+        app.theme.dark,
+    );
+    let styled = look.as_ref().and_then(crate::looks::NameLook::font);
+    (
+        crate::fonts::shown_name(&person.user, styled),
+        crate::fonts::style_font(styled, 500),
+    )
+}
+
+/// The mark of where someone is in the call from, when Discord's presences
+/// say and it isn't a computer, as Phoenix's tile shows: a console, a VR
+/// headset, or a phone (only while they're on no desktop or web).
+pub fn platform_mark(user: &str) -> Option<Icon> {
+    use backcord_core::platforms::Platform;
+    let clients = backcord_core::platforms::of(backcord_core::application::network_id(user));
+    let on = |platform| clients.status(platform).is_some();
+    if on(Platform::Embedded) {
+        Some(Icon::Gamepad)
+    } else if on(Platform::Vr) {
+        Some(Icon::VrHeadset)
+    } else if on(Platform::Mobile) && !on(Platform::Desktop) && !on(Platform::Web) {
+        Some(Icon::Smartphone)
+    } else {
+        None
+    }
+}
+
+/// The game someone in the call is playing, as Discord's presences say:
+/// this account's own, else theirs in the open channel's member list, the
+/// friends list or a DM with them.
+pub fn game<'a>(
+    app: &'a App,
+    person: &voice::Participant,
+) -> Option<&'a backcord_core::chat::Activity> {
+    use backcord_core::chat::ActivityKind;
+    let state = app.client.state();
+    let playing = |activities: &'a [backcord_core::chat::Activity]| {
+        activities
+            .iter()
+            .find(|activity| activity.kind == ActivityKind::Playing)
+    };
+    if person.local {
+        return playing(&state.discord_activities);
+    }
+    let id = person.id.as_str();
+    if let Some(Ok(members)) = &state.members
+        && let Some(member) = members.iter().find(|member| member.id == id)
+    {
+        return playing(&member.activities);
+    }
+    if let Some(friend) = state.friends.iter().find(|friend| friend.id == id) {
+        return playing(&friend.activities);
+    }
+    state
+        .rooms
+        .iter()
+        .find(|room| room.person.as_deref() == Some(id))
+        .and_then(|room| playing(&room.activities))
+}
+
+/// What someone plays, in its pill beside their name: the game's icon,
+/// once it has come, and its name.
+fn playing<'a>(app: &'a App, person: &voice::Participant) -> Option<Element<'a, Message>> {
+    const ICON: f32 = 18.0;
+    let game = game(app, person)?;
+    let icon = game
+        .large_image
+        .as_deref()
+        .and_then(|url| app.ctx().picture(url, ICON as u32, ICON as u32, true))
+        .map(|picture| {
+            crate::widgets::Pic::new(picture, Size::new(ICON, ICON))
+                .radius(4.0)
+                .into()
+        });
+    Some(tile::activity(icon, &game.name))
+}
+
+/// The theme of someone's Discord profile, when one fetched has said:
+/// Phoenix runs their tile down its two colours.
+pub fn profile_theme(app: &App, user: &str) -> Option<[u32; 2]> {
+    let state = app.client.state();
+    state.profile_themes.get(user).copied()
 }
 
 /// What a watched stream's tile says until its first picture.

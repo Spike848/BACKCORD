@@ -242,6 +242,7 @@ impl Application {
     ) -> Vec<Effect> {
         if let Ok(profile) = &result {
             self.keep_own_profile(&user, profile);
+            self.keep_theme(&user, profile);
         }
         for view in self.loading_profiles(&user) {
             view.loading = false;
@@ -261,6 +262,7 @@ impl Application {
     /// Discord's comes.
     pub(super) fn show_kept_profile(&mut self, user: String, profile: Profile) -> Vec<Effect> {
         self.keep_own_profile(&user, &profile);
+        self.keep_theme(&user, &profile);
         for view in self.loading_profiles(&user) {
             fill_profile(view, &profile);
             view.kept = true;
@@ -294,6 +296,19 @@ impl Application {
     fn keep_own_profile(&mut self, user: &str, profile: &Profile) {
         if self.state.discord_user.as_deref() == Some(user) && profile.joined.is_none() {
             self.state.account_profile = Some(Arc::new(profile.clone()));
+        }
+    }
+
+    /// Keeps a fetched profile's theme for the person's call tile, or
+    /// forgets one they took off.
+    fn keep_theme(&mut self, user: &str, profile: &Profile) {
+        match profile.theme {
+            Some(theme) => {
+                self.state.profile_themes.insert(user.to_owned(), theme);
+            }
+            None => {
+                self.state.profile_themes.remove(user);
+            }
         }
     }
 

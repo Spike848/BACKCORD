@@ -1157,3 +1157,32 @@ fn badge_spoofer_dresses_only_this_accounts_profile_and_tells_discord_nothing() 
     }));
     assert_eq!(*app.state.shown_badges(&own), [bravery]);
 }
+
+/// A fetched profile's theme stays known for the person's call tile, which
+/// runs down its colours as Phoenix's does, and goes once they take it
+/// off; no profile is fetched for it.
+#[test]
+fn a_fetched_profiles_theme_is_kept_for_call_tiles() {
+    let mut app = Application::default();
+    let themed = Profile {
+        id: "7".into(),
+        theme: Some([0x44_10_07, 0x06_01_00]),
+        ..Default::default()
+    };
+    app.apply(Event::Profile {
+        user: "7".into(),
+        result: Ok(themed.clone()),
+    });
+    assert_eq!(
+        app.state.profile_themes.get("7"),
+        Some(&[0x44_10_07, 0x06_01_00])
+    );
+    app.apply(Event::Profile {
+        user: "7".into(),
+        result: Ok(Profile {
+            theme: None,
+            ..themed
+        }),
+    });
+    assert!(app.state.profile_themes.is_empty(), "taken off");
+}

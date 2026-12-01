@@ -868,8 +868,8 @@ impl<'a> crate::ctx::Ctx<'a> {
     }
 
     /// The colour a call's tile without a camera takes from someone's
-    /// avatar, as Discord's Phoenix client tints it: the colour most of it
-    /// is (`dominant_colour::common`), worked out the first time it's
+    /// avatar, as Discord's Phoenix client tints it: the colour it makes as
+    /// a whole (`dominant_colour::average`), worked out the first time it's
     /// asked for and kept with the picture. None until the avatar has come,
     /// and for one with no opaque pixel.
     pub fn avatar_ground(self, url: &str) -> Option<Color> {
@@ -878,7 +878,7 @@ impl<'a> crate::ctx::Ctx<'a> {
             None => self.state.pictures.get(&sharper(url)?)?,
         };
         let colour = self.pictures.grounds.borrow_mut().get(picture, |picture| {
-            backcord_core::dominant_colour::common(&picture.rgba, byte_order(picture))
+            backcord_core::dominant_colour::average(&picture.rgba, byte_order(picture))
         })?;
         Some(hex(colour))
     }

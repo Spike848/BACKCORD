@@ -17,24 +17,39 @@ The call's views and what they do are in `call/`.
   where its shape isn't the tile's, upright or wide alike, and only the
   mouse wheel zooms it in), a green ring while the
   person speaks, their name and marks, LIVE and how many watch. A tile
-  showing the avatar takes the colour most of the avatar is, as Phoenix's
-  (`dominant_colour::common`: its pixels sorted into 64 boxes of colour,
-  the average of the fullest, kept between 12% and 72% lightness so the
-  tile shows on the black stage and the avatar on the tile), worked out
-  once per avatar and kept with its picture (`Pictures::grounds`, a
-  colour each, gone with the picture); until the avatar comes, the
-  theme's raised ground. The tile keeps the theme's corners, and its
-  name's chip sits on dark glass, readable on a light colour. Someone's
+  showing the avatar takes the colour the avatar makes as a whole, as
+  Phoenix's (`dominant_colour::average`: the plain average of its opaque
+  pixels, kept between 12% and 72% lightness so the tile shows on the
+  black stage and the avatar on the tile), worked out once per avatar and
+  kept with its picture (`Pictures::grounds`, a colour each, gone with
+  the picture); until the avatar comes, the theme's raised ground.
+  Someone whose Discord profile has a theme (Nitro's two colours) gets
+  Phoenix's gradient instead, from the first colour at the top to the
+  second at the foot, once a profile of theirs BACKCORD fetched has said
+  so (`AppState::profile_themes`, filled from the profiles cards and the
+  account's own card fetch; none is fetched for the call). The tile keeps
+  the theme's corners. At its foot, as Phoenix's, the name sits in a pill
+  of dark glass as wide as it (`tile::chip`), on every tile, camera and
+  stream too: first the marks, muted and deafened in light grey (red when
+  a server's moderator chose them), a phone while Discord's presences say
+  they're only on mobile, a gamepad on a console or a VR headset, the
+  camera turned off here; then the name, their server nickname, in the
+  font of their display name style when styles show. Beside it, a second
+  pill says the game they play (`stage::game`: this account's own
+  activities, else theirs in the open channel's member list, the friends
+  list or a DM), with the game's icon. While the pointer is on someone's
+  tile a "..." at its bottom right opens their voice menu, as a right
+  click does. Someone's
   stream is always a tile of its own beside theirs, as Discord's. One not
   watched shows Discord's preview of it, stretched from a small picture and
   darkened, behind Watch Stream, which watches it alone, and an eye that
   watches it beside the others (`call::ask_previews` asks for the previews
   every four minutes). On a tile under 260 px wide Watch Stream is smaller
   and cut with "…" to the room the eye leaves; on one under 160 px tall
-  both sit above the name's chip. The chip at a tile's foot gives its
-  marks, LIVE and its note their room first and the name what's left, cut
-  with "…", so LIVE follows the name whole at any tile size; the chip cuts
-  what hangs below it. A watched one shows the quality its streamer chose
+  both sit above the name's pill. The pill gives its marks, LIVE and its
+  note their room first and the name what's left, cut with "…"
+  (`Elide::reserve`), so LIVE follows the name whole at any tile size;
+  the pill cuts what hangs below it. A watched one shows the quality its streamer chose
   (`720P 30FPS`, `SOURCE 60FPS`: the stream server's `max_resolution` and
   `max_framerate`, the highest said, at Discord's preset that holds them)
   and LIVE; on the large tile, or under the pointer, its sound on or off,
