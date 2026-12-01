@@ -61,6 +61,11 @@ pub struct GroupMemberDialog {
     pub error: Option<String>,
 }
 
+/// Hide After Inactivity's choices, in minutes, as Discord offers them:
+/// 1 Hour, 24 Hours, 3 Days and 1 Week; 3 Days is Discord's own default.
+pub const ARCHIVE_AFTER: [u32; 4] = [60, 1440, 4320, 10080];
+pub const DEFAULT_ARCHIVE_AFTER: u32 = 4320;
+
 /// The slowmodes Discord's channel settings offer, in seconds: off, then
 /// 5 seconds to 6 hours.
 pub const SLOWMODES: [u32; 14] = [

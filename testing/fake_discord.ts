@@ -8302,7 +8302,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       typeof body.name !== "string" || body.name.length < 1 || body.name.length > 100 || ![0, 2, 4].includes(type) ||
       (parent !== null && (type === 4 || !known.some((channel) => channel.id === parent && channel.type === 4))) ||
       (body.topic != null && String(body.topic).length > 4096) ||
-      (body.rate_limit_per_user != null && !(body.rate_limit_per_user >= 0 && body.rate_limit_per_user <= 21600));
+      (body.rate_limit_per_user != null && !(body.rate_limit_per_user >= 0 && body.rate_limit_per_user <= 21600)) ||
+      (body.default_auto_archive_duration != null && ![60, 1440, 4320, 10080].includes(body.default_auto_archive_duration));
     if (invalid) return json({ message: "Invalid Form Body", code: 50035 }, 400);
     const id = nextId(Date.now());
     // Discord makes text channel names lower case, with dashes for spaces.
@@ -8313,6 +8314,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (type === 0) {
       messages.set(id, []);
       Object.assign(channel, { topic: body.topic ?? null, nsfw: body.nsfw === true, rate_limit_per_user: body.rate_limit_per_user ?? 0 });
+      if (body.default_auto_archive_duration != null) (channel as any).default_auto_archive_duration = body.default_auto_archive_duration;
     }
     madeChannels.set(id, channel);
     dispatch("CHANNEL_CREATE", channel);
@@ -8384,7 +8386,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       const before = channel();
       if (("name" in body && (typeof body.name !== "string" || body.name.length < 1 || body.name.length > 100)) ||
         (body.topic != null && String(body.topic).length > 4096) ||
-        (body.rate_limit_per_user != null && !(body.rate_limit_per_user >= 0 && body.rate_limit_per_user <= 21600))) {
+        (body.rate_limit_per_user != null && !(body.rate_limit_per_user >= 0 && body.rate_limit_per_user <= 21600)) ||
+        (body.default_auto_archive_duration != null && ![60, 1440, 4320, 10080].includes(body.default_auto_archive_duration))) {
         return json({ message: "Invalid Form Body", code: 50035 }, 400);
       }
       const edit: Partial<GuildChannel> = { ...channelEdits.get(id) };
@@ -8397,7 +8400,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       if ("name" in body) edit.name = before.type === 0 ? body.name.trim().toLowerCase().replace(/\s+/g, "-") : body.name.trim();
       for (const key of ["position", "parent_id"] as const) if (key in body) (edit as any)[key] = body[key];
       if (before.type === 0) {
-        for (const key of ["topic", "nsfw", "rate_limit_per_user"] as const) if (key in body) (edit as any)[key] = body[key];
+        for (const key of ["topic", "nsfw", "rate_limit_per_user", "default_auto_archive_duration"] as const) if (key in body) (edit as any)[key] = body[key];
       }
       // A forum's tags go whole: those left out are deleted, a new one gets
       // an id, and at most one of its emoji fields is set.

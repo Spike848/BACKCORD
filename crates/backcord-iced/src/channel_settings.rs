@@ -16,8 +16,9 @@
 use crate::widgets::scroll_view;
 use backcord_core::{
     application::{
-        Action, ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm,
-        OverwriteState, Overwrites, SLOWMODES, channel_groups, channel_permission,
+        ARCHIVE_AFTER, Action, ChannelInput, ChannelSection, ChannelSettingsScreen,
+        DEFAULT_ARCHIVE_AFTER, OverwriteConfirm, OverwriteState, Overwrites, SLOWMODES,
+        channel_groups, channel_permission,
     },
     chat::{ChannelKind, ChannelOverwrite, RoleMember, ServerRole},
 };
@@ -47,6 +48,11 @@ const ADD_SEARCH: &str = "channel-add-search";
 const SLOWMODE_NAMES: [&str; 14] = [
     "Off", "5s", "10s", "15s", "30s", "1m", "2m", "5m", "10m", "15m", "30m", "1h", "2h", "6h",
 ];
+/// Hide After Inactivity's choices as Overview names them, as
+/// [`ARCHIVE_AFTER`] lists them.
+const ARCHIVE_NAMES: [&str; 4] = ["1 Hour", "24 Hours", "3 Days", "1 Week"];
+/// The widest Hide After Inactivity's choices grow.
+const ARCHIVE_WIDTH: f32 = 440.0;
 /// Discord's words for a permission this account can't change.
 const NOT_HELD: &str = "You cannot modify this permission because none of your roles have it.";
 /// Overview's groups are further apart than a form's.
@@ -401,6 +407,32 @@ impl<'a> View<'a> {
                     form::note(
                         theme,
                         backcord_iced_kit::i18n::tr("Members will be restricted to sending one message and creating one thread per this interval, unless they have Bypass Slowmode, Manage Channel or Manage Messages permissions."),
+                    ),
+                ]),
+                form::group([
+                    form::heading(theme, backcord_iced_kit::i18n::tr("Hide After Inactivity")),
+                    controls::choices_within(
+                        theme,
+                        &ARCHIVE_NAMES.map(backcord_iced_kit::i18n::tr),
+                        ARCHIVE_AFTER
+                            .iter()
+                            .position(|minutes| match draft.archive_after {
+                                0 => *minutes == DEFAULT_ARCHIVE_AFTER,
+                                chosen => *minutes == chosen,
+                            })
+                            .unwrap_or(2),
+                        ARCHIVE_WIDTH,
+                        move |index| {
+                            if ready {
+                                input(ChannelInput::ArchiveAfter(ARCHIVE_AFTER[index]))
+                            } else {
+                                input(ChannelInput::ArchiveAfter(draft.archive_after))
+                            }
+                        },
+                    ),
+                    form::note(
+                        theme,
+                        backcord_iced_kit::i18n::tr("New threads will not show in the channel list after being inactive for the specified duration."),
                     ),
                 ]),
                 form::switch(

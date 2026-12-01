@@ -551,6 +551,7 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
         topic: "Say hi".into(),
         slowmode: 10,
         nsfw: false,
+        archive_after: 0,
     };
     app.apply(Event::ChannelLoaded {
         room: "discord:10:12".into(),
@@ -566,6 +567,13 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
     input(&mut app, ChannelInput::Slowmode(7));
     assert!(!screen(&app).changed(), "only Discord's slowmodes");
     input(&mut app, ChannelInput::Slowmode(30));
+    input(&mut app, ChannelInput::ArchiveAfter(99));
+    assert_eq!(
+        screen(&app).overview.unwrap().1.archive_after,
+        0,
+        "only Discord's Hide After Inactivity"
+    );
+    input(&mut app, ChannelInput::ArchiveAfter(60));
     input(&mut app, ChannelInput::Name("General Chat".into()));
     assert!(screen(&app).changed());
     assert!(
@@ -577,7 +585,7 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
         [Effect::Backend(Command::Discord(DiscordCommand::EditChannel {
             room, kind: ChannelKind::Text, settings
         }))] if *room == general && settings.slowmode == 30 && settings.topic == "Say hi"
-            && settings.name == "general-chat"
+            && settings.name == "general-chat" && settings.archive_after == 60
     ));
     app.apply(Event::ChannelSaved(Ok(None)));
     assert!(!screen(&app).saving && !screen(&app).changed());

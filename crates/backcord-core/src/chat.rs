@@ -794,13 +794,16 @@ pub enum ChannelKind {
 
 /// What a Discord channel's dialog sets: its name, and for a text channel
 /// its topic, how many seconds its slowmode makes each person wait between
-/// messages, and whether it's age-restricted.
+/// messages, whether it's age-restricted, and after how many minutes of
+/// quiet its new threads hide (Discord's Hide After Inactivity), 0 while
+/// it has none of its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelSettings {
     pub name: String,
     pub topic: String,
     pub slowmode: u32,
     pub nsfw: bool,
+    pub archive_after: u32,
 }
 
 /// The most unread channels the inbox lists, each with its newest unread

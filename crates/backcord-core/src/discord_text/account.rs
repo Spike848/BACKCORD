@@ -1714,6 +1714,7 @@ fn manage_channel(
         topic: settings.topic.clone(),
         slowmode: settings.slowmode,
         nsfw: settings.nsfw,
+        archive_after: settings.archive_after,
     };
     tokio::spawn(async move {
         let (result, what) = match command {
@@ -1727,6 +1728,7 @@ fn manage_channel(
                             topic: known.topic,
                             slowmode: known.slowmode,
                             nsfw: known.nsfw,
+                            archive_after: known.archive_after,
                         })
                         .map_err(|error| format!("Couldn't load the channel: {error}")),
                     None => Err(NOT_DISCORD.into()),

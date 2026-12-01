@@ -956,6 +956,8 @@ pub struct ChannelSettings {
     pub topic: String,
     pub slowmode: u32,
     pub nsfw: bool,
+    /// `default_auto_archive_duration`, in minutes; 0 without one.
+    pub archive_after: u32,
 }
 
 impl ChannelSettings {
@@ -968,6 +970,10 @@ impl ChannelSettings {
                 .and_then(|seconds| u32::try_from(seconds).ok())
                 .unwrap_or_default(),
             nsfw: channel["nsfw"].as_bool().unwrap_or(false),
+            archive_after: channel["default_auto_archive_duration"]
+                .as_u64()
+                .and_then(|minutes| u32::try_from(minutes).ok())
+                .unwrap_or_default(),
         }
     }
 }
@@ -4448,6 +4454,7 @@ impl Discord {
                 "topic",
                 "nsfw",
                 "rate_limit_per_user",
+                "default_auto_archive_duration",
                 "bitrate",
                 "user_limit",
                 "rtc_region",
@@ -4460,6 +4467,9 @@ impl Discord {
             body["topic"] = json!(Some(settings.topic.as_str()).filter(|topic| !topic.is_empty()));
             body["rate_limit_per_user"] = json!(settings.slowmode);
             body["nsfw"] = json!(settings.nsfw);
+            if settings.archive_after != 0 {
+                body["default_auto_archive_duration"] = json!(settings.archive_after);
+            }
         }
         if let Some(parent) = parent.filter(|_| copy_of.is_none()) {
             body["parent_id"] = json!(parent);
@@ -4472,7 +4482,7 @@ impl Discord {
     }
 
     /// Renames a channel or category, and for a text channel sets its
-    /// topic, slowmode and age restriction too.
+    /// topic, slowmode, age restriction and Hide After Inactivity too.
     pub async fn edit_channel(
         &self,
         channel: &str,
@@ -4484,6 +4494,9 @@ impl Discord {
             body["topic"] = json!(settings.topic);
             body["rate_limit_per_user"] = json!(settings.slowmode);
             body["nsfw"] = json!(settings.nsfw);
+            if settings.archive_after != 0 {
+                body["default_auto_archive_duration"] = json!(settings.archive_after);
+            }
         }
         self.api.edit_channel(channel, &body).await
     }

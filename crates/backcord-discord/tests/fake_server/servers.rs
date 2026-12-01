@@ -290,6 +290,7 @@ async fn manages_channels_and_categories() {
                 topic: "Soon".into(),
                 slowmode: 0,
                 nsfw: true,
+                archive_after: 10080,
             },
         )
         .await
@@ -309,6 +310,21 @@ async fn manages_channels_and_categories() {
     assert_eq!(
         (copied.name.as_str(), copied.topic.as_str(), copied.nsfw),
         ("plans-copy", "Soon", true)
+    );
+    // Hide After Inactivity, kept and copied, and only Discord's choices.
+    assert_eq!(copied.archive_after, 10080);
+    assert!(
+        discord
+            .edit_channel(
+                &copy,
+                true,
+                &ChannelSettings {
+                    archive_after: 99,
+                    ..copied.clone()
+                }
+            )
+            .await
+            .is_err()
     );
     let snapshot = snapshot_where(&discord, |snapshot| {
         snapshot.servers[0]

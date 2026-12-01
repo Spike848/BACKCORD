@@ -574,7 +574,11 @@ changes shakes the bar, and the settings close once this account may
 change neither, or the channel is gone.
 
 Overview is the name, and for a text channel its topic, slowmode, one of
-Discord's from 0 to 6 hours, and age restriction; a voice channel or a
+Discord's from 0 to 6 hours, Hide After Inactivity
+(`default_auto_archive_duration`, 1 Hour, 24 Hours, 3 Days or 1 Week, in
+minutes; shown as 3 Days, Discord's default, while the channel has none,
+and sent only once chosen), which new threads take, and age restriction;
+Duplicate Channel copies it too. A voice channel or a
 category has only its name. A text channel's are read with `GET
 /channels/{id}` as Overview opens, and saved with `PATCH /channels/{id}`.
 Names are 1 to 100 characters, a text channel's lower case with dashes

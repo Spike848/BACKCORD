@@ -124,7 +124,8 @@ settings with changes shakes it. Escape closes Add, then the question,
 then the settings.
 
 - Overview: the name, and for a text channel the topic, slowmode stepped
-  through Discord's intervals with the arrows either side of it, and the
+  through Discord's intervals with the arrows either side of it, Hide
+  After Inactivity's four choices with Discord's note, and the
   Age-Restricted Channel switch.
 - Permissions (the page fills the frame and scrolls its own list): the
   notice of whether a channel's permissions follow its category, with
