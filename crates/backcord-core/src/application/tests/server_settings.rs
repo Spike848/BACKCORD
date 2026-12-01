@@ -321,7 +321,8 @@ fn engagement(effects: Vec<Effect>) -> Engagement {
         } => (system_channel, system_flags, afk_channel, afk_timeout),
         ServerSettingsChange::Profile { .. }
         | ServerSettingsChange::Roles { .. }
-        | ServerSettingsChange::MfaLevel(_) => panic!("a guild change"),
+        | ServerSettingsChange::MfaLevel(_)
+        | ServerSettingsChange::ActivityAlerts { .. } => panic!("a guild change"),
     }
 }
 

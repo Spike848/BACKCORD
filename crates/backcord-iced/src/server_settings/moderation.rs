@@ -227,6 +227,7 @@ impl<'a> View<'a> {
             switch = switch.locked(lock);
         }
         let mut mfa = vec![switch.view(self.cx.look)];
+        let alerts = self.activity_alerts(core, page);
         if !mfa_note.is_empty() {
             let sunken = theme.sunken;
             mfa.push(
@@ -260,6 +261,7 @@ impl<'a> View<'a> {
                 levels,
             ]),
             form::group(mfa),
+            alerts,
             form::group([
                 form::heading(
                     theme,
@@ -273,6 +275,62 @@ impl<'a> View<'a> {
                 ),
                 filters,
             ]),
+        ])
+    }
+
+    /// Activity Alerts' switch, which waits for a channel as Discord's
+    /// does, and the channel they go to.
+    fn activity_alerts(
+        self,
+        core: &'a ServerSettings,
+        page: &'a SafetyPage,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let ready = !core.saving;
+        let on = page.activity_alerts();
+        let channel = page.alerts_channel();
+        let mut switch = form::switch(
+            backcord_iced_kit::i18n::tr("Activity Alerts"),
+            on,
+            (ready && (on || channel.is_some()))
+                .then(|| safety(SafetyChoice::ActivityAlerts(!on))),
+        )
+        .description(backcord_iced_kit::i18n::tr(
+            "Receive notifications for DM or join activity that exceeds usual numbers for your server. Each notification will contain information about the activity, including time period and approximate number of joins or DMs.",
+        ));
+        if channel.is_none() {
+            switch = switch.locked(backcord_iced_kit::i18n::tr(
+                "Select a channel to turn on Activity Alerts.",
+            ));
+        }
+        let channels = self.cx.app.settings_channels(&core.server, false);
+        let current = channel.and_then(|chosen| channels.iter().position(|(id, _)| id == chosen));
+        let names = channels
+            .iter()
+            .map(|(_, name)| format!("#{name}"))
+            .collect();
+        let drop = form::dropdown(
+            names,
+            current,
+            self.s.open == Some(Drop::AlertsChannel),
+            message(Event::Drop(Drop::AlertsChannel)),
+            move |index| safety(SafetyChoice::AlertsChannel(channels[index].0.clone())),
+        )
+        .enabled(ready)
+        .view(self.cx.look);
+        form::group([
+            switch.view(self.cx.look),
+            form::heading(
+                theme,
+                backcord_iced_kit::i18n::tr("SAFETY NOTIFICATIONS CHANNEL"),
+            ),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "Anyone with access to this text channel will be able to see the notifications.",
+                ),
+            ),
+            drop,
         ])
     }
 

@@ -72,7 +72,9 @@ dialog over the page, then the settings.
   filters as the kit's radio `options`, in Discord's colours, and those a
   Community server can't choose in Discord's words why; the switch
   requiring 2FA for moderators, locked with why unless its owner has 2FA,
-  with Discord's note. Each choice goes to Discord as it's made.
+  with Discord's note; Activity Alerts' switch, locked until they have a
+  channel, over the channel's dropdown. Each choice goes to Discord as
+  it's made.
 - Audit Log: filters by user and action, the rows in bordered cards (who
   did what in bold, when on the chosen clock, an arrow for a row with
   lines), an open row's numbered lines in its kind's colour; Load More,

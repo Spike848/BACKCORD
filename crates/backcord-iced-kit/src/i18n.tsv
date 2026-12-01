@@ -5050,3 +5050,8 @@ Delete {}	Elimina {}
 Are you sure you want to delete the {} webhook? This action cannot be undone.	Vuoi davvero eliminare il webhook {}? Questa azione non può essere annullata.
 Integrations	Integrazioni
 APPS	APP
+Activity Alerts	Avvisi di attività
+Receive notifications for DM or join activity that exceeds usual numbers for your server. Each notification will contain information about the activity, including time period and approximate number of joins or DMs.	Ricevi notifiche quando l'attività di messaggi diretti o di ingressi supera i valori abituali del tuo server. Ogni notifica conterrà informazioni sull'attività, compresi il periodo di tempo e il numero approssimativo di ingressi o messaggi diretti.
+Select a channel to turn on Activity Alerts.	Seleziona un canale per attivare gli avvisi di attività.
+SAFETY NOTIFICATIONS CHANNEL	CANALE DELLE NOTIFICHE DI SICUREZZA
+Anyone with access to this text channel will be able to see the notifications.	Chiunque abbia accesso a questo canale testuale potrà vedere le notifiche.

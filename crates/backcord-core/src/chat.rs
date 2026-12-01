@@ -5378,6 +5378,8 @@ pub struct GuildSettings {
     pub dms_paused_until: Option<u64>,
     /// The emoji slots its boosts add to each kind's 50, when Discord says.
     pub extra_emoji_slots: Option<u16>,
+    /// The text channel Activity Alerts go to, by its Discord id.
+    pub safety_alerts_channel: Option<String>,
 }
 
 impl GuildSettings {
@@ -5424,6 +5426,13 @@ pub enum ServerSettingsChange {
     /// Whether moderators need two-factor authentication, 1, or not, 0,
     /// saved with `POST /guilds/{id}/mfa`.
     MfaLevel(u8),
+    /// Safety Setup's Activity Alerts, saved with `PATCH /guilds/{id}`:
+    /// the server's features with `RAID_ALERTS_DISABLED` taken off or put
+    /// on, and the channel they go to, each when it changes.
+    ActivityAlerts {
+        features: Option<Vec<String>>,
+        channel: Option<String>,
+    },
     /// Roles': the roles that move, as `(id, position)`, then the open
     /// role, if it changed.
     Roles {

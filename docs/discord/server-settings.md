@@ -342,8 +342,8 @@ client asks after resuming go only to its analytics, and are left out.
 ## Safety Setup
 
 Safety Setup is Discord's page of that name for a server that isn't a
-Community one, without what BACKCORD leaves out: member prune, Activity
-Alerts, the mod queue and Member Verification. Each choice goes to Discord
+Community one, without what BACKCORD leaves out: member prune, the mod
+queue and Member Verification. Each choice goes to Discord
 as it's made, without the bar, and shows while Discord takes it; a refusal
 puts back what Discord has, with its words.
 
@@ -365,6 +365,15 @@ puts back what Discord has, with its words.
 - **Sensitive content filters**: everyone's images, those of members
   without roles, or no one's; a Community server filters everyone's. Saved
   with `PATCH /guilds/{id}`, `{explicit_content_filter}`.
+- **Activity Alerts**: a switch with Discord's description, and under it
+  the Safety Notifications Channel, any text channel. They are on while
+  the server has a channel for them (`safety_alerts_channel_id`) and not
+  the `RAID_ALERTS_DISABLED` feature. Without a channel the switch is
+  locked, saying "Select a channel to turn on Activity Alerts."; choosing
+  one sends `PATCH /guilds/{id}`, `{safety_alerts_channel_id}`, and the
+  switch sends `{features}`, the server's own with
+  `RAID_ALERTS_DISABLED` taken off or put on. Discord's Report Raid isn't
+  offered: no endpoint for it could be confirmed.
 
 On a Community server Discord's client spreads these over its own Safety
 Setup pages; BACKCORD keeps them on one, with Discord's Community wording.

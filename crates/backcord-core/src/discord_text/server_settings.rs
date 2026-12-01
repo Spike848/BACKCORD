@@ -252,6 +252,20 @@ pub(super) fn command(
                     ServerSettingsChange::Roles { positions, role } => {
                         super::roles::save(&discord, &guild, positions, role).await
                     }
+                    ServerSettingsChange::ActivityAlerts { features, channel } => {
+                        let mut body = Map::new();
+                        if let Some(features) = features {
+                            body.insert("features".into(), features.into());
+                        }
+                        if let Some(channel) = channel {
+                            body.insert("safety_alerts_channel_id".into(), channel.into());
+                        }
+                        let body = Value::Object(body);
+                        discord
+                            .stepping_up(|| discord.save_guild_settings(&guild, &body))
+                            .await
+                            .map(|settings| ServerSettingsPage::Guild(guild_settings(settings)))
+                    }
                     ServerSettingsChange::MfaLevel(level) => discord
                         .stepping_up(|| discord.set_mfa_level(&guild, level))
                         .await
@@ -400,6 +414,7 @@ pub(super) fn guild_settings(settings: DiscordSettings) -> GuildSettings {
         invites_paused_until: settings.invites_paused_until,
         dms_paused_until: settings.dms_paused_until,
         extra_emoji_slots: settings.extra_emoji_slots,
+        safety_alerts_channel: settings.safety_alerts_channel,
     }
 }
 

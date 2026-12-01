@@ -926,6 +926,27 @@ async fn moderates_as_discords_client_does() {
             .is_err(),
         "a Community server can't have none"
     );
+    // Activity Alerts take a channel, then turn off and on.
+    let off = json!({"features": ["COMMUNITY", "RAID_ALERTS_DISABLED"]});
+    let on = json!({"features": ["COMMUNITY"]});
+    assert!(discord.save_guild_settings(guild, &on).await.is_err());
+    let settings = discord
+        .save_guild_settings(guild, &json!({"safety_alerts_channel_id": fixture.general}))
+        .await
+        .unwrap();
+    assert_eq!(
+        settings.safety_alerts_channel.as_deref(),
+        Some(fixture.general.as_str())
+    );
+    let settings = discord.save_guild_settings(guild, &off).await.unwrap();
+    assert!(
+        settings
+            .features
+            .iter()
+            .any(|f| f == "RAID_ALERTS_DISABLED")
+    );
+    let settings = discord.save_guild_settings(guild, &on).await.unwrap();
+    assert_eq!(settings.features, ["COMMUNITY"]);
 
     // Only the owner, with 2FA on, has moderators need it, and confirms.
     assert!(discord.set_mfa_level(guild, 1).await.is_err());

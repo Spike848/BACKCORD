@@ -69,6 +69,7 @@ pub enum Drop {
     BulkHistory,
     PruneDays,
     WebhookChannel,
+    AlertsChannel,
     InviteAge,
     InviteUses,
     PauseHours,

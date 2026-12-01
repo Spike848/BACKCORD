@@ -515,7 +515,7 @@ impl Application {
         let Some(Page::Safety(page)) = settings.page.as_mut().filter(|_| !settings.saving) else {
             return vec![];
         };
-        let Some(change) = page.choose(choice, rule) else {
+        let Some(change) = page.choose(&choice, rule) else {
             return vec![];
         };
         page.choosing = Some(choice);

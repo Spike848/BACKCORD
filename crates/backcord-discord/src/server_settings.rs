@@ -67,6 +67,9 @@ pub struct GuildSettings {
     /// The emoji slots its boosts add to each kind's 50, from its
     /// `premium_features`, when Discord sends them.
     pub extra_emoji_slots: Option<u16>,
+    /// The text channel Activity Alerts go to: its
+    /// `safety_alerts_channel_id`.
+    pub safety_alerts_channel: Option<String>,
 }
 
 impl GuildSettings {
@@ -114,6 +117,7 @@ pub fn parse_guild(guild: &Value) -> GuildSettings {
         extra_emoji_slots: field("premium_features")["additional_emoji_slots"]
             .as_u64()
             .map(|slots| u16::try_from(slots).unwrap_or(u16::MAX)),
+        safety_alerts_channel: text("safety_alerts_channel_id"),
     }
 }
 

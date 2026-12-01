@@ -2725,7 +2725,9 @@ function guildChannels(): GuildChannel[] {
 // and `explicit_content_filter`, 0 to 2, a Community server neither the
 // lowest. POST /guilds/{id}/mfa `{"level": 1}` has moderators need 2FA,
 // as /_control/mfa does, or 0 not; only the owner may, with 2FA on, and
-// Discord asks her to confirm it.
+// Discord asks her to confirm it. Activity Alerts: `safety_alerts_channel_id`,
+// a text channel, and `features` with or without RAID_ALERTS_DISABLED,
+// which turning them on refuses without a channel.
 const SERVER_SETTINGS = {
   name: "Server",
   icon: "server1" as string | null,
@@ -2746,6 +2748,7 @@ const SERVER_SETTINGS = {
   alice_mfa: false,
   invites_disabled_until: null as string | null,
   dms_disabled_until: null as string | null,
+  safety_alerts_channel_id: null as string | null,
   // The code PUT /guilds/{id}/pincode "emailed" last.
   pincode: null as string | null,
 };
@@ -2937,6 +2940,7 @@ function guild() {
     system_channel_flags: serverSettings.system_channel_flags,
     afk_channel_id: serverSettings.afk_channel_id,
     afk_timeout: serverSettings.afk_timeout,
+    safety_alerts_channel_id: serverSettings.safety_alerts_channel_id,
     incidents_data: incidents(),
   };
   return {
@@ -7264,6 +7268,22 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         changes.default_message_notifications = body.default_message_notifications;
       }
       if ("premium_progress_bar_enabled" in body) changes.premium_progress_bar_enabled = !!body.premium_progress_bar_enabled;
+      // Activity Alerts: their text channel, and `features`, of which only
+      // RAID_ALERTS_DISABLED may change here; alerts take a channel.
+      if ("safety_alerts_channel_id" in body) {
+        if (!channel(body.safety_alerts_channel_id, 0)) {
+          return invalid("safety_alerts_channel_id", "CHANNEL_TYPE_INVALID", "Invalid channel type");
+        }
+        changes.safety_alerts_channel_id = body.safety_alerts_channel_id;
+      }
+      if (Array.isArray(body.features)) {
+        const off = body.features.includes("RAID_ALERTS_DISABLED");
+        const alertsTo = changes.safety_alerts_channel_id ?? serverSettings.safety_alerts_channel_id;
+        if (!off && alertsTo === null) {
+          return invalid("features", "GUILD_SAFETY_ALERTS_CHANNEL_REQUIRED", "Select a channel to turn on Activity Alerts.");
+        }
+        changes.features = [...serverSettings.features.filter((feature) => feature !== "RAID_ALERTS_DISABLED"), ...(off ? ["RAID_ALERTS_DISABLED"] : [])];
+      }
       // Safety Setup's; a Community server can't go below its lowest.
       const community = has("COMMUNITY");
       if ("verification_level" in body) {
