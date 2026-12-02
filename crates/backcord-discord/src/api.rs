@@ -1408,6 +1408,105 @@ impl Api {
             .await
     }
 
+    /// The shop's catalog as its pages read it: every category on sale,
+    /// bundles and each variant of a product among its products.
+    pub async fn shop_catalog(&self) -> Result<impl std::ops::Deref<Target = [u8]>> {
+        let response = self
+            .execute(self.request(
+                Method::GET,
+                "/collectibles-categories/v2?include_bundles=true&variants_return_style=1",
+            ))
+            .await?;
+        response
+            .bytes()
+            .await
+            .context("could not read Discord's answer")
+    }
+
+    /// This account's Orbs: `{balance}`.
+    pub async fn orbs_balance(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/virtual-currency/balance"))
+            .await
+    }
+
+    /// This account's saved payment methods, as Discord's checkout lists
+    /// them: a card's brand and last four digits, never its number.
+    pub async fn payment_sources(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/billing/payment-sources"))
+            .await
+    }
+
+    /// What buying `sku` through the saved method `source` would charge,
+    /// taxes and all, as Discord's checkout previews it.
+    pub async fn purchase_preview(
+        &self,
+        sku: &str,
+        source: &str,
+        currency: Option<&str>,
+        gift: bool,
+        load_id: &str,
+    ) -> Result<Value> {
+        let mut path = format!(
+            "/store/skus/{sku}/purchase?payment_source_id={source}&gift={gift}&load_id={}",
+            encode(load_id)
+        );
+        if let Some(currency) = currency {
+            let _ = write!(path, "&currency={}", encode(currency));
+        }
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Buys `sku` with `body` (see [`crate::shop::purchase_body`]), once,
+    /// with the solution of the captcha Discord asked for before, if any.
+    pub async fn purchase(
+        &self,
+        sku: &str,
+        body: &Value,
+        solved: Option<(&Captcha, &str)>,
+    ) -> Result<Value> {
+        let mut request = self.request(Method::POST, &format!("/store/skus/{sku}/purchase"));
+        if let Some((captcha, solution)) = solved {
+            for (name, value) in captcha.headers(solution) {
+                request = request.header(name, value);
+            }
+        }
+        self.purchase_once(with_json(request, body)).await
+    }
+
+    /// Claims `sku` with Orbs, once, as the checkout `checkout_id`.
+    pub async fn redeem_orbs(
+        &self,
+        sku: &str,
+        checkout_id: &str,
+        solved: Option<(&Captcha, &str)>,
+    ) -> Result<Value> {
+        let mut request = self.request(
+            Method::POST,
+            &format!("/virtual-currency/skus/{sku}/redeem"),
+        );
+        if let Some((captcha, solution)) = solved {
+            for (name, value) in captcha.headers(solution) {
+                request = request.header(name, value);
+            }
+        }
+        self.purchase_once(with_json(
+            request,
+            &json!({"checkout_session_id": checkout_id}),
+        ))
+        .await
+    }
+
+    /// Whether `recipient` may be given `sku`: `{valid}`.
+    pub async fn gift_recipient(&self, recipient: &str, sku: &str) -> Result<Value> {
+        self.json(self.request(
+            Method::GET,
+            &format!(
+                "/users/@me/valid-collectibles-gift-recipient?recipient_id={recipient}&sku_id={sku}"
+            ),
+        ))
+        .await
+    }
+
     /// What someone did lately, as the client fetches it for their profile's
     /// Activity tab: `{entries: [{content_type, extra, ...}]}`.
     pub async fn outbox(&self, user: &str) -> Result<Value> {
@@ -3899,6 +3998,39 @@ impl Api {
 
     /// [`Self::execute`], sent again after a 429 only with `again`.
     async fn send_request(&self, request: RequestBuilder, again: bool) -> Result<Response> {
+        self.send_checked(request, again, true).await
+    }
+
+    /// Sends a purchase once: never again, not even after a 429, and with
+    /// Discord's answer whatever its status, for [`crate::shop::outcome`].
+    /// A captcha comes back as [`Captcha`], for [`crate::captcha::solving`].
+    async fn purchase_once(&self, request: RequestBuilder) -> Result<Value> {
+        let response = self.send_checked(request, false, false).await?;
+        let status = response.status();
+        let answer = body(response).await;
+        if status.is_success() {
+            return Ok(answer);
+        }
+        if status == StatusCode::BAD_REQUEST
+            && answer["captcha_key"].is_array()
+            && let Some(captcha) = Captcha::from_body(&answer)
+        {
+            return Err(anyhow::Error::new(captcha).context("Discord asked for a captcha."));
+        }
+        Err(anyhow::Error::new(crate::shop::Refusal {
+            status: status.as_u16(),
+            body: answer,
+        }))
+    }
+
+    /// [`Self::send_request`]; with `check` false a refusal other than a
+    /// 401 or 429 comes back as the response, for the caller to read.
+    async fn send_checked(
+        &self,
+        request: RequestBuilder,
+        again: bool,
+        check: bool,
+    ) -> Result<Response> {
         let (client, request) = request.build_split();
         let mut request = request.context("could not build the request")?;
         let route = limits::route(request.method(), request.url().path());
@@ -3993,6 +4125,9 @@ impl Api {
             }
             if status != StatusCode::TOO_MANY_REQUESTS {
                 self.limits.update(&route, response.headers());
+                if !check {
+                    return Ok(response);
+                }
                 return checked(response).await;
             }
             let headers = response.headers().clone();

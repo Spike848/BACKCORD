@@ -4332,6 +4332,172 @@ function inventory(req: Request, method: string, path: string): Promise<Response
   return null;
 }
 
+// --- Shop -------------------------------------------------------------------
+// The Shop sells three things for Alice, in the "Ghostly" category that GET
+// /collectibles-categories/v2 lists after the frames and effects: Ghost, a
+// decoration at 5.99 EUR (4.49 with Nitro) or 1200 Orbs; Bonsai, a nameplate
+// at 4.99 EUR; and Haunted, a bundle of both at 8.99 EUR. Lantern, a
+// decoration at 2.99 EUR, is one whose payment Alice's bank must confirm:
+// buying it answers 400 with a `payment_id`, as a payment awaiting 3-D
+// Secure does. Alice owns Wisp, a decoration (GET
+// /users/@me/collectibles-purchases), has 1500 Orbs (GET
+// /users/@me/virtual-currency/balance) and two saved payment methods, a
+// Visa ending in 4242 (her default) and PayPal (GET
+// /users/@me/billing/payment-sources). GET /store/skus/{sku}/purchase
+// previews a purchase through a method: its subtotal, 22% tax on top and
+// the total, in euros. POST /store/skus/{sku}/purchase buys it when its
+// expected_amount and expected_currency are the preview's total and it
+// carries a purchase_token and a load_id; a second POST with the same
+// load_id answers as the first and charges nothing more, as Discord's
+// deduplication does. A gift (`gift`, `gift_info_options.recipient_id`)
+// answers with a gift_code and Alice owns nothing new. POST
+// /virtual-currency/skus/{sku}/redeem claims one with Orbs, once per
+// checkout_session_id, refused without enough. GET
+// /users/@me/valid-collectibles-gift-recipient says Bob may be given
+// anything Carol may not. GET /_control/shop-purchases lists each purchase
+// and claim as sent, with `charged` false for a repeat, and
+// /_control/shop-previews each preview's query.
+const SHOP_GHOST = "1600000000000000011";
+const SHOP_BONSAI = "1600000000000000012";
+const SHOP_HAUNTED = "1600000000000000013";
+const SHOP_LANTERN = "1600000000000000014";
+const SHOP_WISP = "1600000000000000010";
+const shopPrices = (euros: number, orbs?: number, nitro?: number) => {
+  const tier = (amount: number, withOrbs: boolean) => ({
+    country_prices: {
+      country_code: "IT",
+      prices: [
+        { currency: "eur", amount, exponent: 2 },
+        ...(withOrbs && orbs ? [{ currency: "discord_orb", amount: orbs, exponent: 0 }] : []),
+      ],
+    },
+    payment_source_prices: {},
+  });
+  return { "0": tier(euros, true), ...(nitro ? { "2": tier(nitro, false) } : {}) };
+};
+const shopDecoration = (sku: string, name: string, euros: number, orbs?: number, nitro?: number) => ({
+  sku_id: sku, store_listing_id: "3", type: 0, name, summary: `A ${name.toLowerCase()} around your avatar`,
+  premium_type: 0, items: [{ type: 0, sku_id: sku, asset: `a_${name.toLowerCase()}`, label: name }],
+  prices: shopPrices(euros, orbs, nitro),
+});
+const shopBonsai = () => ({
+  sku_id: SHOP_BONSAI, store_listing_id: "3", type: 2, name: "Bonsai", summary: "A bonsai behind your name",
+  premium_type: 0, items: [{ type: 2, sku_id: SHOP_BONSAI, asset: "nameplates/bonsai/", palette: "forest", label: "Bonsai" }],
+  prices: shopPrices(499),
+});
+const shopProducts = () => [
+  shopDecoration(SHOP_GHOST, "Ghost", 599, 1200, 449),
+  shopBonsai(),
+  {
+    sku_id: SHOP_HAUNTED, store_listing_id: "3", type: 1000, name: "Haunted", summary: "Ghost and Bonsai",
+    premium_type: 0, items: [], bundled_products: [shopDecoration(SHOP_GHOST, "Ghost", 599), shopBonsai()],
+    prices: shopPrices(899),
+  },
+  shopDecoration(SHOP_LANTERN, "Lantern", 299),
+];
+const shopCategory = () => ({ sku_id: "54", store_listing_id: "55", name: "Ghostly", summary: "Spooky things", products: shopProducts() });
+let orbBalance = 1500;
+const shopOwned = new Set<string>([SHOP_WISP]);
+const paymentSources = [
+  { id: "1610000000000000001", type: 1, invalid: false, flags: 0, brand: "visa", last_4: "4242", expires_month: 12, expires_year: 2030, country: "IT", payment_gateway: 1, default: true, billing_address: { name: "Alice", line_1: "Via Roma 1", line_2: null, city: "Roma", state: "", country: "IT", postal_code: "00100" } },
+  { id: "1610000000000000002", type: 2, invalid: false, flags: 0, email: "alice@example.com", country: "IT", payment_gateway: 2, default: false, billing_address: { name: "Alice", line_1: "Via Roma 1", line_2: null, city: "Roma", state: "", country: "IT", postal_code: "00100" } },
+];
+const shopPurchases: Record<string, unknown>[] = [];
+const shopPreviews: string[] = [];
+const shopAnswers = new Map<string, { status: number; body: unknown }>();
+let shopGifts = 0;
+function shopProduct(sku: string) {
+  return shopProducts().find((product) => product.sku_id === sku);
+}
+function shopInvoice(sku: string) {
+  const product = shopProduct(sku);
+  if (!product) return null;
+  const subtotal = product.prices["0"].country_prices.prices[0]!.amount;
+  const tax = Math.round(subtotal * 0.22);
+  return { subtotal, tax, total: subtotal + tax, currency: "eur", tax_inclusive: false };
+}
+function shopOwnedProducts() {
+  const wisp = shopDecoration(SHOP_WISP, "Wisp", 399);
+  const bought = shopProducts().filter((product) => shopOwned.has(product.sku_id));
+  return [wisp, ...bought].map((product) => ({ ...product, purchase_type: 1, purchased_at: new Date().toISOString(), expires_at: null }));
+}
+
+function shop(req: Request, method: string, path: string, url: URL): Promise<Response | null> | Response | null {
+  let found: RegExpMatchArray | null;
+  if (method === "GET" && path === "/users/@me/collectibles-purchases") return json(shopOwnedProducts());
+  if (method === "GET" && path === "/users/@me/virtual-currency/balance") return json({ balance: orbBalance });
+  if (method === "GET" && path === "/users/@me/billing/payment-sources") return json(paymentSources);
+  if (method === "GET" && path === "/users/@me/valid-collectibles-gift-recipient") {
+    return json({ valid: url.searchParams.get("recipient_id") === "1400000000000000002" });
+  }
+  if ((found = path.match(/^\/store\/skus\/(\d+)\/purchase$/))) {
+    const sku = found[1]!;
+    const invoice = shopInvoice(sku);
+    if (!invoice) return notFound("Unknown SKU", 10013);
+    if (method === "GET") {
+      shopPreviews.push(url.search);
+      if (!paymentSources.some((source) => source.id === url.searchParams.get("payment_source_id"))) {
+        return json({ message: "Unknown Payment Source", code: 10070 }, 404);
+      }
+      return json({ ...invoice, invoice_items: [{ sku_id: sku, quantity: 1, amount: invoice.subtotal }] });
+    }
+    if (method !== "POST") return null;
+    return (async () => {
+      const sent: any = await req.json().catch(() => ({}));
+      const loadId = String(sent.load_id ?? "");
+      const repeat = shopAnswers.get(loadId);
+      shopPurchases.push({ sku, ...sent, charged: !repeat });
+      if (repeat) return json(repeat.body, repeat.status);
+      const answer = ((): { status: number; body: unknown } => {
+        if (!sent.purchase_token || !loadId) return { status: 400, body: { message: "Invalid Form Body", code: 50035 } };
+        if (!paymentSources.some((source) => source.id === String(sent.payment_source_id))) {
+          return { status: 400, body: { message: "Invalid Payment Source", code: 50035 } };
+        }
+        if (sent.expected_amount !== invoice.total || sent.expected_currency !== invoice.currency) {
+          return { status: 400, body: { message: "The price of this item changed", code: 50035 } };
+        }
+        if (sku === SHOP_LANTERN) {
+          return { status: 400, body: { message: "Authentication required", code: 100027, payment_id: "1620000000000000001" } };
+        }
+        if (sent.gift) {
+          shopGifts += 1;
+          return { status: 200, body: { entitlements: [], gift_code: `ShopGift${String(shopGifts).padStart(4, "0")}` } };
+        }
+        if (shopOwned.has(sku)) return { status: 400, body: { message: "You already own this item", code: 50035 } };
+        shopOwned.add(sku);
+        return { status: 200, body: { entitlements: [{ id: `163000000000000000${shopOwned.size}`, sku_id: sku, user_id: ALICE, type: 1 }] } };
+      })();
+      shopAnswers.set(loadId, answer);
+      return json(answer.body, answer.status);
+    })();
+  }
+  if (method === "POST" && (found = path.match(/^\/virtual-currency\/skus\/(\d+)\/redeem$/))) {
+    const sku = found[1]!;
+    return (async () => {
+      const sent: any = await req.json().catch(() => ({}));
+      const session = String(sent.checkout_session_id ?? "");
+      const key = `orbs:${session}`;
+      const repeat = shopAnswers.get(key);
+      shopPurchases.push({ sku, ...sent, orbs: true, charged: !repeat });
+      if (repeat) return json(repeat.body, repeat.status);
+      const product = shopProduct(sku);
+      const orbs = product?.prices["0"].country_prices.prices.find((price) => price.currency === "discord_orb")?.amount;
+      const answer = !session || orbs === undefined
+        ? { status: 400, body: { message: "This item can't be claimed with Orbs", code: 50035 } }
+        : orbBalance < orbs
+          ? { status: 400, body: { message: "Not enough Orbs", code: 50035 } }
+          : (() => {
+            orbBalance -= orbs;
+            shopOwned.add(sku);
+            return { status: 200, body: [{ id: "1640000000000000001", sku_id: sku, user_id: ALICE, type: 13 }] };
+          })();
+      shopAnswers.set(key, answer);
+      return json(answer.body, answer.status);
+    })();
+  }
+  return null;
+}
+
 // --- Stages -------------------------------------------------------------------
 // "Town Hall", a stage channel, joins "Server" after POST /_control/stage,
 // with CHANNEL_CREATE, so the rest of the fixture stays as it is. Joining it
@@ -7154,6 +7320,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   if (links) return links;
   const bought = await inventory(req, method, path);
   if (bought) return bought;
+  const shopped = await shop(req, method, path, url);
+  if (shopped) return shopped;
   const staged = await stages(req, method, path);
   if (staged) return staged;
   if (method === "POST" && path === "/mfa/finish") {
@@ -8334,6 +8502,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       categories: [
         { sku_id: "50", store_listing_id: "51", name: "Frames", products: [brassFrame()] },
         { sku_id: "52", store_listing_id: "53", name: "Effects", products: [...profileEffects].map(effectProduct) },
+        shopCategory(),
       ],
       collections: [],
     });
@@ -11742,6 +11911,8 @@ const server = Bun.serve<SocketData>({
     if (path === "/_control/linked-state") return Response.json({ connections, tokens: oauthTokens.map((token) => token.id) });
     if (path === "/_control/boost-state") return Response.json(boostSlots);
     if (path === "/_control/gift-state") return Response.json(giftCodes.map((one) => one.code));
+    if (path === "/_control/shop-purchases") return Response.json(shopPurchases);
+    if (path === "/_control/shop-previews") return Response.json(shopPreviews);
     if (path === "/_control/account-state") return Response.json({ ...accountState, keys: securityKeys.map((found) => found.id) });
     if (path === "/_control/totp-code") return new Response(totpCode(url.searchParams.get("secret") ?? "") ?? "");
     if (path === "/_control/voice-identifies") return Response.json(voiceIdentifies);

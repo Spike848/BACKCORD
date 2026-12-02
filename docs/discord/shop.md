@@ -1,0 +1,139 @@
+# The Shop
+
+Discord's Shop, where avatar decorations, profile effects, nameplates,
+profile frames and bundles of them are bought, with money or Orbs, for
+oneself or as a gift. BACKCORD has it where Discord's desktop client
+does: a **Shop** row under Friends and Requests at the top of the DM list.
+
+| Layer | File |
+| --- | --- |
+| Discord's API and its answers | `crates/backcord-discord/src/shop.rs`, `api.rs` (`shop_catalog`, `orbs_balance`, `payment_sources`, `purchase_preview`, `purchase`, `redeem_orbs`, `gift_recipient`), `service.rs` (`shop`, `buy`, `redeem_orbs`) |
+| The core's commands and answers | `crates/backcord-core/src/chat/shop.rs` (`ShopAsk`, `ShopAnswer`), `discord_text/shop.rs` |
+| The Shop's state | `crates/backcord-core/src/application/shop.rs` (`AppState::shop`, `ShopInput`) |
+| The screen, details and checkout | `crates/backcord-iced/src/shop.rs` |
+| Tests | `backcord-discord/tests/fake_server/account.rs` (`buys_from_the_shop_once_at_the_price_it_showed`), `application/tests/shop.rs`, `backcord-iced/src/tests/shop.rs`; the fake Discord's `--- Shop ---` section in `testing/fake_discord.ts` |
+
+## What it reads
+
+As the Shop opens (again only after five minutes, or with its Refresh):
+
+- `GET /collectibles-categories/v2?include_bundles=true&variants_return_style=1`:
+  the categories in Discord's order, each with its products. A product's
+  `type` says its kind (0 decoration, 1 effect, 2 nameplate, 3 frame,
+  1000 bundle; 2000, a group of variants, is shown by its first). Its
+  `prices` are keyed by premium type, `"0"` without Nitro, each with
+  `country_prices.prices` (`amount` in the currency's smallest unit with its
+  `exponent`) and `payment_source_prices` for prices a payment method has of
+  its own; the currency `discord_orb` is the Orbs price.
+- `GET /users/@me/collectibles-purchases`: what's owned, shown as Owned.
+- `GET /users/@me/virtual-currency/balance`: the Orbs, `{balance}`.
+- `GET /users/@me/billing/payment-sources`: the saved payment methods, of
+  which BACKCORD keeps only the id, the brand, the last four digits or
+  PayPal's email, and whether Discord says it's invalid or the default.
+  Card numbers never reach BACKCORD, and nothing is stored.
+
+Only the catalog must come; without the rest the Shop shows no Orbs or
+methods rather than failing.
+
+## The screen
+
+A search (by name, category or description), filters as Discord's (Shop
+All, Avatar Decorations, Profile Effects, Nameplates, Profile Frames,
+Bundles, Orbs), and Sort by: Featured (Discord's categories), Price: Low
+to High, Price: High to Low. Each product is a card previewed on the
+account's own avatar (a decoration) or name (a nameplate), else its
+picture, with its price for this account (Nitro's when it has Nitro) and
+in Orbs, or Owned. A card opens its details: the larger preview, what a
+bundle holds, the price, the Nitro price, the Orbs price and balance, how
+long it's sold, and Buy, Claim with Orbs, Buy Gift, or Use Now for one
+owned.
+
+Use Now puts an owned item on through the same endpoint the profile
+editor's wardrobe uses (`DiscordCommand::Wear`); a bundle opens the
+profile editor, where each of its items is chosen.
+
+## Buying
+
+Nothing is bought but by the checkout's **Buy** (or **Claim with Orbs**),
+pressed by the person, once per press; there's no one-click buying.
+
+1. Buy (or Buy Gift) opens the checkout with a new checkout id, a random
+   UUID (`load_id`), and the first payment method Discord can charge.
+2. It asks Discord's preview of the purchase,
+   `GET /store/skus/{sku}/purchase?payment_source_id&currency&gift&load_id`,
+   and shows what it says: the subtotal, the tax (or "Taxes included"),
+   and the **Total Due** in the currency charged, with the method and
+   Discord's purchase terms. Choosing another method asks again. Buy waits
+   for the preview.
+3. Buy sends `POST /store/skus/{sku}/purchase` with
+   `payment_source_id`, `expected_amount` and `expected_currency` (the
+   preview's total: Discord refuses rather than charging another), `gift`
+   and `gift_info_options.recipient_id`, the device's `purchase_token` (a
+   random UUID kept in the cache file `discord-purchase-token`) and the
+   same `load_id`.
+4. The request is sent once: not again on a network error, a 5xx or a
+   429. Only a captcha Discord asked for (so it didn't process the
+   request) sends it again, after the captcha is solved in the browser
+   through the usual captcha flow.
+
+What Discord answers:
+
+- Done: "Purchase Complete!", with a gift's `https://discord.gift/<code>`
+  and Copy. What's owned and the Orbs are read again.
+- A body with `payment_id` (3-D Secure or other bank authentication):
+  Discord's page is opened in the browser (the answer's https redirect
+  link, else `https://discord.com/settings/billing`), and the checkout
+  says to finish there. BACKCORD never confirms it itself nor charges
+  again.
+- Refused (any other 4xx): Discord's message is shown; nothing was
+  charged, so the checkout takes a new `load_id` and asks the price again.
+  A purchase token Discord wants verified by email shows Discord's own
+  message.
+- No answer (network, 5xx): it may have gone through. The checkout says
+  so and keeps the same `load_id`, so a Buy pressed again is the same
+  purchase, which Discord charges once.
+
+### Orbs
+
+Claim with Orbs shows the Orbs price, the balance and what's left, or Not
+enough Orbs, and sends `POST /virtual-currency/skus/{sku}/redeem` with
+`{checkout_session_id}`, a random UUID per checkout, once per press, as
+for money. Orbs pay only for this account's own items.
+
+### Gifts
+
+Buy Gift lists the friends; choosing one asks
+`GET /users/@me/valid-collectibles-gift-recipient?recipient_id&sku_id`,
+and Buy waits for Discord's yes. An item already owned can still be given.
+
+### Payment methods
+
+Add Payment Method opens `https://discord.com/settings/billing` in the
+browser: BACKCORD adds no methods and takes no card details.
+
+## The preview
+
+The preview's Shop has a few products in euros and Orbs and a Visa; its
+checkout shows the total but its Buy says "The preview can't change a
+Discord account."
+
+## Tests
+
+All against the fake Discord, never real Discord: no real purchase is
+made. The fake Discord adds 22% tax in its preview, refuses a purchase
+whose `expected_amount` isn't its total or without a `purchase_token` or
+`load_id`, charges a `load_id` once (`charged: false` after), answers one
+product's purchase with `payment_id` as 3-D Secure, accepts gifts only for
+Bob, and counts what it charged at `/_control/shop-purchases` and the
+previews at `/_control/shop-previews`.
+
+## Not done
+
+- Nitro-only items for an account without Nitro are shown but can't be
+  bought here.
+- The variants of a variants group past the first, and the Shop's
+  marketing banners and animations.
+- Verifying the purchase token by email, which Discord's message
+  explains.
+- Checked against the fake Discord only; real Discord's purchase answers
+  (especially for 3-D Secure) are from its documentation, not tried.

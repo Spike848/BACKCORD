@@ -107,10 +107,11 @@ pub const STAGE_CARD: f32 = 84.0;
 /// A row of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SideRow {
-    /// Friends and Requests, at the top of the DMs.
+    /// Friends, Requests and the Shop, at the top of the DMs.
     Screens {
         friends: bool,
         requests: bool,
+        shop: bool,
         badge: String,
     },
     /// "Direct Messages", with its buttons.
@@ -182,7 +183,9 @@ impl SideRow {
     /// The row's height, its gap after included.
     pub fn height(&self) -> f32 {
         GAP + match self {
-            SideRow::Screens { .. } => 9.0 + NAV_ROW + GAP + NAV_ROW + GAP + NAV_ROW + 6.0,
+            SideRow::Screens { .. } => {
+                9.0 + NAV_ROW + GAP + NAV_ROW + GAP + NAV_ROW + GAP + NAV_ROW + 6.0
+            }
             SideRow::DmHeading => 40.0,
             SideRow::Banner => super::BANNER - GAP,
             SideRow::Events { .. } => 6.0 + ROW,
@@ -414,6 +417,7 @@ pub fn sidebar(
             rows.push(SideRow::Screens {
                 friends: state.dm_screen == Some(DmScreen::Friends),
                 requests: state.dm_screen == Some(DmScreen::Requests),
+                shop: state.dm_screen == Some(DmScreen::Shop),
                 badge: count_badge(crate::friends::waiting(state) as u64),
             });
         }

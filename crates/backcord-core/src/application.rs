@@ -63,6 +63,7 @@ mod oauth;
 mod permissions_viewer;
 mod picks;
 mod place_search;
+mod shop;
 mod view_as;
 pub use picks::Picked;
 mod new_server;
@@ -187,6 +188,10 @@ pub use server_settings::{
     PromptFlag, TEMPLATE_DESCRIPTION_LIMIT, TEMPLATE_NAME_LIMIT, TemplatePage, WelcomePage,
 };
 pub use server_settings::{TAG_PALETTES, TagPage};
+pub use shop::{
+    BILLING_PAGE, Checkout, CheckoutStage, Shop, ShopFilter, ShopInput, ShopPay, ShopSection,
+    ShopSort,
+};
 pub use slash::{CommandDraft, CommandRow, OptionDraft};
 pub use stage::{
     CallStage, LiveStage, STAGE_TOPIC_LIMIT, StageInput, StagePerson, StageRole, StageState,
@@ -525,12 +530,14 @@ pub enum ProfileTab {
 }
 
 /// A screen the top of the DM list opens in place of a conversation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DmScreen {
     /// The Discord friends list.
     Friends,
     /// Friend requests, message requests and spam.
     Requests,
+    /// Discord's Shop.
+    Shop,
 }
 
 /// Somewhere the main area shows, which the title bar's back and forward
@@ -746,6 +753,8 @@ pub struct AppState {
     pub linked: Linked,
     /// Server Boost and Gift Inventory, from Settings.
     pub inventory: Inventory,
+    /// Discord's Shop, a screen of the DM list.
+    pub shop: Shop,
     /// The stage the call is on: its topic's dialog, and why the last
     /// change didn't happen.
     pub stage: StageState,
@@ -2900,6 +2909,8 @@ pub enum Action {
     Linked(LinkedInput),
     /// Something done on Server Boost or Gift Inventory.
     Inventory(InventoryInput),
+    /// Something done in Discord's Shop.
+    Shop(ShopInput),
     /// Something done on the Discord stage the call is on.
     StageChannel(StageInput),
     /// Change how the Discord account stands with someone, from `location`
@@ -5267,6 +5278,7 @@ impl Application {
             Action::Security(input) => self.security_input(input),
             Action::Linked(input) => self.linked_input(input),
             Action::Inventory(input) => self.inventory_input(input),
+            Action::Shop(input) => self.shop_input(input),
             Action::StageChannel(input) => self.stage_input(input),
             Action::ChangeRelationship {
                 user,
@@ -6133,7 +6145,10 @@ impl Application {
                 self.application_withdrawn(server, result);
             }
             Event::ServerGuide { server, result } => self.server_guide_loaded(server, result),
-            Event::Worn { kind, result } => return self.worn(kind, result),
+            Event::Worn { kind, result } => {
+                self.shop_worn(kind, &result);
+                return self.worn(kind, result);
+            }
             Event::StreamPreview { user, url } => match url {
                 Some(url) => {
                     self.state.stream_previews.insert(user, url);
@@ -6318,6 +6333,7 @@ impl Application {
             Event::Standing(result) => self.standing_read(result),
             Event::Linked(answer) => return self.linked_answered(answer),
             Event::Inventory(answer) => return self.inventory_answered(answer),
+            Event::Shop(answer) => return self.shop_answered(answer),
             Event::StageChanged { change, result } => self.stage_changed(change, result),
             Event::ServerSettingsLoaded {
                 server,

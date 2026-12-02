@@ -262,6 +262,30 @@ fn build_number_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-build-number"))
 }
 
+/// This device's purchase token, which Discord's checkout sends with each
+/// purchase and Discord may ask to confirm by email the first time: made
+/// once, a random UUID, and kept beside the account cache. It names the
+/// device, not a card. It reads the disk, so the async side calls it off
+/// its threads.
+pub(crate) fn purchase_token() -> String {
+    let file = file().map(|file| file.with_file_name("discord-purchase-token"));
+    if let Some(kept) = file
+        .as_deref()
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .map(|kept| kept.trim().to_owned())
+        .filter(|kept| !kept.is_empty() && kept.len() <= 1024)
+    {
+        return kept;
+    }
+    let token = crate::shop::checkout_id();
+    if let Some(file) = file
+        && let Err(error) = write_bytes(&file, token.as_bytes())
+    {
+        tracing::warn!(%error, "could not keep the purchase token");
+    }
+    token
+}
+
 /// Where BACKCORD kept the public pictures before [`media`].
 fn pictures() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-pictures"))

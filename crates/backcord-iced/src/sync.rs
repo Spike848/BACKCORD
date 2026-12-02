@@ -97,9 +97,7 @@ pub fn lists_key(state: &backcord_core::application::AppState, theme: &str) -> u
         state.category_changes,
         &state.navigation,
         &state.selected,
-        state
-            .dm_screen
-            .map(|screen| screen == backcord_core::application::DmScreen::Friends),
+        state.dm_screen,
         state.discord_online,
         state.preview,
         backcord_iced_kit::i18n::language(),
@@ -1031,6 +1029,11 @@ impl App {
         }
         if let Some(card) = self.win.tag_card.get() {
             for url in card.pictures(self.client.state()) {
+                want(Some(&url));
+            }
+        }
+        if crate::shop::dialog_open(self.client.state()) {
+            for url in crate::shop::pictures(self.ctx()) {
                 want(Some(&url));
             }
         }

@@ -4727,6 +4727,116 @@ impl Discord {
         Ok((owned, shop))
     }
 
+    /// Discord's Shop as its pages open: the categories on sale, the SKUs
+    /// this account owns, its Orbs and its saved payment methods. Only the
+    /// catalog must come; the rest are empty when Discord doesn't send them.
+    pub async fn shop(&self) -> Result<crate::shop::Shop> {
+        let (catalog, owned, orbs, sources) = tokio::join!(
+            self.api.shop_catalog(),
+            self.api.collectibles_purchases(),
+            self.api.orbs_balance(),
+            self.api.payment_sources(),
+        );
+        let catalog: Value =
+            serde_json::from_slice(&catalog?).context("could not understand Discord's answer")?;
+        let categories = crate::shop::catalog(&catalog, now_ms());
+        drop(catalog);
+        let warn = |what: &str, error: &anyhow::Error| {
+            tracing::warn!(error = format!("{error:#}"), "could not fetch {what}");
+        };
+        Ok(crate::shop::Shop {
+            categories,
+            owned: owned
+                .inspect_err(|error| warn("the collectibles owned", error))
+                .map(|answer| crate::shop::owned(&answer))
+                .unwrap_or_default(),
+            orbs: orbs
+                .inspect_err(|error| warn("the Orbs balance", error))
+                .ok()
+                .and_then(|answer| crate::shop::balance(&answer)),
+            sources: sources
+                .inspect_err(|error| warn("the payment methods", error))
+                .map(|answer| crate::shop::payment_sources(&answer))
+                .unwrap_or_default(),
+        })
+    }
+
+    /// What buying `sku` through `source` would charge, taxes and all.
+    pub async fn purchase_preview(
+        &self,
+        sku: &str,
+        source: &str,
+        currency: Option<&str>,
+        gift: bool,
+        load_id: &str,
+    ) -> Result<crate::shop::Invoice> {
+        let answer = self
+            .api
+            .purchase_preview(sku, source, currency, gift, load_id)
+            .await?;
+        crate::shop::invoice(&answer).context("Discord didn't say what it would charge.")
+    }
+
+    /// Whether `recipient` may be given `sku`.
+    pub async fn gift_recipient(&self, recipient: &str, sku: &str) -> Result<bool> {
+        let answer = self.api.gift_recipient(recipient, sku).await?;
+        Ok(answer["valid"].as_bool() == Some(true))
+    }
+
+    /// Buys `sku` through the saved method `source` for the `amount` in
+    /// `currency` the preview said, as a gift to `gift_to` if any, sent once
+    /// as the checkout `load_id`. A captcha Discord asks for first is shown
+    /// (`captcha` hears its page) and the purchase sent with its solution:
+    /// Discord didn't take the first.
+    pub async fn buy(
+        &self,
+        sku: &str,
+        source: &str,
+        (amount, currency): (i64, &str),
+        gift_to: Option<&str>,
+        load_id: &str,
+        captcha: impl FnMut(&str),
+    ) -> crate::shop::Outcome {
+        let token = tokio::task::spawn_blocking(crate::cache::purchase_token)
+            .await
+            .unwrap_or_else(|_| crate::shop::checkout_id());
+        let body = crate::shop::purchase_body(source, amount, currency, gift_to, &token, load_id);
+        let (api, body) = (&self.api, &body);
+        let answer = crate::captcha::solving(
+            |solved| async move {
+                let solved = solved
+                    .as_ref()
+                    .map(|(captcha, solution)| (captcha, solution.as_str()));
+                api.purchase(sku, body, solved).await
+            },
+            captcha,
+        )
+        .await;
+        purchase_outcome(answer)
+    }
+
+    /// Claims `sku` with Orbs, once, as the checkout `checkout_id`, showing
+    /// a captcha first as [`Self::buy`] does.
+    pub async fn redeem_orbs(
+        &self,
+        sku: &str,
+        checkout_id: &str,
+        captcha: impl FnMut(&str),
+    ) -> crate::shop::Outcome {
+        let api = &self.api;
+        let answer = crate::captcha::solving(
+            |solved| async move {
+                let solved = solved
+                    .as_ref()
+                    .map(|(captcha, solution)| (captcha, solution.as_str()));
+                api.redeem_orbs(sku, checkout_id, solved).await
+            },
+            captcha,
+        )
+        .await;
+        purchase_outcome(answer)
+    }
+
     /// A server's gate for this account: its form, when this account still
     /// has to fill it in (or `form` says so, just after joining), and its
     /// onboarding questions, if it asks any.
@@ -6863,6 +6973,19 @@ pub const DO_NOT_DISTURB: &str = "dnd";
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Unix milliseconds now.
+/// What a purchase's or a claim's answer means; an error that isn't
+/// Discord's refusal, such as a lost connection, says so, for the person to
+/// check before buying again.
+fn purchase_outcome(answer: Result<Value>) -> crate::shop::Outcome {
+    match answer {
+        Ok(answer) => crate::shop::outcome(Ok(&answer)),
+        Err(error) => match error.downcast_ref::<crate::shop::Refusal>() {
+            Some(refusal) => crate::shop::outcome(Err(refusal)),
+            None => crate::shop::Outcome::Unsure(format!("{error:#}")),
+        },
+    }
+}
+
 pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -74,7 +74,10 @@ The sidebar (`sidebar/`: its rows' model in `rows.rs`, the top, channels,
 voice and DM rows each a file) shows, on the DM
 home, the search field (which keeps the DMs whose names hold its text,
 and empties as the rail goes elsewhere),
-Friends and Requests (rows 38 px tall, in the navigation greys), "Direct
+Friends, Requests and the Shop (rows 38 px tall, in the navigation greys;
+the Shop's screen, `shop.rs`, has the Orbs, a search, Discord's filters and
+order, and the products by category as cards previewed on the account's
+own avatar or name, priced or Owned: [the Shop](../discord/shop.md)), "Direct
 Messages" and each DM with its person's
 presence, the voice channel they're in (a click goes to it, in its
 server) and what they're up to; a Discord DM's row, under the pointer or

@@ -35,6 +35,8 @@ pub use backcord_discord::activity::{
 
 mod community;
 pub use community::*;
+mod shop;
+pub use shop::*;
 
 /// Only Discord says what people are doing.
 #[cfg(not(feature = "discord"))]
@@ -4768,6 +4770,8 @@ pub enum DiscordCommand {
     /// Something on Server Boost or Gift Inventory; [`Event::Inventory`]
     /// follows.
     Inventory(InventoryAsk),
+    /// Something of Discord's Shop; [`Event::Shop`] follows.
+    Shop(ShopAsk),
     /// A page of a Discord server's settings, by its server id, as it
     /// opens; [`Event::ServerSettingsLoaded`] follows.
     ServerSettings {
@@ -7177,6 +7181,8 @@ pub enum Event {
     Linked(LinkedAnswer),
     /// What Discord answered a [`DiscordCommand::Inventory`] with.
     Inventory(InventoryAnswer),
+    /// What Discord answered a [`DiscordCommand::Shop`] with.
+    Shop(ShopAnswer),
     /// A page of a Discord server's settings, by its server id, as
     /// [`DiscordCommand::ServerSettings`] asked, or why Discord didn't give
     /// it.

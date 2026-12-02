@@ -33,6 +33,7 @@ impl<'a> super::View<'a> {
             SideRow::Screens {
                 friends,
                 requests,
+                shop,
                 badge,
             } => column![
                 // The people seen in the servers, found by some of a name.
@@ -67,6 +68,18 @@ impl<'a> super::View<'a> {
                     *requests,
                     badge,
                     Message::Side(Event::Requests),
+                    true
+                ),
+                // Discord's Shop, below them as in Discord's.
+                self.link_row(
+                    (
+                        "screen:shop",
+                        Icon::Shop,
+                        backcord_iced_kit::i18n::tr("Shop")
+                    ),
+                    *shop,
+                    "",
+                    Message::Side(Event::Shop),
                     true
                 ),
             ]

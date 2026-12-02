@@ -369,6 +369,8 @@ mod server_settings;
 mod servers;
 mod session;
 #[cfg(feature = "discord")]
+mod shop;
+#[cfg(feature = "discord")]
 mod slash_commands;
 #[cfg(feature = "discord")]
 mod stage;

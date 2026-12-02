@@ -126,6 +126,7 @@ mod server_settings;
 mod settings;
 use backcord_iced_kit::sheet;
 mod shell;
+mod shop;
 mod shortcuts;
 mod sidebar;
 mod signin;
