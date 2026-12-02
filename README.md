@@ -33,6 +33,12 @@ cifrata.
 
 ## Novità della 1.7.5
 
+**Dopo la 1.7.5**
+- **Riquadri della chiamata disposti come su Discord Phoenix**: tutti uguali in una griglia che riempie lo spazio, dirette comprese, con avatar grandi al centro; "Guarda in diretta" apre la diretta in grande.
+- **"Imposta uno stato del canale"** sotto il canale vocale in cui sei, se hai il permesso: clic per scriverlo (Invio salva, Esc annulla).
+- **Avatar luminosi** (Temi, spento di base): ogni avatar in vocale e nei riquadri della chiamata ha un alone del colore del profilo, sfumatura o tinta unita.
+- **Auto-bump** in Funzioni aggiuntive (spento di base): manda /bump di DISBOARD da solo ogni 2 ore nel canale scelto con il suo ID. Attenzione: automatizzare comandi da un account utente va contro le regole di Discord e DISBOARD.
+
 **Voce e video**
 - **Più scorciatoie globali**, come su Discord:
   - accendi e spegni la videocamera;
