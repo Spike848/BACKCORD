@@ -63,6 +63,11 @@ cifrata.
 - **Notifiche di Windows**: Rispondi e Rifiuta sulla chiamata, "Segna come letto", "Silenzia 1 ora", una sola notifica per chat che sparisce quando leggi, avviso di messaggio non inviato, "X ha iniziato a giocare a Y" (spento di base).
 - **Finestra e account**: notifiche dentro l'app, Modalità Concentrazione, Modalità gioco, icona del tray per muto e cuffie mute, uscita dalla chiamata se resti solo, "Entra come" negli inviti con più account, avvio con --account.
 - **App esterne**: "Apri nell'app" dal sito di Discord, app come Streamkit, Stream Deck e OBS (con la tua autorizzazione) e inviti dei giochi dal Rich Presence.
+- **Inviti ai giochi**: gli inviti di un gioco in chat hanno il pulsante Entra, che ti porta nella partita se il gioco è aperto; nel profilo di un amico c'è "Chiedi di unirti" quando la sua partita lo permette.
+- **"Apri nell'app" sempre disponibile**: i link dal sito di Discord arrivano a BACKCORD anche con la condivisione dell'attività spenta (si può disattivare in Avanzate).
+- **Ospiti nei vocali**: chi è entrato con un invito da ospite ha "(Ospite)" accanto al nome e "Visitatore (non membro)" quando chiede di parlare in uno Stage.
+- **Suoni più usati nel server**: nuova sezione nella soundboard della chiamata.
+- **Sondaggi**: se non hai finito la verifica di un server, il sondaggio dice perché non puoi votare.
 
 ## Novità della 1.7.6
 
