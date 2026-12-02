@@ -42,6 +42,7 @@ use backcord_iced_kit::canvas;
 mod channel_settings;
 mod chat_export;
 mod client;
+mod clips;
 mod commands;
 mod components;
 mod composer;
@@ -93,6 +94,7 @@ mod menu_folds;
 mod menus;
 mod message;
 mod mfa;
+mod overlay;
 mod paint;
 mod people;
 mod perf;
@@ -293,7 +295,13 @@ pub fn run(
         .title(App::title)
         .default_font(fonts::REGULAR)
         .style(App::window_style)
-        .theme(|app: &App, _| app.theme())
+        .theme(|app: &App, id| {
+            if crate::overlay::is_overlay(app, id) {
+                crate::overlay::theme(app)
+            } else {
+                app.theme()
+            }
+        })
         .scale_factor(App::scale_factor)
         .run();
     // What the window changed last is written before BACKCORD ends.

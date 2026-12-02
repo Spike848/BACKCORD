@@ -230,6 +230,7 @@ pub(super) fn preview_room(id: &str, name: &str, direct: bool, members: u64) -> 
         voice_moves: false,
         voice_status: None,
         voice_status_emoji: Vec::new(),
+        voice_activities: Vec::new(),
     }
 }
 

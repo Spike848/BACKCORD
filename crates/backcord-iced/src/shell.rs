@@ -197,6 +197,10 @@ impl App {
             Event::CloseRequested(id) if crate::call::popout::is_popout(self, id) => {
                 crate::call::popout::pop_in(self)
             }
+            Event::CloseRequested(id) if crate::overlay::is_overlay(self, id) => {
+                self.overlay = Default::default();
+                window::close(id)
+            }
             Event::CloseRequested(_) => Task::none(),
             Event::Focused(id, focused) if self.shell.window == Some(id) => {
                 self.focus_changed(focused);
@@ -227,6 +231,9 @@ impl App {
                     return self.forget_window(crate::app::Keep::default());
                 }
                 crate::call::popout::closed(self, id);
+                if crate::overlay::is_overlay(self, id) {
+                    self.overlay = Default::default();
+                }
                 Task::none()
             }
             Event::Release => {
@@ -276,6 +283,7 @@ impl App {
                 crate::call::popout::resized(self, size);
                 Task::none()
             }
+            Event::ResizedIn(id, _) if crate::overlay::is_overlay(self, id) => Task::none(),
             Event::ResizedIn(_, size) => self.shell_event(Event::Resized(size)),
             Event::Resized(size) => {
                 self.shell.frame = size;
@@ -756,6 +764,11 @@ impl App {
         self.show_tray();
         let mut tasks = Vec::new();
         for alert in self.client.take_alerts() {
+            // Messages show on the game overlay too; calls ring in the
+            // window.
+            if !alert.call && !alert.relationship && alert.friend.is_none() {
+                tasks.push(crate::overlay::noted(self, &alert.title, &alert.body));
+            }
             tasks.push(self.alert(alert));
         }
         if let Some(bytes) = self.client.take_copied_picture() {
@@ -865,6 +878,9 @@ impl App {
         if crate::call::popout::is_popout(self, id) {
             return crate::call::popout::popout_view(self);
         }
+        if crate::overlay::is_overlay(self, id) {
+            return crate::overlay::view(self);
+        }
         if self.shell.window == Some(id) {
             let start = std::time::Instant::now();
             let view = self.view();
@@ -880,6 +896,9 @@ impl App {
     pub fn title(&self, id: window::Id) -> String {
         if crate::call::popout::is_popout(self, id) {
             return crate::call::popout::title(self);
+        }
+        if crate::overlay::is_overlay(self, id) {
+            return backcord_iced_kit::i18n::tr("BACKCORD Overlay").to_owned();
         }
         let waiting: u64 = self
             .client

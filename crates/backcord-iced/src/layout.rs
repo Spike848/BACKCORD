@@ -134,6 +134,11 @@ pub struct Layout {
     /// Each place's searches, newest first, by server or DM id, as
     /// Discord's box keeps them (`search_popout::HISTORY`).
     pub search_history: HashMap<String, Vec<String>>,
+    /// Clipping, as the Clips page keeps it; see [`crate::clips`].
+    pub clips: crate::clips::ClipsPrefs,
+    /// The game overlay, as the Game Overlay page keeps it; see
+    /// [`crate::overlay`].
+    pub overlay: crate::overlay::OverlayPrefs,
     /// What calls send and play; see [`Voice`].
     #[serde(flatten)]
     pub voice: Voice,

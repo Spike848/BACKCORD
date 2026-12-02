@@ -226,6 +226,7 @@ impl App {
                         let root = self.client.root().to_owned();
                         self.composer.spelling.follow(&self.layout.prefs, &root);
                     }
+                    Request::Overlay => tasks.push(crate::overlay::reopen(self)),
                     Request::TitleBar(system) => {
                         tasks.push(crate::window_bar::choose_title_bar(self, system));
                     }

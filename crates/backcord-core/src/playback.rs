@@ -192,7 +192,8 @@ impl Playback {
                 | Report::Quality { .. }
                 | Report::Receiving { .. }
                 | Report::Traffic { .. }
-                | Report::Screen { .. },
+                | Report::Screen { .. }
+                | Report::Clipped { .. },
             )) => {}
         }
         true

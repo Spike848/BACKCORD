@@ -1243,6 +1243,7 @@ async fn room_index(client: &Client) -> RoomIndex {
             voice_moves: false,
             voice_status: None,
             voice_status_emoji: Vec::new(),
+            voice_activities: Vec::new(),
         });
     }
     result.sort_by(|a, b| {

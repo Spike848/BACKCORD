@@ -286,3 +286,59 @@ than it came, `video::upscaled` makes it at the size drawn, at most
 an unsharp mask over each pixel's 3 by 3 neighbourhood, on the processor's
 threads in bands; it's drawn one to one, with either renderer. Each frame
 is made once; a source no longer upscaled lets its picture go.
+
+## Clips
+
+Clips, as Discord's, keep the last seconds of a stream and save them on
+the computer (`clips.rs`; recording is the core's, see [Go
+Live](../discord/go-live.md#clips)). Settings → Clips (`settings/pages/clips.rs`)
+has Enable Clipping, off unless turned on as keeping the stream takes
+memory; Clip Length (30 Seconds, 1 Minute or 2 Minutes); Discord's note that
+clips are captured at the stream's own quality; the Storage Location
+(`BACKCORD Clips` in the videos folder unless Edit Location picks another);
+the Clipping Keybind; Enable Reminders; and the Clips Gallery, the MP4 files
+in the folder, newest first, each with Share Clip, Show in folder and
+Delete. Kept in `layout.json` under `clips`.
+
+While clipping is on and a stream is shared or watched, the dock has Save
+Clip, its keybind in its tooltip; it and the keybind save the stream
+watched last, else this account's own, named for the time
+(`Clip 2026-12-02 21-04-05.mp4`). Under the call's controls, Saving clip
+shows, then the clip saved with Share Clip, which stages the file in the
+open channel's composer as Discord's Share Clip attaches it, or Unable to
+save clip and why (Stream to Start Clipping with no stream). A clip holds
+the stream's picture and its own sound only, never the call's voices.
+
+## Game overlay
+
+Discord's overlay draws inside the game, injected into it. BACKCORD has
+no injection: its overlay (`overlay.rs`) is a window of its own,
+transparent and undecorated, above every other, out of the taskbar and,
+on Windows, out of screen captures, that the pointer goes through while
+it's locked. It shows over games in a window or borderless full screen, not
+over exclusive full screen, which hides every other window; on Wayland the
+compositor may not keep it above or let the pointer through.
+
+Settings → Game Overlay (`settings/pages/overlay.rs`) has Enable Overlay,
+off unless turned on; with it on, the voice widget's Avatar Size (Large or
+Small), Display Names (Always, Only While Speaking, Never) and Display
+Users (Always, Only While Speaking), its corner of the screen, its
+opacity, and Show text chat notifications. Kept under `overlay`.
+
+With it on, the overlay opens as a call starts and closes as it ends. It
+lists who is in the call, a ring round whoever speaks, mute and deafen
+marks, and new messages' notifications for eight seconds, three at most.
+Toggle Overlay hides it and shows it again; Toggle Overlay Lock lets the
+pointer onto it (Overlay unlocked, with Lock, and a drag moves it) and
+back through it. Its window gets a theme named `BACKCORD Overlay`, which
+gives it a transparent ground (`App::window_style`). Opening it may take
+the focus; BACKCORD's window gets it back if it had it.
+
+## Activities
+
+An Activity going on in a Discord voice channel shows under the channel in
+the sidebar, by its icon and name once Discord has given them (An Activity
+until then) and how many are in it, with Join Activity, which opens the
+channel in Discord in the browser, where it runs. BACKCORD can't run an
+Activity itself: an Activity is a web page in Discord's frame, and iced has
+no web view. See [Discord's voice](../discord/voice.md#activities).

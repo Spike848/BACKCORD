@@ -154,10 +154,12 @@ impl Capture {
     /// Starts capturing other applications' sound, or a shared window's
     /// application's alone, and sending it as Opus, with what BACKCORD's
     /// players write into `media`.
+    /// A clip's recorder keeps the sound too.
     pub fn start(
         sound: SoundSender,
         window: Option<u64>,
         media: Option<Arc<stream_media::Mix>>,
+        clips: Option<Arc<crate::clips::Recorder>>,
     ) -> Result<Self> {
         let inputs = Inputs::default();
         let stop = Arc::new(AtomicBool::new(false));
@@ -203,10 +205,15 @@ impl Capture {
                     );
                     if heard {
                         match encoder.encode_float(&frame, &mut opus) {
-                            Ok(size) => sound.send(Sound {
-                                opus: opus[..size].to_vec(),
-                                timestamp,
-                            }),
+                            Ok(size) => {
+                                if let Some(clips) = &clips {
+                                    clips.sound(&opus[..size]);
+                                }
+                                sound.send(Sound {
+                                    opus: opus[..size].to_vec(),
+                                    timestamp,
+                                });
+                            }
                             Err(error) => {
                                 tracing::warn!(%error, "could not encode the stream's sound");
                             }
@@ -271,15 +278,17 @@ fn scale(pcm: &mut [i16], volume: f32) {
 
 impl Player {
     /// Plays `sounds` on `speakers`, or the default output, at `volume`, while
-    /// `hearing` is set: being deafened silences streams too.
+    /// `hearing` is set: being deafened silences streams too. A clip's
+    /// recorder keeps the sound, heard or not.
     pub fn start(
         sounds: std::sync::mpsc::Receiver<Vec<u8>>,
         speakers: Option<String>,
         hearing: Arc<AtomicBool>,
         volume: Arc<Volume>,
+        clips: Option<Arc<crate::clips::Recorder>>,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = play(sounds, speakers, hearing, volume, stop.clone())?;
+        let thread = play(sounds, speakers, hearing, volume, clips, stop.clone())?;
         Ok(Self {
             stop,
             thread: Some(thread),
@@ -301,6 +310,7 @@ fn play(
     speakers: Option<String>,
     hearing: Arc<AtomicBool>,
     volume: Arc<Volume>,
+    clips: Option<Arc<crate::clips::Recorder>>,
     stop: Arc<AtomicBool>,
 ) -> Result<JoinHandle<()>> {
     use std::sync::mpsc;
@@ -341,6 +351,9 @@ fn play(
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
+                if let Some(clips) = &clips {
+                    clips.sound(&opus);
+                }
                 if !hearing.load(Ordering::Relaxed) {
                     continue;
                 }
@@ -530,6 +543,7 @@ mod tests {
             None,
             Arc::new(AtomicBool::new(true)),
             Arc::new(Volume::new(1.0)),
+            None,
         )
         .unwrap();
         player.thread.take().unwrap().join().unwrap();

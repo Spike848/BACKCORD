@@ -66,6 +66,8 @@ pub struct Room {
     pub voice_status: Option<Arc<str>>,
     /// Its custom emoji: `:name:`, picture address, moving.
     pub voice_status_emoji: Vec<(String, String, bool)>,
+    /// The Activities going on in a voice channel, a line each under it.
+    pub activities: Vec<backcord_core::chat::VoiceActivity>,
     /// A voice channel with a chat of its own, which a button opens.
     pub chat: bool,
     /// A Discord DM's close button on its row, by its label: Close DM, or
@@ -77,6 +79,11 @@ impl Room {
     /// The row's own height, without the people under it.
     pub(super) fn row_height(&self) -> f32 {
         if self.direct { DM_ROW } else { ROW }
+    }
+
+    /// The lines under the row: its status and its Activities.
+    pub(super) fn lines_height(&self) -> f32 {
+        (usize::from(self.voice_status.is_some()) + self.activities.len()) as f32 * STATUS
     }
 }
 
@@ -171,11 +178,7 @@ impl SideRow {
             SideRow::DmFolder { .. } => super::DM_FOLDER,
             SideRow::Room(room) => {
                 room.row_height()
-                    + if room.voice_status.is_some() {
-                        STATUS
-                    } else {
-                        0.0
-                    }
+                    + room.lines_height()
                     + if room.people.is_empty() {
                         0.0
                     } else {
@@ -643,6 +646,11 @@ pub fn sidebar(
                 .filter(|_| room.voice && !room.direct),
             voice_status_emoji: if room.voice && !room.direct {
                 room.voice_status_emoji.clone()
+            } else {
+                Vec::new()
+            },
+            activities: if room.voice && !room.direct {
+                room.voice_activities.clone()
             } else {
                 Vec::new()
             },

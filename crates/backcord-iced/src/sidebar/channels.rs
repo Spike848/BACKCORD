@@ -646,6 +646,16 @@ impl<'a> super::View<'a> {
             Some(status) => column![line, self.status_line(room, status)].into(),
             None => line,
         };
+        // Its Activities, as Discord lists them under the channel.
+        let line: Element<'a, Message> = if room.activities.is_empty() {
+            line
+        } else {
+            let mut lines = column![line];
+            for activity in &room.activities {
+                lines = lines.push(self.activity_line(room, activity));
+            }
+            lines.into()
+        };
         if room.people.is_empty() {
             return line;
         }
@@ -737,6 +747,53 @@ impl<'a> super::View<'a> {
             .height(STATUS)
             .align_y(Alignment::Center)
             .clip(true)
+            .into()
+    }
+
+    /// An Activity going on in a voice channel: its icon, its name once
+    /// Discord has given it, and how many are in it; a click opens the
+    /// channel in Discord, where it runs, as BACKCORD can't run one.
+    pub(super) fn activity_line(
+        self,
+        room: &'a Room,
+        activity: &backcord_core::chat::VoiceActivity,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let tr = backcord_iced_kit::i18n::tr;
+        let side = 14_u32;
+        let mut line = row![].spacing(4).align_y(Alignment::Center);
+        let icon = backcord_core::chat::application_icon(&activity.application);
+        match icon.and_then(|icon| self.cx.picture(&icon, side, side, false)) {
+            Some(handle) => {
+                line = line.push(
+                    iced::widget::image(handle)
+                        .width(Length::Fixed(side as f32))
+                        .height(Length::Fixed(side as f32)),
+                );
+            }
+            None => line = line.push(self.cx.look.glyph(Icon::Gamepad, 14, theme.muted)),
+        }
+        let name = backcord_core::chat::application_name(&activity.application)
+            .unwrap_or_else(|| tr("An Activity").to_owned());
+        line = line.push(
+            text(format!("{name} ({})", activity.users.len()))
+                .size(12)
+                .color(theme.muted)
+                .wrapping(text::Wrapping::None),
+        );
+        line = line.push(text(tr("Join Activity")).size(12).color(theme.accent));
+        let line = container(line)
+            .padding(Padding {
+                left: 32.0,
+                ..Padding::ZERO
+            })
+            .width(Length::Fill)
+            .height(STATUS)
+            .align_y(Alignment::Center)
+            .clip(true);
+        iced::widget::mouse_area(line)
+            .on_press(Message::Side(Event::JoinActivity(room.id.clone())))
+            .interaction(iced::mouse::Interaction::Pointer)
             .into()
     }
 

@@ -22,6 +22,11 @@ order:
 - Toggle Mute, Toggle Deafen, Toggle VAD (push to talk or voice activity),
   Toggle Stream Proof (BACKCORD's [Stream Proof](client/settings.md), in
   Discord's place for Toggle Streamer Mode), in a call or not.
+- Save Clip, in a call while clipping is on and a stream is shared or
+  watched; turning clipping on adds it with Discord's default, Alt + C,
+  when there's none. Toggle Overlay and Toggle Overlay Lock act on the game
+  overlay while it's open. See [Clips and the game
+  overlay](client/calls.md#clips).
 - In a call (out of one they do nothing, as Discord's): Toggle Voice
   Channel Chat (the chat beside the call's voice channel, which shows),
   Toggle Camera, Toggle Screen Share, Disconnect From Voice Channel, Open
@@ -32,7 +37,7 @@ order:
   (Discord's starts only a game it recognises, which BACKCORD doesn't
   detect). The soundboard and the share window bring the window to the
   front, opened from the tray if it was there; the soundboard opens at the
-  window's foot, not at the pointer, as there is no game overlay.
+  window's foot, not at the pointer, as the game overlay has no soundboard.
 
 Priority: while Push to Talk (Priority) or Voice Activity Priority holds
 and the call's Discord channel gives Priority Speaker, the microphone's op 5

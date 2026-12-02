@@ -129,6 +129,8 @@ pub enum Request {
     StreamProof,
     /// The spellcheck's settings changed: its speller made again, or let go.
     Spelling,
+    /// The game overlay was turned on or off, or moved: its window again.
+    Overlay,
     /// A screen the window opened closes, its own close run.
     Close(Screen),
     /// The menu open, if any, closes.

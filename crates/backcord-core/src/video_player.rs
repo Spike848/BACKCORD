@@ -562,7 +562,9 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
         | Control::Quality { .. }
         | Control::Hear(_)
         | Control::Blur(_)
-        | Control::Limit { .. } => {}
+        | Control::Limit { .. }
+        | Control::ClipLength(_)
+        | Control::Clip(_) => {}
     }
     shared.changed.notify_all();
 }

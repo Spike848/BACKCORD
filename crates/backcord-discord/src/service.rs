@@ -600,6 +600,10 @@ pub struct Snapshot {
     /// the line Discord shows under its name, emoji written in it.
     #[serde(skip)]
     pub voice_status: Arc<HashMap<String, Arc<str>>>,
+    /// The Activities going on in voice channels, by channel id, as their
+    /// embedded activity instances say; see [`crate::activity::VoiceActivity`].
+    #[serde(skip)]
+    pub voice_activities: Arc<HashMap<String, Vec<crate::activity::VoiceActivity>>>,
     /// The channel whose member list is on screen, and how many people can
     /// read it and are online.
     #[serde(skip)]
@@ -5699,12 +5703,15 @@ impl Discord {
             return Ok(known.clone());
         }
         let found = self.api.public_applications(&[application]).await?;
-        let icon = found
+        let found = found
             .as_array()
             .into_iter()
             .flatten()
-            .find(|found| found["id"] == application)
-            .and_then(activity::icon_url);
+            .find(|found| found["id"] == application);
+        if let Some(found) = found {
+            activity::learn_application(found);
+        }
+        let icon = found.and_then(activity::icon_url);
         lock().insert(application.to_owned(), icon.clone());
         Ok(icon)
     }

@@ -2129,3 +2129,71 @@ fn a_key_renames_and_a_login_is_approved_from_its_link() {
     assert!(shows(&app, "QR code link"));
     assert!(shows(&app, "Continue"));
 }
+
+/// Clips: Enable Clipping is off until turned on, which sets Discord's
+/// Alt + C as the clipping keybind where none is; the length is kept, and
+/// the gallery lists the clips in their folder, newest first, and deletes
+/// one.
+#[test]
+fn clips_turn_on_with_a_keybind_and_the_gallery_lists_and_deletes() {
+    let (mut app, folder) = preview();
+    let clips = folder.path().join("clips");
+    std::fs::create_dir_all(&clips).unwrap();
+    std::fs::write(clips.join("Clip 2026-01-01 10-00-00.mp4"), b"mp4").unwrap();
+    app.layout.clips.folder = Some(clips.clone());
+    open(&mut app, Section::Clips);
+    assert!(!app.layout.clips.enabled);
+    assert!(shows(&app, "Clip 2026-01-01 10-00-00"));
+    interact(&mut app, |ui| {
+        ui.click("Enable Clipping").expect("the switch");
+    });
+    assert!(app.layout.clips.enabled);
+    let bound = app
+        .layout
+        .keybinds
+        .iter()
+        .find(|binding| binding.action == backcord_core::keybinds::Action::SaveClip)
+        .expect("a clipping keybind");
+    if cfg!(any(windows, target_os = "linux")) {
+        assert_eq!(
+            bound.keys.as_ref().map(|keys| keys.name()).as_deref(),
+            Some("Alt + C")
+        );
+    }
+    interact(&mut app, |ui| {
+        ui.click("2 Minutes").expect("the length");
+    });
+    assert_eq!(app.layout.clips.length, 120);
+    let layout = stored(&folder);
+    assert_eq!(layout["clips"]["enabled"], true);
+    assert_eq!(layout["clips"]["length"], 120);
+    interact(&mut app, |ui| {
+        ui.click("Delete").expect("the clip's Delete");
+    });
+    assert!(!clips.join("Clip 2026-01-01 10-00-00.mp4").exists());
+    assert!(shows(&app, "No clips yet."));
+}
+
+/// Game Overlay: off by default, its options only once it's on, and kept.
+#[test]
+fn the_game_overlay_is_off_by_default_and_its_options_are_kept() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Overlay);
+    assert!(!app.layout.overlay.enabled);
+    assert!(!shows(&app, "Avatar Size"));
+    interact(&mut app, |ui| {
+        ui.click("Enable Overlay").expect("the switch");
+    });
+    assert!(app.layout.overlay.enabled);
+    assert!(shows(&app, "Avatar Size"));
+    interact(&mut app, |ui| {
+        ui.click("Only While Speaking").expect("Display Names");
+    });
+    assert_eq!(
+        app.layout.overlay.names,
+        crate::overlay::Display::OnlyWhileSpeaking
+    );
+    let layout = stored(&folder);
+    assert_eq!(layout["overlay"]["enabled"], true);
+    assert_eq!(layout["overlay"]["names"], "only_while_speaking");
+}

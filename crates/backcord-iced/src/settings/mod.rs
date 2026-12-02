@@ -116,6 +116,10 @@ pub enum Section {
     Privacy,
     /// Where the activity shows and who can join it.
     ActivityPrivacy,
+    /// Clips: saving a stream's last seconds, and the clips saved.
+    Clips,
+    /// The game overlay, off unless turned on.
+    Overlay,
     Keybinds,
     /// The interface's language.
     Language,
@@ -153,6 +157,8 @@ impl Section {
             Section::Games => backcord_iced_kit::i18n::tr("Game Activity"),
             Section::Privacy => backcord_iced_kit::i18n::tr("Privacy & Safety"),
             Section::ActivityPrivacy => backcord_iced_kit::i18n::tr("Activity Privacy"),
+            Section::Clips => backcord_iced_kit::i18n::tr("Clips"),
+            Section::Overlay => backcord_iced_kit::i18n::tr("Game Overlay"),
             Section::Keybinds => backcord_iced_kit::i18n::tr("Keybinds"),
             Section::Language => backcord_iced_kit::i18n::tr("Language"),
             Section::About => backcord_iced_kit::i18n::tr("Updates"),
@@ -178,6 +184,8 @@ impl Section {
             Section::Games => Icon::Play,
             Section::Privacy => Icon::Shield,
             Section::ActivityPrivacy => Icon::Gamepad,
+            Section::Clips => Icon::Clips,
+            Section::Overlay => Icon::Monitor,
             Section::Keybinds => Icon::Keyboard,
             Section::Language => Icon::Globe,
             Section::About => Icon::Refresh,
@@ -201,6 +209,8 @@ impl Section {
             ],
             Section::ActivityPrivacy => &["Activity joining", "Allow friends to join my game"],
             Section::Language => &["Select a Language"],
+            Section::Clips => &["Enable Clipping", "Clips Gallery", "Clipping Keybind"],
+            Section::Overlay => &["Enable Overlay", "Overlay"],
             _ => &[],
         }
     }
@@ -256,6 +266,8 @@ const GROUPS: [(&str, &[Section]); 5] = [
             Section::Privacy,
             Section::Games,
             Section::ActivityPrivacy,
+            Section::Clips,
+            Section::Overlay,
             Section::Keybinds,
             Section::Language,
             Section::Advanced,
@@ -303,6 +315,8 @@ pub struct Settings {
     pub voice: voice::Voice,
     /// Game Activity's draft of a game.
     pub game: pages::GameDraft,
+    /// The Clips Gallery's clips, as last read from their folder.
+    pub clip_list: Vec<backcord_core::clips::Saved>,
     /// Why the last file chosen for a sound wasn't taken.
     pub sound_note: Option<String>,
     /// The keybind being recorded, and the keys pressed so far.
@@ -412,6 +426,8 @@ pub enum Event {
     /// My Account's security, Devices, and their dialogs.
     Security(pages::SecurityEvent),
     Game(pages::GameEvent),
+    Clips(pages::ClipsEvent),
+    Overlay(pages::OverlayEvent),
     /// Privacy & Safety's and Activity Privacy's choices.
     Privacy(pages::PrivacyEvent),
     Voice(voice::Event),
@@ -603,6 +619,9 @@ impl Settings {
                 _ => {}
             }
         }
+        if section == Section::Clips {
+            self.clip_list = pages::clips_list(cx);
+        }
         if ACCOUNT_PAGES.contains(&section) {
             self.account_folded = false;
         }
@@ -757,6 +776,8 @@ impl Settings {
             Event::Account(event) => self.account_event(event, cx),
             Event::Security(event) => return self.security_event(event, cx),
             Event::Game(event) => self.game_event(event, cx),
+            Event::Clips(event) => return self.clips_event(event, cx),
+            Event::Overlay(event) => return self.overlay_event(event, cx),
             Event::Privacy(event) => self.privacy_event(event, cx),
             Event::Voice(event) => self.voice_event(event, cx),
             Event::Theme(event) => return self.theme_event(event, cx),
@@ -903,6 +924,8 @@ impl<'a> Page<'a> {
             Section::Games => self.games_page(),
             Section::Privacy => self.privacy_page(),
             Section::ActivityPrivacy => self.activity_privacy_page(),
+            Section::Clips => self.clips_page(),
+            Section::Overlay => self.overlay_page(),
             Section::Keybinds => self.keybinds_page(),
             Section::Language => self.language_page(),
             Section::About => self.about_page(),

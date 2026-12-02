@@ -1730,6 +1730,56 @@ Games I Like	Giochi che mi piacciono
 Application	Applicazione
 Personal	Personale
 Clips Gallery	Galleria clip
+An Activity	Un'attività
+Join Activity	Partecipa all'attività
+Saving clip	Salvataggio clip
+Clip saved	Clip salvata
+Share Clip	Condividi clip
+Show in folder	Mostra nella cartella
+Unable to save clip	Impossibile salvare la clip
+Save Clip ({hotkey})	Salva clip ({hotkey})
+Save Clip	Salva clip
+Clips	Clip
+Game Overlay	Overlay di gioco
+BACKCORD Overlay	Overlay di BACKCORD
+Overlay unlocked	Overlay sbloccato
+Lock	Blocca
+Top Left	In alto a sinistra
+Top Right	In alto a destra
+Bottom Left	In basso a sinistra
+Bottom Right	In basso a destra
+Only While Speaking	Solo mentre parla
+Storage Location	Percorso di salvataggio
+Enable Clipping	Attiva le clip
+Enables you to capture clips while you're streaming or watching a stream by using the clipping keybind. BACKCORD keeps the stream's last seconds in memory while it's on.	Ti permette di catturare clip mentre trasmetti o guardi una diretta usando la scorciatoia delle clip. BACKCORD tiene in memoria gli ultimi secondi della diretta finché è attivo.
+Clip Length	Durata clip
+30 Seconds	30 secondi
+1 Minute	1 minuto
+2 Minutes	2 minuti
+By default, clips are 30 seconds long.	Di norma le clip durano 30 secondi.
+Please note that clips are currently captured at the same quality as your stream when streaming.	Nota: le clip vengono catturate con la stessa qualità della tua diretta.
+Clips hold the stream's picture and its sound only, never the voices in the call.	Le clip contengono solo l'immagine e l'audio della diretta, mai le voci della chiamata.
+Edit Location	Cambia percorso
+Open folder	Apri cartella
+Reset to default	Ripristina predefinito
+Clipping Keybind	Scorciatoia per le clip
+Press this keybind anytime to capture a Clip.	Premi questa scorciatoia in qualsiasi momento per catturare una clip.
+Enable Reminders	Attiva promemoria
+After a clip is captured, show a reminder for new clips	Dopo aver catturato una clip, mostra un promemoria per le nuove clip
+No clips yet.	Ancora nessuna clip.
+Enable Overlay	Attiva overlay
+Shows who's in your call and who's speaking, and your notifications, over your games while you're in a call. It's a window over the others, so it shows over games in windowed or borderless mode, not in exclusive full screen; the pointer goes through it until you unlock it.	Mostra chi è nella chiamata e chi sta parlando, e le tue notifiche, sopra i giochi mentre sei in chiamata. È una finestra sopra le altre, quindi appare sui giochi in finestra o a schermo intero senza bordi, non a schermo intero esclusivo; il puntatore la attraversa finché non la sblocchi.
+Voice Widget	Widget vocale
+Avatar Size	Dimensione avatar
+Display Names	Mostra nomi
+Display Users	Mostra utenti
+Position	Posizione
+Opacity	Opacità
+Show text chat notifications	Mostra notifiche della chat testuale
+Overlay	Overlay
+Clipping is disabled	Le clip sono disattivate
+Stream to Start Clipping	Avvia una diretta per creare clip
+Nothing to clip yet	Ancora niente da salvare in una clip
 Unknown game	Gioco sconosciuto
 Listening to {}	Ascolta {}
 Watching {}	Guarda {}
@@ -3804,6 +3854,11 @@ Toggle to start/stop streaming in your current voice channel. Starting shares wh
 Disconnect from the voice channel you are connected to.	Disconnettiti dal canale vocale a cui sei connesso.
 Open the soundboard while in a voice channel.	Apri la soundboard mentre sei in un canale vocale.
 Hold to open the soundboard while in a voice channel.	Tieni premuto per aprire la soundboard mentre sei in un canale vocale.
+Toggle Overlay	Mostra/nascondi overlay
+Toggle Overlay Lock	Blocca/sblocca overlay
+Clips the last 30 seconds to 2 minutes of your stream, depending on your settings.	Salva in una clip da 30 secondi a 2 minuti della diretta, secondo le tue impostazioni.
+Show or hide the in-game overlay.	Mostra o nasconde l'overlay di gioco.
+Toggle overlay interactivity lock.	Blocca o sblocca l'interazione con l'overlay.
 Disable keybind	Disattiva scorciatoia
 Enable keybind	Attiva scorciatoia
 Asking your desktop to let BACKCORD use the key in every app...	Richiesta al desktop di consentire a BACKCORD di usare il tasto in ogni app...

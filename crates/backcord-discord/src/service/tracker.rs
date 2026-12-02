@@ -146,6 +146,9 @@ pub(super) struct Tracker {
     /// The status of each server voice channel that has one, by channel id;
     /// shared with snapshots while it stays the same.
     voice_status: Arc<HashMap<String, Arc<str>>>,
+    /// The Activities going on in voice channels, by channel id; shared
+    /// with snapshots while they stay the same.
+    voice_activities: Arc<HashMap<String, Vec<activity::VoiceActivity>>>,
     /// The calls in DMs and group DMs, by channel id, with whom each rings.
     calls: HashMap<String, Vec<String>>,
     /// This account's roles, by server id.
@@ -374,6 +377,7 @@ impl Tracker {
             voice: HashMap::new(),
             voice_started: Arc::default(),
             voice_status: Arc::default(),
+            voice_activities: Arc::default(),
             calls: HashMap::new(),
             my_roles: HashMap::new(),
             unreads,
@@ -581,6 +585,9 @@ impl Tracker {
                     for state in guild["voice_states"].as_array().into_iter().flatten() {
                         self.voice_state(id, state);
                     }
+                    for instance in guild["activity_instances"].as_array().into_iter().flatten() {
+                        self.activity_instance(instance);
+                    }
                 }
                 self.learn_members(&data["guilds"], &data["merged_members"]);
                 true
@@ -663,6 +670,9 @@ impl Tracker {
                 self.voice.retain(|(guild, _), _| *guild != server.id);
                 for state in data["voice_states"].as_array().into_iter().flatten() {
                     self.voice_state(&server.id, state);
+                }
+                for instance in data["activity_instances"].as_array().into_iter().flatten() {
+                    self.activity_instance(instance);
                 }
                 for member in data["members"].as_array().into_iter().flatten() {
                     self.learn_member(&server.id, member);
@@ -988,6 +998,7 @@ impl Tracker {
                 };
                 self.voice_status_set(id, data["status"].as_str())
             }
+            Event::EmbeddedActivityUpdateV2 => self.activity_instance(data),
             // The answer to op 43, which lists each of the server's voice
             // channels, with a start time only while one is busy.
             // The answer is whole: a voice channel of the server it gives no
@@ -1382,6 +1393,30 @@ impl Tracker {
 
     /// Notes a voice channel's status, or with none or a blank one that it
     /// has none; returns whether that changed.
+    /// An Activity started, changed who is in it, or ended, as an embedded
+    /// activity instance says; one with nobody in it has ended.
+    fn activity_instance(&mut self, data: &Value) -> bool {
+        let Some((channel, found)) = activity::voice_activity(data) else {
+            return false;
+        };
+        let known = self
+            .voice_activities
+            .get(&channel)
+            .and_then(|list| list.iter().find(|known| known.instance == found.instance));
+        if known == Some(&found) || (known.is_none() && found.users.is_empty()) {
+            return false;
+        }
+        let map = Arc::make_mut(&mut self.voice_activities);
+        for list in map.values_mut() {
+            list.retain(|known| known.instance != found.instance);
+        }
+        if !found.users.is_empty() {
+            map.entry(channel).or_default().push(found);
+        }
+        map.retain(|_, list| !list.is_empty());
+        true
+    }
+
     fn voice_status_set(&mut self, channel: &str, status: Option<&str>) -> bool {
         let status = status.map(str::trim).filter(|status| !status.is_empty());
         if self.voice_status.get(channel).map(|known| &**known) == status {
@@ -2464,6 +2499,7 @@ impl Tracker {
             voice,
             voice_started: self.voice_started.clone(),
             voice_status: self.voice_status.clone(),
+            voice_activities: self.voice_activities.clone(),
             listed: None,
             viewing: self.viewing.iter().chain(&self.beside).cloned().collect(),
             names: super::SharedNames::new(self.names.clone()),
@@ -2627,6 +2663,52 @@ mod tests {
         assert!(tracker.put_events("10", vec![listed]));
         assert_eq!(tracker.servers[0].events[0].interested, 9);
         assert!(!tracker.put_events("11", vec![]));
+    }
+
+    #[test]
+    fn keeps_the_activities_going_on_in_voice_channels() {
+        let ready = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "properties": {"name": "Test"}, "channels": [
+                {"id": "11", "name": "Lounge", "type": 2, "position": 0},
+            ]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let instance = |users: &[&str]| {
+            json!({
+                "application_id": "880218394199220334",
+                "composite_instance_id": "i-1-gc-11",
+                "instance_id": "1",
+                "launch_id": "2",
+                "location": {"id": "gc-10-11", "kind": "gc", "channel_id": "11", "guild_id": "10"},
+                "participants": users.iter().map(|user| json!({"user_id": user, "session_id": "s"})).collect::<Vec<_>>(),
+            })
+        };
+        // READY_SUPPLEMENTAL lists those going on.
+        assert!(tracker.apply(
+            &Event::ReadySupplemental,
+            &json!({"guilds": [{"id": "10", "voice_states": [],
+                "activity_instances": [instance(&["2"])]}]}),
+        ));
+        let activities = |tracker: &mut Tracker| {
+            tracker.snapshot().voice_activities.get("11").map(|list| {
+                list.iter()
+                    .map(|found| found.users.len())
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(activities(&mut tracker), Some(vec![1]));
+        assert_eq!(
+            &*tracker.snapshot().voice_activities["11"][0].application,
+            "880218394199220334"
+        );
+        // An update changes who is in it; the same again changes nothing.
+        assert!(tracker.apply(&Event::EmbeddedActivityUpdateV2, &instance(&["2", "3"])));
+        assert!(!tracker.apply(&Event::EmbeddedActivityUpdateV2, &instance(&["2", "3"])));
+        assert_eq!(activities(&mut tracker), Some(vec![2]));
+        // Nobody left in it, it has ended.
+        assert!(tracker.apply(&Event::EmbeddedActivityUpdateV2, &instance(&[])));
+        assert_eq!(activities(&mut tracker), None);
     }
 
     #[test]

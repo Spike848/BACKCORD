@@ -186,6 +186,13 @@ pub enum Action {
     Soundboard,
     /// The soundboard open while it holds.
     SoundboardHold,
+    /// Saves a clip of the stream shared or watched; see [`crate::clips`].
+    SaveClip,
+    /// The in-game overlay shown or hidden.
+    ToggleOverlay,
+    /// The in-game overlay takes the pointer, or lets it through to the
+    /// game.
+    ToggleOverlayLock,
     /// Does nothing, as a keybind just added; an action from a later
     /// build reads as this, so it's last.
     #[default]
@@ -195,7 +202,7 @@ pub enum Action {
 
 impl Action {
     /// The actions settings offer, in Discord's order.
-    pub const OFFERED: [Action; 15] = [
+    pub const OFFERED: [Action; 18] = [
         Action::Unassigned,
         Action::PushToTalk,
         Action::PushToTalkPriority,
@@ -211,6 +218,9 @@ impl Action {
         Action::DisconnectVoice,
         Action::Soundboard,
         Action::SoundboardHold,
+        Action::SaveClip,
+        Action::ToggleOverlay,
+        Action::ToggleOverlayLock,
     ];
 
     /// Its name, as Discord's settings give it; the portal shows it.
@@ -231,6 +241,9 @@ impl Action {
             Action::DisconnectVoice => "Disconnect From Voice Channel",
             Action::Soundboard => "Open Soundboard",
             Action::SoundboardHold => "Open Soundboard (Hold)",
+            Action::SaveClip => "Save Clip",
+            Action::ToggleOverlay => "Toggle Overlay",
+            Action::ToggleOverlayLock => "Toggle Overlay Lock",
         }
     }
 
@@ -270,6 +283,11 @@ impl Action {
             Action::DisconnectVoice => "Disconnect from the voice channel you are connected to.",
             Action::Soundboard => "Open the soundboard while in a voice channel.",
             Action::SoundboardHold => "Hold to open the soundboard while in a voice channel.",
+            Action::SaveClip => {
+                "Clips the last 30 seconds to 2 minutes of your stream, depending on your settings."
+            }
+            Action::ToggleOverlay => "Show or hide the in-game overlay.",
+            Action::ToggleOverlayLock => "Toggle overlay interactivity lock.",
         }
     }
 
@@ -297,6 +315,30 @@ impl Action {
     pub fn talks(self) -> bool {
         matches!(self, Action::PushToTalk | Action::PushToTalkPriority)
     }
+}
+
+/// Discord's default clipping keybind, Alt + C, where BACKCORD knows its
+/// keys' scan codes.
+pub fn clip_default() -> Option<Shortcut> {
+    #[cfg(windows)]
+    let (alt, c, triggers): (u32, u32, [Option<&str>; 2]) = (0x38, 0x2E, [None, None]);
+    #[cfg(target_os = "linux")]
+    let (alt, c, triggers): (u32, u32, [Option<&str>; 2]) = (56, 46, [Some("Alt_L"), Some("c")]);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    return None;
+    #[cfg(any(windows, target_os = "linux"))]
+    Shortcut::new(vec![
+        Key {
+            scancode: alt,
+            name: "Left Alt".into(),
+            trigger: triggers[0].map(Into::into),
+        },
+        Key {
+            scancode: c,
+            name: "C".into(),
+            trigger: triggers[1].map(Into::into),
+        },
+    ])
 }
 
 /// A keybind in settings, as `layout.json` keeps them.
@@ -542,7 +584,7 @@ mod tests {
     #[test]
     fn an_action_from_a_later_build_reads_as_unassigned() {
         let binding: Binding = serde_json::from_value(serde_json::json!({
-            "id": 4, "action": "toggle_overlay_lock", "keys": { "scancode": 47, "name": "V" }
+            "id": 4, "action": "activate_overlay_chat", "keys": { "scancode": 47, "name": "V" }
         }))
         .unwrap();
         assert_eq!(binding.action, Action::Unassigned);
@@ -573,6 +615,9 @@ mod tests {
             (Action::DisconnectVoice, "disconnect_voice"),
             (Action::Soundboard, "soundboard"),
             (Action::SoundboardHold, "soundboard_hold"),
+            (Action::SaveClip, "save_clip"),
+            (Action::ToggleOverlay, "toggle_overlay"),
+            (Action::ToggleOverlayLock, "toggle_overlay_lock"),
         ] {
             assert_eq!(serde_json::to_value(action).unwrap(), saved);
             let read: Action = serde_json::from_value(saved.into()).unwrap();

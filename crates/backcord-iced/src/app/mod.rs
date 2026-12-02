@@ -161,6 +161,8 @@ pub struct App {
     pub video: Arc<video::Shared>,
     /// The call's own state: what's large, what's open, the corner.
     pub call: crate::call::Call,
+    /// The game overlay's window, while a call has it open (`overlay.rs`).
+    pub overlay: crate::overlay::Overlay,
     /// The DevTools panel, F12's (`devtools.rs`).
     pub devtools: crate::devtools::DevTools,
     /// What the screens' updates asked of the root, and whether they
@@ -279,6 +281,7 @@ impl App {
         // How calls send and play, as Voice's settings keep it; message
         // times on the clock Messages chose; the games named by hand.
         layout.voice.apply();
+        layout.clips.apply();
         layout.prefs.apply_clock();
         backcord_iced_kit::style::set_glow(
             layout
@@ -376,6 +379,7 @@ impl App {
             person: Default::default(),
             video: Default::default(),
             call: Default::default(),
+            overlay: Default::default(),
             devtools: Default::default(),
             requests: Vec::new(),
             dirty: false,
@@ -675,6 +679,8 @@ impl App {
                 Task::none()
             }
             Message::Call(event) => crate::call::update(self, event),
+            Message::Clips(event) => crate::clips::update(self, event),
+            Message::Overlay(event) => crate::overlay::update(self, event),
             Message::Island(event) => crate::island::update(self, event),
             Message::Backdrop(event) => crate::backdrop::update(self, event),
             Message::Settings(event) => self.settings_event(event),

@@ -440,6 +440,7 @@ impl App {
         self.win.pictures.prune();
         crate::call::call_sync(self);
         tasks.push(crate::call::popout::popout_sync(self));
+        tasks.push(crate::overlay::sync(self));
         {
             let mut cx = crate::ctx::cx!(self);
             tasks.push(self.viewer.sync(&mut cx));
@@ -882,6 +883,17 @@ impl App {
         {
             for (_, picture, _) in &room.voice_status_emoji {
                 want(Some(picture));
+            }
+        }
+        // The icons of the Activities going on in voice channels.
+        for room in state
+            .rooms
+            .iter()
+            .filter(|room| !room.voice_activities.is_empty())
+        {
+            for activity in &room.voice_activities {
+                let icon = backcord_core::chat::application_icon(&activity.application);
+                want(icon.as_deref());
             }
         }
         let mut faces = 0;

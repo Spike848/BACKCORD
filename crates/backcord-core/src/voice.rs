@@ -587,6 +587,8 @@ pub struct State {
     /// The sounds played in the call lately, the latest last, each until
     /// [`ECHO_LASTS`] after it last played.
     pub echoes: Vec<Echo>,
+    /// The last clip asked for in the call.
+    pub clip: Option<ClipNote>,
 }
 
 /// How long a sound played in a call shows, for playing again, after it
@@ -737,6 +739,7 @@ impl Default for State {
             soundboard: None,
             played_sounds: Arc::from([]),
             echoes: Vec::new(),
+            clip: None,
         }
     }
 }
@@ -822,6 +825,31 @@ pub enum Command {
     /// Tell the network again whether this account is muted and deafened,
     /// as fake mute or fake deafen changed; ignored outside a Discord call.
     Announce,
+    /// Save the last seconds of the stream watched last, or else of this
+    /// account's own, as a clip at this path; see [`crate::clips`].
+    Clip(std::path::PathBuf),
+    /// Keep this many seconds of streams for clips from now on, 0 for
+    /// none.
+    ClipLength(u32),
+}
+
+/// What became of the last clip asked for, by its number, which counts
+/// the clips asked for in this run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClipNote {
+    Saving(u64),
+    Saved(u64, std::path::PathBuf),
+    Failed(u64, String),
+}
+
+impl ClipNote {
+    pub fn number(&self) -> u64 {
+        match self {
+            ClipNote::Saving(number) | ClipNote::Saved(number, _) | ClipNote::Failed(number, _) => {
+                *number
+            }
+        }
+    }
 }
 
 /// The networks whose voice channels can be joined, one call at a time.

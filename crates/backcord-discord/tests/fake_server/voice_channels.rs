@@ -1,4 +1,5 @@
-//! Voice channels: the soundboard, moderation and when a call started.
+//! Voice channels: the soundboard, moderation, when a call started, and
+//! the Activities going on in them.
 
 use super::*;
 
@@ -585,4 +586,50 @@ async fn a_voice_channel_made_and_deleted_shows_and_goes_at_once() {
         !snapshot.voice.contains_key(&room),
         "Dave goes with the channel"
     );
+}
+
+/// The Activities in voice channels: READY_SUPPLEMENTAL lists Bob's Watch
+/// Together in the Lounge, EMBEDDED_ACTIVITY_UPDATE_V2 ends it and starts it
+/// again, and its name comes with its icon from GET /applications/public.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn shows_the_activities_in_voice_channels() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        snapshot,
+        lounge,
+        bob,
+        ..
+    } = Fixture::start("shows_the_activities_in_voice_channels").await;
+    let watch = "1400000000000000960";
+    let running = &snapshot.voice_activities[&lounge];
+    assert_eq!(running.len(), 1);
+    assert_eq!(&*running[0].application, watch);
+    assert_eq!(
+        running[0]
+            .users
+            .iter()
+            .map(|user| &**user)
+            .collect::<Vec<_>>(),
+        [bob.as_str()]
+    );
+    // Its icon names it.
+    let icon = backcord_discord::activity::application_icon(watch).unwrap();
+    discord.download(&icon, 1 << 20).await.unwrap();
+    assert_eq!(
+        backcord_discord::activity::application_name(watch).as_deref(),
+        Some("Watch Together")
+    );
+    post_control(server, "/_control/activity?stop", "");
+    snapshot_where(&discord, |snapshot| {
+        !snapshot.voice_activities.contains_key(&lounge)
+    })
+    .await;
+    post_control(server, "/_control/activity", "");
+    snapshot_where(&discord, |snapshot| {
+        snapshot.voice_activities.contains_key(&lounge)
+    })
+    .await;
 }

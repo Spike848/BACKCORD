@@ -29,6 +29,7 @@ pub const VIEW_HEIGHT: u32 = 1200;
 /// status, shared as the gateway parsed it.
 #[cfg(feature = "discord")]
 pub use backcord_discord::activity::{Activities, Activity, Kind as ActivityKind};
+pub use backcord_discord::activity::{VoiceActivity, application_icon, application_name};
 
 mod community;
 pub use community::*;
@@ -191,6 +192,9 @@ pub struct ChatRoom {
     /// The custom emoji in `voice_status`, which shows each as its `:name:`:
     /// that, the address of its picture and whether it moves.
     pub voice_status_emoji: Vec<(String, String, bool)>,
+    /// The Activities going on in a Discord voice channel; see
+    /// [`backcord_discord::activity::VoiceActivity`].
+    pub voice_activities: Vec<backcord_discord::activity::VoiceActivity>,
 }
 
 impl ChatRoom {
