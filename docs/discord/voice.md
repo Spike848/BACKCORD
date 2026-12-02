@@ -572,8 +572,12 @@ row, each played on a click, and See All, which opens the soundboard (the
 button again closes it). What it played is Discord's count, kept for every
 client in `FrecencyUserSettings.played_sound_frecency` (field 11, a map
 from a sound's id to its uses), which BACKCORD reads with the favourites
-and ranks by its uses, the latest weighing most; Discord's own client
-counts each play there, which BACKCORD doesn't write. The soundboard lists
+and ranks by its uses, the latest weighing most. Each sound played counts
+there, as Discord's client counts it: once Discord played it, BACKCORD reads
+the settings with `GET /users/@me/settings-proto/2`, adds one use and the
+play's time (the last ten kept) and writes the whole field back with
+`PATCH`, one count at a time (`Discord::count_sound_play`); the
+suggestions take the play at once. The soundboard lists
 Discord's sounds: the account's favourites first, then the
 call's server's, then with Nitro the account's other servers', then
 Discord's own, each with its emoji. A click plays one for everyone in the
@@ -588,14 +592,31 @@ without its boosts (`available: false`) doesn't show.
 A right click on a sound opens its menu, as Phoenix's: Download Sound asks
 where to save it and downloads its file from the CDN there; with Nitro, Set
 as Global Entrance Sound and, in a server's call, Set as Server Entrance
-Sound make it the entrance sound (see below); Copy Sound ID.
+Sound make it the entrance sound (see below); Edit Sound, for a server's sound this account may
+change (Manage Expressions, or its own with Create Expressions); Copy
+Sound ID. Upload a Sound, top right beside the volume where the account
+may add sounds to a server, opens Phoenix's form with the server to add it
+to, chosen among those, then the file, name, emoji and volume; Edit Sound
+opens the same without the server and the file. They post `POST
+/guilds/{id}/soundboard-sounds` or `PATCH .../{sound}`, as the server's
+settings do (see [server-settings.md](server-settings.md)); the new or
+changed sound reaches the call in GUILD_SOUNDBOARD_SOUND_CREATE or _UPDATE.
+With the soundboard's volume at 0 the preview says "Increase your
+Soundboard volume setting to preview" and plays nothing.
 
 A sound played in the call, by anyone this account doesn't mute the
 soundboard of, shows over the foot of the stage for 8 s after it last
 played, as Discord's soundboard echo: its emoji and name, the faces of the
 last three who played it, and how many times, its tooltip saying who
-("Played by Ann and Bob", Discord's words); a click plays it again, where
-this account may play it. Each play counts on the same sound's echo, and
+("Played by Ann and Bob", Discord's words), then where the sound is from,
+as Discord's echo says it: "Discord Default", "This sound can be used
+anywhere."; the server's name and "This sound is from your server."; for a
+server this account isn't in, which the effect names in `source_guild_id`,
+BACKCORD asks once a call for `GET /guilds/{id}/preview`: a discoverable
+server's name and "This sound is from a discoverable server.", else
+"Private Server", "This sound is from an invite-only server.". Phoenix's
+Preview Server isn't offered. A click plays it again, where this account
+may play it. Each play counts on the same sound's echo, and
 three show at most, the oldest going. The core keeps them
 (`voice::State::echoes`), counting this account's own plays as they're
 sent and others' from VOICE_CHANNEL_EFFECT_SEND.
@@ -671,11 +692,33 @@ have come, within 10 s, and if the account may play that one there and
 isn't deafened or muted by the server, it plays it here and posts `POST
 /channels/{id}/custom-call-sounds` with one of Discord's emoji animations,
 `{"animation_type": 0, "animation_id": 10..15}`. Discord reads the sound
-from the settings and sends the others VOICE_CHANNEL_EFFECT_SEND.
+from the settings and sends the others VOICE_CHANNEL_EFFECT_SEND. The
+sound's emoji rises over the account's tile as it plays, and another's join
+sound, an effect with a sound and an animation, rises over theirs.
 
-A server's sounds in its settings aren't there yet. `plays_the_soundboard`
-and `keeps_the_soundboards_settings` check the service against the fake,
-whose sounds are `testing/fixtures`' tones.
+A voice channel's menu offers Join Without Entrance Sound where a join
+sound would play there (one for its server or every server): that join
+plays none and posts no `custom-call-sounds` (`soundboard::join_quietly`,
+which the next call's start takes).
+
+### Emoji in a call
+
+"Send an emoji", among a Discord call's controls, opens the emoji picker;
+the emoji picked goes to everyone in the call as Discord's voice channel
+effects do: `POST /channels/{id}/voice-channel-effects` with `emoji_id`
+(a custom one's) and `emoji_name`, and with Nitro `animation_type` 0 and
+one of the animations 0 to 20 at random, else 1 and 0, the standard one.
+Discord takes it only from someone in the call, not deafened or muted by
+the server, so BACKCORD sends none then. Discord sends everyone
+VOICE_CHANNEL_EFFECT_SEND with the emoji; an effect with an emoji and no
+sound is one (`soundboard::reacted`). Each emoji rises over its sender's
+tile for 3 s (`voice::State::reactions`, 24 at most); this account's own
+rises as it's sent, and the effect coming back for it is left out. The
+animation itself isn't Discord's: BACKCORD draws every one the same way.
+
+`plays_the_soundboard` (with an emoji sent in the call) and
+`keeps_the_soundboards_settings` (with plays counted) check the service
+against the fake, whose sounds are `testing/fixtures`' tones.
 
 ## Microphone
 

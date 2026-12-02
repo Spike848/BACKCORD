@@ -520,6 +520,8 @@ fn a_soundmoji_picked_goes_into_the_message() {
         picture: None,
         favorite: false,
         guild: guild.map(Into::into),
+        volume: 100,
+        added_by: None,
     };
     change(&mut app, |state| {
         state.sound_catalog = Some(Arc::from([

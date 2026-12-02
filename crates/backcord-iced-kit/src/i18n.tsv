@@ -446,6 +446,7 @@ Join muted and hang out.	Entra con il microfono silenziato e passa il tempo insi
 Join the call	Entra nella chiamata
 Join thread	Entra nel thread
 Join voice	Entra in vocale
+Join Without Entrance Sound	Entra senza suono d'ingresso
 Joining voice...	Ingresso in vocale...
 Journal	Diario
 Jump	Vai
@@ -2218,6 +2219,9 @@ No sounds match "{}".	Nessun suono corrisponde a "{}".
 Find the perfect sound	Trova il suono perfetto
 Pick an emoji for your message.	Scegli un'emoji per il tuo messaggio.
 Pick an emoji to react with.	Scegli un'emoji con cui reagire.
+Pick an emoji to send in the call.	Scegli un'emoji da mandare nella chiamata.
+Send an emoji	Manda un'emoji
+Couldn't send the emoji: {}	Impossibile mandare l'emoji: {}
 Pick an emoji for your status.	Scegli un'emoji per il tuo stato.
 8 hours	8 ore
 3 days	3 giorni
@@ -2243,6 +2247,7 @@ Cooldown until {}	In attesa fino al {}
 Since {}	Dal {}
 Transfer Boost	Trasferisci potenziamento
 Select a Server	Seleziona un server
+No Servers Available	Nessun server disponibile
 Cancel Boost Subscription	Annulla l'abbonamento al potenziamento
 Uncancel Boost Subscription	Ripristina l'abbonamento al potenziamento
 Cooldown! Boost cannot be moved for 1 day.	Attesa! Il potenziamento non può essere spostato per 1 giorno.
@@ -4111,6 +4116,12 @@ Discord voice has no sound on this system yet.	La vocale di Discord non ha ancor
 Discord call	Chiamata Discord
 Discord voice took too long to connect. Try again.	La vocale di Discord ha impiegato troppo a connettersi. Riprova.
 Discord didn't play {}: {}	Discord non ha riprodotto {}: {}
+Discord Default	Predefinito di Discord
+This sound can be used anywhere.	Questo suono può essere usato ovunque.
+This sound is from your server.	Questo suono è del tuo server.
+This sound is from a discoverable server.	Questo suono è di un server scopribile.
+This sound is from an invite-only server.	Questo suono è di un server solo su invito.
+Increase your Soundboard volume setting to preview	Alza il volume della soundboard per l'anteprima
 Couldn't change your favorite sounds: {}	Impossibile modificare i tuoi suoni preferiti: {}
 Discord doesn't let you ring {}. They'll see the call when they open the DM.	Discord non ti consente di far squillare {}. Vedrà la chiamata quando aprirà il messaggio diretto.
 Discord didn't ring them: {}	Discord non l'ha fatto squillare: {}

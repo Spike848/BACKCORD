@@ -145,7 +145,8 @@ impl App {
                 | Target::Status(at)
                 | Target::Poll(_, at)
                 | Target::Bio(at)
-                | Target::AutoStatus(at) => Place::new(shown, *at, 8.0).anchor(Anchor::Pointer),
+                | Target::AutoStatus(at)
+                | Target::VoiceEffect(at) => Place::new(shown, *at, 8.0).anchor(Anchor::Pointer),
             };
             if matches!(
                 picker.target,

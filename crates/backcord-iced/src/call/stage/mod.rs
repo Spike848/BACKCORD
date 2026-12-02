@@ -948,6 +948,11 @@ fn stage_tile(
                     Some(tile_ground(app, &person.person, person.avatar.as_deref())),
                 )
             };
+            // The emoji they sent lately rise over it.
+            let content = match reactions_over(app, person) {
+                Some(rising) => iced::widget::stack![content, rising].into(),
+                None => content,
+            };
             let marks = person_marks(app, person, video_off);
             let said = status(person);
             let note = (![
@@ -1094,6 +1099,66 @@ fn stage_tile(
             Message::Call(Event::Point(place, false)),
         )
         .into()
+}
+
+/// Whether the call offers sending emoji to everyone in it: a Discord
+/// call's, as Discord's voice channel effects.
+pub fn effects_offered(voice: &voice::State) -> bool {
+    voice
+        .room
+        .as_deref()
+        .and_then(backcord_core::discord::parse_room)
+        .is_some()
+}
+
+/// The emoji `person` sent in the call lately, and their join sound's,
+/// each rising from the foot of their tile, as Discord's voice channel
+/// effects; none while there are none.
+fn reactions_over<'a>(app: &'a App, person: &voice::Participant) -> Option<Element<'a, Message>> {
+    const SIDE: f32 = 40.0;
+    let voice = &app.client.state().voice;
+    let ctx = app.ctx();
+    let mut rising = voice
+        .reactions
+        .iter()
+        .filter(|reaction| reaction.user == person.person || reaction.user == person.id)
+        .enumerate()
+        .peekable();
+    rising.peek()?;
+    let mut layer = iced::widget::Stack::new()
+        .width(Length::Fill)
+        .height(Length::Fill);
+    for (count, reaction) in rising {
+        let picture = match &reaction.picture {
+            Some(url) => ctx.picture(url, SIDE as u32, SIDE as u32, false),
+            None => emojis::get(&reaction.emoji)
+                .and_then(|emoji| ctx.emoji_picture(emoji.as_str(), SIDE as u32)),
+        };
+        let face: Element<'a, Message> = match picture {
+            Some(picture) => crate::widgets::Pic::square(picture, SIDE).into(),
+            None => text(reaction.emoji.clone()).size(SIDE * 0.8).into(),
+        };
+        // Each a little aside from the one before, so several are seen.
+        let aside: f32 = [0.0, -48.0, 48.0, -24.0, 24.0][count % 5];
+        let placed = container(face)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::End)
+            .padding(Padding {
+                bottom: 12.0,
+                left: aside.max(0.0) * 2.0,
+                right: (-aside).max(0.0) * 2.0,
+                top: 0.0,
+            });
+        layer = layer.push(backcord_iced_kit::widgets::tile_motion::rise(
+            placed,
+            reaction.at,
+            voice::REACTION_LASTS,
+            8.0,
+        ));
+    }
+    Some(layer.into())
 }
 
 /// Someone's name on their tile, as Phoenix's: their server nickname, else
@@ -1471,6 +1536,7 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
     let rounds = 2
         + usize::from(room)
         + usize::from(voice.soundboard.is_some())
+        + usize::from(effects_offered(voice))
         + usize::from(voice.can_film)
         + usize::from(can_share(app.ctx()) || sharing)
         + 2 * usize::from(watching);
@@ -1538,6 +1604,17 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
             theme,
             when(Message::Call(Event::Open(Popup::QuickSounds))),
         )));
+    }
+    // An emoji for everyone in the call, as Discord's voice channel
+    // effects; the picker opens over the button.
+    if effects_offered(voice) {
+        controls = controls.push(controls::round_button(
+            face(Icon::Smile),
+            backcord_iced_kit::i18n::tr("Send an emoji"),
+            theme.raised,
+            theme,
+            when(Message::Call(Event::Effects)),
+        ));
     }
     // As in the dock, the camera's button opens its menu: the camera, its
     // quality, on or off.

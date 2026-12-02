@@ -243,9 +243,101 @@ impl<M> Hooks<M> for Glide {
     }
 }
 
+/// An emoji sent in a call, rising from the foot of its sender's tile
+/// to its top over `lasts` since `since`, swaying a little, as Discord's
+/// voice channel effects do; gone once it has risen. `emoji` is laid out
+/// at the foot of the room it's given.
+pub fn rise<'a, M: 'a>(
+    emoji: impl Into<Element<'a, M>>,
+    since: Instant,
+    lasts: Duration,
+    sway: f32,
+) -> Element<'a, M> {
+    Wrap::new(emoji, Rise { since, lasts, sway }).into()
+}
+
+/// How far up a rising emoji is drawn, and how far aside, at `along` of
+/// its way, from 0 to 1, in a room `height` tall.
+pub fn risen(along: f32, height: f32, sway: f32) -> Vector {
+    let along = along.clamp(0.0, 1.0);
+    let up = 1.0 - (1.0 - along) * (1.0 - along);
+    Vector::new(
+        (along * std::f32::consts::TAU).sin() * sway,
+        -up * height * 0.8,
+    )
+}
+
+struct Rise {
+    since: Instant,
+    lasts: Duration,
+    sway: f32,
+}
+
+impl Rise {
+    fn along(&self, now: Instant) -> f32 {
+        now.saturating_duration_since(self.since).as_secs_f32()
+            / self.lasts.as_secs_f32().max(0.001)
+    }
+}
+
+impl<M> Hooks<M> for Rise {
+    type State = Stateless;
+
+    fn update(
+        &mut self,
+        _state: &mut Stateless,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        _child: &mut Inner<'_, '_, M>,
+    ) {
+        // It takes no pointer or keys, only the window's redraws.
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+            && self.along(*now) < 1.0
+        {
+            shell.request_redraw();
+        }
+    }
+
+    fn interaction(
+        &self,
+        _state: &Stateless,
+        _at: At,
+        _child: mouse::Interaction,
+    ) -> mouse::Interaction {
+        mouse::Interaction::None
+    }
+
+    fn draw(
+        &self,
+        _state: &Stateless,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let along = self.along(Instant::now());
+        if along >= 1.0 {
+            return;
+        }
+        let off = risen(along, at.bounds.height, self.sway);
+        renderer.with_translation(off, |renderer| child(renderer));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_emoji_rises_from_the_foot_and_sways_back() {
+        assert_eq!(risen(0.0, 100.0, 8.0), Vector::new(0.0, 0.0));
+        let top = risen(1.0, 100.0, 8.0);
+        assert!((top.y + 80.0).abs() < 0.01 && top.x.abs() < 0.01);
+        assert!(
+            risen(0.25, 100.0, 8.0).x > 7.9,
+            "aside a quarter of the way"
+        );
+    }
 
     #[test]
     fn the_cubes_go_round_opposite_each_other_and_swap_in_half_a_turn() {

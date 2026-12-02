@@ -587,6 +587,10 @@ pub struct State {
     /// The sounds played in the call lately, the latest last, each until
     /// [`ECHO_LASTS`] after it last played.
     pub echoes: Vec<Echo>,
+    /// The emoji sent in the call lately, and join sounds' animations, the
+    /// latest last, each for [`REACTION_LASTS`] as it rises over its
+    /// sender's tile.
+    pub reactions: Vec<Reaction>,
     /// The last clip asked for in the call.
     pub clip: Option<ClipNote>,
 }
@@ -605,12 +609,55 @@ pub struct Echo {
     pub players: Vec<String>,
     pub count: u32,
     pub at: std::time::Instant,
+    /// Where the sound is from, as the echo's card says.
+    pub origin: Origin,
+}
+
+/// Where a sound played in a call is from, as Discord's soundboard echo
+/// says: Discord's own, a server this account is in, or another, which
+/// Discord previews only when it's discoverable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Discord,
+    /// One of this account's servers, by Discord id.
+    Server(String),
+    /// Another server, by Discord id, while its preview is asked for.
+    Looking(String),
+    Discoverable {
+        guild: String,
+        name: String,
+    },
+    /// Another server Discord shows nothing of: invite-only.
+    Private,
+}
+
+/// How long an emoji sent in a call rises over its sender's tile.
+pub const REACTION_LASTS: std::time::Duration = std::time::Duration::from_secs(3);
+/// The most emoji rising at once in a call.
+pub const MOST_REACTIONS: usize = 24;
+
+/// An emoji sent in the call, by Discord's voice channel effects, or a
+/// join sound's emoji as its animation plays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reaction {
+    /// Who sent it, by Discord id.
+    pub user: String,
+    /// Its Unicode emoji, or empty for a custom one's `picture`.
+    pub emoji: String,
+    pub picture: Option<String>,
+    pub at: std::time::Instant,
 }
 
 impl State {
     /// `user` played `sound` just now: its echo counts it, or a new one
     /// starts, the oldest going past [`MOST_ECHOES`].
-    pub fn echo(&mut self, sound: SoundChoice, user: &str, now: std::time::Instant) {
+    pub fn echo(
+        &mut self,
+        sound: SoundChoice,
+        origin: Origin,
+        user: &str,
+        now: std::time::Instant,
+    ) {
         self.forget_echoes(now);
         let mut echo = match self
             .echoes
@@ -628,6 +675,7 @@ impl State {
                 players: Vec::new(),
                 count: 1,
                 at: now,
+                origin,
             },
         };
         echo.players.push(user.to_owned());
@@ -636,6 +684,37 @@ impl State {
         if self.echoes.len() > MOST_ECHOES {
             self.echoes.remove(0);
         }
+    }
+
+    /// `reaction` rises over its sender's tile from now, the oldest going
+    /// past [`MOST_REACTIONS`].
+    pub fn react(&mut self, reaction: Reaction) {
+        self.forget_reactions(reaction.at);
+        self.reactions.push(reaction);
+        if self.reactions.len() > MOST_REACTIONS {
+            self.reactions.remove(0);
+        }
+    }
+
+    /// Takes away the emoji that rose for [`REACTION_LASTS`]; whether any
+    /// went.
+    pub fn forget_reactions(&mut self, now: std::time::Instant) -> bool {
+        let before = self.reactions.len();
+        self.reactions
+            .retain(|reaction| now.saturating_duration_since(reaction.at) < REACTION_LASTS);
+        self.reactions.len() != before
+    }
+
+    /// Where the sound of an echo comes from was found out.
+    pub fn found_origin(&mut self, guild: &str, origin: &Origin) -> bool {
+        let mut changed = false;
+        for echo in &mut self.echoes {
+            if echo.origin == Origin::Looking(guild.to_owned()) {
+                echo.origin = origin.clone();
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Takes away the echoes played last over [`ECHO_LASTS`] ago; whether
@@ -682,6 +761,10 @@ pub struct SoundChoice {
     pub favorite: bool,
     /// The server it's from; none for Discord's own.
     pub guild: Option<String>,
+    /// How loud it plays, from 0 to 100, as whoever added it chose.
+    pub volume: u8,
+    /// Who added it, by Discord id; none for Discord's own.
+    pub added_by: Option<String>,
 }
 
 /// `text` as the soundboard's search compares it: in lower case, its
@@ -739,6 +822,7 @@ impl Default for State {
             soundboard: None,
             played_sounds: Arc::from([]),
             echoes: Vec::new(),
+            reactions: Vec::new(),
             clip: None,
         }
     }
@@ -765,6 +849,7 @@ impl State {
         self.end_to_end = false;
         self.soundboard = None;
         self.echoes.clear();
+        self.reactions.clear();
     }
 }
 
@@ -815,6 +900,9 @@ pub enum Command {
     /// Add the soundboard sound with this id to the account's favourites,
     /// or take it out.
     FavoriteSound(String, bool),
+    /// Send this emoji to everyone in the call, as Discord's voice channel
+    /// effects: a Unicode one, or a custom one as `name:id`.
+    React(String),
     /// Watch the participant with this id's stream, beside those watched.
     Watch(String),
     /// Stop watching this participant's stream, or every one.
@@ -1211,17 +1299,19 @@ mod tests {
             picture: None,
             favorite: false,
             guild: None,
+            volume: 100,
+            added_by: None,
         };
         let mut state = State::default();
         let now = std::time::Instant::now();
-        state.echo(sound("1"), "ann", now);
-        state.echo(sound("1"), "bob", now);
-        state.echo(sound("1"), "ann", now);
+        state.echo(sound("1"), Origin::Discord, "ann", now);
+        state.echo(sound("1"), Origin::Discord, "bob", now);
+        state.echo(sound("1"), Origin::Discord, "ann", now);
         assert_eq!(state.echoes.len(), 1);
         assert_eq!(state.echoes[0].count, 3);
         assert_eq!(state.echoes[0].players, ["bob", "ann"]);
         for id in ["2", "3", "4"] {
-            state.echo(sound(id), "ann", now);
+            state.echo(sound(id), Origin::Discord, "ann", now);
         }
         let ids: Vec<_> = state
             .echoes
@@ -1243,6 +1333,8 @@ mod tests {
             picture: None,
             favorite: false,
             guild: None,
+            volume: 100,
+            added_by: None,
         };
         let matches = |query: &str| sound.matches(&search_fold(query));
         assert!(matches(""));

@@ -2091,6 +2091,8 @@ fn soundboard_open() -> (App, tempfile::TempDir) {
         picture: None,
         favorite: false,
         guild: guild.map(Into::into),
+        volume: 100,
+        added_by: None,
     };
     let groups = vec![
         voice::SoundGroup {
@@ -2604,6 +2606,56 @@ fn a_sounds_menu_offers_download_and_its_id() {
     assert_eq!(app.call.board_menu, None, "so does closing the soundboard");
 }
 
+/// The soundboard's Upload a Sound opens Phoenix's form, whose server is
+/// chosen among those this account may add sounds to: none in the
+/// preview. Never mind closes it.
+#[test]
+fn the_soundboards_upload_form_opens_and_closes() {
+    let (mut app, _folder) = soundboard_open();
+    let _ = crate::call::update(&mut app, Event::UploadSound);
+    let _ = app.sync();
+    assert!(app.client.state().call_sound.is_some());
+    assert_eq!(app.call.popup, None, "the soundboard closes for it");
+    assert!(shows(&app, "Upload a Sound") && shows(&app, "No Servers Available"));
+    assert!(shows(&app, "Sound Volume"));
+    let _ = app.update(crate::app::Message::ServerDialog(
+        crate::server_dialogs::Event::CallSound(backcord_core::application::CallSoundInput::Form(
+            backcord_core::application::SoundInput::Close,
+        )),
+    ));
+    assert!(app.client.state().call_sound.is_none());
+    assert!(!shows(&app, "Upload a Sound"));
+}
+
+/// The echo says where its sound is from, in Discord's words.
+#[test]
+fn an_echo_says_where_its_sound_is_from() {
+    let (app, _folder) = soundboard_open();
+    let origin = |origin| crate::call::popups::soundboard::origin(app.ctx(), &origin);
+    assert_eq!(
+        origin(voice::Origin::Discord),
+        Some(("Discord Default".into(), "This sound can be used anywhere."))
+    );
+    assert_eq!(
+        origin(voice::Origin::Private),
+        Some((
+            "Private Server".into(),
+            "This sound is from an invite-only server."
+        ))
+    );
+    assert_eq!(
+        origin(voice::Origin::Discoverable {
+            guild: "5".into(),
+            name: "Far Club".into(),
+        }),
+        Some((
+            "Far Club".into(),
+            "This sound is from a discoverable server."
+        ))
+    );
+    assert_eq!(origin(voice::Origin::Looking("5".into())), None);
+}
+
 /// A sound played in the call shows over the stage, as Discord's echo:
 /// its name and how many times, while its combo lasts.
 #[test]
@@ -2612,8 +2664,16 @@ fn a_sound_played_shows_for_playing_again_while_its_combo_lasts() {
     let _ = crate::call::update(&mut app, Event::Close);
     let quack = app.client.state().voice.soundboard.as_ref().unwrap()[0].sounds[1].clone();
     let now = std::time::Instant::now();
-    app.client.app.state.voice.echo(quack.clone(), "ann", now);
-    app.client.app.state.voice.echo(quack, "bob", now);
+    app.client
+        .app
+        .state
+        .voice
+        .echo(quack.clone(), voice::Origin::Discord, "ann", now);
+    app.client
+        .app
+        .state
+        .voice
+        .echo(quack, voice::Origin::Discord, "bob", now);
     assert!(shows(&app, "Quack") && shows(&app, "×2"));
     app.client
         .app

@@ -267,7 +267,7 @@ impl Picker {
                 .collect();
             let lists = &app.state.discord_emojis;
             let used = match self.target {
-                Target::React(..) => &lists.reactions,
+                Target::React(..) | Target::VoiceEffect(_) => &lists.reactions,
                 Target::Composer
                 | Target::Edit
                 | Target::Status(_)
@@ -797,6 +797,9 @@ impl<'a> View<'a> {
                     }
                     Target::React(..) => {
                         backcord_iced_kit::i18n::tr("Pick an emoji to react with.")
+                    }
+                    Target::VoiceEffect(_) => {
+                        backcord_iced_kit::i18n::tr("Pick an emoji to send in the call.")
                     }
                     Target::Status(_) => {
                         backcord_iced_kit::i18n::tr("Pick an emoji for your status.")

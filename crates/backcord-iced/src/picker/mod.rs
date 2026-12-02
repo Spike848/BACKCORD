@@ -49,6 +49,8 @@ pub enum Target {
     Bio(Point),
     /// Auto Voice Status's status, in its dialog, beside its emoji button.
     AutoStatus(Point),
+    /// An emoji for everyone in the call, beside the call's button for it.
+    VoiceEffect(Point),
 }
 
 /// The expression picker's tabs, as Discord orders them.
@@ -667,6 +669,11 @@ pub fn place_emoji(app: &mut App, target: Target, key: String) -> Task<Message> 
         }
         Target::Poll(index, _) => {
             crate::switcher::poll_draft_emoji(app, index, key);
+            app.dirty = true;
+        }
+        Target::VoiceEffect(_) => {
+            app.client
+                .dispatch(Action::Voice(backcord_core::voice::Command::React(key)));
             app.dirty = true;
         }
     }

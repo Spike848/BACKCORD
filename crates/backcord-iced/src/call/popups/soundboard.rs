@@ -322,20 +322,28 @@ fn sound_button<'a>(
     } else {
         base.into()
     };
-    let over = corner(
-        row![
-            small(
-                Icon::Volume,
-                backcord_iced_kit::i18n::t(format!("Preview {}", sound.name)),
-                theme.text,
-                lit,
-                Message::Call(Event::Preview(sound.id.clone())),
-            ),
-            star(lit),
-        ]
-        .spacing(4)
-        .into(),
-    );
+    // With the soundboard's volume at zero nothing would be heard, and
+    // the button says so, as Discord's.
+    let silent = ctx.state.soundboard_volume <= 0.0;
+    let preview = if silent {
+        small(
+            Icon::VolumeOff,
+            backcord_iced_kit::i18n::tr("Increase your Soundboard volume setting to preview")
+                .to_owned(),
+            theme.muted,
+            lit,
+            Message::Nothing,
+        )
+    } else {
+        small(
+            Icon::Volume,
+            backcord_iced_kit::i18n::t(format!("Preview {}", sound.name)),
+            theme.text,
+            lit,
+            Message::Call(Event::Preview(sound.id.clone())),
+        )
+    };
+    let over = corner(row![preview, star(lit),].spacing(4).into());
     let face = mouse_area(Hover::new(base, over))
         .on_right_press(Message::Call(Event::SoundMenu(Some(sound.id.clone()))));
     let open = ctx.call.board_menu.as_deref() == Some(sound.id.as_str());
@@ -390,6 +398,13 @@ fn sound_menu<'a>(ctx: crate::ctx::Ctx<'a>, sound: &'a voice::SoundChoice) -> El
                 )),
             ));
         }
+    }
+    if ctx.app.may_edit_sound(sound) {
+        rows = rows.push(row(
+            "Edit Sound",
+            Icon::Pencil,
+            Message::Call(Event::EditSound(sound.id.clone())),
+        ));
     }
     rows = rows.push(row(
         "Copy Sound ID",
@@ -610,16 +625,54 @@ pub(crate) fn echoes<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
             .rev()
             .map(|user| name_of(user))
             .collect();
+        let mut tip = played_by(&names);
+        if let Some((from, about)) = origin(ctx, &echo.origin) {
+            tip = format!("{tip}\n\n{from}\n{about}");
+        }
         line = line.push(
             iced::widget::tooltip(
                 pill,
-                controls::tip(theme, played_by(&names)),
+                controls::tip(theme, tip),
                 iced::widget::tooltip::Position::Top,
             )
             .gap(6),
         );
     }
     Some(line.into())
+}
+
+/// Where an echo's sound is from, as Discord's echo says it: its source's
+/// name and what that means; none while it's looked up.
+pub(crate) fn origin(
+    ctx: crate::ctx::Ctx<'_>,
+    origin: &voice::Origin,
+) -> Option<(String, &'static str)> {
+    use backcord_iced_kit::i18n::tr;
+    Some(match origin {
+        voice::Origin::Discord => (
+            tr("Discord Default").to_owned(),
+            tr("This sound can be used anywhere."),
+        ),
+        voice::Origin::Server(guild) => {
+            let place = backcord_core::discord::server_id(guild);
+            let name = ctx
+                .state
+                .servers
+                .iter()
+                .find(|server| server.id == place)
+                .map_or_else(|| guild.clone(), |server| server.name.clone());
+            (name, tr("This sound is from your server."))
+        }
+        voice::Origin::Discoverable { name, .. } => (
+            name.clone(),
+            tr("This sound is from a discoverable server."),
+        ),
+        voice::Origin::Private => (
+            tr("Private Server").to_owned(),
+            tr("This sound is from an invite-only server."),
+        ),
+        voice::Origin::Looking(_) => return None,
+    })
 }
 
 /// Who played a sound, the latest first, as Discord's echo's tooltip says
@@ -790,7 +843,7 @@ pub(super) fn soundboard<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             note: why_not(voice),
             extras: true,
             search: Some((search_field(ctx), none)),
-            corner: Some(volume_button(ctx)),
+            corner: Some(board_corner(ctx)),
         },
         |sound| Message::Call(Event::Play(sound.id.clone())),
     );
@@ -889,6 +942,27 @@ fn rail<'a>(
     .height(Length::Shrink)
     .align_x(Alignment::Center)
     .into()
+}
+
+/// The soundboard's top right: Upload a Sound, where this account may add
+/// sounds to a server, then the volume.
+fn board_corner<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    let volume = volume_button(ctx);
+    if ctx.state.preview || ctx.app.sound_servers().is_empty() {
+        return volume;
+    }
+    let upload = ctx
+        .look
+        .icon_button(
+            Icon::Plus,
+            backcord_iced_kit::i18n::tr("Upload a Sound"),
+            Message::Call(Event::UploadSound),
+        )
+        .size(30.0, 18);
+    row![upload, volume]
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// The soundboard's volume, top right: a speaker that opens its slider.

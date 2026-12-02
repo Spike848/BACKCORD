@@ -90,6 +90,20 @@ pub(crate) fn read_uses(item: &[u8]) -> Uses {
     uses
 }
 
+/// A `FrecencyItem` holding `uses`: Discord's client works its frecency and
+/// score out again from them.
+pub(crate) fn write_uses(uses: &Uses) -> Vec<u8> {
+    let mut item = Vec::new();
+    crate::settings::put_varint(&mut item, TOTAL_USES << 3);
+    crate::settings::put_varint(&mut item, u64::from(uses.total));
+    let mut packed = Vec::new();
+    for at in &uses.recent {
+        crate::settings::put_varint(&mut packed, *at);
+    }
+    crate::settings::put_bytes(&mut item, RECENT_USES, &packed);
+    item
+}
+
 /// The account's favourite emoji and the emoji it uses, in messages and in
 /// reactions, each a custom emoji's id or a Unicode emoji's Discord name, such
 /// as `skull_crossbones`; `None` for one the settings leave out, as a partial

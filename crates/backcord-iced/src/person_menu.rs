@@ -1011,6 +1011,7 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         MenuChoice::OpenInNewTab
         | MenuChoice::MarkRead
         | MenuChoice::JoinVoice
+        | MenuChoice::JoinQuietly
         | MenuChoice::OpenChat => 0,
         MenuChoice::Profile => 1,
         MenuChoice::Mention => 2,

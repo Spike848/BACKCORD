@@ -148,6 +148,7 @@ pub(super) fn live_events(
         Event::VoiceChannelEffectSend => crate::soundboard::played(data)
             .map(Live::SoundPlayed)
             .into_iter()
+            .chain(crate::soundboard::reacted(data).map(Live::VoiceEffect))
             .collect(),
         Event::GuildBanAdd | Event::GuildBanRemove => data["guild_id"]
             .as_str()

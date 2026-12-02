@@ -128,6 +128,8 @@ The call's views and what they do are in `call/`.
 - The controls under the stage, in this order: mute and
   deafen (each with its device menu), the camera (its menu, from this button
   and the one under the call alike: the camera, its quality, on or off), Go Live, the soundboard,
+  in a Discord call "Send an emoji" (`Event::Effects`, the expression
+  picker for `picker::Target::VoiceEffect`),
   Room mode's square while that's on (see [settings](settings.md)), and
   while sharing "Blur stream" (`Command::BlurStream`: the worker blurs each
   frame whole, scaled down and back up, before its preview and the
@@ -190,7 +192,12 @@ The call's views and what they do are in `call/`.
   opens its menu (`sound_menu`, under it, `Call::board_menu`); closing
   the popup closes it. The sounds played lately (`soundboard::echoes`)
   show over the foot of the stage in `call_panel`, pills of the sound,
-  its players' faces and its count, with `played_by` as their tooltip.
+  its players' faces and its count, with `played_by` as their tooltip and
+  under it where the sound is from (`soundboard::origin`).
+- The emoji sent in a call (`voice::State::reactions`) rise over their
+  sender's tile (`stage::reactions_over`), each drawn by the kit's
+  `tile_motion::rise`, which asks for redraws only while it rises; the
+  core takes each away once it has risen.
 - The soundboard (`call/popups/soundboard.rs`) lists the favourites,
   the call's server's sounds, other servers' and the defaults, two to a
   row, each played on a click, previewed from its speaker under the
@@ -204,7 +211,12 @@ The call's views and what they do are in `call/`.
   into Clear once something's typed. Enter plays the first sound listed,
   the soundboard staying open; Escape empties the search first, then
   closes the soundboard. The arrows don't step through the sounds, as
-  the expression picker's don't.
+  the expression picker's don't. Beside its volume, Upload a Sound, where
+  this account may add sounds to a server; a sound's menu has Edit Sound
+  where it may change it. Both open the core's `state.call_sound` in
+  `server_dialogs/call_sound.rs`. With the soundboard's volume at 0, a
+  sound's preview button says "Increase your Soundboard volume setting to
+  preview" and plays nothing.
 - Someone's voice menu (`menus.rs` with the person's choices) has their
   user and stream volumes above its rows, which keep the core's order
   (the person menu's sorts them), and checkboxes for muting them

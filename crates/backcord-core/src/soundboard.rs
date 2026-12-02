@@ -162,6 +162,13 @@ impl Soundboard {
         }
     }
 
+    /// This account played the sound `id` just now: it counts for the
+    /// suggestions at once, before Discord's settings bring the count back.
+    pub(crate) fn counted(&mut self, id: &str, now_ms: u64) {
+        backcord_discord::soundboard::count_play(&mut self.played, id, now_ms);
+        self.shown = None;
+    }
+
     /// The sounds played most lately, the most first, by id.
     pub(crate) fn suggested(&self, now_ms: u64) -> Arc<[String]> {
         ranked(&self.played, now_ms).into()
@@ -452,6 +459,46 @@ pub fn join_sound<'a>(snapshot: &'a Snapshot, guild: &str) -> Option<&'a JoinSou
     })
 }
 
+/// The voice channel, by Discord id, to join next without the join sound:
+/// Join Without Entrance Sound, which the next call takes, whichever it is.
+static QUIET_JOIN: Mutex<Option<String>> = Mutex::new(None);
+
+/// The next call into `channel` plays no join sound.
+pub fn join_quietly(channel: &str) {
+    *QUIET_JOIN.lock().unwrap() = Some(channel.to_owned());
+}
+
+/// Whether the call into `channel` starting now was joined without its
+/// join sound; it asks once.
+pub(crate) fn joined_quietly(channel: &str) -> bool {
+    QUIET_JOIN.lock().unwrap().take().as_deref() == Some(channel)
+}
+
+/// Where a sound of the server `guild` is from, none for Discord's own,
+/// as far as this account knows without asking.
+pub(crate) fn origin(snapshot: &Snapshot, guild: Option<&str>) -> crate::voice::Origin {
+    use crate::voice::Origin;
+    match guild {
+        None => Origin::Discord,
+        Some(guild) if snapshot.servers.iter().any(|server| server.id == guild) => {
+            Origin::Server(guild.to_owned())
+        }
+        Some(guild) => Origin::Looking(guild.to_owned()),
+    }
+}
+
+/// Where a sound of a server this account isn't in is from: Discord shows
+/// a discoverable server's preview, and nothing of an invite-only one.
+pub(crate) async fn look_up_origin(discord: &Discord, guild: &str) -> crate::voice::Origin {
+    match discord.guild_preview(guild).await {
+        Ok(preview) if preview.discoverable => crate::voice::Origin::Discoverable {
+            guild: guild.to_owned(),
+            name: preview.name,
+        },
+        _ => crate::voice::Origin::Private,
+    }
+}
+
 /// Whether this account has Nitro, which plays any of its servers' sounds.
 pub(crate) fn nitro(snapshot: &Snapshot) -> bool {
     snapshot
@@ -507,6 +554,8 @@ fn choice(sound: &Sound, favorite: bool) -> SoundChoice {
         picture,
         favorite,
         guild: sound.guild.clone(),
+        volume: (sound.volume * 100.0).round() as u8,
+        added_by: sound.user.clone(),
     }
 }
 
@@ -633,6 +682,7 @@ mod tests {
             emoji_id: None,
             emoji_name: None,
             available,
+            user: None,
         };
         let without = Allowed { everywhere: false };
         let with = Allowed { everywhere: true };

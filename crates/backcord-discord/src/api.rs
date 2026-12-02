@@ -3504,6 +3504,29 @@ impl Api {
             .await
     }
 
+    /// Sends an emoji to everyone in the call `channel`, which this account
+    /// is in, unmuted by the server and undeafened: Discord sends them
+    /// VOICE_CHANNEL_EFFECT_SEND. `animation_type` is 0 for Nitro's, whose
+    /// `animation_id` picks one of 0 to 20, or 1 for the standard one.
+    pub async fn voice_channel_effect(
+        &self,
+        channel: &str,
+        emoji_id: Option<&str>,
+        emoji_name: &str,
+        animation_type: u32,
+        animation_id: u32,
+    ) -> Result<()> {
+        let path = format!("/channels/{channel}/voice-channel-effects");
+        let body = json!({
+            "emoji_id": emoji_id,
+            "emoji_name": emoji_name,
+            "animation_type": animation_type,
+            "animation_id": animation_id,
+        });
+        self.empty(with_json(self.request(Method::POST, &path), &body))
+            .await
+    }
+
     /// Downloads a file from Discord's CDN or media proxy, or the test
     /// server, refusing anything over `limit` bytes. It waits its turn among
     /// [`DOWNLOADS`].

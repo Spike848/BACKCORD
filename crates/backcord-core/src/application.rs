@@ -24,6 +24,7 @@ mod aside;
 mod badge_directory;
 mod bookmarks;
 mod browse;
+mod call_sound;
 mod calls;
 mod channel_settings;
 mod chat_export;
@@ -86,6 +87,7 @@ pub use arrange::{Landing, MoveSync, ReorderAsk, ReorderRefusal};
 pub use badge_directory::{BadgeDirectory, BadgesOpen};
 pub use bookmarks::Bookmarks;
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
+pub use call_sound::{CallSound, CallSoundInput};
 pub use channel_settings::{
     BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm,
     OverwriteRules, OverwriteState, Overwrites, USER_LIMIT_MOST, channel_groups,
@@ -776,6 +778,8 @@ pub struct AppState {
     pub join_sounds: Vec<JoinSound>,
     /// Every sound a join sound may be, once Settings asked for them.
     pub sound_catalog: Option<Arc<[voice::SoundGroup]>>,
+    /// Upload a Sound or Edit Sound, opened from the call's soundboard.
+    pub call_sound: Option<CallSound>,
     /// A Discord account is linked on this device, whether or not it's
     /// connected, and linking one, while that's under way.
     pub discord_linked: bool,
@@ -2325,6 +2329,9 @@ pub enum Action {
     Logout,
     Preview,
     RequestJoinVoice(String),
+    /// Join a voice channel without the join sound this time: Join
+    /// Without Entrance Sound.
+    JoinVoiceQuietly(String),
     /// Join a room's call with the camera on, as Discord's video call button does.
     StartVideoCall(String),
     /// Go back to the conversation visited before this one, as Discord's
@@ -2847,6 +2854,8 @@ pub enum Action {
     Community(CommunityInput),
     /// Something done on Soundboard in a server's settings.
     Sounds(SoundInput),
+    /// Something done in the call soundboard's Upload a Sound or Edit Sound.
+    CallSound(CallSoundInput),
     /// Something done on Review Applications in a server's settings.
     Applications(ApplicationInput),
     /// Something done on Bans in a server's settings.
@@ -4801,6 +4810,13 @@ impl Application {
             Action::Logout => self.logout(),
             Action::Preview => self.start_preview(),
             Action::RequestJoinVoice(id) => self.request_join_voice(id),
+            Action::JoinVoiceQuietly(id) => {
+                #[cfg(feature = "discord")]
+                if let Some((_, channel)) = discord::parse_room(&id) {
+                    crate::soundboard::join_quietly(channel);
+                }
+                self.request_join_voice(id)
+            }
             Action::StartVideoCall(id) => self.request_video_call(id),
             Action::NavigateBack => self.walk_history(true),
             Action::NavigateForward => self.walk_history(false),
@@ -5196,6 +5212,7 @@ impl Application {
             Action::Webhooks(input) => self.webhook_input(input),
             Action::Community(input) => self.community_input(input),
             Action::Sounds(input) => self.sound_input(input),
+            Action::CallSound(input) => self.call_sound_input(input),
             Action::Applications(input) => self.application_input(input),
             Action::Bans(input) => self.ban_input(input),
             Action::Automod(input) => self.automod_input(input),
@@ -6301,7 +6318,10 @@ impl Application {
             Event::ChannelWebhooksLoaded { room, result } => {
                 self.channel_webhooks_loaded(&room, result);
             }
-            Event::SoundsLoaded { server, result } => self.sounds_loaded(server, result),
+            Event::SoundsLoaded { server, result } => {
+                self.call_sound_loaded(&server, &result);
+                self.sounds_loaded(server, result);
+            }
             Event::ApplicationsLoaded {
                 server,
                 status,
