@@ -470,43 +470,20 @@ pub fn clip_viewer(app: &App) -> Option<Element<'_, Message>> {
     let screen = mouse_area(screen.width(size.width).height(size.height))
         .on_press(Message::Clip(crate::playback::Clip::Toggle))
         .interaction(iced::mouse::Interaction::Pointer);
-    let message = app.client.state().message(&video.item);
-    let attachment = message.and_then(|message| message.attachments.get(video.index));
-    // A YouTube card's video goes by its title, and opens in the browser
-    // rather than saving.
-    let card = message.zip(attachment).and_then(|(message, attachment)| {
-        let backcord_core::chat::Placement::Embed(place) = attachment.placement else {
-            return None;
-        };
-        message.embeds.get(place).filter(|embed| embed.video)
-    });
-    // A right click offers what the message's menu does for a video, or
-    // for a card's picture.
+    // A right click offers what the message's menu does for a video.
     let (item, index) = (video.item.clone(), video.index);
-    let own = card.is_none();
     let screen = crate::widgets::RightPress::new(screen, move |_| {
-        Message::Image(crate::image_viewer::Event::Menu(item.clone(), index, own))
+        Message::Image(crate::image_viewer::Event::Menu(item.clone(), index, true))
     });
-    let name = match card {
-        Some(card) => card.title.clone(),
-        None => attachment
-            .map(|attachment| attachment.name.clone())
-            .unwrap_or_default(),
-    };
+    let name = app
+        .client
+        .state()
+        .message(&video.item)
+        .and_then(|message| message.attachments.get(video.index))
+        .map(|attachment| attachment.name.clone())
+        .unwrap_or_default();
     let mut buttons: Vec<Element<'_, Message>> = Vec::new();
-    if let Some(card) = card {
-        buttons.push(
-            app.look()
-                .face_button(
-                    app.look().glyph(Icon::Link, 20, Color::WHITE),
-                    32.0,
-                    backcord_iced_kit::i18n::tr("Open in Browser"),
-                    Message::Link(card.url.clone(), iced::Point::ORIGIN),
-                )
-                .below()
-                .into(),
-        );
-    } else if !app.client.state().preview {
+    if !app.client.state().preview {
         buttons.push(
             app.look()
                 .face_button(

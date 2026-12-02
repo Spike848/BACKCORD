@@ -146,6 +146,7 @@ mod updates;
 mod uploads;
 mod video;
 mod voice_note;
+mod web_video;
 use backcord_iced_kit::viewer;
 use backcord_iced_kit::widgets;
 mod window_bar;
@@ -168,7 +169,8 @@ use crate::{app::App, client::Client};
 pub use backcord_iced_kit::i18n::tr;
 pub use desktop::{
     Desktop, Drag, Heard, Notifier, Offered, PasteReader, PointerAt, Tell, Toggled, Tray,
-    TrayChoice, TrayShown, TrayStatus, UpdateChoices, UpdateStatus, Updates, UpdatesShown,
+    TrayChoice, TrayShown, TrayStatus, UpdateChoices, UpdateStatus, Updates, UpdatesShown, WebPage,
+    WebPlace,
 };
 /// The window the desktop's parts act on, by its handles.
 pub use iced::window::Window;

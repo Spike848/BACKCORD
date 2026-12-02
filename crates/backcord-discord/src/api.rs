@@ -264,68 +264,6 @@ fn content_range(value: &str) -> Option<(u64, Option<u64>)> {
     Some((start, size))
 }
 
-/// The Range header asking for a file's bytes from `from`, up to `to`
-/// when given.
-pub(crate) fn range(from: u64, to: Option<u64>) -> String {
-    match to {
-        Some(to) => format!("bytes={from}-{}", to.saturating_sub(1)),
-        None => format!("bytes={from}-"),
-    }
-}
-
-/// The bytes a ranged request's `response` brings, from where it says they
-/// start: the whole file when the server sent it in place of the part.
-/// Refuses a file over `limit` bytes, and gives up when nothing comes for
-/// `stall`.
-pub(crate) fn file_part(
-    response: Response,
-    limit: u64,
-    stall: std::time::Duration,
-) -> Result<
-    FilePart<
-        impl futures_util::Stream<Item = Result<impl std::ops::Deref<Target = [u8]> + Send + use<>>>
-        + Send
-        + Unpin
-        + use<>,
-    >,
-> {
-    let (start, size) = if response.status() == StatusCode::PARTIAL_CONTENT {
-        response
-            .headers()
-            .get(header::CONTENT_RANGE)
-            .and_then(|value| content_range(value.to_str().ok()?))
-            .context("the server sent part of the file without saying which")?
-    } else {
-        (0, response.content_length())
-    };
-    if size.is_some_and(|size| size > limit) {
-        return Err(TooLarge.into());
-    }
-    let chunks = futures_util::stream::unfold(Some((response, start)), move |state| async move {
-        let (mut response, at) = state?;
-        match tokio::time::timeout(stall, response.chunk()).await {
-            Err(_) => Some((Err(Stalled.into()), None)),
-            Ok(Err(error)) => Some((
-                Err(anyhow::Error::new(error).context("the download stopped")),
-                None,
-            )),
-            Ok(Ok(None)) => None,
-            Ok(Ok(Some(chunk))) => {
-                let at = at + chunk.len() as u64;
-                if at > limit {
-                    return Some((Err(TooLarge.into()), None));
-                }
-                Some((Ok(chunk), Some((response, at))))
-            }
-        }
-    });
-    Ok(FilePart {
-        start,
-        size,
-        chunks: Box::pin(chunks),
-    })
-}
-
 /// A download larger than it was allowed to be.
 #[derive(Debug)]
 pub struct TooLarge;
@@ -3568,10 +3506,50 @@ impl Api {
         >,
     > {
         allowed(url)?;
+        let range = match to {
+            Some(to) => format!("bytes={from}-{}", to.saturating_sub(1)),
+            None => format!("bytes={from}-"),
+        };
         let response = self
-            .send_file(self.http.get(url).header(header::RANGE, range(from, to)))
+            .send_file(self.http.get(url).header(header::RANGE, range))
             .await?;
-        file_part(response, limit, self.stall)
+        let (start, size) = if response.status() == StatusCode::PARTIAL_CONTENT {
+            response
+                .headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|value| content_range(value.to_str().ok()?))
+                .context("Discord sent part of the file without saying which")?
+        } else {
+            (0, response.content_length())
+        };
+        if size.is_some_and(|size| size > limit) {
+            return Err(TooLarge.into());
+        }
+        let stall = self.stall;
+        let chunks =
+            futures_util::stream::unfold(Some((response, start)), move |state| async move {
+                let (mut response, at) = state?;
+                match tokio::time::timeout(stall, response.chunk()).await {
+                    Err(_) => Some((Err(Stalled.into()), None)),
+                    Ok(Err(error)) => Some((
+                        Err(anyhow::Error::new(error).context("the download stopped")),
+                        None,
+                    )),
+                    Ok(Ok(None)) => None,
+                    Ok(Ok(Some(chunk))) => {
+                        let at = at + chunk.len() as u64;
+                        if at > limit {
+                            return Some((Err(TooLarge.into()), None));
+                        }
+                        Some((Ok(chunk), Some((response, at))))
+                    }
+                }
+            });
+        Ok(FilePart {
+            start,
+            size,
+            chunks: Box::pin(chunks),
+        })
     }
 
     /// Asks for a file, giving up if Discord doesn't answer within [`STALL`].

@@ -114,6 +114,8 @@ pub enum Message {
     Voice(crate::playback::Event),
     /// A video's cell asked for something.
     Clip(crate::playback::Clip),
+    /// A card's site video playing in its place (`web_video.rs`).
+    WebVideo(crate::web_video::Event),
     /// An app's select menu: opened, an option toggled, searched, closed.
     BotSelect(crate::bot_select::Event),
     /// Something done on a role's or a mutual server's card (`info_cards.rs`).

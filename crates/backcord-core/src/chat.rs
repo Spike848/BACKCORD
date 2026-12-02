@@ -3135,9 +3135,7 @@ pub enum Command {
     },
     /// Play an attachment's video where its poster shows, at most `width`
     /// by `height` pixels, on `speakers`, stopping any other; it goes as
-    /// [`Event::Video`]. With `youtube`, the attachment is the poster of
-    /// that YouTube video's card, which yt-dlp finds the file of
-    /// ([`crate::youtube`]).
+    /// [`Event::Video`].
     PlayVideo {
         room: String,
         item: String,
@@ -3145,7 +3143,6 @@ pub enum Command {
         width: u32,
         height: u32,
         speakers: Option<String>,
-        youtube: Option<crate::youtube::YouTube>,
     },
     /// Control the video playing.
     Video(VideoCommand),

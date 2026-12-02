@@ -58,6 +58,9 @@ pub struct Playback {
     pub clip_full: bool,
     pub clip_cell: (u32, u32),
     pub clip_volume: u8,
+    /// A card's YouTube, TikTok or Instagram video playing in its place
+    /// (`web_video.rs`).
+    pub web: Option<crate::web_video::Playing>,
 }
 
 /// What a voice message's card asks for.
@@ -288,6 +291,8 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
     let video = app.client.state().video.as_ref();
     match clip {
         Clip::Play(item, index, size) => {
+            // One plays at a time.
+            crate::web_video::close(app);
             // In the window's pixels.
             let scale = app.device_scale();
             let pixels = |side: f32| ((side * scale).round() as u32).max(1);
@@ -861,14 +866,14 @@ pub fn clip_cell<'a>(
         if let Some(why) = failed {
             layers = layers.push(
                 container(
-                    // A long one, such as how to get yt-dlp, wraps.
                     container(
                         text(backcord_iced_kit::i18n::t(why))
                             .size(14)
                             .color(Color::WHITE)
-                            .wrapping(text::Wrapping::WordOrGlyph),
+                            .wrapping(text::Wrapping::None),
                     )
-                    .padding([5, 10])
+                    .padding([0, 10])
+                    .height(28)
                     .align_y(Alignment::Center)
                     .clip(true)
                     .style(|_| rounded(CLIP_SHADE, 6)),

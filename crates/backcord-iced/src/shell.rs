@@ -258,7 +258,11 @@ impl App {
                 }
                 Task::none()
             }
-            Event::Placed(id) => Task::batch([Self::read_monitor_scale(id), Self::read_place(id)]),
+            Event::Placed(id) => Task::batch([
+                Self::read_monitor_scale(id),
+                Self::read_place(id),
+                crate::web_video::placed(self),
+            ]),
             Event::At(id, at) => {
                 // None while it's maximized, minimized or full screen: the
                 // place it goes back to stands.
@@ -681,6 +685,8 @@ impl App {
     fn forget_window(&mut self, keep: crate::app::Keep) -> Task<Message> {
         use crate::slot::Why;
         self.focus_changed(false);
+        // Its web view is a window inside this one.
+        crate::web_video::close(self);
         // The next window's timeline starts at its end: where this one was
         // read is kept for it.
         self.timeline.left_at = crate::timeline::scroll::reading(self);

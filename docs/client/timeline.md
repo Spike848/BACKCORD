@@ -112,18 +112,35 @@ slash command, where one may write, is written in the composer
   star in its top left (iced's `hover`, so pointing at it costs no
   message) that adds it to the favourite GIFs or takes it out, asking for
   them as the pointer comes onto it. A link preview's pictures have
-  neither; a video's poster there that doesn't play here shows
-  a play mark and opens the video's page. A YouTube video's plays in its
-  place as a message's video does (below), while Settings' Play YouTube
-  videos in BACKCORD is on, from the time its link, or a link to it in the
-  message, gives (`t=`, `start=`): `youtube.rs` in the core asks yt-dlp
-  (`-f` one file with pictures and sound, MP4 first, at most 720 lines;
-  `-g` its address) for the page built from the video's checked id, and
-  BACKCORD's own HTTP client (`backcord_discord::web`, no Discord cookies)
-  downloads it in ranges as an attachment's. Open in Browser sits in its
-  top right while the message is pointed at or it can't play, and full
-  screen, under its title, in place of Save. Without yt-dlp it says how to
-  get it. A thumbnail beside a card's
+  neither; a video's poster there that doesn't play here shows a play mark
+  and opens the video's page. A YouTube, TikTok or Instagram video's
+  plays in its place instead, as in Discord's app, while Settings' Play
+  videos in messages is on and the desktop has a web view (Windows'
+  WebView2; elsewhere its page opens in the browser): `web_video.rs` puts
+  a black spot of the poster's size in its place and the desktop's web
+  view over it (`Desktop::open_web_video`), showing a page of BACKCORD's
+  own that frames the site's embedded player
+  (`backcord_core::web_video`: `youtube.com/embed/ID?autoplay=1&start=S`,
+  `tiktok.com/player/v1/ID?autoplay=1`, `instagram.com/p|reel/ID/embed/`),
+  with the site's own controls and sound, from the time the card's link,
+  or a link to the same video in the message, gives (`t=`, `start=`).
+  The player's address is built from the video's checked id only; a
+  short link (`vm.tiktok.com`, `tiktok.com/t/`) names no video and opens
+  in the browser. One plays at a time, a message's own video too. The
+  root view (`web_video::host`) finds the spot as each event and frame
+  comes, through the overlay pass, the only one told where a widget is
+  in the window under the lists' scrolling, and moves the web view with
+  it, cut to the part of it the list shows; it hides the web view while
+  the spot is out of view or a layer that floats opens over the window
+  (a menu, a dialog, Settings), and lets it go when the room changes,
+  the message goes, the setting is turned off, the window is minimized
+  or closed. On Windows the web view is in a borderless window BACKCORD's
+  owns (`src/web_video.rs`), not a child: the window's GPU surface is
+  drawn over its children. It moves with BACKCORD's window (a hook on its
+  moves), never takes the focus, keeps its data in the data folder's
+  `cache/webview`, apart from the browser's, opens only BACKCORD's page
+  and sends any other page the player opens to the browser; the page's
+  full screen fills BACKCORD's window. A thumbnail beside a card's
   text is pressed as a gallery's picture is (`attachments::pressed`). A
   picture's see-through parts show what is behind it, as Discord's do: its
   box's ground shows only in its place while it comes. A larger picture is

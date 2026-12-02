@@ -311,7 +311,6 @@ impl App {
         backcord_core::room::set_on(layout.prefs.room_mode.unwrap_or(false));
         crate::settings::auto_delete(&layout.prefs);
         crate::settings::auto_bump(&layout.prefs);
-        crate::settings::yt_dlp(&layout.prefs);
         crate::settings::custom_activity(&layout.prefs);
         // The proxy and encrypted DNS Security set, before anything connects.
         let (proxy, dns) = crate::settings::network(&layout.prefs);
@@ -474,6 +473,7 @@ impl App {
             self.focus_backstop(top);
         }
         self.follow_popups();
+        crate::web_video::follow(self);
         // The bar comes and goes with full screen, and the room under it
         // with it.
         crate::window_bar::fit_window(self);
@@ -608,6 +608,7 @@ impl App {
             Message::Poll(event) => crate::polls::update(self, event),
             Message::Voice(event) => crate::playback::voice_event(self, event),
             Message::Clip(clip) => crate::playback::clip_event(self, clip),
+            Message::WebVideo(event) => crate::web_video::update(self, event),
             Message::Image(event) => self.image_event(event),
             Message::Icon(event) => self.icon_event(event),
             Message::FolderColour(event) => self.folder_colour_event(event),
