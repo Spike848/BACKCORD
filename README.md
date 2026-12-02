@@ -53,6 +53,17 @@ cifrata.
 - I canali vocali creati o eliminati compaiono subito, con chi c'è dentro.
 - **Schermo intero della chiamata** con i controlli di Discord che appaiono quando muovi il mouse.
 - **Stream Proof** nella barra del titolo.
+- **Scorciatoia per Stream Proof**: "Attiva/disattiva Stream Proof" in Impostazioni → Scorciatoie lo accende e lo spegne, in chiamata o fuori, come "Modalità streamer" su Discord.
+- **Go Live con due opzioni nuove** nell'ingranaggio:
+  - **"Avvisa gli amici nel server"**: solo in una chiamata di server, manda l'avviso appena parte la diretta; resta scelto per la sessione, anche per la scorciatoia della condivisione schermo;
+  - **"Nascondi anteprima dello stream"**, anche in Voce e video → **"Mostra anteprime dello stream"**, sincronizzato con Discord: finché è attivo le anteprime della diretta non vengono caricate.
+- **Soundboard come su Discord Phoenix**:
+  - il pulsante apre i **Suoni suggeriti** (quelli che usi di più, poi i preferiti) con **"Vedi tutti"** per la soundboard intera;
+  - tasto destro su un suono: **Scarica suono**, **Copia ID suono** e, con Nitro, **Imposta come suono d'ingresso** (globale o del server);
+  - un suono riprodotto in chiamata compare sopra lo stage per 8 secondi, con chi l'ha suonato ("Riprodotto da …") e quante volte (**×N**); un clic lo fa ripartire.
+- **Clip** (spente di base, Impostazioni → Clip): salvano gli ultimi 30 secondi – 2 minuti della diretta che condividi o guardi, con **Alt+C** o il pulsante della chiamata, in un MP4 con l'audio della diretta ma senza le voci della chiamata. "Condividi clip" la allega a un messaggio; la **galleria** elenca, condivide ed elimina le clip salvate.
+- **Overlay di gioco** (spento di base, Impostazioni → Overlay di gioco): durante le chiamate una finestra trasparente sempre in primo piano mostra chi c'è e chi parla e le notifiche dei messaggi, con angolo, opacità e le opzioni del widget voce di Discord; scorciatoie per mostrarlo/nasconderlo e per sbloccarlo. Funziona sopra i giochi in finestra o senza bordi, non a schermo intero esclusivo.
+- **Attività nei canali vocali**: le Attività in corso compaiono sotto il canale con icona, nome e quante persone ci sono; **"Partecipa all'attività"** apre il canale su Discord nel browser (BACKCORD non può eseguirle).
 
 **Chat**
 - **Messaggi salvati** (segnalibri) nell'inbox, sincronizzati con Discord.
@@ -84,6 +95,13 @@ cifrata.
 - **"Fidati dei link di questo dominio"** nell'avviso dei link.
 - Conferma prima di **"Segna tutto come letto"**.
 - **Notifiche delle reazioni** ai tuoi messaggi: Tutte, Solo DM o Mai.
+- **Soundmoji nei messaggi**: appaiono come menzione del suono e si riproducono con un clic, al **volume Soundmoji** (in Voce e video, sincronizzato con Discord); il selettore ha la scheda **Soundmoji** per inserirli.
+- **Controllo ortografico**: sottolinea le parole sbagliate (correttore di sistema di Windows), col tasto destro suggerimenti, **"Aggiungi al dizionario"** e le lingue (italiano, inglese); anche in Impostazioni → Messaggi.
+- **Navigazione completa da tastiera** con le scorciatoie di Discord: Alt+Su/Giù tra i canali, Alt+Maiusc tra i non letti, Ctrl+Alt tra i server, Ctrl+Maiusc+Alt tra le menzioni, Esc e Maiusc+Esc per segnare come letto, Ctrl+I inbox, Ctrl+P, Ctrl+E e altre; **Ctrl+/** mostra l'elenco delle scorciatoie. Nota: dal compositore ai messaggi ora si passa con **Maiusc+Tab**.
+- **Filtri delle menzioni** nell'inbox: menzioni @everyone, menzioni dei ruoli, tutti i server (ricordati); **segna come letta la prima** anche con Ctrl+Maiusc+E.
+- **Sticker suggeriti** mentre scrivi :parola, con l'impostazione di Discord "Mostra gli sticker nei risultati del completamento automatico" in Impostazioni → Chat; sceglierne uno lo invia subito.
+- **"Vuoi creare un thread?"**: rispondendo a una catena di quattro o più risposte Discord propone di seguirla in un thread, con "Crea thread".
+- **Alt+R** registra un messaggio vocale; premuto di nuovo lo ferma.
 
 **Server e canali**
 - **Impostazioni dei canali vocali**: limite utenti, bitrate, regione e qualità video.
@@ -104,6 +122,24 @@ cifrata.
 - **Avvisi di attività sospetta** (raid) e il loro canale.
 - **Candidature per entrare**: approva o rifiuta.
 - Durata di archiviazione predefinita dei thread.
+- **Impostazioni di notifica del server complete**, come su Discord: silenzia, i quattro livelli con "@menzioni + non letti", sopprimi evidenziazioni, silenzia nuovi eventi, notifiche push su mobile e gli interruttori per sopprimere @everyone e ruoli, più le **eccezioni** per canale o categoria (aggiungi, cambia, rimuovi).
+- **Inviti e Integrazioni** nelle impostazioni del canale: elenca e revoca gli inviti del canale; i suoi webhook.
+- **Invita un ospite** in un canale vocale dalla finestra degli inviti.
+- **Community, Onboarding, Schermata di benvenuto, Modello del server e Widget** nelle impostazioni del server:
+  - attiva la Community con i suoi tre passi, poi la panoramica con la lingua principale e "Disattiva Community";
+  - canali predefiniti e domande dell'onboarding, con canali e ruoli delle risposte;
+  - descrizione e fino a cinque canali della schermata di benvenuto;
+  - modello del server: crea, sincronizza, rinomina, elimina e copia il link discord.new;
+  - widget del server e canale degli inviti.
+- **Guida del server** sopra "Canali e ruoli" nei server che ce l'hanno: i compiti e le pagine aprono i loro canali.
+- **Ritira la candidatura** ancora in revisione.
+- **Eventi**:
+  - per quelli ricorrenti, "Interessato" e "Segna come non interessato" valgono per **solo questo evento o tutta la serie**;
+  - chi organizza vede **"Avvia evento"** nella lista dei canali da 15 minuti prima dell'inizio;
+  - uscendo dal canale di un proprio evento in corso, chiede se **terminare anche l'evento**;
+  - notifica quando inizia un evento che ti interessa.
+- **Stili dei ruoli**: **sfumatura** e **olografico** (dove il server li ha), anche nei nomi in chat; avviso quando un ruolo ha **permessi pericolosi**.
+- **Ruoli collegati**: la scheda Collegamenti di un ruolo mostra i requisiti dei Linked Roles e li cancella con "Cancella tutto".
 
 **App e utente**
 - **Privacy e sicurezza**:
@@ -124,6 +160,11 @@ cifrata.
 - **Rispondi allo stato** di un amico dal suo profilo.
 - Impostazioni → Avanzate: apri le cartelle dei **dati**, della **cache** e dei **log**.
 - Nuovi temi e ritocchi: sfocatura della scheda profilo, angolo della chiamata arrotondato, icone e angoli della finestra.
+- **Pagina Lingua**: English o Italiano; finché non scegli, segue la lingua del sistema.
+- **Link d'invito per i gruppi DM**: "Oppure invia un link d'invito" (valido un giorno) quando aggiungi amici.
+- **Pulisci i gruppi DM inattivi** dall'intestazione dei messaggi diretti: esci in un colpo dai gruppi fermi da circa sei mesi.
+- **Rinomina le chiavi di sicurezza** in Password e sicurezza.
+- **Approva un accesso** incollando il link del codice QR mostrato da un altro dispositivo.
 
 ## Cosa fa
 
