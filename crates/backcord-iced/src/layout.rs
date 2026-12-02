@@ -398,6 +398,10 @@ pub struct Prefs {
     pub auto_bump: Option<bool>,
     pub auto_bump_channel: Option<String>,
     pub auto_bump_last: Option<u64>,
+    /// YouTube videos play in their cards (on unless turned off), through
+    /// yt-dlp where this says, else found beside BACKCORD or on the PATH.
+    pub youtube_player: Option<bool>,
+    pub yt_dlp: Option<String>,
     /// Message Link Previews: a card of each Discord message a message
     /// links to under it (on unless turned off).
     pub message_link_previews: Option<bool>,

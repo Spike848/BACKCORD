@@ -795,14 +795,14 @@ pub fn clip_cell<'a>(
         if let Some(why) = failed {
             layers = layers.push(
                 container(
+                    // A long one, such as how to get yt-dlp, wraps.
                     container(
                         text(backcord_iced_kit::i18n::t(why))
                             .size(14)
                             .color(Color::WHITE)
-                            .wrapping(text::Wrapping::None),
+                            .wrapping(text::Wrapping::WordOrGlyph),
                     )
-                    .padding([0, 10])
-                    .height(28)
+                    .padding([5, 10])
                     .align_y(Alignment::Center)
                     .clip(true)
                     .style(|_| rounded(CLIP_SHADE, 6)),

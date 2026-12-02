@@ -364,6 +364,86 @@ fn a_video_links_poster_opens_the_videos_page() {
     );
 }
 
+#[test]
+fn a_youtube_cards_poster_plays_the_video_in_place() {
+    use crate::app::Message;
+    let (mut app, _folder) = preview();
+    signed_in(&mut app);
+    let page = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+    let mut poster = picture_at("hqdefault.jpg", 200, Placement::Embed(0), true);
+    poster.image = false;
+    poster.preview = Some(Arc::new(Picture {
+        width: 200,
+        height: 200,
+        rgba: Pixels::new(200, 200, vec![128; 200 * 200 * 4]),
+        ..Default::default()
+    }));
+    only(
+        &mut app,
+        ChatMessage {
+            body: "Look https://youtu.be/dQw4w9WgXcQ?t=42".into(),
+            embeds: vec![backcord_core::chat::Embed {
+                provider: "YouTube".into(),
+                title: "A video".into(),
+                url: page.into(),
+                video: true,
+                ..Default::default()
+            }],
+            attachments: vec![poster],
+            ..Default::default()
+        },
+    );
+    let at = bounds_of(&app, "SPOILER").center();
+    let uncovered = clicked(&app, at, iced::mouse::Button::Left);
+    apply(&mut app, uncovered);
+    let pressed = clicked(&app, at, iced::mouse::Button::Left);
+    assert!(
+        !pressed
+            .iter()
+            .any(|message| matches!(message, Message::Link(..))),
+        "it doesn't open the browser"
+    );
+    app.client.sent.clear();
+    apply(&mut app, pressed);
+    assert!(
+        app.client.sent.iter().any(|command| matches!(
+            command,
+            backcord_core::chat::Command::PlayVideo { index: 0, youtube: Some(youtube), .. }
+                if youtube.id == "dQw4w9WgXcQ" && youtube.start_ms == 42_000
+        )),
+        "it plays in place, from the link's time"
+    );
+    // Without yt-dlp, it says how to get it.
+    change(&mut app, |state| {
+        state.video = Some(backcord_core::chat::Video {
+            room: String::new(),
+            item: "i0".into(),
+            index: 0,
+            frames: None,
+            duration_ms: None,
+            size: None,
+            loading: false,
+            playing: false,
+            ended: false,
+            sound: false,
+            muted: false,
+            volume: 1.0,
+            error: Some(backcord_core::youtube::MISSING.into()),
+        });
+    });
+    assert!(shows(&app, backcord_core::youtube::MISSING));
+    // Turned off, it opens the video's page as before.
+    app.layout.prefs.youtube_player = Some(false);
+    change(&mut app, |state| state.video = None);
+    let opened = clicked(&app, at, iced::mouse::Button::Left);
+    assert!(
+        opened
+            .iter()
+            .any(|message| matches!(message, Message::Link(link, _) if link == page)),
+        "its page"
+    );
+}
+
 /// The open room holding Sam's message "Look" with a 200 px picture,
 /// sent, out of the preview; where the picture's top left corner is.
 fn a_sent_picture(app: &mut crate::app::App, picture: Attachment) -> iced::Point {

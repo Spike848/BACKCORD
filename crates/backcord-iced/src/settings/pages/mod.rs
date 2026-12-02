@@ -26,7 +26,7 @@ pub use discord::blocked_pictures;
 mod extras;
 pub use extras::{
     AUTO_STATUS_FIELD, Extra, auto_bump, auto_delete, auto_voice_status, custom_activity,
-    emulate_platform, fake_nitro, relationship_notifier,
+    emulate_platform, fake_nitro, relationship_notifier, yt_dlp,
 };
 mod clips;
 pub use clips::ClipsEvent;
@@ -147,6 +147,9 @@ pub enum Pref {
     /// Auto-bump turned on or off, and its channel's id written.
     AutoBump(bool),
     AutoBumpChannel(String),
+    /// YouTube videos playing in their cards, and where yt-dlp is.
+    YouTubePlayer(bool),
+    YtDlp(String),
     /// Auto Voice Status turned on or off, and its status written.
     AutoVoiceStatus(bool),
     AutoVoiceStatusText(String),
@@ -686,6 +689,15 @@ impl Settings {
                 prefs.auto_bump_channel = Some(text.clone());
                 crate::settings::auto_bump(prefs);
                 cx.keep("auto_bump_channel", text);
+            }
+            Pref::YouTubePlayer(on) => {
+                prefs.youtube_player = Some(on);
+                cx.keep("youtube_player", on);
+            }
+            Pref::YtDlp(text) => {
+                prefs.yt_dlp = Some(text.clone());
+                crate::settings::yt_dlp(prefs);
+                cx.keep("yt_dlp", text);
             }
             Pref::AutoVoiceStatus(on) => {
                 prefs.auto_voice_status = Some(on);

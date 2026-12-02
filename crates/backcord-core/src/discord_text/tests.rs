@@ -1423,6 +1423,7 @@ async fn a_thread_beside_the_open_channel_plays_its_videos() {
             width: 320,
             height: 180,
             speakers: None,
+            youtube: None,
         },
         &events,
     );
@@ -1440,6 +1441,64 @@ async fn a_thread_beside_the_open_channel_plays_its_videos() {
         playing.error.as_deref(),
         Some("This video is no longer available.")
     );
+
+    // A YouTube card's video: yt-dlp (a fake one here) gives the address of
+    // a file, which BACKCORD's own client fetches as the player asks.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file = chat
+            .channels
+            .shown_mut(&plans)
+            .and_then(|channel| channel.attachment(&item, index))
+            .and_then(|attachment| attachment.video_url.clone())
+            .expect("the clip's address");
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("yt-dlp");
+        std::fs::write(&program, format!("#!/bin/sh\necho '{file}'\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::youtube::set_program(Some(program));
+        chat.command(
+            Command::PlayVideo {
+                room: plans.clone(),
+                item: item.clone(),
+                index,
+                width: 320,
+                height: 180,
+                speakers: None,
+                youtube: crate::youtube::YouTube::of("https://youtu.be/dQw4w9WgXcQ?t=1"),
+            },
+            &events,
+        );
+        assert!(chat.youtube.is_some(), "yt-dlp is asked");
+        let loading = std::iter::from_fn(|| received.try_recv().ok())
+            .find_map(|event| match event {
+                Event::Video(video) => video,
+                _ => None,
+            })
+            .expect("it shows loading");
+        assert!(loading.loading && loading.error.is_none());
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while chat.youtube.is_some() {
+                let wake = chat.wait().await;
+                chat.handle(wake, &events);
+            }
+        })
+        .await
+        .expect("yt-dlp answers");
+        crate::youtube::set_program(None);
+        let played = std::iter::from_fn(|| received.try_recv().ok())
+            .filter_map(|event| match event {
+                Event::Video(video) => video,
+                _ => None,
+            })
+            .last()
+            .expect("the player was given the file");
+        assert_eq!(played.item, item);
+        for problem in [crate::youtube::MISSING, crate::youtube::FAILED] {
+            assert_ne!(played.error.as_deref(), Some(problem));
+        }
+    }
 
     // Closing the thread stops its video.
     chat.command(Command::Aside(None), &events);

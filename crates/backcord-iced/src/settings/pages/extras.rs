@@ -35,6 +35,7 @@ pub enum Extra {
     AutoBump,
     AutoVoiceStatus,
     CustomActivity,
+    YouTube,
 }
 
 /// Hands Discord's side the Custom Activity: none while it's off.
@@ -284,6 +285,18 @@ pub fn auto_bump(prefs: &crate::layout::Prefs) {
     );
 }
 
+/// The field for where yt-dlp is.
+pub const YT_DLP_FIELD: &str = "yt-dlp-path";
+
+/// Hands the core where yt-dlp is: none to look for it beside BACKCORD and
+/// on the PATH.
+pub fn yt_dlp(prefs: &crate::layout::Prefs) {
+    let written = prefs.yt_dlp.as_deref().map(str::trim).unwrap_or_default();
+    backcord_core::youtube::set_program(
+        (!written.is_empty()).then(|| std::path::PathBuf::from(written)),
+    );
+}
+
 /// Fake Nitro's emoji sizes, as `backcord_core::fake_nitro::SIZES` has them.
 const FAKE_NITRO_SIZES: [&str; 6] = ["32", "48", "64", "96", "128", "160"];
 
@@ -444,6 +457,7 @@ impl<'a> Page<'a> {
         let relationships = prefs.relationship_notifier.unwrap_or(true);
         let fake_nitro = prefs.fake_nitro.unwrap_or(false);
         let badge_spoofer = prefs.badge_spoofer.unwrap_or(false);
+        let youtube = prefs.youtube_player.unwrap_or(true);
         let cards = vec![
             self.plugin(
                 tr("Emulate Platforms"),
@@ -591,6 +605,13 @@ impl<'a> Page<'a> {
                 proof,
                 Pref::StreamProof(!proof),
                 Some(Extra::StreamProof),
+            ),
+            self.plugin(
+                tr("Play YouTube videos in BACKCORD"),
+                tr("A YouTube link's card plays its video where it shows, as Discord's does, rather than opening the browser. It needs yt-dlp, which BACKCORD finds beside it or on the PATH."),
+                youtube,
+                Pref::YouTubePlayer(!youtube),
+                Some(Extra::YouTube),
             ),
             self.plugin(
                 tr("Message Link Previews"),
@@ -943,6 +964,50 @@ impl<'a> Page<'a> {
                             channel,
                         ),
                         setting_card(theme, tr("Bumps"), None, times),
+                    ],
+                )
+            }
+            Extra::YouTube => {
+                let on = prefs.youtube_player.unwrap_or(true);
+                let written = prefs.yt_dlp.as_deref().unwrap_or_default();
+                (
+                    tr("Play YouTube videos in BACKCORD"),
+                    tr(
+                        "A YouTube link's card plays its video where it shows, as Discord's does, rather than opening the browser. It needs yt-dlp, which BACKCORD finds beside it or on the PATH.",
+                    ),
+                    vec![
+                        setting_card(
+                            theme,
+                            tr("Play YouTube videos in BACKCORD"),
+                            None,
+                            vec![
+                                switch(
+                                    tr("Play in the card"),
+                                    on,
+                                    Some(pref(Pref::YouTubePlayer(!on))),
+                                )
+                                .view(look),
+                                form::note(
+                                    theme,
+                                    tr(
+                                        "Off, the card's play button opens the video in the browser.",
+                                    ),
+                                ),
+                            ],
+                        ),
+                        setting_card(
+                            theme,
+                            tr("yt-dlp"),
+                            Some(tr(
+                                "yt-dlp finds the file of a YouTube video for BACKCORD to play. Get it from github.com/yt-dlp/yt-dlp (or your system's packages) and put it beside BACKCORD or on the PATH, or write where it is here. BACKCORD doesn't come with it.",
+                            )),
+                            vec![
+                                form::field(theme, YT_DLP_FIELD, tr("Found on its own"), written)
+                                    .padding([8.0, 10.0])
+                                    .on_input(|typed| pref(Pref::YtDlp(typed)))
+                                    .into(),
+                            ],
+                        ),
                     ],
                 )
             }

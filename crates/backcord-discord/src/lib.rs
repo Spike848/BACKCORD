@@ -82,6 +82,7 @@ pub mod unread;
 pub mod voice;
 mod voice_connection;
 pub mod wardrobe;
+pub mod web;
 mod websocket;
 pub mod widgets;
 pub mod wishlist;

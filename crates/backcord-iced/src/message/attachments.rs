@@ -107,6 +107,8 @@ fn cells<'a>(
             )
         } else if attachment.video {
             stack![shot, container(play_badge(ctx)).center(Length::Fill)].into()
+        } else if let Some(page) = page.filter(|page| plays_youtube(ctx, page)) {
+            youtube_cell(ctx, message, at, cell.size(), page, shot)
         } else if let Some(page) = page {
             let poster = mouse_area(stack![
                 shot,
@@ -317,6 +319,56 @@ pub fn pressed<'a>(
 
 /// A message's picture or video that a right click opens the
 /// message's menu on, with what can be done with it.
+/// Whether a card's video at `page` plays in its card: a YouTube video,
+/// while Play YouTube videos in BACKCORD is on, out of the preview.
+fn plays_youtube(ctx: crate::ctx::Ctx<'_>, page: &str) -> bool {
+    !ctx.state.preview
+        && ctx.layout.prefs.youtube_player.unwrap_or(true)
+        && backcord_core::youtube::video_id(page).is_some()
+}
+
+/// A YouTube card's poster, which plays the video in its place as a
+/// message's video plays ([`crate::playback::clip_cell`]), with Open in
+/// Browser in its top right corner while the message is pointed at or the
+/// video can't play.
+fn youtube_cell<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    message: &'a ChatMessage,
+    at: usize,
+    size: Size,
+    page: &str,
+    poster: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let cell = crate::playback::clip_cell(ctx, message, at, size, poster);
+    let failed = ctx.state.video.as_ref().is_some_and(|video| {
+        video.item == message.item && video.index == at && video.error.is_some()
+    });
+    let pointed = ctx.pointed.message.as_deref() == Some(message.item.as_str());
+    let shown: Element<'a, Message> = if pointed || failed {
+        let open = ctx
+            .look
+            .icon_button(
+                Icon::Link,
+                backcord_iced_kit::i18n::tr("Open in Browser"),
+                Message::Link(page.to_owned(), iced::Point::ORIGIN),
+            )
+            .size(SAVE_BUTTON, 20)
+            .ink(Color::WHITE)
+            .fill(crate::style::SMOKE);
+        stack![
+            cell,
+            container(open)
+                .padding(PICTURE_INSET)
+                .width(Length::Fill)
+                .align_x(Alignment::End),
+        ]
+        .into()
+    } else {
+        cell
+    };
+    media_press(message, at, false, shown)
+}
+
 pub(super) fn media_press<'a>(
     message: &ChatMessage,
     at: usize,
