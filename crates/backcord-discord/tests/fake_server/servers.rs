@@ -518,6 +518,24 @@ async fn manages_channels_and_categories() {
         followed,
         serde_json::json!([{"channel": text, "webhook_channel_id": general}])
     );
+    // Discord makes the follow a webhook in the channel chosen, which
+    // Channels Followed lists with its source, and Unfollow deletes.
+    let hooks = discord.webhooks(&guild).await.unwrap();
+    let follow = hooks.iter().find(|hook| hook.kind == 2).unwrap();
+    assert_eq!(
+        (follow.channel.as_str(), follow.source_guild.as_deref()),
+        (general.as_str(), Some("Server"))
+    );
+    assert!(follow.source_channel.is_some());
+    discord.delete_webhook(&follow.id).await.unwrap();
+    assert!(
+        !discord
+            .webhooks(&guild)
+            .await
+            .unwrap()
+            .iter()
+            .any(|hook| hook.kind == 2)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1449,6 +1467,29 @@ async fn lists_members_and_invites_as_discords_client_does() {
     assert!(discord.channel_webhooks(IDEAS).await.unwrap().is_empty());
     discord.delete_webhook(&hooks[0].id).await.unwrap();
     assert!(discord.webhooks(guild).await.unwrap().is_empty());
+    // Bots and Apps: Status Bot, which Bob added, and Remove App.
+    let apps = discord.server_apps(guild).await.unwrap();
+    assert_eq!(
+        (
+            apps.len(),
+            apps[0].name.as_str(),
+            apps[0].added_by.as_deref()
+        ),
+        (1, "Status Bot", Some("Bob"))
+    );
+    assert_eq!(apps[0].scopes, ["bot", "applications.commands"]);
+    assert_eq!(apps[0].permissions, Some(0), "a bot without a role");
+    discord
+        .remove_integration(guild, &apps[0].id)
+        .await
+        .unwrap();
+    assert!(discord.server_apps(guild).await.unwrap().is_empty());
+    assert!(
+        discord
+            .remove_integration(guild, &apps[0].id)
+            .await
+            .is_err()
+    );
     // Prune Members: the count, more with a role included, and the prune.
     let roles = discord.roles_page(guild).await.unwrap().roles;
     let count = discord.prune_count(guild, 7, &[]).await.unwrap();

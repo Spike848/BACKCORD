@@ -1016,3 +1016,50 @@ fn manage_members_lists_adds_and_removes_members() {
         RoleAction::AddMembers { role, members } if role == "30" && members == ["4"]
     ));
 }
+
+#[test]
+fn integrations_list_the_apps_with_manage_server() {
+    use backcord_discord::ready::permission;
+    let open = |app: &mut Application| {
+        app.state.discord_online = true;
+        app.dispatch(Action::OpenServerSettings("discord:10".into()));
+        app.dispatch(Action::ServerSettingsSection(SettingsSection::Webhooks));
+        app.apply(Event::ServerSettingsLoaded {
+            server: "discord:10".into(),
+            section: SettingsSection::Webhooks,
+            result: Ok(ServerSettingsPage::Webhooks(vec![])),
+        })
+    };
+    // Webhooks alone: no apps asked for.
+    let mut app = discord_server();
+    grant_mods(&mut app, permission::MANAGE_WEBHOOKS);
+    assert!(open(&mut app).is_empty());
+    // With Manage Server, Bots and Apps' list follows.
+    let mut app = discord_server();
+    grant_mods(
+        &mut app,
+        permission::MANAGE_WEBHOOKS | permission::MANAGE_GUILD,
+    );
+    assert!(matches!(
+        open(&mut app).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::Webhooks {
+                action: crate::chat::WebhooksAction::LoadApps,
+                ..
+            }
+        ))]
+    ));
+    app.apply(Event::ServerAppsLoaded {
+        server: "discord:10".into(),
+        result: Ok(vec![crate::chat::ServerApp {
+            id: "5".into(),
+            name: "Status Bot".into(),
+            ..Default::default()
+        }]),
+    });
+    let Some(SettingsPage::Webhooks(page)) = &app.state.server_settings.as_ref().unwrap().page
+    else {
+        panic!("Integrations");
+    };
+    assert_eq!(page.apps.as_ref().map(Vec::len), Some(1));
+}

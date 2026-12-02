@@ -1025,6 +1025,10 @@ pub struct Webhook {
     pub creator: Option<String>,
     /// When it was made, in Unix milliseconds, from its id.
     pub created_ms: u64,
+    /// A followed channel's: the server and the announcement channel it
+    /// brings posts from, by name.
+    pub source_guild: Option<String>,
+    pub source_channel: Option<String>,
 }
 
 impl Webhook {
@@ -1052,6 +1056,8 @@ impl Webhook {
                 .as_str()
                 .or_else(|| user["username"].as_str())
                 .map(str::to_owned),
+            source_guild: hook["source_guild"]["name"].as_str().map(str::to_owned),
+            source_channel: hook["source_channel"]["name"].as_str().map(str::to_owned),
             id,
         })
     }
@@ -4713,6 +4719,20 @@ impl Discord {
 
     pub async fn delete_webhook(&self, webhook: &str) -> Result<()> {
         self.api.delete_webhook(webhook).await
+    }
+
+    /// The apps added to a server, as Integrations' Bots and Apps lists
+    /// them, each with what its bot's role allows; takes Manage Server.
+    pub async fn server_apps(&self, guild: &str) -> Result<Vec<server_settings::ServerApp>> {
+        let (apps, settings) =
+            tokio::join!(self.api.guild_integrations(guild), self.api.guild(guild));
+        Ok(server_settings::parse_apps(&apps?, &settings?))
+    }
+
+    /// Removes an app from a server, by its integration's id, as Remove
+    /// App does.
+    pub async fn remove_integration(&self, guild: &str, integration: &str) -> Result<()> {
+        self.api.delete_integration(guild, integration).await
     }
 
     /// A server's applications to join with a status, newest first, and

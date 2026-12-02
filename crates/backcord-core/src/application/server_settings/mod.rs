@@ -11,6 +11,7 @@ use crate::{
     chat::{
         AuditLog, AuditQuery, AutomodDid, AutomodRule, Ban, BansAction, GuildSettings, Permission,
         PickedPicture, ServerPicture, ServerSettingsChange, ServerSettingsPage, SettingsSection,
+        WebhooksAction,
     },
 };
 
@@ -72,7 +73,9 @@ pub use roles::{
 };
 pub use safety::{FILTER_ALL, HIGHEST_VERIFICATION, MfaRule, SafetyChoice, SafetyPage};
 pub use soundboard::{SOUND_NAME_LIMIT, SOUND_NAME_MIN, SoundForm, SoundInput, SoundsPage};
-pub use webhooks::{WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WebhookDraft, WebhookInput, WebhooksPage};
+pub use webhooks::{
+    IntegrationsTab, WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WebhookDraft, WebhookInput, WebhooksPage,
+};
 
 /// The settings of a Discord server, while they're open.
 #[derive(Clone, Debug)]
@@ -391,13 +394,18 @@ impl Application {
         server: String,
         section: SettingsSection,
         result: Result<ServerSettingsPage, String>,
-    ) {
+    ) -> Vec<Effect> {
         let waiting = |settings: &ServerSettings| {
             settings.server == server && settings.section == section && settings.loading()
         };
         if !self.state.server_settings.as_ref().is_some_and(waiting) {
-            return;
+            return vec![];
         }
+        // Integrations lists the apps too, with Manage Server, which
+        // Discord's Bots and Apps takes.
+        let apps = section == SettingsSection::Webhooks
+            && result.is_ok()
+            && self.may(&server, Permission::ManageServer);
         // Audit Log's entries are put into words as they arrive, naming
         // the channels and roles the server has.
         let result = result.map(|page| match page {
@@ -413,7 +421,7 @@ impl Application {
             page => Page::new(section, page),
         });
         let Some(settings) = self.state.server_settings.as_mut() else {
-            return;
+            return vec![];
         };
         match result {
             Ok(page) => settings.page = page,
@@ -421,6 +429,15 @@ impl Application {
         }
         #[cfg(feature = "discord")]
         self.follow_emojis();
+        if !apps {
+            return vec![];
+        }
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::Webhooks {
+                server,
+                action: WebhooksAction::LoadApps,
+            },
+        ))]
     }
 
     /// Something done on Audit Log.

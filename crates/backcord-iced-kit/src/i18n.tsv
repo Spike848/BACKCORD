@@ -5726,6 +5726,23 @@ Copy Webhook URL	Copia URL webhook
 Delete {}	Elimina {}
 Are you sure you want to delete the {} webhook? This action cannot be undone.	Vuoi davvero eliminare il webhook {}? Questa azione non può essere annullata.
 Integrations	Integrazioni
+Channels Followed	Canali seguiti
+Bots and Apps	Bot e app
+Updates from these announcement channels will get sent directly into your server.	Gli aggiornamenti di questi canali degli annunci verranno inviati direttamente nel tuo server.
+You're not following any channels	Non stai seguendo nessun canale
+Posting to {}	Pubblica in {}
+Unfollow	Smetti di seguire
+Unfollow {}	Smetti di seguire {}
+Are you sure you want to unfollow this channel? You can refollow it in the future by visiting the server it's from.	Vuoi davvero smettere di seguire questo canale? Potrai seguirlo di nuovo in futuro visitando il server da cui proviene.
+Added on {} by {}	Aggiunta il {} da {}
+Added on {}	Aggiunta il {}
+Granted permissions	Permessi concessi
+Scopes	Ambiti
+Remove App	Rimuovi app
+This application does not have a bot in this server.	Questa applicazione non ha un bot in questo server.
+Are you sure you want to remove {}?	Vuoi davvero rimuovere {}?
+Removing this integration will remove any apps (including bots and webhooks) on this page from your server. This action cannot be undone.	Rimuovendo questa integrazione verranno rimosse dal tuo server tutte le app (inclusi bot e webhook) presenti in questa pagina. Questa azione non può essere annullata.
+Couldn't change the apps: {}	Impossibile modificare le app: {}
 APPS	APP
 Unknown channel	Canale sconosciuto
 Enable Community	Abilita Community

@@ -5922,6 +5922,27 @@ pub struct Webhook {
     pub creator: Option<String>,
     /// When it was made, in Unix milliseconds.
     pub created_ms: u64,
+    /// A followed channel's: the server and the announcement channel it
+    /// brings posts from, by name.
+    pub source_guild: Option<String>,
+    pub source_channel: Option<String>,
+}
+
+/// An app added to a server, as Integrations' Bots and Apps lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerApp {
+    /// Its integration's id, which Remove App deletes.
+    pub id: String,
+    pub name: String,
+    /// Its icon's address.
+    pub icon: Option<String>,
+    /// Who added it, and when, in Unix milliseconds.
+    pub added_by: Option<String>,
+    pub added_ms: u64,
+    /// The OAuth2 scopes it was added with.
+    pub scopes: Vec<String>,
+    /// What its bot's role allows; none when it has no bot in the server.
+    pub permissions: Option<u64>,
 }
 
 /// An application to join a server, as Review Applications lists it.
@@ -6010,6 +6031,12 @@ pub enum WebhooksAction {
         channel: String,
     },
     Delete(String),
+    /// Lists the apps added to the server, as Bots and Apps does;
+    /// [`Event::ServerAppsLoaded`] answers instead.
+    LoadApps,
+    /// Remove App, by its integration's id; the apps and the webhooks
+    /// are listed again.
+    RemoveApp(String),
 }
 
 /// An invite to a Discord server, as Invites lists it.
@@ -6928,6 +6955,12 @@ pub enum Event {
     WebhooksLoaded {
         server: String,
         result: Result<Vec<Webhook>, String>,
+    },
+    /// A server's apps, for Bots and Apps, or why they couldn't be listed
+    /// or one removed.
+    ServerAppsLoaded {
+        server: String,
+        result: Result<Vec<ServerApp>, String>,
     },
     /// A channel's invites and webhooks, by its room id, or why they
     /// couldn't be listed or changed.

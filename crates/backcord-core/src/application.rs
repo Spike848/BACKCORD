@@ -151,6 +151,7 @@ pub use server_events::{
     EVENT_UPCOMING, EVENT_VOICE, EndEventAsk, EventField, EventForm, EventsAction, EventsDialog,
     EventsPage, RsvpAsk, local_date_time,
 };
+pub use server_settings::IntegrationsTab;
 pub use server_settings::{
     ADD_MEMBERS_LIMIT, AFK_TIMEOUTS, AUDIT_ACTIONS, AUDIT_PAGE, AUTOMOD_PRESETS, AUTOMOD_TIMEOUTS,
     AddMembers, ApplicationInput, ApplicationsPage, AuditInput, AuditKind, AuditLine, AuditLogPage,
@@ -6214,7 +6215,7 @@ impl Application {
                 server,
                 section,
                 result,
-            } => self.server_settings_loaded(server, section, result),
+            } => return self.server_settings_loaded(server, section, result),
             Event::ServerPicture { kind, path, result } => {
                 self.server_picture_read(kind, path, result);
             }
@@ -6278,6 +6279,7 @@ impl Application {
             } => return self.pruned(server, days, roles, prune, result),
             Event::InvitesLoaded { server, result } => self.invites_loaded(server, result),
             Event::WebhooksLoaded { server, result } => self.webhooks_loaded(server, result),
+            Event::ServerAppsLoaded { server, result } => self.server_apps_loaded(server, result),
             Event::ChannelInvitesLoaded { room, result } => {
                 self.channel_invites_loaded(&room, result);
             }

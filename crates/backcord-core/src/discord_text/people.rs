@@ -15,7 +15,7 @@ use super::{commands::NOT_DISCORD, *};
 use crate::chat::{
     ApplicationStatus, ApplicationsAction, BulkAction, InvitesAction, JoinMethod, JoinRequest,
     ListedMember, MemberLookup, MemberSignal, MembersQuery, ModViewMessage, ModViewMessages,
-    RoleMember, ServerInvite, Webhook, WebhooksAction,
+    RoleMember, ServerApp, ServerInvite, Webhook, WebhooksAction,
 };
 
 /// How many values Discord takes in one of a search's queries.
@@ -771,6 +771,8 @@ async fn change_webhook(discord: &Discord, action: &WebhooksAction) -> anyhow::R
         WebhooksAction::Create { channel, name } => discord.create_webhook(channel, name).await,
         WebhooksAction::Edit { id, name, channel } => discord.edit_webhook(id, name, channel).await,
         WebhooksAction::Delete(id) => discord.delete_webhook(id).await,
+        // A server's; see `webhooks`.
+        WebhooksAction::LoadApps | WebhooksAction::RemoveApp(_) => Ok(()),
     }
 }
 
@@ -790,6 +792,42 @@ fn webhooks(
     };
     let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
     tokio::spawn(async move {
+        // Bots and Apps: the apps, after removing one, whose webhooks go
+        // with it.
+        if let WebhooksAction::LoadApps | WebhooksAction::RemoveApp(_) = &action {
+            let done = match &action {
+                WebhooksAction::RemoveApp(id) => {
+                    discord
+                        .stepping_up(|| discord.remove_integration(&guild, id))
+                        .await
+                }
+                _ => Ok(()),
+            };
+            let result = match done {
+                Ok(()) => discord
+                    .server_apps(&guild)
+                    .await
+                    .map(|apps| apps.into_iter().map(server_app).collect()),
+                Err(error) => Err(error),
+            }
+            .map_err(|error| {
+                tracing::info!(
+                    error = format!("{error:#}"),
+                    "Discord didn't list or remove an app"
+                );
+                format!("Couldn't change the apps: {error}")
+            });
+            // A refusal stays on the page, which the webhooks' list
+            // would clear.
+            let refused = result.is_err();
+            let _ = events.send(Event::ServerAppsLoaded {
+                server: server.clone(),
+                result,
+            });
+            if refused || action == WebhooksAction::LoadApps {
+                return;
+            }
+        }
         let done = discord
             .stepping_up(|| change_webhook(&discord, &action))
             .await;
@@ -891,6 +929,20 @@ pub(super) fn webhook(hook: backcord_discord::service::Webhook) -> Webhook {
         url: hook.url,
         creator: hook.creator,
         created_ms: hook.created_ms,
+        source_guild: hook.source_guild,
+        source_channel: hook.source_channel,
+    }
+}
+
+fn server_app(app: backcord_discord::server_settings::ServerApp) -> ServerApp {
+    ServerApp {
+        id: app.id,
+        name: app.name,
+        icon: app.icon,
+        added_by: app.added_by,
+        added_ms: app.added_ms,
+        scopes: app.scopes,
+        permissions: app.permissions,
     }
 }
 
