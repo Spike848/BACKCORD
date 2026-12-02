@@ -492,6 +492,66 @@ async fn lists_makes_and_changes_scheduled_events() {
             .any(|event| event.id == movie.id && event.occurrence.is_none())
     })
     .await;
+    // The next of the series canceled alone, put back, then moved an
+    // hour on, each kept from its EXCEPTION_* dispatch.
+    let next = "2030-06-16T20:00:00Z";
+    let next_id = backcord_discord::scheduled_event::occurrence_id(next).unwrap();
+    discord
+        .save_event_exception(&guild, &movie.id, next, true, None, None)
+        .await
+        .unwrap();
+    snapshot_where(&discord, |snapshot| {
+        events_of(snapshot).iter().any(|event| {
+            event.id == movie.id
+                && event
+                    .exceptions
+                    .iter()
+                    .any(|exception| exception.id == next_id && exception.canceled)
+        })
+    })
+    .await;
+    discord
+        .delete_event_exception(&guild, &movie.id, &next_id)
+        .await
+        .unwrap();
+    snapshot_where(&discord, |snapshot| {
+        events_of(snapshot)
+            .iter()
+            .any(|event| event.id == movie.id && event.exceptions.is_empty())
+    })
+    .await;
+    discord
+        .save_event_exception(
+            &guild,
+            &movie.id,
+            next,
+            false,
+            Some("2030-06-16T21:00:00Z"),
+            None,
+        )
+        .await
+        .unwrap();
+    let snapshot = snapshot_where(&discord, |snapshot| {
+        events_of(snapshot)
+            .iter()
+            .any(|event| event.id == movie.id && event.exceptions.len() == 1)
+    })
+    .await;
+    let moved = events_of(&snapshot)
+        .iter()
+        .find(|event| event.id == movie.id)
+        .map(|event| event.exceptions[0].clone())
+        .unwrap();
+    assert!(!moved.canceled);
+    assert!(moved.start.unwrap().starts_with("2030-06-16T21:00:00"));
+    // The list carries them too.
+    discord.load_events(&guild).await.unwrap();
+    snapshot_where(&discord, |snapshot| {
+        events_of(snapshot)
+            .iter()
+            .any(|event| event.id == movie.id && event.exceptions.len() == 1)
+    })
+    .await;
     let once = EventForm {
         repeat: Repeat::Never,
         ..voice
@@ -682,7 +742,10 @@ async fn makes_invites() {
 
     // Invite to Server, from Carol's menu: an invite that works once and
     // lasts Discord's default day, its link sent in her DM.
-    discord.send_invite(&carol_id, &general).await.unwrap();
+    discord
+        .send_invite(&carol_id, &general, None)
+        .await
+        .unwrap();
     let invites: serde_json::Value =
         serde_json::from_str(&self::control(server, "GET", "/_control/invites", "")).unwrap();
     let sent = invites.as_array().unwrap().last().unwrap();

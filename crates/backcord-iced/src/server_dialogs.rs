@@ -193,7 +193,12 @@ pub enum Event {
     /// Open or close the event form's Event Frequency.
     Frequency,
     CoverPicked(Option<String>),
+    /// Copies an event's link, or in developer mode its or an
+    /// occurrence's id.
     CopyEventLink(String),
+    /// Add to Calendar's "Download ICS file" for an event of the open
+    /// Events dialog, by its id.
+    SaveIcs(String),
     /// Create a server: what's done in it, and choosing its icon.
     NewServer(backcord_core::application::NewServerAction),
     NewServerIcon,
@@ -662,6 +667,7 @@ impl Dialogs {
                 ))
             }
             Event::CopyEventLink(link) => return iced::clipboard::write(link),
+            Event::SaveIcs(event) => return save_ics(cx, &event),
             Event::NewServer(action) => Action::NewServer(action),
             Event::NewServerIcon => {
                 return pick_picture("Icona del server", |picked| {
@@ -878,7 +884,9 @@ impl<'a> View<'a> {
                 t(format!("{place} in {}", invite.server)),
             ),
             None => (
-                if stage {
+                if invite.event.is_some() {
+                    tr("Invite friends to event").to_owned()
+                } else if stage {
                     tr("Invite friends to Stage").to_owned()
                 } else {
                     format!("{} {}", tr("Invite friends to"), invite.server)
@@ -945,6 +953,8 @@ impl<'a> View<'a> {
         body.extend([
             text(if activity.is_some() {
                 tr("Send an activity invite link to a friend")
+            } else if invite.event.is_some() {
+                tr("Or, send an event invite link to a friend")
             } else if stage {
                 tr("Or, send a Stage invite link to a friend")
             } else {
@@ -1876,6 +1886,53 @@ fn works(uses: u32) -> &'static str {
 }
 
 /// The system's dialog for a picture file, then the file chosen.
+/// Asks where to save an event of the open Events dialog as an ICS file,
+/// and writes it there.
+fn save_ics(cx: &Cx<'_>, event: &str) -> Task<Message> {
+    let state = cx.state();
+    let Some(server) = state
+        .events_dialog
+        .as_ref()
+        .map(|dialog| dialog.server.clone())
+    else {
+        return Task::none();
+    };
+    let Some(calendar) = cx.client.app.event_calendar(&server, event) else {
+        return Task::none();
+    };
+    if state.preview {
+        return Task::none();
+    }
+    let file = backcord_core::application::event_ics(
+        &calendar,
+        i64::try_from(backcord_core::clock::now_ms() / 1000).unwrap_or_default(),
+    );
+    let name: String = calendar
+        .title
+        .chars()
+        .map(|letter| {
+            if letter.is_alphanumeric() {
+                letter
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    Task::future(async move {
+        let picked = rfd::AsyncFileDialog::new()
+            .set_title(tr("Download ICS file"))
+            .set_file_name(format!("{name}.ics"))
+            .add_filter("ICS", &["ics"])
+            .save_file()
+            .await?;
+        if let Err(error) = std::fs::write(picked.path(), file) {
+            tracing::warn!(%error, "could not save an event's ICS file");
+        }
+        Some(())
+    })
+    .discard()
+}
+
 fn pick_picture(
     title: &'static str,
     picked: impl Fn(Option<String>) -> Message + Send + 'static,

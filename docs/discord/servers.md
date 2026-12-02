@@ -553,8 +553,60 @@ server with none.
 Create Event shows for those with Create Events (or Administrator), as the
 row does. Edit, Start Event or End Event, Cancel Event and Delete show on
 an event for those with Manage Events, and on their own events for those
-with Create Events, as Discord allows.
+with Create Events, as Discord allows. On a recurring event Edit is Edit
+this Event and Edit all Events in this Series, and Cancel Event is Cancel
+this Event and Cancel all Events in this Series.
 
+- Every card also has Add to Calendar, whose Add to Google Calendar and
+  Add to Yahoo open Discord's links (`calendar.google.com/calendar/render`
+  with `action=TEMPLATE`, `text`, `dates`, `details`, `location` and,
+  for a series, `recur` with its RRULE; `calendar.yahoo.com` with `v=60`,
+  `title`, `st`, `et`, `desc` and `in_loc`) and Download ICS file saves
+  Discord's VCALENDAR (`application/event_calendar.rs`). The details are
+  what it says and its link; the place is its location, or "Discord:
+  {server} server, {channel}"; an event without an end is given an hour.
+  These are local only.
+- Invite, for those who may invite to its channel (else the server's, as
+  the server's menu picks), opens the invite dialog as "Invite friends to
+  event" with "Or, send an event invite link to a friend": its link and
+  the one each Invite sends are `https://discord.gg/{code}?event={id}`.
+- An event in a private channel (@everyone can't see it) says "Only
+  members who can view this channel can see this event."
+- In developer mode, Copy Event ID, and on a recurring event Copy
+  Recurrence ID, the shown occurrence's id.
+- A recurring event has Events in series: its next five occurrences,
+  worked out from its rule on Discord's calendar (UTC), each with its own
+  times where an exception moved it and "Canceled" where one skipped it,
+  and for those who may, Edit this Event, Cancel this Event or, for one
+  an exception changed, Restore Event, and Copy Recurrence ID in developer
+  mode. Edit this Event changes only that occurrence's start and end;
+  Cancel this Event asks first. Both send `POST
+  /guilds/{id}/scheduled-events/{event}/exceptions` with
+  `original_scheduled_start_time` (the start the series gives it),
+  `is_canceled`, `scheduled_start_time` and `scheduled_end_time`, which
+  replaces what was said of it; Restore sends `DELETE
+  .../exceptions/{occurrence}`, or for one moved as well as canceled the
+  `POST` with its times and `is_canceled` false. The events keep
+  `guild_scheduled_event_exceptions` from GUILD_CREATE, the list and
+  the UPDATEs that carry them, and GUILD_SCHEDULED_EVENT_EXCEPTION_CREATE,
+  _UPDATE and _DELETE.
+- Cancel Event asks "Cancel Event?", "Are you sure you want to cancel
+  this event?", with "Canceling this event will also cancel all events in
+  this series." and Cancel all Events for a series. End Event on an event
+  somewhere else asks "Are you sure you want to end the event?" (Yes, end
+  the event); one in a channel ends at once.
+- Making or editing an event goes in Discord's three steps, Location,
+  Event Info and Review, Next checking each. Location: "So no one gets
+  lost on where to go.", the kind with Discord's hint for it, the channel
+  or location, and for a private channel "Events in private channels will
+  only be visible to people who can access that channel."; once an event
+  has started its kind can't change ("You cannot edit the location type
+  of an event after it starts."). Review shows the card as it will be,
+  "When it's time, visit {channel} to start the event!" or "This event
+  will auto start when it's time.", and for a voice channel Discord's
+  "Try using a Stage channel!" tip. Saving a recurring event's series
+  asks "Are you sure you want to edit this event?" ("Editing this event
+  will also update all events in this series.").
 - The form has where it is (Stage Channel, Voice Channel, Somewhere
   Else), the channel among the server's voice channels or a location of
   at most 100 characters, a topic of at most 100, a start and an end date
@@ -581,10 +633,9 @@ with Create Events, as Discord allows.
   the week of the month, and `day`) for monthly, and `by_month` and
   `by_month_day` for yearly, from the start's day on this computer's
   calendar. An event's own rule reads back as the choice it is, one
-  Discord's client doesn't offer as Does not repeat. Changing a single
-  occurrence of a recurring event isn't offered.
-- Start Event, End Event and Cancel Event send `PATCH` with `status` 2, 3
-  or 4, Discord's manual steps; Delete asks first, then `DELETE`. An
+  Discord's client doesn't offer as Does not repeat.
+- Start Event, End Event and Cancel Event (all events) send `PATCH` with
+  `status` 2, 3 or 4, Discord's manual steps; Delete asks first, then `DELETE`. An
   ended or canceled event leaves the list with its UPDATE.
 
 Covers are asked for only while the dialog shows them, at 512 px.

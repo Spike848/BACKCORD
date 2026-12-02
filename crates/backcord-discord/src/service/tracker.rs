@@ -749,7 +749,7 @@ impl Tracker {
             Event::GuildScheduledEventCreate
             | Event::GuildScheduledEventUpdate
             | Event::GuildScheduledEventDelete => {
-                let (Some(server), Some(scheduled)) = (
+                let (Some(server), Some(mut scheduled)) = (
                     data["guild_id"]
                         .as_str()
                         .and_then(|guild| self.server_mut(guild)),
@@ -757,6 +757,12 @@ impl Tracker {
                 ) else {
                     return false;
                 };
+                // A dispatch without the exceptions keeps those known.
+                if data.get("guild_scheduled_event_exceptions").is_none()
+                    && let Some(known) = server.events.iter().find(|known| known.id == scheduled.id)
+                {
+                    scheduled.exceptions.clone_from(&known.exceptions);
+                }
                 let counted = data.get("user_count").is_some();
                 server.put_event(
                     scheduled,
@@ -764,6 +770,19 @@ impl Tracker {
                     counted,
                 );
                 true
+            }
+            Event::GuildScheduledEventExceptionCreate
+            | Event::GuildScheduledEventExceptionUpdate
+            | Event::GuildScheduledEventExceptionDelete => {
+                let (Some(guild), Some((id, exception))) = (
+                    data["guild_id"].as_str(),
+                    crate::scheduled_event::Exception::parse(data),
+                ) else {
+                    return false;
+                };
+                let deleted = *event == Event::GuildScheduledEventExceptionDelete;
+                self.server_mut(guild)
+                    .is_some_and(|server| server.put_exception(&id, exception, deleted))
             }
             // Interest in a whole event; one occurrence's of a recurring
             // event, with its exception id, isn't counted, but this

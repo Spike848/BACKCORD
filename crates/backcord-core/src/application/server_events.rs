@@ -8,9 +8,17 @@
 
 use super::*;
 use crate::chat::{
-    EventDraft, EventPerson, EventPreview, EventRepeat, EventsAnswer, EventsCommand, Permission,
-    RsvpStep, ServerEvent,
+    EventDraft, EventPerson, EventPreview, EventRepeat, EventsAnswer, EventsCommand,
+    OccurrenceChange, Permission, RsvpStep, ServerEvent,
 };
+
+use super::event_calendar::{CalendarSite, calendar_link, occurrences};
+
+/// How many occurrences of a recurring event "Events in series" lists.
+pub const SERIES_SHOWN: usize = 5;
+/// The form's steps for a whole event, as Discord's: Location, Event Info
+/// and Review.
+pub const EVENT_STEPS: u8 = 3;
 
 /// The longest an event's name, location and description may be, as
 /// Discord takes them.
@@ -38,6 +46,8 @@ pub struct EventsDialog {
     /// Interested opened.
     pub rsvp: Option<RsvpAsk>,
     pub error: Option<String>,
+    /// The event whose Add to Calendar choices show.
+    pub calendar: Option<String>,
 }
 
 /// What Discord's RSVP picker asks of a recurring event: "I am interested
@@ -60,6 +70,16 @@ pub enum EventsPage {
     Form(Box<EventForm>),
     /// Asking before deleting an event.
     Delete(String),
+    /// "Events in series": the next occurrences of a recurring event.
+    Series(String),
+    /// "Cancel Event?": the event, or the one occurrence of it that would
+    /// start at `occurrence` (Unix seconds).
+    Cancel {
+        event: String,
+        occurrence: Option<i64>,
+    },
+    /// "Are you sure you want to end the event?", for one somewhere else.
+    End(String),
 }
 
 /// The event form, as Discord's has it, with its times as written: a date
@@ -83,6 +103,17 @@ pub struct EventForm {
     pub has_cover: bool,
     /// How it repeats, by its start's day.
     pub repeat: EventRepeat,
+    /// Which of [`EVENT_STEPS`] shows, from 0.
+    pub step: u8,
+    /// "Edit this Event": the one occurrence that would start then (Unix
+    /// seconds), of which only the times change.
+    pub occurrence: Option<i64>,
+    /// "Edit all Events in this Series": a recurring event's whole series,
+    /// which Save asks about first (`confirming`).
+    pub series: bool,
+    pub confirming: bool,
+    /// The event has started, so where it is can't change kind.
+    pub started: bool,
 }
 
 /// What's done in the Events dialog.
@@ -104,8 +135,38 @@ pub enum EventsAction {
     New,
     Edit(String),
     Field(EventField),
+    /// The form's next step.
+    Next,
     Save,
-    /// Start a scheduled event now, end an active one, cancel one.
+    /// Add to Calendar's choices for an event, shown or put away; adding
+    /// it to Google Calendar or Yahoo's.
+    Calendar(String),
+    AddToCalendar(String, CalendarSite),
+    /// "Invite friends to event".
+    Invite(String),
+    /// "Events in series" for a recurring event.
+    Series(String),
+    /// One occurrence of a recurring event, by the start the series gives
+    /// it: Edit this Event, Cancel this Event (which asks), or Restore Event
+    /// for one changed or canceled.
+    EditOccurrence {
+        event: String,
+        original: i64,
+    },
+    CancelOccurrence {
+        event: String,
+        original: i64,
+    },
+    Restore {
+        event: String,
+        original: i64,
+    },
+    /// The answers to "Cancel Event?" and "Are you sure you want to end the
+    /// event?".
+    ConfirmCancel,
+    ConfirmEnd,
+    /// Start a scheduled event now, end an active one (asking first for
+    /// one somewhere else), cancel one (which asks).
     Start(String),
     End(String),
     Cancel(String),
@@ -214,6 +275,7 @@ impl Application {
                 .cloned()
         };
         let not_interested = matches!(action, EventsAction::NotInterested(_));
+        let confirm_cancel = matches!(action, EventsAction::ConfirmCancel);
         let command = match action {
             EventsAction::Open(_)
             | EventsAction::Close
@@ -222,10 +284,185 @@ impl Application {
             | EventsAction::EndOnLeave(_) => return vec![],
             EventsAction::Back => {
                 self.edit_events(|dialog| {
-                    dialog.page = EventsPage::List;
+                    dialog.error = None;
+                    dialog.page = match std::mem::replace(&mut dialog.page, EventsPage::List) {
+                        EventsPage::Form(mut form) if form.confirming => {
+                            form.confirming = false;
+                            EventsPage::Form(form)
+                        }
+                        EventsPage::Form(form) if form.occurrence.is_some() => {
+                            EventsPage::Series(form.editing.clone().unwrap_or_default())
+                        }
+                        EventsPage::Form(mut form) if form.step > 0 => {
+                            form.step -= 1;
+                            EventsPage::Form(form)
+                        }
+                        EventsPage::Cancel {
+                            event,
+                            occurrence: Some(_),
+                        } => EventsPage::Series(event),
+                        _ => EventsPage::List,
+                    };
+                });
+                return vec![];
+            }
+            EventsAction::Next => {
+                let now = chrono::Utc::now().timestamp();
+                self.edit_events(|dialog| {
+                    let EventsPage::Form(form) = &mut dialog.page else {
+                        return;
+                    };
+                    let error = match form.step {
+                        0 => form.place_error(),
+                        _ => form.draft(now).err(),
+                    };
+                    dialog.error = error.map(str::to_owned);
+                    if error.is_none() {
+                        form.step = (form.step + 1).min(EVENT_STEPS - 1);
+                    }
+                });
+                return vec![];
+            }
+            EventsAction::Calendar(id) => {
+                self.edit_events(|dialog| {
+                    dialog.calendar = (dialog.calendar.as_ref() != Some(&id)).then_some(id);
+                });
+                return vec![];
+            }
+            EventsAction::AddToCalendar(id, site) => {
+                self.edit_events(|dialog| dialog.calendar = None);
+                return self
+                    .event_calendar(&server, &id)
+                    .map(|event| Effect::OpenPage(calendar_link(site, &event)))
+                    .into_iter()
+                    .collect();
+            }
+            EventsAction::Invite(id) => {
+                self.state.events_dialog = None;
+                return self.open_event_invite(&server, &id);
+            }
+            EventsAction::Series(id) => {
+                self.edit_events(|dialog| {
+                    dialog.page = EventsPage::Series(id);
+                    dialog.error = None;
+                    dialog.calendar = None;
+                });
+                return vec![];
+            }
+            EventsAction::EditOccurrence { event, original }
+            | EventsAction::CancelOccurrence { event, original }
+            | EventsAction::Restore { event, original }
+                if found(self, &event)
+                    .is_none_or(|known| !self.may_manage_event(&server, &known)) =>
+            {
+                let _ = original;
+                return vec![];
+            }
+            EventsAction::EditOccurrence { event, original } => {
+                let Some(known) = found(self, &event) else {
+                    return vec![];
+                };
+                let Some(occurrence) = occurrences(&known, SERIES_SHOWN)
+                    .into_iter()
+                    .find(|occurrence| occurrence.original == original)
+                else {
+                    return vec![];
+                };
+                let mut form = form_of(&known);
+                (form.start_date, form.start_time) = local_date_time(occurrence.start);
+                (form.end_date, form.end_time) =
+                    occurrence.end.map(local_date_time).unwrap_or_default();
+                form.occurrence = Some(original);
+                form.series = false;
+                self.edit_events(|dialog| {
+                    dialog.page = EventsPage::Form(Box::new(form));
                     dialog.error = None;
                 });
                 return vec![];
+            }
+            EventsAction::CancelOccurrence { event, original } => {
+                self.edit_events(|dialog| {
+                    dialog.page = EventsPage::Cancel {
+                        event,
+                        occurrence: Some(original),
+                    };
+                    dialog.error = None;
+                });
+                return vec![];
+            }
+            EventsAction::Restore { event, original } => {
+                if dialog.busy {
+                    return vec![];
+                }
+                let exception = found(self, &event).and_then(|known| {
+                    let id = crate::chat::occurrence_id(original);
+                    known.exceptions.into_iter().find(|known| known.id == id)
+                });
+                let Some(exception) = exception else {
+                    return vec![];
+                };
+                // Moved as well as canceled, it keeps its times.
+                let change = (exception.start.is_some() || exception.end.is_some()).then_some(
+                    OccurrenceChange {
+                        canceled: false,
+                        start: exception.start,
+                        end: exception.end,
+                    },
+                );
+                self.edit_events(|dialog| {
+                    dialog.busy = true;
+                    dialog.error = None;
+                });
+                EventsCommand::Occurrence {
+                    guild,
+                    event,
+                    original,
+                    change,
+                }
+            }
+            EventsAction::ConfirmCancel | EventsAction::ConfirmEnd => {
+                let command = match (confirm_cancel, &dialog.page) {
+                    (
+                        true,
+                        EventsPage::Cancel {
+                            event,
+                            occurrence: Some(original),
+                        },
+                    ) => EventsCommand::Occurrence {
+                        guild,
+                        event: event.clone(),
+                        original: *original,
+                        change: Some(OccurrenceChange {
+                            canceled: true,
+                            ..OccurrenceChange::default()
+                        }),
+                    },
+                    (
+                        true,
+                        EventsPage::Cancel {
+                            event,
+                            occurrence: None,
+                        },
+                    ) => EventsCommand::Status {
+                        guild,
+                        event: event.clone(),
+                        status: 4,
+                    },
+                    (false, EventsPage::End(event)) => EventsCommand::Status {
+                        guild,
+                        event: event.clone(),
+                        status: 3,
+                    },
+                    _ => return vec![],
+                };
+                if dialog.busy {
+                    return vec![];
+                }
+                self.edit_events(|dialog| {
+                    dialog.busy = true;
+                    dialog.error = None;
+                });
+                command
             }
             EventsAction::ToggleInterest(id) | EventsAction::NotInterested(id) => {
                 let Some(event) = found(self, &id) else {
@@ -308,6 +545,7 @@ impl Application {
                 };
                 self.edit_events(|dialog| {
                     dialog.page = EventsPage::Form(Box::new(form_of(&event)));
+                    dialog.calendar = None;
                     dialog.error = None;
                 });
                 return vec![];
@@ -328,6 +566,35 @@ impl Application {
                 if dialog.busy {
                     return vec![];
                 }
+                if let Some(original) = form.occurrence {
+                    let times = match form.times() {
+                        Ok(times) => times,
+                        Err(error) => {
+                            self.edit_events(|dialog| dialog.error = Some(error.to_owned()));
+                            return vec![];
+                        }
+                    };
+                    let event = form.editing.clone().unwrap_or_default();
+                    if self.state.preview {
+                        return vec![];
+                    }
+                    self.edit_events(|dialog| {
+                        dialog.busy = true;
+                        dialog.error = None;
+                    });
+                    return vec![Effect::Backend(Command::Discord(DiscordCommand::Events(
+                        EventsCommand::Occurrence {
+                            guild,
+                            event,
+                            original,
+                            change: Some(OccurrenceChange {
+                                canceled: false,
+                                start: Some(times.0),
+                                end: times.1,
+                            }),
+                        },
+                    )))];
+                }
                 let draft = match form.draft(chrono::Utc::now().timestamp()) {
                     Ok(draft) => draft,
                     Err(error) => {
@@ -335,6 +602,15 @@ impl Application {
                         return vec![];
                     }
                 };
+                // "Edit all Events in this Series" asks first.
+                if form.series && !form.confirming {
+                    self.edit_events(|dialog| {
+                        if let EventsPage::Form(form) = &mut dialog.page {
+                            form.confirming = true;
+                        }
+                    });
+                    return vec![];
+                }
                 let event = form.editing.clone();
                 if self.state.preview {
                     return vec![];
@@ -355,8 +631,26 @@ impl Application {
                 return vec![];
             }
             EventsAction::Start(event) => self.event_status(guild, event, 2),
-            EventsAction::End(event) => self.event_status(guild, event, 3),
-            EventsAction::Cancel(event) => self.event_status(guild, event, 4),
+            EventsAction::End(event) => {
+                if found(self, &event).is_some_and(|known| known.kind == EVENT_EXTERNAL) {
+                    self.edit_events(|dialog| {
+                        dialog.page = EventsPage::End(event);
+                        dialog.error = None;
+                    });
+                    return vec![];
+                }
+                self.event_status(guild, event, 3)
+            }
+            EventsAction::Cancel(event) => {
+                self.edit_events(|dialog| {
+                    dialog.page = EventsPage::Cancel {
+                        event,
+                        occurrence: None,
+                    };
+                    dialog.error = None;
+                });
+                return vec![];
+            }
             EventsAction::AskDelete(id) => {
                 if found(self, &id).is_some_and(|event| self.may_manage_event(&server, &event)) {
                     self.edit_events(|dialog| {
@@ -566,6 +860,7 @@ impl Application {
             marking: None,
             rsvp: None,
             error: None,
+            calendar: None,
         };
         let guild = dialog.guild().to_owned();
         self.state.events_dialog = Some(dialog);
@@ -605,7 +900,18 @@ impl Application {
                 dialog.busy = false;
                 match result {
                     Ok(()) => {
-                        dialog.page = EventsPage::List;
+                        // One occurrence's change goes back to its series.
+                        dialog.page = match std::mem::replace(&mut dialog.page, EventsPage::List) {
+                            EventsPage::Series(event) => EventsPage::Series(event),
+                            EventsPage::Form(form) if form.occurrence.is_some() => {
+                                EventsPage::Series(form.editing.clone().unwrap_or_default())
+                            }
+                            EventsPage::Cancel {
+                                event,
+                                occurrence: Some(_),
+                            } => EventsPage::Series(event),
+                            _ => EventsPage::List,
+                        };
                         dialog.error = None;
                     }
                     Err(error) => dialog.error = Some(error),
@@ -715,6 +1021,9 @@ fn form_of(event: &ServerEvent) -> EventForm {
         cover: None,
         has_cover: event.cover.is_some(),
         repeat: event.repeat,
+        series: event.repeat != EventRepeat::Never,
+        started: event.active,
+        ..EventForm::default()
     }
 }
 
@@ -722,6 +1031,7 @@ impl EventForm {
     fn set(&mut self, field: EventField) {
         let cut = |text: String, limit: usize| text.chars().take(limit).collect::<String>();
         match field {
+            EventField::Kind(_) if self.started => {}
             EventField::Kind(kind) => self.kind = kind,
             EventField::Room(room) => self.room = Some(room),
             EventField::Location(location) => self.location = cut(location, EVENT_LOCATION_LIMIT),
@@ -761,6 +1071,9 @@ impl EventForm {
     /// elsewhere, a topic, and a start in the future (`now` in Unix
     /// seconds) for a new event, with an end after it.
     pub fn draft(&self, now: i64) -> Result<EventDraft, &'static str> {
+        if let Some(error) = self.place_error() {
+            return Err(error);
+        }
         let external = self.kind == EVENT_EXTERNAL;
         let channel = if external {
             None
@@ -807,6 +1120,42 @@ impl EventForm {
             cover: self.cover.clone(),
             repeat: self.repeat,
         })
+    }
+}
+
+impl EventForm {
+    /// What the Location step lacks: a channel for an event in one, a
+    /// location for one elsewhere.
+    pub fn place_error(&self) -> Option<&'static str> {
+        if self.kind == EVENT_EXTERNAL {
+            self.location
+                .trim()
+                .is_empty()
+                .then_some("Enter a location for the event.")
+        } else {
+            self.room
+                .is_none()
+                .then_some("Choose a channel for the event.")
+        }
+    }
+
+    /// "Edit this Event"'s times, start and end in Unix seconds, or what's
+    /// wrong with them.
+    pub fn times(&self) -> Result<(i64, Option<i64>), &'static str> {
+        let start = local_seconds(&self.start_date, &self.start_time)
+            .ok_or("Write the start date as YYYY-MM-DD and the time as HH:MM.")?;
+        let end = if self.end_date.trim().is_empty() && self.end_time.trim().is_empty() {
+            None
+        } else {
+            Some(
+                local_seconds(&self.end_date, &self.end_time)
+                    .ok_or("Write the end date as YYYY-MM-DD and the time as HH:MM.")?,
+            )
+        };
+        if end.is_some_and(|end| end <= start) {
+            return Err("The end time must be after the start time.");
+        }
+        Ok((start, end))
     }
 }
 

@@ -3266,6 +3266,31 @@ impl Api {
         self.json(with_json(request, body)).await
     }
 
+    /// Changes or skips one occurrence of a recurring event, with `body`
+    /// as [`scheduled_event::exception_body`] gives it.
+    pub async fn save_scheduled_event_exception(
+        &self,
+        guild: &str,
+        event: &str,
+        body: &Value,
+    ) -> Result<Value> {
+        let path = format!("/guilds/{guild}/scheduled-events/{event}/exceptions");
+        self.json(with_json(self.request(Method::POST, &path), body))
+            .await
+    }
+
+    /// Puts one occurrence of a recurring event back as its series has it,
+    /// by its exception id.
+    pub async fn delete_scheduled_event_exception(
+        &self,
+        guild: &str,
+        event: &str,
+        exception: &str,
+    ) -> Result<()> {
+        let path = format!("/guilds/{guild}/scheduled-events/{event}/exceptions/{exception}");
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
     /// Deletes a scheduled event.
     pub async fn delete_scheduled_event(&self, guild: &str, event: &str) -> Result<()> {
         let path = format!("/guilds/{guild}/scheduled-events/{event}");

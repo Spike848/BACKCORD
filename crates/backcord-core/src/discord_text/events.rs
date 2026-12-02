@@ -11,7 +11,7 @@ use super::{
 };
 use crate::chat::{
     EventDraft, EventPerson, EventsAnswer, EventsCommand, NewServerAnswer, NewServerCommand,
-    RsvpStep, TemplatePreview,
+    OccurrenceChange, RsvpStep, TemplatePreview,
 };
 
 /// A cover's largest size, Discord's 2.5 by 1, and its preview's.
@@ -84,13 +84,13 @@ fn refused(asked: EventsCommand, why: String) -> EventsAnswer {
             event,
             result: Err(why),
         },
-        EventsCommand::Status { guild, event, .. } | EventsCommand::Delete { guild, event } => {
-            EventsAnswer::Changed {
-                guild,
-                event: Some(event),
-                result: Err(why),
-            }
-        }
+        EventsCommand::Status { guild, event, .. }
+        | EventsCommand::Delete { guild, event }
+        | EventsCommand::Occurrence { guild, event, .. } => EventsAnswer::Changed {
+            guild,
+            event: Some(event),
+            result: Err(why),
+        },
         EventsCommand::Rsvp { event, .. } => EventsAnswer::Rsvp {
             event,
             result: Err(why),
@@ -173,6 +173,45 @@ async fn events_answer(discord: &Discord, asked: EventsCommand) -> EventsAnswer 
             guild,
             event: Some(event),
         },
+        EventsCommand::Occurrence {
+            guild,
+            event,
+            original,
+            change,
+        } => {
+            let result = match change {
+                Some(OccurrenceChange {
+                    canceled,
+                    start,
+                    end,
+                }) => {
+                    discord
+                        .save_event_exception(
+                            &guild,
+                            &event,
+                            &iso(original),
+                            canceled,
+                            start.map(iso).as_deref(),
+                            end.map(iso).as_deref(),
+                        )
+                        .await
+                }
+                None => {
+                    discord
+                        .delete_event_exception(
+                            &guild,
+                            &event,
+                            &crate::chat::occurrence_id(original),
+                        )
+                        .await
+                }
+            };
+            EventsAnswer::Changed {
+                result: result.map_err(failed("change one event of a series")),
+                guild,
+                event: Some(event),
+            }
+        }
         EventsCommand::Rsvp {
             guild,
             event,

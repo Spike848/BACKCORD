@@ -195,6 +195,9 @@ pub struct InviteDialog {
     /// An invite to the Activity of this application, by its id, going on
     /// in the voice channel: an invite of Discord's `target_type` 2.
     pub activity: Option<String>,
+    /// The scheduled event it invites to, by its id: "Invite friends to
+    /// event", whose link ends in `?event=` its id.
+    pub event: Option<String>,
 }
 
 impl Application {
@@ -866,6 +869,44 @@ impl Application {
         let Some(room) = self.invite_channel(&place) else {
             return vec![];
         };
+        self.start_invite(room, activity, None)
+    }
+
+    /// The channel an invite to a server's scheduled event lands people
+    /// in: the event's own channel when this account may invite there, else
+    /// the server's, as [`Self::invite_channel`] picks.
+    pub fn event_invite_channel(&self, server: &str, event: &chat::ServerEvent) -> Option<String> {
+        event
+            .room
+            .as_deref()
+            .and_then(|room| self.invite_channel(room))
+            .or_else(|| self.invite_channel(server))
+    }
+
+    /// Opens the invite dialog on a link to a server's scheduled event.
+    pub(super) fn open_event_invite(&mut self, server: &str, event: &str) -> Vec<Effect> {
+        let room = self
+            .state
+            .servers
+            .iter()
+            .find(|known| known.id == server)
+            .and_then(|known| {
+                let event = known.events.iter().find(|known| known.id == event)?;
+                self.event_invite_channel(server, event)
+            });
+        let Some(room) = room else {
+            return vec![];
+        };
+        self.start_invite(room, None, Some(event.to_owned()))
+    }
+
+    /// The invite dialog on `room`, its first link on its way.
+    fn start_invite(
+        &mut self,
+        room: String,
+        activity: Option<String>,
+        event: Option<String>,
+    ) -> Vec<Effect> {
         let listed = self.state.rooms.iter().find(|known| known.id == room);
         let server = self
             .state
@@ -888,6 +929,7 @@ impl Application {
             sending: vec![],
             sent: vec![],
             activity,
+            event,
         });
         self.make_invite(FIRST_INVITE.0, FIRST_INVITE.1, false, false)
     }
@@ -1023,6 +1065,7 @@ impl Application {
             DiscordCommand::SendInvite {
                 user,
                 room: invite.room.clone(),
+                event: invite.event.clone(),
             },
         ))]
     }
@@ -1086,7 +1129,12 @@ impl Application {
         };
         invite.making = false;
         match result {
-            Ok(code) => invite.link = Some(format!("https://discord.gg/{code}")),
+            Ok(code) => {
+                invite.link = Some(match &invite.event {
+                    Some(event) => format!("https://discord.gg/{code}?event={event}"),
+                    None => format!("https://discord.gg/{code}"),
+                });
+            }
             Err(error) => invite.error = Some(error),
         }
     }
@@ -1460,7 +1508,11 @@ impl Application {
         {
             let room = discord::room_id(guild, &channel.id);
             return vec![Effect::Backend(Command::Discord(
-                DiscordCommand::SendInvite { user, room },
+                DiscordCommand::SendInvite {
+                    user,
+                    room,
+                    event: None,
+                },
             ))];
         }
         let _ = (user, server);

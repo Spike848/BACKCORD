@@ -138,6 +138,65 @@ pub fn listed(list: &Value, subscriptions: &Value) -> Vec<crate::ready::Schedule
         .collect()
 }
 
+/// One occurrence of a recurring event changed or skipped, as Discord's
+/// `guild_scheduled_event_exceptions` and its
+/// GUILD_SCHEDULED_EVENT_EXCEPTION_* dispatches give it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Exception {
+    /// The occurrence's id, the snowflake of the start it would have had
+    /// ([`occurrence_id`]).
+    pub id: String,
+    /// Skipped: "Cancel this Event".
+    pub canceled: bool,
+    /// When it starts and ends instead, as Discord's ISO 8601 times.
+    pub start: Option<String>,
+    pub end: Option<String>,
+}
+
+impl Exception {
+    /// An exception object, with the event it's of.
+    pub fn parse(value: &Value) -> Option<(String, Self)> {
+        Some((
+            value["event_id"].as_str()?.to_owned(),
+            Self {
+                id: value["event_exception_id"].as_str()?.to_owned(),
+                canceled: value["is_canceled"].as_bool().unwrap_or(false),
+                start: value["scheduled_start_time"].as_str().map(str::to_owned),
+                end: value["scheduled_end_time"].as_str().map(str::to_owned),
+            },
+        ))
+    }
+}
+
+/// An event's exceptions, from its `guild_scheduled_event_exceptions`.
+pub fn exceptions(list: &Value) -> Vec<Exception> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Exception::parse)
+        .map(|(_, exception)| exception)
+        .collect()
+}
+
+/// The body of `POST /guilds/{guild}/scheduled-events/{event}/exceptions`,
+/// which changes or skips the occurrence that would start at `original`
+/// (ISO 8601), replacing what was said of it before; see
+/// https://docs.discord.food/resources/guild-scheduled-event.
+pub fn exception_body(
+    original: &str,
+    canceled: bool,
+    start: Option<&str>,
+    end: Option<&str>,
+) -> Value {
+    serde_json::json!({
+        "original_scheduled_start_time": original,
+        "is_canceled": canceled,
+        "scheduled_start_time": start,
+        "scheduled_end_time": end,
+    })
+}
+
 /// Someone interested in an event, as Who's interested lists them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventUser {
@@ -365,6 +424,30 @@ mod tests {
         let events = listed(&list, &own);
         assert_eq!((events[0].mine, events[0].occurrence), (true, Some(false)));
         assert_eq!((events[1].mine, events[1].occurrence), (false, Some(true)));
+    }
+
+    #[test]
+    fn reads_an_events_exceptions_and_what_changing_one_sends() {
+        let list = json!([
+            {"event_id": "1", "event_exception_id": "77", "is_canceled": true,
+             "scheduled_start_time": null, "scheduled_end_time": null},
+            {"event_id": "1", "event_exception_id": "78", "is_canceled": false,
+             "scheduled_start_time": "2030-01-08T11:00:00+00:00", "scheduled_end_time": null},
+            {"event_id": "1"},
+        ]);
+        let read = exceptions(&list);
+        assert_eq!(read.len(), 2);
+        assert!(read[0].canceled && read[0].start.is_none());
+        assert_eq!(read[1].start.as_deref(), Some("2030-01-08T11:00:00+00:00"));
+        let body = exception_body("2030-01-08T10:00:00Z", true, None, None);
+        assert_eq!(
+            body["original_scheduled_start_time"],
+            "2030-01-08T10:00:00Z"
+        );
+        assert_eq!(
+            (&body["is_canceled"], &body["scheduled_start_time"]),
+            (&json!(true), &Value::Null)
+        );
     }
 
     #[test]

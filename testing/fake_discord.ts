@@ -10287,6 +10287,47 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     return interested ? json({ guild_scheduled_event_id: event.id, user_id: ALICE, response: 1 }) : empty();
   }
 
+  // One occurrence of a recurring event Alice made: POST .../exceptions
+  // changes or skips the one that would start at original_scheduled_start_time
+  // (replacing what was said of it), PATCH .../exceptions/{id} changes it and
+  // DELETE puts it back as the series has it, each sending
+  // GUILD_SCHEDULED_EVENT_EXCEPTION_CREATE, _UPDATE or _DELETE.
+  if ((m = path.match(/^\/guilds\/(\d+)\/scheduled-events\/(\d+)\/exceptions(?:\/(\d+))?$/)) && madeEvents.has(m[2])
+    && ((method === "POST" && !m[3]) || ((method === "PATCH" || method === "DELETE") && m[3]))) {
+    const event = madeEvents.get(m[2]);
+    if (!event.recurrence_rule) return json({ message: "Event is not recurring", code: 180000 }, 400);
+    const body: any = method === "DELETE" ? null : await req.json().catch(() => ({}));
+    eventWrites.push({ method, event: event.id, exception: m[3] ?? null, body });
+    let id = m[3];
+    if (method === "POST") {
+      const original = Date.parse(body.original_scheduled_start_time ?? "");
+      if (Number.isNaN(original)) {
+        return json({ message: "Invalid Form Body", code: 50035, errors: { original_scheduled_start_time: { _errors: [{ code: "BASE_TYPE_REQUIRED", message: "This field is required" }] } } }, 400);
+      }
+      if (body.is_canceled == null && body.scheduled_start_time == null && body.scheduled_end_time == null) {
+        return json({ message: "An exception must change something", code: 180005 }, 400);
+      }
+      id = snowflake(original);
+    }
+    const list: any[] = event.guild_scheduled_event_exceptions;
+    const known = list.findIndex((exception) => exception.event_exception_id === id);
+    if (method === "DELETE") {
+      if (known < 0) return notFound("Unknown Guild Scheduled Event", 10070);
+      const [gone] = list.splice(known, 1);
+      dispatch("GUILD_SCHEDULED_EVENT_EXCEPTION_DELETE", { ...gone, guild_id: GUILD });
+      return empty();
+    }
+    if (method === "PATCH" && known < 0) return notFound("Unknown Guild Scheduled Event", 10070);
+    const exception = {
+      event_id: event.id, event_exception_id: id, is_canceled: body.is_canceled ?? false,
+      scheduled_start_time: body.scheduled_start_time ?? null, scheduled_end_time: body.scheduled_end_time ?? null,
+    };
+    if (known < 0) list.push(exception);
+    else list[known] = exception;
+    dispatch(known < 0 ? "GUILD_SCHEDULED_EVENT_EXCEPTION_CREATE" : "GUILD_SCHEDULED_EVENT_EXCEPTION_UPDATE", { ...exception, guild_id: GUILD });
+    return json(exception);
+  }
+
   // Making a server, from nothing or from a template; see "serversMade".
   if (method === "POST" && path === "/guilds") {
     const body: any = await req.json().catch(() => ({}));

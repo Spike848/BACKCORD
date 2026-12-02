@@ -528,7 +528,7 @@ fn inviting_someone_sends_them_a_link_to_the_first_channel_by_position() {
     };
     assert!(matches!(
         invite(&mut app, "discord:50").as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::SendInvite { user, room }))]
+        [Effect::Backend(Command::Discord(DiscordCommand::SendInvite { user, room, event: None }))]
             if user == "3" && room == "discord:50:54"
     ));
     assert!(
@@ -565,7 +565,7 @@ fn the_invite_dialog_sends_its_link_to_someone_it_lists_once() {
     });
     assert!(matches!(
         app.dispatch(Action::InviteFromDialog("3".into())).as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::SendInvite { user, room }))]
+        [Effect::Backend(Command::Discord(DiscordCommand::SendInvite { user, room, event: None }))]
             if user == "3" && room == "discord:50:54"
     ));
     assert!(

@@ -686,6 +686,19 @@ pub struct ServerEvent {
     /// shows: interested in it alone, or not interested in it though in
     /// the series; none while it follows the series.
     pub occurrence: Option<bool>,
+    /// The occurrences of a recurring one changed or skipped.
+    pub exceptions: Vec<EventException>,
+}
+
+/// One occurrence of a recurring event changed or skipped.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct EventException {
+    /// The occurrence's id, the snowflake of the start it would have had.
+    pub id: String,
+    pub canceled: bool,
+    /// When it starts and ends instead, in Unix seconds.
+    pub start: Option<i64>,
+    pub end: Option<i64>,
 }
 
 impl ServerEvent {
@@ -698,11 +711,17 @@ impl ServerEvent {
     /// The id Discord gives the occurrence a recurring event shows: the
     /// snowflake of its start, as its answers for one occurrence use.
     pub fn occurrence_id(&self) -> String {
-        /// Discord's epoch, the first second of 2015, in Unix seconds.
-        const DISCORD_EPOCH: i64 = 1_420_070_400;
-        let ms = u64::try_from(self.start.saturating_sub(DISCORD_EPOCH)).unwrap_or_default() * 1000;
-        (ms << 22).to_string()
+        occurrence_id(self.start)
     }
+}
+
+/// The id Discord gives the occurrence of a recurring event that starts
+/// (or would start) at `start`, Unix seconds: the snowflake of that time.
+pub fn occurrence_id(start: i64) -> String {
+    /// Discord's epoch, the first second of 2015, in Unix seconds.
+    const DISCORD_EPOCH: i64 = 1_420_070_400;
+    let ms = u64::try_from(start.saturating_sub(DISCORD_EPOCH)).unwrap_or_default() * 1000;
+    (ms << 22).to_string()
 }
 
 /// How an event repeats, as Discord's Event Frequency offers it: never,
@@ -3525,6 +3544,24 @@ pub enum EventsCommand {
         event: String,
         steps: Vec<RsvpStep>,
     },
+    /// Change or skip the occurrence of a recurring event that would start
+    /// at `original` (Unix seconds), or put it back as the series has it
+    /// (none). [`EventsAnswer::Changed`] follows.
+    Occurrence {
+        guild: String,
+        event: String,
+        original: i64,
+        change: Option<OccurrenceChange>,
+    },
+}
+
+/// What becomes of one occurrence: skipped, or moved to `start` and `end`
+/// (Unix seconds).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OccurrenceChange {
+    pub canceled: bool,
+    pub start: Option<i64>,
+    pub end: Option<i64>,
 }
 
 /// One answer an RSVP picker sends, as Discord's client sends it.
@@ -4199,6 +4236,8 @@ pub enum DiscordCommand {
     SendInvite {
         user: String,
         room: String,
+        /// A scheduled event the link is to, by its id.
+        event: Option<String>,
     },
     /// Look up an invite to a Discord server by its code, before joining
     /// by it; `typed` is what someone typed into Join a Server, if they
