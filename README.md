@@ -35,7 +35,7 @@ cifrata.
 
 **Dopo la 1.7.5**
 - **Volume nel player audio**: i file audio nei messaggi hanno il pulsante del volume come su Discord (clic per silenziare, passa sopra per il cursore); il volume resta anche dopo il riavvio.
-- **Video di YouTube dentro BACKCORD**: premi play sull'anteprima e il video parte nel messaggio, con pausa, avanzamento, volume e schermo intero. Serve yt-dlp: mettilo accanto a BACKCORD.exe o indica dove si trova in Funzioni aggiuntive. Resta il pulsante "Apri nel browser".
+- **Video di YouTube, TikTok e Instagram dentro BACKCORD**, come su Discord: premi play sull'anteprima e il video parte nel messaggio con il player del sito (controlli, volume, schermo intero), senza programmi esterni. Su Windows; si spegne in Funzioni aggiuntive → "Riproduci i video nei messaggi" e allora si aprono nel browser.
 - **Luce neon sfumata**: il bagliore di chi parla nei riquadri della chiamata ora sfuma piano, senza tagli netti ai bordi o sui riquadri vicini.
 - **Le dirette non si chiudono più quando Discord perde la connessione**: chi trasmette e chi guarda si ricollegano da soli in pochi secondi, come su Discord; l'errore lungo con il link di rustls non compare più.
 - **Riquadri della chiamata disposti come su Discord Phoenix**: tutti uguali in una griglia che riempie lo spazio, dirette comprese, con avatar grandi al centro; "Guarda in diretta" apre la diretta in grande.
