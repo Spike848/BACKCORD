@@ -1103,7 +1103,7 @@ fn a_camera_stays_steady_as_people_come_and_go() {
     assert!(steady(&app, first), "Al joined before him");
     // A crowd before him that scrolls, scrolled down to him; then they
     // leave, and the rest fits.
-    let crowd: Vec<_> = (0..12).map(|at| person(format!("crowd-{at}"))).collect();
+    let crowd: Vec<_> = (0..30).map(|at| person(format!("crowd-{at}"))).collect();
     super::change(&mut app, move |state| {
         state.voice.participants.splice(1..1, crowd);
     });
@@ -1989,6 +1989,94 @@ fn small_tiles_keep_names_and_badges_inside_them() {
             );
         }
     }
+}
+
+/// As Phoenix's: with nothing large, every tile, a stream's too, is the
+/// same 16:9 size in an even grid filling the stage; a stream begun with
+/// the eye stays in its tile until a click makes it large, and one begun
+/// with Watch Stream starts large.
+#[test]
+fn the_tiles_are_an_even_grid_until_one_is_clicked() {
+    let (mut app, _folder, _) = in_call();
+    super::change(&mut app, |state| {
+        let first = state.voice.participants[0].clone();
+        state.voice.participants.truncate(1);
+        for index in 0..7 {
+            let mut other = first.clone();
+            other.id = format!("grid-{index}");
+            other.person = format!("grid-{index}");
+            other.user = format!("Grid {index}");
+            other.local = false;
+            other.streaming = index == 0;
+            state.voice.participants.push(other);
+        }
+        state.voice.watching.push(voice::Watching {
+            user: "grid-0".into(),
+            name: "Grid 0".into(),
+            opening: false,
+            frames: None,
+            viewers: Vec::new(),
+            quality: None,
+        });
+    });
+    assert_eq!(app.call.focus, None, "a stream watched isn't made large");
+    let (slots, focused, tiles, _) = crate::call::stage::stage(&app);
+    assert_eq!((slots.len(), focused), (9, None));
+    let first = tiles[0];
+    for tile in &tiles {
+        assert!(
+            (tile.width - first.width).abs() <= 1.0 && (tile.height - first.height).abs() <= 1.0,
+            "one size: {tiles:?}"
+        );
+    }
+    assert!((first.height / first.width - 0.5625).abs() < 0.01, "16:9");
+    let stage = crate::call::stage::stage_size(&app);
+    let left = tiles.iter().map(|tile| tile.x).fold(f32::MAX, f32::min);
+    let right = tiles
+        .iter()
+        .map(|tile| tile.x + tile.width)
+        .fold(0.0, f32::max);
+    let top = tiles.iter().map(|tile| tile.y).fold(f32::MAX, f32::min);
+    let bottom = tiles
+        .iter()
+        .map(|tile| tile.y + tile.height)
+        .fold(0.0, f32::max);
+    assert!(
+        (left - (stage.width - right)).abs() <= 1.0,
+        "centred across"
+    );
+    assert!(
+        (top - (stage.height - bottom)).abs() <= 1.0,
+        "centred down: {tiles:?} in {stage:?}"
+    );
+    assert!(
+        left <= 9.0 || top <= 9.0,
+        "filling the width or the height: {tiles:?} in {stage:?}"
+    );
+    let _ = crate::call::update(&mut app, Event::Focus(Some(0)));
+    let (_, focused, large, _) = crate::call::stage::stage(&app);
+    assert_eq!(focused, Some(0));
+    assert!(large[0].width > large[1].width, "a click makes it large");
+    // Watch Stream on one watched already shows it large.
+    let _ = crate::call::update(&mut app, Event::Focus(None));
+    let _ = crate::call::update(&mut app, Event::WatchOnly("grid-0".into()));
+    let large = Some(crate::call::Focus::Stream("grid-0".into()));
+    assert_eq!(app.call.focus, large);
+    // And on one not watched yet, once it's watched.
+    let _ = crate::call::update(&mut app, Event::Focus(None));
+    super::change(&mut app, |state| state.voice.watching.clear());
+    let _ = crate::call::update(&mut app, Event::WatchOnly("grid-0".into()));
+    super::change(&mut app, |state| {
+        state.voice.watching.push(voice::Watching {
+            user: "grid-0".into(),
+            name: "Grid 0".into(),
+            opening: true,
+            frames: None,
+            viewers: Vec::new(),
+            quality: None,
+        });
+    });
+    assert_eq!(app.call.focus, large, "Watch Stream starts it large");
 }
 
 /// In the preview's call, its soundboard open on a server's sounds and

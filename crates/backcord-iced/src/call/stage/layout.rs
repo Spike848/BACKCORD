@@ -5,15 +5,17 @@
 use backcord_core::voice::{self, Participant, SharePhase};
 use iced::{Point, Rectangle, Size};
 
-/// Between tiles, and round the stage's edge; none full screen.
-pub(super) const GAP: f32 = 12.0;
+/// Between tiles, and round the stage's edge, as Phoenix's; none full
+/// screen.
+pub(super) const GAP: f32 = 8.0;
 
-pub(super) const INSET: f32 = 24.0;
+pub(super) const INSET: f32 = 8.0;
 
-/// Tiles' shape, and the widest a tile of the grid gets.
+/// Tiles' shape: 16:9, streams' and people's alike.
 pub(super) const ASPECT: f32 = 0.5625;
 
-pub(super) const WIDEST: f32 = 640.0;
+/// The narrowest a tile of the grid gets before more people scroll.
+const NARROWEST: f32 = 160.0;
 
 /// The corner picture's size.
 pub const CORNER: Size = Size::new(320.0, 180.0);
@@ -210,31 +212,29 @@ pub fn tiles(
     let (width, height) = (size.width, size.height);
     let span = width - 2.0 * inset;
     let focusing = focused.is_some_and(|focused| focused < count);
-    // A few people take the columns, and the size, that make their tiles
-    // largest within both the width and the height. Side by side wins
-    // unless stacking makes tiles a tenth larger. More people take tiles at
-    // least 240 px wide, and scroll.
+    // As Phoenix's grid: every tile, streams too, the same 16:9 size, in
+    // the columns that make them largest within both the width and the
+    // height, filling the stage, centred. Tiles stay at least 160 px wide:
+    // more people than fit so scroll, in as many columns as fit.
     let fitted = |columns: usize| {
         let rows = count.div_ceil(columns) as f32;
         let columns = columns as f32;
-        WIDEST
-            .min((span - (columns - 1.0) * gap) / columns)
+        ((span - (columns - 1.0) * gap) / columns)
             .min((height - 2.0 * inset - (rows - 1.0) * gap) / rows / ASPECT)
     };
-    let fewest = ((span + gap) / (240.0 + gap))
+    let fewest = ((span + gap) / (NARROWEST + gap))
         .floor()
         .min(count as f32)
         .max(1.0) as usize;
-    let mut best_fit = 1;
-    while best_fit < count.min(4) && fitted(best_fit + 1) * 1.1 > fitted(best_fit) {
-        best_fit += 1;
-    }
-    // More people take the columns that make their tiles largest while
-    // they all fit, unless that leaves them under 240 px: then they scroll.
-    let many_fit = (1..=count)
-        .max_by(|one, other| fitted(*one).total_cmp(&fitted(*other)))
-        .unwrap_or(1);
-    let many_fits = fitted(many_fit) >= 240.0;
+    // The fewest columns of the largest tiles.
+    let best_fit = (1..=count).fold(1, |best, columns| {
+        if fitted(columns) > fitted(best) + 0.01 {
+            columns
+        } else {
+            best
+        }
+    });
+    let many_fits = fitted(best_fit) >= NARROWEST;
     let others = count - 1;
     let strip_width = if others == 0 {
         0.0
@@ -270,10 +270,8 @@ pub fn tiles(
     };
     let columns = if focusing {
         strip_columns
-    } else if count <= 4 {
+    } else if count <= 4 || many_fits {
         best_fit
-    } else if many_fits {
-        many_fit
     } else {
         fewest
     };
@@ -284,7 +282,7 @@ pub fn tiles(
     } else if many_fits {
         fitted(columns)
     } else {
-        WIDEST.min((span - (columns as f32 - 1.0) * gap) / columns as f32)
+        (span - (columns as f32 - 1.0) * gap) / columns as f32
     };
     let tile_height = tile_width * ASPECT;
     let placed = if focusing { others } else { count };
@@ -399,8 +397,34 @@ mod tests {
     }
 
     #[test]
+    fn nine_tiles_are_phoenixs_even_grid_of_three_columns() {
+        let stage = Size::new(880.0, 640.0);
+        let (grid, content) = tiles(9, None, stage, false);
+        assert_eq!(content, stage.height, "all in sight");
+        let first = grid[0];
+        assert!(
+            grid.iter()
+                .all(|tile| (tile.width - first.width).abs() <= 1.0
+                    && (tile.height - first.height).abs() <= 1.0),
+            "one size: {grid:?}"
+        );
+        assert_eq!(grid.iter().filter(|tile| tile.y == first.y).count(), 3);
+        assert!((first.height / first.width - ASPECT).abs() < 0.01);
+        assert!((grid[1].x - first.x - first.width - GAP).abs() <= 1.0);
+        assert!((first.x - INSET).abs() <= 1.0, "as wide as the stage");
+        assert!(
+            (first.x - (stage.width - grid[2].x - grid[2].width)).abs() <= 1.0,
+            "centred"
+        );
+        // A wide stage puts them side by side, as large as its height
+        // lets them.
+        let (wide, _) = tiles(4, None, Size::new(1600.0, 400.0), false);
+        assert!(wide.iter().all(|tile| tile.y == wide[0].y), "{wide:?}");
+    }
+
+    #[test]
     fn many_tiles_scroll_and_only_those_in_sight_are_made() {
-        let stage = Size::new(900.0, 500.0);
+        let stage = Size::new(600.0, 300.0);
         let (grid, content) = tiles(12, None, stage, false);
         assert!(content > stage.height, "taller than the stage");
         let last = *grid.last().unwrap();

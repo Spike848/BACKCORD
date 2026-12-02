@@ -114,9 +114,12 @@ pub struct Call {
     /// Where each stage tile was last placed, to slide from when people
     /// come or go.
     pub glides: std::cell::RefCell<Glides>,
-    /// Whose streams were watched as the window last looked, so a new one
-    /// starts large.
+    /// Whose streams were watched as the window last looked, so the one
+    /// Watch Stream asked for starts large.
     pub watched: Vec<String>,
+    /// The streamer whose stream Watch Stream asked for, shown large once
+    /// it's watched, as Phoenix's.
+    pub watch_large: Option<String>,
     /// When each stream's preview was last asked for, by its streamer.
     pub previews_asked: std::collections::HashMap<String, std::time::Instant>,
     /// The large tile over the whole window.
@@ -736,6 +739,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Action::CancelVoiceSwitch
         }
         Event::WatchOnly(user) => {
+            if app
+                .client
+                .state()
+                .voice
+                .watching
+                .iter()
+                .any(|watching| watching.user == user)
+            {
+                app.call.focus = Some(Focus::Stream(user.clone()));
+            } else {
+                app.call.watch_large = Some(user.clone());
+            }
             app.client
                 .dispatch(Action::Voice(Command::StopWatching(None)));
             Action::Voice(Command::Watch(user))
@@ -806,13 +821,15 @@ pub fn call_sync(app: &mut App) {
         .map(|watching| watching.user.clone())
         .collect();
     if watching != app.call.watched {
-        // A stream just begun starts large; one shown large that ended
-        // gives the grid back.
-        if let Some(user) = watching
-            .iter()
-            .find(|user| !app.call.watched.contains(user))
+        // As Phoenix's, Watch Stream's stream starts large; one begun
+        // otherwise (the eye) plays in its tile of the grid until a click
+        // makes it large; one shown large that ended gives the grid back.
+        if let Some(user) = app
+            .call
+            .watch_large
+            .take_if(|user| watching.contains(user) && !app.call.watched.contains(user))
         {
-            app.call.focus = Some(Focus::Stream(user.clone()));
+            app.call.focus = Some(Focus::Stream(user));
         } else if matches!(&app.call.focus, Some(Focus::Stream(user)) if !watching.contains(user)) {
             app.call.focus = None;
         }

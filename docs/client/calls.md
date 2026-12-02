@@ -9,9 +9,15 @@ The call's views and what they do are in `call/`.
   channel line, shows the call.
 - The stage (`call/stage/`; `layout.rs` places the tiles with no window
   in it)
-  lays the tiles out in a grid, or one large with the rest in a row under
-  it; a click on a tile makes it large, and a click beside it the grid
-  again. The tiles scroll when there are more than fit. Each tile is a
+  lays the tiles out as Discord Phoenix's even grid: every tile, a
+  stream's too, the same 16:9 size, 8 px apart, in the columns that make
+  them largest within the stage's width and height, centred; or one large
+  with the rest in rows under it. A click on a tile makes it large, and a
+  click beside it the grid again. Watch Stream shows its stream large
+  once it's watched (`Call::watch_large`); one watched with the eye stays
+  in its tile until it's clicked. The tiles scroll when they'd be under 160 px wide, in as
+  many columns as fit. An avatar's tile shows it in its middle, half the
+  tile's height (at most 160 px). Each tile is a
   `tile::Tile`: a camera, a stream or the avatar (a camera keeps its last
   frame if frames stop; like a stream it shows whole, black bars beside it
   where its shape isn't the tile's, upright or wide alike, and only the
