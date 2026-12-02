@@ -25,7 +25,7 @@ use crate::{
     congestion::{self, Controller},
     rtp::{self, Assembler, Codec, Packetizer},
     stream::{self, StreamServer},
-    voice_connection::{Connection, Identity, lock, receive, send_json},
+    voice_connection::{Closed, Connection, Identity, lock, receive, send_json},
 };
 
 /// How often a viewer may ask for a keyframe while frames are lost.
@@ -45,6 +45,20 @@ const BURST: usize = 8;
 /// The sender reports the last round trips are measured against, by the
 /// time in them a receiver report echoes.
 const ECHOED: usize = 4;
+
+/// How long a stream whose connection Discord dropped tries to bring it
+/// back, resuming its session and then connecting again, before it ends.
+const RECOVER_FOR: Duration = Duration::from_secs(30);
+/// How long a connection that came back holds before its next drop gets
+/// [`RECOVER_FOR`] afresh rather than counting with the one before.
+const STEADY: Duration = Duration::from_secs(60);
+/// The wait before the second try to bring a connection back, doubling
+/// for each after, up to [`LONGEST_WAIT`]. The first goes at once.
+const FIRST_WAIT: Duration = Duration::from_secs(1);
+const LONGEST_WAIT: Duration = Duration::from_secs(8);
+/// The tries that resume the voice gateway's session before the rest
+/// identify again from scratch.
+const RESUMES: u32 = 2;
 
 /// The bit/s to pace a frame of `bytes` at, sending `fps` frames a second
 /// at `target` bit/s: 2.5 times the target, as libwebrtc's pacer, but fast
@@ -204,13 +218,229 @@ fn spawn(
                 Ok(()) => "stopped".to_owned(),
                 Err(error) => {
                     tracing::warn!(error = format!("{error:#}"), "the stream connection ended");
-                    format!("{error:#}")
+                    reason(&error)
                 }
             };
             *lock(&shared.link) = Link::Ended(reason);
         })
         .context("could not start the stream connection")?;
     Ok(())
+}
+
+/// What a stream does after its connection dropped, by what dropped it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    /// The voice gateway's connection was cut, as by a TLS connection
+    /// closed without close_notify, timed out, or closed by Discord with
+    /// no code or one that says to resume (4013, 4015): resume with op 7.
+    Resume,
+    /// The session is gone (4006, 4009), or the UDP socket failed:
+    /// identify again, as a new connection.
+    Identify,
+    /// Discord said not to come back (4014, 4021, 4022), refused the
+    /// connection (4004 and the like), or something other than the network
+    /// failed: the stream ends.
+    End,
+}
+
+/// What to do about `error`, which ended a stream's connection.
+fn next(error: &anyhow::Error) -> Next {
+    for cause in error.chain() {
+        if let Some(closed) = cause.downcast_ref::<Closed>() {
+            return match closed.code {
+                None | Some(1000..=1015 | 4013 | 4015) => Next::Resume,
+                Some(4006 | 4009) => Next::Identify,
+                Some(_) => Next::End,
+            };
+        }
+        if cause.is::<tokio_tungstenite::tungstenite::Error>()
+            || cause.is::<tokio::time::error::Elapsed>()
+        {
+            return Next::Resume;
+        }
+        if cause.is::<std::io::Error>() {
+            return Next::Identify;
+        }
+    }
+    Next::End
+}
+
+/// Brings a stream's connection back after Discord drops it, as its client
+/// does: resuming the voice gateway's session, then identifying again, with
+/// longer waits between tries, for up to [`RECOVER_FOR`] from the first
+/// drop. Sharing and watching go on meanwhile; frames that can't go out are
+/// dropped, and the next is a keyframe.
+struct Recovery {
+    /// When the first drop of those not yet behind a steady connection
+    /// came, and the tries since.
+    since: Option<Instant>,
+    tries: u32,
+    /// When the connection last came back, while it's up.
+    back: Option<Instant>,
+}
+
+impl Recovery {
+    fn new() -> Self {
+        Self {
+            since: None,
+            tries: 0,
+            back: None,
+        }
+    }
+
+    /// Counts a drop, or a try that failed: how to try next and after how
+    /// long, or none when the stream should end.
+    fn dropped(&mut self, error: &anyhow::Error) -> Option<(Next, Duration)> {
+        let next = next(error);
+        if next == Next::End {
+            return None;
+        }
+        let now = Instant::now();
+        let fresh = match (self.since, self.back) {
+            (None, _) => true,
+            (Some(_), Some(back)) => now - back >= STEADY,
+            (Some(_), None) => false,
+        };
+        if fresh {
+            self.since = Some(now);
+            self.tries = 0;
+        }
+        self.back = None;
+        let left = RECOVER_FOR.checked_sub(now - self.since?)?;
+        let wait = match self.tries {
+            0 => Duration::ZERO,
+            tries => (FIRST_WAIT * 2u32.saturating_pow(tries - 1)).min(LONGEST_WAIT),
+        };
+        self.tries += 1;
+        let next = if next == Next::Resume && self.tries <= RESUMES {
+            Next::Resume
+        } else {
+            Next::Identify
+        };
+        Some((next, wait.min(left)))
+    }
+
+    /// The connection is up again.
+    fn back(&mut self) {
+        self.back = Some(Instant::now());
+    }
+}
+
+/// The error a stream ends with after `error`: Discord's refusal as it
+/// is, or a drop it couldn't come back from, said shortly.
+fn ended(error: anyhow::Error) -> anyhow::Error {
+    match next(&error) {
+        Next::End => error,
+        Next::Resume | Next::Identify => Lost(error).into(),
+    }
+}
+
+/// A connection that dropped and didn't come back: said in a few words for
+/// the voice panel, with what dropped it as its source, for the log.
+#[derive(Debug)]
+struct Lost(anyhow::Error);
+
+impl std::fmt::Display for Lost {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Discord's server stopped answering")
+    }
+}
+
+impl std::error::Error for Lost {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
+/// A connection that must identify again, after `wait`, as resuming it
+/// in place can't bring it back.
+#[derive(Debug)]
+struct Rejoin {
+    wait: Duration,
+    error: anyhow::Error,
+}
+
+impl std::fmt::Display for Rejoin {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:#}", self.error)
+    }
+}
+
+impl std::error::Error for Rejoin {}
+
+/// Why a stream's connection ended, for the voice panel: the short word of
+/// a drop it couldn't come back from, or each cause once, as a network
+/// error repeats the one it wraps, without the links to manuals in them.
+fn reason(error: &anyhow::Error) -> String {
+    if let Some(lost) = error.downcast_ref::<Lost>() {
+        return lost.to_string();
+    }
+    let mut said = String::new();
+    for cause in error.chain() {
+        let text = cause.to_string();
+        let text = text.split(": https://").next().unwrap_or_default();
+        if text.is_empty() || said.contains(text) {
+            continue;
+        }
+        if !said.is_empty() {
+            said.push_str(": ");
+        }
+        said.push_str(text);
+    }
+    said
+}
+
+/// Resumes `connection` in place after its voice gateway dropped with
+/// `error`, as long as resuming may bring it back; a [`Rejoin`] when it
+/// must identify again instead, or the error the stream ends with.
+async fn resume(
+    connection: &mut Connection,
+    identity: &Identity,
+    shared: &Shared,
+    recovery: &mut Recovery,
+    mut error: anyhow::Error,
+) -> Result<()> {
+    *lock(&shared.link) = Link::Connecting;
+    loop {
+        tracing::info!(
+            error = format!("{error:#}"),
+            "the stream's voice connection dropped"
+        );
+        let Some((next, wait)) = recovery.dropped(&error) else {
+            return Err(ended(error));
+        };
+        if next != Next::Resume {
+            return Err(Rejoin { wait, error }.into());
+        }
+        tokio::time::sleep(wait).await;
+        match connection.resume(identity).await {
+            Ok(()) => {
+                recovery.back();
+                shared.keyframe.store(true, Ordering::Relaxed);
+                *lock(&shared.link) = Link::Connected;
+                return Ok(());
+            }
+            Err(failed) => error = failed,
+        }
+    }
+}
+
+/// After a connection ended with `error`: the wait before identifying
+/// again, or the error the stream ends with.
+fn rejoin_after(recovery: &mut Recovery, error: anyhow::Error) -> Result<Duration> {
+    match error.downcast::<Rejoin>() {
+        Ok(Rejoin { wait, .. }) => Ok(wait),
+        Err(error) => {
+            tracing::info!(
+                error = format!("{error:#}"),
+                "the stream's connection dropped"
+            );
+            match recovery.dropped(&error) {
+                Some((_, wait)) => Ok(wait),
+                None => Err(ended(error)),
+            }
+        }
+    }
 }
 
 /// The user and channel ids a stream key names, as numbers.
@@ -454,8 +684,6 @@ enum Role {
     Receive,
 }
 
-/// Connects to a stream's server: identifying with its RTC server and a
-/// screen, and offering the codecs `role` needs.
 /// Select protocol's codecs for a sender: Opus, then each of `offers` by
 /// priority, and `withdrawn` ones it can't encode any more. A sender
 /// decodes nothing of its own stream.
@@ -489,13 +717,9 @@ fn codecs(video: impl Iterator<Item = (Codec, bool, bool)>) -> Value {
     Value::Array(codecs)
 }
 
-async fn open(
-    server: &StreamServer,
-    user: u64,
-    channel: u64,
-    role: Role,
-    shared: &Shared,
-) -> Result<Connection> {
+/// Who a stream's connection identifies as, with its RTC server and a
+/// screen.
+fn identity(server: &StreamServer, user: u64, channel: u64) -> Identity {
     // Discord made a stream's DAVE group id just before its RTC server id,
     // in the one stream seen so far; Dave moves to the id the voice server
     // uses if this guess is wrong.
@@ -503,7 +727,7 @@ async fn open(
         .rtc_server_id
         .parse::<u64>()
         .map_or(channel, |id| id.saturating_sub(1));
-    let identity = Identity {
+    Identity {
         endpoint: server.endpoint.clone(),
         server_id: server.rtc_server_id.clone(),
         user_id: server.user_id.clone(),
@@ -512,7 +736,17 @@ async fn open(
         streams: json!([{"type": "screen", "rid": rtp::STREAM_RID, "quality": 100}]),
         user,
         group,
-    };
+    }
+}
+
+/// Connects to a stream's server as `identity`, offering the codecs `role`
+/// needs.
+async fn open(
+    server: &StreamServer,
+    identity: &Identity,
+    role: Role,
+    shared: &Shared,
+) -> Result<Connection> {
     // BACKCORD encodes in what it offers, and decodes what it was given.
     let codecs = match role {
         Role::Send => send_codecs(&lock(&shared.offers), &[]),
@@ -522,11 +756,27 @@ async fn open(
         .and_then(|(_, _, streamer)| streamer.parse().ok())
         .into_iter()
         .collect();
-    let connection = Connection::open(&identity, codecs, &streamer).await?;
-    tracing::info!(rtc_server = %server.rtc_server_id, channel, "connected to a Discord stream");
+    let connection = Connection::open(identity, codecs, &streamer).await?;
+    tracing::info!(rtc_server = %server.rtc_server_id, "connected to a Discord stream");
     Ok(connection)
 }
 
+/// Waits `wait`, passing over what comes in `queue` meanwhile, as what
+/// can't be sent; false once its sender is gone.
+async fn idle<T>(wait: Duration, queue: &mut mpsc::Receiver<T>) -> bool {
+    let until = Instant::now() + wait;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(until) => return true,
+            item = queue.recv() => if item.is_none() {
+                return false;
+            },
+        }
+    }
+}
+
+/// Sends the stream until its sender is dropped, connecting again whenever
+/// Discord drops the connection, until [`Recovery`] gives up.
 async fn send(
     server: &StreamServer,
     user: u64,
@@ -536,14 +786,54 @@ async fn send(
     mut frames: mpsc::Receiver<Frame>,
     mut sounds: mpsc::Receiver<Sound>,
 ) -> Result<()> {
-    let mut connection = open(server, user, channel, Role::Send, shared).await?;
+    let identity = identity(server, user, channel);
+    let mut recovery = Recovery::new();
+    // A first connection that fails ends the stream at once.
+    let mut connection = open(server, &identity, Role::Send, shared).await?;
+    loop {
+        let error = match sending(
+            &identity,
+            connection,
+            fps,
+            shared,
+            (&mut frames, &mut sounds),
+            &mut recovery,
+        )
+        .await
+        {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        *lock(&shared.link) = Link::Connecting;
+        let mut wait = rejoin_after(&mut recovery, error)?;
+        connection = loop {
+            if !idle(wait, &mut frames).await {
+                return Ok(());
+            }
+            match open(server, &identity, Role::Send, shared).await {
+                Ok(again) => {
+                    recovery.back();
+                    break again;
+                }
+                Err(failed) => {
+                    tracing::info!(
+                        error = format!("{failed:#}"),
+                        "couldn't connect the stream again"
+                    );
+                    let Some((_, next)) = recovery.dropped(&failed) else {
+                        return Err(ended(failed));
+                    };
+                    wait = next;
+                }
+            }
+        };
+    }
+}
+
+/// Tells the stream's server about its video, and that its sound is shared
+/// sound, as after connecting.
+async fn announce(connection: &mut Connection, size: (u32, u32), fps: u32) -> Result<()> {
     let (ssrc, video, rtx) = (connection.ssrc, connection.video, connection.rtx);
-    let mut size = *lock(&shared.size);
-    let mut pacing = Controller::new(max_bitrate(size.1).into());
-    shared.target.store(pacing.target(), Ordering::Relaxed);
-    // When the last video sender reports went out, by the time in them.
-    let mut echoed = [(0u32, std::time::Instant::now()); ECHOED];
-    let mut reports_sent = 0usize;
     send_json(
         &mut connection.ws,
         12,
@@ -555,7 +845,29 @@ async fn send(
         5,
         json!({"speaking": SOUNDSHARE, "delay": 0, "ssrc": ssrc}),
     )
-    .await?;
+    .await
+}
+
+/// Sends on `connection`, resuming it in place when its voice gateway
+/// drops, until the sender is dropped or it must connect again.
+async fn sending(
+    identity: &Identity,
+    mut connection: Connection,
+    fps: u32,
+    shared: &Shared,
+    (frames, sounds): (&mut mpsc::Receiver<Frame>, &mut mpsc::Receiver<Sound>),
+    recovery: &mut Recovery,
+) -> Result<()> {
+    let (ssrc, video, rtx) = (connection.ssrc, connection.video, connection.rtx);
+    let mut size = *lock(&shared.size);
+    let mut pacing = Controller::new(max_bitrate(size.1).into());
+    shared.target.store(pacing.target(), Ordering::Relaxed);
+    // When the last video sender reports went out, by the time in them.
+    let mut echoed = [(0u32, std::time::Instant::now()); ECHOED];
+    let mut reports_sent = 0usize;
+    announce(&mut connection, size, fps).await?;
+    // A new connection starts with a keyframe.
+    shared.keyframe.store(true, Ordering::Relaxed);
     *lock(&shared.link) = Link::Connected;
 
     // Discord's choice, or the first offered while it hasn't said.
@@ -571,6 +883,8 @@ async fn send(
     let mut history = rtp::History::default();
     let interval = connection.interval;
     let mut heartbeat = tokio::time::interval_at(Instant::now() + interval, interval);
+    // What dropped the voice gateway, which is then resumed.
+    let mut dropped: Option<anyhow::Error> = None;
     let mut datagram = vec![0u8; 1500];
     // For RTCP sender reports: packets and payload bytes sent so far.
     let (mut packets, mut octets) = (0u32, 0u32);
@@ -591,6 +905,13 @@ async fn send(
     // When the picture of the frame going out was taken.
     let mut pending_captured: Option<std::time::Instant> = None;
     loop {
+        if let Some(error) = dropped.take() {
+            resume(&mut connection, identity, shared, recovery, error).await?;
+            let interval = connection.interval;
+            heartbeat = tokio::time::interval_at(Instant::now() + interval, interval);
+            // A size change may have been lost with the connection.
+            announce(&mut connection, size, fps).await?;
+        }
         tokio::select! {
             frame = frames.recv(), if pending.is_empty() => {
                 let Some(frame) = frame else {
@@ -600,7 +921,9 @@ async fn send(
                 let wanted = *lock(&shared.size);
                 if wanted != size {
                     size = wanted;
-                    send_json(&mut connection.ws, 12, video_attributes(ssrc, video, rtx, size, fps)).await?;
+                    if let Err(error) = send_json(&mut connection.ws, 12, video_attributes(ssrc, video, rtx, size, fps)).await {
+                        dropped = Some(error);
+                    }
                     if let Some(reason) = pacing.set_cap(max_bitrate(size.1).into()) {
                         retarget(shared, &pacing, reason, None);
                     }
@@ -618,7 +941,11 @@ async fn send(
                     let offers = lock(&shared.offers).clone();
                     withdrawn = offered.iter().copied().filter(|codec| !offers.contains(codec)).collect();
                     tracing::info!(?offers, ?withdrawn, "offering fewer codecs");
-                    send_json(&mut connection.ws, 14, json!({"codecs": send_codecs(&offers, &withdrawn)})).await?;
+                    if let Err(error) = send_json(&mut connection.ws, 14, json!({"codecs": send_codecs(&offers, &withdrawn)})).await {
+                        // Told again once the connection is back.
+                        shared.offers_changed.store(true, Ordering::Relaxed);
+                        dropped = Some(error);
+                    }
                 }
                 // Frames encoded before the encoder followed Discord's choice.
                 if Some(frame.codec) != *lock(&shared.chosen) {
@@ -679,11 +1006,24 @@ async fn send(
                     crate::voice_connection::send(&connection.udp, &report).await?;
                 }
             }
-            _ = heartbeat.tick() => connection.heartbeat().await?,
+            _ = heartbeat.tick() => if let Err(error) = connection.heartbeat().await {
+                dropped = Some(error);
+            },
             message = receive(&mut connection.ws, &mut connection.seq) => {
+                let handled = match message {
+                    Ok(message) => connection.handle(message).await,
+                    Err(error) => Err(error),
+                };
+                let handled = match handled {
+                    Ok(handled) => handled,
+                    Err(error) => {
+                        dropped = Some(error);
+                        continue;
+                    }
+                };
                 // Not heartbeat acks, nor the keys in the ready message and
                 // session description.
-                if let Some((op, data)) = connection.handle(message?).await?
+                if let Some((op, data)) = handled
                     && !matches!(op, 2 | 4 | 6)
                 {
                     let mut text = data.to_string();
@@ -704,9 +1044,10 @@ async fn send(
                     }
                     // Tell whoever connected about the video again, in case
                     // the server doesn't pass it on to late viewers.
-                    if op == 11 {
-                        send_json(&mut connection.ws, 12, video_attributes(ssrc, video, rtx, size, fps)).await?;
-                        send_json(&mut connection.ws, 5, json!({"speaking": SOUNDSHARE, "delay": 0, "ssrc": ssrc})).await?;
+                    if op == 11
+                        && let Err(error) = announce(&mut connection, size, fps).await
+                    {
+                        dropped = Some(error);
                     }
                 }
             }
@@ -991,6 +1332,8 @@ struct Video {
     reported: (u32, u32),
 }
 
+/// Watches the stream until the viewer is dropped, connecting again
+/// whenever Discord drops the connection, until [`Recovery`] gives up.
 async fn receive_stream(
     server: &StreamServer,
     user: u64,
@@ -998,13 +1341,72 @@ async fn receive_stream(
     streamer_id: u64,
     shared: &Shared,
     // Where whole video frames and the sound's Opus frames go.
-    (frames, sounds): (
+    out: (
         channel::SyncSender<ReceivedFrame>,
         channel::SyncSender<Vec<u8>>,
     ),
     mut stopped: oneshot::Receiver<()>,
 ) -> Result<()> {
-    let mut connection = open(server, user, channel, Role::Receive, shared).await?;
+    let identity = identity(server, user, channel);
+    let mut recovery = Recovery::new();
+    // A first connection that fails ends watching at once.
+    let mut connection = open(server, &identity, Role::Receive, shared).await?;
+    loop {
+        let error = match receiving(
+            &identity,
+            connection,
+            streamer_id,
+            shared,
+            &out,
+            &mut stopped,
+            &mut recovery,
+        )
+        .await
+        {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        *lock(&shared.link) = Link::Connecting;
+        let mut wait = rejoin_after(&mut recovery, error)?;
+        connection = loop {
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = &mut stopped => return Ok(()),
+            }
+            match open(server, &identity, Role::Receive, shared).await {
+                Ok(again) => {
+                    recovery.back();
+                    break again;
+                }
+                Err(failed) => {
+                    tracing::info!(
+                        error = format!("{failed:#}"),
+                        "couldn't connect to the stream again"
+                    );
+                    let Some((_, next)) = recovery.dropped(&failed) else {
+                        return Err(ended(failed));
+                    };
+                    wait = next;
+                }
+            }
+        };
+    }
+}
+
+/// Receives on `connection`, resuming it in place when its voice gateway
+/// drops, until the viewer is dropped or it must connect again.
+async fn receiving(
+    identity: &Identity,
+    mut connection: Connection,
+    streamer_id: u64,
+    shared: &Shared,
+    (frames, sounds): &(
+        channel::SyncSender<ReceivedFrame>,
+        channel::SyncSender<Vec<u8>>,
+    ),
+    stopped: &mut oneshot::Receiver<()>,
+    recovery: &mut Recovery,
+) -> Result<()> {
     let mut streamer = Streamer {
         codec: connection.codec,
         ..Streamer::default()
@@ -1036,16 +1438,40 @@ async fn receive_stream(
     let mut log = tokio::time::interval_at(Instant::now() + LOG_EVERY, LOG_EVERY);
     // Frames handed to the decoder when the log last looked.
     let mut flowing = 0;
+    // What dropped the voice gateway, which is then resumed.
+    let mut dropped: Option<anyhow::Error> = None;
     loop {
+        if let Some(error) = dropped.take() {
+            resume(&mut connection, identity, shared, recovery, error).await?;
+            let interval = connection.interval;
+            heartbeat = tokio::time::interval_at(Instant::now() + interval, interval);
+            for (op, data) in std::mem::take(&mut connection.early) {
+                streamer.learn(op, &data);
+            }
+            send_json(&mut connection.ws, 15, json!({"any": 100})).await?;
+        }
         let mut lost = false;
         tokio::select! {
-            _ = &mut stopped => {
+            _ = &mut *stopped => {
                 let _ = connection.ws.close(None).await;
                 return Ok(());
             }
-            _ = heartbeat.tick() => connection.heartbeat().await?,
+            _ = heartbeat.tick() => if let Err(error) = connection.heartbeat().await {
+                dropped = Some(error);
+            },
             message = receive(&mut connection.ws, &mut connection.seq) => {
-                if let Some((op, data)) = connection.handle(message?).await? {
+                let handled = match message {
+                    Ok(message) => connection.handle(message).await,
+                    Err(error) => Err(error),
+                };
+                let handled = match handled {
+                    Ok(handled) => handled,
+                    Err(error) => {
+                        dropped = Some(error);
+                        continue;
+                    }
+                };
+                if let Some((op, data)) = handled {
                     if !matches!(op, 2 | 4 | 6) {
                         let mut text = data.to_string();
                         text.truncate(400);
@@ -1276,6 +1702,95 @@ mod tests {
     }
 
     use super::*;
+
+    /// A TLS connection Discord cut without close_notify, as rustls and
+    /// tungstenite report it.
+    fn cut() -> anyhow::Error {
+        tokio_tungstenite::tungstenite::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "peer closed connection without sending TLS close_notify: \
+             https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof",
+        ))
+        .into()
+    }
+
+    fn closed(code: Option<u16>) -> anyhow::Error {
+        Closed {
+            code,
+            reason: "Disconnected.".into(),
+        }
+        .into()
+    }
+
+    #[test]
+    fn a_cut_connection_resumes_and_discords_refusals_end_the_stream() {
+        assert_eq!(next(&cut()), Next::Resume);
+        assert_eq!(
+            next(&cut().context("couldn't reach the voice server")),
+            Next::Resume
+        );
+        for code in [None, Some(1006), Some(4013), Some(4015)] {
+            assert_eq!(next(&closed(code)), Next::Resume, "{code:?}");
+        }
+        for code in [4006, 4009] {
+            assert_eq!(next(&closed(Some(code))), Next::Identify, "{code}");
+        }
+        let udp = std::io::Error::from(std::io::ErrorKind::NotConnected);
+        assert_eq!(next(&udp.into()), Next::Identify);
+        for code in [4004, 4011, 4014, 4016, 4021, 4022] {
+            assert_eq!(next(&closed(Some(code))), Next::End, "{code}");
+        }
+        assert_eq!(
+            next(&anyhow::anyhow!("Discord asked for VP8 video")),
+            Next::End
+        );
+    }
+
+    #[test]
+    fn recovery_resumes_then_identifies_with_longer_waits_and_gives_up() {
+        let mut recovery = Recovery::new();
+        let tries: Vec<_> = (0..6).map(|_| recovery.dropped(&cut()).unwrap()).collect();
+        let seconds = Duration::from_secs;
+        assert_eq!(
+            tries,
+            [
+                (Next::Resume, Duration::ZERO),
+                (Next::Resume, seconds(1)),
+                (Next::Identify, seconds(2)),
+                (Next::Identify, seconds(4)),
+                (Next::Identify, seconds(8)),
+                (Next::Identify, seconds(8)),
+            ]
+        );
+        assert_eq!(recovery.dropped(&closed(Some(4014))), None);
+        // Out of time.
+        recovery.since = Instant::now().checked_sub(RECOVER_FOR);
+        assert_eq!(recovery.dropped(&cut()), None);
+        // A connection that came back and held starts again.
+        recovery.back = Instant::now().checked_sub(STEADY);
+        assert_eq!(
+            recovery.dropped(&cut()),
+            Some((Next::Resume, Duration::ZERO))
+        );
+        // One that came back and dropped soon after keeps counting.
+        recovery.back();
+        assert_eq!(recovery.dropped(&cut()), Some((Next::Resume, seconds(1))));
+    }
+
+    #[test]
+    fn a_lost_connection_says_so_shortly() {
+        assert_eq!(reason(&ended(cut())), "Discord's server stopped answering");
+        // A refusal says what Discord said.
+        assert_eq!(
+            reason(&ended(closed(Some(4014)))),
+            "Discord closed the voice connection (4014: Disconnected.)"
+        );
+        // Each cause once, without the manual's link.
+        assert_eq!(
+            reason(&cut().context("couldn't reach the voice server")),
+            "couldn't reach the voice server: IO error: peer closed connection without sending TLS close_notify"
+        );
+    }
 
     #[test]
     fn paces_frames_by_the_target() {

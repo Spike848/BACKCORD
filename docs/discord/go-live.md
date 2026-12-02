@@ -349,7 +349,31 @@ BACKCORD's stream at 1080p with its sound, without the call's.
 
 The fake server (`testing/fake_discord.ts`) checks what a stream sends, without
 DAVE, and streams its recordings to viewers; its header lists the controls
-that add a viewer or change a stream's codec.
+that add a viewer, change a stream's codec, or drop a stream's connection.
+
+## When Discord drops the connection
+
+Discord's side may drop a stream's connection while it runs: a TLS
+connection cut without close_notify, a voice gateway that stops answering,
+or a close with 4013 or 4015. As Discord's client does, the connection comes
+back on its own (`Recovery` in `stream_connection.rs`), sharing or
+watching alike. It resumes the voice gateway's session with op 7 (server
+id, session id, token and the last sequence number), at once and again a
+second later, keeping its UDP socket, keys, SSRCs and DAVE group; a sender
+then announces its video (op 12) and shared sound (op 5) again, and a viewer
+asks for video (op 15) again. When resuming fails, Discord answers 4006 or
+4009, or the UDP socket fails, it identifies again from scratch, after 2,
+4, then 8 s between tries. Capture and encoding go on meanwhile: frames
+that can't go out are dropped, and the first after is a keyframe. The
+stream ends only when 30 s from the first drop pass without it coming back
+(a connection that held a minute counts its next drop afresh), or when
+Discord closes it with a code that says not to come back (4014, 4021, 4022)
+or refuses it (4004 and the like). The voice panel then says "Lost the
+stream connection: Discord's server stopped answering" ("Lost the stream:
+…" when watching), or Discord's close code, each cause once. A first
+connection that fails ends the stream at once. A new
+`STREAM_SERVER_UPDATE` moves the stream to another server, as
+[Voice](voice.md) says.
 
 ## Choosing the H264 encoder
 

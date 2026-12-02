@@ -87,7 +87,11 @@
 // her out of voice whichever session sent it, as Discord may, so a client
 // must not send it for another's call. Joining "Create Room" has a bot move Alice to
 // "Alice's room", made the first time, on another voice server; POST /_control/stream-move with a stream key
-// moves that stream to another server, and POST
+// moves that stream to another server; POST /_control/stream-drop with a
+// stream key cuts Alice's connection to that stream's server without a
+// close frame, as a TLS connection Discord drops without close_notify
+// reaches a client, or with ?code=4006 closes it with that code; the stream
+// may resume with op 7 (`resumed` in /_control/video counts it). POST
 // /_control/stream-viewer?user=bob has Bob watch Alice's stream (&of=carol
 // Carol's instead; &stop stops him), as STREAM_UPDATE's viewer_ids tell; with
 // &decodes=h264,vp8 his client decodes only those, and Alice's stream switches
@@ -4821,6 +4825,8 @@ type Received = {
   av1Obus: number;
   /** RTCP sender reports, and the packet count the last one gave. */
   senderReports: number;
+  /** Times the connection resumed with op 7. */
+  resumed: number;
   reportedPackets: number;
   /** The stream's sound: Opus packets on its audio SSRC, those that didn't
    * open or weren't Opus, sender reports, and op 5's speaking value. */
@@ -4858,6 +4864,9 @@ const discovery = { drop: 0, dropped: 0, answered: 0 };
 const callAudio = new Map<number, CallAudio>();
 /** Each call connection's SSRC by its voice session, for resuming. */
 const callSessions = new Map<string, number>();
+/** The SSRC of each stream connection Alice identified, by its server,
+ *  session and token, for its resume. */
+const streamSessions = new Map<string, number>();
 /** Each closed call connection's key, by SSRC, for its resume. */
 const resumedKeys = new Map<number, Buffer>();
 /** Bob's voice in calls: Opus packets from testing/fixtures/voice-tone.ogg. */
@@ -5965,8 +5974,10 @@ function voiceMessage(ws: Socket, text: string) {
       if (d.token === MOVED_VOICE_TOKEN) {
         for (const old of voiceSockets) if (old.data.voiceToken === VOICE_TOKEN) old.close(4014, "Disconnected.");
       }
-      if (String(d.token).startsWith("stream-token-")) ws.data.stream = String(d.token).slice("stream-token-".length);
-      else callSessions.set(String(d.session_id), ws.data.ssrc);
+      if (String(d.token).startsWith("stream-token-")) {
+        ws.data.stream = String(d.token).slice("stream-token-".length);
+        streamSessions.set(`${d.server_id}:${d.session_id}:${d.token}`, ws.data.ssrc);
+      } else callSessions.set(String(d.session_id), ws.data.ssrc);
       reply(2, {
         ssrc: ws.data.ssrc,
         ip: args.host,
@@ -5992,7 +6003,7 @@ function voiceMessage(ws: Socket, text: string) {
           packets: 0, undecryptable: 0, unattached: 0, frames: 0, keyframes: 0, width: 0, height: 0,
           av1Packets: 0, av1ValidPackets: 0, av1MalformedPackets: 0, av1Frames: 0,
           av1Markers: 0, av1FragmentedPackets: 0, av1Obus: 0,
-          senderReports: 0, reportedPackets: 0,
+          senderReports: 0, reportedPackets: 0, resumed: 0,
           audioPackets: 0, audioUndecryptable: 0, audioSenderReports: 0, speaking: null,
           ssrc: ws.data.ssrc, rtcpCounter: 1, nacked: null, retransmitted: 0, badRetransmissions: 0,
           lastRtxPayloadType: null,
@@ -6051,6 +6062,18 @@ function voiceMessage(ws: Socket, text: string) {
       break;
     }
     case 7: { // Resume: the session carries on, with its SSRC and key.
+      const streamSsrc = streamSessions.get(`${d.server_id}:${d.session_id}:${d.token}`);
+      const streaming = streamSsrc === undefined ? undefined : received.get(streamSsrc + 1);
+      if (streamSsrc !== undefined && streaming) {
+        // A stream Alice sends carries on too.
+        ws.data.ssrc = streamSsrc;
+        ws.data.voiceToken = String(d.token);
+        ws.data.stream = streaming.stream;
+        streaming.socket = ws;
+        streaming.resumed++;
+        reply(9, null);
+        break;
+      }
       const ssrc = callSessions.get(String(d.session_id));
       const old = ssrc ? [...voiceSockets].find((other) => other !== ws && other.data.ssrc === ssrc) : undefined;
       const call = ssrc ? callAudio.get(ssrc) : undefined;
@@ -10631,7 +10654,7 @@ const ENV_IDS = 1_450_000_000_000_000_000n;
 const GENERIC_CONTROLS = new Set([
   "media-requests", "history", "forwards", "gif-selects", "nitro", "profile", "profile-reset", "server-profile", "health", "presence", "logouts",
   "voice-identifies", "voice-changes", "call-audio", "call-video", "voice-link", "voice-drop", "voice-move", "voice-kick",
-  "stream-move", "sessions", "other-session", "cookies", "list-requests", "audit-log", "slow", "gateway-reconnect", "qr-scan",
+  "stream-move", "stream-drop", "sessions", "other-session", "cookies", "list-requests", "audit-log", "slow", "gateway-reconnect", "qr-scan",
   "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds",
@@ -11517,6 +11540,15 @@ const server = Bun.serve<SocketData>({
       for (const record of received.values()) if (record.stream === key) chooseStreamCodec(record);
       dispatch("STREAM_UPDATE", wireStream(key, stream));
       return new Response(`${[...stream.viewers].length} watching ${key}\n`);
+    }
+    if (req.method === "POST" && path === "/_control/stream-drop") {
+      // Discord's side drops Alice's stream connection: cut, as a TLS
+      // connection closed without close_notify, or closed with ?code=.
+      const key = (await req.text()).trim();
+      const code = url.searchParams.get("code");
+      const dropped = [...voiceSockets].filter((ws) => ws.data.stream === key && ws.data.ssrc !== undefined && received.has(ws.data.ssrc + 1));
+      for (const ws of dropped) code ? ws.close(Number(code), "Session is no longer valid.") : ws.terminate();
+      return new Response(`dropped ${dropped.length} stream connection(s)\n`, { status: dropped.length ? 200 : 409 });
     }
     if (req.method === "POST" && path === "/_control/stream-move") {
       // Discord moves a stream Alice is in to another server, named by a new

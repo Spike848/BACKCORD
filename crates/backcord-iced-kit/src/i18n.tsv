@@ -3572,6 +3572,7 @@ Entire screen	Schermo intero
 Screen {}	Schermo {}
 Lost the stream connection: {}	Connessione alla diretta persa: {}
 Lost the stream: {}	Diretta persa: {}
+Discord's server stopped answering	il server di Discord ha smesso di rispondere
 Screen sharing was cancelled, or this desktop has no screen sharing dialog.	La condivisione schermo è stata annullata, oppure questo desktop non ha una finestra per condividere lo schermo.
 Screen sharing isn't available on this system.	La condivisione schermo non è disponibile su questo sistema.
 That screen or window is gone.	Quello schermo o quella finestra non c'è più.

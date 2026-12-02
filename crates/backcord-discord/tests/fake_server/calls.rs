@@ -1076,6 +1076,70 @@ async fn calls_and_goes_live() {
     snapshot_where(&discord, |snapshot| in_lounge(snapshot).is_none()).await;
 }
 
+/// Discord drops the connection to a stream's server while Alice shares, as
+/// a TLS connection cut without close_notify: the stream resumes its
+/// session and the frames go on. Closed with 4006, its session gone, it
+/// identifies again, and they go on on the new connection.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_stream_comes_back_when_discord_drops_its_connection() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        guild,
+        lounge,
+        ..
+    } = Fixture::start("a_stream_comes_back_when_discord_drops_its_connection").await;
+    let assigned = discord.join(&guild, &lounge).await.unwrap();
+    let _call = timeout(
+        WAIT,
+        Call::connect(&assigned, &guild, &lounge, Arc::new(Quiet)),
+    )
+    .await
+    .expect("timed out connecting to voice")
+    .unwrap();
+    let mine = discord.go_live(&guild, &lounge).await.unwrap();
+    let key = mine.stream_key.as_str();
+    let sender = StreamSender::start(mine.clone(), 320, 180, 30, vec![SEND_CODEC]).unwrap();
+    let connected = || {
+        let sender = &sender;
+        timeout(WAIT, async move {
+            while sender.link() != Link::Connected {
+                assert!(
+                    !matches!(sender.link(), Link::Ended(_)),
+                    "{:?}",
+                    sender.link()
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+    };
+    connected().await.expect("the stream connected");
+    send_recording(&sender, SEND_CODEC, 0, 5).await;
+    let first = wait_for_stream_video(&discord, server, key, |found| found["frames"] == 5).await;
+
+    post_control(server, "/_control/stream-drop", key);
+    let resumed = wait_for_stream_video(&discord, server, key, |found| found["resumed"] == 1).await;
+    assert_eq!(resumed["ssrc"], first["ssrc"], "the same session");
+    connected().await.expect("the stream resumed");
+    send_recording(&sender, SEND_CODEC, 5, 5).await;
+    let video = wait_for_stream_video(&discord, server, key, |found| found["frames"] == 10).await;
+    assert_eq!(video["undecryptable"], 0);
+
+    post_control(server, "/_control/stream-drop?code=4006", key);
+    let again = wait_for_stream_video(&discord, server, key, |found| {
+        found["ssrc"] != first["ssrc"]
+    })
+    .await;
+    assert_eq!(again["resumed"], 0, "identified again");
+    connected().await.expect("the stream connected again");
+    send_recording(&sender, SEND_CODEC, 10, 5).await;
+    let video = wait_for_stream_video(&discord, server, key, |found| found["frames"] == 5).await;
+    assert_eq!(video["undecryptable"], 0);
+    assert_eq!(sender.link(), Link::Connected);
+}
+
 /// Address discovery's UDP asks can be lost, on a lossy link or behind a
 /// NAT: a call and a stream ask again until the voice server answers, and a
 /// stream whose server never answers gives up after five asks, five seconds.
