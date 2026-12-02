@@ -208,19 +208,25 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
             .ring
             .map(|ring| crate::style::glow_shadow(ring, width.min(height)))
             .unwrap_or_default();
-        let mut over = stack![].width(width).height(height);
-        if let Some(ring) = tile.ring {
-            over = over.push(container(Space::new()).width(width).height(height).style(
-                move |_| container::Style {
-                    border: Border {
-                        color: ring,
-                        width: RING,
-                        radius: radius.into(),
-                    },
-                    ..Default::default()
-                },
-            ));
-        }
+        // The ring is there, unseen, while they're quiet, so what follows it
+        // keeps its place as they start and stop speaking.
+        let ring = tile.ring;
+        let mut over =
+            stack![
+                container(Space::new())
+                    .width(width)
+                    .height(height)
+                    .style(move |_| container::Style {
+                        border: Border {
+                            color: ring.unwrap_or(Color::TRANSPARENT),
+                            width: if ring.is_some() { RING } else { 0.0 },
+                            radius: radius.into(),
+                        },
+                        ..Default::default()
+                    })
+            ]
+            .width(width)
+            .height(height);
         if let Some(chip) = tile.chip {
             over = over.push(
                 pin(container(chip)
@@ -252,10 +258,13 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
         }
         // The GPU renderer draws no shadow under a gradient, so a themed
         // tile's glow goes on a plain box of its colour under it, which the
-        // gradient covers.
+        // gradient covers. The box is there whether they speak or not: their
+        // voice comes and goes many times a second, and a box put in and
+        // taken out each time changed the tile's shape, so everything in it
+        // was made again (its state lost) at every turn.
         let (glow, under) = match tile.gradient {
-            Some((top, _)) if glow.color.a > 0.0 => (iced::Shadow::default(), Some((top, glow))),
-            _ => (glow, None),
+            Some((top, _)) => (iced::Shadow::default(), Some((top, glow))),
+            None => (glow, None),
         };
         let face = container(stack![tile.content, Above::new(over, 0.0)])
             .id(iced::widget::Id::new(TILE))
@@ -474,4 +483,32 @@ pub fn note<'a, M: Clone + 'a>(
         .padding([0, 16])
         .center(Length::Fill)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::advanced::widget::Tree;
+
+    /// A tree's shape: each widget's kind of state and what it holds.
+    fn shape(tree: &Tree) -> String {
+        let inner: Vec<String> = tree.children.iter().map(shape).collect();
+        format!("{:?}[{}]", tree.tag, inner.join(","))
+    }
+
+    fn themed(speaking: bool) -> String {
+        let tile: Element<'static, ()> = Tile::new(Size::new(320.0, 180.0), Space::new(), None)
+            .gradient(Color::from_rgb8(0xfe, 0x26, 0x00), Color::BLACK)
+            .ring(speaking.then_some(Color::from_rgb8(0x23, 0xa5, 0x5a)))
+            .into();
+        shape(&Tree::new(&tile))
+    }
+
+    /// A themed tile keeps its shape as its person starts and stops
+    /// speaking, many times a second: only its ring and glow change, and
+    /// what it holds keeps its state.
+    #[test]
+    fn a_themed_tile_keeps_its_shape_as_they_speak_and_stop() {
+        assert_eq!(themed(true), themed(false));
+    }
 }
