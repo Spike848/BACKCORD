@@ -15,6 +15,12 @@
 //! into the text at the caret, underlined, and comes out again before the
 //! committed text goes in, so the draft, undo and the core never see it.
 //!
+//! A field given a spellcheck ([`Field::spelling`]) draws a wavy line under
+//! each word it says is misspelled, but the one the caret is at the end of
+//! while it has the keys, as that word is still being typed. A right click
+//! puts the caret where it was, unless it's in the selection, so the menu
+//! can offer the word's suggestions.
+//!
 //! The header's search box draws its filters as Discord's does: runs of the
 //! text as pills, keys in semibold ([`Field::pills`]), and some removed
 //! whole by Backspace or Delete at their edge or inside ([`Field::atoms`]).
@@ -74,7 +80,7 @@ pub enum Event {
     Menu(Point),
     /// Up in an empty composer: edit the last message.
     UpFromEmpty,
-    /// Alt+Up: into the messages, to step through them.
+    /// Shift+Tab: into the messages, to step through them.
     UpToMessages,
     /// Ctrl+V in a field that takes files (`Field::pastes`): the app looks
     /// at the clipboard first, and pastes text itself.
@@ -96,6 +102,18 @@ pub enum Event {
     /// Backspace in an empty field that passes Tab on.
     BackFromEmpty,
 }
+
+/// What a field's spellcheck asks of the app: the byte ranges of the
+/// words of a text that are misspelled, and a number that changes whenever
+/// what it says may have.
+pub trait Spelling {
+    fn misspelled(&self, text: &str) -> Vec<Range<usize>>;
+    fn generation(&self) -> u64;
+}
+
+/// Keys a field leaves to the window, given whether text is selected in
+/// it: the window's own shortcuts.
+pub type Passes = fn(&keyboard::Key, keyboard::Modifiers, bool) -> bool;
 
 /// How a run of typing is grouped for undo.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -126,6 +144,10 @@ struct Inner {
     height: f32,
     /// The text has styled runs, which a layout without them undoes.
     styled: bool,
+    /// The misspelled words' byte ranges, and the spellcheck's generation
+    /// and the text's hash they were found for.
+    misspelled: Vec<Range<usize>>,
+    spelled: Option<(u64, u64)>,
     /// How far a one-line field's text is scrolled left, to keep the caret
     /// in view.
     scroll_x: f32,
@@ -148,6 +170,8 @@ impl Default for Draft {
             preedit: None,
             height: 48.0,
             styled: false,
+            misspelled: Vec::new(),
+            spelled: None,
             scroll_x: 0.0,
         }))
     }
@@ -483,6 +507,10 @@ pub struct Field<'a, M> {
     /// Discord's Markdown shows as it's written: its marks greyed, what
     /// they mark styled.
     markdown: bool,
+    /// The spellcheck, and the ink of its wavy lines.
+    spelling: Option<(&'a dyn Spelling, Color)>,
+    /// Keys left to the window.
+    passes: Option<Passes>,
     /// Runs drawn as pills, and their inks.
     pills: Vec<Pill>,
     pill_inks: Option<PillInks>,
@@ -559,6 +587,8 @@ impl<'a, M: Clone> Field<'a, M> {
             tabs: false,
             enabled: true,
             markdown: false,
+            spelling: None,
+            passes: None,
             pills: Vec::new(),
             pill_inks: None,
             atoms: Vec::new(),
@@ -585,6 +615,19 @@ impl<'a, M: Clone> Field<'a, M> {
     /// Shows Discord's Markdown as it's written, as its message field does.
     pub fn markdown(mut self) -> Self {
         self.markdown = true;
+        self
+    }
+
+    /// Marks the words `spelling` says are misspelled with a wavy line of
+    /// `ink`.
+    pub fn spelling(mut self, spelling: &'a dyn Spelling, ink: Color) -> Self {
+        self.spelling = Some((spelling, ink));
+        self
+    }
+
+    /// Leaves the keys `passes` names to the window, untaken.
+    pub fn passes(mut self, passes: Passes) -> Self {
+        self.passes = Some(passes);
         self
     }
 
@@ -1003,6 +1046,23 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     },
                 });
         }
+        // The misspelled words, found again only as the text or the
+        // spellcheck changes.
+        match self.spelling {
+            Some((spelling, _)) if inner.preedit.is_none() => {
+                let text = whole(&inner.editor);
+                let key = (spelling.generation(), hash(&text));
+                if inner.spelled != Some(key) {
+                    inner.misspelled = spelling.misspelled(&text);
+                    inner.spelled = Some(key);
+                }
+            }
+            Some(_) => {}
+            None => {
+                inner.misspelled = Vec::new();
+                inner.spelled = None;
+            }
+        }
         let content = inner.editor.min_bounds().height.clamp(self.line, most);
         self.follow_caret(&mut inner, width - self.pad.x());
         inner.height = content + self.pad.y();
@@ -1115,6 +1175,19 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 if let Some(at) = cursor.position_over(bounds) {
+                    // The caret goes where the click was, unless text is
+                    // selected, which the menu may cut or copy.
+                    let mut inner = self.draft.0.borrow_mut();
+                    if inner.preedit.is_none()
+                        && inner.editor.copy().is_none()
+                        && let Some(inside) = cursor.position_in(text_bounds.expand(self.pad))
+                    {
+                        let inside =
+                            inside - Vector::new(self.pad.left - inner.scroll_x, self.pad.top);
+                        inner.editor.perform(Action::Click(inside));
+                        self.moved(&inner, shell);
+                    }
+                    drop(inner);
                     state.focus = Some(Focus::now());
                     shell.publish((self.on)(Event::Menu(at)));
                     shell.capture_event();
@@ -1258,6 +1331,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     shell.capture_event();
                     return;
                 }
+                if let Some(passes) = self.passes
+                    && passes(key, *modifiers, inner.editor.copy().is_some())
+                {
+                    return;
+                }
                 let command = modifiers.command();
                 let named = match modified_key {
                     keyboard::Key::Named(named) => Some(*named),
@@ -1296,12 +1374,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     (Some(key::Named::Tab), _) if self.tabs => {
                         return publish(shell, Event::Tab(modifiers.shift()));
                     }
+                    // Shift+Tab: out of the field, up into the messages.
+                    (Some(key::Named::Tab), _) if modifiers.shift() && !self.single => {
+                        return publish(shell, Event::UpToMessages);
+                    }
                     (Some(key::Named::Tab), _) => return,
                     (Some(key::Named::Backspace), _) if self.tabs && inner.editor.is_empty() => {
                         return publish(shell, Event::BackFromEmpty);
-                    }
-                    (Some(key::Named::ArrowUp), _) if modifiers.alt() && !self.single => {
-                        return publish(shell, Event::UpToMessages);
                     }
                     (_, Some('v')) if command && !modifiers.alt() && self.pastes => {
                         return publish(
@@ -1554,6 +1633,54 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                 }
             }
         }
+        // The misspelled words' wavy lines, but under the word being typed.
+        if let Some((_, ink)) = self.spelling
+            && !inner.misspelled.is_empty()
+        {
+            let typing = state
+                .focus
+                .is_some()
+                .then(|| offset(&inner.editor, inner.editor.cursor().position));
+            let text = whole(&inner.editor);
+            for range in inner
+                .misspelled
+                .iter()
+                .filter(|range| fits(&text, range) && typing != Some(range.end))
+            {
+                let (start, end) = (position(&text, range.start), position(&text, range.end));
+                let from = cosmic_text::Cursor::new(start.line, start.column);
+                let to = cosmic_text::Cursor::new(end.line, end.column);
+                for run in inner
+                    .editor
+                    .buffer()
+                    .layout_runs()
+                    .filter(|run| (start.line..=end.line).contains(&run.line_i))
+                {
+                    let Some((x, width)) = run.highlight(from, to) else {
+                        continue;
+                    };
+                    let left = origin.x + x;
+                    let base = origin.y + run.line_y + 2.0;
+                    // A zigzag a pixel at a time, two pixels high.
+                    for step in 0..width.max(0.0) as u32 {
+                        let rise = [0.0, 1.0, 2.0, 1.0][step as usize % 4];
+                        let dot = Rectangle::new(
+                            Point::new(left + step as f32, base + rise),
+                            Size::new(1.0, 1.0),
+                        );
+                        if let Some(dot) = text_bounds.expand(4.0).intersection(&dot) {
+                            renderer.fill_quad(
+                                renderer::Quad {
+                                    bounds: dot,
+                                    ..Default::default()
+                                },
+                                ink,
+                            );
+                        }
+                    }
+                }
+            }
+        }
         // The preedit, underlined where it sits in the text.
         if let Some((start, end)) = inner.preedit {
             let from = cosmic_text::Cursor::new(start.line, start.column);
@@ -1615,6 +1742,14 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
 }
 
 /// Whether `range` is a run of `text`, on its characters' edges.
+/// A text's hash, to tell whether it changed.
+fn hash(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn fits(text: &str, range: &Range<usize>) -> bool {
     range.start < range.end
         && range.end <= text.len()

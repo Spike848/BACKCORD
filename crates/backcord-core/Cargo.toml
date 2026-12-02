@@ -76,6 +76,9 @@ x264-src = { path = "../../vendor/x264-src", optional = true }
 ffmpeg-src = { path = "../../vendor/ffmpeg-src", optional = true }
 tempfile.workspace = true
 tokio.workspace = true
+# The composer's spellcheck reads Hunspell's dictionaries where the system
+# has no spell checker of its own (`spelling.rs`).
+spellbook = "0.4"
 tracing.workspace = true
 tracing-subscriber.workspace = true
 # CPU rendering of Discord's Lottie stickers, without file access or expressions.
@@ -107,6 +110,7 @@ libpulse-simple-binding = { version = "2", default-features = false }
 # version of the crate for Windows.
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Media_Audio",
     "Win32_Media_KernelStreaming",
     "Win32_Media_Multimedia",

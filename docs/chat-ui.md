@@ -132,7 +132,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   already have with them, or starts an encrypted one and opens it once sync
   lists it.
 - Use the keyboard for messages: Up in an empty composer edits your last
-  message; Alt+Up moves into the messages, where arrows step (the message
+  message; Shift+Tab moves into the messages, where arrows step (the message
   the keys are on has a marigold edge down its left), Enter opens the
   menu, + reacts, R replies, E edits, Delete deletes, C copies, F forwards,
   Alt+Enter marks a Discord message unread and Escape returns to the composer.

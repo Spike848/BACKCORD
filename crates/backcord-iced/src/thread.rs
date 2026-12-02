@@ -668,6 +668,8 @@ impl<'a> SideComposer<'a> {
         })
         .enabled(self.enabled)
         .markdown()
+        .spelling(&cx.composer.spelling, theme.danger)
+        .passes(crate::shortcuts::passes)
         .suggesting(crate::suggest::suggesting(cx, self.which));
         // Ctrl+V takes files and pictures where the thread takes them, as
         // the channel's composer does.

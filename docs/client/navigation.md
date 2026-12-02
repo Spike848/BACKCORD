@@ -274,6 +274,46 @@ does (Join joins a voice channel's call), and a box ticked while the
 channel list follows it; a
 click on the row ticks it or clears it, unless its category follows it.
 
+## Keyboard shortcuts
+
+Discord's keys, with its default bindings (`shortcuts.rs`), heard among the
+keys no field took. The composer's fields leave these to the window
+(`field::Passes`), but Ctrl+E, which opens their emoji picker, and Ctrl+I
+and Ctrl+U while text is selected in them, which make it italic or
+underlined. Under a dialog that takes the keys none fires.
+
+- Alt+Up and Alt+Down: the channel above or below in the list (the DMs on
+  the DM home), round from the last to the first, passing voice channels
+  and locked ones by.
+- Alt+Shift+Up and Down: the last or next unread channel that isn't muted;
+  Ctrl+Shift+Alt+Up and Down, the last or next that mentions this account.
+  They look through the list on screen from the open channel, then each
+  place after it in the rail's order (the DMs, then every server), round to
+  where they started, and open the one found where it is listed.
+- Ctrl+Alt+Up and Down: the server above or below on the rail, the DMs
+  first; Ctrl+Alt+Right goes from a server to the DMs, and from the DMs back
+  to the server left last.
+- Escape, with nothing to close, marks the open channel read, as Shift+Page
+  Down does; Shift+Escape marks the open server read. Shift+Page Up jumps to
+  the oldest unread message.
+- Ctrl+I opens or closes the inbox; Ctrl+Shift+E, with it open on Unreads,
+  marks its first channel read. Ctrl+P opens or closes the pins, Ctrl+U the
+  member list.
+- Ctrl+E and Ctrl+S open or close the emoji and the sticker picker
+  (Ctrl+G the GIFs, as before); Ctrl+Shift+U opens the file dialog to
+  upload; Alt+R starts a voice message where one may be sent;
+  Ctrl+Shift+Alt+N starts a thread, as the + menu's Create Thread does;
+  Ctrl+Shift+T opens New message for a group; Ctrl+Shift+N, Add a server.
+- Shift+Tab in the composer steps into the messages (see
+  [the timeline](timeline.md)).
+- Ctrl+/ (Ctrl+Shift+/ where / takes Shift, as on an Italian keyboard)
+  opens Keyboard Combos, Discord's list of the shortcuts (its title and
+  line under it, then each shortcut BACKCORD has with its keys on caps, in
+  two columns); Ctrl+/ again, Escape, its X or a click outside closes it.
+
+Ctrl+K, Ctrl+F, Ctrl+T, Ctrl+W, Ctrl+Tab, Alt+Left and Right, Ctrl+R, the
+zoom keys and Ctrl+Shift+Alt+V are heard wherever the keys are, as before.
+
 ## Typing in the list
 
 A channel's row, and a DM's or a group's, shows small moving dots while

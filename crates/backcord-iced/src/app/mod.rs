@@ -200,6 +200,11 @@ pub struct App {
     pub icon: Option<crate::icon_viewer::Shown>,
     /// Folder colour's dialog, while a rail folder's is open.
     pub folder_colour: Option<crate::folder_colour::Shown>,
+    /// Keyboard Combos, Discord's list of the shortcuts, while it's open.
+    pub combos: bool,
+    /// The server left last, which Ctrl+Alt+Right goes back to from the
+    /// DMs.
+    pub last_server: Option<String>,
     /// Modify Attachment's dialog, while a waiting file's is open.
     pub modify_attachment: Option<crate::modify_attachment::Shown>,
     /// View Icons: the large pictures already downloaded ahead, once each.
@@ -388,6 +393,8 @@ impl App {
             viewer: Default::default(),
             icon: None,
             folder_colour: None,
+            combos: false,
+            last_server: None,
             modify_attachment: None,
             stream_proof: Default::default(),
             icons_ahead: Default::default(),
@@ -410,6 +417,8 @@ impl App {
             mfa: mfa::Mfa::default(),
         };
         app.take_look();
+        let root = app.client.root().to_owned();
+        app.composer.spelling.follow(&app.layout.prefs, &root);
         crate::window_bar::fit_window(&mut app);
         app.follow_popups();
         let talk = crate::keybinds::watch_keybinds(&mut app);
@@ -555,7 +564,7 @@ impl App {
                 // A shortcut's letter, where the layout has no Latin ones
                 // (Cyrillic, Greek, Thai), is the key's in a layout that does.
                 let key = match key.to_latin(physical) {
-                    Some(letter) if modifiers.command() => {
+                    Some(letter) if modifiers.command() || modifiers.alt() => {
                         keyboard::Key::Character(letter.to_string().into())
                     }
                     _ => key,
@@ -593,6 +602,10 @@ impl App {
             Message::Image(event) => self.image_event(event),
             Message::Icon(event) => self.icon_event(event),
             Message::FolderColour(event) => self.folder_colour_event(event),
+            Message::Combos(open) => {
+                self.combos = open;
+                Task::none()
+            }
             Message::ModifyAttachment(event) => crate::modify_attachment::update(self, event),
             Message::StreamProof(event) => self.stream_proof_event(event),
             Message::Thread(event) => crate::thread::update(self, event),
