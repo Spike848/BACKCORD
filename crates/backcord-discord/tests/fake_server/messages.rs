@@ -412,13 +412,19 @@ async fn sends_edits_and_deletes_messages() {
         .unwrap();
     assert!(edited.edited);
     // An edit takes a file off by naming those to keep, as Discord's
-    // client does, and refuses to leave nothing at all.
+    // client does, and refuses to leave nothing at all. The files are
+    // counted as they go.
+    let progress = std::sync::Arc::new(backcord_discord::upload_progress::Progress::new(2));
+    let nonce = backcord_discord::message::nonce();
     let files = discord
         .send(
             &guild,
             &general,
             "",
-            sending(&backcord_discord::message::nonce(), None),
+            backcord_discord::api::Sending {
+                progress: Some(&progress),
+                ..sending(&nonce, None)
+            },
             vec![
                 backcord_discord::api::NewFile {
                     name: "a.txt".into(),
@@ -435,6 +441,10 @@ async fn sends_edits_and_deletes_messages() {
         .await
         .unwrap();
     assert_eq!(files.attachment_ids.len(), 2);
+    assert_eq!(
+        progress.stage(),
+        backcord_discord::upload_progress::Stage::Uploading { percent: 100 }
+    );
     // A file's description (alt text) goes with it, as Discord's client
     // sends it beside the upload.
     assert_eq!(

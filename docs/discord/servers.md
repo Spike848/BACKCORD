@@ -792,7 +792,10 @@ servers following this channel…", and then sends `POST
 /channels/{id}/messages/{message}/crosspost`; Discord answers with the
 message flagged `CROSSPOSTED` and sends MESSAGE_UPDATE, which takes
 Publish off it. A refusal (Discord allows 10 an hour) shows "Sorry,
-something went wrong." in the dialog.
+something went wrong." in the dialog. Under this account's own message
+just written there, the channel's newest and not yet published, Discord's
+"Share with your followers!" offers the same Publish, with Don't show
+again.
 
 **Follow.** Where this account can't write in an announcement channel,
 the composer's place says "Follow to get this channel's updates in your

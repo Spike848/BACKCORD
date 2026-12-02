@@ -1785,6 +1785,16 @@ pub enum Delivery {
     Failed,
 }
 
+/// Where a message's files are while they go, as Discord's client shows
+/// it under the message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UploadStage {
+    /// Discord is asked where they go: how many it answered for, of all.
+    Processing { prepared: u32, total: u32 },
+    /// Their bytes are going: how many hundredths went.
+    Uploading { percent: u8 },
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reply {
     pub author: String,
@@ -2820,6 +2830,9 @@ pub struct ChatMessage {
     /// while it's new; see [`Self::highlighted`].
     pub replies_to_me: bool,
     pub delivery: Delivery,
+    /// How far its files went, while a Discord message of one's own sends
+    /// them.
+    pub upload: Option<UploadStage>,
     /// Why it wasn't sent, as Discord said, while [`Delivery::Failed`].
     pub refused: Option<String>,
     pub reply: Option<Reply>,

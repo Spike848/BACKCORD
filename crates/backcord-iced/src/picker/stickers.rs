@@ -388,6 +388,14 @@ impl<'a> View<'a> {
         let pointed = picker
             .hover
             .and_then(|index| match &tab.grid.tiles.get(index)?.item {
+                // Another server's, where the channel turns them off: why
+                // it's locked, in Discord's words.
+                Item::Sticker { usable: false, .. } if !state.stickers.external => Some(
+                    backcord_iced_kit::i18n::tr(
+                        backcord_core::application::Disabled::EXTERNAL_STICKERS,
+                    )
+                    .into(),
+                ),
                 Item::Sticker { name, .. } => Some(name.clone()),
                 Item::Heading(_) => None,
             });

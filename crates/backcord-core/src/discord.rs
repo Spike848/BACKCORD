@@ -217,6 +217,17 @@ pub fn parse_room(id: &str) -> Option<(&str, &str)> {
     id.strip_prefix(PREFIX)?.split_once(':')
 }
 
+/// Where Forward To sends to a Discord user with no DM listed: the DM
+/// BACKCORD opens with them first, as `@me` and `@` with their id.
+pub fn person_target(user: &str) -> String {
+    format!("{PREFIX}{DM_GUILD}:@{user}")
+}
+
+/// The Discord user a [`person_target`] names.
+pub fn target_person(id: &str) -> Option<&str> {
+    parse_room(id)?.1.strip_prefix('@')
+}
+
 /// A place in Discord named by one of Discord's own links.
 #[cfg(feature = "discord")]
 pub use backcord_discord::link::Route as DiscordRoute;

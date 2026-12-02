@@ -33,6 +33,8 @@ pub(super) struct Pending {
     pub(super) failed: bool,
     /// Why it wasn't sent, as Discord said.
     pub(super) refused: Option<String>,
+    /// How far its files went, while they go.
+    pub(super) upload: Option<crate::chat::UploadStage>,
 }
 
 pub(super) struct PendingFile {
@@ -816,6 +818,7 @@ impl OpenChannel {
             files,
             failed: false,
             refused: None,
+            upload: None,
         });
         self.start_send(discord, done, &nonce);
     }
@@ -830,6 +833,7 @@ impl OpenChannel {
         };
         pending.failed = false;
         pending.refused = None;
+        pending.upload = None;
         let (discord, done) = (discord.clone(), done.clone());
         let (room, guild, channel) = (self.room.clone(), self.guild.clone(), self.channel.clone());
         let (nonce, body, reply, options) = (
@@ -858,6 +862,15 @@ impl OpenChannel {
         let ticket = self.tickets;
         self.tickets += 1;
         let turn = self.turn.clone();
+        // Files other than a voice message are counted as they go, and how
+        // far they went is told a few times a second while they go.
+        let progress = (voice.is_none() && !files.is_empty()).then(|| {
+            let progress = Arc::new(backcord_discord::upload_progress::Progress::new(
+                files.len(),
+            ));
+            watch_upload(&progress, &done, &room, &nonce);
+            progress
+        });
         tokio::spawn(async move {
             // Its turn: every send made before it has been answered.
             let _ = turn.subscribe().wait_for(|now| *now >= ticket).await;
@@ -878,6 +891,7 @@ impl OpenChannel {
                     reply: reply.as_deref(),
                     ping_reply: !options.quiet_reply,
                     silent: options.silent,
+                    progress: progress.as_ref(),
                 };
                 // Only a voice message gives up its file to the recording: the
                 // pop is in the condition so other files stay in `read`.
@@ -909,6 +923,31 @@ impl OpenChannel {
                 result,
             });
         });
+    }
+
+    /// How far a message's files went: whether it shows otherwise now.
+    pub fn uploading(
+        &mut self,
+        nonce: &str,
+        stage: backcord_discord::upload_progress::Stage,
+    ) -> bool {
+        use backcord_discord::upload_progress::Stage;
+        let stage = match stage {
+            Stage::Processing { prepared, total } => {
+                crate::chat::UploadStage::Processing { prepared, total }
+            }
+            Stage::Uploading { percent } => crate::chat::UploadStage::Uploading { percent },
+        };
+        let Some(pending) = self
+            .pending
+            .iter_mut()
+            .find(|pending| pending.nonce == nonce && !pending.failed)
+        else {
+            return false;
+        };
+        let changed = pending.upload != Some(stage);
+        pending.upload = Some(stage);
+        changed
     }
 
     /// Takes in what Discord said of a message sent: the message, or why
@@ -1966,6 +2005,7 @@ impl OpenChannel {
                     Delivery::Sending
                 },
                 refused: pending.refused.clone(),
+                upload: pending.upload.filter(|_| !pending.failed),
                 reply: pending.reply.as_ref().and_then(|id| {
                     let original = self.message(id.parse().unwrap_or_default())?;
                     let (body, emoji) =
@@ -2154,6 +2194,7 @@ impl OpenChannel {
         ChatMessage {
             id,
             refused: None,
+            upload: None,
             item: format!("d:{}", message.id),
             application_id: message.application_id.clone(),
             interaction: message
@@ -2498,4 +2539,37 @@ fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) ->
         }
         _ => None,
     }
+}
+
+/// Tells how far `progress` went, a few times a second while it changes,
+/// until the send that counts into it lets go of it.
+fn watch_upload(
+    progress: &Arc<backcord_discord::upload_progress::Progress>,
+    done: &UnboundedSender<Done>,
+    room: &str,
+    nonce: &str,
+) {
+    const EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+    let progress = Arc::downgrade(progress);
+    let (done, room, nonce) = (done.clone(), room.to_owned(), nonce.to_owned());
+    tokio::spawn(async move {
+        let mut told = None;
+        loop {
+            tokio::time::sleep(EVERY).await;
+            let Some(stage) = progress.upgrade().map(|progress| progress.stage()) else {
+                return;
+            };
+            if told != Some(stage) {
+                told = Some(stage);
+                let sent = done.send(Done::Uploading {
+                    room: room.clone(),
+                    nonce: nonce.clone(),
+                    stage,
+                });
+                if sent.is_err() {
+                    return;
+                }
+            }
+        }
+    });
 }

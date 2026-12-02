@@ -295,7 +295,10 @@ BACKCORD is back, rather than showing an error.
   storage first and then named in the message. As in Discord's client,
   each file asks `POST /channels/{id}/attachments` for its upload URL and
   then `PUT`s itself there, all files at once; if one fails, the others
-  are deleted. Each file is limited as
+  are deleted. The `PUT`s go as bodies counted in 64 KiB pieces
+  (`backcord_discord::upload_progress`), so the message says how far its
+  files went: "Processing (n/total)..." until each has its upload URL,
+  then the share of their bytes sent. Each file is limited as
   Discord limits it: 20 MB without Nitro, 50 MB with
   Nitro Basic or the old Nitro Classic, and 500 MB with Nitro, by the
   account's `premium_type`. A server boosted to level 2 allows 50 MB and one
@@ -1334,7 +1337,18 @@ forward again. In a server, the account needs Read Message History in the
 channel, and the server mustn't list `FORWARDING_DISABLED` among its
 features. Targets are the DMs, group DMs, channels and threads this account
 may send in, but not forums, whose posts start with a title, nor Matrix
-rooms. Once each conversation answers, BACKCORD says "Message forwarded.",
+rooms. As in Discord's client, a target that can't take the message lists
+greyed with why (`Application::forward_refusal`): an age-restricted
+channel for an account whose `nsfw_allowed` is false ("You can't forward
+messages to this age-restricted channel."), an unrestricted one for a
+message from an age-restricted channel ("Messages cannot be forwarded
+from age-restricted to unrestricted channels."), and a channel whose
+permissions turn off what the message carries: a voice message without
+Send Voice Messages, files without Attach Files, embeds without Embed
+Links ("… are disabled in this channel."). A search also finds the
+friends this account has no DM with (up to eight); one chosen
+(`discord::person_target`) gets the forward in the DM `POST
+/users/@me/channels` opens first, as starting a DM does. Once each conversation answers, BACKCORD says "Message forwarded.",
 or opens the dialog again with those it failed in chosen, the message
 added kept, and Discord's reason, so Send retries them. If the forward went
 but the message added didn't, a notice says where.

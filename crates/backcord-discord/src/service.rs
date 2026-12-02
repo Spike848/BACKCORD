@@ -2027,7 +2027,7 @@ impl Discord {
         files: Vec<(String, Vec<u8>)>,
     ) -> Result<bool> {
         let session = self.session().await?;
-        let uploads = self.upload(interaction.channel(), files).await?;
+        let uploads = self.upload(interaction.channel(), files, None).await?;
         // Listening before sending, so an answer that comes first is heard.
         let mut live = self.live.subscribe();
         let body = interaction.body(&session, &uploads);
@@ -2473,7 +2473,7 @@ impl Discord {
             .into_iter()
             .map(|file| ((file.name, file.data), file.description))
             .unzip();
-        let uploads = self.upload(channel, files).await;
+        let uploads = self.upload(channel, files, options.progress).await;
         let uploads = match uploads {
             Ok(mut uploads) => {
                 for (upload, description) in uploads.iter_mut().zip(descriptions) {
@@ -2526,7 +2526,7 @@ impl Discord {
     ) -> Result<Message> {
         let mut upload = self
             .api
-            .upload(channel, crate::api::VOICE_MESSAGE_FILE, recording)
+            .upload(channel, crate::api::VOICE_MESSAGE_FILE, recording, None)
             .await?;
         upload.voice = Some(clip);
         let uploads = [upload];
@@ -2543,19 +2543,19 @@ impl Discord {
     }
 
     /// Uploads files for a message in `channel`, given as their names and
-    /// contents, all at once as Discord's client does; if one fails, the
-    /// others are thrown away.
+    /// contents, all at once as Discord's client does, counted into
+    /// `progress`; if one fails, the others are thrown away.
     async fn upload(
         &self,
         channel: &str,
         files: Vec<(String, Vec<u8>)>,
+        progress: Option<&std::sync::Arc<crate::upload_progress::Progress>>,
     ) -> Result<Vec<crate::api::Upload>> {
-        let results = futures_util::future::join_all(
-            files
-                .into_iter()
-                .map(|(name, data)| async move { self.api.upload(channel, &name, data).await }),
-        )
-        .await;
+        let results =
+            futures_util::future::join_all(files.into_iter().map(|(name, data)| async move {
+                self.api.upload(channel, &name, data, progress).await
+            }))
+            .await;
         let mut uploads = Vec::with_capacity(results.len());
         let mut failed = None;
         for result in results {
@@ -2605,7 +2605,7 @@ impl Discord {
                 minutes => minutes,
             }
         };
-        let uploads = self.upload(forum, files).await?;
+        let uploads = self.upload(forum, files, None).await?;
         let posted = self
             .api
             .create_post(forum, title, archive_after, tags, content, &uploads)

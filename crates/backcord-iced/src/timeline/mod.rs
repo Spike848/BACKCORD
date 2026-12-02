@@ -374,8 +374,11 @@ pub enum Event {
     /// command), by their id: their card opens beside the press.
     OpenPerson(String),
     /// An app's slash command a row names, by its name: written in the
-    /// composer for its list to find.
+    /// composer for its list to find, once the composer's text may go.
     UseCommand(String),
+    /// Publish under an announcement just written, by its item; or, with
+    /// none, Don't show again.
+    PublishBump(Option<String>),
     /// The button on a message's card for the invite with this code.
     JoinInvite(String),
     /// Ctrl and a click on a message, by its item: picked with the others,
@@ -539,17 +542,42 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let at = app.pressed.get();
             app.open_card(user, Point::new(at.x + 8.0, at.y))
         }
+        Event::PublishBump(Some(item)) => {
+            app.client.dispatch(Action::Publish(
+                backcord_core::application::PublishAction::Ask(item),
+            ));
+            app.sync()
+        }
+        Event::PublishBump(None) => {
+            app.layout.publish_bump_hidden = true;
+            crate::layout::store(app.client.root(), "publish_bump_hidden", true);
+            Task::none()
+        }
         Event::UseCommand(name) => {
+            // With something written, Discord's client asks first.
+            if !app.composer.draft.text().trim().is_empty() {
+                app.client.dispatch(Action::AskAboutMessage {
+                    item: String::new(),
+                    ask: backcord_core::application::MessageAsk::UseCommand(name),
+                });
+                return app.sync();
+            }
             app.client.dispatch(Action::SlashQuery(name));
-            let draft = app.client.state().draft().to_owned();
-            app.composer.draft.reset(&draft);
-            app.composer.draft_known = draft;
-            Task::batch([
-                app.sync(),
-                iced::widget::operation::focus(crate::composer::COMPOSER),
-            ])
+            command_written(app)
         }
     }
+}
+
+/// A command a message named was written in the composer: its field
+/// follows the core's draft and takes the keys.
+pub fn command_written(app: &mut App) -> Task<Message> {
+    let draft = app.client.state().draft().to_owned();
+    app.composer.draft.reset(&draft);
+    app.composer.draft_known = draft;
+    Task::batch([
+        app.sync(),
+        iced::widget::operation::focus(crate::composer::COMPOSER),
+    ])
 }
 
 /// A theme switch: the text laid out in the old theme's inks (its

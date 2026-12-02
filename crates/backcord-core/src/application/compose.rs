@@ -645,6 +645,10 @@ impl Application {
     /// Adds files to a room's next message, up to as many and as large as
     /// it takes, saying why any can't go.
     fn stage_in(&mut self, id: String, paths: Vec<PathBuf>) {
+        if self.disabled_in(&id).attachments {
+            self.state.notice = Some(Disabled::ATTACHMENTS.into());
+            return;
+        }
         let Some(limit) = self
             .state
             .rooms

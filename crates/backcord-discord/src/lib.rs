@@ -81,6 +81,7 @@ pub mod timing;
 pub mod token;
 pub mod traffic;
 pub mod unread;
+pub mod upload_progress;
 pub mod voice;
 mod voice_connection;
 pub mod wardrobe;

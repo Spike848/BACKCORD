@@ -49,7 +49,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Answer(yes) => {
+            let command = matches!(
+                app.client.state().asked.as_ref().map(|asked| &asked.ask),
+                Some(backcord_core::application::MessageAsk::UseCommand(_))
+            );
             app.client.dispatch(Action::AnswerAboutMessage(yes));
+            if command && yes {
+                return crate::timeline::command_written(app);
+            }
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
     }
@@ -157,7 +164,8 @@ pub fn delete_view(focus: bool, cx: Ctx<'_>) -> Option<Element<'_, Message>> {
 
 /// The question before removing a message's reactions or embeds for
 /// everyone, in Discord's words: Yes and No for reactions, Cancel and
-/// Remove All Embeds for embeds, with the tip that Shift skips it. Escape
+/// Remove All Embeds for embeds, with the tip that Shift skips it; Cancel
+/// and Clear before clearing the composer for a message's command. Escape
 /// says no, Enter yes; a click on the dimmed window says no.
 pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
     use backcord_core::application::MessageAsk;
@@ -191,6 +199,19 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
             tr("Cancel"),
             tr("Remove it please!"),
         ),
+        MessageAsk::UseCommand(_) => (
+            tr("Clear message?"),
+            tr(
+                "Looks like you've already written something. Do you want to clear it and use a command?",
+            ),
+            tr("Cancel"),
+            tr("Clear"),
+        ),
+    };
+    let kind = if matches!(asked.ask, MessageAsk::UseCommand(_)) {
+        Kind::Primary
+    } else {
+        Kind::Danger
     };
     let mut body = column![
         text(title).size(20).font(BOLD).color(theme.text),
@@ -257,13 +278,7 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 Kind::Ghost,
                 Some(Message::Dialog(Event::Answer(false)))
             ),
-            action(
-                theme,
-                yes,
-                Kind::Danger,
-                Some(Message::Dialog(Event::Answer(true)))
-            )
-            .ring(true),
+            action(theme, yes, kind, Some(Message::Dialog(Event::Answer(true)))).ring(true),
         ]
         .spacing(8),
     );

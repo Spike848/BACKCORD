@@ -160,6 +160,9 @@ pub struct Look {
     /// A message request's title, answered in place of the composer.
     pub request: Option<String>,
     pub attach: bool,
+    /// What the Discord channel's permissions turn off, which the composer
+    /// says in Discord's words.
+    pub disabled: backcord_core::application::Disabled,
     /// The + opens a menu (threads or polls can start here).
     pub plus: bool,
     /// The draft's characters against Discord's limit, near it or past it.
@@ -735,7 +738,9 @@ fn plus(app: &mut App) -> Task<Message> {
     }
     let mut rows = vec![MenuRow {
         disabled: !look.attach,
-        subtitle: None,
+        subtitle: look.disabled.attachments.then(|| {
+            backcord_iced_kit::i18n::tr(backcord_core::application::Disabled::ATTACHMENTS).into()
+        }),
         check: crate::controls::Check::None,
         ..MenuRow::new(
             MenuAct::Upload,
@@ -788,6 +793,20 @@ fn plus(app: &mut App) -> Task<Message> {
     operation::focus(NOBODY)
 }
 
+/// What a dice roll sends, in Discord's words.
+pub fn dice_message(roll: backcord_core::dice::Roll) -> String {
+    let backcord_core::dice::Roll {
+        count,
+        sides,
+        total,
+    } = roll;
+    if count == 1 {
+        backcord_iced_kit::i18n::t(format!("I rolled a D{sides} and got **{total}**!"))
+    } else {
+        backcord_iced_kit::i18n::t(format!("I rolled {count} D{sides} and got **{total}**!"))
+    }
+}
+
 /// Enter: the draft sent. The core empties the draft once the message is
 /// sent; `sync` follows it.
 fn send(app: &mut App) -> Task<Message> {
@@ -799,8 +818,18 @@ fn send(app: &mut App) -> Task<Message> {
     }
     let commanding = app.client.state().command_draft().is_some();
     if !commanding {
-        app.client
-            .dispatch(Action::SetDraft(app.composer.draft.text()));
+        let mut text = app.composer.draft.text();
+        // Discord's dice roll goes as an ordinary message saying what
+        // came up, in the window's language as Discord's client writes it.
+        let discord = app
+            .client
+            .state()
+            .selected_room()
+            .is_some_and(|room| room.network == Network::Discord);
+        if discord && let Some((count, sides)) = backcord_core::dice::asked(&text) {
+            text = dice_message(backcord_core::dice::roll(count, sides));
+        }
+        app.client.dispatch(Action::SetDraft(text));
         // Past Discord's limit without Split Long Messages: Discord's
         // "Your message is too long.", which offers it as a file.
         let length = app.client.state().draft().chars().count();
@@ -987,6 +1016,10 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         && !state.preview
         && discord
         && room.is_some_and(|room| !room.request && (room.read_only || room.locked));
+    let disabled = room
+        .filter(|_| discord && enabled && !locked)
+        .map(|room| ctx.app.disabled_in(&room.id))
+        .unwrap_or_default();
     // Without Matrix everything is Discord, so the lines on encryption
     // say nothing new; what stops sending still shows.
     let discord_only = !cfg!(feature = "matrix");
@@ -1006,6 +1039,9 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         ""
     } else if discord && !state.discord_online {
         backcord_iced_kit::i18n::tr("Discord is disconnected. BACKCORD is reconnecting.")
+    } else if disabled.embeds && state.draft().contains("://") {
+        // A link written where it won't unfurl.
+        backcord_iced_kit::i18n::tr(backcord_core::application::Disabled::EMBEDS)
     } else if discord_only {
         ""
     } else if discord {
@@ -1047,7 +1083,8 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         encrypted: room.is_some_and(|room| room.encrypted),
         hint,
         request,
-        attach: state.can_attach(),
+        attach: state.can_attach() && !disabled.attachments,
+        disabled,
         plus: ctx.app.can_start_threads() || ctx.app.can_create_polls(),
         count,
     }
@@ -1303,6 +1340,8 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         Icon::Add,
         if look.plus {
             backcord_iced_kit::i18n::tr("More options")
+        } else if look.disabled.attachments {
+            backcord_iced_kit::i18n::tr(backcord_core::application::Disabled::ATTACHMENTS)
         } else {
             backcord_iced_kit::i18n::tr("Attach files")
         },

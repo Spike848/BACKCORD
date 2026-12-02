@@ -256,10 +256,14 @@ impl Application {
     /// them, or leaves one chosen out.
     pub(super) fn choose_forward(&mut self, target: String) -> Vec<Effect> {
         let allowed = self.state.forwarding.as_ref().is_some_and(|forwarding| {
-            self.state
-                .rooms
-                .iter()
-                .any(|room| room.id == target && self.state.can_forward_to(&forwarding.room, room))
+            self.state.rooms.iter().any(|room| {
+                room.id == target
+                    && self.state.can_forward_to(&forwarding.room, room)
+                    && self.forward_refusal(room).is_none()
+            }) || (Network::of(&forwarding.room) == Network::Discord
+                && !self.state.preview
+                && discord::target_person(&target)
+                    .is_some_and(|user| self.state.friends.iter().any(|friend| friend.id == user)))
         });
         if let Some(forwarding) = &mut self.state.forwarding {
             if let Some(at) = forwarding.chosen.iter().position(|id| *id == target) {
@@ -674,7 +678,9 @@ impl Application {
                 }));
             }
         }
-        if let [target] = forwarding.chosen.as_slice() {
+        if let [target] = forwarding.chosen.as_slice()
+            && discord::target_person(target).is_none()
+        {
             effects.extend(self.dispatch(Action::OpenChat(target.clone())));
         }
         forwarding.note = note;
@@ -775,7 +781,9 @@ impl Application {
                         .rooms
                         .iter()
                         .find(|room| room.id == *id)
-                        .map_or_else(|| id.clone(), |room| self.state.destination(room))
+                        .map(|room| self.state.destination(room))
+                        .or_else(|| self.state.forward_person_name(id))
+                        .unwrap_or_else(|| id.clone())
                 })
                 .collect::<Vec<_>>()
                 .join(", ")

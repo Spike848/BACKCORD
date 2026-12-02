@@ -211,7 +211,10 @@ messages' text starts, breathing between half and full
 brightness under a veil of the chat's ground, drawn the same way. While
 moving pictures don't play (`pictures::plays`) the dots stand level, the
 words hold still, and neither asks for frames. Under a message of one's own that didn't go:
-"Sending..." with Cancel while its files upload, "Not sent yet" while
+Discord's "Processing (2/5)..." while Discord gives its files their
+places, then "Uploading 3 Files" with a bar and how many percent went
+(`ChatMessage::upload`, told four times a second while it changes), with
+Cancel; "Sending..." before either is known; "Not sent yet" while
 the connection is down, "Not sent" with Retry; under an answer only this
 account sees, "Only you can see this · Dismiss message".
 
@@ -255,6 +258,32 @@ system's (`/usr/share/hunspell`, `myspell`, under `XDG_DATA_DIRS`). A
 language with neither marks nothing, and the submenu says "No dictionary on
 this device". The speller is made as the window opens or the choice
 changes, and let go of when spellcheck is off.
+
+### What a channel turns off
+
+In a Discord server's channel, what its permissions turn off for this
+account (`Application::disabled_in`: Attach Files, Embed Links, Use
+External Stickers, and Attach Files with Send Voice Messages) is said in
+Discord's words. Without Attach Files, the + says "Attachments are
+disabled in this channel." (as the subtitle of the + menu's greyed Upload
+a File, where the + opens a menu) and files chosen, pasted or dropped
+don't wait, the notice saying the same. Without voice messages, the
+microphone shows greyed, its tooltip "Voice messages are disabled in this
+channel." Without Embed Links, a link written makes the line under the
+composer say "Embeds are disabled in this channel." Another server's
+sticker, locked in the picker where the channel turns them off, says
+"External stickers are disabled in this channel." at the picker's foot
+under the pointer. A DM turns nothing off.
+
+### Dice
+
+`/roll-dice` (`backcord_core::dice`), as Discord's new client offers it
+among its built-in commands, rolls how many dice it's given (1 unless
+given, up to 100) of how many sides (6 unless given, 2 to 1,000), as two
+numbers or as `2d6`, and Enter sends an ordinary message saying what came
+up, in the window's language: "I rolled 2 D6 and got **9**!", "I rolled a
+D20 and got **4**!". An app's command of the same name, once its index
+came, is that app's instead. The `/` list doesn't offer it.
 
 ### Long messages
 
