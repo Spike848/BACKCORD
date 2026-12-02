@@ -109,12 +109,15 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     )
     .forced(ctx.modifiers.control());
     let mut layers = stack![list].width(Length::Fill).height(Length::Fill);
+    // What floats over the list, a card's video playing leaves out of its
+    // web view (`web_video::cover`).
     if let Some(typing) = crate::typing::view(ctx) {
         layers = layers.push(typing);
     }
     // Discord's banner runs across the top, 7 px in from the left and 17
     // from the scrollbar's side.
     if let Some(bar) = unread_bar(ctx) {
+        let bar = crate::web_video::cover(bar);
         layers = layers.push(container(bar).width(Length::Fill).padding(Padding {
             left: 7.0,
             right: 17.0,
@@ -123,7 +126,7 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     }
     if ctx.state.detached {
         layers = layers.push(
-            container(present_bar(ctx))
+            container(crate::web_video::cover(present_bar(ctx)))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .padding(Padding::ZERO.bottom(8))
@@ -165,7 +168,10 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
             Padding::ZERO.top(top_space(look) - if look.divided() { DIVIDER } else { 0.0 }),
         ));
     }
-    let pointed = ctx.pointed.message.as_deref() == Some(message.item.as_str());
+    // The pointer on a card's video playing, over BACKCORD's window, is
+    // still on its message.
+    let pointed = ctx.pointed.message.as_deref() == Some(message.item.as_str())
+        || crate::web_video::pointed_at(ctx, &message.item);
     let jumped = ctx.lanes.timeline.jump_lit.as_deref() == Some(message.item.as_str());
     let edited = ctx.composer.editing.as_deref() == Some(message.item.as_str());
     // The message a reply being written answers is blurple, not gold.
@@ -243,6 +249,7 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
         && let Some(actions) = crate::message::hover_bar::hover_bar(ctx, index)
     {
         let body = if head { 0.0 } else { top_space(look) };
+        let actions = crate::web_video::cover(actions);
         content = content.push(Corner::new(actions, 16.0, body - 16.0));
     }
     // A right click opens the message's menu where the pointer is: the

@@ -124,20 +124,42 @@ slash command, where one may write, is written in the composer
   `tiktok.com/player/v1/ID?autoplay=1`, `instagram.com/p|reel/ID/embed/`),
   with the site's own controls and sound, from the time the card's link,
   or a link to the same video in the message, gives (`t=`, `start=`).
+  TikTok's player starts muted whatever its address says (its `player/v1`
+  takes only `force_muted`), so the page sends it TikTok's `unMute`
+  message as it's ready and as it first plays; Instagram's embed waits for
+  a click on its video, as on the site.
   The player's address is built from the video's checked id only; a
   short link (`vm.tiktok.com`, `tiktok.com/t/`) names no video and opens
   in the browser. One plays at a time, a message's own video too. The
   root view (`web_video::host`) finds the spot as each event and frame
   comes, through the overlay pass, the only one told where a widget is
   in the window under the lists' scrolling, and moves the web view with
-  it, cut to the part of it the list shows; it hides the web view while
-  the spot is out of view or a layer that floats opens over the window
-  (a menu, a dialog, Settings), and lets it go when the room changes,
+  it, cut to the part of it the list shows, less what BACKCORD draws over
+  it there, which shows and takes the pointer through the web view's
+  window region: iced's overlays (laid out in the same pass to see where:
+  tooltips, the composer's and the edit's suggestions) and what
+  `web_video::cover` marks (the hover bar, the jump bar and Jump to
+  present, the typing line, the expression picker, the zoom note, the
+  island, the call's corner and incoming call, a call full screen or in
+  the theatre and a file dragged over the window, these last as large as
+  the window, which hides it). It hides the web view while the spot is
+  out of view, wholly under such a part, or a layer that floats opens over
+  the window (a menu, a dialog, Settings), and lets it go when the room changes,
   the message goes, the setting is turned off, the window is minimized
   or closed. On Windows the web view is in a borderless window BACKCORD's
   owns (`src/web_video.rs`), not a child: the window's GPU surface is
   drawn over its children. It moves with BACKCORD's window (a hook on its
-  moves), never takes the focus, keeps its data in the data folder's
+  moves) and never takes the focus as it comes. A click in the player
+  gives it the keys, for the site's own (YouTube's Space, K, J, L, F, M
+  and the arrows), while BACKCORD's window still looks active and iced is
+  never told it lost the focus (the same hook keeps that back, so the
+  window's keybinds, read marks and title bar stay as they were; global
+  keybinds go on through their hooks); a click anywhere in BACKCORD's
+  window, or Escape in the player (out of the page's full screen, which
+  Escape leaves first), gives the keys back, and leaving the player for
+  another app tells BACKCORD's window it lost the focus. The pointer on
+  the player keeps its message pointed at, its hover bar showing, as in
+  Discord's app. It keeps its data in the data folder's
   `cache/webview`, apart from the browser's, opens only BACKCORD's page
   and sends any other page the player opens to the browser; the page's
   full screen fills BACKCORD's window. A thumbnail beside a card's

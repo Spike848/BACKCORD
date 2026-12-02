@@ -423,6 +423,17 @@ impl backcord_iced::Desktop for Shell {
         #[cfg(windows)]
         crate::web_video::close();
     }
+
+    fn web_video_pointed(&self) -> bool {
+        #[cfg(windows)]
+        {
+            crate::web_video::pointed()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
 }
 
 /// The window's Win32 handle.

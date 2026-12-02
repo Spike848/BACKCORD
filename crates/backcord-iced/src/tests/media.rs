@@ -470,6 +470,20 @@ fn a_youtube_cards_video_plays_in_its_place_until_its_room_is_left() {
         "https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&start=42",
         "from the time the message's link gives"
     );
+    // The pointer going onto its web view stays on its message, whose
+    // hover bar shows, until it comes back to the window.
+    assert!(!crate::web_video::pointed_at(app.ctx(), "i0"));
+    apply(
+        &mut app,
+        vec![Message::WebVideo(crate::web_video::Event::Pointed(true))],
+    );
+    assert!(crate::web_video::pointed_at(app.ctx(), "i0"));
+    assert!(!crate::web_video::pointed_at(app.ctx(), "i1"));
+    apply(
+        &mut app,
+        vec![Message::WebVideo(crate::web_video::Event::Pointed(false))],
+    );
+    assert!(!crate::web_video::pointed_at(app.ctx(), "i0"));
     // Its place is the player's now: a press there plays nothing again.
     let again = clicked(&app, at, iced::mouse::Button::Left);
     assert!(

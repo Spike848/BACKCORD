@@ -121,7 +121,8 @@ impl App {
         // The picker for a dialog's emoji opens over the dialog.
         let mut over_dialogs = None;
         if let Some(picker) = self.win.picker.get() {
-            let shown = picker::view(picker, self.ctx());
+            // Over a card's video playing, the web view leaves it out.
+            let shown = crate::web_video::cover(picker::view(picker, self.ctx()));
             let size = picker.size();
             let place = match &picker.target {
                 // Over the emoji button, its right edge level with the button's.
@@ -357,8 +358,9 @@ impl App {
         if let Some(dialog) = crate::dialogs::too_long_view(self.composer.too_long, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::TooLong), dialog));
         }
+        // Over the whole window: a card's video playing hides under it.
         if let Some(drop) = crate::uploads::drop_view(self.ctx()) {
-            layers = layers.push(drop);
+            layers = layers.push(crate::web_video::cover(drop));
         }
         if let Some(prompt) = crate::mfa::view(&self.mfa, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Mfa), prompt));
@@ -397,10 +399,13 @@ impl App {
         // Round the title bar's too, whose place moves the content's.
         crate::web_video::host(
             self.frame_layers(content),
-            self.playback.web.is_some(),
+            self.playback.web.as_ref(),
             // Over the window: the web view, a window of its own over
-            // BACKCORD's, would show through it.
-            self.layers().any(super::layers::Layer::floats) || self.format.is_some(),
+            // BACKCORD's, would show through it. The picker over the list
+            // is left out of it instead (`web_video::cover`).
+            self.layers()
+                .any(|layer| layer.floats() && layer != Layer::Picker)
+                || self.format.is_some(),
             self.device_scale(),
         )
     }
@@ -460,7 +465,7 @@ impl App {
         Some(
             column![
                 Space::new().height(crate::window_bar::bar_height(self) + ZOOM_NOTE_TOP),
-                container(note).center_x(Length::Fill)
+                container(crate::web_video::cover(note)).center_x(Length::Fill)
             ]
             .into(),
         )
