@@ -266,6 +266,8 @@ impl App {
         backcord_core::silence_audio();
         let (width, height) = (size.0 as f32, size.1 as f32);
         let layout = crate::layout::Layout::open(client.root(), &crate::build().version);
+        // Every label after this reads in the language Language chose.
+        backcord_iced_kit::i18n::set_language(crate::settings::language(&layout.prefs));
         let themes = Themes::read(&layout);
         let theme = themes.shown();
         let (fitter, fitted) = crate::pictures::Fitter::new();

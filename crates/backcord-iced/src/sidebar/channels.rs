@@ -101,6 +101,17 @@ impl<'a> super::View<'a> {
                     )
                     .size(24.0, 16)
                     .below(),
+                self.cx
+                    .look
+                    .icon_button(
+                        Icon::Ellipsis,
+                        backcord_iced_kit::i18n::tr("Clean Up Inactive Group DMs"),
+                        Message::ServerDialog(crate::server_dialogs::Event::CleanUp(
+                            backcord_core::application::CleanUpInput::Open
+                        ))
+                    )
+                    .size(24.0, 16)
+                    .below(),
             ]
             .spacing(4)
             .padding(Padding {

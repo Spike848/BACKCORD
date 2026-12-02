@@ -2078,3 +2078,54 @@ fn privacy_and_safety_asks_whether_dms_go_for_the_servers_joined_already() {
         assert!(super::shows(&app, shown), "{shown}");
     }
 }
+
+/// Language lists English and Italian in their own words; one chosen is
+/// kept in `layout.json` by Discord's locale code, and a search for it
+/// finds the page.
+#[test]
+fn a_language_chosen_is_kept_by_its_locale_code() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Language);
+    assert!(shows(&app, "SELECT A LANGUAGE"));
+    assert!(shows(&app, "English, US"));
+    assert_eq!(app.layout.prefs.language, None, "the system's until chosen");
+    interact(&mut app, |ui| {
+        ui.click("Italiano").expect("Italian");
+    });
+    assert_eq!(app.layout.prefs.language.as_deref(), Some("it"));
+    assert_eq!(stored(&folder)["language"], "it");
+    interact(&mut app, |ui| {
+        ui.click("English, US").expect("English");
+    });
+    assert_eq!(stored(&folder)["language"], "en-US");
+    let _ = app.update(Message::Settings(Event::Search("langu".into())));
+    assert!(present(&app, "Language"));
+}
+
+/// A security key renames from its own name; Approve a Login takes the
+/// link of another device's QR code, which the preview can't approve.
+#[test]
+fn a_key_renames_and_a_login_is_approved_from_its_link() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::PasswordSecurity);
+    assert!(shows(&app, "YubiKey"));
+    interact(&mut app, |ui| {
+        ui.click("Rename").expect("the key's Rename");
+    });
+    assert!(shows(&app, "Rename your security key"));
+    assert!(shows(&app, "New Key Name"));
+    let editor = app.client.state().security.editor.as_ref().expect("open");
+    assert_eq!(editor.name, "YubiKey");
+    let _ = app.update(Message::Settings(Event::Security(
+        crate::settings::SecurityEvent::Edit(None),
+    )));
+    interact(&mut app, |ui| {
+        ui.click("Approve a Login").expect("Devices' button");
+    });
+    assert!(shows(
+        &app,
+        "Paste the link from the QR code shown on the device you're logging in to."
+    ));
+    assert!(shows(&app, "QR code link"));
+    assert!(shows(&app, "Continue"));
+}

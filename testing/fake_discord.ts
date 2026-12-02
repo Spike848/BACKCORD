@@ -253,8 +253,10 @@
 // GET and PUT /users/@me/notes/{id} read and write Alice's note on someone, GET /_control/note-reads counts the
 // reads, POST /_control/note-elsewhere?user=ID&note=TEXT changes a note as
 // another of her clients does, DELETE /channels/{id} closes a DM
-// or leaves a group, and GET /_control/group-leaves lists each group left
-// with its `silent` query as sent, and PATCH /users/@me/guilds/@me/settings mutes and unmutes DMs. PATCH
+// or leaves a group, POST /users/@me/channels/bulk-leave leaves up to 1000
+// groups at once (Clean Up Inactive Group DMs), and GET
+// /_control/group-leaves lists each group left with its `silent` query as
+// sent, or "bulk", and PATCH /users/@me/guilds/@me/settings mutes and unmutes DMs. PATCH
 // /users/@me/guilds/{id}/settings changes her notification settings for a
 // server and its channels, and USER_GUILD_SETTINGS_UPDATE says so; PATCH
 // /users/@me/guilds/settings changes several servers' at once, as Discord's
@@ -263,7 +265,8 @@
 // `--servers` filler, which @everyone may, as on Discord, a guest invite
 // (`flags` 1) only to a voice channel, and GET
 // /_control/invites lists them, each with the location its
-// X-Context-Properties named, as Invite to Server's does. GET
+// X-Context-Properties named, as Invite to Server's does. A group DM's
+// invite takes only max_age (1 to 604800), as Discord's does. GET
 // /channels/{id}/invites lists a channel's, with Manage Channels, and GET
 // /channels/{id}/webhooks its webhooks, with Manage Webhooks.
 // Alice's Crew role may manage channels: POST /guilds/{id}/channels makes a
@@ -2729,8 +2732,14 @@ const followed: { channel: string; webhook_channel_id: string }[] = [];
 const relationshipChanges: { method: string; user: string; type: number | null; location: string }[] = [];
 
 // Each group DM Alice left, with the `silent` query DELETE /channels/{id}
-// sent, or null, for GET /_control/group-leaves.
+// sent, or null, or "bulk" for POST /users/@me/channels/bulk-leave, for GET
+// /_control/group-leaves.
 const groupLeaves: { channel: string; silent: string | null }[] = [];
+
+// Each login another device's QR code started that Alice's client looked
+// up by its fingerprint, with how it was answered, for GET
+// /_control/remote-logins.
+const loginApprovals: { fingerprint: string; handshake: string; answer: "finished" | "cancelled" | null; temporary: unknown }[] = [];
 
 // Whether Alice left "Server"; see DELETE /users/@me/guilds/{id}.
 let leftServer = false;
@@ -3740,8 +3749,12 @@ function memberUpdated(user: User) {
 // /users/@me/phone with the password removes it. POST
 // /users/@me/mfa/sms/enable and /disable, with the password, turn texted
 // codes on (with 2FA and a phone) and off. GET
-// /users/@me/mfa/webauthn/credentials lists one security key, which DELETE
-// .../credentials/{id} removes. POST /users/@me/disable and /delete with the
+// /users/@me/mfa/webauthn/credentials lists one security key, which PATCH
+// .../credentials/{id} renames (1 to 32 characters) and DELETE
+// .../credentials/{id} removes. POST /users/@me/remote-auth with another
+// device's QR code fingerprint gives a handshake token (a fingerprint
+// starting "gone" has expired), which POST /users/@me/remote-auth/finish
+// or /cancel answers; GET /_control/remote-logins lists them with how. POST /users/@me/disable and /delete with the
 // password disable or delete her account, and POST /auth/verify/resend
 // resends the verifying email. GET /safety-hub/@me has her limited by a
 // spam warning still counting, whose review PUT
@@ -3970,6 +3983,34 @@ async function accountSecurity(req: Request, method: string, path: string): Prom
     return empty();
   }
   if (method === "GET" && path === "/users/@me/mfa/webauthn/credentials") return json(securityKeys);
+  let renamed: RegExpMatchArray | null;
+  if (method === "PATCH" && (renamed = path.match(/^\/users\/@me\/mfa\/webauthn\/credentials\/(\d+)$/))) {
+    const found = securityKeys.find((key) => key.id === renamed![1]);
+    if (!found) return json({ message: "Unknown authenticator", code: 10079 }, 404);
+    const name = (await body()).name;
+    if (typeof name !== "string" || name.length < 1 || name.length > 32) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    found.name = name;
+    return json(found);
+  }
+  // Approving another device's login from its QR code's link: the
+  // fingerprint gives a handshake token, which finishes or cancels it. A
+  // fingerprint starting "gone" is one whose code expired.
+  if (method === "POST" && path === "/users/@me/remote-auth") {
+    const fingerprint = (await body()).fingerprint;
+    if (typeof fingerprint !== "string" || !/^[\w-]{16,}$/.test(fingerprint)) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    if (fingerprint.startsWith("gone")) return json({ message: "Unknown remote auth session", code: 10012 }, 404);
+    const handshake = `handshake-${loginApprovals.length + 1}`;
+    loginApprovals.push({ fingerprint, handshake, answer: null, temporary: undefined });
+    return json({ handshake_token: handshake });
+  }
+  if (method === "POST" && (path === "/users/@me/remote-auth/finish" || path === "/users/@me/remote-auth/cancel")) {
+    const sent = await body();
+    const login = loginApprovals.find((known) => known.handshake === sent.handshake_token && !known.answer);
+    if (!login) return json({ message: "Unknown remote auth session", code: 10012 }, 404);
+    login.answer = path.endsWith("finish") ? "finished" : "cancelled";
+    login.temporary = sent.temporary_token;
+    return empty();
+  }
   let key: RegExpMatchArray | null;
   if (method === "DELETE" && (key = path.match(/^\/users\/@me\/mfa\/webauthn\/credentials\/(\d+)$/))) {
     if (!securityKeys.some((found) => found.id === key![1])) return json({ message: "Unknown authenticator", code: 10079 }, 404);
@@ -8960,6 +9001,24 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     return new Response(null, { status: 204 });
   }
 
+  // Clean Up Inactive Group DMs: leaving up to 1000 groups at once, telling
+  // nobody, each with its CHANNEL_DELETE.
+  if (method === "POST" && path === "/users/@me/channels/bulk-leave") {
+    const body: any = await req.json().catch(() => ({}));
+    const ids: unknown = body.channel_ids;
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 1000 || ids.some((id) => typeof id !== "string")) {
+      return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    }
+    if (ids.some((id) => privates.get(id)?.type !== 3)) return notFound("Unknown Channel", 10003);
+    for (const id of ids as string[]) {
+      groupLeaves.push({ channel: id, silent: "bulk" });
+      const wire = wirePrivate(id, privates.get(id)!, "objects");
+      privates.delete(id);
+      dispatch("CHANNEL_DELETE", wire);
+    }
+    return new Response(null, { status: 204 });
+  }
+
   // Closing a DM takes it out of her list until either of them writes;
   // leaving a group takes her out of it.
   if (method === "DELETE" && (m = path.match(/^\/channels\/(\d+)$/))) {
@@ -9400,6 +9459,32 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   // works max_uses times (any number with 0). `unique` asks for a new one
   // rather than a similar one reused, which the fake never does anyway.
   // Each keeps where Alice's client said it was made, as `location`.
+  // A group DM's invite takes only max_age, up to 7 days, and never runs
+  // out of uses.
+  if (method === "POST" && (m = path.match(/^\/channels\/(\d+)\/invites$/)) && privates.get(m[1]!)?.type === 3) {
+    const group = privates.get(m[1]!)!;
+    const body: any = await req.json().catch(() => ({}));
+    const maxAge = body.max_age ?? 86400;
+    if (Object.keys(body).some((key) => key !== "max_age") || !Number.isInteger(maxAge) || maxAge < 1 || maxAge > 604800) {
+      return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    }
+    const now = Date.now();
+    const code = Array.from({ length: 8 }, () => "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 57)]).join("");
+    const invite = {
+      type: 1,
+      code,
+      inviter: wireUser(users.alice),
+      max_age: maxAge,
+      created_at: iso(now),
+      expires_at: iso(now + maxAge * 1000),
+      channel: { id: m[1]!, type: 3, name: group.name ?? null, icon: null, recipients: group.recipients.map((user) => ({ username: user.username })) },
+      uses: 0,
+      max_uses: 0,
+      temporary: false,
+    };
+    invites.push({ ...invite, location: where() });
+    return json(invite);
+  }
   if (method === "POST" && (m = path.match(/^\/channels\/(\d+)\/invites$/))) {
     const server = [...(world ? world.guilds.map(envGuild) : [guild()]), ...fillers].find((known) => known.channels.some((channel) => channel.id === m![1]));
     const channel = server?.channels.find((known) => known.id === m![1] && known.type !== 4);
@@ -10196,7 +10281,7 @@ const GENERIC_CONTROLS = new Set([
   "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds",
-  "devices", "account-changes", "account-state", "totp-code", "linked-state",
+  "devices", "account-changes", "account-state", "totp-code", "linked-state", "remote-logins",
 ]);
 
 /** A status's emoji as the env gives it, Unicode or `<:name:id>`, as Discord sends it. */
@@ -11597,6 +11682,9 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/group-leaves") {
       return Response.json(groupLeaves);
+    }
+    if (req.method === "GET" && path === "/_control/remote-logins") {
+      return Response.json(loginApprovals);
     }
     if (req.method === "GET" && path === "/_control/relationship-changes") {
       return Response.json(relationshipChanges);

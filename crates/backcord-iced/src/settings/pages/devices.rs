@@ -62,6 +62,21 @@ impl<'a> Page<'a> {
                 ),
             ),
         ];
+        // Another device's login QR code, approved from here.
+        parts.push(form::beside(
+            form::note(
+                theme,
+                tr("Logging in on another device? Paste the link from its QR code to approve the login from here."),
+            ),
+            action(
+                theme,
+                tr("Approve a Login"),
+                Kind::Plain,
+                Some(security(SecurityEvent::Edit(Some(
+                    backcord_core::application::AccountDialog::ApproveLogin,
+                )))),
+            ),
+        ));
         if let Some(error) = &devices.error {
             parts.push(form::beside(
                 form::error(theme, backcord_iced_kit::i18n::t(error.clone())),

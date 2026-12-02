@@ -183,7 +183,14 @@ fn first_field(dialog: AccountDialog, cx: &Cx<'_>) -> &'static str {
         .as_ref()
         .and_then(|editor| editor.step);
     match (dialog, step) {
-        (AccountDialog::Username | AccountDialog::Claim | AccountDialog::Review, _) => NAME_FIELD,
+        (
+            AccountDialog::Username
+            | AccountDialog::Claim
+            | AccountDialog::Review
+            | AccountDialog::RenameKey
+            | AccountDialog::ApproveLogin,
+            _,
+        ) => NAME_FIELD,
         (AccountDialog::Email | AccountDialog::Phone, Some(AccountStep::Details)) => NAME_FIELD,
         (AccountDialog::Email, _) | (AccountDialog::Phone, Some(AccountStep::Code)) => CODE_FIELD,
         _ => PASSWORD_FIELD,
@@ -562,21 +569,28 @@ impl<'a> Page<'a> {
                     .color(theme.muted),
                 );
             }
-            keys.push(form::card(
-                theme,
-                form::beside(
-                    words,
-                    action(
-                        theme,
-                        tr("Remove"),
-                        Kind::Ghost,
-                        Some(security(SecurityEvent::EditFor(
-                            AccountDialog::RemoveKey,
-                            key.id.clone(),
-                        ))),
-                    ),
+            let ends = row![
+                action(
+                    theme,
+                    tr("Rename"),
+                    Kind::Plain,
+                    Some(security(SecurityEvent::EditFor(
+                        AccountDialog::RenameKey,
+                        key.id.clone(),
+                    ))),
                 ),
-            ));
+                action(
+                    theme,
+                    tr("Remove"),
+                    Kind::Ghost,
+                    Some(security(SecurityEvent::EditFor(
+                        AccountDialog::RemoveKey,
+                        key.id.clone(),
+                    ))),
+                ),
+            ]
+            .spacing(8);
+            keys.push(form::card(theme, form::beside(words, ends)));
         }
         keys.push(form::beside(
             form::note(
@@ -1042,6 +1056,43 @@ impl<'a> Page<'a> {
                     tr("Remove"),
                 )
             }
+            (AccountDialog::RenameKey, _) => (
+                tr("Rename your security key"),
+                vec![entry(
+                    NAME_FIELD,
+                    "New Key Name",
+                    editor.name.as_str(),
+                    false,
+                    AccountField::Name,
+                )],
+                tr("Save"),
+            ),
+            (AccountDialog::ApproveLogin, AccountStep::Code) => (
+                tr("Log in on a new device?"),
+                vec![note(tr(
+                    "Never scan a login QR code from another user, and only approve logins you started.",
+                ))],
+                tr("Yes, log me in"),
+            ),
+            (AccountDialog::ApproveLogin, _) => (
+                tr("Approve a Login"),
+                vec![
+                    note(tr(
+                        "Paste the link from the QR code shown on the device you're logging in to.",
+                    )),
+                    entry(
+                        NAME_FIELD,
+                        "QR code link",
+                        editor.name.as_str(),
+                        false,
+                        AccountField::Name,
+                    ),
+                    note(tr(
+                        "Never scan a login QR code from another user, and only approve logins you started.",
+                    )),
+                ],
+                tr("Continue"),
+            ),
             (AccountDialog::Review, _) => {
                 let signals = [
                     (0, "I didn't violate the policy"),

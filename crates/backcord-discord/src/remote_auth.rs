@@ -73,6 +73,32 @@ impl fmt::Display for Stopped {
 
 impl std::error::Error for Stopped {}
 
+/// The fingerprint in the link another device's login QR code carries,
+/// `https://discord.com/ra/{fingerprint}` (with or without its scheme, on
+/// any of Discord's hosts), as Approve a Login takes it pasted: none for
+/// any other text.
+pub fn fingerprint(link: &str) -> Option<&str> {
+    let link = link.trim();
+    let link = link
+        .strip_prefix("https://")
+        .or_else(|| link.strip_prefix("http://"))
+        .unwrap_or(link);
+    let (host, path) = link.split_once('/')?;
+    let discord = matches!(
+        host,
+        "discord.com" | "www.discord.com" | "ptb.discord.com" | "canary.discord.com"
+    );
+    let rest = path.strip_prefix("ra/").filter(|_| discord)?;
+    let fingerprint = rest
+        .split(['?', '#', '/'])
+        .next()
+        .filter(|found| found.len() >= 16)?;
+    fingerprint
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        .then_some(fingerprint)
+}
+
 /// Links an account: tells `step` what to show as it goes, and returns the
 /// login once the person confirms on their phone. Errors are [`Stopped`]
 /// when the code expired or the person said no.
@@ -261,6 +287,27 @@ fn scanned(payload: &str) -> Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_link_gives_its_fingerprint() {
+        let print = "AbCdEf0123456789_-xyzQRS";
+        for link in [
+            format!("https://discord.com/ra/{print}"),
+            format!("  discord.com/ra/{print}/ "),
+            format!("http://canary.discord.com/ra/{print}?utm=x"),
+        ] {
+            assert_eq!(fingerprint(&link), Some(print), "{link}");
+        }
+        for link in [
+            format!("https://evil.example/ra/{print}"),
+            format!("https://discord.com/invite/{print}"),
+            "https://discord.com/ra/short".to_owned(),
+            format!("https://discord.com/ra/{print}!"),
+            print.to_owned(),
+        ] {
+            assert_eq!(fingerprint(&link), None, "{link}");
+        }
+    }
 
     #[test]
     fn reads_who_scanned() {

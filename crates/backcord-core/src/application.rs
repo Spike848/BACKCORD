@@ -27,6 +27,7 @@ mod browse;
 mod calls;
 mod channel_settings;
 mod chat_export;
+mod clean_up;
 mod commands;
 mod compose;
 mod cosmetics;
@@ -88,6 +89,7 @@ pub use channel_settings::{
     channel_permission,
 };
 pub use chat_export::{EXPORT_COUNT, ExportDialog, ExportSpan, Exporting};
+pub use clean_up::{CLEAN_UP_MOST, CleanUp, CleanUpInput, INACTIVE_MS, InactiveGroup};
 pub use commands::{AppCommands, CommandTarget, SlashCommand};
 pub use cosmetics::Cosmetics;
 pub use delete_all::{DeleteAllDialog, DeletingAll};
@@ -385,10 +387,18 @@ pub struct AddPeople {
     pub chosen: Vec<String>,
     pub adding: bool,
     pub error: Option<String>,
+    /// A group's invite link, once made with "Or, send an invite link":
+    /// being made, the link, or why it wasn't.
+    pub making_link: bool,
+    pub link: Option<String>,
+    pub link_error: Option<String>,
 }
 
 /// The most people in a Discord group DM, this account included.
 pub const GROUP_LIMIT: usize = 10;
+/// How long a group DM's invite link lasts, in seconds: a day, as
+/// Discord's client asks.
+pub const GROUP_INVITE_AGE: u32 = 86_400;
 
 /// The most conversations a message is forwarded to at once, as Discord's
 /// client allows.
@@ -661,6 +671,8 @@ pub struct AppState {
     pub delete_all: Option<DeleteAllDialog>,
     /// Cancella tutto going on, in each DM or server.
     pub deleting_all: Vec<DeletingAll>,
+    /// Clean Up Inactive Group DMs' dialog, while it's open.
+    pub clean_up: Option<CleanUp>,
     /// Export Chat's dialog, while it's open.
     pub chat_export: Option<ExportDialog>,
     /// The chat being exported, while one is.
@@ -1253,6 +1265,7 @@ impl AppState {
             || self.leave.is_some()
             || self.group_member.is_some()
             || self.delete_all.is_some()
+            || self.clean_up.is_some()
             || self.chat_export.is_some()
             || self.move_sync.is_some()
             || self.reorder_ask.is_some()
@@ -2469,6 +2482,8 @@ pub enum Action {
     AddPeopleQuery(String),
     ChoosePerson(String),
     AddPeople,
+    /// Make an invite link to the group DM the picker adds to.
+    GroupInviteLink,
     CloseAddPeople,
     /// Mute a Discord DM, or unmute it.
     MuteDm {
@@ -2701,6 +2716,8 @@ pub enum Action {
     DeleteAll,
     CloseDeleteAll,
     StopDeleteAll(String),
+    /// Something done in Clean Up Inactive Group DMs.
+    CleanUp(CleanUpInput),
     /// Export Chat in a Discord channel, DM or group, by its room id: open
     /// its dialog; choose the format, how much (with the number or the
     /// first day typed) and whether files go in as links; start it to the
@@ -4858,6 +4875,7 @@ impl Application {
             }
             Action::ChoosePerson(user) => self.choose_person(user),
             Action::AddPeople => self.add_people(),
+            Action::GroupInviteLink => self.group_invite_link(),
             Action::CloseAddPeople => {
                 self.state.add_people = None;
                 vec![]
@@ -5023,6 +5041,7 @@ impl Application {
                 vec![]
             }
             Action::StopDeleteAll(place) => self.stop_delete_all(place),
+            Action::CleanUp(input) => self.clean_up(input),
             Action::AskExportChat(room) => self.ask_export_chat(room),
             Action::ExportFormat(format) => self.change_export(|dialog| dialog.format = format),
             Action::ExportSpan(span) => self.change_export(|dialog| dialog.span = span),
@@ -6030,6 +6049,7 @@ impl Application {
             Event::GroupChanged(result) => self.group_changed(result),
             Event::InviteMade { room, result } => {
                 let made = result.is_ok();
+                self.group_link_made(&room, &result);
                 self.invite_made(room.clone(), result);
                 if made {
                     return self.invites_after(&room);
@@ -6069,6 +6089,7 @@ impl Application {
             Event::OverwritesChanged { room, result } => self.overwrites_changed(room, result),
             Event::OverwriteNames { room, members } => self.overwrite_names(room, members),
             Event::Left { place, result } => self.left(place, result),
+            Event::GroupsLeft(result) => self.groups_left(result),
             Event::GroupMemberChanged { room, user, result } => {
                 self.group_member_changed(room, user, result);
             }

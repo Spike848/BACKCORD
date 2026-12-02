@@ -197,6 +197,30 @@ async fn change_account(discord: &Discord, change: AccountChange) -> anyhow::Res
             .stepping_up(|| discord.remove_security_key(&id))
             .await
             .map(done)?,
+        AccountChange::RenameKey { id, name } => discord
+            .stepping_up(|| discord.rename_security_key(&id, name.trim()))
+            .await
+            .map(done)?,
+        AccountChange::FindLogin(fingerprint) => {
+            AccountAnswer::LoginFound(discord.remote_login(&fingerprint).await?)
+        }
+        AccountChange::AnswerLogin {
+            handshake,
+            approve: true,
+        } => discord
+            .answer_remote_login(&handshake, true)
+            .await
+            .map(done)?,
+        // Its dialog closed already: a failure says nothing more.
+        AccountChange::AnswerLogin {
+            handshake,
+            approve: false,
+        } => {
+            if let Err(error) = discord.answer_remote_login(&handshake, false).await {
+                tracing::debug!(%error, "Discord didn't take the login turned down");
+            }
+            AccountAnswer::LoginTurnedDown
+        }
         AccountChange::RemoveAccount { delete, password } => discord
             .stepping_up(|| discord.remove_account(delete, &password))
             .await

@@ -254,6 +254,27 @@ Right-clicking a DM offers, besides Profile and copying, these:
   `{"owner": user}`, and CHANNEL_UPDATE moves the crown to them, after which
   this account is offered neither.
 
+### Group DMs: invite links and cleaning up
+
+- A group DM's Select Friends (the header's add-people button) ends, as
+  Discord's does, with "Or, send an invite link": Create makes one with
+  `POST /channels/{id}/invites` and `{"max_age": 86400}`, the only field
+  a group's invite takes, so it lasts a day and never runs out of uses;
+  the link shows in its box with Copy. A one-to-one DM's picker, which
+  makes a new group, has none.
+- Clean Up Inactive Group DMs, the "..." on the DM list's Direct Messages
+  heading, lists the group DMs (not message requests) whose last message
+  (`Conversation::last_message`, from READY's and later messages'
+  snowflakes), or whose making when none was ever sent, is about six months
+  old (183 days), oldest first or newest first, each with its icon, people
+  and when it was last active. Ticked one by one or with Select All (a
+  thousand at most), Leave N Group DMs Silently is one `POST
+  /users/@me/channels/bulk-leave` with `channel_ids` (in thousands, if
+  more), which tells nobody; each group's CHANNEL_DELETE takes it out of
+  the list and the notice says "Left N Group DMs". Discord's own
+  "Couldn't leave those Group DMs. Please try again." shows on a failure,
+  the details in the log. The preview lists two groups of its own.
+
 - [Invite to server](servers.md#invite-to-server) sends them an invite to one of this
   account's servers, chosen in its submenu.
 

@@ -321,6 +321,31 @@ fn add_people_counts_the_room_left_in_the_group() {
     assert!(app.client.state().add_people.is_none());
 }
 
+/// A group's Select Friends ends with "Or, send an invite link": Create,
+/// then the link with Copy, Copied once copied.
+#[test]
+fn a_group_offers_an_invite_link_to_copy() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        let room = state.selected.clone().expect("an open room");
+        state.add_people = Some(backcord_core::application::AddPeople {
+            room,
+            ..Default::default()
+        });
+    });
+    assert!(shows(&app, "Or, send an invite link"));
+    assert!(shows(&app, "Create"));
+    change(&mut app, |state| {
+        state.add_people.as_mut().expect("open").link = Some("https://discord.gg/abc".into());
+    });
+    assert!(shows(&app, "https://discord.gg/abc"));
+    assert!(shows(&app, "Your invite link expires in 1 day."));
+    interact(&mut app, |ui| {
+        ui.click("Copy").expect("Copy");
+    });
+    assert!(shows(&app, "Copied"));
+}
+
 #[test]
 fn a_click_on_the_topic_shows_it_in_full_until_escape_or_another_room() {
     let (mut app, _folder) = preview();

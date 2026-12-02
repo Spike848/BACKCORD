@@ -70,6 +70,8 @@ pub struct Popovers {
     people: Vec<PickRow>,
     people_shown: Option<u64>,
     pub people_query: String,
+    /// The group's invite link last copied, which its button says.
+    link_copied: Option<String>,
     topic: Option<TopicShown>,
 }
 
@@ -192,6 +194,11 @@ impl Popovers {
             }
             Event::Choose(id) => cx.dispatch(Action::ChoosePerson(id)),
             Event::Add => cx.dispatch(Action::AddPeople),
+            Event::MakeLink => cx.dispatch(Action::GroupInviteLink),
+            Event::CopyLink(link) => {
+                self.link_copied = Some(link.clone());
+                return iced::clipboard::write(link);
+            }
             Event::ThreadMore => {}
         }
         cx.touch();
@@ -204,6 +211,7 @@ impl Popovers {
     /// Closes whichever popover is open.
     pub fn close(&mut self, cx: &mut Cx<'_>) {
         self.topic = None;
+        self.link_copied = None;
         if pins_open(cx.state()) {
             cx.dispatch(Action::ShowPins(false));
         }
@@ -379,6 +387,9 @@ pub enum Event {
     PeopleQuery(String),
     Choose(String),
     Add,
+    /// A group's "Or, send an invite link": Create, and Copy.
+    MakeLink,
+    CopyLink(String),
     /// The header's More, for a thread open in its place.
     ThreadMore,
 }
@@ -1086,6 +1097,10 @@ impl<'a> View<'a> {
             )
             .wide(38.0),
         );
+        // A group's invite link, as Discord's "Or, send an invite link".
+        if state.one_to_one().is_none() {
+            body = body.push(self.group_link(picker));
+        }
         self.frame(
             true,
             Icon::UserPlus,
@@ -1094,6 +1109,72 @@ impl<'a> View<'a> {
             None,
             body.height(Length::Fill).into(),
         )
+    }
+
+    /// "Or, send an invite link": the link in its box with Copy once made
+    /// (Copied a moment after), or Create; it lasts a day.
+    fn group_link(self, picker: &'a backcord_core::application::AddPeople) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let tr = backcord_iced_kit::i18n::tr;
+        let (shown, button) = match &picker.link {
+            Some(link) => {
+                let copied = self.s.link_copied.as_deref() == Some(link.as_str());
+                (
+                    text(link.as_str()).size(14).color(theme.text),
+                    controls::action(
+                        theme,
+                        if copied { tr("Copied") } else { tr("Copy") },
+                        if copied { Kind::Plain } else { Kind::Primary },
+                        Some(Message::Popover(Event::CopyLink(link.clone()))),
+                    )
+                    .small(),
+                )
+            }
+            None => (
+                text("https://discord.gg/example")
+                    .size(14)
+                    .color(theme.faint),
+                controls::action(
+                    theme,
+                    tr("Create"),
+                    Kind::Primary,
+                    (!picker.making_link).then_some(Message::Popover(Event::MakeLink)),
+                )
+                .small(),
+            ),
+        };
+        let sunken = theme.sunken;
+        let field = container(
+            row![
+                container(shown.wrapping(iced::widget::text::Wrapping::None))
+                    .width(Length::Fill)
+                    .clip(true),
+                button
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding(Padding::ZERO.left(10).right(4).top(4).bottom(4))
+        .style(move |_| crate::style::rounded(sunken, 8));
+        let mut link = column![
+            text(tr("Or, send an invite link"))
+                .size(12)
+                .font(BOLD)
+                .color(theme.muted),
+            field,
+        ]
+        .spacing(6);
+        if picker.link.is_some() {
+            link = link.push(
+                text(tr("Your invite link expires in 1 day."))
+                    .size(12)
+                    .color(theme.muted),
+            );
+        }
+        if let Some(error) = &picker.link_error {
+            link = link.push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)));
+        }
+        link.into()
     }
 
     /// A friend to choose: avatar with presence, name, and a box ticked

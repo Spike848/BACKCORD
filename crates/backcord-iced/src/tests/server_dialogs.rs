@@ -685,3 +685,27 @@ fn viewing_a_server_as_a_role_says_so_until_back_to_roles_settings() {
         "You are viewing this server as 1 role."
     ));
 }
+
+/// Clean Up Inactive Group DMs, from the DM list's heading: the quiet
+/// groups, Select All, and leaving them all silently, which the notice
+/// counts.
+#[test]
+fn inactive_groups_are_cleaned_up_from_the_dm_list() {
+    let (mut app, _folder) = super::preview();
+    let _ = app.update(Message::ServerDialog(
+        crate::server_dialogs::Event::CleanUp(backcord_core::application::CleanUpInput::Open),
+    ));
+    assert!(shows(&app, "Clean Up Inactive Group DMs"));
+    assert!(shows(&app, "Old raid team"));
+    assert!(shows(&app, "Summer trip"));
+    assert!(shows(&app, "Leave Group DMs Silently"), "none ticked yet");
+    interact(&mut app, |ui| {
+        ui.click("Select All").expect("Select All");
+    });
+    assert!(shows(&app, "Unselect All"));
+    interact(&mut app, |ui| {
+        ui.click("Leave 2 Group DMs Silently").expect("the button");
+    });
+    assert!(app.client.state().clean_up.is_none());
+    assert!(shows(&app, "Left 2 Group DMs"));
+}

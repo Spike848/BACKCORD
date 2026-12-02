@@ -225,6 +225,53 @@ impl Application {
         vec![Effect::Backend(Command::Discord(command))]
     }
 
+    /// Makes an invite link to the group DM the picker adds to, as its "Or,
+    /// send an invite link" does: a group's, not a one-to-one DM's, while
+    /// Discord is connected; it lasts a day.
+    pub(super) fn group_invite_link(&mut self) -> Vec<Effect> {
+        let one_to_one = self.state.one_to_one().is_some();
+        let Some(picker) = self
+            .state
+            .add_people
+            .as_mut()
+            .filter(|picker| !one_to_one && !picker.making_link && picker.link.is_none())
+        else {
+            return vec![];
+        };
+        if self.state.preview {
+            picker.link_error = Some("The preview can't make invite links.".into());
+            return vec![];
+        }
+        picker.making_link = true;
+        picker.link_error = None;
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::CreateInvite {
+                room: picker.room.clone(),
+                max_age: GROUP_INVITE_AGE,
+                max_uses: 0,
+                temporary: false,
+                guest: false,
+            },
+        ))]
+    }
+
+    /// The group's invite link made, or why not, while its picker shows.
+    pub(super) fn group_link_made(&mut self, room: &str, result: &Result<String, String>) {
+        let Some(picker) = self
+            .state
+            .add_people
+            .as_mut()
+            .filter(|picker| picker.room == room && picker.making_link)
+        else {
+            return;
+        };
+        picker.making_link = false;
+        match result {
+            Ok(code) => picker.link = Some(format!("https://discord.gg/{code}")),
+            Err(error) => picker.link_error = Some(error.clone()),
+        }
+    }
+
     /// A group made opens once the DM list has it.
     pub(super) fn group_changed(&mut self, result: Result<String, String>) {
         match result {

@@ -33,6 +33,7 @@ use crate::{
     style::rounded,
 };
 
+mod clean_up;
 mod events;
 mod explore;
 mod membership;
@@ -140,6 +141,8 @@ pub enum Event {
     /// Cancella tutto's dialog: delete, or close it.
     DeleteAll,
     CloseDeleteAll,
+    /// Something done in Clean Up Inactive Group DMs.
+    CleanUp(backcord_core::application::CleanUpInput),
     /// The moved channel takes its category's permissions (true), keeps
     /// its own (false), or stays where it was (none).
     MoveSync(Option<bool>),
@@ -216,6 +219,7 @@ pub fn is_open(state: &AppState) -> bool {
         || state.leave.is_some()
         || state.group_member.is_some()
         || state.delete_all.is_some()
+        || state.clean_up.is_some()
         || state.move_sync.is_some()
         || state.publish.is_some()
         || state.follow.is_some()
@@ -251,6 +255,14 @@ pub fn pictures(state: &AppState) -> Vec<String> {
             .filter_map(|server| server.icon.clone())
             .collect::<Vec<_>>()
     });
+    // The icons of the groups Clean Up lists.
+    let inactive = state.clean_up.iter().flat_map(|dialog| {
+        dialog
+            .groups
+            .iter()
+            .take(clean_up::SHOWN)
+            .filter_map(|group| group.avatar.clone())
+    });
     // A question's custom emoji.
     let emoji = state
         .membership
@@ -272,6 +284,7 @@ pub fn pictures(state: &AppState) -> Vec<String> {
         .chain(events::pictures(state))
         .chain(people)
         .chain(group)
+        .chain(inactive)
         .chain(emoji)
         .chain(explored)
         .collect()
@@ -332,8 +345,10 @@ impl Dialogs {
             Some(_) => {}
             None => local.channel = None,
         }
-        let asking =
-            state.leave.is_some() || state.group_member.is_some() || state.delete_all.is_some();
+        let asking = state.leave.is_some()
+            || state.group_member.is_some()
+            || state.delete_all.is_some()
+            || state.clean_up.is_some();
         if asking && !local.leave_shown {
             focus = Some(NOBODY);
         }
@@ -509,6 +524,7 @@ impl Dialogs {
             Event::CloseGroupMember => Action::CloseGroupMember,
             Event::DeleteAll => Action::DeleteAll,
             Event::CloseDeleteAll => Action::CloseDeleteAll,
+            Event::CleanUp(input) => Action::CleanUp(input),
             Event::MoveSync(sync) => Action::AnswerMoveSync(sync),
             Event::Publish(action) => Action::Publish(action),
             // Take Me There turns Show All Channels on, where Discord's
@@ -637,6 +653,11 @@ impl Dialogs {
             (Event::CloseGroupMember, Some(Event::GroupMember))
         } else if state.delete_all.is_some() {
             (Event::CloseDeleteAll, Some(Event::DeleteAll))
+        } else if state.clean_up.is_some() {
+            (
+                Event::CleanUp(backcord_core::application::CleanUpInput::Close),
+                None,
+            )
         } else if state.channel_dialog.is_some() {
             (Event::CloseChannel, Some(Event::SaveChannel))
         } else if state
@@ -716,6 +737,9 @@ impl<'a> View<'a> {
         }
         if state.delete_all.is_some() {
             return self.delete_all_view();
+        }
+        if state.clean_up.is_some() {
+            return self.clean_up_view();
         }
         if state.channel_dialog.is_some() {
             return self.channel_dialog_view();

@@ -255,6 +255,9 @@ pub struct Prefs {
     pub name_styles: Option<bool>,
     pub server_tags: Option<bool>,
     pub profile_frames: Option<bool>,
+    /// Language: the interface's, by Discord's locale code ("en-US",
+    /// "it"); the system's (`i18n::Language::of_system`) unless chosen.
+    pub language: Option<String>,
     /// Themes' Phoenix animations: the window's animations on the
     /// timings of Discord's Phoenix client (`widgets::motion::Kind`); off
     /// unless set.

@@ -762,3 +762,54 @@ async fn acts_from_a_dms_menu() {
     discord.close_dm(&dave).await.unwrap();
     snapshot_where(&discord, |snapshot| dave_dm(snapshot).is_none()).await;
 }
+
+/// Clean Up Inactive Group DMs and a group's invite link: a group's last
+/// message shows when it was last active; its invite takes a day's age
+/// alone; leaving groups in bulk tells nobody and takes them out of the DM
+/// list.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn cleans_up_group_dms_and_invites_to_them() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        snapshot,
+        ..
+    } = Fixture::start("cleans_up_group_dms_and_invites_to_them").await;
+    let weekend = snapshot
+        .conversations
+        .iter()
+        .find(|dm| dm.name == "Weekend plans")
+        .unwrap();
+    assert!(weekend.last_message > 0, "its last message's snowflake");
+    let weekend = weekend.id.clone();
+    let code = discord.create_group_invite(&weekend).await.unwrap();
+    let invites: serde_json::Value =
+        serde_json::from_str(&self::control(server, "GET", "/_control/invites", "")).unwrap();
+    let made = invites
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|invite| invite["code"] == code.as_str())
+        .unwrap();
+    assert_eq!(made["max_age"], 86_400);
+    assert_eq!(made["channel"]["type"], 3);
+
+    discord
+        .bulk_leave_groups(std::slice::from_ref(&weekend))
+        .await
+        .unwrap();
+    snapshot_where(&discord, |snapshot| {
+        snapshot.conversations.iter().all(|dm| dm.id != weekend)
+    })
+    .await;
+    assert_eq!(
+        self::control(server, "GET", "/_control/group-leaves", ""),
+        format!(r#"[{{"channel":"{weekend}","silent":"bulk"}}]"#)
+    );
+    assert!(
+        discord.bulk_leave_groups(&[weekend]).await.is_err(),
+        "a group left already"
+    );
+}
