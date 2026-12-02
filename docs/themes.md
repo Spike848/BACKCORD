@@ -253,8 +253,10 @@ without fading, as the renderers draw no layer see-through as a whole.
 **Speaking lights in profile colours** (off unless turned on, in every
 theme, kept as `avatar_glow` in `layout.json`) colours the usual green
 speaking lights in each person's own: the ring round a speaking person's
-avatar in a voice channel's list in the sidebar, and the ring round a
-speaking person's call tile, with their neon glows. Only while they
+avatar in a voice channel's list in the sidebar, the ring round a
+speaking person's call tile, and the ring round this account's own avatar
+on its card at the sidebar's foot while its microphone carries voice,
+with their neon glows. Only while they
 speak, exactly where the green shows otherwise; nothing while they're
 quiet. The colours (`call::lights`): their Nitro profile theme's two, the
 ring running from the top one down to the second and its glow in both,

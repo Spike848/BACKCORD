@@ -2857,9 +2857,7 @@ fn speaking_lights_take_their_profile_colours() {
         .flat_map(|person| [person.id.clone(), person.person.clone()])
         .collect();
     // The pixels speaking changes, where across the window (in hundredths)
-    // and how far down, and their colour; above the account's card at the
-    // window's foot, whose own ring stays green while the microphone
-    // carries.
+    // and how far down, and their colour.
     let lights = |app: &mut App, on: bool| {
         app.layout.prefs.avatar_glow = on.then_some(true);
         speak(app, false);
@@ -2880,8 +2878,24 @@ fn speaking_lights_take_their_profile_colours() {
                     [loud[0], loud[1], loud[2]],
                 )
             })
-            .filter(|(_, down, _)| *down < height * 85 / 100)
+            .map(|(across, down, colour)| (across, down * 100 / height, colour))
             .collect::<Vec<_>>()
+    };
+    // Those above the account's card at the window's foot, and those of
+    // the card, whose own ring takes the same colours.
+    let above = |pixels: &[(u32, u32, [u8; 3])]| -> Vec<(u32, u32, [u8; 3])> {
+        pixels
+            .iter()
+            .copied()
+            .filter(|(_, down, _)| *down < 85)
+            .collect()
+    };
+    let card = |pixels: &[(u32, u32, [u8; 3])]| -> Vec<(u32, u32, [u8; 3])> {
+        pixels
+            .iter()
+            .copied()
+            .filter(|(_, down, _)| *down >= 85)
+            .collect()
     };
     // Those mostly of `channel` on one `side`, and how far down they are
     // on average.
@@ -2908,8 +2922,21 @@ fn speaking_lights_take_their_profile_colours() {
                 .insert(key.clone(), [0x0066_0000, 0x0000_0066]);
         }
     });
-    let green = lights(&mut app, false);
-    let themed = lights(&mut app, true);
+    let green_all = lights(&mut app, false);
+    let themed_all = lights(&mut app, true);
+    // The card's ring: green off, the theme's red and blue on.
+    let left = 0..25;
+    let (lit, _) = tinted(&card(&green_all), 1, &left);
+    assert!(lit > 0, "off, the card's ring is green");
+    let (red, _) = tinted(&card(&themed_all), 0, &left);
+    let (blue, _) = tinted(&card(&themed_all), 2, &left);
+    let (lit, _) = tinted(&card(&themed_all), 1, &left);
+    assert!(
+        red > 0 && blue > 0 && lit == 0,
+        "on, the card's ring in the theme's red and blue: {red} {blue} {lit}"
+    );
+    let green = above(&green_all);
+    let themed = above(&themed_all);
     for (side, place) in &places {
         let (lit, _) = tinted(&green, 1, side);
         let (red, _) = tinted(&green, 0, side);
@@ -2954,7 +2981,7 @@ fn speaking_lights_take_their_profile_colours() {
             state.profile_accents.insert(key.clone(), 0x0000_0033);
         }
     });
-    let plain = lights(&mut app, true);
+    let plain = above(&lights(&mut app, true));
     for (side, place) in &places {
         let (blue, _) = tinted(&plain, 2, side);
         let (others, _) = tinted(&plain, 0, side);
