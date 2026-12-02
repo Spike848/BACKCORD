@@ -519,6 +519,98 @@ fn a_servers_rules_then_questions() {
 
 #[test]
 #[cfg(feature = "discord")]
+fn an_application_in_review_can_be_withdrawn() {
+    let mut app = discord_server();
+    app.dispatch(Action::OpenMembership("discord:30".into()));
+    app.apply(Event::Membership {
+        server: "discord:30".into(),
+        result: Ok(chat::Membership {
+            description: None,
+            form: vec![chat::MemberField {
+                kind: chat::MemberFieldKind::Rules,
+                label: "Rules".into(),
+                description: None,
+                placeholder: None,
+                rules: vec!["Be kind".into()],
+                choices: vec![],
+                required: true,
+            }],
+            questions: vec![],
+            chosen: vec![],
+        }),
+    });
+    app.dispatch(Action::AnswerMemberField {
+        index: 0,
+        answer: chat::MemberAnswer::Agreed,
+    });
+    app.dispatch(Action::SendMemberForm);
+    app.apply(Event::MemberFormSent {
+        server: "discord:30".into(),
+        result: Ok(false),
+    });
+    let step = |app: &Application| app.state.membership.as_ref().unwrap().step;
+    assert_eq!(step(&app), MembershipStep::Waiting);
+    // Withdraw asks first; Never Mind goes back.
+    assert!(app.dispatch(Action::WithdrawApplication).is_empty());
+    app.dispatch(Action::AskWithdraw(true));
+    assert_eq!(step(&app), MembershipStep::Withdraw);
+    app.dispatch(Action::AskWithdraw(false));
+    assert_eq!(step(&app), MembershipStep::Waiting);
+    app.dispatch(Action::AskWithdraw(true));
+    assert!(matches!(
+        app.dispatch(Action::WithdrawApplication).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::WithdrawApplication { server }))]
+            if server == "discord:30"
+    ));
+    app.apply(Event::ApplicationWithdrawn {
+        server: "discord:30".into(),
+        result: Err("nope".into()),
+    });
+    assert_eq!(
+        app.state.membership.as_ref().unwrap().error.as_deref(),
+        Some("nope")
+    );
+    app.dispatch(Action::WithdrawApplication);
+    app.apply(Event::ApplicationWithdrawn {
+        server: "discord:30".into(),
+        result: Ok(()),
+    });
+    assert!(app.state.membership.is_none());
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn the_server_guide_opens_its_channels() {
+    let mut app = discord_server();
+    assert!(matches!(
+        app.dispatch(Action::OpenServerGuide("discord:10".into())).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::ServerGuide { server }))]
+            if server == "discord:10"
+    ));
+    assert!(app.state.server_guide.as_ref().unwrap().loading);
+    let guide = chat::ServerGuide {
+        welcome: "Hi [@username]".into(),
+        authors: vec![],
+        actions: vec![chat::GuideAction {
+            channel: "11".into(),
+            title: "Say hello".into(),
+            ..chat::GuideAction::default()
+        }],
+        resources: vec![],
+    };
+    app.apply(Event::ServerGuide {
+        server: "discord:10".into(),
+        result: Ok(Some(guide.clone())),
+    });
+    let dialog = app.state.server_guide.clone().unwrap();
+    assert!(!dialog.loading);
+    assert_eq!(dialog.guide, Some(guide));
+    app.dispatch(Action::GuideChannel("11".into()));
+    assert!(app.state.server_guide.is_none());
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn an_unknown_invite_says_so() {
     let mut app = discord_server();
     app.dispatch(Action::OpenJoinServer);

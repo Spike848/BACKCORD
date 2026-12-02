@@ -2,7 +2,7 @@
 //! nothing are notified, and where idle members move, as Discord's client
 //! shows them on that page and saves them with `PATCH /guilds/{id}`.
 
-use crate::chat::{GuildSettings, ServerSettingsChange};
+use crate::chat::{GuildSettings, ServerSettingsChange, ServerWidget};
 
 /// System messages' toggles, each the bit of `system_channel_flags` that
 /// turns it off: a welcome message when someone joins, a sticker reply to
@@ -27,11 +27,14 @@ pub struct EngagementPage {
     pub default_notifications: u8,
     pub afk_channel: Option<String>,
     pub afk_timeout: u32,
+    /// Server Widget, when Discord sent it.
+    pub widget: Option<ServerWidget>,
 }
 
 impl EngagementPage {
     pub(super) fn new(original: GuildSettings) -> Self {
         Self {
+            widget: original.widget.clone(),
             system_channel: original.system_channel.clone(),
             system_flags: original.system_flags,
             default_notifications: original.default_notifications,
@@ -54,8 +57,15 @@ impl EngagementPage {
     }
 
     /// Takes what changed elsewhere, unless the draft changed it.
-    pub(super) fn follow(&mut self, settings: GuildSettings) {
+    pub(super) fn follow(&mut self, mut settings: GuildSettings) {
+        // GUILD_UPDATE doesn't carry the widget.
+        if settings.widget.is_none() {
+            settings.widget.clone_from(&self.original.widget);
+        }
         let old = &self.original;
+        if self.widget == old.widget {
+            self.widget.clone_from(&settings.widget);
+        }
         if self.system_channel == old.system_channel {
             self.system_channel.clone_from(&settings.system_channel);
         }
@@ -85,7 +95,12 @@ impl EngagementPage {
             .then_some(self.default_notifications);
         let afk_channel = differs(&self.afk_channel, &old.afk_channel);
         let afk_timeout = (self.afk_timeout != old.afk_timeout).then_some(self.afk_timeout);
-        let some = system_channel.is_some()
+        let widget = self
+            .widget
+            .clone()
+            .filter(|widget| Some(widget) != old.widget.as_ref());
+        let some = widget.is_some()
+            || system_channel.is_some()
             || system_flags.is_some()
             || default_notifications.is_some()
             || afk_channel.is_some()
@@ -101,6 +116,7 @@ impl EngagementPage {
             progress_bar: None,
             verification_level: None,
             explicit_content_filter: None,
+            widget,
         })
     }
 }

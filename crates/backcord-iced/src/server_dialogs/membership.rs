@@ -93,12 +93,48 @@ impl<'a> View<'a> {
                     );
                 }
                 MembershipStep::Waiting => {
+                    body.push(form::heading(theme, tr("Membership In Review")));
                     body.push(form::note(
                         theme,
                         tr("Your application was sent. The server's moderators will review it, and Discord will let you know."),
                     ));
                     row_.push(
+                        action(
+                            theme,
+                            tr("Withdraw"),
+                            Kind::Danger,
+                            (!dialog.sending).then(|| message(Event::AskWithdraw(true))),
+                        )
+                        .into(),
+                    );
+                    row_.push(
                         action(theme, tr("Close"), Kind::Primary, Some(close.clone())).into(),
+                    );
+                }
+                MembershipStep::Withdraw => {
+                    body.push(form::note(
+                        theme,
+                        backcord_iced_kit::i18n::t(format!(
+                            "Are you sure you want to withdraw your application from {name}?"
+                        )),
+                    ));
+                    row_.push(
+                        action(
+                            theme,
+                            tr("Never Mind"),
+                            Kind::Ghost,
+                            (!dialog.sending).then(|| message(Event::AskWithdraw(false))),
+                        )
+                        .into(),
+                    );
+                    row_.push(
+                        action(
+                            theme,
+                            tr("Withdraw"),
+                            Kind::Danger,
+                            (!dialog.sending).then(|| message(Event::Withdraw)),
+                        )
+                        .into(),
                     );
                 }
                 MembershipStep::Question(at) => {

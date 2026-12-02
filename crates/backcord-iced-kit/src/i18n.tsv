@@ -4338,6 +4338,17 @@ Get Nitro	Ottieni Nitro
 Your progress	Il tuo progresso
 Channels & Roles	Canali e ruoli
 Channels & Roles of {}	Canali e ruoli di {}
+This server has no Server Guide.	Questo server non ha una guida.
+Welcome to {}!	Benvenuto in {}!
+NEW MEMBER TO DO'S	COSE DA FARE PER I NUOVI MEMBRI
+You're all set!	Hai fatto tutto!
+RESOURCE PAGES	PAGINE DI RISORSE
+Membership In Review	Iscrizione in revisione
+Withdraw	Ritira
+Never Mind	Non importa
+Are you sure you want to withdraw your application from {}?	Vuoi davvero ritirare la tua candidatura da {}?
+Discord didn't withdraw your application: {}	Discord non ha ritirato la tua candidatura: {}
+Discord didn't send the Server Guide: {}	Discord non ha inviato la guida del server: {}
 this server	questo server
 Complete these steps before you can start talking.	Completa questi passaggi prima di poter scrivere.
 Your application was sent. The server's moderators will review it, and Discord will let you know.	La tua richiesta è stata inviata. I moderatori del server la valuteranno e Discord ti avviserà.
@@ -5410,6 +5421,140 @@ Delete {}	Elimina {}
 Are you sure you want to delete the {} webhook? This action cannot be undone.	Vuoi davvero eliminare il webhook {}? Questa azione non può essere annullata.
 Integrations	Integrazioni
 APPS	APP
+Unknown channel	Canale sconosciuto
+Enable Community	Abilita Community
+Community Servers are larger spaces built around shared interests. Enabling Community requires setting up safety settings, an Updates channel, and moderation settings.	I server Community sono spazi più grandi costruiti attorno a interessi comuni. Per abilitare la Community devi configurare le impostazioni di sicurezza, un canale degli aggiornamenti e le impostazioni di moderazione.
+Grow your community	Fai crescere la tua community
+Apply to be in Server Discovery so more people can find your server directly on Discord.	Candidati per entrare in Esplora server, così più persone potranno trovare il tuo server direttamente su Discord.
+Keep members engaged	Mantieni coinvolti i membri
+Access tools like Server Insights that can better help you moderate and keep your server engaged.	Accedi a strumenti come Statistiche del server che ti aiutano a moderare e a mantenere vivo il tuo server.
+Stay informed	Resta informato
+Get direct updates about new features built for communities from Discord.	Ricevi da Discord aggiornamenti diretti sulle nuove funzionalità pensate per le community.
+Get Started	Inizia
+Community Overview	Panoramica della Community
+RULES OR GUIDELINES CHANNEL	CANALE DELLE REGOLE O LINEE GUIDA
+Please select the channel that hosts your rules. This channel will by default start from the top and will feature a special header.	Seleziona il canale che contiene le tue regole. Questo canale partirà dall'alto e avrà un'intestazione speciale.
+COMMUNITY UPDATES CHANNEL	CANALE DEGLI AGGIORNAMENTI DELLA COMMUNITY
+This is the channel where Discord will send relevant updates for Community admins and moderators. As some info might be sensitive, we recommend selecting a role-restricted channel.	È il canale in cui Discord invierà gli aggiornamenti importanti per gli amministratori e i moderatori della Community. Poiché alcune informazioni potrebbero essere riservate, ti consigliamo un canale limitato a un ruolo.
+SERVER PRIMARY LANGUAGE	LINGUA PRINCIPALE DEL SERVER
+This helps Discord customize features for you and your members.	Aiuta Discord a personalizzare le funzionalità per te e per i tuoi membri.
+Disable Community	Disabilita Community
+This will remove specific features for Community Servers, like Server Discovery and Server Insights.	Verranno rimosse le funzionalità specifiche dei server Community, come Esplora server e Statistiche del server.
+Are you sure?	Sei sicuro?
+Step {} of 3	Passaggio {} di 3
+Keep your community safe	Mantieni sicura la tua community
+To ensure user safety, Community Servers must have the following moderation settings enabled.	Per garantire la sicurezza degli utenti, i server Community devono avere attive le seguenti impostazioni di moderazione.
+Verified email required	Email verificata obbligatoria
+To minimize spam, members of the server must have a verified email before they can send messages. This does not apply to members with roles.	Per ridurre lo spam, i membri del server devono avere un'email verificata prima di poter inviare messaggi. Non vale per i membri con ruoli.
+Scan media content from all members	Analizza i contenuti multimediali di tutti i membri
+Discord will automatically scan and delete media sent in this server that contains explicit content.	Discord analizzerà ed eliminerà automaticamente i contenuti multimediali espliciti inviati in questo server.
+Set up the basics	Configura le basi
+Tell us which channel has your server rules and which channel we should send announcements to!	Dicci quale canale contiene le regole del server e a quale canale inviare gli annunci!
+Create one for me	Creane uno per me
+One last step	Un ultimo passaggio
+Set default settings to Mentions Only	Imposta le notifiche predefinite su Solo menzioni
+Because Community Servers tend to have a lot of people talking at once, defaulting Server Notifications for members to Mentions Only can help reduce members leaving. Members can always override this option.	Poiché nei server Community molte persone parlano contemporaneamente, impostare le notifiche del server su Solo menzioni può ridurre gli abbandoni. I membri possono sempre cambiare questa opzione.
+Disable risky permissions for @everyone	Disattiva i permessi rischiosi per @everyone
+This will remove the following permissions from the @everyone role: Administrator, Manage Server, Manage Channels, Manage Roles, Kick Members, Ban Members, Manage Messages, and Mention @everyone, @here, and All Roles.	Verranno rimossi questi permessi dal ruolo @everyone: Amministratore, Gestisci server, Gestisci canali, Gestisci ruoli, Espelli membri, Banna membri, Gestisci messaggi e Menziona @everyone, @here e tutti i ruoli.
+I agree and understand	Ho capito e accetto
+Community Servers must follow Discord's Community Guidelines.	I server Community devono rispettare le Linee guida della community di Discord.
+Finish Setup	Completa la configurazione
+Welcome Screen	Schermata di benvenuto
+Enable Welcome Screen	Abilita la schermata di benvenuto
+If enabled, this Welcome Screen appears for new members when they join your server. This screen helps new members discover all the cool things they can do in your server!	Se abilitata, questa schermata di benvenuto appare ai nuovi membri quando entrano nel server e li aiuta a scoprire tutto ciò che possono fare!
+What's this server about? What do people do here?	Di cosa parla questo server? Cosa fanno le persone qui?
+TOP THINGS TO DO	COSE PRINCIPALI DA FARE
+Select up to 5 recommended channels. We suggest channels where people can interact, like channels for discussions, asking questions, reading news, or selecting roles.	Seleziona fino a 5 canali consigliati. Ti suggeriamo canali in cui le persone possono interagire, come quelli per discutere, fare domande, leggere le novità o scegliere i ruoli.
+Remove Channel	Rimuovi canale
+Description	Descrizione
+Add a Channel	Aggiungi un canale
+Each recommended channel needs a description.	Ogni canale consigliato ha bisogno di una descrizione.
+Onboarding	Onboarding
+Enable Onboarding	Abilita l'onboarding
+Customize channels and roles for your new members. Give them the perfect starting experience.	Personalizza canali e ruoli per i nuovi membri. Offri loro l'inizio perfetto.
+DEFAULT CHANNELS	CANALI PREDEFINITI
+Choose as many defaults as you need. Members can pick more channels from Customization Questions. And we'll show members any new channels you make.	Scegli tutti i canali predefiniti che vuoi. I membri possono sceglierne altri dalle Domande di personalizzazione, e mostreremo loro i nuovi canali che crei.
+You have 1 Default Channel	Hai 1 canale predefinito
+You have {} Default Channels	Hai {} canali predefiniti
+CUSTOMIZATION QUESTIONS	DOMANDE DI PERSONALIZZAZIONE
+Ask questions to help members pick additional channels and roles.	Fai domande per aiutare i membri a scegliere altri canali e ruoli.
+New question	Nuova domanda
+1 answer	1 risposta
+{} answers	{} risposte
+Add a Question	Aggiungi una domanda
+Enter a question...	Scrivi una domanda...
+Allow multiple answers	Consenti più risposte
+Ask before member joins	Chiedi prima che il membro entri
+Show answers in a dropdown list	Mostra le risposte in un menu a tendina
+Add an answer	Aggiungi una risposta
+Enter an answer...	Scrivi una risposta...
+Enter a description... (optional)	Scrivi una descrizione... (facoltativa)
+Channels ({})	Canali ({})
+Roles ({})	Ruoli ({})
+Onboarding needs at least one default channel.	L'onboarding ha bisogno di almeno un canale predefinito.
+Each question needs a title.	Ogni domanda ha bisogno di un titolo.
+Each question needs at least one answer.	Ogni domanda ha bisogno di almeno una risposta.
+Each answer needs a title.	Ogni risposta ha bisogno di un titolo.
+A Community server needs a rules channel and a Community Updates Channel.	Un server Community ha bisogno di un canale delle regole e di un canale degli aggiornamenti della Community.
+Server Template	Modello del server
+Templates will copy:	I modelli copieranno:
+Channels and channel topics	Canali e argomenti dei canali
+Roles and permissions	Ruoli e permessi
+Default server settings	Impostazioni predefinite del server
+Templates will not copy:	I modelli non copieranno:
+Messages or any content	Messaggi o altri contenuti
+Members or bots	Membri o bot
+Your server icon, Boosts, or other perks	L'icona del server, i potenziamenti o altri vantaggi
+Last sync: {}	Ultima sincronizzazione: {}
+Be the first to use this!	Sii il primo a usarlo!
+1 person used this template	1 persona ha usato questo modello
+{} people used this template	{} persone hanno usato questo modello
+TEMPLATE TITLE	TITOLO DEL MODELLO
+TEMPLATE DESCRIPTION	DESCRIZIONE DEL MODELLO
+What can people do in this server?	Cosa possono fare le persone in questo server?
+Generate Template	Genera modello
+Sync Template	Sincronizza modello
+Delete Template	Elimina modello
+Your template is up to date with your server.	Il tuo modello è aggiornato con il server.
+Are you sure you want to delete your template? This will prevent anyone with the link from using it.	Vuoi davvero eliminare il modello? Chi ha il link non potrà più usarlo.
+No Invite	Nessun invito
+SERVER WIDGET	WIDGET DEL SERVER
+Enable Server Widget	Abilita il widget del server
+Embed an HTML widget on your website to display your online members, voice channels, and invite link.	Incorpora un widget HTML nel tuo sito per mostrare i membri online, i canali vocali e il link d'invito.
+INVITE CHANNEL	CANALE DELL'INVITO
+COMMUNITY	COMMUNITY
+Indonesian	Indonesiano
+Danish	Danese
+German	Tedesco
+English, UK	Inglese, Regno Unito
+English, US	Inglese, Stati Uniti
+Spanish	Spagnolo
+Spanish, LATAM	Spagnolo, America Latina
+French	Francese
+Croatian	Croato
+Italian	Italiano
+Lithuanian	Lituano
+Hungarian	Ungherese
+Dutch	Olandese
+Norwegian	Norvegese
+Polish	Polacco
+Portuguese, Brazilian	Portoghese, Brasile
+Romanian, Romania	Rumeno, Romania
+Finnish	Finlandese
+Swedish	Svedese
+Vietnamese	Vietnamita
+Turkish	Turco
+Czech	Ceco
+Greek	Greco
+Bulgarian	Bulgaro
+Russian	Russo
+Ukrainian	Ucraino
+Hindi	Hindi
+Thai	Thailandese
+Chinese, China	Cinese, Cina
+Japanese	Giapponese
+Chinese, Taiwan	Cinese, Taiwan
+Korean	Coreano
 Activity Alerts	Avvisi di attività
 Receive notifications for DM or join activity that exceeds usual numbers for your server. Each notification will contain information about the activity, including time period and approximate number of joins or DMs.	Ricevi notifiche quando l'attività di messaggi diretti o di ingressi supera i valori abituali del tuo server. Ogni notifica conterrà informazioni sull'attività, compresi il periodo di tempo e il numero approssimativo di ingressi o messaggi diretti.
 Select a channel to turn on Activity Alerts.	Seleziona un canale per attivare gli avvisi di attività.

@@ -88,6 +88,53 @@ pub(super) fn command(
                 let _ = events.send(Event::OnboardingAnswered { server, result });
             });
         }
+        DiscordCommand::WithdrawApplication { server } => {
+            let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
+                let _ = events.send(Event::ApplicationWithdrawn {
+                    server,
+                    result: Err(NOT_DISCORD.into()),
+                });
+                return None;
+            };
+            let (discord, guild) = (discord.clone(), guild.to_owned());
+            tokio::spawn(async move {
+                let result = discord
+                    .withdraw_join_request(&guild)
+                    .await
+                    .map_err(|error| {
+                        tracing::warn!(
+                            error = format!("{error:#}"),
+                            "could not withdraw an application"
+                        );
+                        format!("Discord didn't withdraw your application: {error}")
+                    });
+                let _ = events.send(Event::ApplicationWithdrawn { server, result });
+            });
+        }
+        DiscordCommand::ServerGuide { server } => {
+            let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
+                let _ = events.send(Event::ServerGuide {
+                    server,
+                    result: Err(NOT_DISCORD.into()),
+                });
+                return None;
+            };
+            let (discord, guild) = (discord.clone(), guild.to_owned());
+            tokio::spawn(async move {
+                let result = discord
+                    .server_guide(&guild)
+                    .await
+                    .map(|(guide, progress)| super::community::guide(&guide, &progress))
+                    .map_err(|error| {
+                        tracing::warn!(
+                            error = format!("{error:#}"),
+                            "could not fetch a Server Guide"
+                        );
+                        format!("Discord didn't send the Server Guide: {error}")
+                    });
+                let _ = events.send(Event::ServerGuide { server, result });
+            });
+        }
         other => return Some(Command::Discord(other)),
     }
     None

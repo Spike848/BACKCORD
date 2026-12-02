@@ -2828,8 +2828,24 @@ const SERVER_SETTINGS = {
   safety_alerts_channel_id: null as string | null,
   // The code PUT /guilds/{id}/pincode "emailed" last.
   pincode: null as string | null,
+  // Community's: its rules and updates channels and primary language.
+  rules_channel_id: null as string | null,
+  public_updates_channel_id: null as string | null,
+  preferred_locale: "en-US",
 };
 const serverSettings = { ...SERVER_SETTINGS };
+
+// "Server"'s Community pages and Server Template, each put back by
+// /_control/guild-reset; see their routes.
+const COMMUNITY_PAGES = () => ({
+  widget: { enabled: false, channel_id: null as string | null },
+  templates: [] as any[],
+  welcome: { description: null as string | null, welcome_channels: [] as any[] },
+  onboarding: { prompts: [] as any[], default_channel_ids: [] as string[], enabled: false, mode: 0 },
+  // The Server Guide, `new-member-welcome`, none until a test sets one.
+  guide: null as any,
+});
+let communityPages = COMMUNITY_PAGES();
 
 // "Server"'s emoji and stickers, with who uploaded each: Bob's :talk: and
 // :party: to begin with, and the pictures of those uploaded since.
@@ -2925,6 +2941,7 @@ const mfa = {
 };
 function resetGuild() {
   Object.assign(serverSettings, SERVER_SETTINGS);
+  communityPages = COMMUNITY_PAGES();
   expressions.emojis = SERVER_EMOJIS();
   expressions.stickers = SERVER_STICKERS();
   expressions.pictures.clear();
@@ -3002,7 +3019,9 @@ function guild() {
     splash: serverSettings.splash,
     description: serverSettings.description,
     features: serverSettings.features,
-    preferred_locale: "en-US",
+    preferred_locale: serverSettings.preferred_locale,
+    rules_channel_id: serverSettings.rules_channel_id,
+    public_updates_channel_id: serverSettings.public_updates_channel_id,
     verification_level: serverSettings.verification_level,
     default_message_notifications: serverSettings.default_message_notifications,
     explicit_content_filter: serverSettings.explicit_content_filter,
@@ -7409,6 +7428,138 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     }
   }
 
+  // "Server"'s widget, as Engagement's Server Widget sets it with Manage
+  // Server: `{enabled, channel_id}`, a text channel or null.
+  if (path === `/guilds/${GUILD}/widget` && (method === "GET" || method === "PATCH")) {
+    if (!aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    if (method === "PATCH") {
+      const body: any = await req.json().catch(() => ({}));
+      const widget = communityPages.widget;
+      if ("channel_id" in body) {
+        if (body.channel_id !== null && !guildChannels().some((known) => known.id === body.channel_id && known.type === 0)) {
+          return json({ message: "Invalid Form Body", code: 50035 }, 400);
+        }
+        widget.channel_id = body.channel_id;
+      }
+      if ("enabled" in body) widget.enabled = !!body.enabled;
+      logAudit(1, GUILD, { changes: [{ key: "widget_enabled", new_value: widget.enabled }] });
+    }
+    return json(communityPages.widget);
+  }
+  // Server Template, with Manage Server: the server's one template, made
+  // with `{name, description}` (1 to 100 and up to 120 characters), its
+  // title and description changed, brought up to the server (which clears
+  // `is_dirty`; /_control/template-dirty sets it) and deleted.
+  if (path === `/guilds/${GUILD}/templates` && (method === "GET" || method === "POST")) {
+    if (!aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    if (method === "POST") {
+      const body: any = await req.json().catch(() => ({}));
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      if (name.length < 1 || name.length > 100 || (body.description ?? "").length > 120) {
+        return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      }
+      if (communityPages.templates.length > 0) return json({ message: "A server can only have a single template.", code: 30031 }, 400);
+      const now = new Date().toISOString();
+      const template = {
+        code: `tmpl${nextId(Date.now()).slice(-6)}`, name, description: body.description ?? null, usage_count: 0,
+        creator_id: ALICE, creator: wireUser(users.alice), created_at: now, updated_at: now,
+        source_guild_id: GUILD, serialized_source_guild: { name: serverSettings.name, channels: guildChannels() }, is_dirty: null,
+      };
+      communityPages.templates.push(template);
+      return json(template);
+    }
+    return json(communityPages.templates);
+  }
+  if ((m = path.match(new RegExp(`^/guilds/${GUILD}/templates/(\\w+)$`))) && ["PUT", "PATCH", "DELETE"].includes(method)) {
+    if (!aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    const at = communityPages.templates.findIndex((template) => template.code === m![1]);
+    if (at < 0) return notFound("Unknown Guild Template", 10057);
+    const template = communityPages.templates[at]!;
+    if (method === "DELETE") {
+      communityPages.templates.splice(at, 1);
+      return json(template);
+    }
+    if (method === "PUT") {
+      Object.assign(template, { updated_at: new Date().toISOString(), is_dirty: null, serialized_source_guild: { name: serverSettings.name, channels: guildChannels() } });
+    } else {
+      const body: any = await req.json().catch(() => ({}));
+      if ("name" in body) {
+        const name = String(body.name ?? "").trim();
+        if (name.length < 1 || name.length > 100) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+        template.name = name;
+      }
+      if ("description" in body) template.description = body.description;
+    }
+    return json(template);
+  }
+  // A Community server's Welcome Screen: GET with Manage Server while it's
+  // off, PATCH `{enabled, description, welcome_channels}` (up to 5, each a
+  // text channel with a description), which turns WELCOME_SCREEN_ENABLED
+  // on or off and sends GUILD_UPDATE.
+  if (path === `/guilds/${GUILD}/welcome-screen` && (method === "GET" || method === "PATCH")) {
+    const enabled = serverSettings.features.includes("WELCOME_SCREEN_ENABLED");
+    if (!enabled && !aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    if (method === "PATCH") {
+      if (!aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+      if (!serverSettings.features.includes("COMMUNITY")) return json({ message: "Missing Access", code: 50001 }, 403);
+      const body: any = await req.json().catch(() => ({}));
+      const channels: any[] = Array.isArray(body.welcome_channels) ? body.welcome_channels : communityPages.welcome.welcome_channels;
+      const valid = channels.length <= 5 && channels.every((channel) =>
+        guildChannels().some((known) => known.id === channel.channel_id) && typeof channel.description === "string" && channel.description.trim().length > 0);
+      if (!valid || (body.description ?? "").length > 140) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      communityPages.welcome = { description: body.description ?? communityPages.welcome.description, welcome_channels: channels };
+      if (typeof body.enabled === "boolean") {
+        serverSettings.features = [...serverSettings.features.filter((f) => f !== "WELCOME_SCREEN_ENABLED"), ...(body.enabled ? ["WELCOME_SCREEN_ENABLED"] : [])];
+        const { properties } = guild();
+        dispatch("GUILD_UPDATE", { ...properties, roles: serverRoles, emojis: guild().emojis });
+      }
+    }
+    return json(communityPages.welcome);
+  }
+  // Onboarding: GET, for anyone in the server once it's on, with Alice's
+  // answers (none); PUT, with Manage Server in a Community server, takes it
+  // whole, `{prompts, default_channel_ids, enabled, mode}`, giving new
+  // questions and answers the ids sent; on, it needs a default channel.
+  if (path === `/guilds/${GUILD}/onboarding` && (method === "GET" || method === "PUT")) {
+    if (method === "PUT") {
+      if (!aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+      if (!serverSettings.features.includes("COMMUNITY")) return json({ message: "Missing Access", code: 50001 }, 403);
+      const body: any = await req.json().catch(() => ({}));
+      const onboarding = { ...communityPages.onboarding, ...body };
+      const textChannel = (id: unknown) => guildChannels().some((known) => known.id === id);
+      const prompts: any[] = onboarding.prompts ?? [];
+      const valid = onboarding.default_channel_ids.every(textChannel) &&
+        prompts.every((prompt) => typeof prompt.title === "string" && prompt.title.trim() && Array.isArray(prompt.options) && prompt.options.length > 0 &&
+          prompt.options.every((option: any) => typeof option.title === "string" && option.title.trim() && (option.channel_ids ?? []).every(textChannel)));
+      if (!valid) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      if (onboarding.enabled && onboarding.default_channel_ids.length === 0) {
+        return json({ message: "Invalid Form Body", code: 50035, errors: { default_channel_ids: { _errors: [{ code: "ONBOARDING_REQUIREMENTS", message: "Onboarding needs a default channel." }] } } }, 400);
+      }
+      // Discord sends each answer's emoji back as an emoji object.
+      onboarding.prompts = prompts.map((prompt) => ({
+        ...prompt,
+        options: prompt.options.map(({ emoji_id, emoji_name, emoji_animated, ...option }: any) => ({
+          ...option, emoji: { id: emoji_id ?? null, name: emoji_name ?? null, animated: !!emoji_animated },
+        })),
+      }));
+      communityPages.onboarding = { prompts: onboarding.prompts, default_channel_ids: onboarding.default_channel_ids, enabled: !!onboarding.enabled, mode: onboarding.mode ?? 0 };
+      logAudit(167, null);
+      const { properties } = guild();
+      dispatch("GUILD_UPDATE", { ...properties, roles: serverRoles, emojis: guild().emojis });
+    } else if (!communityPages.onboarding.enabled && !aliceMay(5)) {
+      return json({ message: "Missing Access", code: 50001 }, 403);
+    }
+    return json({ guild_id: GUILD, ...communityPages.onboarding, below_requirements: false, responses: [], onboarding_prompts_seen: {}, onboarding_responses_seen: {} });
+  }
+  // The Server Guide: none (204) until /_control/server-guide sets one,
+  // and Alice's progress through its tasks, all to do.
+  if (method === "GET" && path === `/guilds/${GUILD}/new-member-welcome`) {
+    return communityPages.guide ? json(communityPages.guide) : empty();
+  }
+  if (method === "GET" && path === `/guilds/${GUILD}/new-member-actions`) {
+    return communityPages.guide ? json({ guild_id: GUILD, user_id: ALICE, channel_actions: {} }) : empty();
+  }
+
   // "Server" itself: Engagement and Boost Perks in Server Settings. A
   // banner needs boost level 2 or BANNER, a GIF one level 3 or
   // ANIMATED_BANNER, and an invite background level 1 or INVITE_SPLASH;
@@ -7455,13 +7606,47 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         }
         changes.safety_alerts_channel_id = body.safety_alerts_channel_id;
       }
+      // Community's: its channels, where "1" makes one, as Discord does;
+      // its language; and COMMUNITY on or off, which takes Administrator.
+      for (const [field, name] of [["rules_channel_id", "rules"], ["public_updates_channel_id", "moderator-only"]] as const) {
+        if (!(field in body)) continue;
+        let id = body[field];
+        if (id === "1") {
+          id = nextId(Date.now());
+          const made = guildChannel(id, name, 0, 9, null);
+          messages.set(id, []);
+          madeChannels.set(id, made);
+          dispatch("CHANNEL_CREATE", made);
+        } else if (!channel(id, 0)) {
+          return invalid(field, "CHANNEL_TYPE_INVALID", "Invalid channel type");
+        }
+        changes[field] = id;
+      }
+      if (typeof body.preferred_locale === "string") changes.preferred_locale = body.preferred_locale;
       if (Array.isArray(body.features)) {
         const off = body.features.includes("RAID_ALERTS_DISABLED");
         const alertsTo = changes.safety_alerts_channel_id ?? serverSettings.safety_alerts_channel_id;
-        if (!off && alertsTo === null) {
+        const wanted = body.features.includes("COMMUNITY");
+        // Activity Alerts' refusal is for Safety Setup's switch, not for
+        // turning Community on or off.
+        if (!off && wanted === has("COMMUNITY") && alertsTo === null) {
           return invalid("features", "GUILD_SAFETY_ALERTS_CHANNEL_REQUIRED", "Select a channel to turn on Activity Alerts.");
         }
-        changes.features = [...serverSettings.features.filter((feature) => feature !== "RAID_ALERTS_DISABLED"), ...(off ? ["RAID_ALERTS_DISABLED"] : [])];
+        if (wanted !== has("COMMUNITY")) {
+          if (!aliceMay(3)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+          const level = body.verification_level ?? serverSettings.verification_level;
+          const filter = body.explicit_content_filter ?? serverSettings.explicit_content_filter;
+          const rules = changes.rules_channel_id ?? serverSettings.rules_channel_id;
+          const updates = changes.public_updates_channel_id ?? serverSettings.public_updates_channel_id;
+          if (wanted && (level < 1 || filter !== 2 || rules === null || updates === null)) {
+            return invalid("features", "GUILD_COMMUNITY_REQUIREMENTS", "This server doesn't meet Community's requirements.");
+          }
+        }
+        changes.features = [
+          ...serverSettings.features.filter((feature) => feature !== "RAID_ALERTS_DISABLED" && feature !== "COMMUNITY"),
+          ...(off ? ["RAID_ALERTS_DISABLED"] : []),
+          ...(wanted ? ["COMMUNITY"] : []),
+        ];
       }
       // Safety Setup's; a Community server can't go below its lowest.
       const community = has("COMMUNITY");
@@ -7535,6 +7720,9 @@ async function api(req: Request, path: string, origin: string): Promise<Response
 
   if (method === "GET" && path === "/soundboard-default-sounds") return json(DEFAULT_SOUNDS);
 
+  // Withdrawing this account's own application, as Membership In Review's
+  // Withdraw does: Discord forgets it.
+  if (method === "DELETE" && path === `/guilds/${GUILD}/requests/@me`) return empty();
   // Member Applications: GET /guilds/{id}/requests?status=SUBMITTED (or
   // APPROVED, REJECTED) lists "Server"'s applications to join with that
   // status, newest first, as {guild_join_requests, total, limit}: Frank's,
@@ -11754,6 +11942,22 @@ const server = Bun.serve<SocketData>({
       const { properties } = guild();
       dispatch("GUILD_UPDATE", { ...properties, roles: serverRoles, emojis: guild().emojis });
       return new Response(`Server is at boost level ${serverSettings.premium_tier}\n`);
+    }
+    // Gives "Server" a Server Guide: Bob's welcome, a task in #general,
+    // and #general as a resource page.
+    if (req.method === "POST" && path === "/_control/server-guide") {
+      communityPages.guide = {
+        guild_id: GUILD, enabled: true,
+        welcome_message: { author_ids: [users.bob.id], message: "Hi [@username]! Glad you're here." },
+        new_member_actions: [{ channel_id: GENERAL, action_type: 1, title: "Say hello", description: "Introduce yourself", emoji: { id: null, name: "👋" }, icon: null }],
+        resource_channels: [{ channel_id: GENERAL, title: "Read me first", description: "How things work here", emoji: null, icon: null }],
+      };
+      return new Response("Server has a Server Guide\n");
+    }
+    // Marks the server's template as behind the server.
+    if (req.method === "POST" && path === "/_control/template-dirty") {
+      for (const template of communityPages.templates) template.is_dirty = true;
+      return new Response("the template is behind the server\n");
     }
     if (req.method === "POST" && path === "/_control/guild-reset") {
       const hadMfa = serverSettings.alice_mfa;

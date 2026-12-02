@@ -2311,6 +2311,102 @@ impl Api {
             .await
     }
 
+    /// A server's widget settings, `{enabled, channel_id}`, as Engagement's
+    /// Server Widget shows them; takes Manage Server.
+    pub async fn guild_widget(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/widget");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Turns a server's widget on or off, or sets its invite channel.
+    pub async fn modify_guild_widget(&self, guild: &str, body: &Value) -> Result<Value> {
+        let path = format!("/guilds/{guild}/widget");
+        self.json(with_json(self.request(Method::PATCH, &path), body))
+            .await
+    }
+
+    /// A server's templates, at most one, as Server Template shows them;
+    /// takes Manage Server.
+    pub async fn guild_templates(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/templates");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Makes a template of a server, as Generate Template does.
+    pub async fn create_guild_template(&self, guild: &str, body: &Value) -> Result<Value> {
+        let path = format!("/guilds/{guild}/templates");
+        self.json(with_json(self.request(Method::POST, &path), body))
+            .await
+    }
+
+    /// Changes a template's title and description.
+    pub async fn modify_guild_template(
+        &self,
+        guild: &str,
+        code: &str,
+        body: &Value,
+    ) -> Result<Value> {
+        let path = format!("/guilds/{guild}/templates/{code}");
+        self.json(with_json(self.request(Method::PATCH, &path), body))
+            .await
+    }
+
+    /// Brings a template up to the server as it now is, as Sync Template
+    /// does.
+    pub async fn sync_guild_template(&self, guild: &str, code: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/templates/{code}");
+        self.json(self.request(Method::PUT, &path)).await
+    }
+
+    pub async fn delete_guild_template(&self, guild: &str, code: &str) -> Result<()> {
+        let path = format!("/guilds/{guild}/templates/{code}");
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
+    /// A Community server's Welcome Screen; takes Manage Server while it's
+    /// off.
+    pub async fn welcome_screen(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/welcome-screen");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Changes a server's Welcome Screen: `enabled`, `description` and
+    /// `welcome_channels`.
+    pub async fn modify_welcome_screen(&self, guild: &str, body: &Value) -> Result<Value> {
+        let path = format!("/guilds/{guild}/welcome-screen");
+        self.json(with_json(self.request(Method::PATCH, &path), body))
+            .await
+    }
+
+    /// Sets a server's onboarding whole, as Onboarding's Save Changes does:
+    /// `prompts`, `default_channel_ids`, `enabled` and `mode`.
+    pub async fn modify_onboarding(&self, guild: &str, body: &Value) -> Result<Value> {
+        let path = format!("/guilds/{guild}/onboarding");
+        self.json(with_json(self.request(Method::PUT, &path), body))
+            .await
+    }
+
+    /// A server's Server Guide (`new-member-welcome`), or `null` when it
+    /// has none (204).
+    pub async fn new_member_welcome(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/new-member-welcome");
+        self.json_or_null(self.request(Method::GET, &path)).await
+    }
+
+    /// This account's progress through a server's Server Guide tasks, or
+    /// `null` (204).
+    pub async fn new_member_actions(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/new-member-actions");
+        self.json_or_null(self.request(Method::GET, &path)).await
+    }
+
+    /// Withdraws this account's application to join a server, as Discord's
+    /// Withdraw does.
+    pub async fn withdraw_join_request(&self, guild: &str) -> Result<()> {
+        let path = format!("/guilds/{guild}/requests/@me");
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
     /// Up to [`BANS_PAGE`] of a server's bans, after a user's id, as Bans
     /// fetches them; it takes Ban Members or View Audit Log.
     pub async fn bans(&self, guild: &str, after: Option<&str>) -> Result<Value> {
@@ -3465,6 +3561,20 @@ impl Api {
 
     async fn empty(&self, request: RequestBuilder) -> Result<()> {
         self.execute(request).await.map(drop)
+    }
+
+    /// [`Self::json`] for a route that may answer 204 with nothing, read as
+    /// `null`.
+    async fn json_or_null(&self, request: RequestBuilder) -> Result<Value> {
+        let response = self.execute(request).await?;
+        let body = response
+            .bytes()
+            .await
+            .context("could not read Discord's answer")?;
+        if body.is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_slice(&body).context("could not understand Discord's answer")
     }
 
     /// Sends a request within Discord's rate limits; see [`crate::limits`].

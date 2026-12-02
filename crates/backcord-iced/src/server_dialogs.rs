@@ -36,6 +36,7 @@ use crate::{
 mod clean_up;
 mod events;
 mod explore;
+mod guide;
 mod membership;
 mod new_server;
 mod notifications;
@@ -168,6 +169,13 @@ pub enum Event {
     FinishOnboarding,
     MembershipBrowser,
     CloseMembership,
+    /// Withdraw on an application waiting for review: ask, or back; then
+    /// take it back.
+    AskWithdraw(bool),
+    Withdraw,
+    /// A Server Guide's channel, by Discord id; closing the guide.
+    GuideChannel(String),
+    CloseGuide,
     /// A server's Events dialog: what's done in it, choosing a cover
     /// file and the one chosen, and copying an event's link.
     Events(backcord_core::application::EventsAction),
@@ -461,6 +469,10 @@ impl Dialogs {
             Event::FinishOnboarding => Action::FinishOnboarding,
             Event::MembershipBrowser => Action::OpenMembershipInBrowser,
             Event::CloseMembership => Action::CloseMembership,
+            Event::AskWithdraw(ask) => Action::AskWithdraw(ask),
+            Event::Withdraw => Action::WithdrawApplication,
+            Event::GuideChannel(channel) => Action::GuideChannel(channel),
+            Event::CloseGuide => Action::CloseServerGuide,
             Event::CloseJoin => Action::CloseJoin,
             Event::ChannelName(name) => {
                 if let Some(draft) = &mut local.channel {
@@ -660,6 +672,8 @@ impl Dialogs {
             )
         } else if state.channel_dialog.is_some() {
             (Event::CloseChannel, Some(Event::SaveChannel))
+        } else if state.server_guide.is_some() {
+            (Event::CloseGuide, None)
         } else if state
             .membership
             .as_ref()
@@ -743,6 +757,9 @@ impl<'a> View<'a> {
         }
         if state.channel_dialog.is_some() {
             return self.channel_dialog_view();
+        }
+        if state.server_guide.is_some() {
+            return self.guide_view();
         }
         if state
             .membership

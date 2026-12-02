@@ -112,9 +112,16 @@ pub(super) fn command(
                         .guild_profile(&guild)
                         .await
                         .map(|profile| ServerSettingsPage::Profile(server_profile(profile))),
-                    SettingsSection::Engagement
-                    | SettingsSection::BoostPerks
-                    | SettingsSection::Safety => discord
+                    SettingsSection::Engagement => {
+                        super::community::engagement(&discord, &guild).await
+                    }
+                    SettingsSection::Community
+                    | SettingsSection::Onboarding
+                    | SettingsSection::WelcomeScreen
+                    | SettingsSection::Template => {
+                        super::community::load(&discord, &guild, section).await
+                    }
+                    SettingsSection::BoostPerks | SettingsSection::Safety => discord
                         .guild_settings(&guild)
                         .await
                         .map(|settings| ServerSettingsPage::Guild(guild_settings(settings))),
@@ -254,13 +261,31 @@ pub(super) fn command(
                             .await
                             .map(|profile| ServerSettingsPage::Profile(server_profile(profile)))
                     }
-                    ServerSettingsChange::Guild { .. } => {
+                    ServerSettingsChange::Guild { ref widget, .. } => {
                         let body = guild_body(&change);
+                        let widget = widget.clone();
                         drop(change);
-                        discord
-                            .stepping_up(|| discord.save_guild_settings(&guild, &body))
-                            .await
-                            .map(|settings| ServerSettingsPage::Guild(guild_settings(settings)))
+                        let saved = if body.as_object().is_some_and(|body| !body.is_empty()) {
+                            discord
+                                .stepping_up(|| discord.save_guild_settings(&guild, &body))
+                                .await
+                        } else {
+                            discord.guild_settings(&guild).await
+                        }
+                        .map(|settings| ServerSettingsPage::Guild(guild_settings(settings)));
+                        super::community::save_widget(&discord, &guild, saved, widget).await
+                    }
+                    ServerSettingsChange::Community(change) => {
+                        super::community::community(&discord, &guild, *change).await
+                    }
+                    ServerSettingsChange::WelcomeScreen(screen) => {
+                        super::community::save_welcome(&discord, &guild, screen).await
+                    }
+                    ServerSettingsChange::Onboarding(setup) => {
+                        super::community::save_onboarding(&discord, &guild, setup).await
+                    }
+                    ServerSettingsChange::Template(action) => {
+                        super::community::template(&discord, &guild, action).await
                     }
                     ServerSettingsChange::Roles { positions, role } => {
                         super::roles::save(&discord, &guild, positions, role).await
@@ -428,6 +453,10 @@ pub(super) fn guild_settings(settings: DiscordSettings) -> GuildSettings {
         dms_paused_until: settings.dms_paused_until,
         extra_emoji_slots: settings.extra_emoji_slots,
         safety_alerts_channel: settings.safety_alerts_channel,
+        rules_channel: settings.rules_channel,
+        updates_channel: settings.updates_channel,
+        locale: settings.locale,
+        widget: None,
     }
 }
 
@@ -446,6 +475,7 @@ fn guild_body(change: &ServerSettingsChange) -> Value {
         progress_bar,
         verification_level,
         explicit_content_filter,
+        widget: _,
     } = change
     else {
         return Value::Object(body);
@@ -535,6 +565,7 @@ mod tests {
             progress_bar: Some(true),
             verification_level: Some(2),
             explicit_content_filter: None,
+            widget: None,
         };
         assert_eq!(
             guild_body(&change),

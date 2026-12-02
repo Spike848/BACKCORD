@@ -110,6 +110,7 @@ impl BoostPage {
                 default_notifications: None,
                 afk_channel: None,
                 afk_timeout: None,
+                widget: None,
                 banner,
                 splash,
                 progress_bar,

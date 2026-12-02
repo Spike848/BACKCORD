@@ -145,6 +145,17 @@ impl<'a> super::View<'a> {
                 ..Padding::ZERO
             })
             .into(),
+            SideRow::ServerGuide => self.link_row(
+                (
+                    "screen:server-guide",
+                    Icon::Explore,
+                    backcord_iced_kit::i18n::tr("Server Guide"),
+                ),
+                false,
+                "",
+                Message::Side(Event::ServerGuide),
+                false,
+            ),
             SideRow::ChannelsRoles => self.link_row(
                 (
                     "screen:channels-roles",

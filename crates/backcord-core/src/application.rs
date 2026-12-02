@@ -109,7 +109,7 @@ pub use linked::{Linked, LinkedInput, Unlink};
 pub use members::{BAN_HISTORY, LONGEST_TIMEOUT, RoleChoice, TIMEOUT_TIMES, timeout_length};
 #[cfg(all(feature = "discord", any(test, feature = "test-fixtures")))]
 pub use members::{member_server, with_clubs};
-pub use membership::{MembershipDialog, MembershipStep};
+pub use membership::{GuideDialog, MembershipDialog, MembershipStep};
 pub use message_asks::{Asked, FilePreview, MessageAsk, file_preview_key};
 pub use mfa::MfaPrompt;
 pub use new_post::{NewPost, POST_TAGS, POST_TITLE_LIMIT};
@@ -164,6 +164,10 @@ pub use server_settings::{
     SoundForm, SoundInput, SoundsPage, StickerCard, StickerDraft, StickerInput, StickersPage,
     TransferAsk, WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WELCOME, WELCOME_STICKER, WebhookDraft,
     WebhookInput, WebhooksPage, emoji_name, list_entries,
+};
+pub use server_settings::{
+    CommunityInput, CommunityPage, EnableForm, EnableTick, LOCALES, NEW_CHANNEL, OnboardingPage,
+    PromptFlag, TEMPLATE_DESCRIPTION_LIMIT, TEMPLATE_NAME_LIMIT, TemplatePage, WelcomePage,
 };
 pub use slash::{CommandDraft, CommandRow, OptionDraft};
 pub use stage::{CallStage, STAGE_TOPIC_LIMIT, StageInput, StageRole, StageState, TopicEditor};
@@ -644,6 +648,8 @@ pub struct AppState {
     /// A Discord server's rules and questions for its members, while
     /// their dialog is open.
     pub membership: Option<MembershipDialog>,
+    /// A Discord server's Server Guide, while its dialog is open.
+    pub server_guide: Option<GuideDialog>,
     /// The application a clicked authorization link opened, while its
     /// dialog is open.
     pub oauth: Option<OAuthDialog>,
@@ -2619,6 +2625,15 @@ pub enum Action {
     FinishOnboarding,
     OpenMembershipInBrowser,
     CloseMembership,
+    /// Withdraw, on an application waiting for review: ask (true), or go
+    /// back (false); then take the application back.
+    AskWithdraw(bool),
+    WithdrawApplication,
+    /// Open a Discord server's Server Guide, by the server's id; open one
+    /// of its channels, by Discord id; close it.
+    OpenServerGuide(String),
+    GuideChannel(String),
+    CloseServerGuide,
     /// Open a clicked authorization link, by its query; pick the
     /// server it installs to, by its Discord id; authorize it; or
     /// close its dialog.
@@ -2788,6 +2803,9 @@ pub enum Action {
     Invites(InviteInput),
     /// Something done on Webhooks in a server's settings.
     Webhooks(WebhookInput),
+    /// Something done on a Community page or Server Template in a
+    /// server's settings.
+    Community(CommunityInput),
     /// Something done on Soundboard in a server's settings.
     Sounds(SoundInput),
     /// Something done on Review Applications in a server's settings.
@@ -3567,6 +3585,10 @@ fn pictures_on_screen<'a>(
                     | server_settings::Page::Webhooks(_)
                     | server_settings::Page::Soundboard(_)
                     | server_settings::Page::Applications(_)
+                    | server_settings::Page::Community(_)
+                    | server_settings::Page::WelcomeScreen(_)
+                    | server_settings::Page::Onboarding(_)
+                    | server_settings::Page::Template(_)
                     | server_settings::Page::Bans(_),
                 )
                 | None => (None, None),
@@ -4969,6 +4991,17 @@ impl Application {
                 self.state.membership = None;
                 vec![]
             }
+            Action::AskWithdraw(ask) => {
+                self.ask_withdraw(ask);
+                vec![]
+            }
+            Action::WithdrawApplication => self.withdraw_application(),
+            Action::OpenServerGuide(server) => self.open_server_guide(server),
+            Action::GuideChannel(channel) => self.guide_channel(channel),
+            Action::CloseServerGuide => {
+                self.state.server_guide = None;
+                vec![]
+            }
             Action::OpenEventLink { guild, event } => self.open_event_link(guild, event),
             Action::ToggleEventInterest => self.toggle_event_interest(),
             Action::Events(action) => self.events_action(action),
@@ -5107,6 +5140,7 @@ impl Application {
             Action::Ownership(input) => self.ownership_input(input),
             Action::Invites(input) => self.invite_input(input),
             Action::Webhooks(input) => self.webhook_input(input),
+            Action::Community(input) => self.community_input(input),
             Action::Sounds(input) => self.sound_input(input),
             Action::Applications(input) => self.application_input(input),
             Action::Bans(input) => self.ban_input(input),
@@ -5939,6 +5973,10 @@ impl Application {
             Event::OnboardingAnswered { server, result } => {
                 self.onboarding_answered(server, result);
             }
+            Event::ApplicationWithdrawn { server, result } => {
+                self.application_withdrawn(server, result);
+            }
+            Event::ServerGuide { server, result } => self.server_guide_loaded(server, result),
             Event::Worn { kind, result } => return self.worn(kind, result),
             Event::StreamPreview { user, url } => match url {
                 Some(url) => {

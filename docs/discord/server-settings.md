@@ -15,11 +15,14 @@ permission:
 - Server Profile, with Manage Server: the server's name (2 to 100
   characters), icon and description (up to 300).
 - Engagement, with Manage Server: the channel system messages go to and
-  which of them Discord sends, members' default notifications, and the
-  inactive channel and its timeout.
+  which of them Discord sends, members' default notifications, the
+  inactive channel and its timeout, and the [Server
+  Widget](#server-widget).
 - Boost Perks, with Manage Server: the server's banner and invite
   background, each locked until its boost level, and the boost progress
   bar.
+- [Server Template](#server-template), with Manage Server: the server's
+  template, made, synced, renamed and deleted, and its link.
 - [Emoji](#emoji) and [Stickers](#stickers), under Expression, with
   Manage Expressions or Create Expressions: the server's custom emoji and
   stickers.
@@ -45,14 +48,21 @@ permission:
   server's bans, and revoking one, which takes Ban Members.
 - [Webhooks](#webhooks), with Manage Webhooks, under Apps, where Discord's
   Integrations is: the server's webhooks.
+- [Enable Community](#community), under Community, with Manage Server and
+  Administrator, which turning Community on takes; once on, it's
+  Community Overview, with Manage Server.
+- [Onboarding](#onboarding) and [Welcome Screen](#welcome-screen), under
+  Community, with Manage Server, on a Community server.
 - [Delete Server](#delete-server-and-transfer-ownership), last, in red
   after a line, for the owner: deleting the server.
 
 A heading with no page under it doesn't show, so someone who may only
 manage roles sees People alone.
 
-Discord's other pages, from Server Tag to Templates, are left out on
-purpose; the plan is kept outside the repository.
+Discord's other pages, from Server Tag to Discovery, are left out on
+purpose; the plan is kept outside the repository. Server Insights isn't
+a page of Discord's client either: its link opens Discord's web dashboard,
+and its API isn't one a user account is given, so BACKCORD has none.
 
 Only the open page's settings are held, from when it opens to when it
 closes: opening a page asks Discord for it, and leaving it drops it. Each
@@ -601,6 +611,85 @@ may wait for [two-factor authentication](#two-factor-authentication), and
 after each the list is asked for again; a refusal shows on the page. The
 avatar isn't offered, nor the other parts of Integrations (bots, followed
 channels).
+
+## Server Widget
+
+Engagement reads `GET /guilds/{id}/widget` beside the guild, and its
+Server Widget block shows Discord's "Enable Server Widget" switch and the
+invite channel, any text channel or No Invite, which waits for the
+switch. Save Changes sends `PATCH /guilds/{id}/widget` with `enabled`
+and `channel_id`, after the guild's own PATCH when that changed too; a
+guild change alone sends no widget. The widget's JSON and HTML embeds
+aren't shown.
+
+## Server Template
+
+Server Template reads `GET /guilds/{id}/templates`, of which a server has
+one. Without one it shows Discord's lists of what a template copies and
+doesn't, Template Title (1 to 100 characters) and Template Description
+(up to 120), and Generate Template, `POST /guilds/{id}/templates` with
+`name` and `description`. With one it shows its link,
+`https://discord.new/{code}`, with Copy, when it was last synced and how
+many used it, and its title and description, which Save Changes sends
+with `PATCH /guilds/{id}/templates/{code}`. Sync Template, while
+`is_dirty` says the server changed since, sends `PUT
+/guilds/{id}/templates/{code}`; Delete Template asks Discord's question,
+then sends `DELETE /guilds/{id}/templates/{code}`. Each acts at once, may
+wait for [two-factor authentication](#two-factor-authentication), and
+reads the list again. Discord's client does this in a dialog; BACKCORD
+gives it a page. Preview Template isn't offered.
+
+## Community
+
+Enable Community reads the guild as Engagement does. Off, it shows
+Discord's intro and its three cards with Get Started, which opens
+Discord's three steps over the settings: "Keep your community safe", the
+verification level at least Low ("Verified email required") and the
+content filter scanning everyone's media, each ticked by the server
+already or ticked here; "Set up the basics", the rules channel and the
+Community Updates channel, each a text channel or "Create one for me";
+and "One last step", members' default notifications to Mentions Only,
+disabling risky permissions for @everyone, and "I agree and understand",
+which Finish Setup waits for. Finish Setup first takes Administrator,
+Manage Server, Manage Channels, Manage Roles, Kick and Ban Members, Manage
+Messages and Mention Everyone off @everyone with `PATCH
+/guilds/{id}/roles/{id}`, when ticked, then sends `PATCH /guilds/{id}`
+with `features` plus COMMUNITY, `verification_level`,
+`explicit_content_filter`, `rules_channel_id` and
+`public_updates_channel_id` (`"1"` for a channel Discord makes), and
+`default_message_notifications`. On, the page is Community Overview: the
+rules channel, the updates channel and the server's primary language
+(`preferred_locale`, Discord's 32), a draft saved with `PATCH
+/guilds/{id}`; and Disable Community, which asks "Are you sure?" and
+sends `features` without COMMUNITY.
+
+## Onboarding
+
+Onboarding reads `GET /guilds/{id}/onboarding` and saves the whole of it
+with `PUT /guilds/{id}/onboarding`: `enabled`, `mode`,
+`default_channel_ids` and `prompts`, each with its `id`, `type` (0, or
+1 for a dropdown), `title`, `single_select`, `required`,
+`in_onboarding` and `options`, each with `id`, `title`, `description`,
+`channel_ids`, `role_ids` and its emoji as `emoji_id`, `emoji_name` and
+`emoji_animated`. A new question or answer takes a snowflake of now, as
+Discord's client makes them. The page has the switch, the default
+channels as a dropdown ticking several, and the questions as cards, each
+opening to its title, switches (multiple answers, Required, asked before
+joining, dropdown) and answers (emoji, title, description, the channels
+and roles it gives, Remove), with Move Up, Move Down and Delete, and Add a
+Question (up to 15) and Add an answer (up to 50). Save waits for a default
+channel while it's on, and a title and an answer for each question.
+Discord's client also checks that @everyone can see enough default
+channels; BACKCORD leaves that to Discord's refusal.
+
+## Welcome Screen
+
+Welcome Screen reads `GET /guilds/{id}/welcome-screen`, and whether it's on
+from the guild's `WELCOME_SCREEN_ENABLED`; Save Changes sends `PATCH
+/guilds/{id}/welcome-screen` with `enabled`, `description` (up to 140)
+and `welcome_channels`, up to five, each a channel with its `description`
+(1 to 50) and a Unicode emoji's `emoji_name`, moved up and down or removed.
+Members don't see the Welcome Screen in BACKCORD.
 
 ## Delete Server and Transfer Ownership
 

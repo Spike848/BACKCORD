@@ -1642,6 +1642,174 @@ async fn gives_up_the_server_as_discords_client_does() {
     snapshot_where(discord, owner(bob)).await;
 }
 
+/// Engagement's Server Widget, Server Template, Enable Community, the
+/// Welcome Screen, Onboarding and the Server Guide, as Discord's client
+/// uses them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn sets_up_community_as_discords_client_does() {
+    let fixture = Fixture::start("sets_up_community_as_discords_client_does").await;
+    let discord = &fixture.discord;
+    let server = fixture.server;
+    let guild = fixture.guild.as_str();
+    let general = fixture.general.as_str();
+    use serde_json::json;
+    let code = |error: anyhow::Error| backcord_discord::api::code(&error);
+    // The widget, on with an invite to #general.
+    assert_eq!(discord.guild_widget(guild).await.unwrap()["enabled"], false);
+    let widget = discord
+        .save_guild_widget(guild, true, Some(general))
+        .await
+        .unwrap();
+    assert_eq!(widget, json!({"enabled": true, "channel_id": general}));
+
+    // Server Template: generated, renamed, synced once behind, deleted.
+    assert_eq!(discord.guild_templates(guild).await.unwrap(), json!([]));
+    discord
+        .create_guild_template(guild, "Crew", "Our server")
+        .await
+        .unwrap();
+    assert!(
+        discord
+            .create_guild_template(guild, "Again", "")
+            .await
+            .is_err(),
+        "one template a server"
+    );
+    let code_of = |templates: &serde_json::Value| templates[0]["code"].as_str().unwrap().to_owned();
+    let template = code_of(&discord.guild_templates(guild).await.unwrap());
+    discord
+        .edit_guild_template(guild, &template, "Crew 2", "")
+        .await
+        .unwrap();
+    post_control(server, "/_control/template-dirty", "");
+    assert_eq!(
+        discord.guild_templates(guild).await.unwrap()[0]["is_dirty"],
+        true
+    );
+    discord.sync_guild_template(guild, &template).await.unwrap();
+    let synced = discord.guild_templates(guild).await.unwrap();
+    assert_eq!(
+        (synced[0]["name"].as_str(), synced[0]["is_dirty"].is_null()),
+        (Some("Crew 2"), true)
+    );
+    discord
+        .delete_guild_template(guild, &template)
+        .await
+        .unwrap();
+    assert_eq!(discord.guild_templates(guild).await.unwrap(), json!([]));
+
+    // Enable Community takes Administrator, then Discord's requirements;
+    // "1" makes the rules channel.
+    let enable = json!({"features": ["COMMUNITY"], "verification_level": 1,
+        "explicit_content_filter": 2, "rules_channel_id": "1",
+        "public_updates_channel_id": general, "default_message_notifications": 1});
+    assert_eq!(
+        code(
+            discord
+                .save_guild_settings(guild, &enable)
+                .await
+                .unwrap_err()
+        ),
+        Some(50013)
+    );
+    post_control(
+        server,
+        "/_control/guild",
+        r#"{"owner": "1400000000000000001"}"#,
+    );
+    snapshot_where(discord, |snapshot| {
+        snapshot.servers.iter().any(|known| {
+            known.id == guild && known.owner_id.as_deref() == Some("1400000000000000001")
+        })
+    })
+    .await;
+    assert_eq!(
+        code(
+            discord
+                .save_guild_settings(guild, &json!({"features": ["COMMUNITY"]}))
+                .await
+                .unwrap_err()
+        ),
+        Some(50035),
+        "safety settings and channels first"
+    );
+    discord.remove_risky_permissions(guild).await.unwrap();
+    let settings = discord.save_guild_settings(guild, &enable).await.unwrap();
+    assert!(settings.features.iter().any(|f| f == "COMMUNITY"));
+    let rules = settings.rules_channel.clone().unwrap();
+    assert_ne!(rules, general, "a new channel");
+    assert_eq!(settings.updates_channel.as_deref(), Some(general));
+    let settings = discord
+        .save_guild_settings(guild, &json!({"preferred_locale": "it"}))
+        .await
+        .unwrap();
+    assert_eq!(settings.locale, "it");
+
+    // The Welcome Screen, turned on with #general recommended.
+    let screen = discord
+        .save_welcome_screen(
+            guild,
+            &json!({"enabled": true, "description": "Hi",
+                "welcome_channels": [{"channel_id": general, "description": "Chat here",
+                    "emoji_id": null, "emoji_name": "💬"}]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(screen["welcome_channels"][0]["description"], "Chat here");
+    let settings = discord.guild_settings(guild).await.unwrap();
+    assert!(
+        settings
+            .features
+            .iter()
+            .any(|f| f == "WELCOME_SCREEN_ENABLED")
+    );
+
+    // Onboarding: on only with a default channel; a question's answers
+    // come back with their emoji as objects.
+    let question = json!({"id": "1", "type": 0, "title": "Pick", "single_select": false,
+        "required": false, "in_onboarding": true, "options": [{"id": "2", "title": "Games",
+        "description": "", "channel_ids": [general], "role_ids": [], "emoji_id": null,
+        "emoji_name": "🎮", "emoji_animated": false}]});
+    assert!(
+        discord
+            .save_onboarding(
+                guild,
+                &json!({"prompts": [], "default_channel_ids": [], "enabled": true, "mode": 0})
+            )
+            .await
+            .is_err()
+    );
+    let saved = discord
+        .save_onboarding(
+            guild,
+            &json!({"prompts": [question], "default_channel_ids": [general], "enabled": true, "mode": 0}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved["prompts"][0]["options"][0]["emoji"]["name"], "🎮");
+    let setup = discord.onboarding_setup(guild).await.unwrap();
+    assert_eq!(setup["default_channel_ids"], json!([general]));
+    assert_eq!(setup["enabled"], true);
+
+    // The Server Guide: none, then Bob's.
+    let (guide, _) = discord.server_guide(guild).await.unwrap();
+    assert!(guide.is_null());
+    post_control(server, "/_control/server-guide", "");
+    let (guide, progress) = discord.server_guide(guild).await.unwrap();
+    assert_eq!(guide["new_member_actions"][0]["title"], "Say hello");
+    assert!(progress["channel_actions"].is_object());
+    discord.withdraw_join_request(guild).await.unwrap();
+
+    // Disable Community.
+    let settings = discord
+        .save_guild_settings(guild, &json!({"features": ["WELCOME_SCREEN_ENABLED"]}))
+        .await
+        .unwrap();
+    assert!(!settings.features.iter().any(|f| f == "COMMUNITY"));
+    post_control(server, "/_control/guild-reset", "");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn keeps_this_accounts_nickname_when_someone_else_changes_it() {
