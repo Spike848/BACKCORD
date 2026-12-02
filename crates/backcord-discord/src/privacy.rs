@@ -40,6 +40,10 @@ const PROFILE_VISIBILITY: u64 = 32;
 /// from friends and DMs from others treat sexual media.
 const SPAM_FILTER: u64 = 27;
 const EXPLICIT: u64 = 29;
+/// `TextAndImagesSettings.include_stickers_in_autocomplete`, a
+/// `BoolValue`: the composer's `:` suggestions list stickers too; off when
+/// left out.
+const STICKERS_AUTOCOMPLETE: u64 = 28;
 
 /// Friend requests from friends of friends, from members of a shared
 /// server, and from anyone (which takes the other two).
@@ -110,6 +114,8 @@ pub struct Privacy {
     pub spam: SpamFilter,
     /// By [`MediaFrom`].
     pub media: [Redaction; 3],
+    /// Chat's "Show stickers in autocomplete results".
+    pub stickers_in_autocomplete: bool,
 }
 
 impl Default for Privacy {
@@ -128,6 +134,7 @@ impl Default for Privacy {
             // Unset, Discord blocks it in DMs from others and shows it
             // elsewhere.
             media: [Redaction::Show, Redaction::Block, Redaction::Show],
+            stickers_in_autocomplete: false,
         }
     }
 }
@@ -163,6 +170,7 @@ pub enum Change {
     Profile(ProfileVisibility),
     Spam(SpamFilter),
     Media(MediaFrom, Redaction),
+    StickersInAutocomplete(bool),
 }
 
 impl Privacy {
@@ -236,8 +244,12 @@ impl Privacy {
         let defaults = Self::default();
         self.spam = defaults.spam;
         self.media = defaults.media;
+        self.stickers_in_autocomplete = defaults.stickers_in_autocomplete;
         for (number, value) in fields(text) {
             match (number, value) {
+                (STICKERS_AUTOCOMPLETE, value) => {
+                    self.stickers_in_autocomplete = wrapped(&value).is_some_and(|on| on != 0);
+                }
                 (SPAM_FILTER, Field::Varint(filter)) => {
                     self.spam = match filter {
                         1 => SpamFilter::Off,
@@ -315,6 +327,7 @@ impl Privacy {
             Change::Profile(profile) => self.profile = *profile,
             Change::Spam(spam) => self.spam = *spam,
             Change::Media(from, redaction) => self.media[*from as usize] = *redaction,
+            Change::StickersInAutocomplete(on) => self.stickers_in_autocomplete = *on,
         }
     }
 }
@@ -356,7 +369,7 @@ pub fn write(current: &str, change: &Change) -> String {
         .unwrap_or_default();
     let mut settings = Vec::new();
     match change {
-        Change::Spam(_) | Change::Media(..) => {
+        Change::Spam(_) | Change::Media(..) | Change::StickersInAutocomplete(_) => {
             let text = message(&data, TEXT_AND_IMAGES).unwrap_or_default();
             put_bytes(&mut settings, TEXT_AND_IMAGES, &write_text(text, change));
         }
@@ -428,7 +441,7 @@ fn write_privacy(privacy: &[u8], change: &Change) -> Vec<u8> {
         Change::ActivityIn { .. } => &[ACTIVITY_RESTRICTED],
         Change::JoiningIn { .. } => &[JOINING_RESTRICTED],
         Change::Profile(_) => &[PROFILE_VISIBILITY],
-        Change::Spam(_) | Change::Media(..) => &[],
+        Change::Spam(_) | Change::Media(..) | Change::StickersInAutocomplete(_) => &[],
     };
     let mut out = without(privacy, touched);
     for &number in touched {
@@ -513,6 +526,15 @@ fn write_text(text: &[u8], change: &Change) -> Vec<u8> {
             put_bytes(&mut out, EXPLICIT, &explicit);
             out
         }
+        Change::StickersInAutocomplete(on) => {
+            // Its wrapper goes even when off, which differs from unset.
+            let mut out = without(text, &[STICKERS_AUTOCOMPLETE]);
+            let mut wrapper = Vec::new();
+            put_varint(&mut wrapper, 1 << 3 | VARINT);
+            put_varint(&mut wrapper, u64::from(*on));
+            put_bytes(&mut out, STICKERS_AUTOCOMPLETE, &wrapper);
+            out
+        }
         _ => text.to_vec(),
     }
 }
@@ -583,6 +605,7 @@ mod tests {
             Change::Spam(SpamFilter::All),
             Change::Media(MediaFrom::Servers, Redaction::Blur),
             Change::Media(MediaFrom::FriendDms, Redaction::Block),
+            Change::StickersInAutocomplete(true),
         ]);
         assert_eq!(
             read,
@@ -598,6 +621,7 @@ mod tests {
                 profile: ProfileVisibility::FriendsOnly,
                 spam: SpamFilter::All,
                 media: [Redaction::Block, Redaction::Block, Redaction::Blur],
+                stickers_in_autocomplete: true,
             }
         );
         assert!(!read.dms_allowed_in("11") && read.dms_allowed_in("12"));
@@ -664,6 +688,17 @@ mod tests {
             .decode(&patch)
             .unwrap();
         assert!(message(message(&data, TEXT_AND_IMAGES).unwrap(), 17).is_some());
+    }
+
+    #[test]
+    fn stickers_in_autocomplete_turn_off_again() {
+        let (_, read) = after(&[
+            Change::StickersInAutocomplete(true),
+            Change::StickersInAutocomplete(false),
+        ]);
+        assert!(!read.stickers_in_autocomplete);
+        let (_, read) = after(&[Change::StickersInAutocomplete(true)]);
+        assert!(read.stickers_in_autocomplete);
     }
 
     #[test]

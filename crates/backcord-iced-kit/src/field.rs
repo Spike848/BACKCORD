@@ -1406,7 +1406,14 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                         self.moved(&inner, shell);
                     }
                     _ => {
-                        let Some(text) = text.as_ref().filter(|_| !command || modifiers.alt())
+                        // Alt alone types nothing outside macOS, where it's
+                        // Option: Alt+R is the composer's Record Voice
+                        // Message. AltGr comes as Ctrl+Alt on Windows.
+                        let alt_alone =
+                            modifiers.alt() && !modifiers.control() && !cfg!(target_os = "macos");
+                        let Some(text) = text
+                            .as_ref()
+                            .filter(|_| (!command || modifiers.alt()) && !alt_alone)
                         else {
                             return;
                         };

@@ -925,6 +925,27 @@ pub struct VoiceRegion {
 /// messages, which Discord is asked for one channel after another.
 pub const INBOX_ROOMS: usize = 20;
 
+/// What the inbox's Mentions lists, as Discord's filters choose: mentions
+/// through `@everyone` and `@here`, through this account's roles, and
+/// those of every server or only of `server`, a Discord server's id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MentionFilter {
+    pub everyone: bool,
+    pub roles: bool,
+    pub server: Option<String>,
+}
+
+impl Default for MentionFilter {
+    /// Discord's: everything, from every server.
+    fn default() -> Self {
+        Self {
+            everyone: true,
+            roles: true,
+            server: None,
+        }
+    }
+}
+
 /// A message as the inbox lists it, under its channel or conversation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InboxMessage {
@@ -3799,12 +3820,18 @@ pub enum DiscordCommand {
     Note {
         user: String,
     },
-    /// The inbox's messages: those that mention this account, or the
-    /// unread ones of these rooms, each after the message last read there;
-    /// [`Event::Inbox`] follows.
+    /// The inbox's messages: those that mention this account, as
+    /// `filter` picks them, or the unread ones of these rooms, each after
+    /// the message last read there; [`Event::Inbox`] follows.
     Inbox {
         mentions: bool,
         rooms: Vec<(String, Option<String>)>,
+        filter: MentionFilter,
+    },
+    /// Takes a message, by its Discord id, off the account's recent
+    /// mentions, as the inbox's Mentions marks its top one read.
+    DeleteRecentMention {
+        message: String,
     },
     /// Fetches this account's bookmarked messages; [`Event::Bookmarks`]
     /// follows.
@@ -6326,6 +6353,7 @@ pub enum Event {
     /// [`DiscordCommand::Inbox`]'s messages, or why they didn't come.
     Inbox {
         mentions: bool,
+        filter: MentionFilter,
         result: Result<Vec<InboxMessage>, String>,
     },
     /// [`DiscordCommand::Bookmarks`]'s bookmarks, the newest first, or why

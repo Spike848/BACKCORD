@@ -1136,6 +1136,20 @@ message, which the composer shows as text. Discord's Soundmoji
 autocomplete in the composer (`SOUNDMOJI_MATCHING`) and the sound's
 popout aren't there.
 
+## Recent mentions
+
+The inbox's Mentions tab lists `GET /users/@me/mentions` with `limit=25`,
+the last 7 days' messages that mention this account, newest first: with
+`roles` and `everyone` as Discord's filters "Include @role mentions" and
+"Include @everyone mentions" say, and with `guild_id`, the open channel's
+server, while "Include all servers" is off. Each message comes with its
+`guild_id`, which names its room. A change of filters asks again, and an
+answer for filters no longer chosen is dropped. Marking the top item read
+takes the newest mention off the list at once and sends `DELETE
+/users/@me/mentions/{message}`, which Discord answers with
+RECENT_MENTION_DELETE; a failure is only logged, and the next load shows
+the list as Discord has it.
+
 ## Stickers
 
 A Stickers tab in the same picker, beside GIFs and Emoji, and a sticker button

@@ -16,6 +16,12 @@ use crate::chat::ListedThread;
 /// How many archived threads a page holds, as Discord's client asks.
 const THREAD_PAGE: u32 = 25;
 
+/// How many replies a chain needs, the one being written among them,
+/// before the composer suggests a thread, as Discord's does ("Want to make
+/// it easier to follow this chain of N replies?"). Discord's client keeps
+/// its own count out of its strings; this is BACKCORD's.
+pub const THREAD_SUGGESTION_REPLIES: usize = 4;
+
 /// The longest a thread's name may be, in characters.
 pub const THREAD_NAME_LIMIT: usize = 100;
 /// How long a name Discord's client makes from a message may grow before
@@ -404,6 +410,38 @@ impl Application {
         }
         let _ = room;
         (false, false)
+    }
+
+    /// Discord's "Create a thread?" over the composer's reply: the message
+    /// replied to, and how many replies its chain holds with the one being
+    /// written, followed back through the messages loaded, once that is
+    /// [`THREAD_SUGGESTION_REPLIES`] or more where a thread could start
+    /// from it.
+    pub fn thread_suggestion(&self) -> Option<(&str, usize)> {
+        let Some(Compose::Reply { item, .. }) = self.state.compose() else {
+            return None;
+        };
+        if !item.starts_with("d:") || !self.can_start_threads() {
+            return None;
+        }
+        let mut replies = 1;
+        let mut at = item.as_str();
+        // A chain longer than the messages loaded can't loop forever.
+        for _ in 0..self.state.messages.len() {
+            let Some(parent) = self
+                .state
+                .messages
+                .iter()
+                .find(|message| message.item == at)
+                .and_then(|message| message.reply.as_ref())
+                .and_then(|reply| reply.item.as_deref())
+            else {
+                break;
+            };
+            replies += 1;
+            at = parent;
+        }
+        (replies >= THREAD_SUGGESTION_REPLIES).then_some((item.as_str(), replies))
     }
 
     /// Whether a thread can start from the open channel's messages, which

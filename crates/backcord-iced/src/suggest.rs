@@ -1,7 +1,10 @@
 //! Suggestions over the field being written in: the people, roles or
 //! channels an `@` or `#` word may mention (the core's
 //! `mention_suggestions`), or the emoji a `:name` word may be
-//! (`backcord_core::emoji::suggestions`). Up and Down light one, Tab, Enter
+//! (`backcord_core::emoji::suggestions`) and, in the composer where Chat's
+//! "Show stickers in autocomplete results" is on, the stickers named for it
+//! (`Application::sticker_suggestions`), one of which is sent at once as
+//! the word leaves the draft. Up and Down light one, Tab, Enter
 //! or a click takes it, Escape closes them until the word is left. They
 //! follow the field typed in last: the composer or a message's edit.
 
@@ -29,8 +32,11 @@ use crate::{
     widgets::Pic,
 };
 
-/// The most emoji a `:name` suggests.
+/// The most emoji a `:name` suggests, and stickers under them.
 const EMOJI_SUGGESTIONS: usize = 10;
+const STICKER_SUGGESTIONS: usize = 4;
+/// A suggested sticker's picture, in its row.
+const STICKER: u32 = 28;
 /// A suggestion's row, and its heading's.
 const ROW: f32 = 36.0;
 const HEADING: f32 = 24.0;
@@ -56,6 +62,9 @@ pub struct Suggest {
     /// Each one's server, for a custom emoji, and which of those of its
     /// name it is, from 1, where there are several, as Discord's `~1`.
     emoji_from: Vec<(Option<String>, Option<usize>)>,
+    /// The stickers the `:name` suggests under the emoji, in the composer,
+    /// where Chat's "Show stickers in autocomplete results" is on.
+    pub stickers: Vec<backcord_core::chat::Sticker>,
     /// The core's mention suggestions for the `@` or `#` word, and what
     /// they were worked out from: every member and author, so once per
     /// change, not per view.
@@ -142,6 +151,7 @@ impl Suggest {
         self.emoji.clear();
         self.emoji_pictures.clear();
         self.emoji_from.clear();
+        self.stickers.clear();
         self.time_word = None;
         self.command_offset = 0.0;
         if client.state().mention_query.is_some() {
@@ -199,7 +209,9 @@ pub fn suggestion_count(app: &App) -> usize {
     match shown_suggestions(app.ctx()) {
         Some(Shown::Commands(rows, _)) => rows.len(),
         Some(Shown::Mentions(found)) => found.len(),
-        Some(Shown::Emoji) => app.composer.suggest.emoji.len(),
+        Some(Shown::Emoji) => {
+            app.composer.suggest.emoji.len() + app.composer.suggest.stickers.len()
+        }
         Some(Shown::Times) => TIME_STYLES.len(),
         None => 0,
     }
@@ -236,6 +248,13 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
         suggest.index = 0;
         suggest.emoji.clear();
         suggest.emoji_pictures.clear();
+        suggest.stickers = match &word {
+            Some((_, name)) if which == Writing::Draft => app
+                .client
+                .app
+                .sticker_suggestions(name, STICKER_SUGGESTIONS),
+            _ => Vec::new(),
+        };
         if let Some((_, name)) = &word {
             let sets = app.client.app.usable_emoji();
             suggest.emoji =
@@ -349,6 +368,7 @@ pub fn dismiss_suggestions(app: &mut App) -> bool {
                 app.composer.suggest.emoji_word.take().map(|(at, _)| at);
             app.composer.suggest.emoji.clear();
             app.composer.suggest.emoji_pictures.clear();
+            app.composer.suggest.stickers.clear();
             true
         }
         None => false,
@@ -402,20 +422,36 @@ pub fn choose_suggestion(app: &mut App, which: Writing) -> Task<Message> {
             let Some((at, name)) = app.composer.suggest.emoji_word.take() else {
                 return Task::none();
             };
-            let chosen = app.composer.suggest.emoji
-                [app.composer.suggest.lit(app.composer.suggest.emoji.len())]
-            .clone();
-            app.composer.suggest.emoji.clear();
-            app.composer.suggest.emoji_pictures.clear();
+            let suggest = &mut app.composer.suggest;
+            let lit = suggest.lit(suggest.emoji.len() + suggest.stickers.len());
+            let chosen = suggest.emoji.get(lit).cloned();
+            // A sticker past the emoji goes at once, as Discord's
+            // autocomplete sends it, and its word leaves the draft.
+            let sticker = suggest
+                .stickers
+                .get(lit.wrapping_sub(suggest.emoji.len()))
+                .map(|sticker| sticker.id.clone());
+            suggest.emoji.clear();
+            suggest.emoji_pictures.clear();
+            suggest.stickers.clear();
             let end = at + 1 + name.len();
             if text.get(at..end) != Some(format!(":{name}").as_str()) {
                 return Task::none();
             }
-            (
-                at,
-                end,
-                format!("{} ", crate::picker::emoji_text(app, &chosen.key)),
-            )
+            match (chosen, sticker) {
+                (Some(chosen), _) => (
+                    at,
+                    end,
+                    format!("{} ", crate::picker::emoji_text(app, &chosen.key)),
+                ),
+                (None, Some(id)) => {
+                    let text = format!("{}{}", &text[..at], &text[end..]);
+                    crate::composer::replace_text(app, which, text, at);
+                    app.client.dispatch(Action::SendSuggestedSticker(id));
+                    return app.sync();
+                }
+                (None, None) => return Task::none(),
+            }
         }
         None => return Task::none(),
     };
@@ -437,14 +473,16 @@ pub fn suggestion_pictures(app: &App) -> Vec<String> {
             );
         }
         Some(Shown::Times) => {}
-        Some(Shown::Emoji) => urls.extend(
-            app.composer
-                .suggest
-                .emoji_pictures
-                .iter()
-                .flatten()
-                .cloned(),
-        ),
+        Some(Shown::Emoji) => {
+            let suggest = &app.composer.suggest;
+            urls.extend(suggest.emoji_pictures.iter().flatten().cloned());
+            urls.extend(
+                suggest
+                    .stickers
+                    .iter()
+                    .map(|sticker| sticker.picture.clone()),
+            );
+        }
         None => {}
     }
     urls
@@ -617,11 +655,17 @@ pub fn suggestions_view<'a>(
                 .as_ref()
                 .map(|(_, name)| name.as_str())
                 .unwrap_or_default();
-            list = list.push(heading(
-                theme,
-                backcord_iced_kit::i18n::t(format!("EMOJI MATCHING :{query}")),
-            ));
-            let lit = ctx.composer.suggest.lit(ctx.composer.suggest.emoji.len());
+            let emoji_count = ctx.composer.suggest.emoji.len();
+            if emoji_count > 0 {
+                list = list.push(heading(
+                    theme,
+                    backcord_iced_kit::i18n::t(format!("EMOJI MATCHING :{query}")),
+                ));
+            }
+            let lit = ctx
+                .composer
+                .suggest
+                .lit(emoji_count + ctx.composer.suggest.stickers.len());
             let pictures = &ctx.composer.suggest.emoji_pictures;
             for (index, found) in ctx.composer.suggest.emoji.iter().enumerate() {
                 // An animated one plays, as in Discord's suggestions.
@@ -660,6 +704,35 @@ pub fn suggestions_view<'a>(
                     index == lit,
                 ));
             }
+            let stickers = &ctx.composer.suggest.stickers;
+            if !stickers.is_empty() {
+                list = list.push(heading(
+                    theme,
+                    backcord_iced_kit::i18n::t(format!("STICKERS MATCHING {query}")),
+                ));
+            }
+            for (at, sticker) in stickers.iter().enumerate() {
+                let index = emoji_count + at;
+                let face = match ctx.picture(&sticker.picture, STICKER, STICKER, false) {
+                    Some(handle) => Pic::square(handle, STICKER as f32).into(),
+                    None => {
+                        Element::from(Space::new().width(STICKER as f32).height(STICKER as f32))
+                    }
+                };
+                list = list.push(suggestion_row(
+                    ctx,
+                    index,
+                    row![
+                        face,
+                        text(sticker.name.clone())
+                            .size(14)
+                            .font(SEMIBOLD)
+                            .color(theme.text)
+                            .wrapping(text::Wrapping::None),
+                    ],
+                    index == lit,
+                ));
+            }
         }
     }
     let (ground, edge) = (theme.raised, theme.edge);
@@ -689,7 +762,8 @@ fn shown_suggestions<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Shown<'a>> {
     if suggest.time_word.is_some() {
         return Some(Shown::Times);
     }
-    (suggest.emoji_word.is_some() && !suggest.emoji.is_empty()).then_some(Shown::Emoji)
+    (suggest.emoji_word.is_some() && !(suggest.emoji.is_empty() && suggest.stickers.is_empty()))
+        .then_some(Shown::Emoji)
 }
 
 fn mention_row<'a>(

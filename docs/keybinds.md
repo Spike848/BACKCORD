@@ -44,7 +44,8 @@ the rest down here the same way while they're heard. Without the
 permission, Push to Talk (Priority) talks as push to talk does.
 
 In the window, Ctrl+Shift+Alt+V shows the call this account is in, as
-Discord's Jump to Current Call.
+Discord's Jump to Current Call, and Alt+R records a voice message, as
+Discord's Record Voice Message ([writing](client/writing.md#voice-messages)).
 
 Settings → Voice & video records the push-to-talk keybind, as Discord's page
 does: it's watched beside the page's (see

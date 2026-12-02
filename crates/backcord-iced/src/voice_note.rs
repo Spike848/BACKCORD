@@ -4,6 +4,8 @@
 //! and Cancel. Stopped, the recording waits there to play once first, to
 //! send, or to throw away. It's written to `voice-message.ogg` in a folder
 //! of its own in the system's temporary folder, which sending uploads.
+//! Alt+R, Discord's Record Voice Message keybind, starts a recording where
+//! the button would, and stops one going.
 
 use std::{path::PathBuf, time::Duration};
 
@@ -73,6 +75,8 @@ pub enum Event {
     Play,
     Send,
     Tick,
+    /// Alt+R: start recording, or stop the recording going.
+    Shortcut,
 }
 
 fn message(event: Event) -> Message {
@@ -91,6 +95,20 @@ fn voice_room(state: &backcord_core::application::AppState) -> Option<&str> {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
+        Event::Shortcut => {
+            if !crate::signin::workspace(app) || app.win.settings.is_open() {
+                return Task::none();
+            }
+            match &app.composer.voice {
+                None => update(app, Event::Start),
+                Some(VoiceNote::Recording { room, .. })
+                    if app.client.state().selected.as_deref() == Some(room.as_str()) =>
+                {
+                    update(app, Event::Stop)
+                }
+                Some(_) => Task::none(),
+            }
+        }
         Event::Start => {
             let Some(room) = voice_room(app.client.state()).map(str::to_owned) else {
                 return Task::none();
@@ -213,10 +231,43 @@ fn throw_away(path: &std::path::Path) {
     }
 }
 
-/// The ticks while recording.
-pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    matches!(app.composer.voice, Some(VoiceNote::Recording { .. }))
-        .then(|| iced::time::every(TICK).map(|_| message(Event::Tick)))
+/// Alt+R wherever the keys are, and the ticks while recording.
+pub fn subscription(app: &App) -> Vec<Subscription<Message>> {
+    let keys = iced::event::listen_with(|event, _, _| match event {
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key,
+            physical_key,
+            modifiers,
+            repeat: false,
+            ..
+        }) if is_record_key(&key, physical_key, modifiers) => Some(message(Event::Shortcut)),
+        _ => None,
+    });
+    let mut subscriptions = vec![keys];
+    if matches!(app.composer.voice, Some(VoiceNote::Recording { .. })) {
+        subscriptions.push(iced::time::every(TICK).map(|_| message(Event::Tick)));
+    }
+    subscriptions
+}
+
+/// Discord's Record Voice Message keybind: Alt+R, by the letter, or by
+/// the key in its place where the layout has no Latin letters.
+fn is_record_key(
+    key: &iced::keyboard::Key,
+    physical: iced::keyboard::key::Physical,
+    modifiers: iced::keyboard::Modifiers,
+) -> bool {
+    use iced::keyboard::{Key, key};
+    modifiers.alt()
+        && !modifiers.control()
+        && !modifiers.shift()
+        && !modifiers.logo()
+        && match key {
+            Key::Character(letter) if letter.chars().all(|c| c.is_ascii_alphabetic()) => {
+                letter.eq_ignore_ascii_case("r")
+            }
+            _ => physical == key::Physical::Code(key::Code::KeyR),
+        }
 }
 
 /// The microphone button, where this account may send voice messages and
@@ -363,4 +414,27 @@ pub fn bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             .align_y(Alignment::Center)
             .into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::keyboard::{Key, Modifiers, key};
+
+    #[test]
+    fn alt_r_alone_records() {
+        let r = |text: &str| Key::Character(text.into());
+        let code = key::Physical::Code(key::Code::KeyR);
+        assert!(super::is_record_key(&r("r"), code, Modifiers::ALT));
+        assert!(super::is_record_key(&r("R"), code, Modifiers::ALT));
+        // Cyrillic's к sits where R is.
+        assert!(super::is_record_key(&r("к"), code, Modifiers::ALT));
+        assert!(!super::is_record_key(&r("r"), code, Modifiers::empty()));
+        assert!(!super::is_record_key(
+            &r("r"),
+            code,
+            Modifiers::ALT | Modifiers::CTRL
+        ));
+        let t = key::Physical::Code(key::Code::KeyT);
+        assert!(!super::is_record_key(&r("t"), t, Modifiers::ALT));
+    }
 }

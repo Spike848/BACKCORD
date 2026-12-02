@@ -1682,8 +1682,24 @@ pub(super) fn command(
         });
         return None;
     }
-    if let Command::Discord(DiscordCommand::Inbox { mentions, rooms }) = command {
-        inbox(mentions, rooms, discord, events);
+    if let Command::Discord(DiscordCommand::Inbox {
+        mentions,
+        rooms,
+        filter,
+    }) = command
+    {
+        inbox(mentions, rooms, filter, discord, events);
+        return None;
+    }
+    if let Command::Discord(DiscordCommand::DeleteRecentMention { message }) = command {
+        if let Ok(discord) = discord {
+            let discord = discord.clone();
+            tokio::spawn(async move {
+                if let Err(error) = discord.delete_recent_mention(&message).await {
+                    tracing::warn!(%error, "could not take a mention off the inbox");
+                }
+            });
+        }
         return None;
     }
     if let Command::Discord(
@@ -2647,6 +2663,7 @@ const INBOX_EACH: usize = 5;
 fn inbox(
     mentions: bool,
     rooms: Vec<(String, Option<String>)>,
+    filter: crate::chat::MentionFilter,
     discord: Result<&Discord, &str>,
     events: &UnboundedSender<Event>,
 ) {
@@ -2655,6 +2672,7 @@ fn inbox(
         Err(why) => {
             let _ = events.send(Event::Inbox {
                 mentions,
+                filter,
                 result: Err(why.into()),
             });
             return;
@@ -2664,7 +2682,7 @@ fn inbox(
     tokio::spawn(async move {
         let result = if mentions {
             discord
-                .recent_mentions()
+                .recent_mentions(filter.everyone, filter.roles, filter.server.as_deref())
                 .await
                 .map(|found| {
                     found
@@ -2716,7 +2734,11 @@ fn inbox(
         if let Err(error) = &result {
             tracing::warn!(%error, "could not load the inbox");
         }
-        let _ = events.send(Event::Inbox { mentions, result });
+        let _ = events.send(Event::Inbox {
+            mentions,
+            filter,
+            result,
+        });
     });
 }
 

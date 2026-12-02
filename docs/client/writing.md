@@ -94,7 +94,10 @@ messages' player (`Action::PlayRecording`, the item
 `chat::recorded_item`), with its waveform filling as it plays, to delete,
 or to send (`Action::SendVoiceMessage`); see
 [messages](../discord/messages.md). A microphone that won't open says so
-there instead.
+there instead. Alt+R, Discord's Record Voice Message keybind, wherever the
+keys are in the window (not over Settings), starts a recording where the
+button shows, and stops the one going in the open conversation; a field
+types nothing for Alt with a letter alone, outside macOS.
 
 A message of one's own is edited in its row (`edit.rs`), tinted with
 Discord's edit tint: the text becomes a field of its own there, with the
@@ -107,7 +110,15 @@ Escape cancels.
 Over the field typed in last (`suggest.rs`), an `@` or `#` word suggests
 the people, roles and channels the core finds, and a `:name` word of two
 letters or more the emoji whose names hold it, a server's own first
-(`backcord_core::emoji`), and a `<t:` word Discord's timestamp formats
+(`backcord_core::emoji`), and in the composer, once Chat's "Show stickers
+in autocomplete results" is on (Discord's
+`include_stickers_in_autocomplete`, off unless set, kept in the account's
+settings), up to four stickers under "Stickers matching" the word, those
+whose names start with it first (`Application::sticker_suggestions`): the
+open server's, another server's with Nitro where external stickers are
+allowed, and Discord's packs, Lottie ones left out. Taking a sticker sends
+it at once and takes the word out of the draft
+(`Action::SendSuggestedSticker`). A `<t:` word Discord's timestamp formats
 ("Time formats", or "Time formats for" the seconds typed after it): Short
 and Long Time, Short and Long Date, Short and Long Date/Time and Relative
 Time, each shown as it will read, for the seconds typed or now. Taking one

@@ -949,14 +949,31 @@ impl Api {
         self.json(self.request(Method::GET, &path)).await
     }
 
-    /// The latest messages that mention this account, its roles or
-    /// everyone, newest first, as Discord's inbox lists them.
-    pub async fn recent_mentions(&self) -> Result<Vec<Value>> {
-        let path = "/users/@me/mentions?limit=25&roles=true&everyone=true";
-        match self.json(self.request(Method::GET, path)).await? {
+    /// The latest messages that mention this account, newest first, as
+    /// Discord's inbox lists them: with its roles' mentions and
+    /// `@everyone` and `@here` as `roles` and `everyone` say, and only
+    /// those of `guild` when one is given.
+    pub async fn recent_mentions(
+        &self,
+        everyone: bool,
+        roles: bool,
+        guild: Option<&str>,
+    ) -> Result<Vec<Value>> {
+        let mut path = format!("/users/@me/mentions?limit=25&roles={roles}&everyone={everyone}");
+        if let Some(guild) = guild {
+            let _ = write!(path, "&guild_id={}", encode(guild));
+        }
+        match self.json(self.request(Method::GET, &path)).await? {
             Value::Array(messages) => Ok(messages),
             _ => bail!("could not understand Discord's answer"),
         }
+    }
+
+    /// Takes a message off this account's recent mentions, as the inbox's
+    /// Mentions does when it's marked read.
+    pub async fn delete_recent_mention(&self, message: &str) -> Result<()> {
+        let path = format!("/users/@me/mentions/{}", encode(message));
+        self.empty(self.request(Method::DELETE, &path)).await
     }
 
     /// Up to [`PAGE`] messages of a channel, newest first, as [`Span`] says.
