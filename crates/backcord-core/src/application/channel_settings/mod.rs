@@ -10,7 +10,7 @@
 use super::*;
 use crate::chat::{
     ChannelKind, ChannelOverwrite, ChannelSettings, OverwriteChange, Permission, RoleMember,
-    VoiceRegion,
+    ServerInvite, VoiceRegion, Webhook,
 };
 
 mod overwrites;
@@ -37,6 +37,10 @@ pub enum ChannelSection {
     #[default]
     Overview,
     Permissions,
+    /// The channel's invites, each revoked with its X.
+    Invites,
+    /// Its webhooks, as Discord's Integrations lists them.
+    Integrations,
 }
 
 /// A Discord channel's or category's settings, while they're open.
@@ -57,6 +61,10 @@ pub struct ChannelSettingsScreen {
     pub voice: bool,
     /// The voice regions Region Override offers, once Discord names them.
     pub regions: Vec<VoiceRegion>,
+    /// Invites' list, once Discord sent it, and Integrations' webhooks,
+    /// once opened.
+    pub invites: Option<Vec<ServerInvite>>,
+    pub webhooks: Option<WebhooksPage>,
     /// Discord is taking a change.
     pub saving: bool,
     pub error: Option<String>,
@@ -109,6 +117,10 @@ pub enum ChannelInput {
     /// Delete Channel, last in the sidebar: closes the settings and asks
     /// to delete the channel, as Discord's does.
     Delete,
+    /// Revokes one of Invites' invites, by its code.
+    Revoke(String),
+    /// Something done in Integrations' webhooks.
+    Webhook(WebhookInput),
 }
 
 impl ChannelSettingsScreen {
@@ -182,6 +194,15 @@ impl Application {
         if self.may(room, Permission::ManageRoles) {
             sections.push(ChannelSection::Permissions);
         }
+        // A category has no invites or webhooks of its own; webhooks post
+        // in a text channel.
+        let kind = self.channel_kind(room);
+        if kind != ChannelKind::Category && self.may(room, Permission::ManageChannels) {
+            sections.push(ChannelSection::Invites);
+        }
+        if kind == ChannelKind::Text && self.may(room, Permission::ManageWebhooks) {
+            sections.push(ChannelSection::Integrations);
+        }
         sections
     }
 
@@ -213,6 +234,8 @@ impl Application {
             permissions: Overwrites::new(original, self.everyone_of(&room)),
             voice,
             regions: vec![],
+            invites: None,
+            webhooks: None,
             saving: false,
             error: None,
             nudge: 0,
@@ -519,6 +542,62 @@ impl Application {
         own == theirs
     }
 
+    /// Discord listed the channel's invites, after a revoke if one was
+    /// asked; Invites shows them, by their inviter's username as Discord's
+    /// list orders them, or why not.
+    pub(super) fn channel_invites_loaded(
+        &mut self,
+        room: &str,
+        result: Result<Vec<ServerInvite>, String>,
+    ) {
+        let Some(screen) = self
+            .state
+            .channel_settings
+            .as_mut()
+            .filter(|screen| screen.room == room)
+        else {
+            return;
+        };
+        match result {
+            Ok(mut invites) => {
+                invites.sort_by_cached_key(|invite| {
+                    invite
+                        .inviter
+                        .as_ref()
+                        .map(|inviter| inviter.name.to_lowercase())
+                        .unwrap_or_default()
+                });
+                screen.invites = Some(invites);
+                screen.error = None;
+            }
+            Err(error) => {
+                screen.invites.get_or_insert_with(Vec::new);
+                screen.error = Some(error);
+            }
+        }
+    }
+
+    /// Discord listed the channel's webhooks, after a change if one was
+    /// asked; Integrations shows them, or why not.
+    pub(super) fn channel_webhooks_loaded(
+        &mut self,
+        room: &str,
+        result: Result<Vec<Webhook>, String>,
+    ) {
+        let Some(screen) = self
+            .state
+            .channel_settings
+            .as_mut()
+            .filter(|screen| screen.room == room)
+        else {
+            return;
+        };
+        screen
+            .webhooks
+            .get_or_insert_with(WebhooksPage::default)
+            .loaded(result);
+    }
+
     pub(super) fn channel_input(&mut self, input: ChannelInput) -> Vec<Effect> {
         let Some(room) = self
             .state
@@ -591,6 +670,58 @@ impl Application {
                 }
                 screen.section = section;
                 screen.error = None;
+                // Invites and Integrations list what Discord has as they open.
+                match section {
+                    ChannelSection::Invites => {
+                        screen.invites = None;
+                        return vec![Effect::Backend(Command::Discord(
+                            DiscordCommand::ChannelInvites { room, revoke: None },
+                        ))];
+                    }
+                    ChannelSection::Integrations => {
+                        screen.webhooks = None;
+                        return vec![Effect::Backend(Command::Discord(
+                            DiscordCommand::ChannelWebhooks { room, action: None },
+                        ))];
+                    }
+                    _ => {}
+                }
+            }
+            ChannelInput::Revoke(code) => {
+                let listed = screen
+                    .invites
+                    .as_ref()
+                    .is_some_and(|invites| invites.iter().any(|invite| invite.code == code));
+                if !listed || !sections.contains(&ChannelSection::Invites) {
+                    return vec![];
+                }
+                screen.error = None;
+                return vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::ChannelInvites {
+                        room,
+                        revoke: Some(code),
+                    },
+                ))];
+            }
+            ChannelInput::Webhook(input) => {
+                let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
+                let Some(page) = screen
+                    .webhooks
+                    .as_mut()
+                    .filter(|_| sections.contains(&ChannelSection::Integrations))
+                else {
+                    return vec![];
+                };
+                return page
+                    .input(input, channel)
+                    .map(|action| {
+                        Effect::Backend(Command::Discord(DiscordCommand::ChannelWebhooks {
+                            room,
+                            action: Some(action),
+                        }))
+                    })
+                    .into_iter()
+                    .collect();
             }
             ChannelInput::Name(text) => {
                 if let Some((_, draft)) = &mut screen.overview {

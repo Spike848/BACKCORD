@@ -37,6 +37,7 @@ mod events;
 mod explore;
 mod membership;
 mod new_server;
+mod notifications;
 
 /// The dialogs' widths: the invite's and the channel's, and Join a
 /// Server's.
@@ -79,15 +80,18 @@ pub struct Dialogs {
     explore_shown: bool,
     /// Follow's open list: its server's (false) or its channel's (true).
     follow_open: Option<bool>,
-    /// Whether the event form's Event Frequency is open.
+    /// Whether the event form's Event Frequency is open, and Notification
+    /// Settings' list of channels to add.
     frequency: bool,
+    notify_pick: bool,
 }
 
 struct InviteChoice {
     age: usize,
     uses: usize,
-    /// Grant temporary membership.
+    /// Grant temporary membership, and Invite a Guest.
     temporary: bool,
+    guest: bool,
     copied: Option<String>,
     /// What's typed in its search, and whether it shows the choices for a
     /// new link rather than the people.
@@ -105,6 +109,7 @@ pub enum Event {
     InviteAge(usize),
     InviteUses(usize),
     InviteTemporary,
+    InviteGuest,
     InviteSearch(String),
     /// Edit invite link, or Cancel back from its choices.
     EditInvite,
@@ -180,6 +185,13 @@ pub enum Event {
     /// The question about a channel that can't be dragged: Unpin Channel
     /// or Take Me There (true), or closing it.
     Reorder(bool),
+    /// Notification Settings: a change to the server or one of its
+    /// channels or categories, by its server or room id; the list of
+    /// channels to add opening or closing; one added, by room id; closing.
+    Notify(String, backcord_core::chat::NotificationChange),
+    NotifyPick,
+    NotifyAdd(String),
+    CloseNotify,
 }
 
 fn message(event: Event) -> Message {
@@ -208,6 +220,7 @@ pub fn is_open(state: &AppState) -> bool {
         || state.publish.is_some()
         || state.follow.is_some()
         || state.reorder_ask.is_some()
+        || state.notification_settings.is_some()
 }
 
 /// The pictures the dialogs show: the server an invite is to, and the
@@ -281,6 +294,7 @@ impl Dialogs {
                     age: index(&INVITE_AGES, invite.max_age),
                     uses: index(&INVITE_USES, invite.max_uses),
                     temporary: invite.temporary,
+                    guest: invite.guest,
                     copied: None,
                     search: String::new(),
                     editing: false,
@@ -351,6 +365,12 @@ impl Dialogs {
                 }
                 return Task::none();
             }
+            Event::InviteGuest => {
+                if let Some(invite) = &mut local.invite {
+                    invite.guest = !invite.guest;
+                }
+                return Task::none();
+            }
             Event::Copy(link) => {
                 if let Some(invite) = &mut local.invite {
                     invite.copied = Some(link.clone());
@@ -379,6 +399,7 @@ impl Dialogs {
                     max_age: INVITE_AGES[invite.age],
                     max_uses: INVITE_USES[invite.uses],
                     temporary: invite.temporary,
+                    guest: invite.guest,
                 }
             }
             Event::CloseInvite => Action::CloseInvite,
@@ -513,6 +534,29 @@ impl Dialogs {
                 }
             }
             Event::Reorder(go) => Action::AnswerReorder(go),
+            Event::Notify(place, change) => Action::ChangeNotifications { place, change },
+            Event::NotifyPick => {
+                local.notify_pick = !local.notify_pick;
+                return Task::none();
+            }
+            // Added, it takes the level it follows as its own, as Discord's
+            // dialog adds it.
+            Event::NotifyAdd(room) => {
+                local.notify_pick = false;
+                let Some(settings) = cx.client.app.notifications(&room) else {
+                    return Task::none();
+                };
+                Action::ChangeNotifications {
+                    place: room,
+                    change: backcord_core::chat::NotificationChange::Level(Some(
+                        settings.level.unwrap_or(settings.inherited),
+                    )),
+                }
+            }
+            Event::CloseNotify => {
+                local.notify_pick = false;
+                Action::CloseNotificationSettings
+            }
             Event::Follow(action) => {
                 local.follow_open = None;
                 Action::Follow(action)
@@ -576,6 +620,8 @@ impl Dialogs {
             )
         } else if state.reorder_ask.is_some() {
             (Event::Reorder(false), Some(Event::Reorder(true)))
+        } else if state.notification_settings.is_some() {
+            (Event::CloseNotify, None)
         } else if state.publish.is_some() {
             (
                 Event::Publish(PublishAction::Cancel),
@@ -649,6 +695,9 @@ impl<'a> View<'a> {
         }
         if state.reorder_ask.is_some() {
             return self.reorder_view();
+        }
+        if state.notification_settings.is_some() {
+            return self.notifications_view();
         }
         if state.publish.is_some() {
             return self.publish_view();
@@ -914,6 +963,20 @@ impl<'a> View<'a> {
             ))
             .view(self.cx.look),
         ];
+        // Phoenix's Invite a Guest, for a voice channel alone.
+        if invite.voice {
+            body.push(
+                form::switch(
+                    tr("Invite a Guest"),
+                    choice.guest,
+                    Some(message(Event::InviteGuest)),
+                )
+                .description(tr(
+                    "Guests are automatically kicked when they leave the voice channel. They cannot see other channels in the server.",
+                ))
+                .view(self.cx.look),
+            );
+        }
         if let Some(error) = &invite.error {
             body.push(form::note_in(
                 backcord_iced_kit::i18n::t(error),

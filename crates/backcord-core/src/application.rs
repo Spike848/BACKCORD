@@ -50,6 +50,7 @@ mod message_asks;
 mod messages;
 mod mfa;
 mod new_post;
+mod notification_settings;
 mod oauth;
 mod permissions_viewer;
 mod picks;
@@ -113,6 +114,7 @@ pub use new_post::{NewPost, POST_TAGS, POST_TITLE_LIMIT};
 pub use new_server::{
     NewServerAction, NewServerDialog, NewServerStep, SERVER_NAME_LIMIT, SERVER_TEMPLATES,
 };
+pub use notification_settings::NotificationPlace;
 pub use oauth::OAuthDialog;
 pub use permissions_viewer::{
     PermissionRow, PermissionSource, PermissionsGroup, PermissionsOf, PermissionsView,
@@ -669,6 +671,9 @@ pub struct AppState {
     /// Asks about a channel that can't be dragged, as Discord's client
     /// does for a pinned one or while only the channels followed show.
     pub reorder_ask: Option<ReorderAsk>,
+    /// The Discord server, by its server id, whose Notification Settings
+    /// are open.
+    pub notification_settings: Option<String>,
     /// The Discord server viewed as some of its roles, from a role's menu
     /// on Roles, until the bar's Back to Roles Settings.
     pub view_as: Option<ViewAs>,
@@ -1251,6 +1256,7 @@ impl AppState {
             || self.chat_export.is_some()
             || self.move_sync.is_some()
             || self.reorder_ask.is_some()
+            || self.notification_settings.is_some()
             || self.profile_editor.is_some()
             || self.server_settings.is_some()
             || self.channel_settings.is_some()
@@ -2496,6 +2502,10 @@ pub enum Action {
     /// Take Me There.
     AskReorder(String),
     AnswerReorder(bool),
+    /// Open a Discord server's Notification Settings, by its server id, or
+    /// close them.
+    OpenNotificationSettings(String),
+    CloseNotificationSettings,
     /// Stop viewing a Discord server as some of its roles and go back to
     /// Roles in its settings.
     StopViewingAs,
@@ -2522,12 +2532,14 @@ pub enum Action {
     /// Open the invite dialog of a Discord server, by its server id, or of
     /// a channel, by its room id, which makes a link at once; make another
     /// that lasts `max_age` seconds, 0 for good, and works `max_uses`
-    /// times, 0 for any number; or close it.
+    /// times, 0 for any number, `guest` only to a voice channel (Invite a
+    /// Guest); or close it.
     OpenInvite(String),
     MakeInvite {
         max_age: u32,
         max_uses: u32,
         temporary: bool,
+        guest: bool,
     },
     CloseInvite,
     /// Send a Discord user an invite to a server, by its server id, from
@@ -4859,6 +4871,11 @@ impl Application {
             Action::AnswerMoveSync(sync) => self.answer_move_sync(sync),
             Action::AskReorder(room) => self.ask_reorder(room),
             Action::AnswerReorder(go) => self.answer_reorder(go),
+            Action::OpenNotificationSettings(server) => self.open_notification_settings(server),
+            Action::CloseNotificationSettings => {
+                self.state.notification_settings = None;
+                vec![]
+            }
             Action::StopViewingAs => self.stop_viewing_as(),
             Action::FollowChannel { room, follow } => self.follow_channel(room, follow),
             Action::ShowAllChannels { server, show } => self.show_all_channels(server, show),
@@ -4872,7 +4889,8 @@ impl Application {
                 max_age,
                 max_uses,
                 temporary,
-            } => self.make_invite(max_age, max_uses, temporary),
+                guest,
+            } => self.make_invite(max_age, max_uses, temporary, guest),
             Action::CloseInvite => {
                 self.state.invite = None;
                 vec![]
@@ -6146,6 +6164,12 @@ impl Application {
             } => return self.pruned(server, days, roles, prune, result),
             Event::InvitesLoaded { server, result } => self.invites_loaded(server, result),
             Event::WebhooksLoaded { server, result } => self.webhooks_loaded(server, result),
+            Event::ChannelInvitesLoaded { room, result } => {
+                self.channel_invites_loaded(&room, result);
+            }
+            Event::ChannelWebhooksLoaded { room, result } => {
+                self.channel_webhooks_loaded(&room, result);
+            }
             Event::SoundsLoaded { server, result } => self.sounds_loaded(server, result),
             Event::ApplicationsLoaded {
                 server,

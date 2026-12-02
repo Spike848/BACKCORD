@@ -78,6 +78,9 @@ impl NewPoll {
 
 /// The message flag of `@silent`: no push or desktop notifications.
 const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
+/// An invite's flag that lets whoever takes it only into its voice
+/// channel, for as long as they stay: Discord's `IS_GUEST_INVITE`.
+const GUEST_INVITE: u64 = 1;
 const IS_VOICE_MESSAGE: u64 = 1 << 13;
 /// The type of a message reference that forwards the message, rather than
 /// replying to it.
@@ -2356,6 +2359,13 @@ impl Api {
         self.json(self.request(Method::GET, &path)).await
     }
 
+    /// A channel's invites, as Invites in its settings lists them; it takes
+    /// Manage Channels there.
+    pub async fn channel_invites(&self, channel: &str) -> Result<Value> {
+        let path = format!("/channels/{channel}/invites");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// Revokes an invite, as Invites' X does.
     pub async fn revoke_invite(&self, code: &str) -> Result<()> {
         let path = format!("/invites/{}", encode(code));
@@ -2644,6 +2654,13 @@ impl Api {
         self.json(self.request(Method::GET, &path)).await
     }
 
+    /// A channel's webhooks, as Integrations in its settings lists them;
+    /// takes Manage Webhooks there.
+    pub async fn channel_webhooks(&self, channel: &str) -> Result<Value> {
+        let path = format!("/channels/{channel}/webhooks");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// Makes a webhook posting in a channel, as New Webhook does.
     pub async fn create_webhook(&self, channel: &str, name: &str) -> Result<Value> {
         let path = format!("/channels/{channel}/webhooks");
@@ -2762,16 +2779,21 @@ impl Api {
     /// Makes an invite to a server's channel that lasts `max_age` seconds,
     /// 0 for good, and works `max_uses` times, 0 for any number, as
     /// Discord's invite dialog asks, `temporary` granting only temporary
-    /// membership; its code.
+    /// membership, and `guest` only a visit to a voice channel (Discord's
+    /// `IS_GUEST_INVITE` flag); its code.
     pub async fn create_invite(
         &self,
         channel: &str,
         max_age: u32,
         max_uses: u32,
         temporary: bool,
+        guest: bool,
     ) -> Result<String> {
         let path = format!("/channels/{channel}/invites");
-        let body = json!({"max_age": max_age, "max_uses": max_uses, "temporary": temporary});
+        let mut body = json!({"max_age": max_age, "max_uses": max_uses, "temporary": temporary});
+        if guest {
+            body["flags"] = json!(GUEST_INVITE);
+        }
         self.invite(with_json(self.request(Method::POST, &path), &body))
             .await
     }

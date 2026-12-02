@@ -134,6 +134,46 @@ fn discord_servers_and_channels_say_how_they_notify() {
 
 #[test]
 #[cfg(feature = "discord")]
+fn notification_settings_list_a_servers_channels_under_their_categories() {
+    let mut app = discord_server();
+    let places = app.notification_places("discord:10");
+    let at = |room: &str| {
+        places
+            .iter()
+            .position(|place| place.room == room)
+            .unwrap_or_else(|| panic!("no {room}"))
+    };
+    let category = &places[at("discord:10:4")];
+    assert!(category.category && category.overridden && category.channels > 0);
+    assert!(places[at("discord:10:12")].overridden, "muted, Nothing");
+    assert!(!places[at("discord:10:11")].overridden);
+    // Each channel in a category comes after it, named by it.
+    for place in places.iter().filter(|place| place.under.is_some()) {
+        let parent = places
+            .iter()
+            .position(|other| other.category && Some(&other.name) == place.under.as_ref())
+            .expect("its category listed");
+        assert!(parent < at(&place.room), "{}", place.room);
+    }
+    assert!(app.notification_places("discord:20").is_empty());
+
+    app.dispatch(Action::OpenNotificationSettings("discord:10".into()));
+    assert_eq!(
+        app.state.notification_settings.as_deref(),
+        Some("discord:10")
+    );
+    assert!(app.state.dialog_open());
+    app.dispatch(Action::CloseNotificationSettings);
+    assert!(app.state.notification_settings.is_none());
+    app.dispatch(Action::OpenNotificationSettings("discord:10:11".into()));
+    assert!(
+        app.state.notification_settings.is_none(),
+        "a channel has none"
+    );
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn discord_notification_changes_go_to_servers_and_channels() {
     use chat::{Muting, NotificationChange};
     let mut app = discord_server();
@@ -146,7 +186,7 @@ fn discord_notification_changes_go_to_servers_and_channels() {
     let mute = NotificationChange::Mute(Muting::Minutes(15));
     assert!(matches!(
         change("discord:10", mute).as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::Notifications { place, change }))]
+        [Effect::Backend(Command::Discord(DiscordCommand::Notifications { place, change, flags: None }))]
             if place == "discord:10" && *change == mute
     ));
     assert_eq!(
@@ -166,6 +206,36 @@ fn discord_notification_changes_go_to_servers_and_channels() {
         "a DM mutes from its menu"
     );
     assert!(change("!room:example.org", mute).is_empty());
+    // "@mentions + Unreads" writes Only @mentions with the unread flag, any
+    // other level without it; the server's other switches are its own, and
+    // only a channel's override is taken off.
+    let flags = |effects: Vec<Effect>| match effects.as_slice() {
+        [Effect::Backend(Command::Discord(DiscordCommand::Notifications { flags, .. }))] => *flags,
+        _ => panic!("expected one notification change, got {}", effects.len()),
+    };
+    let hybrid = NotificationChange::Level(Some(chat::NotifyLevel::Hybrid));
+    assert_eq!(flags(change("discord:10", hybrid)), Some(1 << 11));
+    assert_eq!(flags(change("discord:10:11", hybrid)), Some(1 << 10));
+    assert_eq!(
+        flags(change("discord:10:11", NotificationChange::Level(None))),
+        Some(0)
+    );
+    assert_eq!(
+        flags(change("discord:10:11", NotificationChange::Clear)),
+        Some(0)
+    );
+    assert!(change("discord:10", NotificationChange::Clear).is_empty());
+    for switch in [
+        NotificationChange::SuppressHighlights(true),
+        NotificationChange::MuteEvents(true),
+        NotificationChange::MobilePush(false),
+    ] {
+        assert_eq!(flags(change("discord:10", switch)), None);
+        assert!(
+            change("discord:10:11", switch).is_empty(),
+            "the server's own"
+        );
+    }
     app.apply(discord_event(backcord_discord::service::Snapshot {
         status: backcord_discord::service::Status::Connecting,
         ..Default::default()
@@ -581,7 +651,7 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
     let effects = app.dispatch(Action::OpenInvite("discord:10".into()));
     assert!(matches!(
         effects.as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::CreateInvite { room, max_age: 604_800, max_uses: 0, temporary: false }))]
+        [Effect::Backend(Command::Discord(DiscordCommand::CreateInvite { room, max_age: 604_800, max_uses: 0, temporary: false, guest: false }))]
             if room == "discord:10:12"
     ));
     let invite = app.state.invite.clone().unwrap();
@@ -595,6 +665,7 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
             max_age: 3600,
             max_uses: 5,
             temporary: true,
+            guest: false,
         })
         .is_empty(),
         "one link at a time"
@@ -620,6 +691,7 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
             max_age: 99,
             max_uses: 0,
             temporary: false,
+            guest: false,
         })
         .is_empty(),
         "only Discord's choices"
@@ -629,6 +701,7 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
             max_age: 3600,
             max_uses: 5,
             temporary: true,
+            guest: false,
         })
         .as_slice(),
         [Effect::Backend(Command::Discord(

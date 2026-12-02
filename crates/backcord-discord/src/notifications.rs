@@ -86,6 +86,26 @@ const OPT_IN_ENABLED: u64 = 1 << 12;
 /// A server's own flag that lists only the channels followed, which Discord's
 /// client calls turning off Show All Channels: `OPT_IN_CHANNELS_ON`.
 const OPT_IN_CHANNELS_ON: u64 = 1 << 14;
+/// A server's own flags that mark it unread on every message, or only on
+/// mentions; with neither, its unreads follow its level. Discord's
+/// `UNREADS_ALL_MESSAGES` and `UNREADS_ONLY_MENTIONS`: its client's
+/// "@mentions + Unreads" is Only @mentions with the first.
+const UNREADS_ALL_MESSAGES: u64 = 1 << 11;
+const UNREADS_ONLY_MENTIONS: u64 = 1 << 12;
+/// The same for a channel's or category's override.
+const CHANNEL_UNREADS_ONLY_MENTIONS: u64 = 1 << 9;
+const CHANNEL_UNREADS_ALL_MESSAGES: u64 = 1 << 10;
+/// `notify_highlights`'s values: Discord's highlights turned off or on.
+const HIGHLIGHTS_DISABLED: u64 = 1;
+const HIGHLIGHTS_ENABLED: u64 = 2;
+
+/// `flags` with unreads on every message for "@mentions + Unreads"
+/// (`hybrid`), or with neither unread flag, so that unreads follow the
+/// level; `all` and `only` are the flags' bits where they're kept.
+fn unread_flags(flags: u64, hybrid: bool, all: u64, only: u64) -> u64 {
+    let flags = flags & !(all | only);
+    if hybrid { flags | all } else { flags }
+}
 
 /// A channel's or category's own settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -114,6 +134,29 @@ impl Override {
         }
     }
 
+    /// Whether it's set to "@mentions + Unreads": Only @mentions, and
+    /// unread on every message.
+    pub fn hybrid(&self) -> bool {
+        self.level == Some(Level::Mentions) && self.flags & CHANNEL_UNREADS_ALL_MESSAGES != 0
+    }
+
+    /// Its flags for a level chosen, "@mentions + Unreads" with `hybrid`;
+    /// see [`Change::Preset`].
+    pub fn preset_flags(&self, hybrid: bool) -> u64 {
+        unread_flags(
+            self.flags,
+            hybrid,
+            CHANNEL_UNREADS_ALL_MESSAGES,
+            CHANNEL_UNREADS_ONLY_MENTIONS,
+        )
+    }
+
+    /// Whether it has a level or a mute of its own, as Notification
+    /// Overrides lists it; flags alone, such as a pin, aren't one.
+    pub fn overrides(&self) -> bool {
+        self.level.is_some() || self.mute.muted
+    }
+
     /// Whether the channel list follows it, see [`OPT_IN_ENABLED`].
     pub fn followed(&self) -> bool {
         self.flags & OPT_IN_ENABLED != 0
@@ -132,7 +175,7 @@ impl Override {
 }
 
 /// This account's notification settings for one server, or its DMs.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Notifications {
     pub mute: Mute,
     /// None: the server's default, [`crate::ready::Server::default_level`].
@@ -148,6 +191,37 @@ pub struct Notifications {
     /// The server's own `flags`, such as [`OPT_IN_CHANNELS_ON`].
     #[serde(default)]
     pub flags: u64,
+    /// Discord's highlights from the server are turned off.
+    #[serde(default)]
+    pub suppress_highlights: bool,
+    /// New scheduled events don't notify.
+    #[serde(default)]
+    pub mute_events: bool,
+    /// Its notifications reach the phone too, as Discord has it unless
+    /// turned off.
+    #[serde(default = "on")]
+    pub mobile_push: bool,
+}
+
+fn on() -> bool {
+    true
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            mute: Mute::default(),
+            level: None,
+            suppress_everyone: false,
+            suppress_roles: false,
+            hide_muted_channels: false,
+            overrides: HashMap::new(),
+            flags: 0,
+            suppress_highlights: false,
+            mute_events: false,
+            mobile_push: true,
+        }
+    }
 }
 
 impl Notifications {
@@ -176,7 +250,35 @@ impl Notifications {
             hide_muted_channels: value["hide_muted_channels"].as_bool().unwrap_or(false),
             overrides,
             flags: value["flags"].as_u64().unwrap_or_default(),
+            suppress_highlights: value["notify_highlights"].as_u64() == Some(HIGHLIGHTS_DISABLED),
+            mute_events: value["mute_scheduled_events"].as_bool().unwrap_or(false),
+            mobile_push: value["mobile_push"].as_bool().unwrap_or(true),
         }
+    }
+
+    /// Whether the server is set to "@mentions + Unreads", see
+    /// [`Override::hybrid`].
+    pub fn hybrid(&self) -> bool {
+        self.level == Some(Level::Mentions) && self.flags & UNREADS_ALL_MESSAGES != 0
+    }
+
+    /// The server's flags for a level chosen, see [`Override::preset_flags`].
+    pub fn preset_flags(&self, hybrid: bool) -> u64 {
+        unread_flags(
+            self.flags,
+            hybrid,
+            UNREADS_ALL_MESSAGES,
+            UNREADS_ONLY_MENTIONS,
+        )
+    }
+
+    /// The channels and categories with a level or mute of their own, by
+    /// id, in no order: Notification Overrides' rows.
+    pub fn overridden(&self) -> impl Iterator<Item = (&str, &Override)> {
+        self.overrides
+            .iter()
+            .filter(|(_, channel)| channel.overrides())
+            .map(|(id, channel)| (id.as_str(), channel))
     }
 
     /// The settings a channel or category has of its own.
@@ -264,10 +366,26 @@ pub enum Change {
     },
     /// Which messages notify; none for the category's or server's default.
     Level(Option<Level>),
+    /// A level with the `flags` that go with it, as Discord's client sets
+    /// one of its presets: "@mentions + Unreads" is Only @mentions with
+    /// unreads on every message; see [`Override::preset_flags`].
+    Preset {
+        level: Option<Level>,
+        flags: u64,
+    },
+    /// A channel's or category's own settings taken off, as Notification
+    /// Overrides' X does: its level follows again and it's unmuted, with
+    /// `flags` keeping the rest, such as a pin.
+    Clear {
+        flags: u64,
+    },
     /// These are the server's alone.
     HideMutedChannels(bool),
     SuppressEveryone(bool),
     SuppressRoles(bool),
+    SuppressHighlights(bool),
+    MuteEvents(bool),
+    MobilePush(bool),
 }
 
 impl Change {
@@ -297,10 +415,40 @@ impl Change {
             Self::Level(level) => {
                 fields.insert("message_notifications".into(), Level::code(level).into());
             }
-            Self::HideMutedChannels(_) | Self::SuppressEveryone(_) | Self::SuppressRoles(_)
+            Self::Preset { level, flags } => {
+                fields.insert("message_notifications".into(), Level::code(level).into());
+                fields.insert("flags".into(), flags.into());
+            }
+            Self::Clear { .. } if channel.is_none() => return None,
+            Self::Clear { flags } => {
+                fields.insert("message_notifications".into(), Level::code(None).into());
+                fields.insert("muted".into(), false.into());
+                fields.insert("mute_config".into(), Value::Null);
+                fields.insert("flags".into(), flags.into());
+            }
+            Self::HideMutedChannels(_)
+            | Self::SuppressEveryone(_)
+            | Self::SuppressRoles(_)
+            | Self::SuppressHighlights(_)
+            | Self::MuteEvents(_)
+            | Self::MobilePush(_)
                 if channel.is_some() =>
             {
                 return None;
+            }
+            Self::SuppressHighlights(on) => {
+                let level = if on {
+                    HIGHLIGHTS_DISABLED
+                } else {
+                    HIGHLIGHTS_ENABLED
+                };
+                fields.insert("notify_highlights".into(), level.into());
+            }
+            Self::MuteEvents(on) => {
+                fields.insert("mute_scheduled_events".into(), on.into());
+            }
+            Self::MobilePush(on) => {
+                fields.insert("mobile_push".into(), on.into());
             }
             Self::HideMutedChannels(on) => {
                 fields.insert("hide_muted_channels".into(), on.into());
@@ -498,5 +646,60 @@ mod tests {
             Some(json!({"hide_muted_channels": true}))
         );
         assert_eq!(Change::SuppressRoles(true).body(Some("11")), None);
+    }
+
+    #[test]
+    fn reads_and_writes_the_servers_other_switches_and_presets() {
+        let settings = Notifications::read(&json!({
+            "guild_id": "10", "message_notifications": 1, "flags": (1 << 11) | (1 << 14),
+            "notify_highlights": 1, "mute_scheduled_events": true, "mobile_push": false,
+            "channel_overrides": [
+                {"channel_id": "4", "muted": false, "message_notifications": 1, "flags": (1 << 10) | (1 << 11)},
+                {"channel_id": "11", "muted": true, "message_notifications": 3, "flags": 0},
+                {"channel_id": "12", "muted": false, "message_notifications": 3, "flags": 2048},
+            ],
+        }));
+        assert!(settings.hybrid() && settings.of("4").hybrid());
+        assert!(settings.suppress_highlights && settings.mute_events && !settings.mobile_push);
+        assert!(Notifications::read(&json!({"guild_id": "10"})).mobile_push);
+        // Only @mentions takes the unread flag off, keeping the rest.
+        assert_eq!(settings.preset_flags(false), 1 << 14);
+        assert_eq!(settings.of("4").preset_flags(false), 1 << 11);
+        assert_eq!(settings.of("11").preset_flags(true), 1 << 10);
+        let mut listed: Vec<&str> = settings.overridden().map(|(id, _)| id).collect();
+        listed.sort_unstable();
+        assert_eq!(listed, ["11", "4"], "a pin alone isn't an override");
+        assert_eq!(
+            Change::Preset {
+                level: Some(Level::Mentions),
+                flags: 1024
+            }
+            .body(Some("11")),
+            Some(json!({"channel_overrides": {"11": {"message_notifications": 1, "flags": 1024}}}))
+        );
+        assert_eq!(
+            Change::Clear { flags: 2048 }.body(Some("4")),
+            Some(json!({"channel_overrides": {"4": {
+                "message_notifications": 3, "muted": false, "mute_config": null, "flags": 2048,
+            }}}))
+        );
+        assert_eq!(Change::Clear { flags: 0 }.body(None), None);
+        assert_eq!(
+            Change::SuppressHighlights(true).body(None),
+            Some(json!({"notify_highlights": 1}))
+        );
+        assert_eq!(
+            Change::SuppressHighlights(false).body(None),
+            Some(json!({"notify_highlights": 2}))
+        );
+        assert_eq!(
+            Change::MuteEvents(true).body(None),
+            Some(json!({"mute_scheduled_events": true}))
+        );
+        assert_eq!(
+            Change::MobilePush(false).body(None),
+            Some(json!({"mobile_push": false}))
+        );
+        assert_eq!(Change::MobilePush(false).body(Some("4")), None);
     }
 }

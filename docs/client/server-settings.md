@@ -152,6 +152,13 @@ then the settings.
   the chosen one's permissions in Discord's groups, each a `tri_line`
   (denied, left to the roles, or allowed; locked with Discord's words
   where this account lacks it), then Remove for any but @everyone.
+- Invites (a channel's, with Manage Channels): Discord's note, then the
+  server Invites page's headings and rows, each revoked by its X;
+  Loading... until they come.
+- Integrations (a text channel's, with Manage Webhooks): the server
+  settings' Webhooks page (`server_settings/webhooks.rs`'s `Hooks`) for
+  the channel's own webhooks, with its delete question over the page;
+  Escape cancels that first.
 - Over the page: Delete Permission Settings, Sync permissions? and
   Discord's refusal to deny a permission to the account's own roles, and
   Add, its search taking the keys, listing the roles without an overwrite

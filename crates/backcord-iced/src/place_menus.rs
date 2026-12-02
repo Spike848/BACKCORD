@@ -240,6 +240,9 @@ fn place_menu(
                         let own = known.own;
                         row.subtitle = Some(level_name(own.level.unwrap_or(own.inherited)).into());
                         row.submenu = server_levels(&known);
+                        // A click opens the dialog with them all, as
+                        // Discord's does.
+                        row.click = Some(MenuAct::Place(MenuChoice::ServerNotifications));
                     }
                 }
                 MenuChoice::HideMuted => {
@@ -369,6 +372,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         MenuChoice::ExportChat => Action::AskExportChat(place),
         MenuChoice::EditServerProfile => Action::EditServerProfile(place),
         MenuChoice::ServerSettings => Action::OpenServerSettings(place),
+        MenuChoice::ServerNotifications => Action::OpenNotificationSettings(place),
         MenuChoice::FolderColour => {
             return app.folder_colour_event(crate::folder_colour::Event::Open(place));
         }
@@ -667,11 +671,13 @@ impl Notify {
         [
             None,
             Some(NotifyLevel::All),
+            Some(NotifyLevel::Hybrid),
             Some(NotifyLevel::Mentions),
             Some(NotifyLevel::Nothing),
         ]
         .into_iter()
-        .filter(|level| level.is_some() || !self.thread)
+        // A thread has neither a default to follow nor "@mentions + Unreads".
+        .filter(|level| !self.thread || level.is_some_and(|level| level != NotifyLevel::Hybrid))
         .map(|level| {
             let label = match level {
                 None if self.in_category => backcord_iced_kit::i18n::tr("Use category default"),
@@ -733,6 +739,7 @@ fn server_levels(known: &backcord_core::chat::ServerNotifications) -> Vec<MenuRo
     let current = known.own.level.unwrap_or(known.own.inherited);
     let mut rows: Vec<MenuRow> = [
         NotifyLevel::All,
+        NotifyLevel::Hybrid,
         NotifyLevel::Mentions,
         NotifyLevel::Nothing,
     ]
@@ -766,6 +773,29 @@ fn server_levels(known: &backcord_core::chat::ServerNotifications) -> Vec<MenuRo
             backcord_iced_kit::i18n::tr("Suppress all role @mentions"),
         )
     });
+    rows.extend(
+        [
+            (
+                known.suppress_highlights,
+                NotificationChange::SuppressHighlights(!known.suppress_highlights),
+                "Suppress Highlights",
+            ),
+            (
+                known.mute_events,
+                NotificationChange::MuteEvents(!known.mute_events),
+                "Mute New Events",
+            ),
+            (
+                known.mobile_push,
+                NotificationChange::MobilePush(!known.mobile_push),
+                "Mobile Push Notifications",
+            ),
+        ]
+        .map(|(on, change, label)| MenuRow {
+            check: Check::Box(on),
+            ..MenuRow::plain(MenuAct::Notify(change), backcord_iced_kit::i18n::tr(label))
+        }),
+    );
     rows
 }
 
@@ -773,6 +803,7 @@ fn server_levels(known: &backcord_core::chat::ServerNotifications) -> Vec<MenuRo
 fn level_name(level: NotifyLevel) -> &'static str {
     match level {
         NotifyLevel::All => backcord_iced_kit::i18n::tr("All messages"),
+        NotifyLevel::Hybrid => backcord_iced_kit::i18n::tr("@mentions + Unreads"),
         NotifyLevel::Mentions => backcord_iced_kit::i18n::tr("Only @mentions"),
         NotifyLevel::Nothing => backcord_iced_kit::i18n::tr("Nothing"),
     }

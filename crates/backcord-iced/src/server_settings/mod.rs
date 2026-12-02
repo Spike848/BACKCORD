@@ -22,7 +22,7 @@ mod profile;
 pub(crate) mod roles;
 mod selection;
 mod soundboard;
-mod webhooks;
+pub(crate) mod webhooks;
 
 use std::path::PathBuf;
 

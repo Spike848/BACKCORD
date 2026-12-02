@@ -585,6 +585,7 @@ async fn makes_invites() {
         _fake,
         discord,
         server,
+        guild,
         general,
         ..
     } = Fixture::start("makes_invites").await;
@@ -592,7 +593,7 @@ async fn makes_invites() {
     let carol_dm = discord.open_dm(&carol_id).await.unwrap();
     // An invite to #general, as Discord's invite dialog asks for one.
     let code = discord
-        .create_invite(&general, 3600, 5, true)
+        .create_invite(&general, 3600, 5, true, false)
         .await
         .unwrap();
     assert_eq!(code.len(), 8);
@@ -610,12 +611,42 @@ async fn makes_invites() {
     );
     assert_eq!(made["channel"]["id"], general.as_str());
     assert_eq!(made["temporary"], true, "Grant temporary membership");
+    assert_eq!(made["flags"], 0);
     assert!(
         discord
-            .create_invite(&general, 3600, 101, false)
+            .create_invite(&general, 3600, 101, false, false)
             .await
             .is_err()
     );
+    // Invite a Guest, only to a voice channel.
+    assert!(
+        discord
+            .create_invite(&general, 3600, 0, false, true)
+            .await
+            .is_err()
+    );
+    let voice = discord
+        .snapshots()
+        .borrow()
+        .servers
+        .iter()
+        .find(|known| known.id == guild)
+        .and_then(|known| known.voice_channels().next())
+        .map(|channel| channel.channel.id.clone())
+        .unwrap();
+    let guest = discord
+        .create_invite(&voice, 3600, 0, false, true)
+        .await
+        .unwrap();
+    let invites: serde_json::Value =
+        serde_json::from_str(&self::control(server, "GET", "/_control/invites", "")).unwrap();
+    let made = invites
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|invite| invite["code"] == guest.as_str())
+        .unwrap();
+    assert_eq!(made["flags"], 1, "Invite a Guest");
 
     // Invite to Server, from Carol's menu: an invite that works once and
     // lasts Discord's default day, its link sent in her DM.

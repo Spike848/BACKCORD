@@ -63,9 +63,17 @@ Escape closes it.
   Sent, then the link with Copy (Copied once copied), how long it lasts
   and how often it works, and Edit invite link, which turns the dialog to
   Expire after, Max number of uses and the Grant temporary membership
-  switch with Discord's explanation, starting from the link's, with
+  switch with Discord's explanation (and for a voice channel Invite a
+  Guest, with its own), starting from the link's, with
   Cancel and Generate a new link. Every word is in the Italian table, and
   the title wraps rather than runs out of the dialog.
+- Notification Settings, from a click on a server's Notification
+  settings row (`server_dialogs/notifications.rs`): Mute with what it
+  means, the four levels as radio rows, the server's switches with
+  Discord's notes, and Notification Overrides: "Select a channel or
+  category" to add one, then a row each, its four radios, Mute's box and
+  an X to take it off, under Discord's column headings; Done or Escape
+  closes it.
 - Create Your Server, from the rail's button or a clicked `discord.new`
   link (`server_dialogs/new_server.rs`): Create My Own, Discord's
   templates and a field for a template's link or code, then who it's

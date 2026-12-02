@@ -84,7 +84,7 @@ impl WebhooksPage {
 
     /// Takes in what does with the list; the open one stays open while it's
     /// still there, with its draft as Discord now has it.
-    pub(super) fn loaded(&mut self, result: Result<Vec<Webhook>, String>) {
+    pub(in crate::application) fn loaded(&mut self, result: Result<Vec<Webhook>, String>) {
         self.busy = false;
         self.deleting = false;
         match result {
@@ -115,7 +115,7 @@ impl WebhooksPage {
     }
 
     /// What an input asks of Discord, given the channel a new one posts in.
-    pub(super) fn input(
+    pub(in crate::application) fn input(
         &mut self,
         input: WebhookInput,
         first_channel: Option<String>,

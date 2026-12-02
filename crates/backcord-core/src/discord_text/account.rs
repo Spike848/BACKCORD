@@ -1309,6 +1309,7 @@ pub(super) fn command(
         max_age,
         max_uses,
         temporary,
+        guest,
     }) = command
     {
         let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
@@ -1317,7 +1318,7 @@ pub(super) fn command(
                 let (discord, events) = (discord.clone(), events.clone());
                 tokio::spawn(async move {
                     let result = discord
-                        .create_invite(&channel, max_age, max_uses, temporary)
+                        .create_invite(&channel, max_age, max_uses, temporary, guest)
                         .await
                         .map_err(|error| {
                             tracing::warn!(
@@ -2171,22 +2172,40 @@ fn mute(muting: Muting) -> (bool, Option<u64>) {
     }
 }
 
-/// A change to notification settings as the Discord service takes it.
-fn notification_change(change: NotificationChange) -> backcord_discord::notifications::Change {
+/// A change to notification settings as the Discord service takes it,
+/// with the server's or override's `flags` the core worked out for a level
+/// or an override taken off: "@mentions + Unreads" is Only @mentions with
+/// an unread flag.
+fn notification_change(
+    change: NotificationChange,
+    flags: Option<u64>,
+) -> backcord_discord::notifications::Change {
     use backcord_discord::notifications::{Change, Level};
     match change {
         NotificationChange::Mute(muting) => {
             let (muted, seconds) = mute(muting);
             Change::Mute { muted, seconds }
         }
-        NotificationChange::Level(level) => Change::Level(level.map(|level| match level {
-            NotifyLevel::All => Level::All,
-            NotifyLevel::Mentions => Level::Mentions,
-            NotifyLevel::Nothing => Level::Nothing,
-        })),
+        NotificationChange::Level(level) => {
+            let level = level.map(|level| match level {
+                NotifyLevel::All => Level::All,
+                NotifyLevel::Hybrid | NotifyLevel::Mentions => Level::Mentions,
+                NotifyLevel::Nothing => Level::Nothing,
+            });
+            match flags {
+                Some(flags) => Change::Preset { level, flags },
+                None => Change::Level(level),
+            }
+        }
+        NotificationChange::Clear => Change::Clear {
+            flags: flags.unwrap_or_default(),
+        },
         NotificationChange::HideMuted(on) => Change::HideMutedChannels(on),
         NotificationChange::SuppressEveryone(on) => Change::SuppressEveryone(on),
         NotificationChange::SuppressRoles(on) => Change::SuppressRoles(on),
+        NotificationChange::SuppressHighlights(on) => Change::SuppressHighlights(on),
+        NotificationChange::MuteEvents(on) => Change::MuteEvents(on),
+        NotificationChange::MobilePush(on) => Change::MobilePush(on),
     }
 }
 
@@ -2362,19 +2381,23 @@ fn change_person(
             DiscordCommand::CloseDm { room } => {
                 (discord.close_dm(&channel(&room)).await, "close the DM")
             }
-            DiscordCommand::Notifications { place, change } => {
+            DiscordCommand::Notifications {
+                place,
+                change,
+                flags,
+            } => {
                 let (guild, channel) = match discord::parse_room(&place) {
                     Some((guild, channel)) => (guild, Some(channel)),
                     None => (discord::parse_server(&place).unwrap_or_default(), None),
                 };
                 let result = discord
-                    .change_notifications(guild, channel, notification_change(change))
+                    .change_notifications(guild, channel, notification_change(change, flags))
                     .await;
                 (result, "change the notification settings")
             }
             DiscordCommand::ThreadNotifications { room, change } => {
                 let result = discord
-                    .change_thread_notifications(&channel(&room), notification_change(change))
+                    .change_thread_notifications(&channel(&room), notification_change(change, None))
                     .await;
                 (result, "change the thread's notification settings")
             }

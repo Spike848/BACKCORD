@@ -19,7 +19,7 @@ use backcord_core::{
     application::{
         ARCHIVE_AFTER, Action, BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen,
         DEFAULT_ARCHIVE_AFTER, OverwriteConfirm, OverwriteState, Overwrites, SLOWMODES,
-        USER_LIMIT_MOST, channel_groups, channel_permission,
+        USER_LIMIT_MOST, WebhookInput, WebhooksPage, channel_groups, channel_permission,
     },
     chat::{ChannelKind, ChannelOverwrite, RoleMember, ServerRole},
 };
@@ -35,7 +35,11 @@ use crate::{
     fonts::{BOLD, SEMIBOLD},
     form::{self, Tri},
     pictures::Icon,
-    server_settings::roles::role_colour,
+    server_settings::{
+        people::{invite_headings, invite_row},
+        roles::role_colour,
+        webhooks::Hooks,
+    },
     sheet::{Nav, sheet},
     slot::{Closes, Slot, Why},
     style::{rounded, scrollbar},
@@ -89,8 +93,10 @@ pub struct Screen {
     /// page, and the sidebar stays as it was.
     sections: Vec<ChannelSection>,
     deletes: bool,
-    /// Region Override's list is open.
+    /// Region Override's list is open, and Integrations' list of channels
+    /// for the open webhook.
     regions_open: bool,
+    webhook_channels: bool,
 }
 
 /// What's done in the settings.
@@ -99,6 +105,10 @@ pub enum Event {
     Input(ChannelInput),
     /// Region Override's list opens or closes.
     Regions,
+    /// Integrations: the open webhook's channel list opens or closes, and
+    /// Copy Webhook URL.
+    WebhookChannels,
+    CopyWebhook(String),
     /// The bar's shake steps and its red ending.
     Shake(form::ShakeStep),
 }
@@ -109,6 +119,18 @@ fn shake(step: form::ShakeStep) -> Message {
 
 fn input(input: ChannelInput) -> Message {
     Message::ChannelSettings(Event::Input(input))
+}
+
+fn webhook(change: WebhookInput) -> Message {
+    input(ChannelInput::Webhook(change))
+}
+
+fn copy_webhook(url: String) -> Message {
+    Message::ChannelSettings(Event::CopyWebhook(url))
+}
+
+fn webhook_channels() -> Message {
+    Message::ChannelSettings(Event::WebhookChannels)
 }
 
 /// The tri-state's choice for a permission's state, and back.
@@ -172,9 +194,17 @@ impl Screen {
                 self.regions_open = !self.regions_open;
                 Task::none()
             }
+            Event::WebhookChannels => {
+                self.webhook_channels = !self.webhook_channels;
+                Task::none()
+            }
+            Event::CopyWebhook(url) => iced::clipboard::write(url),
             Event::Input(input) => {
                 if matches!(input, ChannelInput::Region(_)) {
                     self.regions_open = false;
+                }
+                if matches!(input, ChannelInput::Webhook(_)) {
+                    self.webhook_channels = false;
                 }
                 let page = matches!(input, ChannelInput::Section(_));
                 cx.dispatch(Action::ChannelSettings(input));
@@ -196,7 +226,10 @@ impl Screen {
         let Some(core) = cx.state().channel_settings.as_ref() else {
             return Task::none();
         };
-        let close = if core.permissions.adding.is_some() {
+        let deleting = core.webhooks.as_ref().is_some_and(|page| page.deleting);
+        let close = if deleting {
+            ChannelInput::Webhook(WebhookInput::Cancel)
+        } else if core.permissions.adding.is_some() {
             ChannelInput::Adding(false)
         } else if core.permissions.confirm.is_some() {
             ChannelInput::Cancel
@@ -283,6 +316,10 @@ impl<'a> View<'a> {
                 ChannelSection::Permissions => {
                     (backcord_iced_kit::i18n::tr("Permissions"), Icon::Shield)
                 }
+                ChannelSection::Invites => (backcord_iced_kit::i18n::tr("Invites"), Icon::Chain),
+                ChannelSection::Integrations => {
+                    (backcord_iced_kit::i18n::tr("Integrations"), Icon::Chain)
+                }
             };
             nav.push(Nav::Page {
                 label: words.into(),
@@ -312,11 +349,19 @@ impl<'a> View<'a> {
             && core.overview.is_none()
             && core.error.is_none();
         let permissions = !loading && core.section == ChannelSection::Permissions;
+        let listing = matches!(
+            core.section,
+            ChannelSection::Invites | ChannelSection::Integrations
+        );
         let mut page = column![].spacing(form::GAP).width(Length::Fill);
         if loading {
             page = page.push(form::note(theme, backcord_iced_kit::i18n::tr("Loading...")));
         } else if permissions {
             page = page.push(self.channel_permissions(core));
+        } else if core.section == ChannelSection::Invites {
+            page = page.push(self.channel_invites(core));
+        } else if core.section == ChannelSection::Integrations {
+            page = page.push(self.channel_webhooks(core));
         } else {
             page = page.push(self.channel_overview(core));
         }
@@ -346,9 +391,17 @@ impl<'a> View<'a> {
             backcord_iced_kit::i18n::tr("Channel settings"),
         )
         .bar(bar)
-        .fill(permissions)
+        .fill(permissions || listing)
         .view(self.cx.look);
         let mut layers = iced::widget::stack![frame];
+        if let Some(dialog) = core
+            .webhooks
+            .as_ref()
+            .filter(|_| core.section == ChannelSection::Integrations)
+            .and_then(|page| self.hooks(core, page).delete_dialog())
+        {
+            layers = layers.push(dialog);
+        }
         if let Some(confirm) = &core.permissions.confirm {
             layers = layers.push(self.overwrite_confirm(core, confirm, label));
         }
@@ -356,6 +409,79 @@ impl<'a> View<'a> {
             layers = layers.push(self.add_overwrite(core));
         }
         layers.into()
+    }
+
+    /// Invites: the channel's invites as a server's Invites lists them,
+    /// each revoked by its X.
+    fn channel_invites(self, core: &'a ChannelSettingsScreen) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let mut parts = column![
+            form::title(theme, backcord_iced_kit::i18n::tr("Invites")),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "Here's a list of all active invite links. You can revoke any one."
+                ),
+            ),
+        ]
+        .spacing(form::GAP)
+        .height(Length::Fill);
+        let Some(invites) = &core.invites else {
+            return parts
+                .push(form::note(theme, backcord_iced_kit::i18n::tr("Loading...")))
+                .into();
+        };
+        if invites.is_empty() {
+            return parts
+                .push(form::heading(
+                    theme,
+                    backcord_iced_kit::i18n::tr("NO ACTIVE INVITE LINKS"),
+                ))
+                .into();
+        }
+        let roles = self.cx.app.server_roles(&core.server);
+        let list = column(invites.iter().map(|listed| {
+            invite_row(
+                self.cx,
+                listed,
+                &roles,
+                1.0,
+                input(ChannelInput::Revoke(listed.code.clone())),
+            )
+        }))
+        .width(Length::Fill);
+        parts = parts.push(invite_headings(theme)).push(
+            scroll_view(list)
+                .style(scrollbar(theme))
+                .height(Length::Fill),
+        );
+        parts.into()
+    }
+
+    /// Integrations: the channel's webhooks, as a server's Webhooks lists
+    /// them, a new one posting in this channel.
+    fn channel_webhooks(self, core: &'a ChannelSettingsScreen) -> Element<'a, Message> {
+        match &core.webhooks {
+            Some(page) => self.hooks(core, page).view(),
+            None => form::note(
+                self.cx.look.theme,
+                backcord_iced_kit::i18n::tr("Loading..."),
+            ),
+        }
+    }
+
+    /// The channel's webhooks as [`Hooks`] shows them: any of the server's
+    /// text channels to move one to.
+    fn hooks(self, core: &ChannelSettingsScreen, page: &'a WebhooksPage) -> Hooks<'a> {
+        Hooks {
+            look: self.cx.look,
+            page,
+            channels: self.cx.app.webhook_channels(&core.server),
+            input: webhook,
+            copy: copy_webhook,
+            channel_list: webhook_channels,
+            open: self.s.webhook_channels,
+        }
     }
 
     /// Overview: the name, and a text channel's topic, slowmode and age

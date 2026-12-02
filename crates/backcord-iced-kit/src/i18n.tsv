@@ -498,6 +498,8 @@ Looking for accounts you've blocked or ignored?	Cerchi gli account che hai blocc
 MATRIX ID	ID MATRIX
 MAX NUMBER OF USES	NUMERO MASSIMO DI UTILIZZI
 Grant temporary membership	Concedi abbonamento temporaneo
+Invite a Guest	Invita un ospite
+Guests are automatically kicked when they leave the voice channel. They cannot see other channels in the server.	Gli ospiti vengono espulsi automaticamente quando lasciano il canale vocale. Non possono vedere gli altri canali del server.
 Temporary members are automatically kicked when they disconnect unless a role has been assigned	I membri temporanei vengono espulsi automaticamente quando si disconnettono, a meno che non sia stato assegnato loro un ruolo
 MEMBERS	MEMBRI
 MIC TEST	TEST DEL MICROFONO
@@ -576,6 +578,7 @@ My account	Il mio account
 NAME	NOME
 NEW THEME	NUOVO TEMA
 NO ACTIVE INVITE LINKS	NESSUN LINK DI INVITO ATTIVO
+Here's a list of all active invite links. You can revoke any one.	Ecco l'elenco di tutti i link di invito attivi. Puoi revocarne uno qualsiasi.
 NOISE SUPPRESSION	RIDUZIONE DEL RUMORE
 NOISE SUPPRESSION IN DISCORD CALLS	RIDUZIONE DEL RUMORE NELLE CHIAMATE DISCORD
 NOISE SUPPRESSION STRENGTH	INTENSITÀ DELLA RIDUZIONE DEL RUMORE
@@ -635,6 +638,24 @@ Nothing on their wishlist.	Niente nella loro lista dei desideri.
 Nothing on your board yet.	Ancora niente sulla tua bacheca.
 Nothing on your wishlist yet.	Ancora niente nella tua lista dei desideri.
 Notification settings	Impostazioni di notifica
+Notification Settings	Impostazioni di notifica
+Mute {}	Silenzia {}
+Muting a server prevents unread indicators and notifications from appearing unless you are mentioned.	Silenziare un server impedisce la comparsa di indicatori di messaggi non letti e notifiche, a meno che tu non venga menzionato.
+SERVER NOTIFICATION SETTINGS	IMPOSTAZIONI DI NOTIFICA DEL SERVER
+@mentions + Unreads	@menzioni + non letti
+Suppress Highlights	Sopprimi gli highlight
+Highlights provide occasional updates when your friends are chatting in busy servers, and more.	Gli highlight offrono aggiornamenti occasionali quando i tuoi amici chattano in server molto attivi, e altro ancora.
+Suppress All Role @mentions	Sopprimi tutte le @menzioni dei ruoli
+Mute New Events	Silenzia nuovi eventi
+Mobile Push Notifications	Notifiche push su dispositivi mobili
+NOTIFICATION OVERRIDES	ECCEZIONI DELLE NOTIFICHE
+Add a channel to override its default notification settings	Aggiungi un canale per sostituire le sue impostazioni di notifica predefinite
+Select a channel or category	Seleziona un canale o una categoria
+Channel or Category	Canale o categoria
+Mentions + Unreads	Menzioni + non letti
+in {}	in {}
+No Category	Nessuna categoria
+Remove notification override for {}	Rimuovi l'eccezione delle notifiche per {}
 Notifications	Notifiche
 Numpad 	Tastierino 
 OFFICIAL	UFFICIALE

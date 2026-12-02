@@ -92,6 +92,64 @@ async fn changes_notification_settings() {
     change(None, Change::HideMutedChannels(false)).await;
     change(None, Change::Level(Some(Level::Mentions))).await;
     change(here, Change::Level(None)).await;
+    // "@mentions + Unreads" and the server's other switches, as Discord's
+    // Notification Settings writes them, and an override taken off.
+    let flags = ours(&discord.snapshots().borrow())
+        .marks
+        .notifications
+        .preset_flags(true);
+    change(
+        None,
+        Change::Preset {
+            level: Some(Level::Mentions),
+            flags,
+        },
+    )
+    .await;
+    change(None, Change::SuppressHighlights(true)).await;
+    change(None, Change::MuteEvents(true)).await;
+    change(None, Change::MobilePush(false)).await;
+    change(here, Change::Level(Some(Level::Nothing))).await;
+    let set = snapshot_where(&discord, |snapshot| {
+        let settings = &ours(snapshot).marks.notifications;
+        settings.hybrid()
+            && settings.suppress_highlights
+            && settings.mute_events
+            && !settings.mobile_push
+            && settings.of(&general).level == Some(Level::Nothing)
+    })
+    .await;
+    let settings = &ours(&set).marks.notifications;
+    let overridden: Vec<&str> = settings.overridden().map(|(id, _)| id).collect();
+    assert_eq!(overridden, [general.as_str()]);
+    change(
+        here,
+        Change::Clear {
+            flags: settings.of(&general).flags,
+        },
+    )
+    .await;
+    let flags = settings.preset_flags(false);
+    change(
+        None,
+        Change::Preset {
+            level: Some(Level::Mentions),
+            flags,
+        },
+    )
+    .await;
+    change(None, Change::SuppressHighlights(false)).await;
+    change(None, Change::MuteEvents(false)).await;
+    change(None, Change::MobilePush(true)).await;
+    snapshot_where(&discord, |snapshot| {
+        let settings = &ours(snapshot).marks.notifications;
+        !settings.hybrid()
+            && settings.level == Some(Level::Mentions)
+            && !settings.suppress_highlights
+            && settings.mobile_push
+            && settings.overridden().next().is_none()
+    })
+    .await;
     snapshot_where(&discord, |snapshot| {
         let server = ours(snapshot);
         !server.marks.muted
@@ -1366,6 +1424,10 @@ async fn lists_members_and_invites_as_discords_client_does() {
         (renamed[0].name.as_str(), renamed[0].channel.as_str()),
         ("Deploys", fixture.general.as_str())
     );
+    // A channel's, as Integrations in its settings lists them.
+    let here = discord.channel_webhooks(&fixture.general).await.unwrap();
+    assert_eq!(here.len(), 1);
+    assert!(discord.channel_webhooks(IDEAS).await.unwrap().is_empty());
     discord.delete_webhook(&hooks[0].id).await.unwrap();
     assert!(discord.webhooks(guild).await.unwrap().is_empty());
     // Prune Members: the count, more with a role included, and the prune.
@@ -1424,6 +1486,9 @@ async fn lists_members_and_invites_as_discords_client_does() {
 
     // Invites, and revoking one.
     let invites = discord.guild_invites(guild).await.unwrap();
+    // A channel's own, as Invites in its settings lists them.
+    let general_invites = discord.channel_invites(&fixture.general).await.unwrap();
+    assert_eq!(general_invites.len(), invites.len(), "all are to #general");
     let codes: Vec<&str> = invites.iter().map(|invite| invite.code.as_str()).collect();
     assert!(codes.starts_with(&["bobinvite", "carol1"]), "{codes:?}");
     let carols = &invites[1];

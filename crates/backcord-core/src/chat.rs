@@ -832,6 +832,9 @@ pub enum Permission {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotifyLevel {
     All,
+    /// Discord's "@mentions + Unreads": only mentions notify, and every
+    /// message marks it unread. A thread hasn't it.
+    Hybrid,
     Mentions,
     Nothing,
 }
@@ -866,6 +869,12 @@ pub struct ServerNotifications {
     /// Its channel list shows every channel, not only those this account
     /// follows; none where it can't choose, outside a Community server.
     pub show_all: Option<bool>,
+    /// Discord's highlights from it are turned off.
+    pub suppress_highlights: bool,
+    /// Its new scheduled events don't notify.
+    pub mute_events: bool,
+    /// Its notifications reach this account's phone too.
+    pub mobile_push: bool,
 }
 
 /// A change to a Discord server's, channel's or category's notification
@@ -875,10 +884,16 @@ pub enum NotificationChange {
     Mute(Muting),
     /// Which messages notify; none to follow the category's or the server's.
     Level(Option<NotifyLevel>),
+    /// A channel's or category's own level and mute taken off, as
+    /// Notification Overrides' X does.
+    Clear,
     /// The rest are a server's alone.
     HideMuted(bool),
     SuppressEveryone(bool),
     SuppressRoles(bool),
+    SuppressHighlights(bool),
+    MuteEvents(bool),
+    MobilePush(bool),
 }
 
 /// What a Discord channel is: a text or voice channel, or a category.
@@ -3965,9 +3980,13 @@ pub enum DiscordCommand {
         room: String,
         change: NotificationChange,
     },
+    /// `flags` are the server's or the override's own flags to write
+    /// with a level or [`NotificationChange::Clear`], which choose
+    /// "@mentions + Unreads".
     Notifications {
         place: String,
         change: NotificationChange,
+        flags: Option<u64>,
     },
     /// Mark a Discord channel, by its room id, unread after the message
     /// `last`, a snowflake, with `mentions` of the messages after it calling
@@ -4025,7 +4044,8 @@ pub enum DiscordCommand {
     },
     /// Make an invite to a Discord server's channel, by its room id, that
     /// lasts `max_age` seconds, 0 for good, and works `max_uses` times, 0
-    /// for any number; [`Event::InviteMade`] follows.
+    /// for any number, `guest` letting whoever takes it only into its
+    /// voice channel (Invite a Guest); [`Event::InviteMade`] follows.
     CreateInvite {
         room: String,
         max_age: u32,
@@ -4033,6 +4053,7 @@ pub enum DiscordCommand {
         /// Discord's "Grant temporary membership": those who join with it
         /// are kicked when they disconnect unless given a role.
         temporary: bool,
+        guest: bool,
     },
     /// Invite a Discord user to a server: make an invite to its channel,
     /// by its room id, that works once and lasts a day, and send its link
@@ -4580,6 +4601,20 @@ pub enum DiscordCommand {
     Webhooks {
         server: String,
         action: WebhooksAction,
+    },
+    /// A channel's invites, by its room id, as its settings' Invites lists
+    /// them, after revoking the one `revoke` names;
+    /// [`Event::ChannelInvitesLoaded`] follows.
+    ChannelInvites {
+        room: String,
+        revoke: Option<String>,
+    },
+    /// A channel's webhooks, by its room id, as its settings' Integrations
+    /// lists them, after what `action` asks;
+    /// [`Event::ChannelWebhooksLoaded`] follows.
+    ChannelWebhooks {
+        room: String,
+        action: Option<WebhooksAction>,
     },
     /// What Review Applications asks of Discord;
     /// [`Event::ApplicationsLoaded`] follows with the tab's list.
@@ -6645,6 +6680,16 @@ pub enum Event {
     /// A server's webhooks after a change, or why it failed.
     WebhooksLoaded {
         server: String,
+        result: Result<Vec<Webhook>, String>,
+    },
+    /// A channel's invites and webhooks, by its room id, or why they
+    /// couldn't be listed or changed.
+    ChannelInvitesLoaded {
+        room: String,
+        result: Result<Vec<ServerInvite>, String>,
+    },
+    ChannelWebhooksLoaded {
+        room: String,
         result: Result<Vec<Webhook>, String>,
     },
     /// A tab of a server's applications to join, with how many it has,

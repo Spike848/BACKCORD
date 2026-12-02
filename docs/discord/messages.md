@@ -1371,6 +1371,33 @@ room id: a mute for one of the DM menu's times, a level, or one of the
 server's switches. A server's menu and its header's dropdown offer the
 server's own.
 
+Discord's "@mentions + Unreads" is no level of its own: it is Only
+@mentions (`message_notifications` 1) with the unread flag for every
+message, `flags` 1<<11 (`UNREADS_ALL_MESSAGES`) for a server, 1<<10 for a
+channel or category, and the other one, 1<<12 or 1<<9, cleared. Choosing
+it sends both together, and any other level clears both flags, so unreads
+follow the level again, as Discord's client sends them. BACKCORD keeps
+showing every unread channel whatever the level, so it differs from Only
+@mentions only on Discord's own clients. A server also has Suppress
+Highlights (`notify_highlights`, 1 for suppressed, 2 for on), Mute New
+Events (`mute_scheduled_events`) and Mobile Push Notifications
+(`mobile_push`, on unless Discord says otherwise): BACKCORD shows and
+changes them, and Discord's clients act on them. A channel's or category's
+override is taken off with `message_notifications` 3, `muted` false and
+no `mute_config`, its unread flags cleared.
+
+Clicking a server's Notification settings row opens Discord's
+Notification Settings dialog (`Action::OpenNotificationSettings`,
+`application/notification_settings.rs`): Mute with what it means, the four
+levels, Suppress Highlights, Suppress @everyone and @here, Suppress All
+Role @mentions, Mute New Events and Mobile Push Notifications, then
+Notification Overrides. Those list each channel and category with a mute
+or level of its own (`Application::notification_places`, in the channel
+list's order: channels outside a category, then each category and its
+channels), each with the four levels, Mute and an X that takes the
+override off; "Select a channel or category" adds one, at the level it
+follows. Each change is sent at once, as the menus' are.
+
 A server text channel and a category offer their own mute and level, as
 Discord's do, built alike in `crates/backcord-iced/src/place_menus.rs`
 (`Notify`):
@@ -1379,7 +1406,8 @@ Discord's do, built alike in `crates/backcord-iced/src/place_menus.rs`
   submenu mutes for 15 minutes, 1, 3, 8 or 24 hours, or until unmuted, or
   "Unmute channel" with when the mute ends, then the levels: "Use category
   default", or "Use server default" outside a category, under which the
-  level it follows shows, then All messages, Only @mentions and Nothing,
+  level it follows shows, then All messages, @mentions + Unreads, Only
+  @mentions and Nothing,
   the chosen one checked. The bell is slashed while the channel is muted,
   itself or through its category.
 - Right-clicking the channel offers the same: "Mute channel" with its times,
