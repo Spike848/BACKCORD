@@ -508,6 +508,16 @@ puts back what Discord has, with its words.
 On a Community server Discord's client spreads these over its own Safety
 Setup pages; BACKCORD keeps them on one, with Discord's Community wording.
 
+Discord's DM and Spam Protection switches (Hide DMs from suspicious users,
+Filter DMs from unknown users, Warn members before they visit outbound
+links, Hide all messages from and delete suspected spammers) and its two
+CAPTCHA switches (CAPTCHA suspicious accounts before they are able to
+join, CAPTCHA all accounts before they can join during a suspected raid)
+aren't offered: no server field or endpoint that holds them could be
+confirmed. DMs can still be paused during a raid with Security Actions
+(see [Invites](#invites)), and mention raids are caught by AutoMod's
+Block Mention Spam rule.
+
 ## AutoMod
 
 AutoMod, with Manage Server, under Moderation after Safety Setup, lists
