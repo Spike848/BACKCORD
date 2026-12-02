@@ -129,7 +129,7 @@ pub use place_search::{Place, SWITCHER_PERSON};
 pub use places::{
     ARCHIVE_AFTER, ChannelAsk, ChannelDialog, DEFAULT_ARCHIVE_AFTER, GroupChoice,
     GroupMemberDialog, INVITE_AGES, INVITE_USES, InviteDialog, InvitePerson, LeaveDialog,
-    ListedCategory, SLOWMODES,
+    ListedCategory, SLOWMODES, ThreadStatus,
 };
 pub use polls::{
     ANSWER_LIMIT, DraftAnswer, POLL_ANSWERS, POLL_HOURS, PollDraft, PollEdit, QUESTION_LIMIT,
@@ -2574,6 +2574,13 @@ pub enum Action {
         join: bool,
         location: &'static str,
     },
+    /// Close a Discord thread, by its room id, open it again, lock it or
+    /// unlock it, as `choice` names: [`MenuChoice::CloseThread`] and the
+    /// rest, from its menu or the notice over its composer.
+    ChangeThread {
+        room: String,
+        choice: MenuChoice,
+    },
     /// Open the invite dialog of a Discord server, by its server id, or of
     /// a channel, by its room id, which makes a link at once; make another
     /// that lasts `max_age` seconds, 0 for good, and works `max_uses`
@@ -4956,6 +4963,7 @@ impl Application {
                 join,
                 location,
             } => self.join_thread(room, join, location),
+            Action::ChangeThread { room, choice } => self.change_thread(room, choice),
             Action::OpenInvite(place) => self.open_invite(place),
             Action::MakeInvite {
                 max_age,

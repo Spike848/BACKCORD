@@ -49,7 +49,11 @@ Thread in its menu, or a listed thread opened with Shift. Its head is the
 thread's icon and name, More (the thread's own menu: Leave thread, Mute
 thread and Notification settings, Copy link and the rest, as the
 sidebar's), Open in full view and Close. A thread's notification levels
-have no default row: `place_menus::Notify` checks the one that applies. Its
+have no default row: `place_menus::Notify` checks the one that applies. Closing and locking it are
+in that menu too where the core offers them, and over a locked thread's
+composer, beside or in place, Discord's notice says so
+(`composer::thread_notice`), with Open or Unlock for a moderator; where
+this account may not write, the locked bar says it instead. Its
 messages are the channel's timeline's rows numbered from
 `timeline::ASIDE`, so a message's look, menu, hover bar (two quick
 reactions here), spoilers and selection work the same on either side;

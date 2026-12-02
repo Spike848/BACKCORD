@@ -149,6 +149,20 @@ impl Popovers {
                 self.close(cx);
                 cx.dispatch(Action::Jump(item));
             }
+            // Unpin Message asks first, as Discord's does; Shift skips it.
+            Event::Unpin(item) => {
+                let ask = backcord_core::application::MessageAsk::Unpin;
+                let asks = !cx.modifiers.shift();
+                cx.dispatch(if asks {
+                    Action::AskAboutMessage { item, ask }
+                } else {
+                    Action::ActOnMessage { item, ask }
+                });
+                if asks {
+                    cx.touch();
+                    return operation::focus(crate::app::NOBODY);
+                }
+            }
             Event::OpenThread(room) => {
                 // Opening first, as it may use what the list found.
                 cx.dispatch(if cx.modifiers.shift() {
@@ -378,6 +392,8 @@ pub enum Event {
     Topic,
     Close,
     Jump(String),
+    /// A pin's X: unpin it, asking first unless Shift is held.
+    Unpin(String),
     /// A listed thread: in its place, or with Shift beside the channel.
     OpenThread(String),
     ThreadsQuery(String),
@@ -716,10 +732,15 @@ impl<'a> View<'a> {
             Some(note) => self.note(Some(Icon::Pin), note),
             None => {
                 let cards = self.s.pins.iter().map(|found| {
-                    crate::found::found_view(
+                    let item = &found.message.item;
+                    crate::found::found_card(
                         self.cx,
                         found,
-                        Message::Popover(Event::Jump(found.message.item.clone())),
+                        Message::Popover(Event::Jump(item.clone())),
+                        self.cx
+                            .app
+                            .unpins(item)
+                            .then(|| Message::Popover(Event::Unpin(item.clone()))),
                     )
                 });
                 scroll_view(column(cards).spacing(8).padding(12))

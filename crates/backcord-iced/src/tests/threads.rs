@@ -371,23 +371,30 @@ fn a_sent_threads_picture_lets_go_of_its_preview_beside_a_channels_file() {
 /// "Dark mode", which this account follows, open in place with its first
 /// message loaded.
 fn forum_post_open() -> (crate::app::App, tempfile::TempDir) {
+    use backcord_core::backcord_discord::ready::permission;
+    forum_post(
+        permission::READ_MESSAGE_HISTORY | permission::ADD_REACTIONS,
+        false,
+    )
+}
+
+/// The forum post of [`forum_post_open`], with `extra` permissions, locked
+/// or not.
+fn forum_post(extra: u64, locked: bool) -> (crate::app::App, tempfile::TempDir) {
     use backcord_core::{application::Action, backcord_discord::ready};
-    let (mut app, folder) = super::server::discord_server(
-        ready::permission::READ_MESSAGE_HISTORY | ready::permission::ADD_REACTIONS,
-        |server, _| {
-            let forum = ready::server(&serde_json::json!({
-                "id": "10", "owner_id": "99", "properties": {"name": "Test"},
-                "roles": [{"id": "10", "name": "@everyone", "position": 0, "permissions": "0"}],
-                "channels": [{"id": "15", "type": 15, "name": "ideas", "position": 2}],
-                "threads": [{"id": "45", "type": 11, "name": "Dark mode", "parent_id": "15",
-                             "guild_id": "10", "last_message_id": "45", "message_count": 1,
-                             "thread_metadata": {"archived": false, "locked": false}}],
-            }))
-            .expect("the forum");
-            server.text_channels.extend(forum.text_channels);
-            server.threads.extend(forum.threads);
-        },
-    );
+    let (mut app, folder) = super::server::discord_server(extra, |server, _| {
+        let forum = ready::server(&serde_json::json!({
+            "id": "10", "owner_id": "99", "properties": {"name": "Test"},
+            "roles": [{"id": "10", "name": "@everyone", "position": 0, "permissions": "0"}],
+            "channels": [{"id": "15", "type": 15, "name": "ideas", "position": 2}],
+            "threads": [{"id": "45", "type": 11, "name": "Dark mode", "parent_id": "15",
+                         "guild_id": "10", "last_message_id": "45", "message_count": 1,
+                         "thread_metadata": {"archived": false, "locked": locked}}],
+        }))
+        .expect("the forum");
+        server.text_channels.extend(forum.text_channels);
+        server.threads.extend(forum.threads);
+    });
     app.client.dispatch(Action::Navigate(
         backcord_core::application::Navigation::Server("discord:10".into()),
     ));
@@ -404,6 +411,65 @@ fn forum_post_open() -> (crate::app::App, tempfile::TempDir) {
         })]);
     });
     (app, folder)
+}
+
+#[test]
+fn a_locked_post_says_so_over_its_composer_and_a_moderator_unlocks_it() {
+    use backcord_core::{
+        application::MenuChoice,
+        backcord_discord::ready::permission,
+        chat::{Command, DiscordCommand},
+    };
+    let words = "This post has been locked. Only moderators can send messages.";
+    // Someone who may not manage threads sees it in place of the composer.
+    let (app, _folder) = forum_post(permission::SEND_MESSAGES_IN_THREADS, true);
+    assert!(shows(&app, words));
+    assert!(!shows(&app, "Unlock"));
+    assert!(!shows(
+        &app,
+        "You do not have permission to send messages in this channel."
+    ));
+    // A moderator writes under it, and may unlock it there or from its menu.
+    let (mut app, _folder) = forum_post(
+        permission::SEND_MESSAGES_IN_THREADS | permission::MANAGE_THREADS,
+        true,
+    );
+    assert!(shows(&app, words));
+    let room = "discord:10:45";
+    assert_eq!(
+        app.client.app.thread_state_choices(room),
+        [
+            MenuChoice::CloseThread(true),
+            MenuChoice::UnlockThread(true)
+        ]
+    );
+    let _ =
+        crate::place_menus::open_place_menu(&mut app, room, iced::Point::new(100.0, 100.0), false);
+    crate::menu_folds::unfold_all(&mut app);
+    let menu = app.win.menu.as_ref().expect("the post's menu");
+    let labels: Vec<String> = menu.rows.iter().map(|row| row.label.to_string()).collect();
+    for label in ["Close Post", "Unlock post"] {
+        assert!(labels.contains(&label.to_owned()), "{label}: {labels:?}");
+    }
+    let _ = app.update(crate::app::Message::Menu(crate::menus::Event::Close));
+    app.client.sent.clear();
+    interact(&mut app, |ui| {
+        ui.click("Unlock").expect("Unlock");
+    });
+    assert!(
+        app.client.sent.iter().any(|command| matches!(
+            command,
+            Command::Discord(DiscordCommand::ThreadState {
+                room: sent,
+                archived: None,
+                locked: Some(false),
+            }) if sent == room
+        )),
+        "Unlock unlocks it"
+    );
+    // Open, a post says nothing.
+    let (app, _folder) = forum_post(permission::SEND_MESSAGES_IN_THREADS, false);
+    assert!(!shows(&app, words));
 }
 
 #[test]

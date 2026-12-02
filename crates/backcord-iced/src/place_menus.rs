@@ -434,6 +434,13 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             join: choice == MenuChoice::JoinThread,
             location: backcord_iced_kit::i18n::tr("Context Menu"),
         },
+        MenuChoice::CloseThread(_)
+        | MenuChoice::OpenThread(_)
+        | MenuChoice::LockThread(_)
+        | MenuChoice::UnlockThread(_) => Action::ChangeThread {
+            room: place,
+            choice,
+        },
         MenuChoice::CopyLink => return iced::clipboard::write(network_link(&place)),
         MenuChoice::CopyId => return iced::clipboard::write(network_id(&place).to_owned()),
         MenuChoice::ViewIcon => {
@@ -935,7 +942,11 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::EditChannel
         | MenuChoice::DuplicateChannel
         | MenuChoice::CreateFavoriteCategory
-        | MenuChoice::RenameFavoriteCategory => 6,
+        | MenuChoice::RenameFavoriteCategory
+        | MenuChoice::CloseThread(_)
+        | MenuChoice::OpenThread(_)
+        | MenuChoice::LockThread(_)
+        | MenuChoice::UnlockThread(_) => 6,
         MenuChoice::DeleteChannel
         | MenuChoice::LeaveServer
         | MenuChoice::LeaveGroup
@@ -1018,7 +1029,9 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::DuplicateChannel => Icon::CopyPlus,
         C::DeleteChannel => Icon::Trash,
         C::SetChannelStatus => Icon::Pencil,
-        C::JoinThread => Icon::Thread,
+        C::JoinThread | C::OpenThread(_) => Icon::Thread,
+        C::CloseThread(_) => Icon::X,
+        C::LockThread(_) | C::UnlockThread(_) => Icon::Lock,
         C::FolderColour => Icon::Folder,
         C::CollapseAllCategories | C::CloseAllFolders => Icon::ChevronUp,
     }
@@ -1119,6 +1132,14 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::LeaveServer => backcord_iced_kit::i18n::tr("Leave server"),
         MenuChoice::JoinThread => backcord_iced_kit::i18n::tr("Join thread"),
         MenuChoice::LeaveThread => backcord_iced_kit::i18n::tr("Leave thread"),
+        MenuChoice::CloseThread(false) => backcord_iced_kit::i18n::tr("Close Thread"),
+        MenuChoice::CloseThread(true) => backcord_iced_kit::i18n::tr("Close Post"),
+        MenuChoice::OpenThread(false) => backcord_iced_kit::i18n::tr("Open Thread"),
+        MenuChoice::OpenThread(true) => backcord_iced_kit::i18n::tr("Open Post"),
+        MenuChoice::LockThread(false) => backcord_iced_kit::i18n::tr("Lock Thread"),
+        MenuChoice::LockThread(true) => backcord_iced_kit::i18n::tr("Lock Post"),
+        MenuChoice::UnlockThread(false) => backcord_iced_kit::i18n::tr("Unlock Thread"),
+        MenuChoice::UnlockThread(true) => backcord_iced_kit::i18n::tr("Unlock post"),
         MenuChoice::EditServerProfile => backcord_iced_kit::i18n::tr("Edit server profile"),
         MenuChoice::ServerSettings => backcord_iced_kit::i18n::tr("Server settings"),
         MenuChoice::PrivacySettings => backcord_iced_kit::i18n::tr("Privacy Settings"),

@@ -909,14 +909,36 @@ after Mark as read, as Discord's client does (its `thread-context` menu). So
 does the More button (…) in a thread's header, after its member list, and in
 the header of a thread beside its channel: the same menu less Mark as read, as
 Discord's "Toolbar Overflow" and "Sidebar Overflow" menus start with joining or
-leaving, and its notification settings (above); their other items, such as
-closing or locking the thread, BACKCORD doesn't have yet. Discord's client checks nothing else: not archiving, locking
-or permissions. It sends `POST /channels/{id}/thread-members/@me` to join,
+leaving, and its notification settings (above), then closing and locking it
+(below). For joining and leaving, Discord's client checks nothing else: not
+archiving, locking or permissions. It sends `POST /channels/{id}/thread-members/@me` to join,
 though docs.discord.food says PUT, and `DELETE` to leave, each with the menu's
 `location` ("Context Menu", "Toolbar Overflow" or "Sidebar Overflow") and no
 body; Discord answers with THREAD_MEMBERS_UPDATE. A thread left stays on
 screen, as in Discord's client, and stops listing in the sidebar once it's off
 it.
+
+### Closing and locking a thread
+
+A thread's menu, and its header's More, offer Close Thread or Open Thread,
+then Lock Thread or Unlock Thread, before Copy link; a forum post's say Close
+Post, Open Post, Lock Post and Unlock post, as Discord's do
+(`Application::thread_state_choices`). Someone with Manage Threads there has
+all of them; a thread's owner (its `owner_id`) closes it and opens it again
+while it isn't locked. Each sends `PATCH /channels/{id}` with `archived`
+(Close true, Open false) or `locked`; Discord changes a closed thread only
+while it opens it, so locking or unlocking a closed one sends `"archived":
+false` too. Nothing changes on screen until Discord's THREAD_UPDATE comes; a
+refusal shows as "Could not lock the thread: ...". A thread closed without
+being locked opens again when someone writes in it, as Discord does
+itself.
+
+Over a locked thread's composer, Discord's notice says "This thread has been
+locked. Only moderators can send messages.", or for a closed one "This
+thread has been closed and locked. Only moderators can reopen it." ("post"
+in a forum). A moderator writes under it, and its button unlocks the thread
+(Unlock) or opens a closed one (Open); for anyone else it's the locked bar in
+place of the composer.
 
 ### A channel's list of threads
 
