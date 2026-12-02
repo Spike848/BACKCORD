@@ -23,7 +23,7 @@ use crate::{
     discord_audio::Hearing,
     video::Video,
     video_player::Resampler,
-    voice::{SoundChoice, SoundGroup},
+    voice::{SoundChoice, SoundGroup, TOP_SOUNDS},
 };
 
 /// Discord takes sounds up to 5.2 s; anything longer is cut there and a
@@ -86,6 +86,7 @@ impl Catalog {
             &self.defaults,
             &self.servers,
             &self.favorites,
+            &[],
             "",
             |sound| sound.available,
         )
@@ -102,6 +103,8 @@ pub(crate) struct Soundboard {
     favorites: Vec<String>,
     /// The sounds this account played and how often.
     played: Vec<(String, Uses)>,
+    /// The call's server's most played sounds, by id, the best first.
+    top: Vec<String>,
     /// What may be played as of the last [`Self::groups`]; none until it
     /// runs, and again once the sounds change.
     shown: Option<Option<Allowed>>,
@@ -138,6 +141,7 @@ impl Soundboard {
             servers: HashMap::new(),
             favorites: Vec::new(),
             played: Vec::new(),
+            top: Vec::new(),
             shown: None,
             files: Arc::default(),
         }
@@ -158,6 +162,14 @@ impl Soundboard {
     pub(crate) fn set_played(&mut self, played: Vec<(String, Uses)>) {
         if played != self.played {
             self.played = played;
+            self.shown = None;
+        }
+    }
+
+    /// The call's server's most played sounds, as Discord ranks them.
+    pub(crate) fn set_top(&mut self, top: Vec<String>) {
+        if top != self.top {
+            self.top = top;
             self.shown = None;
         }
     }
@@ -268,6 +280,7 @@ impl Soundboard {
             &self.defaults,
             &self.servers,
             &self.favorites,
+            &self.top,
             guild,
             |sound| playable(sound, guild, allowed),
         );
@@ -322,13 +335,15 @@ impl Soundboard {
 }
 
 /// The sounds `fits` lets through, in groups as Discord's picker lists them:
-/// the favourites, in their order, then the server `first`'s sounds, the
-/// other servers' in the account's order, and Discord's own.
+/// the favourites, in their order, then `top`, the call's server's most
+/// played, Discord's "Top Sounds in {guildName}", the server `first`'s
+/// sounds, the other servers' in the account's order, and Discord's own.
 pub fn grouped(
     snapshot: &Snapshot,
     defaults: &[Sound],
     servers: &HashMap<String, Vec<Sound>>,
     favorites: &[String],
+    top: &[String],
     first: &str,
     fits: impl Fn(&Sound) -> bool,
 ) -> Vec<SoundGroup> {
@@ -349,6 +364,18 @@ pub fn grouped(
         groups.push(SoundGroup {
             name: "Favorites".into(),
             sounds: favorite,
+            server: None,
+        });
+    }
+    let top = choices(
+        &mut top
+            .iter()
+            .filter_map(|id| all().find(|sound| &sound.id == id)),
+    );
+    if !top.is_empty() {
+        groups.push(SoundGroup {
+            name: TOP_SOUNDS.into(),
+            sounds: top,
             server: None,
         });
     }

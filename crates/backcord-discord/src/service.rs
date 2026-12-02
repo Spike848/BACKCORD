@@ -6602,6 +6602,12 @@ impl Discord {
         Ok(sounds)
     }
 
+    /// The server `guild`'s most played sounds, by id, the best ranked
+    /// first: its soundboard's "Top Sounds in {guildName}".
+    pub async fn top_sounds(&self, guild: &str) -> Result<Vec<String>> {
+        self.api.top_soundboard_sounds(guild).await
+    }
+
     /// Plays `sound` for everyone in the call `channel`; see
     /// [`Api::send_soundboard_sound`].
     pub async fn send_sound(&self, channel: &str, sound: &soundboard::Sound) -> Result<()> {

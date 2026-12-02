@@ -204,7 +204,9 @@ The call's views and what they do are in `call/`.
   `tile_motion::rise`, which asks for redraws only while it rises; the
   core takes each away once it has risen.
 - The soundboard (`call/popups/soundboard.rs`) lists the favourites,
-  the call's server's sounds, other servers' and the defaults, two to a
+  in a server's call "Top Sounds in {server}" (`voice::TOP_SOUNDS`, on
+  the rail a rising line), the call's server's sounds, other servers' and
+  the defaults, two to a
   row, each played on a click, previewed from its speaker under the
   pointer and starred as a favourite; its rail shows one group alone. Its
   search, the expression picker's field ("Find the perfect sound", as

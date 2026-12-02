@@ -3589,6 +3589,14 @@ impl Api {
         Ok(crate::soundboard::parse_all(&sounds))
     }
 
+    /// The server `guild`'s most played sounds, by id, the best ranked
+    /// first; see [`crate::soundboard::parse_top`].
+    pub async fn top_soundboard_sounds(&self, guild: &str) -> Result<Vec<String>> {
+        let path = format!("/guilds/{guild}/top-soundboard-sounds");
+        let top = self.json(self.request(Method::GET, &path)).await?;
+        Ok(crate::soundboard::parse_top(&top))
+    }
+
     /// Plays `sound` in the call `channel`, as Discord's client does: with
     /// its emoji, and its server unless it's one of Discord's own. Discord
     /// sends everyone there VOICE_CHANNEL_EFFECT_SEND, and plays nothing

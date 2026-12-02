@@ -97,6 +97,27 @@ pub fn parse_all(sounds: &Value) -> Vec<Sound> {
         .collect()
 }
 
+/// A server's most played sounds, from `GET
+/// /guilds/{id}/top-soundboard-sounds`: `{items: [{sound_id, sound_rank}]}`,
+/// by id, the best ranked first, as Discord's client lists them under "Top
+/// Sounds in {guildName}".
+pub fn parse_top(top: &Value) -> Vec<String> {
+    let mut ranked: Vec<(u64, String)> = top["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let id = item["sound_id"].as_str().filter(|id| !id.is_empty())?;
+            Some((
+                item["sound_rank"].as_u64().unwrap_or(u64::MAX),
+                id.to_owned(),
+            ))
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, id)| id).collect()
+}
+
 /// Where the sound's file is: MP3 or Ogg, at most 512 KiB.
 pub fn file(id: &str) -> String {
     format!("{}/soundboard-sounds/{id}", cdn())
@@ -503,6 +524,18 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn reads_a_servers_top_sounds_best_ranked_first() {
+        let top = parse_top(&json!({"items": [
+            {"sound_id": "7", "sound_rank": 2},
+            {"sound_id": "9", "sound_rank": 1},
+            {"sound_id": "", "sound_rank": 3},
+            {"sound_rank": 4},
+        ]}));
+        assert_eq!(top, ["9", "7"]);
+        assert!(parse_top(&json!({})).is_empty());
+    }
 
     #[test]
     fn reads_discords_and_servers_sounds() {

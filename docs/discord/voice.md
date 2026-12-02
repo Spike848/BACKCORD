@@ -621,9 +621,9 @@ the settings with `GET /users/@me/settings-proto/2`, adds one use and the
 play's time (the last ten kept) and writes the whole field back with
 `PATCH`, one count at a time (`Discord::count_sound_play`); the
 suggestions take the play at once. The soundboard lists
-Discord's sounds: the account's favourites first, then the
-call's server's, then with Nitro the account's other servers', then
-Discord's own, each with its emoji. A click plays one for everyone in the
+Discord's sounds: the account's favourites first, then in a server's
+call "Top Sounds in {server}", then the call's server's, then with Nitro
+the account's other servers', then Discord's own, each with its emoji. A click plays one for everyone in the
 call. Hovering over one offers hearing it first, here only, and a star that
 adds it to the favourites or takes it out; a favourite's star stays lit. In
 a server's voice channel that takes Speak and Use Soundboard, as Discord's
@@ -695,6 +695,21 @@ second settings, `FrecencyUserSettings`, as `favorite_soundboard_sounds`
 another client's changes; a star writes the whole list back with `PATCH`,
 250 at most, Discord's limit.
 
+Top Sounds in {server} (Phoenix's `SOUNDBOARD_CATEGORY_TOP_SOUNDS`, its
+section kind `top_sounds`) is the server's most played sounds as Discord
+ranks them for everyone in it, not this account's plays. As the call to a
+server's voice channel connects, BACKCORD asks
+`GET /guilds/{id}/top-soundboard-sounds`, the route Phoenix's
+`soundboard.rs` calls, whose `TopSounds` answer holds `TopSound`s of a
+`sound_id` and a `sound_rank` (`soundboard::parse_top`). docs.discord.food
+doesn't list the route yet: the `items` array around them is read as
+Discord's sibling `GET /guilds/{id}/top-emojis` gives its `TopEmoji`s
+(`emoji_id`, `emoji_rank`). The sounds are listed best ranked first,
+those this account may play there and BACKCORD knows of; a DM's call has
+none, and when the request fails, or Discord ranks none, the section
+doesn't show. It is asked once a call, with the rest. No gateway event or
+settings field carries it.
+
 Someone's menu in a voice channel has Mute Soundboard beside Mute (see
 [servers.md](servers.md#someones-menu-in-a-voice-channel)): the sounds they
 play from then on stay silent here. Discord's client keeps it locally, and
@@ -759,7 +774,7 @@ tile for 3 s (`voice::State::reactions`, 24 at most); this account's own
 rises as it's sent, and the effect coming back for it is left out. The
 animation itself isn't Discord's: BACKCORD draws every one the same way.
 
-`plays_the_soundboard` (with an emoji sent in the call) and
+`plays_the_soundboard` (with an emoji sent in the call and the top sounds) and
 `keeps_the_soundboards_settings` (with plays counted) check the service
 against the fake, whose sounds are `testing/fixtures`' tones.
 

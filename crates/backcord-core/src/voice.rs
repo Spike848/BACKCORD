@@ -737,8 +737,12 @@ pub struct JoinSound {
     pub guild: Option<String>,
 }
 
-/// A group of soundboard sounds: the account's favourites, a server's, or
-/// Discord's own.
+/// The name of the group of the call's server's most played sounds, which
+/// the soundboard shows as "Top Sounds in {guildName}".
+pub const TOP_SOUNDS: &str = "Top Sounds";
+
+/// A group of soundboard sounds: the account's favourites, the call's
+/// server's top sounds, a server's, or Discord's own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SoundGroup {
     pub name: String,

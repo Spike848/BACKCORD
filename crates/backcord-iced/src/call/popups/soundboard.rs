@@ -18,6 +18,7 @@ use crate::{
     pictures::Icon,
     widgets::{Hover, Pic},
 };
+use backcord_core::voice::TOP_SOUNDS;
 
 pub(crate) const SOUNDBOARD_WIDTH: f32 = 372.0;
 /// The call's soundboard's rail of servers, left of its sounds.
@@ -154,16 +155,11 @@ pub(crate) fn sound_board<'a>(
     for Listed { group, sounds } in groups {
         rows = rows.push(
             container(
-                text(match group.name.as_str() {
-                    "Favorites" | "Default" => {
-                        backcord_iced_kit::i18n::t(group.name.as_str()).to_uppercase()
-                    }
-                    name => name.to_uppercase(),
-                })
-                .size(12)
-                .font(BOLD)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None),
+                text(group_name(ctx, group).to_uppercase())
+                    .size(12)
+                    .font(BOLD)
+                    .color(theme.muted)
+                    .wrapping(text::Wrapping::None),
             )
             .height(SOUND_ROW)
             .padding(Padding {
@@ -417,6 +413,29 @@ fn sound_menu<'a>(ctx: crate::ctx::Ctx<'a>, sound: &'a voice::SoundChoice) -> El
             .width(Length::Fill)
             .style(controls::menu_panel(ctx.look.theme)),
     )
+}
+
+/// A group's name as the soundboard shows it: Discord's words for the
+/// favourites, Discord's own and the call's server's top sounds, else the
+/// server's name.
+fn group_name(ctx: crate::ctx::Ctx<'_>, group: &voice::SoundGroup) -> String {
+    use backcord_iced_kit::i18n::t;
+    match group.name.as_str() {
+        "Favorites" | "Default" => t(group.name.as_str()),
+        TOP_SOUNDS => {
+            let place = call_server(ctx).map(backcord_core::discord::server_id);
+            let server = ctx
+                .state
+                .servers
+                .iter()
+                .find(|server| Some(&server.id) == place.as_ref());
+            t(format!(
+                "Top Sounds in {}",
+                server.map_or("", |server| server.name.as_str())
+            ))
+        }
+        name => name.to_owned(),
+    }
 }
 
 /// The server of the call's voice channel; none in a DM's call.
@@ -930,12 +949,12 @@ fn rail<'a>(
                 .look
                 .glyph(Icon::StarFilled, 18, crate::style::hex(crate::style::CROWN))
                 .into(),
+            None if group.name == TOP_SOUNDS => {
+                ctx.look.glyph(Icon::TrendingUp, 18, theme.secondary).into()
+            }
             None => ctx.look.glyph(Icon::Volume, 18, theme.secondary).into(),
         };
-        let label = match group.name.as_str() {
-            "Favorites" | "Default" => backcord_iced_kit::i18n::t(group.name.as_str()).clone(),
-            name => name.to_owned(),
-        };
+        let label = group_name(ctx, group);
         column = column.push(entry(
             face,
             label,

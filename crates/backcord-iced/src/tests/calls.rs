@@ -2206,6 +2206,40 @@ fn soundboard_open() -> (App, tempfile::TempDir) {
     (app, folder)
 }
 
+/// In a server's call the soundboard lists its most played sounds first,
+/// under Discord's "Top Sounds in {guildName}".
+#[test]
+fn the_soundboard_names_the_servers_top_sounds() {
+    let (mut app, _folder) = soundboard_open();
+    // The call in a Discord server's voice channel.
+    let state = &mut app.client.app.state;
+    std::sync::Arc::make_mut(&mut state.servers[0]).id = backcord_core::discord::server_id("10");
+    state.voice.room = Some(backcord_core::discord::room_id("10", "20"));
+    let name = state.servers[0].name.clone();
+    let mut groups = app
+        .client
+        .app
+        .state
+        .voice
+        .soundboard
+        .as_deref()
+        .unwrap()
+        .to_vec();
+    groups.insert(
+        0,
+        voice::SoundGroup {
+            name: voice::TOP_SOUNDS.into(),
+            sounds: vec![groups[0].sounds[1].clone()],
+            server: None,
+        },
+    );
+    app.client.app.state.voice.soundboard = Some(std::sync::Arc::from(groups));
+    assert!(shows(
+        &app,
+        &format!("TOP SOUNDS IN {}", name.to_uppercase())
+    ));
+}
+
 /// Clicks the soundboard's search and types `typed` into it.
 fn type_in_soundboard(app: &mut App, typed: &str) {
     use crate::call::popups::soundboard::BOARD_FIELD;
