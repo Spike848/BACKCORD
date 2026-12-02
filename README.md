@@ -68,6 +68,8 @@ cifrata.
 - **Ospiti nei vocali**: chi è entrato con un invito da ospite ha "(Ospite)" accanto al nome e "Visitatore (non membro)" quando chiede di parlare in uno Stage.
 - **Suoni più usati nel server**: nuova sezione nella soundboard della chiamata.
 - **Sondaggi**: se non hai finito la verifica di un server, il sondaggio dice perché non puoi votare.
+- **Missioni (Quest)**: nuovo pulsante nella barra dei server, sotto "Aggiungi un server". Elenco delle missioni con premi, filtri e ordinamento; accetti, guardi i video nel lettore di BACKCORD (conta solo quello che guardi davvero) e riscatti il premio, con il codice da copiare. Le missioni "gioca" o "trasmetti" Discord le conta solo dalla sua app desktop: BACKCORD lo dice invece di fingersi l'app ufficiale.
+- **Negozio (Shop)**: nella lista dei DM, sotto Amici. Decorazioni dell'avatar, effetti del profilo, targhette e pacchetti con anteprima sul tuo profilo, prezzi in euro e in Orb, ricerca e filtri. Compri con un metodo di pagamento già salvato (con prezzo, tasse e totale mostrati prima, e un solo addebito per clic), con gli Orb o come regalo per un amico; la conferma della banca e l'aggiunta di carte si fanno nel browser. "Usa ora" per quello che hai già.
 
 ## Novità della 1.7.6
 
