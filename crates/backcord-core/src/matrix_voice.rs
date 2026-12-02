@@ -517,7 +517,7 @@ async fn connected(
                         state.camera_phase = CameraPhase::Off;
                     }
                     Some(Command::GoLive(..)) => state.error = Some("Screen sharing works in Discord calls for now.".into()),
-                    Some(Command::StopLive | Command::BlurStream(_) | Command::ReceiveLimit(_) | Command::StreamQuality(_) | Command::SwitchLive | Command::Watch(_) | Command::StopWatching(_) | Command::Soundboard(_) | Command::PreviewSound(_) | Command::FavoriteSound(..) | Command::LeaveStale | Command::Announce | Command::Clip(_) | Command::ClipLength(_)) => {}
+                    Some(Command::StopLive | Command::BlurStream(_) | Command::ReceiveLimit(_) | Command::StreamQuality(_) | Command::SwitchLive | Command::Watch(_) | Command::StopWatching(_) | Command::Soundboard(_) | Command::PreviewSound(_) | Command::FavoriteSound(..) | Command::React(_) | Command::LeaveStale | Command::Announce | Command::Clip(_) | Command::ClipLength(_)) => {}
                 },
                 result = camera::opened(&mut opening) => {
                     opening = None;

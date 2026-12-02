@@ -62,6 +62,8 @@ pub struct Sound {
     pub emoji_name: Option<String>,
     /// False while the server lacks the boosts its slot needs.
     pub available: bool,
+    /// Who added it, by id; none for Discord's own.
+    pub user: Option<String>,
 }
 
 /// A sound object from Discord, or none without an id or a name. Discord's
@@ -81,6 +83,7 @@ pub fn parse(sound: &Value) -> Option<Sound> {
         emoji_id: text("emoji_id"),
         emoji_name: text("emoji_name"),
         available: sound["available"].as_bool().unwrap_or(true),
+        user: text("user_id").filter(|user| user != "0"),
     })
 }
 
@@ -108,6 +111,17 @@ pub struct Played {
     pub sound: String,
     /// The sound's own volume, from 0 to 1.
     pub volume: f32,
+    /// The server the sound is from; none for Discord's own.
+    pub source_guild: Option<String>,
+}
+
+/// An id Discord may send as a string or a number.
+fn snowflake(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| value.as_u64().map(|id| id.to_string()))
+        .filter(|id| !id.is_empty() && id != "0")
 }
 
 pub fn played(effect: &Value) -> Option<Played> {
@@ -122,8 +136,56 @@ pub fn played(effect: &Value) -> Option<Played> {
             .as_f64()
             .unwrap_or(1.0)
             .clamp(0.0, 1.0) as f32,
+        source_guild: snowflake(&effect["source_guild_id"]),
     })
 }
+
+/// Someone sent an emoji in a call, from VOICE_CHANNEL_EFFECT_SEND: an
+/// emoji reaction alone, or a join sound's, which comes with its sound and
+/// an animation. A sound played from the soundboard isn't one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reacted {
+    pub channel: String,
+    pub user: String,
+    /// A custom emoji's id, or none for a Unicode one in `emoji_name`.
+    pub emoji_id: Option<String>,
+    pub emoji_name: Option<String>,
+    pub animated: bool,
+    /// The animation of a join sound, rather than a reaction.
+    pub join_sound: bool,
+}
+
+pub fn reacted(effect: &Value) -> Option<Reacted> {
+    let emoji = &effect["emoji"];
+    let emoji_id = snowflake(&emoji["id"]);
+    let emoji_name = emoji["name"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    if emoji_id.is_none() && emoji_name.is_none() {
+        return None;
+    }
+    let sound = !effect["sound_id"].is_null();
+    let animated_join = !effect["animation_type"].is_null();
+    if sound && !animated_join {
+        return None;
+    }
+    Some(Reacted {
+        channel: effect["channel_id"].as_str()?.to_owned(),
+        user: effect["user_id"].as_str()?.to_owned(),
+        emoji_id,
+        emoji_name,
+        animated: emoji["animated"].as_bool().unwrap_or(false),
+        join_sound: sound,
+    })
+}
+
+/// Discord's voice channel effect animations: Nitro's, which picks one of
+/// 21 by `animation_id`, and the standard one.
+pub const ANIMATION_PREMIUM: u32 = 0;
+pub const ANIMATION_BASIC: u32 = 1;
+/// The most Nitro animation's id.
+pub const LAST_PREMIUM_ANIMATION: u32 = 20;
 
 /// A sound that plays as this account joins a voice channel, with Nitro.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,6 +389,42 @@ pub fn write_join_sound(
     encode(&settings)
 }
 
+/// How many plays of a sound Discord's client keeps the times of.
+const RECENT_PLAYS: usize = 10;
+
+/// Counts a play of the sound `id` at `now_ms` among `played`, as Discord's
+/// client does: one more in all, its time kept with the last
+/// [`RECENT_PLAYS`].
+pub fn count_play(played: &mut Vec<(String, crate::frecency::Uses)>, id: &str, now_ms: u64) {
+    let at = match played.iter().position(|(known, _)| known == id) {
+        Some(at) => at,
+        None => {
+            played.push((id.to_owned(), crate::frecency::Uses::default()));
+            played.len() - 1
+        }
+    };
+    let uses = &mut played[at].1;
+    uses.total = uses.total.saturating_add(1);
+    uses.recent.push(now_ms);
+    let over = uses.recent.len().saturating_sub(RECENT_PLAYS);
+    uses.recent.drain(..over);
+}
+
+/// Base64 `FrecencyUserSettings` holding only `played_sound_frecency`, every
+/// sound played with its uses, which a PATCH puts in place of the old.
+pub fn write_played(played: &[(String, crate::frecency::Uses)]) -> String {
+    let mut map = Vec::new();
+    for (id, uses) in played {
+        let mut entry = Vec::new();
+        put_bytes(&mut entry, KEY, id.as_bytes());
+        put_bytes(&mut entry, VALUE, &crate::frecency::write_uses(uses));
+        put_bytes(&mut map, PLAYED_SOUNDS, &entry);
+    }
+    let mut settings = Vec::new();
+    put_bytes(&mut settings, PLAYED_SOUND_FRECENCY, &map);
+    encode(&settings)
+}
+
 /// The favourite sounds in base64 `FrecencyUserSettings`, in the order the
 /// picker shows them; `None` when the settings don't say.
 pub fn read_favorites(encoded: &str) -> Option<Vec<String>> {
@@ -426,6 +524,7 @@ mod tests {
                     emoji_id: None,
                     emoji_name: Some("🦆".into()),
                     available: true,
+                    user: None,
                 },
                 Sound {
                     id: "9".into(),
@@ -435,6 +534,7 @@ mod tests {
                     emoji_id: Some("77".into()),
                     emoji_name: Some("horn".into()),
                     available: false,
+                    user: None,
                 },
             ]
         );
@@ -556,6 +656,23 @@ mod tests {
     }
 
     #[test]
+    fn counts_a_play_and_writes_the_sounds_played_back() {
+        let mut played = vec![(
+            "9".to_owned(),
+            crate::frecency::Uses {
+                total: 4,
+                recent: (1..=10).collect(),
+            },
+        )];
+        count_play(&mut played, "9", 50);
+        count_play(&mut played, "1", 60);
+        assert_eq!(played[0].1.total, 5);
+        assert_eq!(played[0].1.recent.len(), RECENT_PLAYS, "the last ten");
+        assert_eq!(played[0].1.recent.last(), Some(&50));
+        assert_eq!(read_played(&write_played(&played)), Some(played));
+    }
+
+    #[test]
     fn reads_and_writes_favourites_in_order() {
         let favorites = vec!["9".to_owned(), "1".to_owned()];
         assert_eq!(
@@ -592,10 +709,41 @@ mod tests {
                 user: "2".into(),
                 sound: "9".into(),
                 volume: 0.5,
+                source_guild: None,
             })
         );
         let emoji = json!({"channel_id": "5", "user_id": "2", "emoji": {"name": "🔥"},
             "animation_type": 0, "animation_id": 3});
         assert_eq!(played(&emoji), None);
+    }
+
+    #[test]
+    fn reads_an_emoji_and_a_join_sounds_animation_but_not_a_plain_sound() {
+        let emoji = json!({"channel_id": "5", "user_id": "2",
+            "emoji": {"id": "77", "name": "talk", "animated": true},
+            "animation_type": 1, "animation_id": 0});
+        assert_eq!(
+            reacted(&emoji),
+            Some(Reacted {
+                channel: "5".into(),
+                user: "2".into(),
+                emoji_id: Some("77".into()),
+                emoji_name: Some("talk".into()),
+                animated: true,
+                join_sound: false,
+            })
+        );
+        let join = json!({"channel_id": "5", "user_id": "2", "sound_id": "9",
+            "source_guild_id": "10", "emoji": {"id": null, "name": "🦆"},
+            "animation_type": 0, "animation_id": 12});
+        assert!(reacted(&join).is_some_and(|join| join.join_sound));
+        assert_eq!(
+            played(&join).and_then(|played| played.source_guild),
+            Some("10".into())
+        );
+        let sound = json!({"channel_id": "5", "user_id": "2", "sound_id": "9",
+            "emoji": {"name": "🦆"}, "animation_type": null});
+        assert_eq!(reacted(&sound), None);
+        assert_eq!(reacted(&json!({"channel_id": "5", "user_id": "2"})), None);
     }
 }

@@ -73,6 +73,7 @@ fn choice_fold(choice: MenuChoice, kind: &str) -> Fold {
         | C::MarkRead
         | C::Invite
         | C::JoinVoice
+        | C::JoinQuietly
         | C::OpenChat
         | C::Profile
         | C::Message

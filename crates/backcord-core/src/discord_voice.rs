@@ -166,6 +166,8 @@ enum SoundEvent {
     Favorites(Result<(Vec<String>, Played)>),
     /// Discord didn't play a sound for the others.
     Refused(String),
+    /// Where a server's sounds come from, as its preview said.
+    Origin(String, crate::voice::Origin),
 }
 
 /// Joining the call: Discord's voice server, then connecting to it.
@@ -547,9 +549,14 @@ pub(crate) async fn call(
             .filter(|server| server.id == guild)
             .flat_map(|server| server.voice_channels.iter())
             .any(|found| found.id == channel && found.stage);
-        (crate::soundboard::nitro(&snapshot) && !stage)
+        // Join Without Entrance Sound asked for none this time.
+        let quiet = crate::soundboard::joined_quietly(&channel);
+        (crate::soundboard::nitro(&snapshot) && !stage && !quiet)
             .then(|| std::time::Instant::now() + JOIN_SOUND_WAIT)
     };
+    // Where the servers of the sounds played come from, once looked up.
+    let mut origins: std::collections::HashMap<String, crate::voice::Origin> =
+        std::collections::HashMap::new();
 
     let on_server = Arc::new(std::sync::Mutex::new(server.endpoint.clone()));
     tracing::info!(server = %server.endpoint, "the call's voice server");
@@ -698,6 +705,10 @@ pub(crate) async fn call(
             if state.forget_echoes(std::time::Instant::now()) {
                 snapshots.send_replace(state.clone());
             }
+            // An emoji rises for a while.
+            if state.forget_reactions(std::time::Instant::now()) {
+                snapshots.send_replace(state.clone());
+            }
             if let Some(until) = join_sound {
                 let snapshot = discord_states.borrow().clone();
                 let server_muted = state.participants.iter().any(|person| person.local && person.server_muted);
@@ -713,6 +724,17 @@ pub(crate) async fn call(
                         join_sound = None;
                         if !state.deafened && !server_muted {
                             soundboard.play(discord, &hearing, &sound.id, sound.volume * crate::soundboard::gain(&snapshot), me.parse().ok());
+                            // Its emoji rises over this account's tile, as
+                            // the others see its animation.
+                            if let Some(choice) = soundboard.describe(&sound.id) {
+                                state.react(crate::voice::Reaction {
+                                    user: me.clone(),
+                                    emoji: choice.emoji,
+                                    picture: choice.picture,
+                                    at: std::time::Instant::now(),
+                                });
+                                snapshots.send_replace(state.clone());
+                            }
                             let (discord, channel) = (discord.clone(), channel.clone());
                             tokio::spawn(async move {
                                 if let Err(error) = discord.play_join_sound(&channel).await {
@@ -933,14 +955,22 @@ pub(crate) async fn call(
                                 let gain = crate::soundboard::gain(&discord_states.borrow());
                                 soundboard.play(discord, &hearing, &sound.id, sound.volume * gain, me.parse().ok());
                                 if let Some(choice) = soundboard.describe(&sound.id) {
-                                    state.echo(choice, &me, std::time::Instant::now());
+                                    let origin = crate::soundboard::origin(&discord_states.borrow(), choice.guild.as_deref());
+                                    state.echo(choice, origin, &me, std::time::Instant::now());
                                     snapshots.send_replace(state.clone());
                                 }
+                                // It counts for the suggestions here at once,
+                                // and in Discord's settings once it played.
+                                soundboard.counted(&sound.id, crate::clock::now_ms());
                                 let (discord, channel, events) = (discord.clone(), channel.clone(), sound_events.clone());
                                 tokio::spawn(async move {
                                     if let Err(error) = discord.send_sound(&channel, &sound).await {
                                         tracing::warn!(error = format!("{error:#}"), "Discord didn't play a soundboard sound");
                                         let _ = events.send(SoundEvent::Refused(format!("Discord didn't play {}: {error}", sound.name)));
+                                        return;
+                                    }
+                                    if let Err(error) = discord.count_sound_play(&sound.id).await {
+                                        tracing::warn!(error = format!("{error:#}"), "could not count a sound played");
                                     }
                                 });
                             }
@@ -951,6 +981,34 @@ pub(crate) async fn call(
                             let snapshot = discord_states.borrow().clone();
                             if let Some(sound) = soundboard.find(&snapshot, &me, guild, &channel, &id) {
                                 soundboard.play(discord, &hearing, &sound.id, sound.volume * crate::soundboard::gain(&snapshot), None);
+                            }
+                            continue;
+                        }
+                        // Sent to everyone, as Discord allows, unmuted by
+                        // the server and undeafened; it rises here at once.
+                        Some(Command::React(key)) => {
+                            let server_muted = state.participants.iter().any(|person| person.local && person.server_muted);
+                            if !state.deafened && !server_muted {
+                                let (name, id) = match key.split_once(':') {
+                                    Some((name, id)) => (name.to_owned(), Some(id.to_owned())),
+                                    None => (key.clone(), None),
+                                };
+                                let picture = id.as_deref().map(|id| backcord_discord::ready::custom_emoji(id, false, 48));
+                                state.react(crate::voice::Reaction {
+                                    user: me.clone(),
+                                    emoji: if picture.is_some() { String::new() } else { name.clone() },
+                                    picture,
+                                    at: std::time::Instant::now(),
+                                });
+                                snapshots.send_replace(state.clone());
+                                let nitro = crate::soundboard::nitro(&discord_states.borrow());
+                                let (discord, channel, events) = (discord.clone(), channel.clone(), sound_events.clone());
+                                tokio::spawn(async move {
+                                    if let Err(error) = discord.send_voice_effect(&channel, id.as_deref(), &name, nitro).await {
+                                        tracing::warn!(error = format!("{error:#}"), "Discord didn't send an emoji in the call");
+                                        let _ = events.send(SoundEvent::Refused(format!("Couldn't send the emoji: {error}")));
+                                    }
+                                });
                             }
                             continue;
                         }
@@ -1165,6 +1223,12 @@ pub(crate) async fn call(
                         SoundEvent::Favorites(Err(error)) => {
                             tracing::warn!(error = format!("{error:#}"), "could not read the favourite sounds");
                         }
+                        SoundEvent::Origin(guild, origin) => {
+                            if state.found_origin(&guild, &origin) {
+                                snapshots.send_replace(state.clone());
+                            }
+                            origins.insert(guild, origin);
+                        }
                         SoundEvent::Refused(error) => {
                             state.error = Some(error);
                             snapshots.send_replace(state.clone());
@@ -1255,9 +1319,45 @@ pub(crate) async fn call(
                                 emoji: String::new(),
                                 picture: None,
                                 favorite: false,
-                                guild: None,
+                                guild: played.source_guild.clone(),
+                                volume: (played.volume * 100.0).round() as u8,
+                                added_by: None,
                             });
-                            state.echo(choice, &played.user, std::time::Instant::now());
+                            let guild = choice.guild.clone().or_else(|| played.source_guild.clone());
+                            let mut origin = crate::soundboard::origin(&discord_states.borrow(), guild.as_deref());
+                            // Another server's is looked up once a call.
+                            if let crate::voice::Origin::Looking(guild) = &origin {
+                                match origins.get(guild) {
+                                    Some(known) => origin = known.clone(),
+                                    None => {
+                                        origins.insert(guild.clone(), origin.clone());
+                                        let (discord, guild, events) = (discord.clone(), guild.clone(), sound_events.clone());
+                                        tokio::spawn(async move {
+                                            let found = crate::soundboard::look_up_origin(&discord, &guild).await;
+                                            let _ = events.send(SoundEvent::Origin(guild, found));
+                                        });
+                                    }
+                                }
+                            }
+                            state.echo(choice, origin, &played.user, std::time::Instant::now());
+                            snapshots.send_replace(state.clone());
+                        }
+                    }
+                    // Someone else's emoji, or their join sound's
+                    // animation, rises over their tile; this account's own
+                    // rose as it was sent.
+                    Live::VoiceEffect(reacted) => {
+                        if reacted.channel == channel && reacted.user != me {
+                            let picture = reacted
+                                .emoji_id
+                                .as_deref()
+                                .map(|id| backcord_discord::ready::custom_emoji(id, false, 48));
+                            state.react(crate::voice::Reaction {
+                                user: reacted.user,
+                                emoji: if picture.is_some() { String::new() } else { reacted.emoji_name.unwrap_or_default() },
+                                picture,
+                                at: std::time::Instant::now(),
+                            });
                             snapshots.send_replace(state.clone());
                         }
                     }

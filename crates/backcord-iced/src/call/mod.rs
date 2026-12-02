@@ -297,6 +297,11 @@ pub enum Event {
     Point(usize, bool),
     /// A control's popup, opened above it, or the open one closed.
     Open(Popup),
+    /// The emoji picker, for an emoji to send everyone in the call.
+    Effects,
+    /// The soundboard's Upload a Sound, and a sound's Edit Sound, by id.
+    UploadSound,
+    EditSound(String),
     Close,
     Share(popups::ShareEvent),
     /// The live stream's quality changed in its menu.
@@ -524,6 +529,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::none();
         }
         Event::Open(popup) => return crate::call::popups::open_popup(app, popup),
+        Event::Effects => {
+            let at = app.pressed.get();
+            return crate::picker::open_picker(
+                app,
+                crate::picker::Target::VoiceEffect(at),
+                crate::picker::Tab::Emoji,
+            );
+        }
+        Event::UploadSound | Event::EditSound(_) => {
+            crate::call::popups::close_popup(app);
+            app.call.board_menu = None;
+            let input = match event {
+                Event::EditSound(id) => backcord_core::application::CallSoundInput::Edit(id),
+                _ => backcord_core::application::CallSoundInput::Upload,
+            };
+            Action::CallSound(input)
+        }
         Event::Room(event) => {
             crate::call::popups::room::room_event(app, event);
             return Task::none();

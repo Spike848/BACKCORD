@@ -11,6 +11,9 @@ pub enum MenuChoice {
     OpenInNewTab,
     MarkRead,
     JoinVoice,
+    /// Join Without Entrance Sound: a Discord server's voice channel, when
+    /// a join sound would play there.
+    JoinQuietly,
     /// A voice channel's chat, without joining it.
     OpenChat,
     /// The other person's profile, in a one-to-one DM.
@@ -343,6 +346,18 @@ impl AppState {
             .is_some_and(|(guild, _)| guild != discord::DM_GUILD)
     }
 
+    /// Whether joining a Discord server's voice channel `room` would play a
+    /// join sound: the account's settings give one for its server or every
+    /// server.
+    fn join_sound_plays(&self, room: &ChatRoom) -> bool {
+        let Some((guild, _)) = discord::parse_room(&room.id).filter(|_| !room.direct) else {
+            return false;
+        };
+        self.join_sounds
+            .iter()
+            .any(|join| join.server.as_deref().is_none_or(|server| server == guild))
+    }
+
     /// The listed one-to-one DM with someone.
     pub(super) fn dm_with(&self, user: &str) -> Option<&ChatRoom> {
         self.rooms
@@ -364,6 +379,9 @@ impl AppState {
         let connected = self.voice.active() && self.voice.room.as_deref() == Some(id);
         if room.voice && !connected && self.can_join_voice(id) {
             choices.push(MenuChoice::JoinVoice);
+            if self.join_sound_plays(room) {
+                choices.push(MenuChoice::JoinQuietly);
+            }
         }
         if room.voice_chat() {
             choices.push(MenuChoice::OpenChat);

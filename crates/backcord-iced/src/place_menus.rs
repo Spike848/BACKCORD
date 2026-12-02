@@ -358,6 +358,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         }
         MenuChoice::MarkRead => Action::MarkRead(place),
         MenuChoice::JoinVoice => Action::RequestJoinVoice(place),
+        MenuChoice::JoinQuietly => Action::JoinVoiceQuietly(place),
         MenuChoice::OpenChat => Action::OpenChat(place),
         MenuChoice::Profile => Action::ShowDmProfile(place),
         MenuChoice::Call => Action::RequestJoinVoice(place),
@@ -972,6 +973,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::DeleteAll | C::StopDeleteAll => Icon::Trash,
         C::ExportChat => Icon::Download,
         C::JoinVoice | C::Call => Icon::Phone,
+        C::JoinQuietly => Icon::VolumeOff,
         C::OpenChat => Icon::ForumPost,
         C::Profile => Icon::User,
         C::Message => Icon::Dm,
@@ -1047,6 +1049,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::OpenInNewTab => backcord_iced_kit::i18n::tr("Open in New Tab"),
         MenuChoice::MarkRead => backcord_iced_kit::i18n::tr("Mark as read"),
         MenuChoice::JoinVoice => backcord_iced_kit::i18n::tr("Join voice"),
+        MenuChoice::JoinQuietly => backcord_iced_kit::i18n::tr("Join Without Entrance Sound"),
         MenuChoice::OpenChat => backcord_iced_kit::i18n::tr("Open chat"),
         MenuChoice::Profile => backcord_iced_kit::i18n::tr("Profile"),
         MenuChoice::Message => backcord_iced_kit::i18n::tr("Message"),

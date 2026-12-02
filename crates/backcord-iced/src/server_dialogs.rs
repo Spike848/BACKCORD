@@ -33,6 +33,7 @@ use crate::{
     style::rounded,
 };
 
+mod call_sound;
 mod clean_up;
 mod events;
 mod explore;
@@ -88,6 +89,8 @@ pub struct Dialogs {
     notify_pick: bool,
     /// An onboarding question's dropdown list is open.
     member_drop: bool,
+    /// The call sound form's list of servers is open.
+    sound_server_open: bool,
 }
 
 struct InviteChoice {
@@ -207,6 +210,11 @@ pub enum Event {
     NotifyPick,
     NotifyAdd(String),
     CloseNotify,
+    /// The call soundboard's Upload a Sound or Edit Sound; its list of
+    /// servers opening or closing; Browse for its file.
+    CallSound(backcord_core::application::CallSoundInput),
+    CallSoundList,
+    PickCallSound,
 }
 
 fn message(event: Event) -> Message {
@@ -216,6 +224,7 @@ fn message(event: Event) -> Message {
 /// Whether one of these dialogs is open, which takes the keys.
 pub fn is_open(state: &AppState) -> bool {
     state.end_event.is_some()
+        || state.call_sound.is_some()
         || state.events_dialog.is_some()
         || state.new_server.is_some()
         || state.invite.is_some()
@@ -615,6 +624,15 @@ impl Dialogs {
                 local.follow_open = None;
                 Action::Follow(action)
             }
+            Event::CallSound(input) => {
+                local.sound_server_open = false;
+                Action::CallSound(input)
+            }
+            Event::CallSoundList => {
+                local.sound_server_open = !local.sound_server_open;
+                return Task::none();
+            }
+            Event::PickCallSound => return call_sound::pick_file(),
             Event::FollowList(channel) => {
                 local.follow_open = (local.follow_open != Some(channel)).then_some(channel);
                 return Task::none();
@@ -662,7 +680,14 @@ impl Dialogs {
     /// a channel dialog or a leave without a field.
     pub fn key(&mut self, named: Option<key::Named>, cx: &mut Cx<'_>) -> Task<Message> {
         let state = cx.state();
-        let (close, enter) = if state.end_event.is_some() {
+        let (close, enter) = if state.call_sound.is_some() {
+            (
+                Event::CallSound(backcord_core::application::CallSoundInput::Form(
+                    backcord_core::application::SoundInput::Close,
+                )),
+                None,
+            )
+        } else if state.end_event.is_some() {
             let end = |choice| {
                 Event::Events(backcord_core::application::EventsAction::EndOnLeave(choice))
             };
@@ -755,6 +780,9 @@ impl<'a> View<'a> {
         let state = self.cx.state;
         if state.end_event.is_some() {
             return self.end_event_view();
+        }
+        if state.call_sound.is_some() {
+            return self.call_sound_view();
         }
         if state.events_dialog.is_some() {
             return self.events_view();

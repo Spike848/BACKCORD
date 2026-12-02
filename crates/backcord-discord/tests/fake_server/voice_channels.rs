@@ -68,6 +68,28 @@ async fn plays_the_soundboard() {
     assert_eq!(sent[2]["source_guild_id"], guild.as_str());
     assert_eq!(sent[2]["emoji_id"], "1400000000000000300");
 
+    // An emoji sent in the call, the standard animation without Nitro,
+    // which everyone there hears of.
+    discord
+        .send_voice_effect(&lounge, None, "🔥", false)
+        .await
+        .unwrap();
+    let effect = live_where(&mut live, |event| match event {
+        Live::VoiceEffect(effect) if effect.user == me => Some(effect),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        (effect.channel.as_str(), effect.emoji_name.as_deref()),
+        (lounge.as_str(), Some("🔥"))
+    );
+    assert!(!effect.join_sound && effect.emoji_id.is_none());
+    let sent: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/voice-effects", "")).unwrap();
+    assert_eq!(sent[0]["emoji_name"], "🔥");
+    assert_eq!(sent[0]["animation_type"], 1);
+    assert_eq!(sent[0]["animation_id"], 0);
+
     // Bob plays one; its file comes from the CDN, Ogg for the server's.
     post_control(server, "/_control/soundboard-play?user=bob", "");
     let heard = live_where(&mut live, played(bob.clone())).await;
@@ -120,6 +142,16 @@ async fn keeps_the_soundboards_settings() {
         .map(|(id, uses)| (id.as_str(), uses.total))
         .collect();
     assert_eq!(played, [("1", 6), ("1400000000000000321", 1)]);
+    // A play counts there, for every client, the rest as it was.
+    discord.count_sound_play("1").await.unwrap();
+    discord.count_sound_play("3").await.unwrap();
+    let (favorites, played) = discord.sound_frecency().await.unwrap();
+    let totals: Vec<_> = played
+        .iter()
+        .map(|(id, uses)| (id.as_str(), uses.total))
+        .collect();
+    assert_eq!(totals, [("1", 7), ("1400000000000000321", 1), ("3", 1)]);
+    assert_eq!(favorites, ["1400000000000000321", "2"]);
     discord
         .set_favorite_sounds(&["2".to_owned(), "1".to_owned()])
         .await

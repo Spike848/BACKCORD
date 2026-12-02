@@ -222,7 +222,10 @@
 // /channels/{id}/custom-call-sounds, as she joins a call with Nitro, plays
 // the join sound her settings give for its server, or for every server, to
 // the others there; GET /_control/custom-call-sounds lists those she asked
-// for.
+// for. POST /channels/{id}/voice-channel-effects sends an emoji to the call
+// Alice is in (not deafened or server muted, as Discord checks), sending
+// everyone VOICE_CHANNEL_EFFECT_SEND; GET /_control/voice-effects lists what
+// she sent.
 // The server has two custom emoji, :talk: and the animated :party:, served
 // from /emojis/, and three stickers from /stickers/: Wave, the GIF Bounce and
 // Lottie. GET /sticker-packs lists Discord's default packs, whose stickers
@@ -5153,6 +5156,8 @@ const soundFiles = {
 const soundboardSends: unknown[] = [];
 /** Join sounds Alice asked for: the channel and what she sent. */
 const customCallSounds: unknown[] = [];
+/** Emoji Alice sent in calls: the channel and what she sent. */
+const voiceEffects: unknown[] = [];
 
 /** `user` plays `sound` in the voice channel or DM call they're in, which
  *  everyone there hears of, as Discord does. */
@@ -8186,6 +8191,24 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     return new Response(null, { status: 204 });
   }
 
+  // An emoji sent in the call Alice is in, which takes her there, not
+  // deafened or server muted; everyone in it hears of it.
+  if (method === "POST" && (m = path.match(/^\/channels\/(\d+)\/voice-channel-effects$/))) {
+    const body: any = await req.json();
+    voiceEffects.push({ channel: m[1], ...body });
+    const state = voice.get(ALICE);
+    if (state?.channel !== m[1] || state.self_deaf || state.deaf || state.mute) {
+      return json({ message: "Missing Permissions", code: 50013 }, 403);
+    }
+    if (!body.emoji_name && !body.emoji_id) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    dispatch("VOICE_CHANNEL_EFFECT_SEND", {
+      channel_id: state.channel, guild_id: state.guild ?? undefined, user_id: ALICE,
+      emoji: { id: body.emoji_id ?? null, name: body.emoji_name ?? null },
+      animation_type: body.animation_type ?? 1, animation_id: body.animation_id ?? 0,
+    });
+    return new Response(null, { status: 204 });
+  }
+
   // A voice channel's status: Set Voice Channel Status there, and Manage
   // Channels too from outside it; empty or null clears it.
   if (method === "PUT" && (m = path.match(/^\/channels\/(\d+)\/voice-status$/))) {
@@ -10906,7 +10929,7 @@ const GENERIC_CONTROLS = new Set([
   "stream-move", "stream-drop", "sessions", "other-session", "cookies", "list-requests", "audit-log", "slow", "gateway-reconnect", "qr-scan",
   "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
-  "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds",
+  "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds", "voice-effects",
   "devices", "account-changes", "account-state", "totp-code", "linked-state", "boost-state", "gift-state", "remote-logins",
 ]);
 
@@ -11663,6 +11686,7 @@ const server = Bun.serve<SocketData>({
     }
     if (path === "/_control/soundboard-sends") return Response.json(soundboardSends);
     if (path === "/_control/custom-call-sounds") return Response.json(customCallSounds);
+    if (path === "/_control/voice-effects") return Response.json(voiceEffects);
     if (req.method === "POST" && path === "/_control/soundboard-play") {
       const who = url.searchParams.get("user") ?? "bob";
       const user = Object.values(users).find((found) => found.username === who);

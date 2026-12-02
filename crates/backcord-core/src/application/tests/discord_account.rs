@@ -663,6 +663,8 @@ fn soundmoji_play_at_their_volume_and_a_calls_sound_becomes_the_entrance_sound()
             picture: None,
             favorite: false,
             guild: Some("10".into()),
+            volume: 100,
+            added_by: None,
         }],
     }]));
     assert!(matches!(

@@ -870,6 +870,9 @@ pub enum Live {
     /// The sounds this account played and how often, as Discord's client
     /// counts them.
     PlayedSounds(Vec<(String, crate::frecency::Uses)>),
+    /// Someone sent an emoji in a call this account is in, or their join
+    /// sound's animation played.
+    VoiceEffect(soundboard::Reacted),
 }
 
 /// What a call needs to open the voice connection Discord assigned.
@@ -1310,6 +1313,8 @@ pub struct Discord {
     /// Discord's own soundboard sounds, once a call asked for them: Discord's
     /// client asks once a session too.
     default_sounds: Arc<tokio::sync::Mutex<Option<Arc<[soundboard::Sound]>>>>,
+    /// Held while a sound's play is counted in the settings.
+    sound_plays: Arc<tokio::sync::Mutex<()>>,
     /// The command indexes fetched, until Discord says they changed; see
     /// [`Self::command_index`].
     commands: commands::Kept,
@@ -1521,6 +1526,7 @@ impl Discord {
             application_icons: Arc::default(),
             mfa: Arc::default(),
             default_sounds: Arc::default(),
+            sound_plays: Arc::default(),
             commands: kept_commands,
             autocompletes: interactions::Autocompletes::default(),
             status_writes: Arc::default(),
@@ -6439,6 +6445,45 @@ impl Discord {
             soundboard::read_favorites(&settings).unwrap_or_default(),
             soundboard::read_played(&settings).unwrap_or_default(),
         ))
+    }
+
+    /// Counts a play of the sound `id` in the account's
+    /// `played_sound_frecency`, as Discord's client does, for every client's
+    /// suggestions: the settings are read, the play counted and the whole
+    /// field written back. One count at a time, so none is lost. The
+    /// sounds played, counted, come back in USER_SETTINGS_PROTO_UPDATE.
+    pub async fn count_sound_play(&self, id: &str) -> Result<()> {
+        let _one = self.sound_plays.lock().await;
+        let settings = self.api.frecency_settings().await?;
+        let mut played = soundboard::read_played(&settings).unwrap_or_default();
+        soundboard::count_play(&mut played, id, now_ms());
+        self.api
+            .set_frecency_settings(&soundboard::write_played(&played))
+            .await
+    }
+
+    /// Sends an emoji in the call `channel` for everyone there, a custom
+    /// one by its id; see [`Api::voice_channel_effect`]. With Nitro it
+    /// takes one of Discord's fun animations at random, as Discord's
+    /// client does, else the standard one.
+    pub async fn send_voice_effect(
+        &self,
+        channel: &str,
+        emoji_id: Option<&str>,
+        emoji_name: &str,
+        nitro: bool,
+    ) -> Result<()> {
+        let (animation_type, animation_id) = if nitro {
+            (
+                soundboard::ANIMATION_PREMIUM,
+                rand::random_range(0..=soundboard::LAST_PREMIUM_ANIMATION),
+            )
+        } else {
+            (soundboard::ANIMATION_BASIC, 0)
+        };
+        self.api
+            .voice_channel_effect(channel, emoji_id, emoji_name, animation_type, animation_id)
+            .await
     }
 
     /// Keeps `favorites` as the account's favourite sounds, in place of

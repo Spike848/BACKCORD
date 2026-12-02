@@ -99,7 +99,7 @@ impl SoundsPage {
     /// What an input asks of Discord; `may_change` says whether this
     /// account may change a sound, by who added it, and `may_upload`
     /// whether it may add one.
-    pub(super) fn input(
+    pub(in crate::application) fn input(
         &mut self,
         input: SoundInput,
         may_upload: bool,

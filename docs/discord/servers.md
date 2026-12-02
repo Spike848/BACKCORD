@@ -638,7 +638,9 @@ Discord keep the one-line text.
 Right-clicking a server's channel offers, in order, as Discord's menu
 does: Mark as read when it has unread messages, Add to Favorites or
 Remove from Favorites ([Favorites](#favorites)), Join voice for a voice
-channel, then Invite to channel, Pin channel to top or Unpin channel, the
+channel and, where a join sound would play there (see
+[voice.md](voice.md#soundboard-volume-and-entrance-sounds)), Join Without
+Entrance Sound, then Invite to channel, Pin channel to top or Unpin channel, the
 channel list's choice while it [lists only the channels
 followed](#following-channels), and Copy link, then Mute channel and
 Notification settings for a text channel, then Edit channel, Duplicate

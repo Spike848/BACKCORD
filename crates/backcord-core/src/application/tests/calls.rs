@@ -386,6 +386,40 @@ fn a_full_voice_channel_says_so_and_leaves_the_others_to_join() {
     assert!(joins(&effects, "discord:10:11"));
 }
 
+/// Join Without Entrance Sound shows where a join sound would play: the
+/// account's settings give one for the channel's server or every server.
+#[test]
+fn a_voice_channel_offers_joining_without_the_join_sound_when_one_would_play() {
+    let mut app = connected();
+    let id = "discord:10:11";
+    let mut room = preview_room(id, "Lounge", false, 3);
+    room.voice = true;
+    room.network = Network::Discord;
+    app.state.discord_online = true;
+    app.state.rooms.push(Arc::new(room));
+    let quiet = |app: &Application| {
+        app.state
+            .menu_choices(id)
+            .contains(&MenuChoice::JoinQuietly)
+    };
+    assert!(app.state.menu_choices(id).contains(&MenuChoice::JoinVoice));
+    assert!(!quiet(&app), "no join sound");
+    app.state.join_sounds.push(voice::JoinSound {
+        server: Some("99".into()),
+        sound: "1".into(),
+        guild: None,
+    });
+    assert!(!quiet(&app), "another server's");
+    app.state.join_sounds[0].server = None;
+    assert!(quiet(&app), "every server's");
+    app.state.join_sounds[0].server = Some("10".into());
+    assert!(quiet(&app), "this server's");
+    assert!(matches!(
+        app.dispatch(Action::JoinVoiceQuietly(id.into())).as_slice(),
+        [Effect::Backend(Command::Voice(voice::Command::Join(room))), ..] if room == id
+    ));
+}
+
 #[test]
 fn a_discord_voice_channels_chat_opens_without_joining_it() {
     let mut app = connected();

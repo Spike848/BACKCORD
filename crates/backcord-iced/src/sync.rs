@@ -899,6 +899,10 @@ impl App {
                     .and_then(|server| server.icon.as_deref()),
             );
         }
+        // The custom emoji rising over the call's tiles.
+        for reaction in &state.voice.reactions {
+            want(reaction.picture.as_deref());
+        }
         // The Dynamic Island's cover.
         if crate::island::shown(self) {
             want(state.spotify.as_ref().and_then(|now| now.cover.as_deref()));
