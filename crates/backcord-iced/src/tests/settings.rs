@@ -796,6 +796,29 @@ fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
     assert!(!present(&again, "Performance"));
 }
 
+/// Themes' Glowing avatars, under the neon rings: off unless turned on,
+/// kept, and off again with Glow and motion's Reset.
+#[test]
+fn glowing_avatars_start_off_and_are_kept() {
+    use crate::settings::{Pref, ThemeEvent, appearance::Part, appearance_event};
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Appearance);
+    assert!(shows(&app, "Glowing avatars"));
+    assert_eq!(app.layout.prefs.avatar_glow, None, "off unless turned on");
+    interact(&mut app, |ui| {
+        ui.click("Glowing avatars").expect("the switch");
+    });
+    assert_eq!(app.layout.prefs.avatar_glow, Some(true));
+    assert_eq!(stored(&folder)["avatar_glow"], true);
+    let again = start(&folder, true);
+    assert_eq!(again.layout.prefs.avatar_glow, Some(true), "kept");
+    let _ = app.update(Message::Settings(Event::Pref(Pref::AvatarGlow(false))));
+    assert_eq!(app.layout.prefs.avatar_glow, Some(false));
+    let _ = app.update(appearance_event(ThemeEvent::Reset(Part::Glow)));
+    assert_eq!(app.layout.prefs.avatar_glow, None);
+    assert_eq!(stored(&folder)["avatar_glow"], serde_json::Value::Null);
+}
+
 /// Themes: its sections with their titles, the rarer settings folded
 /// under More options, the preview of only what a slider changes while
 /// it's moved and a moment after, and each section's Reset putting its

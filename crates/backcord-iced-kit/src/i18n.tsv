@@ -4550,6 +4550,8 @@ Bots aren't touched by any of these. Right-click someone in a call to bypass all
 Bypass Effects	Escludi effetti
 Neon ring intensity	Intensità cerchi neon
 Around the rings of those speaking and their tiles in a call.	Intorno ai cerchi di chi parla e ai suoi riquadri in chiamata.
+Glowing avatars	Avatar luminosi
+Profile pictures in voice channels and calls glow softly in each person's profile colours: their profile theme, else their tile's colour. Those speaking keep their ring on top. As strong as Neon ring intensity.	Le immagini del profilo nei canali vocali e nelle chiamate hanno un alone neon morbido nei colori del profilo di ciascuno: il suo tema del profilo, altrimenti il colore del suo riquadro. Chi parla mantiene il suo cerchio sopra. Forte quanto l'Intensità cerchi neon.
 {} messages picked	{} messaggi selezionati
 Copy Message Links	Copia link dei messaggi
 Delete {} messages	Elimina {} messaggi

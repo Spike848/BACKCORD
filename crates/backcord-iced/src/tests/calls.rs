@@ -2271,8 +2271,11 @@ fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
         person.video = None;
     });
     let raised = app.theme.raised;
-    assert_eq!(crate::call::stage::avatar_ground(&app, Some(url)), raised);
-    assert_eq!(crate::call::stage::avatar_ground(&app, None), raised);
+    assert_eq!(
+        crate::call::halo::avatar_ground(app.ctx(), Some(url)),
+        raised
+    );
+    assert_eq!(crate::call::halo::avatar_ground(app.ctx(), None), raised);
     // Mostly beige with a little red: the beige most of it is.
     let rgba: Vec<u8> = (0..64 * 64)
         .flat_map(|at| {
@@ -2304,7 +2307,10 @@ fn a_tile_without_a_camera_takes_its_colour_from_the_avatar() {
         !app.win.pictures.grounds.borrow().is_empty(),
         "the tile asked"
     );
-    assert_eq!(crate::call::stage::avatar_ground(&app, Some(url)), beige);
+    assert_eq!(
+        crate::call::halo::avatar_ground(app.ctx(), Some(url)),
+        beige
+    );
     // With no profile theme, the tile is that colour, plain, as Phoenix's;
     // a profile's own colour, once its profile has come, wins over the
     // avatar's, and a profile theme runs its two colours down the tile.
@@ -2714,4 +2720,107 @@ fn a_themed_tile_glows_as_a_plain_one_does() {
         themed * 10 >= plain * 9,
         "the themed tile glows as the plain one: {themed} pixels against {plain}"
     );
+}
+
+/// Glowing avatars, off unless turned on: on, the avatars in the voice
+/// channel's list and on the call's tiles have a halo lit in their
+/// person's profile colours, a theme's top above and its foot below, else
+/// their tile's one colour.
+#[test]
+fn glowing_avatars_have_a_halo_in_their_profile_colours() {
+    let (mut app, _folder, room) = in_call();
+    assert_eq!(app.layout.prefs.avatar_glow, None, "off unless turned on");
+    // This account, listed under its voice channel as Discord lists it.
+    let you = app.client.state().voice.participants[0].clone();
+    super::change(&mut app, |state| {
+        let lounge = state
+            .rooms
+            .iter_mut()
+            .find(|listed| listed.id == room)
+            .expect("Lounge");
+        std::sync::Arc::make_mut(lounge).people = vec![backcord_core::chat::VoicePerson {
+            id: you.person.clone(),
+            name: you.user.clone(),
+            ..Default::default()
+        }];
+    });
+    let draw = |app: &App| {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        super::drawn(&mut ui)
+    };
+    let quiet = |state: &mut backcord_core::application::AppState| {
+        for person in &mut state.voice.participants {
+            person.speaking = false;
+            person.connected = true;
+            person.video = None;
+        }
+    };
+    let keys: Vec<String> = app
+        .client
+        .state()
+        .voice
+        .participants
+        .iter()
+        .flat_map(|person| [person.id.clone(), person.person.clone()])
+        .collect();
+    // The pixels the halo changes, against the same call without it, and
+    // across the window, in the sidebar's list and on the stage.
+    let halo = |app: &mut App| {
+        app.layout.prefs.avatar_glow = None;
+        let (width, _, off) = draw(app);
+        app.layout.prefs.avatar_glow = Some(true);
+        let (_, _, on) = draw(app);
+        app.layout.prefs.avatar_glow = None;
+        off.chunks(4)
+            .zip(on.chunks(4))
+            .enumerate()
+            .filter(|(_, (off, on))| off != on)
+            .map(|(at, (_, on))| (at as u32 % width * 100 / width, [on[0], on[1], on[2]]))
+            .collect::<Vec<_>>()
+    };
+    let tinted = |pixels: &[(u32, [u8; 3])], channel: usize, side: std::ops::Range<u32>| {
+        pixels
+            .iter()
+            .filter(|(across, colour)| {
+                let others = (0..3).filter(|&other| other != channel);
+                side.contains(across)
+                    && others
+                        .map(|other| colour[other])
+                        .all(|other| colour[channel] > other.saturating_add(40))
+            })
+            .count()
+    };
+    super::change(&mut app, |state| {
+        quiet(state);
+        for key in &keys {
+            state
+                .profile_themes
+                .insert(key.clone(), [0x00ff_0000, 0x0000_00ff]);
+        }
+    });
+    let themed = halo(&mut app);
+    assert!(!themed.is_empty(), "the avatars glow");
+    // The sidebar is the window's left quarter, the stage right of it.
+    for (side, place) in [(0..25, "the voice channel's list"), (30..100, "the stage")] {
+        let (red, blue) = (
+            tinted(&themed, 0, side.clone()),
+            tinted(&themed, 2, side.clone()),
+        );
+        assert!(
+            red > 0 && blue > 0,
+            "red over blue in {place}: {red} {blue}"
+        );
+    }
+    super::change(&mut app, |state| {
+        state.profile_themes.clear();
+        for key in &keys {
+            state.profile_accents.insert(key.clone(), 0x0000_3300);
+        }
+    });
+    let plain = halo(&mut app);
+    for (side, place) in [(0..25, "the voice channel's list"), (30..100, "the stage")] {
+        let green = tinted(&plain, 1, side);
+        assert!(green > 0, "their dark green tile's colour, lit, in {place}");
+    }
 }

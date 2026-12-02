@@ -140,6 +140,20 @@ pub fn tile_theme(top: u32, foot: u32) -> (u32, u32) {
     (top, foot)
 }
 
+/// A colour lit as a neon halo round an avatar: its hue kept, saturated to
+/// at least 75% unless it is a grey, its lightness between 55% and 70%, so
+/// a dark tile's colour or a profile theme's near-black still glows, and
+/// the halo shows on the tile of the same colour around it.
+pub fn neon(colour: u32) -> u32 {
+    let (hue, saturation, lightness) = hsl(colour);
+    let saturation = if saturation < 0.05 {
+        saturation
+    } else {
+        saturation.max(0.75)
+    };
+    rgb(hue, saturation, lightness.clamp(0.55, 0.7))
+}
+
 /// 0xRRGGBB as HSL: hue in degrees, saturation and lightness from 0 to 1.
 fn hsl(colour: u32) -> (f64, f64, f64) {
     let [r, g, b] = [16, 8, 0].map(|at| f64::from((colour >> at) & 0xff) / 255.0);
@@ -188,6 +202,20 @@ mod tests {
             .flat_map(|&([r, g, b], count)| std::iter::repeat_n([r, g, b, 255], count))
             .flatten()
             .collect()
+    }
+
+    /// A halo keeps its colour's hue, lit: a dark green glows green, a
+    /// near-black red red, a grey stays grey, a bright red stays as it is
+    /// but for a touch of light.
+    #[test]
+    fn a_neon_halo_keeps_the_hue_and_lights_it() {
+        let channels = |colour: u32| [16, 8, 0].map(|at| (colour >> at) & 0xff);
+        let [r, g, b] = channels(neon(0x003300));
+        assert!(g > 200 && r < 80 && b < 80, "{r} {g} {b}");
+        let [r, g, b] = channels(neon(0x060100));
+        assert!(r > 200 && r > g + 100 && b < 60, "{r} {g} {b}");
+        assert_eq!(neon(0x202020), 0x8c8c8c);
+        assert_eq!(neon(0xff0000), 0xff1a1a);
     }
 
     /// The two avatars measured beside Phoenix: one mostly black with white

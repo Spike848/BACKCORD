@@ -906,13 +906,18 @@ fn stage_tile(
                 .max(16.0)
                 .round();
                 let opacity = if person.connected { 1.0 } else { 0.5 };
-                let avatar = app.ctx().avatar(
+                let cx = app.ctx();
+                let avatar = cx.avatar(
                     person.avatar.as_deref(),
                     &person.user,
                     side,
                     side / 2.0,
                     opacity,
                 );
+                // With Glowing avatars, in their profile's colours; their
+                // speaking ring is the tile's own, round its edge.
+                let halo = super::halo::colours(cx, &person.person, person.avatar.as_deref());
+                let avatar = super::halo::around(avatar, side, halo, opacity);
                 let content = container(avatar).center(Length::Fill).padding(Padding {
                     bottom: below,
                     ..Padding::ZERO
@@ -1072,16 +1077,6 @@ fn stage_tile(
         .into()
 }
 
-/// The ground of someone's tile showing their avatar, as Discord's Phoenix
-/// client draws it: the colour most of their avatar is, worked out once
-/// per avatar, in the tile's own shape; the theme's raised ground until
-/// the avatar has come, and for someone without one.
-pub fn avatar_ground(app: &App, avatar: Option<&str>) -> Color {
-    avatar
-        .and_then(|url| app.ctx().avatar_ground(url))
-        .unwrap_or(app.theme.raised)
-}
-
 /// Someone's name on their tile, as Phoenix's: their server nickname, else
 /// their name, in their display name style's font where they have one and
 /// styles show, else the usual one.
@@ -1217,8 +1212,7 @@ pub fn profile_theme(app: &App, user: &str) -> Option<[u32; 2]> {
 /// their profile's own colour when it has one, else their avatar's. A
 /// profile theme's two colours run down the tile instead (`profile_theme`).
 pub fn tile_ground(app: &App, user: &str, avatar: Option<&str>) -> Color {
-    let accent = app.client.state().profile_accents.get(user).copied();
-    accent.map_or_else(|| avatar_ground(app, avatar), hex)
+    super::halo::ground(app.ctx(), user, avatar)
 }
 
 /// What a watched stream's tile says until its first picture.

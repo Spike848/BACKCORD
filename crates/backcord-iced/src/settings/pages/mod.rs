@@ -103,6 +103,7 @@ pub enum Pref {
     StartOnSignIn(bool),
     SystemTitleBar(bool),
     PhoenixAnimations(bool),
+    AvatarGlow(bool),
     /// The interface's language, by its place in `i18n::Language::ALL`.
     Language(usize),
     /// The neon glow's slider, 0 to 100, and whether it's let go of.
@@ -465,6 +466,10 @@ impl Settings {
                 prefs.phoenix_animations = Some(on);
                 backcord_iced_kit::widgets::motion::set_phoenix(on);
                 cx.keep("phoenix_animations", on);
+            }
+            Pref::AvatarGlow(on) => {
+                prefs.avatar_glow = Some(on);
+                cx.keep("avatar_glow", on);
             }
             Pref::NeonGlow(value, done) => {
                 let percent = value.min(100) as u8;

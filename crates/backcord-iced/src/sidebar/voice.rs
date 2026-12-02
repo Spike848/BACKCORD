@@ -98,13 +98,19 @@ impl<'a> super::View<'a> {
         let avatar = self
             .cx
             .avatar(person.avatar.as_deref(), &person.name, 22.0, 11.0, opacity);
+        // With Glowing avatars, a halo in their profile's colours, always
+        // lit, under the speaking ring's glow.
+        let halo = crate::call::halo::colours(self.cx, &person.id, person.avatar.as_deref());
         // The ring of someone speaking, over its edge, at the avatar's own
         // size, so nothing grows when it comes and goes.
         let avatar: Element<'a, Message> = if speaking {
             let ring = theme.live;
             // The neon glow under the avatar, showing around it.
             let glow = backcord_iced_kit::style::glow_shadow(ring, 22.0);
-            iced::widget::stack![
+            let mut layers: Vec<Element<'a, Message>> = halo
+                .map(|halo| crate::call::halo::layers(22.0, halo, opacity).collect())
+                .unwrap_or_default();
+            layers.push(
                 container(iced::widget::Space::new())
                     .width(22)
                     .height(22)
@@ -112,8 +118,11 @@ impl<'a> super::View<'a> {
                         border: iced::Border::default().rounded(11.0),
                         shadow: glow,
                         ..Default::default()
-                    }),
-                avatar,
+                    })
+                    .into(),
+            );
+            layers.push(avatar);
+            layers.push(
                 container(iced::widget::Space::new())
                     .width(22)
                     .height(22)
@@ -124,11 +133,12 @@ impl<'a> super::View<'a> {
                             radius: 11.0.into(),
                         },
                         ..Default::default()
-                    }),
-            ]
-            .into()
+                    })
+                    .into(),
+            );
+            iced::widget::stack(layers).into()
         } else {
-            avatar
+            crate::call::halo::around(avatar, 22.0, halo, opacity)
         };
         let avatar: Element<'a, Message> = container(avatar).center(28.0).into();
         // The name, then the server tag Discord draws after it.

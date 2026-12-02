@@ -605,6 +605,7 @@ impl Settings {
                 let prefs = &mut cx.layout.prefs;
                 prefs.neon_glow = look.neon_glow;
                 prefs.phoenix_animations = None;
+                prefs.avatar_glow = None;
                 backcord_iced_kit::style::set_glow(
                     look.neon_glow
                         .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW),
@@ -612,6 +613,7 @@ impl Settings {
                 backcord_iced_kit::widgets::motion::set_phoenix(true);
                 cx.keep("neon_glow", look.neon_glow);
                 cx.keep("phoenix_animations", serde_json::Value::Null);
+                cx.keep("avatar_glow", serde_json::Value::Null);
             }
             Part::Window => reset_window(cx),
         }
@@ -1248,14 +1250,17 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// Glow and motion: Phoenix animations and the neon rings' intensity.
+    /// Glow and motion: Phoenix animations, the neon rings' intensity and
+    /// Glowing avatars.
     fn glow_section(self) -> Element<'a, Message> {
         let prefs = &self.cx.layout.prefs;
         let (id, _) = palette::chosen(self.cx.themes.chosen.as_deref(), &self.cx.themes.custom);
         let look = palette::find(id)
             .map(|built| built.look)
             .unwrap_or_default();
-        let changed = prefs.neon_glow != look.neon_glow || prefs.phoenix_animations.is_some();
+        let changed = prefs.neon_glow != look.neon_glow
+            || prefs.phoenix_animations.is_some()
+            || prefs.avatar_glow.is_some();
         self.section(
             backcord_iced_kit::i18n::tr("Glow and motion"),
             backcord_iced_kit::i18n::tr(
@@ -1265,6 +1270,7 @@ impl<'a> Page<'a> {
             vec![
                 self.phoenix_switch(),
                 self.glimpsed(Glimpse::Neon, self.neon_glow_slider()),
+                self.avatar_glow_switch(),
             ],
             None,
         )
@@ -2060,6 +2066,22 @@ impl<'a> Page<'a> {
             ))),
         )
         .description(backcord_iced_kit::i18n::tr("Popups, Settings and the server list's pill move with the timings of Discord's Phoenix client. Off, BACKCORD's own. Not shown in the preview."))
+        .view(self.cx.look)
+    }
+
+    /// Themes' "Glowing avatars", under the neon rings, whose intensity
+    /// it takes: a halo always lit round the avatars in voice channels and
+    /// calls, in each person's profile colours (`call::halo`).
+    fn avatar_glow_switch(self) -> Element<'a, Message> {
+        let on = self.cx.layout.prefs.avatar_glow == Some(true);
+        switch(
+            backcord_iced_kit::i18n::tr("Glowing avatars"),
+            on,
+            Some(Message::Settings(SettingsEvent::Pref(
+                super::pages::Pref::AvatarGlow(!on),
+            ))),
+        )
+        .description(backcord_iced_kit::i18n::tr("Profile pictures in voice channels and calls glow softly in each person's profile colours: their profile theme, else their tile's colour. Those speaking keep their ring on top. As strong as Neon ring intensity."))
         .view(self.cx.look)
     }
 

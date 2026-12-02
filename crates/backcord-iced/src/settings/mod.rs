@@ -208,7 +208,7 @@ impl Section {
     /// in English.
     fn terms(self) -> &'static [&'static str] {
         match self {
-            Section::Appearance => &["Phoenix animations"],
+            Section::Appearance => &["Phoenix animations", "Glowing avatars"],
             Section::Privacy => &[
                 "Direct Messages",
                 "Friend Requests",
