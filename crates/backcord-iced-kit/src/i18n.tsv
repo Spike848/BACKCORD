@@ -957,6 +957,9 @@ Servers	Server
 Servers who reach Boosting Level 1 and above get unique invite embeds with custom Server Invite Backgrounds. The recommended minimum size is 1920x1080 and recommended aspect ratio is 16:9.	I server che raggiungono il livello boost 1 o superiore ottengono inviti personalizzati con sfondi dell'invito. La dimensione minima consigliata è 1920x1080 e il rapporto consigliato è 16:9.
 Set a custom status	Imposta uno stato personalizzato
 Set channel status	Imposta stato del canale
+Set a channel status	Imposta uno stato del canale
+What are we chatting about?	Di cosa stiamo parlando?
+Let others know what you're up to in the voice channel!	Fai sapere agli altri cosa stai facendo nel canale vocale!
 Settings	Impostazioni
 Share the game you play	Condividi il gioco a cui giochi
 Share your screen	Condividi lo schermo
@@ -1565,7 +1568,7 @@ Experience	Esperienza
 App Settings	Impostazioni dell'app
 Search settings	Cerca nelle impostazioni
 Game Activity	Attività di gioco
-Imposta stato	Imposta stato
+Set Status	Imposta stato
 24-hour	24 ore
 12-hour	12 ore
 Extra Features	Funzioni aggiuntive

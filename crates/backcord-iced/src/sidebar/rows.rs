@@ -66,6 +66,9 @@ pub struct Room {
     pub voice_status: Option<Arc<str>>,
     /// Its custom emoji: `:name:`, picture address, moving.
     pub voice_status_emoji: Vec<(String, String, bool)>,
+    /// The voice channel this account is in and may set the status of:
+    /// its status line, or "Set a channel status" without one, sets it.
+    pub sets_status: bool,
     /// The Activities going on in a voice channel, a line each under it.
     pub activities: Vec<backcord_core::chat::VoiceActivity>,
     /// A voice channel with a chat of its own, which a button opens.
@@ -83,7 +86,9 @@ impl Room {
 
     /// The lines under the row: its status and its Activities.
     pub(super) fn lines_height(&self) -> f32 {
-        (usize::from(self.voice_status.is_some()) + self.activities.len()) as f32 * STATUS
+        (usize::from(self.voice_status.is_some() || self.sets_status) + self.activities.len())
+            as f32
+            * STATUS
     }
 }
 
@@ -342,13 +347,16 @@ pub fn room_icon(room: &ChatRoom) -> Icon {
 /// spam left to their screen; in a server its pinned channels under their
 /// heading, then each category's heading and channels, folded as
 /// `collapsed` says, a channel's threads after it. `filter` keeps the
-/// conversations whose names hold it.
+/// conversations whose names hold it. `sets_status` is the voice channel
+/// whose status this account may set from its row
+/// (`Application::voice_status_offered`).
 pub fn sidebar(
     state: &AppState,
     categories: &[ListedCategory],
     collapsed: &HashMap<String, BTreeSet<String>>,
     filter: &str,
     dark: bool,
+    sets_status: Option<&str>,
 ) -> Vec<SideRow> {
     let cosmetics = state.cosmetics;
     let direct = state.navigation == Navigation::DirectMessages;
@@ -649,6 +657,7 @@ pub fn sidebar(
             } else {
                 Vec::new()
             },
+            sets_status: sets_status == Some(room.id.as_str()),
             activities: if room.voice && !room.direct {
                 room.voice_activities.clone()
             } else {

@@ -1,6 +1,7 @@
 //! The dialogs a server's and a channel's menus open: the invite link with
-//! how long it lasts, making and deleting channels, leaving a server or
-//! group in red, and Join a Server, which a clicked invite link opens too.
+//! how long it lasts, making and deleting channels, a voice channel's
+//! status, which its row offers too, leaving a server or group in red, and
+//! Join a Server, which a clicked invite link opens too.
 
 use std::sync::Arc;
 
@@ -708,4 +709,61 @@ fn inactive_groups_are_cleaned_up_from_the_dm_list() {
     });
     assert!(app.client.state().clean_up.is_none());
     assert!(shows(&app, "Left 2 Group DMs"));
+}
+
+/// The voice channel this account is in, where it may set the status,
+/// offers "Set a channel status" under its name, whose click opens the
+/// status dialog, where Escape cancels; without the permission the line
+/// isn't there, and a status set shows as text that opens nothing.
+#[test]
+fn the_voice_channel_this_account_is_in_offers_its_status_where_it_may_set_it() {
+    const LOUNGE: &str = "discord:10:14";
+    let in_lounge = |extra: u64, status: Option<&str>| {
+        use backcord_core::application::{Action, Navigation};
+        let (mut app, folder) = discord_server(extra, |_, _| {});
+        app.client
+            .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+        let status = status.map(Arc::from);
+        change(&mut app, move |state| {
+            state.voice.room = Some(LOUNGE.into());
+            state.voice.phase = backcord_core::voice::Phase::Connected;
+            let lounge = state.rooms.iter_mut().find(|room| room.id == LOUNGE);
+            Arc::make_mut(lounge.expect("the Lounge")).voice_status = status;
+        });
+        (app, folder)
+    };
+    let (mut app, _folder) = in_lounge(permission::SET_VOICE_CHANNEL_STATUS, None);
+    assert!(shows(&app, "Set a channel status"));
+    interact(&mut app, |ui| {
+        ui.click("Set a channel status").expect("the line");
+    });
+    let dialog = app
+        .client
+        .state()
+        .channel_dialog
+        .clone()
+        .expect("the dialog");
+    assert_eq!(dialog.ask, ChannelAsk::Status(LOUNGE.into()));
+    assert!(shows(&app, "What are we chatting about?"));
+    assert!(shows(&app, "Set Status"));
+    press(&mut app, key::Named::Escape);
+    assert!(app.client.state().channel_dialog.is_none());
+
+    // A status set shows instead, and sets it too.
+    let (mut app, _folder) = in_lounge(permission::SET_VOICE_CHANNEL_STATUS, Some("Chilling"));
+    assert!(shows(&app, "Chilling") && !shows(&app, "Set a channel status"));
+    interact(&mut app, |ui| {
+        ui.click("Chilling").expect("the status");
+    });
+    assert!(app.client.state().channel_dialog.is_some());
+
+    // Without the permission, no line, and the status opens nothing.
+    let (app, _folder) = in_lounge(0, None);
+    assert!(!shows(&app, "Set a channel status"));
+    let (mut app, _folder) = in_lounge(0, Some("Chilling"));
+    assert!(shows(&app, "Chilling"));
+    interact(&mut app, |ui| {
+        ui.click("Chilling").expect("the status");
+    });
+    assert!(app.client.state().channel_dialog.is_none());
 }

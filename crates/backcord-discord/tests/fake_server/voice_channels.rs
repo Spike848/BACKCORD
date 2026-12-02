@@ -1,5 +1,5 @@
-//! Voice channels: the soundboard, moderation, when a call started, and
-//! the Activities going on in them.
+//! Voice channels: the soundboard, moderation, when a call started, their
+//! status, and the Activities going on in them.
 
 use super::*;
 
@@ -632,4 +632,81 @@ async fn shows_the_activities_in_voice_channels() {
         snapshot.voice_activities.contains_key(&lounge)
     })
     .await;
+}
+
+/// A voice channel's status, as Discord's client sets it: it takes Set
+/// Voice Channel Status, which the server's owner holds; VOICE_CHANNEL_STATUS_UPDATE
+/// shows it, op 43's answer gives it, and none clears it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn sets_a_voice_channels_status() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        snapshot,
+        guild,
+        lounge,
+        ..
+    } = Fixture::start("sets_a_voice_channels_status").await;
+    let me = snapshot.user_id.clone().unwrap();
+    // Managing channels isn't enough.
+    assert!(
+        discord
+            .set_voice_status(&lounge, Some("Chilling"))
+            .await
+            .is_err()
+    );
+    post_control(
+        server,
+        "/_control/guild",
+        &serde_json::json!({ "owner": me }).to_string(),
+    );
+    discord
+        .set_voice_status(&lounge, Some("Chilling"))
+        .await
+        .unwrap();
+    snapshot_where(&discord, |snapshot| {
+        snapshot.voice_status.get(&lounge).map(|status| &**status) == Some("Chilling")
+    })
+    .await;
+    // Op 43 gives it too, to a client that asks.
+    discord.view(&guild, None);
+    snapshot_where(&discord, |snapshot| {
+        snapshot.voice_started.contains_key(&lounge)
+    })
+    .await;
+    assert_eq!(
+        discord
+            .snapshots()
+            .borrow()
+            .voice_status
+            .get(&lounge)
+            .map(|status| &**status),
+        Some("Chilling")
+    );
+    // Over 500 characters is refused; none clears it.
+    let long = "a".repeat(501);
+    assert!(
+        discord
+            .set_voice_status(&lounge, Some(&long))
+            .await
+            .is_err()
+    );
+    discord.set_voice_status(&lounge, None).await.unwrap();
+    snapshot_where(&discord, |snapshot| {
+        !snapshot.voice_status.contains_key(&lounge)
+    })
+    .await;
+    let sent: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/voice-statuses", "")).unwrap();
+    assert_eq!(
+        sent,
+        serde_json::json!([
+            {"channel": lounge, "status": "Chilling"},
+            {"channel": lounge, "status": "Chilling"},
+            {"channel": lounge, "status": long},
+            {"channel": lounge, "status": null},
+        ])
+    );
 }

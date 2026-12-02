@@ -93,7 +93,11 @@ the call from another client dimmed until pointed at, without its marks,
 its tooltip "Connected on another client") and how long the
 call has gone on, which a timer set for the next whole minute brings up
 to date only while one shows (the same timer as open polls', the
-Activity panel's cards' and Active Now's); under the pointer, a card beside its row names who is there
+Activity panel's cards' and Active Now's); its status shows muted under
+its name, and under the one this account is in, where it may set it,
+"Set a channel status" with a pencil while it has none, which, as the
+status there, opens the status dialog on a click
+([voice](../discord/voice.md#a-voice-channels-status)); under the pointer, a card beside its row names who is there
 (how many, who is live or filming, the first eight and how many more), put
 away by a click or its menu until the pointer leaves. A voice channel with a chat offers Open chat on its row under
 the pointer or while selected, which opens the chat beside the call

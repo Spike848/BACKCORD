@@ -641,9 +641,12 @@ impl<'a> super::View<'a> {
         } else {
             line
         };
-        // A busy voice channel's status, as Discord shows it under the name.
+        // A busy voice channel's status, as Discord shows it under the name;
+        // in the one this account is in, where it may set it, "Set a
+        // channel status" until it has one.
         let line: Element<'a, Message> = match room.voice_status.as_deref() {
             Some(status) => column![line, self.status_line(room, status)].into(),
+            None if room.sets_status => column![line, self.status_offer(room)].into(),
             None => line,
         };
         // Its Activities, as Discord lists them under the channel.
@@ -738,7 +741,29 @@ impl<'a> super::View<'a> {
                 }
             }
         }
-        container(line)
+        self.status_press(room, line.into())
+    }
+
+    /// "Set a channel status", muted, with a pencil after it, as Discord's
+    /// list offers it under the voice channel this account is in.
+    fn status_offer(self, room: &'a Room) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let line = row![
+            text(backcord_iced_kit::i18n::tr("Set a channel status"))
+                .size(12)
+                .color(theme.muted)
+                .wrapping(text::Wrapping::None),
+            self.cx.look.glyph(Icon::Pencil, 12, theme.muted),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        self.status_press(room, line.into())
+    }
+
+    /// A status line in its place under the name; where this account may
+    /// set the status, a click opens the dialog that sets it.
+    fn status_press(self, room: &'a Room, line: Element<'a, Message>) -> Element<'a, Message> {
+        let line = container(line)
             .padding(Padding {
                 left: 32.0,
                 ..Padding::ZERO
@@ -746,7 +771,13 @@ impl<'a> super::View<'a> {
             .width(Length::Fill)
             .height(STATUS)
             .align_y(Alignment::Center)
-            .clip(true)
+            .clip(true);
+        if !room.sets_status {
+            return line.into();
+        }
+        iced::widget::mouse_area(line)
+            .on_press(Message::Side(Event::SetStatus(room.id.clone())))
+            .interaction(iced::mouse::Interaction::Pointer)
             .into()
     }
 

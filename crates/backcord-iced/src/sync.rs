@@ -156,6 +156,7 @@ impl App {
             &self.layout.collapsed,
             &self.sidebar.filter,
             self.theme.dark,
+            self.client.app.voice_status_offered(),
         ));
         if self.sidebar.rows != side {
             self.sidebar.rows = side;
