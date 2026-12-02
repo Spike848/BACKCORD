@@ -1,5 +1,5 @@
-//! One role's editor: its tabs, Display (name, colours, icon) and
-//! Permissions.
+//! One role's editor: its tabs, Display (name, style, colours, icon),
+//! Permissions and Links.
 
 use crate::widgets::scroll_view;
 use backcord_core::{
@@ -143,6 +143,11 @@ impl<'a> View<'a> {
                     true
                 ),
                 tab(
+                    backcord_iced_kit::i18n::tr("Links").into(),
+                    RoleTab::Links,
+                    !everyone && role.managed.is_none()
+                ),
+                tab(
                     backcord_iced_kit::i18n::t(format!("Manage Members ({})", role.members)),
                     RoleTab::Members,
                     !everyone
@@ -157,6 +162,7 @@ impl<'a> View<'a> {
             RoleTab::Permissions => {
                 self.role_permissions(page, role, rules, editable, lock.is_some(), notice)
             }
+            RoleTab::Links => self.role_links(draft, role, editable),
             RoleTab::Members => self.role_members(page, role, lock, everyone, ready),
         });
         column(parts)
@@ -465,6 +471,91 @@ impl<'a> View<'a> {
         .width(Length::Fill)
         .style(move |_| crate::style::rounded(sunken, 8.0))
         .into()
+    }
+
+    /// Links, as Discord's: what linking asks of members, the role's
+    /// requirements in their groups ("Must connect all" in one, "Must
+    /// connect at least one" across them) and Clear all; and, while the
+    /// role has members, Discord's word that requirements can't be added.
+    fn role_links(
+        self,
+        draft: &'a RoleDraft,
+        role: &'a RoleDetail,
+        editable: bool,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let mut parts = column![
+            form::heading(theme, backcord_iced_kit::i18n::tr("Create Linked Role")),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "Linking a connection or app requires members to connect their accounts before being added to the role."
+                ),
+            ),
+        ]
+        .spacing(8);
+        if role.members > 0 {
+            parts = parts.push(form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "Adding connection or app requirements to an existing role is only possible if the role has no members. Consider creating a new role instead.",
+                ),
+            ));
+        }
+        let groups = match &draft.links {
+            None => return parts.push(form::note(theme, "…")).into(),
+            Some(Err(why)) => return parts.push(form::error(theme, why.as_str())).into(),
+            Some(Ok(groups)) => groups,
+        };
+        if groups.is_empty() {
+            return parts.into();
+        }
+        let line = |link: &'a backcord_core::chat::RoleLink| -> Element<'a, Message> {
+            let mut entry = column![
+                text(link.connection.as_str())
+                    .size(16)
+                    .font(SEMIBOLD)
+                    .color(theme.text)
+            ];
+            if let Some(test) = &link.test {
+                entry = entry.push(text(test.as_str()).size(14).color(theme.secondary));
+            }
+            let raised = theme.raised;
+            container(entry.spacing(2))
+                .padding([10, 12])
+                .width(Length::Fill)
+                .style(move |_| rounded(raised, 6))
+                .into()
+        };
+        parts = parts.push(
+            row![
+                form::heading(theme, backcord_iced_kit::i18n::tr("Requirements")),
+                Space::new().width(Length::Fill),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Clear all"),
+                    Kind::Ghost,
+                    (editable && !draft.clearing_links).then(|| input(RoleInput::ClearLinks)),
+                ),
+            ]
+            .align_y(Alignment::Center),
+        );
+        if groups.len() > 1 {
+            parts = parts.push(form::note(
+                theme,
+                backcord_iced_kit::i18n::tr("Must connect at least one"),
+            ));
+        }
+        for group in groups {
+            if group.len() > 1 {
+                parts = parts.push(form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Must connect all"),
+                ));
+            }
+            parts = parts.push(column(group.iter().map(line)).spacing(6));
+        }
+        parts.into()
     }
 
     /// The colours: Discord's default, its colours in a bright row and a

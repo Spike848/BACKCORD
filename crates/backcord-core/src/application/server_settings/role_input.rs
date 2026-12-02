@@ -3,7 +3,7 @@
 //! once, making, copying and deleting roles and giving them to members.
 
 use super::*;
-use crate::chat::{RoleAction, RoleChange, RoleDetail, RoleMember};
+use crate::chat::{RoleAction, RoleChange, RoleDetail, RoleLink, RoleMember};
 
 /// Something done on Roles.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +29,8 @@ pub enum RoleInput {
     /// Flip a permission, by its bit.
     Permission(u64),
     ClearPermissions,
+    /// The Links tab's Clear all: the role's Linked Roles requirements go.
+    ClearLinks,
     PermissionSearch(String),
     /// Move a role to a place in the list, 0 the top.
     Move {
@@ -149,6 +151,21 @@ impl Application {
                     Some(RoleDraft::new(role, tab))
                 });
             }
+            RoleInput::ClearLinks => {
+                let Some(id) = page.open.as_ref().map(|draft| draft.id.clone()) else {
+                    return vec![];
+                };
+                let assignable = assignable(page, &id);
+                let Some(draft) = page.open.as_mut() else {
+                    return vec![];
+                };
+                let any = matches!(&draft.links, Some(Ok(groups)) if !groups.is_empty());
+                if !assignable || !any || draft.clearing_links {
+                    return vec![];
+                }
+                draft.clearing_links = true;
+                return action(RoleAction::ClearLinks(id));
+            }
             RoleInput::Tab(tab) => {
                 let everyone = page
                     .open
@@ -163,6 +180,9 @@ impl Application {
                 draft.tab = tab;
                 if tab == RoleTab::Members && draft.members.is_none() {
                     return action(RoleAction::Members(draft.id.clone()));
+                }
+                if tab == RoleTab::Links && draft.links.is_none() {
+                    return action(RoleAction::Links(draft.id.clone()));
                 }
             }
             RoleInput::Name(_)
@@ -444,6 +464,35 @@ impl Application {
         }
         if let Some(draft) = page.open.as_mut().filter(|draft| draft.id == role) {
             draft.members = Some(result);
+        }
+    }
+
+    /// A role's Linked Roles requirements as Discord sent them, or why
+    /// not, for its open Links tab.
+    pub(crate) fn role_links(
+        &mut self,
+        server: String,
+        role: String,
+        result: Result<Vec<Vec<RoleLink>>, String>,
+    ) {
+        let Some(settings) = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server)
+        else {
+            return;
+        };
+        let Some(Page::Roles(page)) = settings.page.as_mut() else {
+            return;
+        };
+        if let Some(draft) = page.open.as_mut().filter(|draft| draft.id == role) {
+            draft.clearing_links = false;
+            // A failed Clear all keeps what was listed, and says why.
+            match (&draft.links, result) {
+                (Some(Ok(_)), Err(why)) => settings.error = Some(why),
+                (_, result) => draft.links = Some(result),
+            }
         }
     }
 

@@ -9,7 +9,7 @@
 use super::*;
 use crate::{
     application::profile_editor::PictureEdit,
-    chat::{RoleChange, RoleDetail, RoleMember, ServerRoles},
+    chat::{RoleChange, RoleDetail, RoleLink, RoleMember, ServerRoles},
 };
 
 /// The longest role name Discord takes.
@@ -55,6 +55,8 @@ pub enum RoleTab {
     #[default]
     Display,
     Permissions,
+    /// Links: the role's Linked Roles requirements.
+    Links,
     Members,
 }
 
@@ -95,6 +97,10 @@ pub struct RoleDraft {
     /// Its members, once Discord sends them, or why not.
     pub members: Option<Result<Vec<RoleMember>, String>>,
     pub member_search: String,
+    /// Its Linked Roles requirements, once Discord sends them, or why not.
+    pub links: Option<Result<Vec<Vec<RoleLink>>, String>>,
+    /// Clear all was pressed and Discord hasn't answered.
+    pub clearing_links: bool,
 }
 
 /// What Roles asks before doing it.
@@ -130,6 +136,8 @@ impl RoleDraft {
             emoji: role.unicode_emoji.clone(),
             members: None,
             member_search: String::new(),
+            links: None,
+            clearing_links: false,
         }
     }
 

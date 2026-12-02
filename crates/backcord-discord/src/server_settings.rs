@@ -366,6 +366,58 @@ pub fn parse_sticker(sticker: &Value) -> Option<GuildSticker> {
     })
 }
 
+/// One of a Linked Role's requirements: a connection of a kind, or an
+/// app's, with a test on what it says of the member when there is one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoleRequirement {
+    /// The connection's kind, as `connection_type` names it ("twitch").
+    pub connection: String,
+    /// The app whose connection it is, for an app's requirement.
+    pub application: Option<String>,
+    /// The connection's field tested, its operator (1–8, as Discord's role
+    /// connection metadata types number them) and the value.
+    pub field: Option<String>,
+    pub operator: Option<u8>,
+    pub value: Option<String>,
+}
+
+/// A role's requirements as Discord sends them: groups, of which a member
+/// meets any one in full.
+pub fn role_requirements(answer: &Value) -> Vec<Vec<RoleRequirement>> {
+    answer
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|group| {
+            group
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|found| RoleRequirement {
+                    connection: found["connection_type"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    application: found["application_id"].as_str().map(str::to_owned),
+                    field: found["connection_metadata_field"]
+                        .as_str()
+                        .filter(|field| !field.is_empty())
+                        .map(str::to_owned),
+                    operator: found["operator"]
+                        .as_u64()
+                        .and_then(|op| u8::try_from(op).ok()),
+                    value: match &found["value"] {
+                        Value::String(value) => Some(value.clone()),
+                        Value::Null => None,
+                        other => Some(other.to_string()),
+                    },
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|group| !group.is_empty())
+        .collect()
+}
+
 /// A role in full, as Roles in a server's settings shows and edits it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Role {
@@ -483,6 +535,27 @@ pub fn parse_roles(roles: &Value) -> Vec<Role> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_roles_requirements_come_in_their_groups() {
+        let groups = role_requirements(&json!([
+            [
+                {"connection_type": "twitch", "connection_metadata_field": "account_age",
+                 "operator": 2, "value": "30", "application_id": null},
+                {"connection_type": "steam", "connection_metadata_field": null,
+                 "operator": null, "value": null},
+            ],
+            [],
+            [{"connection_type": "", "application_id": "77", "connection_metadata_field": "level",
+              "operator": 3, "value": 5}],
+        ]));
+        assert_eq!(groups.len(), 2, "an empty group is none");
+        assert_eq!(groups[0][0].field.as_deref(), Some("account_age"));
+        assert_eq!(groups[0][0].operator, Some(2));
+        assert_eq!(groups[0][1].field, None);
+        assert_eq!(groups[1][0].application.as_deref(), Some("77"));
+        assert_eq!(groups[1][0].value.as_deref(), Some("5"));
+    }
 
     #[test]
     fn roles_read_highest_first_with_what_manages_them() {

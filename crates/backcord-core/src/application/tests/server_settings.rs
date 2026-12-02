@@ -887,6 +887,77 @@ fn making_copying_and_deleting_go_at_once_and_open_what_they_made() {
 }
 
 #[test]
+fn links_lists_a_roles_requirements_and_clears_them() {
+    use crate::chat::RoleLink;
+    let mut app = roles_page();
+    app.dispatch(Action::Roles(RoleInput::Open(Some("30".into()))));
+    // Nothing listed yet: Clear all does nothing.
+    assert!(
+        app.dispatch(Action::Roles(RoleInput::ClearLinks))
+            .is_empty()
+    );
+    assert!(matches!(
+        role_action(app.dispatch(Action::Roles(RoleInput::Tab(RoleTab::Links)))),
+        RoleAction::Links(role) if role == "30"
+    ));
+    let twitch = RoleLink {
+        connection: "Twitch".into(),
+        test: Some("account_age ≥ 30".into()),
+    };
+    app.apply(Event::RoleLinks {
+        server: "discord:10".into(),
+        role: "30".into(),
+        result: Ok(vec![vec![twitch.clone()]]),
+    });
+    let links = |app: &Application| roles_of(app).open.as_ref().unwrap().links.clone();
+    assert_eq!(links(&app), Some(Ok(vec![vec![twitch.clone()]])));
+    // Back on the tab, they aren't asked for again.
+    app.dispatch(Action::Roles(RoleInput::Tab(RoleTab::Display)));
+    assert!(
+        app.dispatch(Action::Roles(RoleInput::Tab(RoleTab::Links)))
+            .is_empty()
+    );
+
+    assert!(matches!(
+        role_action(app.dispatch(Action::Roles(RoleInput::ClearLinks))),
+        RoleAction::ClearLinks(role) if role == "30"
+    ));
+    assert!(
+        app.dispatch(Action::Roles(RoleInput::ClearLinks))
+            .is_empty(),
+        "once"
+    );
+    // A refusal keeps them, and says why.
+    app.apply(Event::RoleLinks {
+        server: "discord:10".into(),
+        role: "30".into(),
+        result: Err("That didn't work: 403".into()),
+    });
+    assert_eq!(links(&app), Some(Ok(vec![vec![twitch]])));
+    assert!(app.state.server_settings.as_ref().unwrap().error.is_some());
+    role_action(app.dispatch(Action::Roles(RoleInput::ClearLinks)));
+    app.apply(Event::RoleLinks {
+        server: "discord:10".into(),
+        role: "30".into(),
+        result: Ok(vec![]),
+    });
+    assert_eq!(links(&app), Some(Ok(vec![])));
+    // Nothing to clear now; no change waits for Save Changes.
+    assert!(
+        app.dispatch(Action::Roles(RoleInput::ClearLinks))
+            .is_empty()
+    );
+    assert!(
+        app.state
+            .server_settings
+            .as_ref()
+            .unwrap()
+            .change()
+            .is_none()
+    );
+}
+
+#[test]
 fn manage_members_lists_adds_and_removes_members() {
     let mut app = roles_page();
     app.dispatch(Action::Roles(RoleInput::Open(Some("30".into()))));

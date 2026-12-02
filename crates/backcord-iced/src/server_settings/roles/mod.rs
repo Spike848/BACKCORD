@@ -1,6 +1,6 @@
 //! Roles: the roles in their order, which dragging a row by its handle (or
 //! its More menu's Move Up and Move Down) changes, and the editor of one,
-//! with its Display, Permissions and Manage Members tabs; Delete Role's and
+//! with its Display, Permissions, Links and Manage Members tabs; Delete Role's and
 //! Remove member's question, and Add members, over the settings. What may
 //! change is the core's (`RoleRules`): a role at or above this account's
 //! highest is locked, with Discord's words why, as is a permission it

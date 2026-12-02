@@ -2561,7 +2561,14 @@ function serverRole(id: string, name: string, permissions: number, position: num
 // several members. Each takes Manage Roles and a role below Alice's
 // highest, and grants only what Alice holds, as Discord checks them, and
 // sends GUILD_ROLE_CREATE, GUILD_ROLE_UPDATE or GUILD_ROLE_DELETE. POST
-// /_control/roles-reset puts them back.
+// /_control/roles-reset puts them back. GET and PUT
+// .../roles/{role}/connections/configuration read and set a role's Linked
+// Roles requirements, groups of requirements (Crew asks for a Twitch
+// account 30 days old), with Manage Roles, PUT below Alice's highest.
+const ROLE_CONNECTIONS = (): Map<string, unknown[][]> => new Map([
+  [CREW, [[{ connection_type: "twitch", connection_metadata_field: "account_age", operator: 2, value: "30", application_id: null }]]],
+]);
+const roleConnections = ROLE_CONNECTIONS();
 const SERVER_ROLES = () => [
   serverRole(GUILD, "@everyone", EVERYONE, 0),
   serverRole(MODS, "Mods", bit(13), 1, 3447003, true, true),
@@ -6811,6 +6818,26 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       approximate_member_count: Object.keys(users).length,
       approximate_presence_count: around.length,
     });
+  }
+
+  // A role's Linked Roles requirements; see "Server"'s roles above.
+  if ((m = path.match(/^\/guilds\/(\d+)\/roles\/(\d+)\/connections\/configuration$/))) {
+    if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
+    const role = serverRoles.find((known) => known.id === m![2]);
+    if (!role) return notFound("Unknown Role", 10011);
+    if (!aliceMay(28)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    if (method === "GET") return json(roleConnections.get(role.id) ?? []);
+    if (method === "PUT") {
+      if (role.position >= rank(ALICE) || role.id === GUILD || role.managed) {
+        return json({ message: "Missing Permissions", code: 50013 }, 403);
+      }
+      const body: any = await req.json().catch(() => null);
+      if (!Array.isArray(body) || !body.every(Array.isArray)) {
+        return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      }
+      roleConnections.set(role.id, body);
+      return json(body);
+    }
   }
 
   // "Server"'s roles; see "Server"'s roles above.
@@ -11571,6 +11598,8 @@ const server = Bun.serve<SocketData>({
           if (!SERVER_ROLES().some((known) => known.id === role.id)) dispatch("GUILD_ROLE_DELETE", { guild_id: GUILD, role_id: role.id });
         }
         serverRoles.splice(0, serverRoles.length, ...SERVER_ROLES());
+        roleConnections.clear();
+        for (const [role, groups] of ROLE_CONNECTIONS()) roleConnections.set(role, groups);
         for (const role of serverRoles) dispatch("GUILD_ROLE_UPDATE", { guild_id: GUILD, role });
       });
       return new Response("roles as they were\n");

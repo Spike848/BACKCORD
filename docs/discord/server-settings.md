@@ -115,7 +115,7 @@ A role an integration manages, a bot's or the boosters', can't be copied,
 deleted or given by hand. Dragging a row by its handle, or its menu's
 Move Up and Move Down, reorders the roles below the locked ones.
 
-A role opens on three tabs, as Discord's editor has them:
+A role opens on four tabs, as Discord's editor has them:
 
 - Display: the name, up to 100 characters; Role Style, Discord's Solid,
   Gradient and Holographic tiles, the last two only where the server has
@@ -145,6 +145,19 @@ A role opens on three tabs, as Discord's editor has them:
   of its roles, or when turning it off on one of its own roles would take
   it from the account; the lock's tooltip gives Discord's reason. Clear
   permissions is locked the same way.
+- Links (not for @everyone or a managed role): the role's Linked Roles
+  requirements, from `GET /guilds/{id}/roles/{role}/connections/configuration`
+  (Manage Roles), read when the tab opens: groups of requirements, a
+  member meeting any one group in full, so several groups say "Must
+  connect at least one" and a group of several "Must connect all". Each
+  shows the connection's service (or an app's id) and its test as Discord
+  sends it, a metadata field, an operator as a symbol (≤, ≥, =, ≠) and a
+  value. Clear all sends `PUT` of the same address with `[]`; a refusal
+  keeps the list and says why. Discord's "Linking a connection or app…"
+  heads it, and its warning that requirements can be added only to a role
+  without members shows while it has any. Adding requirements isn't
+  offered: Discord picks them from the connections' and apps' metadata,
+  which BACKCORD doesn't read.
 - Manage Members: the role's members, with a search box, Remove for each,
   after "Remove member", and Add Members, which searches the server's
   members and adds up to 30 at once.

@@ -2513,6 +2513,26 @@ impl Api {
         self.json(self.request(Method::GET, &path)).await
     }
 
+    /// A role's Linked Roles requirements, as its Links tab reads them:
+    /// groups of requirements, any group of which a member meets in full.
+    pub async fn role_connections(&self, guild: &str, role: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/roles/{role}/connections/configuration");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Sets a role's Linked Roles requirements, all of them; an empty list
+    /// clears them, as the Links tab's Clear all does.
+    pub async fn set_role_connections(
+        &self,
+        guild: &str,
+        role: &str,
+        groups: &Value,
+    ) -> Result<Value> {
+        let path = format!("/guilds/{guild}/roles/{role}/connections/configuration");
+        self.json(with_json(self.request(Method::PUT, &path), groups))
+            .await
+    }
+
     /// Gives a role to these members at once, as Add Members does.
     pub async fn add_role_members(
         &self,

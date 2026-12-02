@@ -3144,6 +3144,24 @@ impl Discord {
         Ok(ids)
     }
 
+    /// A role's Linked Roles requirements, in their groups.
+    pub async fn role_requirements(
+        &self,
+        guild: &str,
+        role: &str,
+    ) -> Result<Vec<Vec<crate::server_settings::RoleRequirement>>> {
+        let answer = self.api.role_connections(guild, role).await?;
+        Ok(crate::server_settings::role_requirements(&answer))
+    }
+
+    /// Clears a role's Linked Roles requirements.
+    pub async fn clear_role_requirements(&self, guild: &str, role: &str) -> Result<()> {
+        self.api
+            .set_role_connections(guild, role, &serde_json::json!([]))
+            .await
+            .map(drop)
+    }
+
     /// Gives a role to these members at once.
     pub async fn add_role_members(
         &self,

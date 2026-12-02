@@ -313,6 +313,23 @@ fn roles_lock_what_ranks_above_her_and_the_permissions_she_lacks() {
         _ => panic!("not Roles"),
     };
     assert_eq!(style(&app), RoleStyle::Solid);
+
+    // Links lists Crew's requirements, with Clear all.
+    interact(&mut app, |ui| {
+        ui.click("Links").expect("the Links tab");
+    });
+    assert!(shows(&app, "Create Linked Role"));
+    app.client.apply(Event::RoleLinks {
+        server: SERVER.into(),
+        role: "30".into(),
+        result: Ok(vec![vec![backcord_core::chat::RoleLink {
+            connection: "Twitch".into(),
+            test: Some("account_age ≥ 30".into()),
+        }]]),
+    });
+    let _ = app.sync();
+    assert!(shows(&app, "Twitch") && shows(&app, "account_age ≥ 30"));
+    assert!(shows(&app, "Requirements") && shows(&app, "Clear all"));
 }
 
 #[test]

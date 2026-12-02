@@ -753,6 +753,13 @@ RESOLUTION	RISOLUZIONE
 RNNoise	RNNoise
 ROLE COLOR	COLORE DEL RUOLO
 ROLE STYLE	STILE DEL RUOLO
+Create Linked Role	Crea ruolo collegato
+Linking a connection or app requires members to connect their accounts before being added to the role.	Collegare una connessione o un'app richiede ai membri di collegare i propri account prima di essere aggiunti al ruolo.
+Adding connection or app requirements to an existing role is only possible if the role has no members. Consider creating a new role instead.	Aggiungere requisiti di connessioni o app a un ruolo esistente è possibile solo se il ruolo non ha membri. Valuta di creare un nuovo ruolo.
+Requirements	Requisiti
+Clear all	Cancella tutto
+Must connect all	Devono essere collegati tutti
+Must connect at least one	Deve esserne collegato almeno uno
 Gradient	Sfumatura
 Holographic	Olografico
 Primary Color	Colore primario

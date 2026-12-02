@@ -34,6 +34,13 @@ pub(super) fn command(
                 count: None,
             }),
             RoleAction::FindMembers(_) => Ok(()),
+            RoleAction::Links(role) | RoleAction::ClearLinks(role) => {
+                events.send(Event::RoleLinks {
+                    server,
+                    role,
+                    result: Err(why),
+                })
+            }
             _ => events.send(Event::ServerSettingsSaved {
                 server,
                 result: Err(why),
@@ -43,6 +50,38 @@ pub(super) fn command(
     };
     let (discord, guild) = (discord.clone(), guild.to_owned());
     match action {
+        RoleAction::Links(role) => {
+            tokio::spawn(async move {
+                let result = links(&discord, &guild, &role).await;
+                let _ = events.send(Event::RoleLinks {
+                    server,
+                    role,
+                    result,
+                });
+            });
+        }
+        RoleAction::ClearLinks(role) => {
+            tokio::spawn(async move {
+                let result = match discord
+                    .stepping_up(|| discord.clear_role_requirements(&guild, &role))
+                    .await
+                {
+                    Ok(()) => Ok(Vec::new()),
+                    Err(error) => {
+                        tracing::warn!(
+                            error = format!("{error:#}"),
+                            "could not clear a role's links"
+                        );
+                        Err(format!("That didn't work: {error}"))
+                    }
+                };
+                let _ = events.send(Event::RoleLinks {
+                    server,
+                    role,
+                    result,
+                });
+            });
+        }
         RoleAction::Members(role) => {
             tokio::spawn(async move {
                 let result = holders(&discord, &guild, &role).await;
@@ -186,6 +225,8 @@ async fn act(
             None
         }
         RoleAction::Members(_)
+        | RoleAction::Links(_)
+        | RoleAction::ClearLinks(_)
         | RoleAction::FindMembers(_)
         | RoleAction::AddMembers { .. }
         | RoleAction::RemoveMember { .. } => None,
@@ -193,6 +234,50 @@ async fn act(
     let mut page = page(discord.roles_page(guild).await?);
     page.open = open;
     Ok(ServerSettingsPage::Roles(page))
+}
+
+/// A role's Linked Roles requirements, as its Links tab lists them.
+async fn links(
+    discord: &Discord,
+    guild: &str,
+    role: &str,
+) -> Result<Vec<Vec<crate::chat::RoleLink>>, String> {
+    let groups = discord
+        .role_requirements(guild, role)
+        .await
+        .map_err(|error| {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "could not read a role's links"
+            );
+            format!("That didn't work: {error}")
+        })?;
+    Ok(groups
+        .iter()
+        .map(|group| group.iter().map(link).collect())
+        .collect())
+}
+
+/// One requirement as the Links tab lists it: the service's name (or the
+/// app's id) and its test, with Discord's operators as symbols.
+fn link(found: &backcord_discord::server_settings::RoleRequirement) -> crate::chat::RoleLink {
+    let connection = match &found.application {
+        Some(app) if found.connection.is_empty() => app.clone(),
+        _ => backcord_discord::connections::service_name(&found.connection).to_owned(),
+    };
+    let test = found.field.as_ref().map(|field| {
+        let operator = match found.operator {
+            Some(1 | 5) => "≤",
+            Some(2 | 6) => "≥",
+            Some(4 | 8) => "≠",
+            _ => "=",
+        };
+        match &found.value {
+            Some(value) => format!("{field} {operator} {value}"),
+            None => field.clone(),
+        }
+    });
+    crate::chat::RoleLink { connection, test }
 }
 
 /// Saves Roles' draft: the order, then the open role.

@@ -4836,6 +4836,22 @@ pub enum RoleAction {
         role: String,
         member: String,
     },
+    /// A role's Linked Roles requirements, for its Links tab;
+    /// [`Event::RoleLinks`] follows.
+    Links(String),
+    /// Clear all of a role's Linked Roles requirements;
+    /// [`Event::RoleLinks`] follows.
+    ClearLinks(String),
+}
+
+/// One of a Linked Role's requirements, as the Links tab lists it: the
+/// connection (its service's name, or an app's id) and what it must say
+/// of the member, when anything.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoleLink {
+    pub connection: String,
+    /// Its field, operator and value, as "account_age ≥ 30".
+    pub test: Option<String>,
 }
 
 /// A change to a Discord stage, as its controls make it; see
@@ -6729,6 +6745,13 @@ pub enum Event {
         result: Result<Vec<RoleMember>, String>,
         /// How many hold it, after a change to them.
         count: Option<u64>,
+    },
+    /// A role's Linked Roles requirements, in their groups (a member meets
+    /// any one group in full), or why not.
+    RoleLinks {
+        server: String,
+        role: String,
+        result: Result<Vec<Vec<RoleLink>>, String>,
     },
     /// The members [`RoleAction::FindMembers`] found for a text.
     RoleCandidates {

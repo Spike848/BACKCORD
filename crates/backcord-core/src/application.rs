@@ -6106,6 +6106,11 @@ impl Application {
                 result,
                 count,
             } => self.role_holders(server, role, result, count),
+            Event::RoleLinks {
+                server,
+                role,
+                result,
+            } => self.role_links(server, role, result),
             Event::RoleCandidates {
                 server,
                 query,
