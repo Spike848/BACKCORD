@@ -5,7 +5,9 @@
 //! taskbar and out of screen captures, that the pointer goes through while
 //! it's locked. So it shows over games in a window or borderless full
 //! screen, not over exclusive full screen, which hides every other window;
-//! and on Wayland the desktop may not keep it above.
+//! and on Wayland the desktop may not keep it above. On Windows the desktop
+//! raises it again over a game in front, and says when a game in exclusive
+//! full screen hid it (`Desktop::hold_overlay`, `src/overlay_window.rs`).
 //!
 //! It's off unless Settings turn it on (Game Overlay); then it opens as a
 //! call starts and closes as it ends. Toggle Overlay hides it and shows it
@@ -297,6 +299,7 @@ fn open(app: &mut App) -> Task<Message> {
             .clone_into(&mut settings.platform_specific.application_id);
     }
     let _ = &mut settings;
+    let corner = app.layout.overlay.corner;
     let (id, opened) = window::open(settings);
     tracing::info!("the overlay opens");
     let palette = app.theme().palette();
@@ -310,14 +313,21 @@ fn open(app: &mut App) -> Task<Message> {
     let main = app.shell.window;
     let focused = app.shell.focused;
     Task::batch([
-        opened.discard(),
-        window::enable_mouse_passthrough(id),
-        // Out of screen captures, as Discord keeps its overlay out of a
-        // stream of the game.
-        window::run(id, |window| {
-            crate::desktop::desktop().hide_from_capture(window, true);
-        })
-        .discard(),
+        // Once it's there: iced drops what's asked of a window it hasn't
+        // made yet.
+        opened.then(move |id| {
+            Task::batch([
+                window::enable_mouse_passthrough(id),
+                // Out of screen captures, as Discord keeps its overlay out
+                // of a stream of the game; and kept above the game.
+                window::run(id, move |window| {
+                    let desktop = crate::desktop::desktop();
+                    desktop.hide_from_capture(window, true);
+                    desktop.hold_overlay(window, corner.right(), corner.bottom());
+                })
+                .discard(),
+            ])
+        }),
         // Opening it took the focus from BACKCORD's window.
         match main {
             Some(main) if focused => window::gain_focus(main),

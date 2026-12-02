@@ -18,8 +18,9 @@ a picture at a size other than its own (all of them at a zoom other than
 100%) from a copy scaled once to the whole pixels it covers and kept while
 it's on screen, put quads on whole pixels at such a zoom, and
 keep one scaler context for every glyph, so fonts' hinting is set up once
-rather than for each text drawn; the wgpu ones fix two shader mistakes
-and upload large pictures in the frame. Each has a switch that keeps it
+rather than for each text drawn; the wgpu ones fix two shader mistakes,
+upload large pictures in the frame, and on Windows draw with DX12 through
+DirectComposition, so a transparent window is. Each has a switch that keeps it
 from starting, for the GPU setting (`renderer::choose`).
 
 `vendor/cosmic-text` is the text shaper iced uses, cosmic-text 0.15.0,

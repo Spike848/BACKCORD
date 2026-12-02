@@ -302,6 +302,26 @@ impl backcord_iced::Desktop for Shell {
         let _ = (window, hidden);
     }
 
+    fn hold_overlay(&self, window: &dyn backcord_iced::Window, right: bool, bottom: bool) {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::overlay_window::hold(window, right, bottom);
+        }
+        #[cfg(not(windows))]
+        let _ = (window, right, bottom);
+    }
+
+    fn overlay_hidden_by_full_screen(&self) -> bool {
+        #[cfg(windows)]
+        {
+            crate::overlay_window::hidden_by_full_screen()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
     fn monitor_scale(&self, window: &dyn backcord_iced::Window) -> Option<f32> {
         #[cfg(windows)]
         {

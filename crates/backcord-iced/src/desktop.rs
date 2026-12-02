@@ -294,6 +294,17 @@ pub trait Desktop: Send + Sync {
     /// Stream Proof's Blackout Stream: screen captures and shares leave the
     /// window out, where the desktop can.
     fn hide_from_capture(&self, _window: &dyn iced::window::Window, _hidden: bool) {}
+    /// Keeps the game overlay's window above the others, games in a window
+    /// or in borderless full screen too, in its corner (`right`,
+    /// `bottom`) of the monitor of the app in front, where the desktop
+    /// lets it: on Windows, out of Alt+Tab, never activated by a click,
+    /// and raised again every second and as another app comes to the front.
+    fn hold_overlay(&self, _window: &dyn iced::window::Window, _right: bool, _bottom: bool) {}
+    /// Whether a game took the screen in exclusive full screen while the
+    /// overlay was open, which hides every other window, the overlay too.
+    fn overlay_hidden_by_full_screen(&self) -> bool {
+        false
+    }
     /// The window's icon where the window carries one (X11), as RGBA.
     fn window_icon(&self) -> Option<(Vec<u8>, u32, u32)> {
         None

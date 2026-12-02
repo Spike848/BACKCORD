@@ -52,6 +52,22 @@ impl Compositor {
         compatible_window: Option<W>,
         shell: Shell,
     ) -> Result<Self, Error> {
+        // BACKCORD port: on Windows, DX12 presents through DirectComposition,
+        // whose swap chains carry their alpha to the desktop, so a
+        // transparent window (the game overlay) shows what's under it. A
+        // swap chain made on the window's handle, as stock does, is opaque.
+        #[cfg(windows)]
+        let backend_options = wgpu::BackendOptions {
+            dx12: wgpu::Dx12BackendOptions {
+                presentation_system: wgpu::wgt::Dx12SwapchainKind::DxgiFromVisual
+                    .with_env(),
+                ..wgpu::Dx12BackendOptions::default()
+            },
+            ..wgpu::BackendOptions::default()
+        };
+        #[cfg(not(windows))]
+        let backend_options = wgpu::BackendOptions::default();
+
         let instance = wgpu::util::new_instance_with_webgpu_detection(
             &wgpu::InstanceDescriptor {
                 backends: settings.backends,
@@ -60,6 +76,7 @@ impl Compositor {
                 } else {
                     wgpu::InstanceFlags::empty()
                 },
+                backend_options,
                 ..Default::default()
             },
         )
@@ -88,10 +105,21 @@ impl Compositor {
             force_fallback_adapter: false,
         };
 
-        let adapter =
-            instance.request_adapter(&adapter_options).await.map_err(
+        // BACKCORD port: on Windows, DX12 before Vulkan, which wgpu would
+        // otherwise pick first: Vulkan's swap chains there are opaque.
+        #[cfg(windows)]
+        let preferred = compatible_surface
+            .as_ref()
+            .and_then(|surface| dx12_adapter(&instance, surface, &adapter_options));
+        #[cfg(not(windows))]
+        let preferred = None;
+
+        let adapter = match preferred {
+            Some(adapter) => adapter,
+            None => instance.request_adapter(&adapter_options).await.map_err(
                 |_error| Error::NoAdapterFound(format!("{adapter_options:?}")),
-            )?;
+            )?,
+        };
 
         log::info!("Selected: {:#?}", adapter.get_info());
 
@@ -124,7 +152,14 @@ impl Compositor {
 
                 log::info!("Available alpha modes: {alpha_modes:#?}");
 
-                let preferred_alpha = if alpha_modes
+                // BACKCORD port: premultiplied first on Windows, the one
+                // DirectComposition takes; it has no straight alpha.
+                let preferred_alpha = if cfg!(windows)
+                    && alpha_modes
+                        .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+                {
+                    wgpu::CompositeAlphaMode::PreMultiplied
+                } else if alpha_modes
                     .contains(&wgpu::CompositeAlphaMode::PostMultiplied)
                 {
                     wgpu::CompositeAlphaMode::PostMultiplied
@@ -203,6 +238,29 @@ impl Compositor {
 
         Err(Error::RequestDeviceFailed(errors))
     }
+}
+
+/// BACKCORD port: a DX12 adapter that can draw on `surface`, of the kind
+/// the power preference asks for first, as wgpu ranks them.
+#[cfg(windows)]
+fn dx12_adapter(
+    instance: &wgpu::Instance,
+    surface: &wgpu::Surface<'_>,
+    options: &wgpu::RequestAdapterOptions<'_, '_>,
+) -> Option<wgpu::Adapter> {
+    let low_power = options.power_preference == wgpu::PowerPreference::LowPower;
+    let rank = |kind: wgpu::DeviceType| match kind {
+        wgpu::DeviceType::DiscreteGpu => u8::from(low_power),
+        wgpu::DeviceType::IntegratedGpu => u8::from(!low_power),
+        wgpu::DeviceType::VirtualGpu => 2,
+        wgpu::DeviceType::Other => 3,
+        wgpu::DeviceType::Cpu => 4,
+    };
+    instance
+        .enumerate_adapters(wgpu::Backends::DX12)
+        .into_iter()
+        .filter(|adapter| adapter.is_surface_supported(surface))
+        .min_by_key(|adapter| rank(adapter.get_info().device_type))
 }
 
 /// Creates a [`Compositor`] with the given [`Settings`] and window.

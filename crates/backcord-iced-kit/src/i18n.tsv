@@ -1772,6 +1772,7 @@ After a clip is captured, show a reminder for new clips	Dopo aver catturato una 
 No clips yet.	Ancora nessuna clip.
 Enable Overlay	Attiva overlay
 Shows who's in your call and who's speaking, and your notifications, over your games while you're in a call. It's a window over the others, so it shows over games in windowed or borderless mode, not in exclusive full screen; the pointer goes through it until you unlock it.	Mostra chi è nella chiamata e chi sta parlando, e le tue notifiche, sopra i giochi mentre sei in chiamata. È una finestra sopra le altre, quindi appare sui giochi in finestra o a schermo intero senza bordi, non a schermo intero esclusivo; il puntatore la attraversa finché non la sblocchi.
+You must run this game in borderless windowed mode to use the Overlay.	Per usare l'overlay devi eseguire questo gioco in modalità finestra senza bordi.
 Voice Widget	Widget vocale
 Avatar Size	Dimensione avatar
 Display Names	Mostra nomi
