@@ -24,25 +24,18 @@ pub enum Tint {
 }
 
 impl Tint {
-    /// Its colour on a dark theme or a light one.
-    pub fn color(self, dark: bool) -> Color {
-        let rgb = match (self, dark) {
-            (Tint::Keyword, true) => 0xff7b72,
-            (Tint::String, true) => 0xa5d6ff,
-            (Tint::Comment, true) => 0x8b949e,
-            (Tint::Literal, true) => 0x79c0ff,
-            (Tint::Meta, true) => 0xd2a8ff,
-            (Tint::Added, true) => 0x7ee787,
-            (Tint::Removed, true) => 0xffa198,
-            (Tint::Keyword, false) => 0xcf222e,
-            (Tint::String, false) => 0x0a3069,
-            (Tint::Comment, false) => 0x6e7781,
-            (Tint::Literal, false) => 0x0550ae,
-            (Tint::Meta, false) => 0x8250df,
-            (Tint::Added, false) => 0x116329,
-            (Tint::Removed, false) => 0x82071e,
-        };
-        crate::style::hex(rgb)
+    /// Its colour in `theme`: GitHub's dark or light ones unless the theme
+    /// chose others.
+    pub fn color(self, theme: &crate::theme::Theme) -> Color {
+        match self {
+            Tint::Keyword => theme.code_keyword,
+            Tint::String => theme.code_string,
+            Tint::Comment => theme.code_comment,
+            Tint::Literal => theme.code_literal,
+            Tint::Meta => theme.code_meta,
+            Tint::Added => theme.code_added,
+            Tint::Removed => theme.code_removed,
+        }
     }
 }
 

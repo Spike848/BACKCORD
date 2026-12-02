@@ -19,9 +19,11 @@ use crate::{fonts::TWEMOJI, looks::NameLook};
 /// Discord's presence dot at 16 px, on a ring of `ring`: online, idle's
 /// moon, do not disturb's bar, and the phone of someone online on mobile,
 /// which stands 5 px taller (its picture is 16 by 21, drawn 5 px higher),
-/// and offline's `faint` dot with a hole, which invisible shows too. Where
+/// and offline's `faint` dot with a hole, which invisible shows too, in
+/// `inks`: online's, idle's, do not disturb's and offline's. Where
 /// offline shows no dot (lists of members), the caller leaves it off.
-pub fn status_dot(presence: Presence, ring: u32, live: u32, faint: u32) -> Option<Canvas> {
+pub fn status_dot(presence: Presence, ring: u32, inks: [u32; 4]) -> Option<Canvas> {
+    let [live, idle, dnd, faint] = inks;
     let ring = Ink(ring, 1.0);
     if presence == Presence::Mobile {
         let mut canvas = Canvas::new(16, 21);
@@ -42,11 +44,11 @@ pub fn status_dot(presence: Presence, ring: u32, live: u32, faint: u32) -> Optio
     match presence {
         Presence::Online => dot(&mut canvas, 3.0, 3.0, 10.0, Ink(live, 1.0)),
         Presence::Idle => {
-            dot(&mut canvas, 2.0, 2.0, 12.0, Ink(0xf0b232, 1.0));
+            dot(&mut canvas, 2.0, 2.0, 12.0, Ink(idle, 1.0));
             dot(&mut canvas, 1.0, 1.0, 7.0, ring);
         }
         Presence::DoNotDisturb => {
-            dot(&mut canvas, 3.0, 3.0, 10.0, Ink(0xf23f43, 1.0));
+            dot(&mut canvas, 3.0, 3.0, 10.0, Ink(dnd, 1.0));
             canvas.rounded(5.0, 7.0, 6.0, 2.0, 1.0, ring);
         }
         Presence::Offline => {
@@ -783,7 +785,8 @@ mod tests {
 
     #[test]
     fn a_presence_dot_is_drawn_for_each_presence() {
-        let mobile = status_dot(Presence::Mobile, 0, LIVE_TEST, 0).expect("drawn");
+        let mobile =
+            status_dot(Presence::Mobile, 0, [LIVE_TEST, 0xf0b232, 0xf23f43, 0]).expect("drawn");
         assert_eq!((mobile.width, mobile.height), (16, 21));
         for presence in [
             Presence::Online,
@@ -791,7 +794,7 @@ mod tests {
             Presence::DoNotDisturb,
             Presence::Offline,
         ] {
-            let dot = status_dot(presence, 0, LIVE_TEST, 0).expect("drawn");
+            let dot = status_dot(presence, 0, [LIVE_TEST, 0xf0b232, 0xf23f43, 0]).expect("drawn");
             assert_eq!((dot.width, dot.height), (16, 16));
         }
     }

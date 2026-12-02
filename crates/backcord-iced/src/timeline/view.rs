@@ -21,9 +21,8 @@ use crate::{
 };
 
 use super::{
-    ASIDE, DIVIDER, EDGE, Edge, Event, GROUP_GAP, Intro, KEYED_EDGE, MENTION_EDGE, MENTION_GOLD,
-    MENTIONED, MENTIONED_HOVER, PRESENT_BAR, REPLY_EDGE, REPLY_TARGET, REPLY_TARGET_HOVER, ROW_GAP,
-    RowLook, TAIL, TIMELINE, UNREAD_BAR, top_space,
+    ASIDE, DIVIDER, EDGE, Edge, Event, GROUP_GAP, Intro, KEYED_EDGE, MENTION_EDGE, MENTIONED_HOVER,
+    PRESENT_BAR, REPLY_TARGET_HOVER, ROW_GAP, RowLook, TAIL, TIMELINE, UNREAD_BAR, top_space,
 };
 
 /// What the unread bar says: how many new messages (more when the window
@@ -191,13 +190,9 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
             ..theme.accent
         })
     } else if target {
-        Some(if pointed {
-            REPLY_TARGET_HOVER
-        } else {
-            REPLY_TARGET
-        })
+        Some(lifted(theme.reply_highlight, pointed, REPLY_TARGET_HOVER))
     } else if look.highlighted {
-        Some(if pointed { MENTIONED_HOVER } else { MENTIONED })
+        Some(lifted(theme.mention_highlight, pointed, MENTIONED_HOVER))
     } else if pointed {
         Some(theme.row_hover)
     } else {
@@ -231,10 +226,11 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
             .height(Length::Fill)
             .padding(Padding::ZERO.top(gap))
     };
+    let solid = |tint: Color| Color { a: 1.0, ..tint };
     if target {
-        content = content.push(edged(REPLY_EDGE, MENTION_EDGE));
+        content = content.push(edged(solid(theme.reply_highlight), MENTION_EDGE));
     } else if look.highlighted {
-        content = content.push(edged(MENTION_GOLD, MENTION_EDGE));
+        content = content.push(edged(solid(theme.mention_highlight), MENTION_EDGE));
     }
     if picked || ctx.lanes.keyed == Some(message.item.as_str()) {
         content = content.push(edged(theme.accent, KEYED_EDGE));
@@ -913,4 +909,16 @@ pub(super) fn present_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> 
             ..container::Style::default()
         })
         .into()
+}
+
+/// A message's tint, `by` times as strong under the pointer.
+fn lifted(tint: Color, pointed: bool, by: f32) -> Color {
+    if pointed {
+        Color {
+            a: (tint.a * by).min(1.0),
+            ..tint
+        }
+    } else {
+        tint
+    }
 }

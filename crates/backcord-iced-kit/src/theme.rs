@@ -47,6 +47,23 @@ macro_rules! for_theme_colours {
         reply_spine,
         tooltip,
         avatar,
+        mention,
+        danger_text,
+        mention_highlight,
+        reply_highlight,
+        search_highlight,
+        dim,
+        scrollbar,
+        scrollbar_hover,
+        idle,
+        dnd,
+        code_keyword,
+        code_string,
+        code_comment,
+        code_literal,
+        code_meta,
+        code_added,
+        code_removed,
         }
     };
 }
@@ -62,13 +79,11 @@ macro_rules! declare_theme {
             pub dark: bool,
             $(pub $name: Color,)*
             /// What's worked out from those: a context menu's ground and
-            /// outline, the composer's ground and placeholder, a destructive
-            /// row's text.
+            /// outline, the composer's ground and placeholder.
             pub menu: Color,
             pub menu_line: Color,
             pub composer: Color,
             pub placeholder: Color,
-            pub danger_text: Color,
             /// The channel list's inks: a read channel's name, glyph and a
             /// category's name, and the open or unread channel's name: the
             /// muted and text colours.
@@ -80,8 +95,6 @@ macro_rules! declare_theme {
             pub nav_open: Color,
             /// Text selected in the timeline and fields: the accent at 35%.
             pub selection: Color,
-            /// A mention's colour without one of its own.
-            pub mention: Color,
             /// What iced's own styles read: the theme's ground, text and
             /// accent.
             iced: iced::Theme,
@@ -99,13 +112,11 @@ macro_rules! declare_theme {
                     menu_line: Color::TRANSPARENT,
                     composer: Color::TRANSPARENT,
                     placeholder: Color::TRANSPARENT,
-                    danger_text: Color::TRANSPARENT,
                     channel_read: Color::TRANSPARENT,
                     channel_white: Color::TRANSPARENT,
                     nav_read: Color::TRANSPARENT,
                     nav_open: Color::TRANSPARENT,
                     selection: Color::TRANSPARENT,
-                    mention: Color::TRANSPARENT,
                     iced: iced::Theme::Dark,
                 }
             }
@@ -150,11 +161,6 @@ impl Theme {
                 mix(self.muted, self.field, 0.66)
             } else {
                 self.muted
-            },
-            danger_text: if dark {
-                crate::style::hex(0xfa777c)
-            } else {
-                self.danger
             },
             channel_read: self.muted,
             channel_white: self.text,

@@ -43,7 +43,7 @@ const DISC: Color = crate::style::SMOKE;
 /// The drop card's width, and the dim under it, a shade lighter than a
 /// dialog's.
 const CARD: f32 = 310.0;
-const DROP_DIM: Color = Color::from_rgba8(0, 0, 0, 0xa6 as f32 / 255.0);
+const DROP_DIM: f32 = 0xa6 as f32 / 255.0;
 /// How long after the first file of a drop the drop is taken whole: a
 /// drop comes a file at a time.
 const DROP_GATHER: Duration = Duration::from_millis(30);
@@ -672,7 +672,7 @@ pub fn drop_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         iced::widget::mouse_area(
             container(card)
                 .center(Length::Fill)
-                .style(|_| crate::style::fill(DROP_DIM)),
+                .style(|_| crate::style::fill(backcord_iced_kit::style::shade(DROP_DIM))),
         )
         .on_press(Message::Write(Write::Uploads(Event::Understood)))
         .into(),

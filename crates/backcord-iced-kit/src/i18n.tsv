@@ -4591,7 +4591,114 @@ Menu opacity	Opacità dei menu
 Menu blur (0 off)	Sfocatura dei menu (0 spenta)
 mine	mio
 Click a colour to change it. A built-in theme is copied as your own first.	Clicca un colore per cambiarlo. Un tema predefinito viene prima copiato come tuo.
-Server list	Lista dei server
+MAIN COLOUR	COLORE PRINCIPALE
+TEXT	TESTO
+SERVER LIST	LISTA DEI SERVER
+CHANNEL LIST	LISTA DEI CANALI
+CHAT	CHAT
+CODE IN MESSAGES	CODICE NEI MESSAGGI
+SIDE PANELS	PANNELLI LATERALI
+MENUS AND POPUPS	MENU E POPUP
+FIELDS AND BUTTONS	CAMPI E PULSANTI
+CALLS AND STATUS	CHIAMATE E STATO
+DELETING AND WARNINGS	ELIMINAZIONI E AVVISI
+WINDOW	FINESTRA
+Main buttons, switches that are on, the chosen server's marker, ticked boxes and selected text.	Pulsanti principali, interruttori accesi, il segno del server scelto, caselle spuntate e testo selezionato.
+Main colour under the pointer	Colore principale sotto il puntatore
+A main button with the pointer over it.	Un pulsante principale con il puntatore sopra.
+Text on the main colour	Testo sul colore principale
+Words and icons on main buttons and on the chosen server.	Scritte e icone sui pulsanti principali e sul server scelto.
+Soft main colour	Colore principale tenue
+Your own reactions, the answer you chose in a poll, and commands in the message box.	Le tue reazioni, la risposta che hai scelto in un sondaggio e i comandi nella casella dei messaggi.
+Messages, names, titles, and channels that are open or unread.	Messaggi, nomi, titoli e canali aperti o non letti.
+Icons on buttons, labels, descriptions and channel topics.	Icone dei pulsanti, etichette, descrizioni e argomenti dei canali.
+Faded text	Testo attenuato
+Read channels, categories, message times and the hint in empty fields.	Canali letti, categorie, orari dei messaggi e il suggerimento nei campi vuoti.
+Faintest text	Testo più tenue
+Buttons and fields you can't use yet, and the dot of those offline.	Pulsanti e campi non ancora utilizzabili, e il pallino di chi è offline.
+Web addresses and embed titles in messages.	Indirizzi web e titoli delle anteprime nei messaggi.
+@names, roles and channels named in messages, on a pill of their colour.	@nomi, ruoli e canali citati nei messaggi, su una pillola del loro colore.
+Server list background	Sfondo della lista dei server
+The column of server icons on the far left, and the window's title bar.	La colonna delle icone dei server all'estrema sinistra e la barra del titolo della finestra.
+Server list separators	Separatori della lista dei server
+The short lines between the servers and under a server's name.	Le linee corte tra i server e sotto il nome di un server.
+Channel list background	Sfondo della lista canali
+The list of channels and direct messages; also embeds, files and polls in messages.	La lista di canali e messaggi diretti; anche anteprime, file e sondaggi nei messaggi.
+Row under the pointer	Riga sotto il puntatore
+A channel, direct message, member or list row with the pointer over it.	Un canale, un messaggio diretto, un membro o una riga di un elenco con il puntatore sopra.
+Open channel	Canale aperto
+The channel or conversation that's open, and the chosen row in lists.	Il canale o la conversazione aperta, e la riga scelta negli elenchi.
+Behind the messages, the member list and dialogs.	Dietro i messaggi, la lista dei membri e le finestre di dialogo.
+Line under the channel's name	Linea sotto il nome del canale
+Across the top of the chat and beside the member list.	In cima alla chat e accanto alla lista dei membri.
+Message box	Casella dei messaggi
+Where you write, the search boxes over the channel list, and sliders' tracks.	Dove scrivi, le caselle di ricerca sopra la lista canali e le guide dei cursori.
+Message box outline	Bordo della casella dei messaggi
+The edge round where you write and round a message being edited.	Il bordo intorno a dove scrivi e intorno a un messaggio in modifica.
+Message under the pointer	Messaggio sotto il puntatore
+The message the pointer is over.	Il messaggio su cui si trova il puntatore.
+Messages that mention you	Messaggi che ti menzionano
+Their background; the bar at their left is the same colour, solid.	Il loro sfondo; la barra alla loro sinistra ha lo stesso colore, pieno.
+Message you're replying to	Messaggio a cui stai rispondendo
+Its background while you write the reply; the bar at its left is the same colour, solid.	Il suo sfondo mentre scrivi la risposta; la barra alla sua sinistra ha lo stesso colore, pieno.
+Reply line and quotes	Linea delle risposte e citazioni
+The curved line to the message replied to, and the bar beside quoted text.	La linea curva verso il messaggio a cui si risponde e la barra accanto al testo citato.
+Words found by search	Parole trovate dalla ricerca
+The marker over the words a search found, in its results.	L'evidenziatore sulle parole trovate da una ricerca, nei suoi risultati.
+Code: keywords	Codice: parole chiave
+Words such as if, fn and return, in code blocks that name their language.	Parole come if, fn e return, nei blocchi di codice che indicano il linguaggio.
+Code: text in quotes	Codice: testo tra virgolette
+Text between quotes in code blocks.	Il testo tra virgolette nei blocchi di codice.
+Code: comments	Codice: commenti
+Comments in code blocks.	I commenti nei blocchi di codice.
+Code: numbers and values	Codice: numeri e valori
+Numbers and values such as true and null.	Numeri e valori come true e null.
+Code: attributes and variables	Codice: attributi e variabili
+Attributes, decorators, #include lines and a shell's $variables.	Attributi, decoratori, righe #include e le $variabili di una shell.
+Code: added lines	Codice: righe aggiunte
+Lines starting with + in a diff.	Le righe che iniziano con + in un diff.
+Code: removed lines	Codice: righe rimosse
+Lines starting with - in a diff.	Le righe che iniziano con - in un diff.
+Side panels and Settings	Pannelli laterali e Impostazioni
+Settings, the pinned messages and threads lists, the profile beside a DM, the emoji picker's sides and code in messages.	Le Impostazioni, gli elenchi di messaggi fissati e thread, il profilo accanto a un messaggio diretto, i lati del selettore emoji e il codice nei messaggi.
+Menus and cards	Menu e schede
+Right-click menus, the toolbar over a message, reactions, call buttons and servers without a picture.	Menu del tasto destro, la barra sopra un messaggio, le reazioni, i pulsanti della chiamata e i server senza immagine.
+Edges of popups	Bordi delle finestre
+The outline of dialogs, cards, popups and the toolbar over a message.	Il contorno di finestre di dialogo, schede, popup e della barra sopra un messaggio.
+Tooltips	Descrizioni comandi
+The small label that shows over a button or a server.	La piccola etichetta che compare sopra un pulsante o un server.
+Shade behind dialogs	Ombra dietro le finestre
+Darkens the window behind dialogs, Settings, profiles and cards.	Scurisce la finestra dietro finestre di dialogo, Impostazioni, profili e schede.
+Loading placeholders	Segnaposto di caricamento
+The shapes shown while a profile's friends and servers load.	Le forme mostrate mentre si caricano gli amici e i server di un profilo.
+Text fields	Campi di testo
+Text boxes in dialogs and Settings, the search fields, and spoilers not yet shown.	Le caselle di testo nelle finestre e nelle Impostazioni, i campi di ricerca e gli spoiler non ancora mostrati.
+Plain buttons	Pulsanti semplici
+Buttons that aren't the main one, such as Cancel, and the soundboard's sounds.	I pulsanti che non sono quello principale, come Annulla, e i suoni della soundboard.
+Plain buttons under the pointer	Pulsanti semplici sotto il puntatore
+A plain button with the pointer over it.	Un pulsante semplice con il puntatore sopra.
+Glow under the pointer	Velo sotto il puntatore
+The light wash over icons, menu rows and small buttons under the pointer.	Il velo chiaro su icone, voci dei menu e piccoli pulsanti sotto il puntatore.
+Call background	Sfondo della chiamata
+Behind the call's tiles, in a server or a DM.	Dietro i riquadri della chiamata, in un server o in un messaggio diretto.
+Online, connected and speaking	Online, connesso e chi parla
+The online dot, the rings round those speaking, Voice Connected and confirming buttons.	Il pallino online, gli anelli intorno a chi parla, Voce connessa e i pulsanti di conferma.
+Loud voice	Voce forte
+The loud part of the microphone's meter.	La parte forte del misuratore del microfono.
+The moon of those idle, on their picture.	La luna di chi è inattivo, sulla sua immagine.
+The dot of those who don't want to be disturbed.	Il pallino di chi non vuole essere disturbato.
+Delete and Leave buttons, unread mention counts, the NEW line and errors.	I pulsanti Elimina ed Esci, i conteggi delle menzioni non lette, la linea NUOVO e gli errori.
+Danger under the pointer	Pericolo sotto il puntatore
+A red button with the pointer over it, such as hanging up.	Un pulsante rosso con il puntatore sopra, come riagganciare.
+Text on danger	Testo sul pericolo
+Words and numbers on red buttons and counts.	Scritte e numeri sui pulsanti rossi e sui conteggi.
+Destructive menu items	Voci distruttive dei menu
+The words of Delete, Leave and the like in right-click menus.	Le scritte di Elimina, Esci e simili nei menu del tasto destro.
+Between the window's parts, in menus, and the day lines in the chat.	Tra le parti della finestra, nei menu e le linee dei giorni nella chat.
+Scroll bars	Barre di scorrimento
+The bar you drag to scroll a list.	La barra che trascini per scorrere un elenco.
+Scroll bars under the pointer	Barre di scorrimento sotto il puntatore
+A scroll bar with the pointer over it.	Una barra di scorrimento con il puntatore sopra.
 Colours	Colori
 Shapes and rounding	Forme e arrotondamenti
 How square or round the window's parts are.	Quanto sono squadrate o tonde le parti della finestra.
@@ -4602,8 +4709,6 @@ The window's own corners and the Dynamic Island.	Gli angoli della finestra e la 
 The Dynamic Island at the top of the window.	La Dynamic Island in cima alla finestra.
 Choose a look. A built-in theme also puts the settings below back as it was made.	Scegli un aspetto. Un tema predefinito riporta anche le impostazioni qui sotto come le ha create.
 Fewer options	Meno opzioni
-LIVE PREVIEW	ANTEPRIMA DAL VIVO
-Changes show here as you make them.	Le modifiche si vedono qui mentre le fai.
 Blurs the window behind menus while they're not fully opaque.	Sfoca la finestra dietro i menu quando non sono del tutto opachi.
 Made again when you let go of the slider.	Viene rifatta quando rilasci lo slider.
 How much of the picture shows through the window.	Quanto dell'immagine si vede attraverso la finestra.
@@ -4614,32 +4719,12 @@ Mine is on	Il mio è su
 Message #general	Scrivi in #general
 Message @Sam	Scrivi a @Sam
 ONLINE — 2	ONLINE — 2
-The column of server icons on the far left.	La colonna con le icone dei server, all'estrema sinistra.
-Channels and direct messages	Canali e messaggi diretti
-The list beside the servers.	L'elenco accanto ai server.
 Chat background	Sfondo della chat
-Behind the messages.	Dietro i messaggi.
-Side panels	Pannelli laterali
-The member list, the profile beside a DM, and Settings.	L'elenco dei membri, il profilo accanto a un DM e le Impostazioni.
-Cards and boxes	Schede e riquadri
-Embeds, cards and what stands over the background.	Anteprime, schede e ciò che sta sopra lo sfondo.
-Message box and fields	Casella dei messaggi e campi
-Where you write, and the search fields.	Dove scrivi, e i campi di ricerca.
-Highlight under the pointer	Evidenziazione sotto il puntatore
-A row or button the pointer is over.	Una riga o un pulsante sotto il puntatore.
-Names and messages.	Nomi e messaggi.
 Secondary text	Testo secondario
-Times, hints and descriptions.	Orari, suggerimenti e descrizioni.
 Main colour	Colore principale
-Main buttons, switches, sliders and what's chosen.	Pulsanti principali, interruttori, slider e ciò che è selezionato.
 Links	Link
-Web addresses in messages.	Gli indirizzi web nei messaggi.
-Online and connected	Online e connesso
-The online dot, and voice connected.	Il pallino online e la voce connessa.
 Danger	Pericolo
-Delete, leave, and errors.	Elimina, esci ed errori.
 Lines	Linee
-The lines between the window's parts.	Le linee tra le parti della finestra.
 Settings, right-click menus, the call's menus, the soundboard and profile cards.	Impostazioni, menu del tasto destro, menu della chiamata, soundboard e schede profilo.
 Open GIF and sticker picker	Apri il selettore GIF e sticker
 Received quality limit	Limite qualità ricevuta

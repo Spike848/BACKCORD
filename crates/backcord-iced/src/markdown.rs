@@ -68,11 +68,6 @@ fn pilled(link: &str) -> bool {
         || link == "backcord:everyone"
 }
 
-/// What a search's found words are marked with in its results. The
-/// client's colour is in a stylesheet BACKCORD hasn't read, so this is a
-/// warm marker of its own.
-pub const SEARCH_HIGHLIGHT: Color = Color::from_rgba(0.98, 0.66, 0.1, 0.32);
-
 /// Marks the words `words` found in `body`, as a search's results do:
 /// everywhere but in code blocks, custom emoji and covered spoilers.
 pub fn highlight(body: &mut Body, words: &backcord_core::search_words::Words) {
@@ -975,8 +970,7 @@ impl<'c> crate::ctx::Ctx<'c> {
             piece = piece.color(ink);
         }
         if let Some(tint) = run.tint {
-            let dark = theme.text.r + theme.text.g + theme.text.b > 1.5;
-            piece = piece.color(tint.color(dark));
+            piece = piece.color(tint.color(theme));
         }
         if run.code {
             piece = piece
@@ -986,7 +980,7 @@ impl<'c> crate::ctx::Ctx<'c> {
         }
         if run.highlight {
             piece = piece
-                .background(SEARCH_HIGHLIGHT)
+                .background(theme.search_highlight)
                 .border(crate::style::round(2));
         }
         piece

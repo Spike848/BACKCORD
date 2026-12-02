@@ -499,13 +499,12 @@ fn file_preview<'a>(
         .map_or(text_shown.len(), |(at, _)| at);
     let shown = &text_shown[..end];
     let language = name.rsplit_once('.').map_or("", |(_, extension)| extension);
-    let dark = theme.text.r + theme.text.g + theme.text.b > 1.5;
     let spans: Vec<_> = crate::highlight::stretches(language, shown)
         .into_iter()
         .map(|(range, tint)| {
             iced::widget::text::Span::new(&shown[range])
                 .font(iced::Font::MONOSPACE)
-                .color(tint.map_or(theme.text, |tint| tint.color(dark)))
+                .color(tint.map_or(theme.text, |tint| tint.color(theme)))
         })
         .collect();
     let code = iced::widget::rich_text(spans)

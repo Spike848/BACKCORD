@@ -200,6 +200,32 @@ fn a_custom_theme_is_made_edited_and_deleted_in_appearance() {
         ui.click("New theme").expect("New theme");
     });
     assert!(shows(&app, "NEW THEME") && shows(&app, "START FROM"));
+    // Each colour by the part of the window it paints, with a line on
+    // where it shows; `avatar`, which nothing paints, isn't among them.
+    for words in [
+        "SERVER LIST",
+        "CHANNEL LIST",
+        "CODE IN MESSAGES",
+        "Channel list background",
+        "Messages that mention you",
+        "Shade behind dialogs",
+        "Behind the messages, the member list and dialogs.",
+    ] {
+        assert!(present(&app, words), "{words}");
+    }
+    assert!(!present(&app, "avatar") && !present(&app, "raised"));
+    // Changing the channel list's colour shows a channel list, not the
+    // whole window.
+    let sidebar = backcord_core::theme::Theme::NAMES
+        .iter()
+        .position(|name| *name == "sidebar")
+        .expect("sidebar");
+    let _ = app.update(theme(crate::settings::ThemeEvent::Colour(
+        sidebar,
+        "#223344".into(),
+    )));
+    assert!(present(&app, "PREVIEW") && present(&app, "BACKCORD Lab"));
+    assert!(!present(&app, "Pinned Messages"));
     // A colour typed shows at once; one that isn't a colour says so.
     let chat = backcord_core::theme::Theme::NAMES
         .iter()
@@ -770,9 +796,10 @@ fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
     assert!(!present(&again, "Performance"));
 }
 
-/// Themes: its sections with their titles, the live preview over them,
-/// the rarer settings folded under More options, and each section's Reset
-/// putting its own settings back, and only those.
+/// Themes: its sections with their titles, the rarer settings folded
+/// under More options, the preview of only what a slider changes while
+/// it's moved and a moment after, and each section's Reset putting its
+/// own settings back, and only those.
 #[test]
 fn themes_sections_fold_and_reset_on_their_own() {
     use crate::settings::{
@@ -786,7 +813,6 @@ fn themes_sections_fold_and_reset_on_their_own() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Appearance);
     for title in [
-        "LIVE PREVIEW",
         "Theme",
         "Colours",
         "Shapes and rounding",
@@ -797,14 +823,37 @@ fn themes_sections_fold_and_reset_on_their_own() {
     ] {
         assert!(present(&app, title), "{title}");
     }
-    // The preview's own menu, drawn from the theme.
-    assert!(present(&app, "Copy Text"));
+    assert!(!present(&app, "PREVIEW"), "only while something changes");
     assert!(present(&app, "Main colour"));
-    assert!(!present(&app, "Side panels"), "under More options");
+    assert!(present(&app, "Channel list background"));
+    assert!(
+        !present(&app, "Side panels and Settings"),
+        "under More options"
+    );
     let _ = app.update(appearance_event(ThemeEvent::More(MORE_COLOURS)));
-    assert!(present(&app, "Side panels"));
+    assert!(present(&app, "Side panels and Settings"));
     assert!(present(&app, "Fewer options"));
     let pref = |pref| Message::Settings(Event::Pref(pref));
+    // Moving Menu opacity shows a menu over messages, and only that,
+    // until a beat after it last moved.
+    let _ = app.update(Message::Backdrop(crate::backdrop::Event::MenuOpacity(
+        70, false,
+    )));
+    assert!(present(&app, "PREVIEW") && present(&app, "Copy Text"));
+    assert!(!present(&app, "BACKCORD Lab"), "not the channel list");
+    let _ = app.update(appearance_event(ThemeEvent::Linger));
+    assert!(present(&app, "PREVIEW"), "still lingering");
+    if let Some(settings) = app.win.settings.get_mut()
+        && let Some((_, since)) = settings.glimpse.as_mut()
+    {
+        *since -= crate::settings::LINGER;
+    }
+    let _ = app.update(appearance_event(ThemeEvent::Linger));
+    assert!(!present(&app, "PREVIEW"), "gone once still");
+    let _ = app.update(Message::Backdrop(crate::backdrop::Event::MenuOpacity(
+        100, true,
+    )));
+    let _ = app.update(appearance_event(ThemeEvent::Linger));
     // Shapes: both roundnesses, as dragged and kept, back to BACKCORD's.
     let _ = app.update(pref(Pref::Corners(150, true)));
     let _ = app.update(pref(Pref::Round(40, false)));
@@ -862,6 +911,9 @@ fn themes_sections_fold_and_reset_on_their_own() {
     let _ = app.update(appearance_event(ThemeEvent::QuickPick(Some(accent))));
     let _ = app.update(appearance_event(ThemeEvent::QuickHsv([0.3, 0.5, 0.5])));
     assert!(app.theme.id.starts_with("custom:"), "{}", app.theme.id);
+    // The main colour's preview: buttons and switches, not a call.
+    assert!(present(&app, "PREVIEW") && present(&app, "Save"));
+    assert!(!present(&app, "Pinned Messages"));
     let _ = app.update(appearance_event(ThemeEvent::Reset(Part::Colours)));
     assert_eq!(app.theme.id, "backdoor");
     assert_eq!(app.themes.custom.len(), 1, "the copy stays");

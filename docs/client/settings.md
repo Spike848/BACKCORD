@@ -185,18 +185,21 @@ recording. Each change is kept at once in
   folder (the data folder), Open cache folder (its `discord-media`) and, on
   Windows, Open logs folder (where `backcord.log` is), each made if missing
   and opened in the file manager (`xdg-open`, Explorer).
-- Themes (`appearance.rs`, the Appearance section in the code): a live
-  preview of the window (`theme_preview.rs`), held above the page where
-  the window is at least 700 px tall, then the page's sections, each a card
+- Themes (`appearance.rs`, the Appearance section in the code): the page's
+  sections, each a card
   with its title, a line on what it's for and a Reset of its own, the rarer
   settings under More options: Theme, Colours, Shapes and rounding,
   Transparency and blur, Background, Glow and motion and Window (see
-  [Themes and Performance](../themes.md#themes-and-performance)). Tab and
+  [Themes and Performance](../themes.md#themes-and-performance)). While a
+  slider or colour changes, a small preview of just the part it changes
+  (`theme_preview.rs`) shows over its row for about 1.5 s. Tab and
   Shift+Tab go from field to field. The Theme section has each theme as a
   small window in its own colours, as many 150 px or wider across as fit;
   a click shows one and keeps it. New theme opens the editor on a copy of
   the theme shown (Start from takes another, and its name unless it was
-  renamed); each custom theme's pencil edits it. A colour's field shows its
+  renamed); each custom theme's pencil edits it. The editor groups the colours by the
+  part of the window they paint, each with a label and a line saying where
+  it shows (`theme_parts.rs`). A colour's field shows its
   change at once, or says "Not a colour"; Save keeps the theme among the
   person's own and chooses it, Cancel (or leaving Appearance or Settings)
   shows the theme from before, and a saved one's Delete asks once more.

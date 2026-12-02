@@ -20,6 +20,7 @@
 pub(crate) mod appearance;
 pub mod keybinds;
 mod pages;
+mod theme_parts;
 mod theme_preview;
 #[cfg(test)]
 pub(crate) use pages::copy_sound;
@@ -63,11 +64,19 @@ use crate::{
 use appearance::Editor;
 #[cfg(test)]
 pub use appearance::Event as ThemeEvent;
+#[cfg(test)]
+pub use theme_preview::LINGER;
 
 /// Tab on Themes: the next field takes the keys, or with Shift the one
 /// before.
 pub fn theme_focus(forward: bool) -> Message {
     Message::Settings(Event::Theme(appearance::Event::Focus(forward)))
+}
+
+/// A beat while Themes' preview shows: it goes once nothing has changed
+/// for a moment.
+pub fn theme_linger() -> Message {
+    Message::Settings(Event::Theme(appearance::Event::Linger))
 }
 
 /// What a theme editor's change sends.
@@ -309,6 +318,10 @@ pub struct Settings {
     /// Themes' sections whose More options are open, a bit each
     /// (`appearance::MORE_*`).
     pub more: u8,
+    /// What Themes' preview shows, over the row being changed, and when
+    /// it last changed: it goes once nothing has for
+    /// `theme_preview::LINGER`.
+    pub glimpse: Option<(theme_preview::Glimpse, std::time::Instant)>,
     preview: Option<Theme>,
     /// Voice's state while it shows: the push-to-talk key being recorded,
     /// the camera being tried, the gate's meter, the entrance sounds.
@@ -638,6 +651,9 @@ impl Settings {
     }
 
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
+        if let Some(glimpse) = self.glimpse_of(&event) {
+            self.glimpse = Some((glimpse, std::time::Instant::now()));
+        }
         match event {
             Event::Open(section) => return self.show(section, cx),
             Event::FoldAccount => {
@@ -956,16 +972,10 @@ impl<'a> Page<'a> {
             .align_y(Alignment::Center),
             line
         ];
-        // Themes' preview stays above its page, where there's room.
-        let pinned = self.pinned_preview();
         let body = scroll_view(
             container(container(page).max_width(form::COLUMN))
                 .padding(iced::Padding {
-                    top: if pinned.is_some() {
-                        form::GAP * 2.0
-                    } else {
-                        form::PAGE_TOP
-                    },
+                    top: form::PAGE_TOP,
                     right: form::PAGE_SIDE,
                     bottom: form::PAGE_BOTTOM,
                     left: form::PAGE_SIDE,
@@ -975,22 +985,6 @@ impl<'a> Page<'a> {
         .id(iced::widget::Id::new(PAGE))
         .style(scrollbar(theme))
         .height(Length::Fill);
-        let body: Element<'a, Message> = match pinned {
-            Some(pinned) => column![
-                container(container(pinned).max_width(form::COLUMN))
-                    .padding(iced::Padding {
-                        top: form::GAP,
-                        right: form::PAGE_SIDE,
-                        bottom: form::GAP,
-                        left: form::PAGE_SIDE,
-                    })
-                    .center_x(Length::Fill),
-                bar(theme.line, Length::Fill, 1),
-                body,
-            ]
-            .into(),
-            None => body.into(),
-        };
         let panel = theme.panel;
         let radius = crate::sheet::RADIUS;
         let content = container(column![header, body])

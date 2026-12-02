@@ -995,7 +995,7 @@ fn channel_heading<'a>(cx: Ctx<'a>, heading: &'a Heading, room: &str) -> Element
         spans.push(iced::widget::span(&heading.name[at..mark.start]));
         spans.push(
             iced::widget::span(&heading.name[mark.clone()])
-                .background(crate::markdown::SEARCH_HIGHLIGHT)
+                .background(theme.search_highlight)
                 .border(crate::style::round(2)),
         );
         at = mark.end;

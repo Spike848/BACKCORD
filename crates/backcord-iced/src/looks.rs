@@ -646,11 +646,12 @@ impl<'a> crate::ctx::Ctx<'a> {
                 Platform::Embedded => (crate::pictures::Icon::Gamepad, "Console"),
                 Platform::Vr => (crate::pictures::Icon::VrHeadset, "VR Headset"),
             };
-            // Discord's status colours, as its dots draw them.
+            // Discord's status colours, as its dots draw them: idle's and
+            // do not disturb's the theme's.
             let colour = match status {
                 Status::Online => 0x23a55a,
-                Status::Idle => 0xf0b232,
-                Status::DoNotDisturb => 0xf23f43,
+                Status::Idle => crate::theme::rgb(theme.idle),
+                Status::DoNotDisturb => crate::theme::rgb(theme.dnd),
                 Status::Invisible => 0x80848e,
             };
             let glyph =

@@ -173,13 +173,20 @@ impl App {
             }));
         }
         // Themes: Tab and Shift+Tab go from field to field (each slider's
-        // value, a colour's code), which iced's widgets don't do themselves.
-        if self
+        // value, a colour's code), which iced's widgets don't do themselves;
+        // the preview of what's changed goes a beat after it last changed.
+        let themes = self
             .win
             .settings
             .get()
-            .is_some_and(|settings| settings.section() == crate::settings::Section::Appearance)
-        {
+            .filter(|settings| settings.section() == crate::settings::Section::Appearance);
+        if themes.is_some_and(|settings| settings.glimpse.is_some()) {
+            subscriptions.push(
+                iced::time::every(Duration::from_millis(250))
+                    .map(|_| crate::settings::theme_linger()),
+            );
+        }
+        if themes.is_some() {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(key::Named::Tab),
