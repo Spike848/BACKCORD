@@ -767,3 +767,69 @@ fn the_voice_channel_this_account_is_in_offers_its_status_where_it_may_set_it() 
     });
     assert!(app.client.state().channel_dialog.is_none());
 }
+
+/// The rail's Quests, right under Add a server, opens the Quests page:
+/// each quest's card says what to do and how far it got, Accept Quest asks
+/// Discord, and a game BACKCORD can't play for says to do it in Discord.
+#[test]
+fn the_quests_page_lists_quests_and_accepts_one() {
+    use backcord_core::{
+        application::QuestInput,
+        quests::{QuestAnswer, QuestList},
+    };
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    let _ = app.update(Message::Rail(crate::rail::Event::Quests));
+    assert!(app.client.state().quests.open);
+    assert!(shows(&app, "Loading the Quests..."));
+    let quest = |id: &str, name: &str, kind: &str, enrolled: bool| {
+        serde_json::json!({
+            "id": id,
+            "config": {
+                "starts_at": "2026-01-01T00:00:00+00:00",
+                "expires_at": "2999-01-01T00:00:00+00:00",
+                "application": {"id": "77", "name": "Game"},
+                "messages": {"quest_name": name, "game_title": "Space Game", "game_publisher": "Studio"},
+                "task_config_v2": {"join_operator": "or", "tasks": {
+                    kind: {"type": kind, "target": 900, "applications": [{"id": "77"}]}
+                }},
+                "rewards_config": {"rewards": [{"type": 4, "orb_quantity": 700,
+                    "messages": {"name": "700 Orbs", "name_with_article": "700 Orbs"}}], "platforms": [0]}
+            },
+            "user_status": if enrolled {
+                serde_json::json!({"quest_id": id, "enrolled_at": "2026-01-02T00:00:00+00:00",
+                    "progress": {kind: {"value": 450}}})
+            } else {
+                serde_json::Value::Null
+            }
+        })
+    };
+    let list = QuestList::parse(&serde_json::json!({"quests": [
+        quest("1", "Play Space Game", "PLAY_ON_DESKTOP", true),
+        quest("2", "Space on Xbox", "PLAY_ON_XBOX", false),
+    ]}));
+    app.client.apply(Event::Quests(QuestAnswer::List(Ok(list))));
+    let _ = app.sync();
+    for words in [
+        "Play Space Game",
+        "Play Space Game for 15 minutes with your Discord client open and win 700 Orbs.",
+        "Quest progress: 50%",
+        "Space on Xbox",
+        "Accept Quest",
+        "Reward: 700 Orbs",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("Accept Quest").expect("Accept Quest");
+    });
+    assert!(shows(&app, "Accepting..."));
+    let _ = app.update(Message::ServerDialog(crate::server_dialogs::Event::Quest(
+        QuestInput::Details(Some("2".into())),
+    )));
+    assert!(shows(
+        &app,
+        "BACKCORD can't make progress on this one: do it in Discord."
+    ));
+    press(&mut app, key::Named::Escape);
+    assert!(!app.client.state().quests.open);
+}

@@ -413,7 +413,7 @@
 // /linked-state, /boost-state, /gift-state, /stage, /stage-audience,
 // /stage-invite, /stage-changes, /stage-starts), are described at "Account security",
 // "Connections and authorized apps", "Server Boosts and gifts" and "Stages"
-// below.
+// below; Discord's Quests and /_control/quest-state at "Quests".
 // A gateway session whose connection drops resumes with op 6, getting the
 // events it missed; a close with 1000 or 1001 ends it instead. POST
 // /_control/gateway-reconnect sends op 7, and GET /_control/sessions counts
@@ -4319,6 +4319,151 @@ function inventory(req: Request, method: string, path: string): Promise<Response
   return null;
 }
 
+// --- Quests -------------------------------------------------------------------
+// GET /quests/@me lists three quests, as Discord's Quest Home does: a video
+// to watch (WATCH_VIDEO, 30 s), a game to play (PLAY_ON_DESKTOP, 15 min, the
+// application QUEST_GAME), and one already completed whose reward is a code.
+// POST /quests/{id}/enroll accepts one; /heartbeat counts the seconds since
+// the last beat, two minutes at most, as Discord does, only from a client
+// whose User-Agent says Electron (401 otherwise) and only for its game's
+// application (BACKCORD's, which say Firefox, get the 401); /video-progress takes how far the video was watched, never
+// past its target; /claim-reward claims a completed one's reward;
+// GET /quests/{id}/reward-code gives its code once claimed;
+// /dismissible-content/{n}/dismiss hides it. Each change dispatches
+// QUESTS_USER_STATUS_UPDATE. GET /quests/@me/claimed lists the claimed.
+// GET /_control/quest-state says each quest's status and the heartbeats and
+// video progress received.
+const QUEST_GAME = "1600000000000000077";
+const QUEST_VIDEO = "1610000000000000001";
+const QUEST_PLAY = "1610000000000000002";
+const QUEST_DONE = "1610000000000000003";
+type QuestStatus = {
+  user_id: string; quest_id: string; enrolled_at: string | null; completed_at: string | null; claimed_at: string | null;
+  last_stream_heartbeat_at: string | null; dismissed_quest_content: number;
+  progress: Record<string, { event_name: string; value: number; updated_at: string; completed_at: string | null; heartbeat: { last_beat_at: string; expires_at: string | null } | null }>;
+};
+const questsHeard = { heartbeats: [] as unknown[], progress: [] as unknown[], claims: [] as unknown[] };
+function questConfig(id: string, name: string, task: string, target: number, reward: Record<string, unknown>) {
+  const tasks: Record<string, unknown> = {
+    [task]: {
+      type: task, target,
+      ...(task === "WATCH_VIDEO" ? { assets: { video: { url: "video.mp4", width: 1280, height: 720, thumbnail: "poster.jpg" } }, messages: { video_title: "The trailer" } } : {}),
+      ...(task === "PLAY_ON_DESKTOP" ? { applications: [{ id: QUEST_GAME }] } : {}),
+    },
+  };
+  return {
+    id, config_version: 2,
+    starts_at: new Date(Date.now() - 86_400_000).toISOString(),
+    expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+    features: [], application: { id: QUEST_GAME, name: "Space Game", link: "https://example.com/space" },
+    assets: { hero: "hero.jpg", game_tile: "tile.jpg", logotype: "logo.png" },
+    colors: { primary: "#5865F2", secondary: "#000000" },
+    messages: { quest_name: name, game_title: "Space Game", game_publisher: "Studio" },
+    task_config_v2: { type: 1, join_operator: "or", tasks },
+    rewards_config: { assignment_method: 1, rewards: [reward], rewards_expire_at: new Date(Date.now() + 30 * 86_400_000).toISOString(), platforms: [0] },
+    cta_config: { link: "https://example.com/space", button_label: "Play Space Game" },
+  };
+}
+const quests = [
+  { id: QUEST_VIDEO, preview: false, config: questConfig(QUEST_VIDEO, "Watch the Space Game trailer", "WATCH_VIDEO", 30, { type: 4, sku_id: "1620000000000000001", orb_quantity: 700, messages: { name: "700 Orbs", name_with_article: "700 Orbs" } }), user_status: null as QuestStatus | null, targeted_content: [] },
+  { id: QUEST_PLAY, preview: false, config: questConfig(QUEST_PLAY, "Play Space Game", "PLAY_ON_DESKTOP", 900, { type: 3, sku_id: "1620000000000000002", asset: "decoration.png", messages: { name: "Space Helmet", name_with_article: "a Space Helmet" } }), user_status: null as QuestStatus | null, targeted_content: [] },
+  { id: QUEST_DONE, preview: false, config: questConfig(QUEST_DONE, "Space Game launch", "PLAY_ON_DESKTOP", 900, { type: 1, sku_id: "1620000000000000003", messages: { name: "Space Pack", name_with_article: "a Space Pack", redemption_instructions_by_platform: { "0": "Redeem it in the game's store." } }, redemption_link: "https://example.com/redeem" }), user_status: null as QuestStatus | null, targeted_content: [] },
+];
+const lastBeat = new Map<string, number>();
+function questStatus(id: string, enrolled: string): QuestStatus {
+  return { user_id: ALICE, quest_id: id, enrolled_at: enrolled, completed_at: null, claimed_at: null, last_stream_heartbeat_at: null, dismissed_quest_content: 0, progress: {} };
+}
+{
+  const done = quests[2]!;
+  const at = new Date(Date.now() - 3_600_000).toISOString();
+  done.user_status = { ...questStatus(QUEST_DONE, at), completed_at: at };
+  done.user_status.progress.PLAY_ON_DESKTOP = { event_name: "PLAY_ON_DESKTOP", value: 900, updated_at: at, completed_at: at, heartbeat: null };
+}
+/** Adds `by` to a task's progress, to its target, completing the quest there. */
+function questProgress(quest: (typeof quests)[number], task: string, value: number) {
+  const status = quest.user_status!;
+  const target = (quest.config.task_config_v2.tasks as any)[task].target as number;
+  const now = new Date().toISOString();
+  const known = status.progress[task] ?? { event_name: task, value: 0, updated_at: now, completed_at: null, heartbeat: null };
+  known.value = Math.min(target, Math.max(known.value, value));
+  known.updated_at = now;
+  if (known.value >= target && !known.completed_at) {
+    known.completed_at = now;
+    status.completed_at = now;
+  }
+  status.progress[task] = known;
+  dispatch("QUESTS_USER_STATUS_UPDATE", { user_status: status });
+  return status;
+}
+function questRoutes(req: Request, method: string, path: string): Promise<Response | null> | Response | null {
+  let found: RegExpMatchArray | null;
+  if (method === "GET" && path === "/quests/@me") {
+    return json({ quests, excluded_quests: [], quest_enrollment_blocked_until: null });
+  }
+  if (method === "GET" && path === "/quests/@me/claimed") {
+    return json({
+      quests: quests.filter((quest) => quest.user_status?.claimed_at).map((quest) => ({
+        id: quest.id,
+        config: { id: quest.id, messages: quest.config.messages, assets: quest.config.assets, rewards: quest.config.rewards_config.rewards.map((reward: any) => ({ type: reward.type, sku_id: reward.sku_id, name: reward.messages.name, name_with_article: reward.messages.name_with_article, orb_quantity: reward.orb_quantity })) },
+        user_status: quest.user_status,
+      })),
+    });
+  }
+  if (!(found = path.match(/^\/quests\/(\d+)\/(enroll|heartbeat|video-progress|claim-reward|reward-code|dismissible-content\/(\d+)\/dismiss)$/))) return null;
+  const quest = quests.find((one) => one.id === found![1]);
+  if (!quest) return notFound("Unknown Quest", 10200);
+  const action = found[2]!;
+  if (method === "GET" && action === "reward-code") {
+    if (!quest.user_status?.claimed_at) return json({ message: "Reward not claimed", code: 50035 }, 400);
+    return json({ user_id: ALICE, quest_id: quest.id, code: "SPACE-PACK-1234", platform: 0, claimed_at: quest.user_status.claimed_at, tier: null });
+  }
+  if (method !== "POST") return null;
+  return (async () => {
+    const sent: any = await req.json().catch(() => ({}));
+    const now = new Date().toISOString();
+    if (action === "enroll") {
+      if (typeof sent.location !== "number") return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      quest.user_status ??= questStatus(quest.id, now);
+      quest.user_status.enrolled_at ??= now;
+      dispatch("QUESTS_USER_STATUS_UPDATE", { user_status: quest.user_status });
+      return json(quest.user_status);
+    }
+    if (action.startsWith("dismissible-content/")) {
+      quest.user_status ??= { ...questStatus(quest.id, now), enrolled_at: null };
+      quest.user_status.dismissed_quest_content |= 1 << Number(found![3]);
+      return json(quest.user_status);
+    }
+    if (!quest.user_status?.enrolled_at) return json({ message: "Quest not enrolled", code: 50035 }, 400);
+    if (action === "heartbeat") {
+      // Only Discord's desktop app's are taken, as Discord's own API does.
+      if (!(req.headers.get("user-agent") ?? "").includes("Electron")) return json({ message: "401: Unauthorized", code: 0 }, 401);
+      questsHeard.heartbeats.push({ quest: quest.id, ...sent });
+      const tasks = quest.config.task_config_v2.tasks as any;
+      const task = sent.stream_key ? "STREAM_ON_DESKTOP" : "PLAY_ON_DESKTOP";
+      if (!tasks[task] || (!sent.stream_key && sent.application_id !== QUEST_GAME)) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      const last = lastBeat.get(quest.id);
+      const seconds = last === undefined ? 0 : Math.min(120, Math.floor((Date.now() - last) / 1000));
+      if (sent.terminal) lastBeat.delete(quest.id); else lastBeat.set(quest.id, Date.now());
+      const value = (quest.user_status.progress[task]?.value ?? 0) + seconds;
+      return json(questProgress(quest, task, value));
+    }
+    if (action === "video-progress") {
+      questsHeard.progress.push({ quest: quest.id, ...sent });
+      if (typeof sent.timestamp !== "number") return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      return json(questProgress(quest, "WATCH_VIDEO", Math.floor(sent.timestamp)));
+    }
+    if (action === "claim-reward") {
+      questsHeard.claims.push({ quest: quest.id, ...sent });
+      if (!quest.user_status.completed_at) return json({ message: "Quest not completed", code: 50035 }, 400);
+      if (typeof sent.platform !== "number") return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      quest.user_status.claimed_at ??= now;
+      dispatch("QUESTS_USER_STATUS_UPDATE", { user_status: quest.user_status });
+      return json({ claimed_at: quest.user_status.claimed_at, items: [], entitlement_expiration_metadata: {}, errors: [] });
+    }
+    return null;
+  })();
+}
+
 // --- Stages -------------------------------------------------------------------
 // "Town Hall", a stage channel, joins "Server" after POST /_control/stage,
 // with CHANNEL_CREATE, so the rest of the fixture stays as it is. Joining it
@@ -7130,6 +7275,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   if (links) return links;
   const bought = await inventory(req, method, path);
   if (bought) return bought;
+  const quested = await questRoutes(req, method, path);
+  if (quested) return quested;
   const staged = await stages(req, method, path);
   if (staged) return staged;
   if (method === "POST" && path === "/mfa/finish") {
@@ -10991,7 +11138,7 @@ const GENERIC_CONTROLS = new Set([
   "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds", "voice-effects",
-  "devices", "account-changes", "account-state", "totp-code", "linked-state", "boost-state", "gift-state", "remote-logins",
+  "devices", "account-changes", "account-state", "totp-code", "linked-state", "boost-state", "gift-state", "quest-state", "remote-logins",
 ]);
 
 /** A status's emoji as the env gives it, Unicode or `<:name:id>`, as Discord sends it. */
@@ -11699,6 +11846,7 @@ const server = Bun.serve<SocketData>({
     if (path === "/_control/linked-state") return Response.json({ connections, tokens: oauthTokens.map((token) => token.id) });
     if (path === "/_control/boost-state") return Response.json(boostSlots);
     if (path === "/_control/gift-state") return Response.json(giftCodes.map((one) => one.code));
+    if (path === "/_control/quest-state") return Response.json({ statuses: quests.map((quest) => quest.user_status), ...questsHeard });
     if (path === "/_control/account-state") return Response.json({ ...accountState, keys: securityKeys.map((found) => found.id) });
     if (path === "/_control/totp-code") return new Response(totpCode(url.searchParams.get("secret") ?? "") ?? "");
     if (path === "/_control/voice-identifies") return Response.json(voiceIdentifies);

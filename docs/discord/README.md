@@ -12,14 +12,15 @@
 | [Account security](#account-security) | Account Info, Password & Security and Account Status: the email, phone and age group; claiming the account; [devices](#account-security) signed in, and signing them out; approving another device's login from its QR code's link; changing the username, email, phone and password; two-factor authentication with an authenticator app on and off, texted codes on and off, renaming and removing security keys, the backup codes; the standing, violations and asking for a review; confirming the age in the browser; disabling or deleting the account | Adding passkeys and security keys; removing an assigned age group; regenerating backup codes |
 | [Connections and authorized apps](#connections-and-authorized-apps) | Settings' Activities & Authorizations: the connected accounts, each one's choices, unlinking it, linking a new one or a revoked one again in the browser; the authorized apps with what they may do, deauthorizing them | Domain and Mastodon connections, which ask for a domain or a server first; Contact Sync; an app's other authorizations |
 | [Server Boosts and gifts](#server-boosts-and-gifts) | Settings' Billing Settings: where each boost is, moving one to another server or putting an unused one on one, canceling one and keeping it again; the gifts bought with their links, making, copying and revoking links; redeeming a gift code typed by hand | Buying boosts, Nitro or gifts; the cancellation's billing date and its invoice preview; the gift styles |
+| [Quests](quests.md) | The rail's Quests page: quests with their art, rewards, tasks, progress and end, All and Claimed, sorting and filters, Accept Quest, Claim Reward with its captcha in the browser and its code, Hide This, the details; video quests watched in BACKCORD's player, counting only what played | Game and stream quests, which Discord counts only from its desktop app; Activity, console and mobile quests; the Quest bar and Orbs shop |
 | [Mirroring](#mirroring-into-matrix) | | Planned and not started |
 
 Each area has a doc of its own: [voice](voice.md) and calls, [Go
 Live](go-live.md), [channels and messages](messages.md), [servers](servers.md)
 with their menus, invites, channels, threads and forums, [server
 settings](server-settings.md) with channel settings and two-factor
-authentication, and [DMs, friends and profiles](people.md) with presence, game
-detection and Spotify. The [later list](#later) has what's left to do, and
+authentication, [DMs, friends and profiles](people.md) with presence, game
+detection and Spotify, and [Quests](quests.md). The [later list](#later) has what's left to do, and
 [adding a feature](adding-a-feature.md) walks a new one through each layer.
 
 BACKCORD connects to Discord directly, so a person who links their Discord account

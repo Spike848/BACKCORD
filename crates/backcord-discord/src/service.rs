@@ -41,6 +41,7 @@ mod marks;
 mod member_lists;
 mod member_search;
 mod publisher;
+mod quests;
 mod read_acks;
 mod session;
 mod stream_openings;
@@ -864,6 +865,12 @@ pub enum Live {
         viewers: Vec<String>,
         paused: bool,
     },
+    /// QUESTS_USER_STATUS_UPDATE: this account's progress in a quest, its
+    /// `user_status` as Discord sends it.
+    QuestStatus(Arc<Value>),
+    /// QUESTS_USER_COMPLETION_UPDATE: when this account may accept quests
+    /// again, as Discord sends it; none when it may now.
+    QuestsBlocked(Option<String>),
     /// A stream this account shared or watched ended, with Discord's reason
     /// such as "user_requested" or "stream_full".
     StreamEnded {
@@ -1414,6 +1421,9 @@ pub struct Discord {
     status_writes: Arc<StatusWrites>,
     /// What's asked of the linked Spotify's player; see [`Self::spotify`].
     spotify_controls: tokio::sync::broadcast::Sender<crate::SpotifyControl>,
+    /// The game detection finds running, while sharing the game is on; see
+    /// [`Self::detected_game`].
+    detected: watch::Receiver<Option<Arc<Value>>>,
 }
 
 /// This account's changes to the settings' `status` on their way.
@@ -1545,7 +1555,9 @@ impl Discord {
             next: std::sync::atomic::AtomicU64::new(1),
             voice: watch::Sender::default(),
         });
-        let activity = crate::own_activity::start(api.clone(), watcher.clone(), shown, rpc.clone());
+        let (found, detected) = watch::channel(None);
+        let activity =
+            crate::own_activity::start(api.clone(), watcher.clone(), shown, rpc.clone(), found);
         // Nothing is known of a linked Spotify until READY.
         let (spotify, accounts) = watch::channel(crate::spotify::Accounts::default());
         let player = crate::spotify::Music::default();
@@ -1628,6 +1640,7 @@ impl Discord {
             autocompletes: interactions::Autocompletes::default(),
             status_writes: Arc::default(),
             spotify_controls,
+            detected,
         })
     }
 

@@ -681,10 +681,7 @@ impl App {
                 let mut cx = crate::ctx::cx!(self);
                 crate::chat_export::update(event, &mut cx)
             }
-            Message::Frames(clip_time) => {
-                crate::call::stage::frames_found(self, clip_time);
-                Task::none()
-            }
+            Message::Frames(clip_time) => crate::call::stage::frames_found(self, clip_time),
             Message::Call(event) => crate::call::update(self, event),
             Message::Clips(event) => crate::clips::update(self, event),
             Message::Overlay(event) => crate::overlay::update(self, event),

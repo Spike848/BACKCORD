@@ -31,12 +31,15 @@ impl Playing {
 }
 
 /// Runs detection and Rich Presence while `shown` holds, and gives the
-/// activity they make, until the receiver goes.
+/// activity they make, until the receiver goes. `found` hears the game
+/// detection alone finds running, which quests count: never a Custom
+/// Activity or what a program says over Rich Presence.
 pub(crate) fn start(
     api: Arc<Api>,
     snapshots: watch::Receiver<Arc<Snapshot>>,
     mut shown: watch::Receiver<bool>,
     bridge: Arc<crate::service::RpcBridge>,
+    found: watch::Sender<Activity>,
 ) -> watch::Receiver<Activity> {
     #[cfg(not(any(target_os = "linux", windows)))]
     let _ = (snapshots, bridge);
@@ -51,10 +54,11 @@ pub(crate) fn start(
                 #[cfg(not(any(target_os = "linux", windows)))]
                 let rpc = watch::channel(None).1;
                 tokio::select! {
-                    () = combine(custom, rpc, detected, activity.clone()) => return,
+                    () = combine(custom, rpc, detected, activity.clone(), &found) => return,
                     () = hidden(&mut shown) => {}
                 }
                 activity.send_replace(None);
+                found.send_replace(None);
             } else {
                 tokio::select! {
                     () = activity.closed() => return,
@@ -82,11 +86,20 @@ async fn combine(
     mut rpc: watch::Receiver<Activity>,
     mut detected: watch::Receiver<Activity>,
     shown: watch::Sender<Activity>,
+    found: &watch::Sender<Activity>,
 ) {
     let mut custom_open = true;
     let mut rpc_open = true;
     let mut detection_open = true;
     loop {
+        let running = detection_open.then(|| detected.borrow().clone()).flatten();
+        found.send_if_modified(|old| {
+            let changed = *old != running;
+            if changed {
+                *old = running;
+            }
+            changed
+        });
         let next = custom_open
             .then(|| custom.borrow().clone())
             .flatten()
@@ -130,15 +143,21 @@ mod tests {
         let (detected, detected_rx) = watch::channel(None);
         let (shown, mut receiver) = watch::channel(None);
         let (custom, custom_rx) = watch::channel(None);
-        let worker = tokio::spawn(combine(custom_rx, rpc_rx, detected_rx, shown));
+        let (found, mut running) = watch::channel(None);
+        let worker = tokio::spawn(async move {
+            combine(custom_rx, rpc_rx, detected_rx, shown, &found).await;
+        });
         let game = Arc::new(json!({"type":0,"name":"Game"}));
         detected.send_replace(Some(game.clone()));
         receiver.changed().await.unwrap();
         assert_eq!(receiver.borrow_and_update().as_ref(), Some(&game));
+        assert_eq!(running.borrow_and_update().as_ref(), Some(&game));
         let rich = Arc::new(json!({"type":0,"name":"Game","details":"In match"}));
         rpc.send_replace(Some(rich.clone()));
         receiver.changed().await.unwrap();
         assert_eq!(receiver.borrow_and_update().as_ref(), Some(&rich));
+        // Quests hear only what detection found, never Rich Presence.
+        assert_eq!(running.borrow_and_update().as_ref(), Some(&game));
         // A source that dies without clearing must not leave a stale activity.
         drop(rpc);
         receiver.changed().await.unwrap();
@@ -148,6 +167,7 @@ mod tests {
         custom.send_replace(Some(chosen.clone()));
         receiver.changed().await.unwrap();
         assert_eq!(receiver.borrow_and_update().as_ref(), Some(&chosen));
+        assert_eq!(running.borrow_and_update().as_ref(), Some(&game));
         custom.send_replace(None);
         receiver.changed().await.unwrap();
         assert_eq!(receiver.borrow_and_update().as_ref(), Some(&game));

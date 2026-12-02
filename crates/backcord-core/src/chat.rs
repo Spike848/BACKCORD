@@ -4729,6 +4729,8 @@ pub enum DiscordCommand {
     /// Something on Server Boost or Gift Inventory; [`Event::Inventory`]
     /// follows.
     Inventory(InventoryAsk),
+    /// Something on the Quests page; [`Event::Quests`] follows.
+    Quests(crate::quests::QuestAsk),
     /// A page of a Discord server's settings, by its server id, as it
     /// opens; [`Event::ServerSettingsLoaded`] follows.
     ServerSettings {
@@ -7131,6 +7133,9 @@ pub enum Event {
     Linked(LinkedAnswer),
     /// What Discord answered a [`DiscordCommand::Inventory`] with.
     Inventory(InventoryAnswer),
+    /// What Discord answered a [`DiscordCommand::Quests`] with, or told of
+    /// quests itself.
+    Quests(crate::quests::QuestAnswer),
     /// A page of a Discord server's settings, by its server id, as
     /// [`DiscordCommand::ServerSettings`] asked, or why Discord didn't give
     /// it.
