@@ -46,6 +46,9 @@ it follows to the fresh server Discord names.
 A stream moves the same way, with a new `STREAM_CREATE` and
 `STREAM_SERVER_UPDATE`: sharing sends to the new server, after waiting up to
 five seconds for it when the old connection ends, and watching connects again.
+A stream's connection Discord only drops resumes or connects again on its
+own for up to 30 s, as [Go Live](go-live.md#when-discord-drops-the-connection)
+says.
 
 A voice channel at its user limit is full for an account that may not move
 members (`MOVE_MEMBERS`, or Administrator), who may join one anyway: the gateway
