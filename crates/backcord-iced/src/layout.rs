@@ -332,6 +332,9 @@ pub struct Prefs {
     pub window_corners: Option<u8>,
     /// Desktop notifications, shown unless turned off.
     pub notifications: Option<bool>,
+    /// Friend Gaming Activity: a friend who starts a game notifies. Off
+    /// unless turned on, as in Discord.
+    pub friend_games: bool,
     /// Discord's "Disable All Notification Sounds": none of BACKCORD's
     /// sounds play, nor does a call ring, while each sound's own settings
     /// stay as they were.

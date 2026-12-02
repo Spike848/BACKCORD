@@ -126,7 +126,26 @@ own, which a stream hands to the event loop as messages; nothing polls.
   (`Action::ReplyFromNotification`). A friend request that comes while
   BACKCORD runs notifies too ("Sent a friend request."), unless set to Do
   Not Disturb, with Accept and Ignore where the desktop shows buttons; they
-  answer it without opening the window.
+  answer it without opening the window. Where the desktop shows buttons, a
+  message's notification also has Mark As Read (`Action::MarkRead`), and a
+  DM's Mute 1H (`Action::MuteDm` for 60 minutes); a ringing call's has Join
+  Call, which answers it and brings the window back, and Decline. A
+  conversation's messages share one notification, which each new one
+  replaces, adding Discord's "{count} new messages"; once the conversation
+  has been seen unread and is read, here or on another device, or is in
+  front, its notification goes from the notification center
+  (`Shell::notified`, the last 20 conversations, and `Notifier::read`).
+  A message of this account's that Discord refused notifies "Your message
+  failed to send!" with what it said, unless its conversation is in front.
+  Settings › Notifications' Friend Gaming Activity, off unless turned on as in
+  Discord, notifies "Somebody Playin'" / "{name} started playing {game}!"
+  when a friend whose presence was known starts a game. An activity invite's
+  notification says Discord's words for it ("{user} invited you to play
+  {game}", "… to listen on Spotify", "… the group …", "… the channel …",
+  "{user} has requested an invite to {game}", "{user} started an
+  activity"). Do Not Disturb silences all of these, as it does every
+  notification the core raises (messages, reactions, calls, friend
+  requests, events, Relationship Notifier).
 - A later start of BACKCORD on the same data folder hands over to the
   running one and ends: the window comes forward with that start's token,
   and a Discord link it brought (a `LINK` on its command line, or a

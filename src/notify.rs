@@ -27,6 +27,23 @@ pub enum Click {
     /// A friend request's Accept or Ignore.
     #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     Friend { user: String, accept: bool },
+    /// A message's Mark As Read, for its conversation.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    MarkRead(String),
+    /// A DM's Mute 1H.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    MuteHour(String),
+    /// A ringing call's Join Call or Decline.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    Call { room: String, answer: bool },
+}
+
+/// What the window asks of the notifications' thread.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+enum Request {
+    Show(Alert, Style),
+    /// A conversation was read: its notifications go.
+    Read(String),
 }
 
 /// Where what's done with a notification goes. It runs off the window's event
@@ -37,6 +54,7 @@ pub type Opened = std::sync::Arc<dyn Fn(Click) + Send + Sync>;
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 fn replies(alert: &Alert) -> bool {
     !alert.call
+        && alert.notice.is_none()
         && !alert.relationship
         && alert.friend.is_none()
         && !alert.room.is_empty()
@@ -57,6 +75,12 @@ fn click(
             user: user.to_owned(),
             accept: action == "accept",
         }),
+        ("read", None) if !alert_room.is_empty() => Some(Click::MarkRead(alert_room.to_owned())),
+        ("mute", None) if !alert_room.is_empty() => Some(Click::MuteHour(alert_room.to_owned())),
+        ("answer" | "decline", None) if !alert_room.is_empty() => Some(Click::Call {
+            room: alert_room.to_owned(),
+            answer: action == "answer",
+        }),
         ("reply" | "inline-reply", _) => {
             typed
                 .filter(|text| !text.trim().is_empty())
@@ -75,7 +99,7 @@ fn click(
 /// holds up the window.
 pub struct Notifier {
     #[cfg(any(target_os = "linux", windows))]
-    requests: std::sync::mpsc::Sender<(Alert, Style)>,
+    requests: std::sync::mpsc::Sender<Request>,
 }
 
 impl Notifier {
@@ -112,9 +136,18 @@ impl Notifier {
 
     pub fn show(&self, alert: Alert, style: Style) {
         #[cfg(any(target_os = "linux", windows))]
-        let _ = self.requests.send((alert, style));
+        let _ = self.requests.send(Request::Show(alert, style));
         #[cfg(not(any(target_os = "linux", windows)))]
         let _ = (alert, style);
+    }
+
+    /// The conversation `room` was read: its notifications go, and its
+    /// count starts again.
+    pub fn read(&self, room: &str) {
+        #[cfg(any(target_os = "linux", windows))]
+        let _ = self.requests.send(Request::Read(room.to_owned()));
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let _ = room;
     }
 }
 
@@ -129,6 +162,19 @@ fn body(alert: &Alert, style: Style) -> String {
     }
 }
 
+/// A DM's notification offers Mute 1H.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn mutes(alert: &Alert) -> bool {
+    replies(alert) && alert.room.starts_with("discord:@me:")
+}
+
+/// What a conversation's notification adds once it tells of more than one
+/// message: Discord's "{count} new messages".
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn count_line(count: u32) -> Option<String> {
+    (count > 1).then(|| backcord_iced::t(format!("{count} new messages")))
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::{
@@ -136,20 +182,17 @@ mod linux {
         sync::{Arc, Mutex, mpsc::Receiver},
     };
 
-    use backcord_core::chat::Alert;
     use zbus::{
         blocking::{Connection, MessageIterator},
         zvariant::{StructureBuilder, Value},
     };
-
-    use super::Style;
 
     const SERVICE: &str = "org.freedesktop.Notifications";
     const PATH: &str = "/org/freedesktop/Notifications";
 
     /// Shows each alert until the window closes, and opens the conversation of one
     /// that's clicked.
-    pub fn run(alerts: Receiver<(Alert, Style)>, opened: super::Opened) {
+    pub fn run(requests: Receiver<super::Request>, opened: super::Opened) {
         let connection = match Connection::session() {
             Ok(connection) => connection,
             Err(error) => {
@@ -177,8 +220,34 @@ mod linux {
         if let Err(error) = listening {
             tracing::warn!(%error, "notifications can't open their conversations");
         }
-        for (alert, style) in alerts {
+        // Each conversation's notification, which the next of its messages
+        // replaces, and how many messages it tells of.
+        let mut chats = HashMap::<String, (u32, u32)>::new();
+        for request in requests {
+            let (alert, style) = match request {
+                super::Request::Show(alert, style) => (alert, style),
+                super::Request::Read(room) => {
+                    if let Some((id, _)) = chats.remove(&room) {
+                        let _ = connection.call_method(
+                            Some(SERVICE),
+                            PATH,
+                            Some(SERVICE),
+                            "CloseNotification",
+                            &id,
+                        );
+                    }
+                    continue;
+                }
+            };
+            let grouped = super::replies(&alert);
+            let (replaces, count) = chats
+                .get(&alert.room)
+                .filter(|_| grouped)
+                .map_or((0, 1), |&(id, count)| (id, count + 1));
             let mut body = super::body(&alert, style);
+            if let Some(line) = super::count_line(count) {
+                body = format!("{body}\n{line}");
+            }
             if markup {
                 body = escape(&body);
             }
@@ -194,9 +263,18 @@ mod linux {
                 hints.insert("image-data", image);
             }
             let mut actions = vec!["default", "Open"];
+            let tr = backcord_iced::tr;
             if buttons && alert.friend.is_some() {
-                let tr = backcord_iced::tr;
                 actions.extend(["accept", tr("Accept"), "ignore", tr("Ignore")]);
+            }
+            if buttons && alert.call {
+                actions.extend(["answer", tr("Join Call"), "decline", tr("Decline")]);
+            }
+            if buttons && grouped {
+                actions.extend(["read", tr("Mark As Read")]);
+                if super::mutes(&alert) {
+                    actions.extend(["mute", tr("Mute 1H")]);
+                }
             }
             if inline_reply && super::replies(&alert) {
                 actions.extend(["inline-reply", backcord_iced::tr("Reply")]);
@@ -207,7 +285,7 @@ mod linux {
             }
             let request = (
                 "BACKCORD",
-                0u32,
+                replaces,
                 "",
                 alert.title.as_str(),
                 body.as_str(),
@@ -220,6 +298,9 @@ mod linux {
                 .and_then(|reply| reply.body().deserialize::<u32>());
             match id {
                 Ok(id) => {
+                    if grouped {
+                        chats.insert(alert.room.clone(), (id, count));
+                    }
                     shown
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -323,12 +404,19 @@ mod linux {
     }
 }
 
-/// A toast's buttons: a friend request's Accept and Ignore, or a message's
-/// reply field with Reply, each brought to the running BACKCORD.
+/// A toast's buttons: a friend request's Accept and Ignore, a call's Join
+/// Call and Decline, or a message's reply field with Reply, Mark As Read
+/// and, in a DM, Mute 1H, each brought to the running BACKCORD.
 #[cfg(any(windows, test))]
 fn toast_actions(alert: &Alert) -> String {
     let tr = |label| xml_text(backcord_iced::tr(label));
-    if alert.friend.is_some() {
+    if alert.call && !alert.room.is_empty() {
+        format!(
+            r#"<actions><action content="{}" arguments="answer" activationType="foreground"/><action content="{}" arguments="decline" activationType="foreground"/></actions>"#,
+            tr("Join Call"),
+            tr("Decline"),
+        )
+    } else if alert.friend.is_some() {
         format!(
             r#"<actions><action content="{}" arguments="accept" activationType="foreground"/><action content="{}" arguments="ignore" activationType="foreground"/></actions>"#,
             tr("Accept"),
@@ -336,12 +424,32 @@ fn toast_actions(alert: &Alert) -> String {
         )
     } else if replies(alert) {
         let reply = tr("Reply");
+        let read = tr("Mark As Read");
+        let mute = if mutes(alert) {
+            format!(
+                r#"<action content="{}" arguments="mute" activationType="foreground"/>"#,
+                tr("Mute 1H")
+            )
+        } else {
+            String::new()
+        };
         format!(
-            r#"<actions><input id="reply" type="text" placeHolderContent="{reply}"/><action content="{reply}" arguments="reply" hint-inputId="reply" activationType="foreground"/></actions>"#
+            r#"<actions><input id="reply" type="text" placeHolderContent="{reply}"/><action content="{reply}" arguments="reply" hint-inputId="reply" activationType="foreground"/><action content="{read}" arguments="read" activationType="foreground"/>{mute}</actions>"#
         )
     } else {
         String::new()
     }
+}
+
+/// A conversation's toast tag: a hash of its id, as a tag holds at most
+/// 64 characters, the same from one start to the next.
+#[cfg(any(windows, test))]
+fn toast_tag(room: &str) -> String {
+    // FNV-1a.
+    let hash = room.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
 }
 
 /// How many toasts a click still reaches BACKCORD from: the notification center keeps
@@ -406,7 +514,11 @@ fn xml_text(text: &str) -> String {
 
 #[cfg(windows)]
 mod windows {
-    use std::{collections::VecDeque, path::Path, sync::mpsc::Receiver};
+    use std::{
+        collections::{HashMap, VecDeque},
+        path::Path,
+        sync::mpsc::Receiver,
+    };
 
     use ::windows::{
         Data::Xml::Dom::XmlDocument,
@@ -424,7 +536,7 @@ mod windows {
 
     /// Shows each alert as a toast until the window closes, and opens the conversation
     /// of one that's clicked while BACKCORD runs.
-    pub fn run(alerts: Receiver<(Alert, Style)>, opened: super::Opened, root: &Path) {
+    pub fn run(requests: Receiver<super::Request>, opened: super::Opened, root: &Path) {
         let folder = root.join("notifications");
         // Toasts take their pictures by absolute paths.
         let folder = std::path::absolute(&folder).unwrap_or(folder);
@@ -439,7 +551,24 @@ mod windows {
         // file of its own, which the next toast in its place writes over.
         let mut shown = VecDeque::with_capacity(KEPT);
         let mut count = 0usize;
-        for (alert, style) in alerts {
+        // How many messages each conversation's toast tells of: its next
+        // one replaces it, under the same tag.
+        let mut chats = HashMap::<String, u32>::new();
+        for request in requests {
+            let (alert, style) = match request {
+                super::Request::Show(alert, style) => (alert, style),
+                super::Request::Read(room) => {
+                    if chats.remove(&room).is_some() {
+                        remove(&room);
+                    }
+                    continue;
+                }
+            };
+            let messages = super::replies(&alert).then(|| {
+                let messages = chats.entry(alert.room.clone()).or_default();
+                *messages += 1;
+                *messages
+            });
             let picture = alert.picture.as_deref().and_then(|picture| {
                 let path = folder.join(format!("{}.png", count % KEPT));
                 match save(picture, &path) {
@@ -450,7 +579,14 @@ mod windows {
                     }
                 }
             });
-            match show(&notifier, &alert, style, picture.as_deref(), opened.clone()) {
+            match show(
+                &notifier,
+                &alert,
+                style,
+                picture.as_deref(),
+                messages,
+                opened.clone(),
+            ) {
                 Ok(toast) => {
                     if shown.len() == KEPT {
                         shown.pop_front();
@@ -485,11 +621,31 @@ mod windows {
             .context("starting toasts")
     }
 
+    /// The group of the toasts of conversations, each tagged by its own.
+    const CHATS: &str = "chats";
+
+    /// Takes a conversation's toast from the notification center.
+    fn remove(room: &str) {
+        let removed = ToastNotificationManager::History().and_then(|history| {
+            history.RemoveGroupedTagWithId(
+                &HSTRING::from(super::toast_tag(room)),
+                &HSTRING::from(CHATS),
+                &HSTRING::from(crate::icon::APP_ID),
+            )
+        });
+        if let Err(error) = removed {
+            tracing::debug!(%error, "could not take a read conversation's notification away");
+        }
+    }
+
+    /// Shows a toast; one of a conversation's `messages` replaces its last,
+    /// saying how many there are.
     fn show(
         notifier: &ToastNotifier,
         alert: &Alert,
         style: Style,
         picture: Option<&Path>,
+        messages: Option<u32>,
         opened: super::Opened,
     ) -> ::windows::core::Result<ToastNotification> {
         let picture = picture
@@ -503,14 +659,25 @@ mod windows {
             .unwrap_or_default();
         // BACKCORD plays its own sounds, and rings for a call itself.
         let xml = format!(
-            r#"<toast><visual><binding template="ToastGeneric">{picture}<text>{}</text><text>{}</text></binding></visual>{}<audio silent="true"/></toast>"#,
+            r#"<toast><visual><binding template="ToastGeneric">{picture}<text>{}</text><text>{}</text>{}</binding></visual>{}<audio silent="true"/></toast>"#,
             super::xml_text(&alert.title),
             super::xml_text(&super::body(alert, style)),
+            messages
+                .and_then(super::count_line)
+                .map(|line| format!(
+                    r#"<text placement="attribution">{}</text>"#,
+                    super::xml_text(&line)
+                ))
+                .unwrap_or_default(),
             super::toast_actions(alert),
         );
         let document = XmlDocument::new()?;
         document.LoadXml(&HSTRING::from(xml))?;
         let toast = ToastNotification::CreateToastNotification(&document)?;
+        if messages.is_some() {
+            toast.SetTag(&HSTRING::from(super::toast_tag(&alert.room)))?;
+            toast.SetGroup(&HSTRING::from(CHATS))?;
+        }
         let (room, friend) = (alert.room.clone(), alert.friend.clone());
         toast.Activated(&TypedEventHandler::<
             ToastNotification,
@@ -579,6 +746,8 @@ mod tests {
             relationship: false,
             friend: None,
             event: false,
+            notice: None,
+            english_body: false,
         }
     }
 
@@ -591,7 +760,8 @@ mod tests {
             call: true,
             ..alert("discord:@me:1")
         };
-        assert_eq!(super::toast_actions(&call), "");
+        assert!(super::toast_actions(&call).contains(r#"arguments="answer""#));
+        assert!(super::toast_actions(&call).contains(r#"arguments="decline""#));
         assert_eq!(super::toast_actions(&alert("backcord:about")), "");
         let request = backcord_core::chat::Alert {
             friend: Some("7".into()),
@@ -621,6 +791,48 @@ mod tests {
             super::click("r", None, "", None),
             Some(Click::Open("r".into()))
         );
+    }
+
+    #[test]
+    fn a_message_offers_mark_as_read_and_a_dm_mute_for_an_hour() {
+        use super::Click;
+        let dm = super::toast_actions(&alert("discord:@me:1"));
+        assert!(dm.contains(r#"arguments="read""#) && dm.contains(r#"arguments="mute""#));
+        let channel = super::toast_actions(&alert("discord:5:6"));
+        assert!(channel.contains(r#"arguments="read""#) && !channel.contains("mute"));
+        let unsent = backcord_core::chat::Alert {
+            notice: Some(backcord_core::chat::OwnNotice::Unsent),
+            ..alert("discord:@me:1")
+        };
+        assert_eq!(super::toast_actions(&unsent), "");
+        assert_eq!(
+            super::click("r", None, "read", None),
+            Some(Click::MarkRead("r".into()))
+        );
+        assert_eq!(
+            super::click("r", None, "mute", None),
+            Some(Click::MuteHour("r".into()))
+        );
+        assert_eq!(
+            super::click("r", None, "decline", None),
+            Some(Click::Call {
+                room: "r".into(),
+                answer: false
+            })
+        );
+    }
+
+    #[test]
+    fn a_conversation_keeps_one_tag() {
+        assert_eq!(
+            super::toast_tag("discord:@me:1"),
+            super::toast_tag("discord:@me:1")
+        );
+        assert_ne!(
+            super::toast_tag("discord:@me:1"),
+            super::toast_tag("discord:@me:2")
+        );
+        assert_eq!(super::toast_tag("discord:@me:1").len(), 16);
     }
 
     #[test]

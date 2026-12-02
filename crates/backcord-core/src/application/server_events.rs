@@ -527,6 +527,8 @@ impl Application {
                     relationship: false,
                     friend: None,
                     event: true,
+                    notice: None,
+                    english_body: false,
                 }))
             })
             .collect()

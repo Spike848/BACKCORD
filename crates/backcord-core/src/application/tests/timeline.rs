@@ -551,8 +551,25 @@ fn notifications_say_whether_they_mention_this_account() {
         body: "@alice co-op?".into(),
         avatar: None,
         mention: true,
+        english_body: false,
     }));
     assert!(matches!(effects.as_slice(), [Effect::Notify(alert)] if alert.mention && !alert.call));
+}
+
+#[test]
+fn a_message_that_failed_to_send_notifies_unless_do_not_disturb() {
+    let mut app = connected();
+    let failed = || Event::SendFailed {
+        room: "games".into(),
+        body: "**co-op?**".into(),
+    };
+    let effects = app.apply(failed());
+    assert!(matches!(effects.as_slice(), [Effect::Notify(alert)]
+        if alert.notice == Some(chat::OwnNotice::Unsent)
+            && alert.title == "Your message failed to send!"
+            && alert.body == "co-op?"));
+    app.state.discord_presence = Some("dnd".into());
+    assert!(app.apply(failed()).is_empty());
 }
 
 #[test]

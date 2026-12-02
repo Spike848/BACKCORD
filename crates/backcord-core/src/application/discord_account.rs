@@ -194,6 +194,8 @@ impl Application {
                         relationship: false,
                         friend: None,
                         event: false,
+                        notice: None,
+                        english_body: false,
                     }));
                 }
             }
@@ -472,6 +474,33 @@ impl Application {
         vec![Effect::Backend(Command::Discord(command))]
     }
 
+    /// The notification of a friend who started playing `game`: Phoenix's
+    /// words, translated by the window. A click opens their DM where
+    /// there's one.
+    #[cfg(feature = "discord")]
+    fn game_alert(&self, friend: &backcord_discord::service::Friend, game: &str) -> chat::Alert {
+        let room = self
+            .state
+            .rooms
+            .iter()
+            .find(|room| room.direct && room.person.as_deref() == Some(friend.user_id.as_str()))
+            .map(|room| room.id.clone())
+            .unwrap_or_default();
+        chat::Alert {
+            room,
+            title: "Somebody Playin'".into(),
+            body: format!("{} started playing {game}!", friend.name),
+            picture: self.state.pictures.get(&friend.avatar).cloned(),
+            call: false,
+            mention: false,
+            relationship: false,
+            friend: None,
+            event: false,
+            notice: Some(chat::OwnNotice::Game),
+            english_body: true,
+        }
+    }
+
     /// Shows what a Discord snapshot says about the account and its lists.
     #[cfg(feature = "discord")]
     pub(super) fn show_snapshot(
@@ -532,7 +561,18 @@ impl Application {
         }
         self.state.discord_ignored = snapshot.ignored.clone();
         self.state.discord_names = Some(snapshot.names.clone());
+        let mut games = Vec::new();
         if changed(|a, b| Arc::ptr_eq(&a.friend_list, &b.friend_list)) {
+            // A friend who starts a game notifies, as Phoenix's Friend
+            // Gaming Activity does where the window turns it on.
+            if let Some(earlier) = earlier
+                && !self.state.do_not_disturb()
+            {
+                games = started_games(&earlier.friend_list, &snapshot.friend_list)
+                    .map(|(friend, game)| self.game_alert(friend, game))
+                    .map(Effect::Notify)
+                    .collect();
+            }
             self.state.friends = snapshot
                 .friend_list
                 .iter()
@@ -661,6 +701,8 @@ impl Application {
                         relationship: false,
                         friend: Some(request.user_id.clone()),
                         event: false,
+                        notice: None,
+                        english_body: false,
                     })
                     .map(Effect::Notify)
                     .collect();
@@ -723,6 +765,7 @@ impl Application {
             effects.extend(self.leave_unfavorited());
         }
         effects.extend(requested);
+        effects.extend(games);
         effects.extend(watched);
         self.refresh_browse();
         effects.extend(self.follow_server_settings());
@@ -956,5 +999,93 @@ impl Application {
         if let Some(snapshot) = self.discord.as_deref() {
             self.state.discord_privacy = snapshot.privacy.clone();
         }
+    }
+}
+
+/// Each friend playing a game now that they weren't before, while their
+/// presence was known: not one seen first, as READY's are.
+#[cfg(feature = "discord")]
+fn started_games<'a>(
+    before: &'a [backcord_discord::service::Friend],
+    now: &'a [backcord_discord::service::Friend],
+) -> impl Iterator<Item = (&'a backcord_discord::service::Friend, &'a str)> {
+    use backcord_discord::activity::Kind;
+    let games = |friend: &'a backcord_discord::service::Friend| {
+        friend
+            .activities
+            .iter()
+            .filter(|activity| activity.kind == Kind::Playing)
+            .map(|activity| &*activity.name)
+    };
+    now.iter().flat_map(move |friend| {
+        let was = before
+            .iter()
+            .find(|was| was.user_id == friend.user_id)
+            .filter(|was| was.presence.is_some());
+        games(friend)
+            .filter(move |game| was.is_some_and(|was| !games(was).any(|played| played == *game)))
+            .map(move |game| (friend, game))
+    })
+}
+
+#[cfg(all(test, feature = "discord"))]
+mod tests {
+    use backcord_discord::{
+        activity::{Activity, Kind},
+        service::Friend,
+    };
+
+    fn friend(id: &str, known: bool, games: &[&str]) -> Friend {
+        Friend {
+            user_id: id.into(),
+            name: id.into(),
+            avatar: String::new(),
+            decoration: None,
+            nickname: None,
+            since: None,
+            presence: known.then(Default::default),
+            activity: None,
+            activities: games
+                .iter()
+                .map(|game| Activity {
+                    kind: Kind::Playing,
+                    name: (*game).into(),
+                    details: None,
+                    state: None,
+                    party: None,
+                    party_id: None,
+                    application_id: None,
+                    start: None,
+                    end: None,
+                    large_image: None,
+                    large_text: None,
+                    small_image: None,
+                    small_text: None,
+                    url: None,
+                    link: None,
+                    emoji: None,
+                    buttons: Box::default(),
+                    session_id: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_friend_starting_a_game_is_told_once_their_presence_was_known() {
+        let before = [
+            friend("ann", true, &[]),
+            friend("bob", false, &[]),
+            friend("cat", true, &["Chess"]),
+        ];
+        let now = [
+            friend("ann", true, &["Minecraft"]),
+            friend("bob", true, &["Factorio"]),
+            friend("cat", true, &["Chess"]),
+        ];
+        let started: Vec<_> = super::started_games(&before, &now)
+            .map(|(friend, game)| (friend.user_id.as_str(), game))
+            .collect();
+        assert_eq!(started, [("ann", "Minecraft")]);
     }
 }

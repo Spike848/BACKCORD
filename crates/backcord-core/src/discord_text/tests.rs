@@ -147,7 +147,7 @@ fn live_events_echoes_and_failed_sends() {
     assert!(!open.cancel("n:100"), "still sending");
     assert_eq!(
         open.sent("100", Err("refused".into())),
-        Some("refused".into())
+        Some(("refused".into(), "hi".into()))
     );
     assert!(open.cancel("n:100"));
     assert!(open.live(&Live::Created(message("9", Some("101")))));

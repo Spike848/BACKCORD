@@ -129,6 +129,10 @@ impl backcord_iced::Notifier for Notifier {
     fn show(&self, alert: Alert, text: bool) {
         self.0.show(alert, crate::notify::Style { text });
     }
+
+    fn read(&self, room: &str) {
+        self.0.read(room);
+    }
 }
 
 impl backcord_iced::Desktop for Shell {
@@ -179,6 +183,9 @@ impl backcord_iced::Desktop for Shell {
                     crate::notify::Click::Friend { user, accept } => {
                         Heard::FriendRequest { user, accept }
                     }
+                    crate::notify::Click::MarkRead(room) => Heard::MarkRead(room),
+                    crate::notify::Click::MuteHour(room) => Heard::MuteHour(room),
+                    crate::notify::Click::Call { room, answer } => Heard::Call { room, answer },
                 });
             }),
             root,

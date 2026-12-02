@@ -30,9 +30,16 @@ pub(super) fn notification(
             .unwrap_or_default(),
         content => content,
     };
-    let mut body = crate::chat::notification_text(&crate::spoiler::hide(
-        &discord.render(server.map(|server| &*server.server), text),
-    ));
+    let invite = message
+        .invite
+        .as_ref()
+        .map(|invite| invite_text(&snapshot, guild, message, &author, invite));
+    let english_body = invite.is_some();
+    let mut body = invite.unwrap_or_else(|| {
+        crate::chat::notification_text(&crate::spoiler::hide(
+            &discord.render(server.map(|server| &*server.server), text),
+        ))
+    });
     if body.is_empty() {
         body = if message
             .attachments
@@ -69,6 +76,43 @@ pub(super) fn notification(
             snapshot.user_id.as_deref().unwrap_or_default(),
             server.map(|server| &*server.marks),
         ),
+        english_body,
+    }
+}
+
+/// An activity invite's notification, in Discord's words for where it
+/// came: a DM, a group DM or a server's channel.
+fn invite_text(
+    snapshot: &backcord_discord::service::Snapshot,
+    guild: Option<&str>,
+    message: &Message,
+    author: &str,
+    invite: &backcord_discord::message::ActivityInvite,
+) -> String {
+    use backcord_discord::message::ActivityInvite;
+    let group = guild.is_none()
+        && snapshot.conversations.iter().any(|conversation| {
+            conversation.id == message.channel_id && conversation.person.is_none()
+        });
+    match (invite, guild.is_some(), group) {
+        (ActivityInvite::Started, ..) => format!("{author} started an activity"),
+        (ActivityInvite::JoinRequest(game), ..) => {
+            format!("{author} has requested an invite to {game}")
+        }
+        (ActivityInvite::Join(game), true, _) => {
+            format!("{author} invited the channel to play {game}")
+        }
+        (ActivityInvite::Join(game), _, true) => {
+            format!("{author} invited the group to play {game}")
+        }
+        (ActivityInvite::Join(game), ..) => format!("{author} invited you to play {game}"),
+        (ActivityInvite::Listen, true, _) => {
+            format!("{author} invited the channel to listen on Spotify")
+        }
+        (ActivityInvite::Listen, _, true) => {
+            format!("{author} invited the group to listen on Spotify")
+        }
+        (ActivityInvite::Listen, ..) => format!("{author} invited you to listen on Spotify"),
     }
 }
 

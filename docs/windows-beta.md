@@ -208,6 +208,14 @@ it quit doesn't start it. A message's toast has a text input and Reply, a
 friend request's Accept and Ignore, all `activationType="foreground"`: the same
 `Activated` event brings the button's `Arguments` and the input's text
 (`ToastActivatedEventArgs::UserInput`), so they too work while BACKCORD runs.
+A message's toast also has Mark As Read (`read`) and, in a DM, Mute 1H
+(`mute`); a ringing call's has Join Call (`answer`) and Decline
+(`decline`). A conversation's toasts carry its tag (an FNV-1a hash of its
+room id, as a tag holds 64 characters at most) in the group `chats`: the
+next one replaces the last in the notification center, with an attribution
+line "{count} new messages", and once the conversation is read
+`ToastNotificationHistory::RemoveGroupedTagWithId` takes it away. On Linux
+the same goes through `Notify`'s `replaces_id` and `CloseNotification`.
 Not tried on real Windows yet.
 
 Wine has no toast service: BACKCORD logs `starting toasts: 0x80040154` (class
