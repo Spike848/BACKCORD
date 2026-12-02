@@ -31,7 +31,8 @@ use crate::{
     frames::Writer,
     stream_media::{Lane, Mix},
     stream_worker::{Control, Report},
-    video::{Next, Source, Video, fit},
+    video::{Next, Source, Unplayable, Video, fit},
+    voice_message::Tempo,
 };
 
 /// What the sound plays at: 48 kHz stereo, as BACKCORD's other sound does.
@@ -44,6 +45,9 @@ const QUEUED_SOUND_MS: u64 = 2_000;
 const SOUND_AHEAD_MS: u64 = 500;
 /// How far sound may stray from the clock before it's skipped or waited for.
 const SOUND_SLACK_MS: u64 = 80;
+/// The slowest and fastest it plays.
+const MIN_SPEED: f32 = 0.25;
+const MAX_SPEED: f32 = 4.0;
 
 /// A file BACKCORD is still downloading, perhaps out of order: reading reads
 /// only the bytes BACKCORD said arrived, and waits for the rest.
@@ -217,19 +221,30 @@ impl Source for Download {
     }
 }
 
-/// The time in the video, which runs while it plays.
+/// The time in the video, which runs while it plays, `speed` times as
+/// fast as the system's.
 #[derive(Clone, Copy)]
 struct Clock {
     at_ms: u64,
     since: Option<Instant>,
+    speed: f64,
 }
 
 impl Clock {
     fn now(&self) -> u64 {
         self.at_ms
-            + self
-                .since
-                .map_or(0, |since| since.elapsed().as_millis() as u64)
+            + self.since.map_or(0, |since| {
+                (since.elapsed().as_secs_f64() * self.speed * 1000.0) as u64
+            })
+    }
+
+    /// Runs on from now at `speed`.
+    fn set_speed(&mut self, speed: f64) {
+        self.at_ms = self.now();
+        if self.since.is_some() {
+            self.since = Some(Instant::now());
+        }
+        self.speed = speed;
     }
 
     fn run(&mut self, running: bool) {
@@ -330,6 +345,7 @@ impl Shared {
                 clock: Clock {
                     at_ms: 0,
                     since: None,
+                    speed: 1.0,
                 },
                 volume,
                 media: None,
@@ -538,6 +554,9 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
             state.clock.run(false);
         }
         Control::Seek(time_ms) => move_to(shared, &mut state, time_ms),
+        Control::Speed(speed) => state
+            .clock
+            .set_speed(f64::from(speed.clamp(MIN_SPEED, MAX_SPEED))),
         Control::Volume(volume) => state.volume = volume,
         Control::Media(path) => state.media = path.as_deref().and_then(open_media),
         Control::Size { width, height } => {
@@ -585,13 +604,22 @@ fn move_to(shared: &Shared, state: &mut State, time_ms: u64) {
 
 /// The decoder's thread: opens the file, then keeps the queues filled.
 fn decode(download: Download, sound: bool, shared: &Shared) {
-    let Some(mut video) = Video::open(download, sound) else {
-        let mut state = shared.lock();
-        if !state.stop {
-            state.failed = Some("BACKCORD can't play this video.".into());
+    let progress = download.progress.clone();
+    let mut video = match Video::try_open(download, sound) {
+        Ok(video) => video,
+        Err(why) => {
+            let mut state = shared.lock();
+            // A download that failed isn't the file's fault.
+            if !state.stop && !progress.lock().failed {
+                tracing::info!(?why, "a video can't play");
+                state.failed = Some(why.to_string());
+            }
+            return;
         }
-        return;
     };
+    // Whether any picture came since it opened: an error before one means
+    // the video can't play, rather than that it ended early.
+    let mut any_picture = false;
     let mut resampler = video
         .sound
         .map(|(rate, channels)| Resampler::new(rate, channels));
@@ -680,6 +708,7 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
                     continue;
                 }
                 queued = true;
+                any_picture = true;
                 drop(state);
                 let (width, height) = fit(video.width, video.height, size.0, size.1);
                 let mut rgba = vec![0; width as usize * height as usize * 4];
@@ -731,6 +760,13 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
             Err(_) if shared.interrupt.load(Ordering::Relaxed) => {}
             Err(error) => {
                 tracing::debug!(error = format!("{error:#}"), "the video stopped decoding");
+                if !any_picture && !progress.lock().failed {
+                    let why = error
+                        .downcast_ref::<Unplayable>()
+                        .cloned()
+                        .unwrap_or_else(|| Unplayable::DecodeFailed(video.codec.clone()));
+                    state.failed = Some(why.to_string());
+                }
                 state.ended = true;
             }
         }
@@ -750,13 +786,19 @@ fn open_media(path: &std::path::Path) -> Option<Arc<Mix>> {
         .map(Arc::new)
 }
 
-/// The sound thread: plays queued sound when the clock reaches it.
+/// The sound thread: plays queued sound when the clock reaches it; at
+/// another speed, stretched to it at the same pitch ([`Tempo`]).
 fn play_sound(mut output: Output<f32>, shared: &Shared) {
     // 10 ms at a time.
     let frames = RATE as usize / 100;
     let mut generation = None;
     let mut flushed = true;
     let mut chunk = Vec::with_capacity(frames * CHANNELS);
+    // At another speed: the sound taken at the clock, what the stretcher
+    // made of it not yet played, and the stretcher with its speed.
+    let mut taken = Vec::new();
+    let mut stretched: Vec<[f32; 2]> = Vec::new();
+    let mut tempo: Option<(Tempo, f64)> = None;
     loop {
         let latency = output.latency().as_millis() as u64;
         let mut state = shared.lock();
@@ -765,6 +807,8 @@ fn play_sound(mut output: Output<f32>, shared: &Shared) {
         }
         if !state.playing || state.clock.since.is_none() || generation != Some(state.generation) {
             generation = Some(state.generation);
+            tempo = None;
+            stretched.clear();
             if !flushed {
                 drop(state);
                 output.flush();
@@ -779,42 +823,30 @@ fn play_sound(mut output: Output<f32>, shared: &Shared) {
             }
         }
         flushed = false;
-        // What's written now is heard after the speakers' latency.
-        let target = state.clock.now() + latency;
-        chunk.clear();
-        while chunk.len() < frames * CHANNELS {
-            let wanted = frames - chunk.len() / CHANNELS;
-            let Some(sound) = state.sound.front_mut() else {
-                break;
-            };
-            let time = sound.next_time();
-            if time + SOUND_SLACK_MS < target {
-                // Behind the clock: skip to it.
-                let behind = ((target - time) * u64::from(RATE) / 1000) as usize;
-                let skipped = behind.min(sound.frames_left());
-                sound.at += skipped * CHANNELS;
-                state.sound_frames -= skipped;
-            } else if time > target + SOUND_SLACK_MS {
-                // Ahead of it: silence until it's due.
-                let early = ((time - target) * u64::from(RATE) / 1000) as usize;
-                chunk.resize(chunk.len() + early.min(wanted) * CHANNELS, 0.0);
-                break;
-            } else {
-                let taken = wanted.min(sound.frames_left());
-                chunk.extend_from_slice(&sound.samples[sound.at..sound.at + taken * CHANNELS]);
-                sound.at += taken * CHANNELS;
-                state.sound_frames -= taken;
+        let speed = state.clock.speed;
+        // What's written now is heard after the speakers' latency, which
+        // stands for more or less of the video at another speed.
+        let target = state.clock.now() + (latency as f64 * speed) as u64;
+        if speed == 1.0 {
+            tempo = None;
+            stretched.clear();
+            take_sound(&mut state, target, frames, &mut chunk);
+        } else {
+            if tempo.as_ref().is_none_or(|(_, was)| *was != speed) {
+                tempo = Some((Tempo::new(), speed));
             }
-            if state
-                .sound
-                .front()
-                .is_some_and(|sound| sound.frames_left() == 0)
-            {
-                state.sound.pop_front();
+            let (stretcher, _) = tempo.as_mut().expect("a stretcher");
+            // 10 ms of the video at this speed for each 10 ms played.
+            let wanted = ((frames as f64 * speed).round() as usize).max(1);
+            let mut at = target;
+            while stretched.len() < frames {
+                take_sound(&mut state, at, wanted, &mut taken);
+                stretcher.run(&taken, speed as f32, &mut stretched);
+                at += wanted as u64 * 1000 / u64::from(RATE);
             }
+            chunk.clear();
+            chunk.extend(stretched.drain(..frames).flatten());
         }
-        // Nothing to play keeps the speakers fed, so their latency holds.
-        chunk.resize(frames * CHANNELS, 0.0);
         let volume = state.volume;
         let media = state.media.clone();
         drop(state);
@@ -836,6 +868,46 @@ fn play_sound(mut output: Output<f32>, shared: &Shared) {
             return;
         }
     }
+}
+
+/// Takes `wanted` frames of queued sound into `chunk`, as it plays at
+/// `target` in the video: sound behind it is skipped, and silence stands
+/// for sound not due yet or not there.
+fn take_sound(state: &mut State, target: u64, wanted: usize, chunk: &mut Vec<f32>) {
+    chunk.clear();
+    while chunk.len() < wanted * CHANNELS {
+        let wanted = wanted - chunk.len() / CHANNELS;
+        let Some(sound) = state.sound.front_mut() else {
+            break;
+        };
+        let time = sound.next_time();
+        if time + SOUND_SLACK_MS < target {
+            // Behind the clock: skip to it.
+            let behind = ((target - time) * u64::from(RATE) / 1000) as usize;
+            let skipped = behind.min(sound.frames_left());
+            sound.at += skipped * CHANNELS;
+            state.sound_frames -= skipped;
+        } else if time > target + SOUND_SLACK_MS {
+            // Ahead of it: silence until it's due.
+            let early = ((time - target) * u64::from(RATE) / 1000) as usize;
+            chunk.resize(chunk.len() + early.min(wanted) * CHANNELS, 0.0);
+            break;
+        } else {
+            let taken = wanted.min(sound.frames_left());
+            chunk.extend_from_slice(&sound.samples[sound.at..sound.at + taken * CHANNELS]);
+            sound.at += taken * CHANNELS;
+            state.sound_frames -= taken;
+        }
+        if state
+            .sound
+            .front()
+            .is_some_and(|sound| sound.frames_left() == 0)
+        {
+            state.sound.pop_front();
+        }
+    }
+    // Nothing to play keeps the speakers fed, so their latency holds.
+    chunk.resize(wanted * CHANNELS, 0.0);
 }
 
 /// Turns sound of any rate and channels into [`RATE`] stereo, by linear
@@ -960,10 +1032,30 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_runs_at_its_speed() {
+        let mut clock = Clock {
+            at_ms: 1_000,
+            since: None,
+            speed: 1.0,
+        };
+        clock.run(true);
+        clock.set_speed(2.0);
+        std::thread::sleep(Duration::from_millis(50));
+        let ran = clock.now() - 1_000;
+        assert!((100..200).contains(&ran), "{ran} ms at twice the speed");
+        clock.set_speed(0.5);
+        let at = clock.now();
+        std::thread::sleep(Duration::from_millis(40));
+        let ran = clock.now() - at;
+        assert!((20..40).contains(&ran), "{ran} ms at half the speed");
+    }
+
+    #[test]
     fn the_clock_holds_while_paused() {
         let mut clock = Clock {
             at_ms: 0,
             since: None,
+            speed: 1.0,
         };
         assert_eq!(clock.now(), 0);
         clock.run(true);

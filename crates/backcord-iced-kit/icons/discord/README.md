@@ -14,6 +14,10 @@ and that layer, BACKCORD's own come back by themselves.
 
 `clips.svg` is Discord's Clips, its Save Clip button.
 
+`skip-backward.svg` and `skip-forward.svg` are Discord's SkipBackward and
+SkipForward, its video player's Rewind 10 seconds and Skip ahead 10
+seconds.
+
 `bookmark.svg` and `bookmark-filled.svg` are Discord's BookmarkOutline and
 Bookmark, its Bookmark Message and inbox Bookmarks icons; with no drawing of
 BACKCORD's own, they are the icons' only drawing. So is `filter.svg`,

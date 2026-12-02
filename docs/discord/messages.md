@@ -373,9 +373,17 @@ BACKCORD is back, rather than showing an error.
   named and saved as its video, not its picture.
 - Attached videos show their poster, which the media proxy makes from the
   first frame (`proxy_url?format=webp`), with a play button; they play in
-  place, with sound, under a bar to pause, move through them, mute (the
-  wheel over the button or its slider turns the volume 5%) and show them
-  full screen. Full screen, as the image viewer shows a picture, the
+  place, with sound, under a bar to pause, go back or ahead 10 seconds
+  (Discord's Rewind 10 seconds and Skip ahead 10 seconds), move through
+  them, change the speed (Playback speed: 1x, 1.25x, 1.5x, 2x, 0.5x,
+  0.75x, around), mute (the wheel over the button or its slider turns the
+  volume 5%) and show them full screen. At another speed the worker's
+  clock runs that much faster or slower and the sound keeps its pitch,
+  stretched as a voice message's is (`Control::Speed`); the next video
+  starts at 1x. A narrow cell leaves out the speed, then rewind and skip,
+  then the time. The window minimized or closed to the tray pauses the
+  video playing, and "Video paused because the window is not visible"
+  shows over it until it plays again. Full screen, as the image viewer shows a picture, the
   video is enlarged to fit the window with its bar under it; Space plays or
   pauses it, the arrow keys move five seconds, and Escape brings it back to
   its cell. A right click on it offers Save Video, Copy Link and Open Link. The worker draws its pictures at the size they show: playing,
@@ -384,6 +392,15 @@ BACKCORD is back, rather than showing an error.
   play, with H264, VP8, VP9 or AV1 pictures in 4:2:0, 4:2:2 or 4:4:4 at
   8 or 10 bits, or 4:2:0 at 12, and AAC, Opus, MP3, Vorbis or FLAC sound;
   HEVC, which iPhones record, doesn't, as libwebrtc's FFmpeg lacks it.
+  One that can't play says why over its poster, in Discord's player's
+  words (`video::Unplayable`, from what `native/video.c` found opening
+  it): "This video file looks damaged" when its headers can't be read;
+  "This video can't play on this device" with "This device has no decoder
+  for HEVC (H.265) video." (or another codec's name), or for pictures
+  larger or in a form BACKCORD can't show; "This video couldn't be played"
+  with "The H.264 decoder failed on it. Try again, or download it." when
+  the decoder fails before a first picture. A click tries again. A
+  download that fails says nothing of the file.
   A WebM's transparency shows, at 8 bits: it's a second video, in each block's
   BlockAdditional, whose brightness is the picture's alpha, which
   `native/video.c` decodes with a second libvpx decoder when a packet has one.

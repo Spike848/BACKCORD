@@ -4148,11 +4148,20 @@ could not open the video	impossibile aprire il video
 could not start decoding the video	impossibile avviare la decodifica del video
 could not start the video's sound	impossibile avviare l'audio del video
 a picture	un'immagine
-BACKCORD can't play this video.	BACKCORD non può riprodurre questo video.
+This video file looks damaged	Questo file video sembra danneggiato
+Its headers can't be read. Download it to try another app.	Le sue intestazioni non si possono leggere. Scaricalo per provare con un'altra app.
+This video can't play on this device	Questo video non può essere riprodotto su questo dispositivo
+This device has no decoder for HEVC (H.265) video.	Questo dispositivo non ha un decoder per i video HEVC (H.265).
+This device has no decoder for {} video.	Questo dispositivo non ha un decoder per i video {}.
+This video couldn't be played	Non è stato possibile riprodurre questo video
+The {} decoder failed on it. Try again, or download it.	Il decoder {} non è riuscito a leggerlo. Riprova o scaricalo.
+Video paused because the window is not visible	Video in pausa perché la finestra non è visibile
+Rewind 10 seconds	Indietro di 10 secondi
+Skip ahead 10 seconds	Avanti di 10 secondi
+Playback speed	Velocità di riproduzione
 This voice message is no longer available.	Questo messaggio vocale non è più disponibile.
 This video is no longer available.	Questo video non è più disponibile.
 BACKCORD couldn't play this video.	BACKCORD non è riuscito a riprodurre questo video.
-the video's pictures are in a format BACKCORD doesn't show	le immagini del video sono in un formato che BACKCORD non mostra
 could not decode the video ({})	impossibile decodificare il video ({})
 could not convert the video's picture	impossibile convertire l'immagine del video
 could not move to {} ms in the video	impossibile spostarsi a {} ms nel video

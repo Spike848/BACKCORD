@@ -49,6 +49,21 @@ struct backcord_video_info {
   /* Both 0 without sound. */
   int sample_rate;
   int channels;
+  /* Why it didn't open, a PROBLEM_ value, and its pictures' codec as FFmpeg
+   * names it, once the file says. */
+  int problem;
+  char codec[32];
+};
+
+/* Why backcord_video_open gave NULL: the file can't be read, no decoder
+ * here takes its pictures, they're larger than BACKCORD decodes, or the
+ * decoder wouldn't start. */
+enum {
+  PROBLEM_NONE = 0,
+  PROBLEM_DAMAGED = 1,
+  PROBLEM_NO_DECODER = 2,
+  PROBLEM_UNSUPPORTED = 3,
+  PROBLEM_DECODER_FAILED = 4
 };
 
 /* How far a picture's colour planes are halved: across and down, across
@@ -274,6 +289,7 @@ struct backcord_video *backcord_video_open(void *source, backcord_read read, bac
       av_strdup("mov,mp4,m4a,3gp,matroska,webm,ogg,mp3,wav,flac,aac");
   /* It frees the context when it fails. */
   if (avformat_open_input(&video->format, NULL, NULL, NULL) < 0) {
+    info->problem = PROBLEM_DAMAGED;
     video->format = NULL;
     backcord_video_free(video);
     return NULL;
@@ -303,13 +319,22 @@ struct backcord_video *backcord_video_open(void *source, backcord_read read, bac
   }
   video->stream = av_find_best_stream(video->format, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
   if (video->stream < 0) {
+    info->problem = PROBLEM_DAMAGED;
     backcord_video_free(video);
     return NULL;
   }
   const AVStream *stream = video->format->streams[video->stream];
   const AVCodecParameters *parameters = stream->codecpar;
+  snprintf(info->codec, sizeof info->codec, "%s", avcodec_get_name(parameters->codec_id));
   if (parameters->width <= 0 || parameters->height <= 0 || parameters->width > MAX_SIDE ||
-      parameters->height > MAX_SIDE || open_decoder(video, parameters, threads) < 0) {
+      parameters->height > MAX_SIDE) {
+    info->problem = PROBLEM_UNSUPPORTED;
+    backcord_video_free(video);
+    return NULL;
+  }
+  int opened = open_decoder(video, parameters, threads);
+  if (opened < 0) {
+    info->problem = opened == UNSUPPORTED ? PROBLEM_NO_DECODER : PROBLEM_DECODER_FAILED;
     backcord_video_free(video);
     return NULL;
   }

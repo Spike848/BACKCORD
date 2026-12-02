@@ -4,7 +4,7 @@
 //! it does a GIF's frames; [`crate::video_player`] plays the rest.
 
 use std::{
-    ffi::{c_int, c_uchar, c_uint, c_void},
+    ffi::{c_char, c_int, c_uchar, c_uint, c_void},
     io::{Read, Seek, SeekFrom},
 };
 
@@ -26,7 +26,92 @@ struct Info {
     duration_ms: i64,
     sample_rate: c_int,
     channels: c_int,
+    problem: c_int,
+    codec: [c_char; 32],
 }
+
+impl Info {
+    /// Its pictures' codec, as FFmpeg names it; empty when the file
+    /// didn't say.
+    fn codec(&self) -> String {
+        let codec: Vec<u8> = self
+            .codec
+            .iter()
+            .take_while(|&&byte| byte != 0)
+            .map(|&byte| byte as u8)
+            .collect();
+        String::from_utf8_lossy(&codec).into_owned()
+    }
+
+    /// Why the file didn't open, from video.c's `PROBLEM_` value.
+    fn unplayable(&self) -> Unplayable {
+        let codec = self.codec();
+        match self.problem {
+            1 => Unplayable::Damaged,
+            2 => Unplayable::NoDecoder(codec),
+            4 => Unplayable::DecodeFailed(codec),
+            _ => Unplayable::Unsupported,
+        }
+    }
+}
+
+/// Why a video can't play here, as Discord's own player words it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unplayable {
+    /// Its headers can't be read.
+    Damaged,
+    /// No decoder here takes its pictures' codec (FFmpeg's name), as an
+    /// iPhone's HEVC.
+    NoDecoder(String),
+    /// Its pictures are in a form BACKCORD can't show.
+    Unsupported,
+    /// The decoder for its codec failed on it.
+    DecodeFailed(String),
+}
+
+impl Unplayable {
+    /// A codec as people know it, from FFmpeg's name.
+    fn codec(name: &str) -> String {
+        match name {
+            "h264" => "H.264".into(),
+            "hevc" => "HEVC (H.265)".into(),
+            "mpeg4" => "MPEG-4".into(),
+            "prores" => "ProRes".into(),
+            name => name.to_uppercase(),
+        }
+    }
+}
+
+/// What the person reads, as Discord's player has it: a title, and on the
+/// line under it, why, when that's known.
+impl std::fmt::Display for Unplayable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const CANT_PLAY: &str = "This video can't play on this device";
+        match self {
+            Self::Damaged => formatter.write_str(
+                "This video file looks damaged\nIts headers can't be read. Download it to try another app.",
+            ),
+            Self::NoDecoder(codec) if codec == "hevc" => write!(
+                formatter,
+                "{CANT_PLAY}\nThis device has no decoder for HEVC (H.265) video."
+            ),
+            Self::NoDecoder(codec) if !codec.is_empty() => write!(
+                formatter,
+                "{CANT_PLAY}\nThis device has no decoder for {} video.",
+                Self::codec(codec)
+            ),
+            Self::NoDecoder(_) | Self::Unsupported => formatter.write_str(CANT_PLAY),
+            Self::DecodeFailed(codec) if !codec.is_empty() => write!(
+                formatter,
+                "This video couldn't be played\nThe {} decoder failed on it. Try again, or download it.",
+                Self::codec(codec)
+            ),
+            Self::DecodeFailed(_) => formatter.write_str("This video couldn't be played"),
+        }
+    }
+}
+
+impl std::error::Error for Unplayable {}
 
 type ReadFn = unsafe extern "C" fn(*mut c_void, *mut u8, c_int) -> c_int;
 type SeekFn = unsafe extern "C" fn(*mut c_void, i64, c_int) -> i64;
@@ -160,6 +245,8 @@ pub struct Video<'a> {
     /// Its sound's sample rate and channels, when it has sound and BACKCORD was
     /// asked for it.
     pub sound: Option<(u32, usize)>,
+    /// Its pictures' codec, as FFmpeg names it.
+    pub codec: String,
 }
 
 // SAFETY: the decoders keep no thread-local state; one thread uses a video at
@@ -170,23 +257,28 @@ impl<'a> Video<'a> {
     /// Opens the file's first video, when it has one BACKCORD can decode, and
     /// with `sound`, its sound.
     pub fn open(source: impl Source + 'a, sound: bool) -> Option<Self> {
+        Self::try_open(source, sound).ok()
+    }
+
+    /// As [`Self::open`], saying why when it can't.
+    pub fn try_open(source: impl Source + 'a, sound: bool) -> Result<Self, Unplayable> {
         let threads = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
-        Self::open_with(source, sound, threads)
+        Self::open_as(source, c_int::from(sound), threads)
     }
 
     /// Opens only the sound of a file, which needn't have pictures, such as
     /// an MP3 or an Ogg file; [`Self::decode_sound`] decodes it.
     pub fn open_sound(source: impl Source + 'a) -> Option<Self> {
-        Self::open_as(source, SOUND_ONLY, 1)
+        Self::open_as(source, SOUND_ONLY, 1).ok()
     }
 
     /// As [`Self::open`], decoding on up to `threads` threads.
     fn open_with(source: impl Source + 'a, sound: bool, threads: usize) -> Option<Self> {
-        Self::open_as(source, c_int::from(sound), threads)
+        Self::open_as(source, c_int::from(sound), threads).ok()
     }
 
     /// Opens what `sound` asks for, as video.c's `backcord_video_open` takes it.
-    fn open_as(source: impl Source + 'a, sound: c_int, threads: usize) -> Option<Self> {
+    fn open_as(source: impl Source + 'a, sound: c_int, threads: usize) -> Result<Self, Unplayable> {
         let mut source: Box<Box<dyn Source + 'a>> = Box::new(Box::new(source));
         let mut info = Info::default();
         // SAFETY: the source stays boxed in the video for as long as FFmpeg reads it.
@@ -201,9 +293,10 @@ impl<'a> Video<'a> {
             )
         };
         if raw.is_null() {
-            return None;
+            return Err(info.unplayable());
         }
-        Some(Self {
+        let codec = info.codec();
+        Ok(Self {
             raw,
             _source: source,
             width: info.width as u32,
@@ -211,6 +304,7 @@ impl<'a> Video<'a> {
             duration_ms: u64::try_from(info.duration_ms).ok(),
             sound: (info.sample_rate > 0 && info.channels > 0)
                 .then_some((info.sample_rate as u32, info.channels as usize)),
+            codec,
         })
     }
 
@@ -240,7 +334,7 @@ impl<'a> Video<'a> {
             2 => Ok(Some(Next::Sound(time))),
             0 => Ok(Some(Next::End)),
             3 => Ok(None),
-            -2 => bail!("the video's pictures are in a format BACKCORD doesn't show"),
+            -2 => Err(Unplayable::Unsupported.into()),
             _ => bail!("could not decode the video ({got})"),
         }
     }
@@ -409,6 +503,35 @@ pub(crate) fn frames(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file whose headers can't be read is damaged; why the others can't
+    /// play reads as Discord's player has it.
+    #[test]
+    fn a_video_that_cant_play_says_why() {
+        let mut damaged = b"\0\0\0\x18ftypisom\0\0\0\0isom".to_vec();
+        damaged.resize(4096, 0xff);
+        let why = Video::try_open(std::io::Cursor::new(damaged), true)
+            .err()
+            .expect("it doesn't open");
+        assert_eq!(why, Unplayable::Damaged);
+        assert_eq!(
+            why.to_string(),
+            "This video file looks damaged\nIts headers can't be read. Download it to try another app."
+        );
+        assert_eq!(
+            Unplayable::NoDecoder("hevc".into()).to_string(),
+            "This video can't play on this device\nThis device has no decoder for HEVC (H.265) video."
+        );
+        assert_eq!(
+            Unplayable::DecodeFailed("h264".into()).to_string(),
+            "This video couldn't be played\nThe H.264 decoder failed on it. Try again, or download it."
+        );
+        let Ok(opened) = Video::try_open(std::io::Cursor::new(fixture("video-aac.mp4")), false)
+        else {
+            panic!("it opens");
+        };
+        assert_eq!(opened.codec, "h264");
+    }
 
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(

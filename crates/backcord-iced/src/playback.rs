@@ -58,6 +58,9 @@ pub struct Playback {
     pub clip_full: bool,
     pub clip_cell: (u32, u32),
     pub clip_volume: u8,
+    /// The video was paused as the window went out of sight: Discord's
+    /// notice says so over it until it plays again.
+    pub clip_hidden: bool,
     /// A card's YouTube, TikTok or Instagram video playing in its place
     /// (`web_video.rs`).
     pub web: Option<crate::web_video::Playing>,
@@ -106,7 +109,19 @@ pub enum Clip {
     Full(bool),
     /// The pointer came onto a cell, by `{item}/{index}`, or left it.
     Point(String, bool),
+    /// Move it this many milliseconds ahead, or back below zero.
+    Skip(i64),
+    /// Play it at the next of [`SPEEDS`].
+    Speed,
+    /// Whether the window is minimized, as asked when it moved or resized.
+    Minimized(Option<bool>),
 }
+
+/// The speeds a video's speed button goes through, from its own.
+const SPEEDS: [f32; 6] = [1.0, 1.25, 1.5, 2.0, 0.5, 0.75];
+
+/// How far a video's rewind and skip buttons move it, as Discord's do.
+const SKIP_BUTTON_MS: i64 = 10_000;
 
 /// A video's controls' bar, its buttons, and its track.
 const CLIP_BAR: f32 = 36.0;
@@ -297,6 +312,7 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
             let scale = app.device_scale();
             let pixels = |side: f32| ((side * scale).round() as u32).max(1);
             app.playback.clip_time = None;
+            app.playback.clip_hidden = false;
             // A slider gone with the last video's controls never said the
             // pointer left it.
             app.playback.clip_volume = 0;
@@ -309,6 +325,7 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
             });
         }
         Clip::Toggle => {
+            app.playback.clip_hidden = false;
             let command = if video.is_some_and(|video| video.playing) {
                 VideoCommand::Pause
             } else {
@@ -367,24 +384,8 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
             crate::app::point(&mut app.pointed.clip, key, entered);
             return Task::none();
         }
-    }
-    app.sync()
-}
-
-/// A key while a message's video is full screen: Escape brings it back
-/// to its cell, Space plays or pauses it, Left and Right move it five
-/// seconds.
-pub fn clip_key(app: &mut App, named: Option<iced::keyboard::key::Named>) -> Task<Message> {
-    use iced::keyboard::key::Named;
-    let clip = match named {
-        Some(Named::Escape) => Clip::Full(false),
-        Some(Named::Space) => Clip::Toggle,
-        Some(step @ (Named::ArrowLeft | Named::ArrowRight)) => {
-            let Some((duration, ended)) = app
-                .client
-                .state()
-                .video
-                .as_ref()
+        Clip::Skip(by) => {
+            let Some((duration, ended)) = video
                 .and_then(|video| Some((video.duration_ms?, video.ended)))
                 .filter(|(duration, _)| *duration > 0)
             else {
@@ -395,20 +396,72 @@ pub fn clip_key(app: &mut App, named: Option<iced::keyboard::key::Named>) -> Tas
             } else {
                 app.playback.clip_time.unwrap_or(0)
             };
-            let to = if step == Named::ArrowLeft {
-                at.saturating_sub(SKIP_MS)
-            } else {
-                at.saturating_add(SKIP_MS).min(duration)
-            };
-            Clip::Seek(to as f32 / duration as f32)
+            let to = at.saturating_add_signed(by).min(duration);
+            app.client.dispatch(Action::Video(VideoCommand::Seek(to)));
         }
+        Clip::Speed => {
+            let speed = video.map_or(1.0, |video| video.speed);
+            let at = SPEEDS
+                .iter()
+                .position(|&known| (known - speed).abs() < 0.01)
+                .map_or(0, |at| (at + 1) % SPEEDS.len());
+            app.client
+                .dispatch(Action::Video(VideoCommand::Speed(SPEEDS[at])));
+        }
+        Clip::Minimized(Some(true)) => hide(app),
+        Clip::Minimized(_) => return Task::none(),
+    }
+    app.sync()
+}
+
+/// After the window moved or resized: whether it's minimized, which
+/// pauses a video playing.
+pub fn placed(app: &App) -> Task<Message> {
+    let playing = app
+        .client
+        .state()
+        .video
+        .as_ref()
+        .is_some_and(|video| video.playing);
+    match (playing, app.shell.window) {
+        (true, Some(window)) => iced::window::is_minimized(window)
+            .map(|minimized| Message::Clip(Clip::Minimized(minimized))),
+        _ => Task::none(),
+    }
+}
+
+/// The window went out of sight, minimized or closed to the tray: a video
+/// playing pauses, as Discord's does, and says why.
+pub fn hide(app: &mut App) {
+    let playing = app
+        .client
+        .state()
+        .video
+        .as_ref()
+        .is_some_and(|video| video.playing);
+    if playing {
+        app.playback.clip_hidden = true;
+        app.client.dispatch(Action::Video(VideoCommand::Pause));
+    }
+}
+
+/// A key while a message's video is full screen: Escape brings it back
+/// to its cell, Space plays or pauses it, Left and Right move it five
+/// seconds.
+pub fn clip_key(app: &mut App, named: Option<iced::keyboard::key::Named>) -> Task<Message> {
+    use iced::keyboard::key::Named;
+    let clip = match named {
+        Some(Named::Escape) => Clip::Full(false),
+        Some(Named::Space) => Clip::Toggle,
+        Some(Named::ArrowLeft) => Clip::Skip(-SKIP_MS),
+        Some(Named::ArrowRight) => Clip::Skip(SKIP_MS),
         _ => return Task::none(),
     };
     clip_event(app, clip)
 }
 
 /// How far Left and Right move a video full screen.
-const SKIP_MS: u64 = 5000;
+const SKIP_MS: i64 = 5000;
 
 /// How far a touchpad moves for one of a wheel's steps.
 const STEP_PIXELS: f32 = 60.0;
@@ -858,32 +911,13 @@ pub fn clip_cell<'a>(
         layers = layers.push(video);
     }
     let ended = playing.is_some_and(|video| video.ended);
-    if playing.is_none() || failed.is_some() || (ended && !pointed) {
+    if playing.is_none() || (ended && !pointed) {
         layers = layers
             .push(container(crate::message::attachments::play_badge(ctx)).center(Length::Fill));
     }
     if let Some(video) = playing {
         if let Some(why) = failed {
-            layers = layers.push(
-                container(
-                    container(
-                        text(backcord_iced_kit::i18n::t(why))
-                            .size(14)
-                            .color(Color::WHITE)
-                            .wrapping(text::Wrapping::None),
-                    )
-                    .padding([0, 10])
-                    .height(28)
-                    .align_y(Alignment::Center)
-                    .clip(true)
-                    .style(|_| rounded(CLIP_SHADE, 6)),
-                )
-                .padding(8)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Alignment::Center)
-                .align_y(Alignment::End),
-            );
+            layers = layers.push(container(problem(why)).padding(8).center(Length::Fill));
         } else if video.loading {
             layers = layers.push(
                 container(
@@ -910,6 +944,25 @@ pub fn clip_cell<'a>(
                     .align_y(Alignment::End),
             );
         }
+        if ctx.playback.clip_hidden && !video.playing && failed.is_none() {
+            layers = layers.push(
+                container(
+                    container(
+                        text(backcord_iced_kit::i18n::tr(
+                            "Video paused because the window is not visible",
+                        ))
+                        .size(12)
+                        .color(Color::WHITE)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                    )
+                    .padding([4, 10])
+                    .style(|_| rounded(CLIP_SHADE, 6)),
+                )
+                .padding(8)
+                .width(Length::Fill)
+                .align_x(Alignment::Center),
+            );
+        }
     }
     // A click plays it, pauses it, or plays it on; the controls take
     // their own.
@@ -922,6 +975,67 @@ pub fn clip_cell<'a>(
         .on_enter(Message::Clip(Clip::Point(key.clone(), true)))
         .on_exit(Message::Clip(Clip::Point(key, false)))
         .interaction(iced::mouse::Interaction::Pointer)
+        .into()
+}
+
+/// A video's speed button's width.
+const SPEED_BUTTON: f32 = 40.0;
+
+/// A video's speed, as "1.5x", on a button that goes to the next of
+/// [`SPEEDS`], with Discord's tip.
+fn speed_button<'a>(ctx: crate::ctx::Ctx<'a>, speed: f32) -> Element<'a, Message> {
+    let face = button(
+        container(text(format!("{speed}x")).size(12).font(BOLD))
+            .center_x(SPEED_BUTTON)
+            .center_y(CLIP_BUTTON),
+    )
+    .padding(0)
+    .on_press(Message::Clip(Clip::Speed))
+    .style(|_, status| button::Style {
+        background: lights(status).then(|| faded(Color::WHITE, 0.15).into()),
+        text_color: Color::WHITE,
+        border: crate::style::round(6),
+        ..button::Style::default()
+    });
+    iced::widget::tooltip(
+        face,
+        backcord_iced_kit::controls::tip(
+            ctx.look.theme,
+            backcord_iced_kit::i18n::tr("Playback speed"),
+        ),
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
+/// Why a video can't play, as Discord's player says it: its title, and
+/// under it why, when that's known, on a dark box.
+pub fn problem<'a>(why: &str) -> Element<'a, Message> {
+    let mut lines = why.lines();
+    let mut words = iced::widget::column![
+        text(backcord_iced_kit::i18n::t(lines.next().unwrap_or_default()))
+            .size(14)
+            .font(BOLD)
+            .color(Color::WHITE)
+            .align_x(Alignment::Center)
+            .wrapping(text::Wrapping::WordOrGlyph)
+    ]
+    .spacing(4)
+    .align_x(Alignment::Center);
+    for line in lines {
+        words = words.push(
+            text(backcord_iced_kit::i18n::t(line))
+                .size(12)
+                .color(Color::WHITE)
+                .align_x(Alignment::Center)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
+    }
+    container(words)
+        .padding([8, 12])
+        .max_width(360)
+        .style(|_| rounded(CLIP_SHADE, 8))
         .into()
 }
 
@@ -947,10 +1061,20 @@ pub fn clip_controls<'a>(
     let time = video_time(at, video.duration_ms);
     // Play, full screen, the padding and the spacing; the track keeps
     // 32 px.
-    let fixed = 4.0 + CLIP_BUTTON + 6.0 + 32.0 + 6.0 + CLIP_BUTTON + 6.0;
-    let show_mute = video.sound && width >= fixed + 34.0;
-    let show_time =
-        width >= fixed + if show_mute { 34.0 } else { 0.0 } + time.len() as f32 * 7.0 + 6.0;
+    // What else fits goes in this order: mute, the time, rewind and skip,
+    // the speed.
+    let mut room = width - (4.0 + CLIP_BUTTON + 6.0 + 32.0 + 6.0 + CLIP_BUTTON + 6.0);
+    let mut fits = |needs: f32| {
+        let fits = room >= needs;
+        if fits {
+            room -= needs;
+        }
+        fits
+    };
+    let show_mute = video.sound && fits(34.0);
+    let show_time = fits(time.len() as f32 * 7.0 + 6.0);
+    let show_skip = fits(2.0 * (CLIP_BUTTON + 6.0));
+    let show_speed = fits(SPEED_BUTTON + 6.0);
     let button = |icon, label, message| {
         ctx.look.face_button(
             ctx.look.glyph(icon, 16, Color::WHITE),
@@ -980,6 +1104,19 @@ pub fn clip_controls<'a>(
     })
     .height(CLIP_BAR)
     .align_y(Alignment::Center);
+    if show_skip {
+        bar = bar
+            .push(button(
+                Icon::Rewind,
+                backcord_iced_kit::i18n::tr("Rewind 10 seconds"),
+                Message::Clip(Clip::Skip(-SKIP_BUTTON_MS)),
+            ))
+            .push(button(
+                Icon::SkipAhead,
+                backcord_iced_kit::i18n::tr("Skip ahead 10 seconds"),
+                Message::Clip(Clip::Skip(SKIP_BUTTON_MS)),
+            ));
+    }
     if show_time {
         bar = bar.push(text(time).size(12).color(Color::WHITE));
     }
@@ -1005,6 +1142,9 @@ pub fn clip_controls<'a>(
             .align_y(Alignment::Center),
         |at| Message::Clip(Clip::Seek(at)),
     ));
+    if show_speed {
+        bar = bar.push(speed_button(ctx, video.speed));
+    }
     if show_mute {
         // Its tip would cover the slider over it while that's open.
         let open = ctx.playback.clip_volume > 0;

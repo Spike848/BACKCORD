@@ -237,6 +237,10 @@ impl Playback {
                 turn(&mut self.video, volume);
                 Control::Volume(gain(&self.video))
             }
+            VideoCommand::Speed(speed) => {
+                self.video.speed = speed;
+                Control::Speed(speed)
+            }
             // Dropping the playback stops it.
             VideoCommand::Stop => return,
         };
@@ -575,6 +579,7 @@ mod tests {
             sound: true,
             muted: false,
             volume: 1.0,
+            speed: 1.0,
             error: None,
         };
         assert_eq!(gain(&video), 1.0);
