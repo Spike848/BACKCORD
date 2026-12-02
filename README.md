@@ -37,7 +37,7 @@ cifrata.
 - **Le dirette non si chiudono più quando Discord perde la connessione**: chi trasmette e chi guarda si ricollegano da soli in pochi secondi, come su Discord; l'errore lungo con il link di rustls non compare più.
 - **Riquadri della chiamata disposti come su Discord Phoenix**: tutti uguali in una griglia che riempie lo spazio, dirette comprese, con avatar grandi al centro; "Guarda in diretta" apre la diretta in grande.
 - **"Imposta uno stato del canale"** sotto il canale vocale in cui sei, se hai il permesso: clic per scriverlo (Invio salva, Esc annulla).
-- **Luci di chi parla nei colori del profilo** (Temi → Bagliore e movimento, spento di base): il cerchio e il bordo verdi di chi parla, nella lista della vocale e nei riquadri della chiamata, prendono la sfumatura o la tinta unita del suo profilo, con luce neon.
+- **Luci di chi parla nei colori del profilo** (Temi → Bagliore e movimento, spento di base): il cerchio e il bordo verdi di chi parla, nella lista della vocale e nei riquadri della chiamata, e il tuo cerchio in basso a sinistra mentre parli, prendono la sfumatura o la tinta unita del profilo, con luce neon.
 - **Auto-bump** in Funzioni aggiuntive (spento di base): manda /bump di DISBOARD da solo ogni 2 ore nel canale scelto con il suo ID. Attenzione: automatizzare comandi da un account utente va contro le regole di Discord e DISBOARD.
 
 **Voce e video**
