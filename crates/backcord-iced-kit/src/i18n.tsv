@@ -1859,6 +1859,18 @@ Personal	Personale
 Clips Gallery	Galleria clip
 An Activity	Un'attività
 Join Activity	Partecipa all'attività
+{} is playing	{} sta giocando
+{} & 1 other	{} e un altro
+{} & {} others	{} e altri {}
+Participants - {}	Partecipanti - {}
+Up to {} participants	Fino a {} partecipanti
+This activity has ended	Questa attività è terminata
+Invite friends to {}	Invita gli amici a {}
+Send an activity invite link to a friend	Invia a un amico un link d'invito all'attività
+Activities cannot be launched in Threads at this time	Al momento non è possibile avviare attività nei thread
+You cannot launch activities in age-restricted channels.	Non puoi avviare attività nei canali con limiti di età.
+You do not have permissions to join this Voice Channel.	Non hai i permessi per entrare in questo canale vocale.
+You do not have permissions to use Activities in this channel.	Non hai i permessi per usare le attività in questo canale.
 Saving clip	Salvataggio clip
 Clip saved	Clip salvata
 Share Clip	Condividi clip

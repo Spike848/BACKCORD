@@ -29,7 +29,9 @@ pub const VIEW_HEIGHT: u32 = 1200;
 /// status, shared as the gateway parsed it.
 #[cfg(feature = "discord")]
 pub use backcord_discord::activity::{Activities, Activity, Kind as ActivityKind};
-pub use backcord_discord::activity::{VoiceActivity, application_icon, application_name};
+pub use backcord_discord::activity::{
+    VoiceActivity, application_icon, application_limit, application_name,
+};
 
 mod community;
 pub use community::*;
@@ -829,6 +831,8 @@ pub enum Permission {
     ManageThreads,
     /// Join a voice channel.
     Connect,
+    /// Start and join Activities: Discord's Use Activities.
+    UseActivities,
     /// Set the status of a voice channel this account is connected to.
     SetVoiceStatus,
     /// Any permission that opens the server's settings: Manage Server,
@@ -2846,6 +2850,10 @@ pub struct ChatMessage {
     /// Discord's that someone pinned one; its body says it after its
     /// author's name.
     pub notice: Option<Notice>,
+    /// The Discord Activity it tells of, by the id its `activity_instance`
+    /// gives, which its card shows while it runs in the conversation
+    /// ([`VoiceActivity::named`]).
+    pub activity: Option<String>,
 }
 
 /// A notice in place of a message, as Discord's client marks it: with an
@@ -4143,6 +4151,24 @@ pub enum DiscordCommand {
         /// are kicked when they disconnect unless given a role.
         temporary: bool,
         guest: bool,
+    },
+    /// Make an invite to an Activity, by its application id, in a Discord
+    /// server's voice channel, by its room id, lasting `max_age` seconds
+    /// and working `max_uses` times as [`DiscordCommand::CreateInvite`]'s;
+    /// [`Event::InviteMade`] follows.
+    CreateActivityInvite {
+        room: String,
+        application: String,
+        max_age: u32,
+        max_uses: u32,
+    },
+    /// Send a Discord user an invite link already made, such as an
+    /// Activity's, by the room id it invites to, in a message to their DM;
+    /// [`Event::InviteSent`] follows.
+    SendInviteLink {
+        user: String,
+        room: String,
+        link: String,
     },
     /// Invite a Discord user to a server: make an invite to its channel,
     /// by its room id, that works once and lasts a day, and send its link

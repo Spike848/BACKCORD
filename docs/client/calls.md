@@ -390,7 +390,20 @@ the focus; BACKCORD's window gets it back if it had it.
 
 An Activity going on in a Discord voice channel shows under the channel in
 the sidebar, by its icon and name once Discord has given them (An Activity
-until then) and how many are in it, with Join Activity, which opens the
-channel in Discord in the browser, where it runs. BACKCORD can't run an
+until then), how many are in it and the faces of the first four of them
+BACKCORD knows (from who is in the channel, else the open conversation's
+member list), with Join Activity, which opens the channel in Discord in
+the browser, where it runs. Over the faces, as Discord's popout,
+"Participants - N", their names and "Up to N participants" where Discord
+gave the application's limit (`activities.rs`). Where this account may
+invite, the invite button beside it opens the invite dialog as "Invite
+friends to" the Activity (see [dialogs](dialogs.md)). Where it can't use
+the Activity, Join says why in the notice instead, in Discord's words. BACKCORD can't run an
 Activity itself: an Activity is a web page in Discord's frame, and iced has
 no web view. See [Discord's voice](../discord/voice.md#activities).
+
+A message that tells of an Activity started in its conversation shows its
+card (`message/activity.rs`), as Discord's: the Activity's icon and name,
+who is playing ("Anna is playing", "Anna & 3 others") with their faces and
+the same popout over them, and Join Activity; once nobody is in it, "This
+activity has ended".

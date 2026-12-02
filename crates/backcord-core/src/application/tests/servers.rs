@@ -592,6 +592,64 @@ fn a_discord_category_has_a_menu_that_marks_its_channels_read() {
     );
 }
 
+/// An Activity is joined in Discord in the browser, or the notice says
+/// why not in Discord's words, and its invite dialog makes an invite of
+/// `target_type` 2 to it.
+#[test]
+#[cfg(feature = "discord")]
+fn an_activity_opens_in_discord_or_says_why_not_and_is_invited_to() {
+    use backcord_discord::ready::permission;
+    let mut app = discord_server();
+    let room = "discord:10:11";
+    assert!(app.dispatch(Action::JoinActivity(room.into())).is_empty());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("You do not have permissions to use Activities in this channel.")
+    );
+    assert!(
+        app.dispatch(Action::InviteToActivity {
+            room: room.into(),
+            application: "77".into(),
+        })
+        .is_empty()
+    );
+    assert!(app.state.invite.is_none());
+    change_server(&mut app, |server| {
+        let bits = permission::VIEW_CHANNEL
+            | permission::SEND_MESSAGES
+            | permission::CREATE_INSTANT_INVITE
+            | permission::USE_EMBEDDED_ACTIVITIES;
+        server.put_role(
+            &serde_json::json!({"id": "10", "name": "@everyone", "position": 0,
+                                            "permissions": bits.to_string()}),
+        );
+    });
+    assert!(matches!(
+        app.dispatch(Action::JoinActivity(room.into())).as_slice(),
+        [Effect::OpenPage(page)] if page == "https://discord.com/channels/10/11"
+    ));
+    let effects = app.dispatch(Action::InviteToActivity {
+        room: room.into(),
+        application: "77".into(),
+    });
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::CreateActivityInvite {
+            room: made, application, max_age: 604_800, max_uses: 0
+        }))] if made == room && application == "77"
+    ));
+    let invite = app.state.invite.clone().unwrap();
+    assert_eq!(invite.activity.as_deref(), Some("77"));
+    app.apply(Event::InviteMade {
+        room: room.into(),
+        result: Ok("play".into()),
+    });
+    assert_eq!(
+        app.state.invite.as_ref().unwrap().link.as_deref(),
+        Some("https://discord.gg/play")
+    );
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn discord_invites_go_to_a_channel_this_account_may_invite_to() {

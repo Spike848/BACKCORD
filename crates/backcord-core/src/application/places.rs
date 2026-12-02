@@ -192,6 +192,9 @@ pub struct InviteDialog {
     /// Those whose invite is on its way, and those it reached.
     pub sending: Vec<String>,
     pub sent: Vec<String>,
+    /// An invite to the Activity of this application, by its id, going on
+    /// in the voice channel: an invite of Discord's `target_type` 2.
+    pub activity: Option<String>,
 }
 
 impl Application {
@@ -851,6 +854,12 @@ impl Application {
     }
 
     pub(super) fn open_invite(&mut self, place: String) -> Vec<Effect> {
+        self.open_invite_to(place, None)
+    }
+
+    /// The invite dialog for a place, to an Activity there by its
+    /// application id or to the place itself.
+    fn open_invite_to(&mut self, place: String, activity: Option<String>) -> Vec<Effect> {
         if !self.menu_choices(&place).contains(&MenuChoice::Invite) {
             return vec![];
         }
@@ -878,8 +887,66 @@ impl Application {
             people: self.invite_people(server.map(|server| server.channels.as_slice())),
             sending: vec![],
             sent: vec![],
+            activity,
         });
         self.make_invite(FIRST_INVITE.0, FIRST_INVITE.1, false, false)
+    }
+
+    /// Opens the invite dialog for an Activity, by its application id,
+    /// going on in a Discord server's voice channel, by its room id, as
+    /// Discord's "Invite friends to" an Activity: it makes a link to the
+    /// Activity at once. Where this account can't use it, the notice says
+    /// why instead, in Discord's words.
+    pub(super) fn open_activity_invite(
+        &mut self,
+        room: String,
+        application: String,
+    ) -> Vec<Effect> {
+        if let Some(refusal) = self.activity_refusal(&room) {
+            self.state.notice = Some(refusal.to_owned());
+            return vec![];
+        }
+        if !self.discord_channel(&room) || !self.may(&room, chat::Permission::CreateInvite) {
+            return vec![];
+        }
+        self.open_invite_to(room, Some(application))
+    }
+
+    /// Joins an Activity going on in a conversation, by its room id, as
+    /// BACKCORD can: it opens the conversation in Discord in the browser,
+    /// where the Activity runs. Where this account can't use it, the
+    /// notice says why instead, in Discord's words.
+    pub(super) fn join_activity(&mut self, room: String) -> Vec<Effect> {
+        if let Some(refusal) = self.activity_refusal(&room) {
+            self.state.notice = Some(refusal.to_owned());
+            return vec![];
+        }
+        vec![Effect::OpenPage(network_link(&room))]
+    }
+
+    /// Why this account can't use an Activity in a conversation, by its
+    /// room id, in Discord's words, as far as BACKCORD can tell: a thread,
+    /// an age-restricted channel, or a channel of a server whose roles don't
+    /// let it connect or use Activities there. Discord itself refuses an
+    /// Activity for the account's age or region, which only it knows.
+    pub fn activity_refusal(&self, room: &str) -> Option<&'static str> {
+        let listed = self.state.rooms.iter().find(|known| known.id == room)?;
+        if listed.parent.is_some() {
+            return Some("Activities cannot be launched in Threads at this time");
+        }
+        if listed.mark.age_restricted {
+            return Some("You cannot launch activities in age-restricted channels.");
+        }
+        if !self.discord_channel(room) {
+            return None;
+        }
+        if listed.voice && !self.may(room, chat::Permission::Connect) {
+            return Some("You do not have permissions to join this Voice Channel.");
+        }
+        if !self.may(room, chat::Permission::UseActivities) {
+            return Some("You do not have permissions to use Activities in this channel.");
+        }
+        None
     }
 
     /// Who the invite dialog lists: friends, then the members of the open
@@ -937,6 +1004,20 @@ impl Application {
         if !listed || invite.sending.contains(&user) || invite.sent.contains(&user) {
             return vec![];
         }
+        // An Activity's link goes as it is, once Discord made it.
+        if invite.activity.is_some() {
+            let Some(link) = invite.link.clone() else {
+                return vec![];
+            };
+            invite.sending.push(user.clone());
+            return vec![Effect::Backend(Command::Discord(
+                DiscordCommand::SendInviteLink {
+                    user,
+                    room: invite.room.clone(),
+                    link,
+                },
+            ))];
+        }
         invite.sending.push(user.clone());
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::SendInvite {
@@ -971,6 +1052,18 @@ impl Application {
         invite.guest = guest && invite.voice;
         invite.making = true;
         invite.error = None;
+        if let Some(application) = invite.activity.clone() {
+            invite.temporary = false;
+            invite.guest = false;
+            return vec![Effect::Backend(Command::Discord(
+                DiscordCommand::CreateActivityInvite {
+                    room: invite.room.clone(),
+                    application,
+                    max_age,
+                    max_uses,
+                },
+            ))];
+        }
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::CreateInvite {
                 room: invite.room.clone(),

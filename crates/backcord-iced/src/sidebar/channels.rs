@@ -785,12 +785,15 @@ impl<'a> super::View<'a> {
     }
 
     /// An Activity going on in a voice channel: its icon, its name once
-    /// Discord has given it, and how many are in it; a click opens the
-    /// channel in Discord, where it runs, as BACKCORD can't run one.
+    /// Discord has given it, how many are in it and their faces, with
+    /// "Participants - N" over them as Discord's popout; a click opens the
+    /// channel in Discord, where it runs, as BACKCORD can't run one, and
+    /// where this account may invite, its invite button opens "Invite
+    /// friends to" the Activity.
     pub(super) fn activity_line(
         self,
         room: &'a Room,
-        activity: &backcord_core::chat::VoiceActivity,
+        activity: &'a backcord_core::chat::VoiceActivity,
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let tr = backcord_iced_kit::i18n::tr;
@@ -815,19 +818,56 @@ impl<'a> super::View<'a> {
                 .color(theme.muted)
                 .wrapping(text::Wrapping::None),
         );
+        let known = crate::activities::participants(self.cx, &room.id, &room.people, activity);
+        if !known.is_empty() {
+            line = line.push(
+                iced::widget::tooltip(
+                    crate::activities::faces(self.cx, &known, 14.0),
+                    crate::activities::popout(self.cx, &known, activity),
+                    iced::widget::tooltip::Position::Top,
+                )
+                .gap(4),
+            );
+        }
         line = line.push(text(tr("Join Activity")).size(12).color(theme.accent));
-        let line = container(line)
+        let line = iced::widget::mouse_area(
+            container(line)
+                .width(Length::Fill)
+                .height(STATUS)
+                .align_y(Alignment::Center)
+                .clip(true),
+        )
+        .on_press(Message::Side(Event::JoinActivity(room.id.clone())))
+        .interaction(iced::mouse::Interaction::Pointer);
+        let mut whole = row![line].spacing(4).align_y(Alignment::Center);
+        if self.s.header.invite {
+            let invite = Message::Side(Event::InviteToActivity(
+                room.id.clone(),
+                activity.application.to_string(),
+            ));
+            whole = whole.push(
+                iced::widget::tooltip(
+                    iced::widget::mouse_area(self.cx.look.glyph(Icon::UserPlus, 14, theme.muted))
+                        .on_press(invite)
+                        .interaction(iced::mouse::Interaction::Pointer),
+                    crate::controls::tip(
+                        theme,
+                        backcord_iced_kit::i18n::t(format!("Invite friends to {name}")),
+                    ),
+                    iced::widget::tooltip::Position::Top,
+                )
+                .gap(4),
+            );
+        }
+        container(whole)
             .padding(Padding {
                 left: 32.0,
+                right: 8.0,
                 ..Padding::ZERO
             })
             .width(Length::Fill)
             .height(STATUS)
             .align_y(Alignment::Center)
-            .clip(true);
-        iced::widget::mouse_area(line)
-            .on_press(Message::Side(Event::JoinActivity(room.id.clone())))
-            .interaction(iced::mouse::Interaction::Pointer)
             .into()
     }
 

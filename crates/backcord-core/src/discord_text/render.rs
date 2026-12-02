@@ -149,6 +149,7 @@ pub(super) fn found(
         poll: message.poll.as_ref().map(|poll| chat_poll(poll, false)),
         voice: chat_voice(message),
         notice: chat_notice(message),
+        activity: message.activity_instance.clone(),
         used: used_command(discord, guild, server, message),
         ..Default::default()
     }

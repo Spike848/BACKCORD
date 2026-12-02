@@ -1361,6 +1361,68 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::CreateActivityInvite {
+        room,
+        application,
+        max_age,
+        max_uses,
+    }) = command
+    {
+        let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
+        match (discord, channel) {
+            (Ok(discord), Some(channel)) => {
+                let (discord, events) = (discord.clone(), events.clone());
+                tokio::spawn(async move {
+                    let result = discord
+                        .create_activity_invite(&channel, &application, max_age, max_uses)
+                        .await
+                        .map_err(|error| {
+                            tracing::warn!(
+                                error = format!("{error:#}"),
+                                "could not make an Activity's invite"
+                            );
+                            format!("Could not make an invite: {error}")
+                        });
+                    let _ = events.send(Event::InviteMade { room, result });
+                });
+            }
+            (discord, _) => {
+                let _ = events.send(Event::InviteMade {
+                    room,
+                    result: Err(discord.err().unwrap_or(NOT_DISCORD).into()),
+                });
+            }
+        }
+        return None;
+    }
+    if let Command::Discord(DiscordCommand::SendInviteLink { user, room, link }) = command {
+        match discord {
+            Ok(discord) => {
+                let (discord, events) = (discord.clone(), events.clone());
+                tokio::spawn(async move {
+                    let result = discord
+                        .send_invite_link(&user, &link)
+                        .await
+                        .map_err(|error| {
+                            tracing::warn!(
+                                error = format!("{error:#}"),
+                                "could not send an invite"
+                            );
+                            format!("Couldn't send the invite: {error}")
+                        });
+                    let _ = events.send(Event::InviteSent { user, room, result });
+                });
+            }
+            Err(error) => {
+                let _ = events.send(Event::InviteSent {
+                    user,
+                    room,
+                    result: Err(error.into()),
+                });
+            }
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::SendInvite { user, room }) = command {
         let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
         match (discord, channel) {

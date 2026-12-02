@@ -439,6 +439,17 @@ fn voice_status(snapshot: &Snapshot, channel: &str) -> VoiceStatus {
     (Some(std::sync::Arc::from(text.trim())), emoji)
 }
 
+#[cfg(feature = "discord")]
+/// The Activities going on in a channel, as embedded activity instances
+/// tell of them.
+fn activities_in(snapshot: &Snapshot, channel: &str) -> Vec<chat::VoiceActivity> {
+    snapshot
+        .voice_activities
+        .get(channel)
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// Who is in a voice channel or DM call.
 #[cfg(feature = "discord")]
 fn in_voice(snapshot: &Snapshot, channel: &str) -> Vec<VoicePerson> {
@@ -1016,7 +1027,8 @@ fn dm_room(snapshot: &Snapshot, dm: &Conversation, premium: u8, me: &str) -> Cha
         voice_moves: false,
         voice_status: None,
         voice_status_emoji: Vec::new(),
-        voice_activities: Vec::new(),
+        // The Activities started in it, which messages tell of.
+        voice_activities: activities_in(snapshot, &dm.id),
     }
 }
 
@@ -1150,11 +1162,7 @@ fn server_rooms(
                         != 0,
                 voice_status: voice_status(snapshot, &channel.id).0,
                 voice_status_emoji: voice_status(snapshot, &channel.id).1,
-                voice_activities: snapshot
-                    .voice_activities
-                    .get(&channel.id)
-                    .cloned()
-                    .unwrap_or_default(),
+                voice_activities: activities_in(snapshot, &channel.id),
                 ringing: vec![],
                 incoming: false,
                 avatar: None,
@@ -1239,7 +1247,7 @@ fn server_rooms(
                 voice_moves: false,
                 voice_status: None,
                 voice_status_emoji: Vec::new(),
-                voice_activities: Vec::new(),
+                voice_activities: activities_in(snapshot, &channel.id),
             }
         });
         channels.push(id);

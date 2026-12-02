@@ -213,6 +213,10 @@ pub struct Message {
     /// `soundboard_sounds` name them.
     #[serde(default)]
     pub sounds: Vec<SoundTag>,
+    /// The Activity it tells of, by the id its `activity_instance` gives:
+    /// one started in the channel, which its card shows while it runs.
+    #[serde(default)]
+    pub activity_instance: Option<String>,
 }
 
 /// A soundboard sound in a message's text, as Soundmoji: `<sound:GUILD:SOUND>`,
@@ -1053,6 +1057,10 @@ pub fn parse(value: &Value) -> Option<Message> {
         deleted: false,
         history: Vec::new(),
         sounds: sound_tags(&shown["soundboard_sounds"]),
+        activity_instance: value["activity_instance"]["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
     })
 }
 
@@ -3169,6 +3177,22 @@ mod tests {
         assert!(!forwardable(json!({"flags": 1 << 6})));
         assert!(!forwardable(json!({"poll": {"question": {"text": "?"}}})));
         assert!(!forwardable(json!({"type": 6})));
+    }
+
+    #[test]
+    fn reads_the_activity_a_message_tells_of() {
+        let message = parse(&json!({
+            "id": "1", "type": 0, "content": "", "author": {"id": "2"},
+            "activity_instance": {"id": "i-5-gc-3-4"},
+        }))
+        .unwrap();
+        assert_eq!(message.activity_instance.as_deref(), Some("i-5-gc-3-4"));
+        assert!(!message.forwardable, "Discord doesn't forward it");
+        let plain = parse(&json!({
+            "id": "1", "type": 0, "content": "hi", "author": {"id": "2"},
+        }))
+        .unwrap();
+        assert_eq!(plain.activity_instance, None);
     }
 
     #[test]

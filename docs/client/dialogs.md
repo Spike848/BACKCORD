@@ -64,6 +64,12 @@ The dialogs a server's and a channel's menus lead to are
 An opening one's field takes the keys, else nothing under it does, and
 Escape closes it.
 
+- Invite to an Activity, from its invite button under a voice channel:
+  the invite dialog as "Invite friends to" the Activity, its channel "in"
+  its server, the link to the Activity under "Send an activity invite
+  link to a friend", and Edit invite link without the temporary
+  membership and guest switches, which an Activity's invite hasn't.
+  Invite sends that link as it is.
 - Invite, as Discord's: "Invite friends to" the server and the channel
   the link lands people in, a search, the friends and then the server's
   members (those of the open channel's member list, when it's in the

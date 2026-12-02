@@ -81,6 +81,9 @@ const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 /// An invite's flag that lets whoever takes it only into its voice
 /// channel, for as long as they stay: Discord's `IS_GUEST_INVITE`.
 const GUEST_INVITE: u64 = 1;
+/// An invite's `target_type` for an Activity: an embedded application,
+/// which opens in the voice channel it lands in.
+const EMBEDDED_APPLICATION: u64 = 2;
 const IS_VOICE_MESSAGE: u64 = 1 << 13;
 /// The type of a message reference that forwards the message, rather than
 /// replying to it.
@@ -3075,6 +3078,29 @@ impl Api {
         if guest {
             body["flags"] = json!(GUEST_INVITE);
         }
+        self.invite(with_json(self.request(Method::POST, &path), &body))
+            .await
+    }
+
+    /// Makes an invite to an Activity in a server's voice channel, as
+    /// Discord's "Invite friends to" an Activity does: an invite of
+    /// `target_type` 2, an embedded application, naming the application
+    /// by `target_application_id`; it lasts `max_age` seconds and works
+    /// `max_uses` times as [`Self::create_invite`]'s; its code.
+    pub async fn create_activity_invite(
+        &self,
+        channel: &str,
+        application: &str,
+        max_age: u32,
+        max_uses: u32,
+    ) -> Result<String> {
+        let path = format!("/channels/{channel}/invites");
+        let body = json!({
+            "max_age": max_age,
+            "max_uses": max_uses,
+            "target_type": EMBEDDED_APPLICATION,
+            "target_application_id": application,
+        });
         self.invite(with_json(self.request(Method::POST, &path), &body))
             .await
     }

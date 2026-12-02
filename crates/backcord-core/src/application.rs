@@ -2614,6 +2614,15 @@ pub enum Action {
     },
     /// Send someone the invite dialog lists an invite to its channel.
     InviteFromDialog(String),
+    /// Open the invite dialog for the Activity of an application, by its
+    /// id, going on in a Discord voice channel, by its room id.
+    InviteToActivity {
+        room: String,
+        application: String,
+    },
+    /// Join the Activity going on in a conversation, by its room id: open
+    /// it in Discord in the browser, or say why this account can't.
+    JoinActivity(String),
     /// Open Join a Server; look up the invite in what was typed or pasted
     /// into it; open it for a clicked invite link, by its code; join by
     /// the invite it shows, or open the server for a member; open the
@@ -4991,6 +5000,10 @@ impl Application {
             Action::InviteToServer { user, server } => self.invite_to_server(user, server),
             Action::AddToGroup { user, room } => self.add_to_group(user, room),
             Action::InviteFromDialog(user) => self.invite_from_dialog(user),
+            Action::InviteToActivity { room, application } => {
+                self.open_activity_invite(room, application)
+            }
+            Action::JoinActivity(room) => self.join_activity(room),
             Action::OpenJoinServer => self.open_join(),
             Action::FindInvite(typed) => self.find_invite(typed),
             Action::OpenInviteLink(code) => self.open_invite_link(code),

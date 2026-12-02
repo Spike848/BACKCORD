@@ -590,7 +590,8 @@ async fn a_voice_channel_made_and_deleted_shows_and_goes_at_once() {
 
 /// The Activities in voice channels: READY_SUPPLEMENTAL lists Bob's Watch
 /// Together in the Lounge, EMBEDDED_ACTIVITY_UPDATE_V2 ends it and starts it
-/// again, and its name comes with its icon from GET /applications/public.
+/// again, and its name and limit come with its icon from GET
+/// /applications/public; an invite of target_type 2 is to it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn shows_the_activities_in_voice_channels() {
@@ -621,6 +622,34 @@ async fn shows_the_activities_in_voice_channels() {
     assert_eq!(
         backcord_discord::activity::application_name(watch).as_deref(),
         Some("Watch Together")
+    );
+    assert_eq!(
+        backcord_discord::activity::application_limit(watch),
+        Some(8),
+        "Up to 8 participants"
+    );
+    // An invite to it: target_type 2, naming its application.
+    let code = discord
+        .create_activity_invite(&lounge, watch, 3600, 0)
+        .await
+        .unwrap();
+    let invites: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/invites", "")).unwrap();
+    let made = invites
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|invite| invite["code"] == code.as_str())
+        .unwrap();
+    assert_eq!(made["target_type"], 2);
+    assert_eq!(made["target_application"]["id"], watch);
+    assert_eq!(made["channel"]["id"], lounge.as_str());
+    assert!(
+        discord
+            .create_activity_invite(&lounge, "1", 3600, 0)
+            .await
+            .is_err(),
+        "not an Activity"
     );
     post_control(server, "/_control/activity?stop", "");
     snapshot_where(&discord, |snapshot| {

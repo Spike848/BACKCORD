@@ -29,6 +29,7 @@
 
 mod account;
 mod active_now;
+mod activities;
 mod age_gate;
 mod animated;
 mod app;

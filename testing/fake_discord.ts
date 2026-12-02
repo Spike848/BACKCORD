@@ -272,7 +272,8 @@
 // client pins a channel to the top with its override's flags. POST
 // /channels/{id}/invites makes an invite to a channel of "Server" or of a
 // `--servers` filler, which @everyone may, as on Discord, a guest invite
-// (`flags` 1) only to a voice channel, and GET
+// (`flags` 1) only to a voice channel, an Activity's (`target_type` 2,
+// Watch Together's `target_application_id`) only to a voice channel, and GET
 // /_control/invites lists them, each with the location its
 // X-Context-Properties named, as Invite to Server's does. A group DM's
 // invite takes only max_age (1 to 604800), as Discord's does. GET
@@ -3584,9 +3585,9 @@ function deletedEntityIds(asked: any) {
 const FACTORIO = "1400000000000000900";
 // Watch Together, the Activity Bob runs in the Lounge (see "Activities").
 const WATCH_TOGETHER = "1400000000000000960";
-const applications: Record<string, { id: string; name: string; icon: string | null }> = {
+const applications: Record<string, { id: string; name: string; icon: string | null; max_participants?: number }> = {
   [FACTORIO]: { id: FACTORIO, name: "Factorio", icon: "factorioicon" },
-  [WATCH_TOGETHER]: { id: WATCH_TOGETHER, name: "Watch Together", icon: "watchicon" },
+  [WATCH_TOGETHER]: { id: WATCH_TOGETHER, name: "Watch Together", icon: "watchicon", max_participants: 8 },
 };
 
 // Activities: Bob runs Watch Together in the Lounge, an embedded activity
@@ -10088,6 +10089,13 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (flags !== 0 && (flags !== 1 || channel.type !== 2)) {
       return json({ message: "Invalid Form Body", code: 50035 }, 400);
     }
+    // An invite to an Activity: target_type 2 (an embedded application),
+    // naming Watch Together, the one Activity, by target_application_id,
+    // only to a voice channel.
+    const activity = body.target_type !== undefined;
+    if (activity && (body.target_type !== 2 || body.target_application_id !== WATCH_TOGETHER || channel.type !== 2)) {
+      return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    }
     if (!Number.isInteger(maxAge) || maxAge < 0 || maxAge > 5184000 || !Number.isInteger(maxUses) || maxUses < 0 || maxUses > 100) {
       return json({ message: "Invalid Form Body", code: 50035 }, 400);
     }
@@ -10107,6 +10115,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       max_uses: maxUses,
       temporary: body.temporary === true,
       flags,
+      ...(activity ? { target_type: 2, target_application: applications[WATCH_TOGETHER] } : {}),
     };
     invites.push({ ...invite, location: where() });
     const { guild: _, channel: wire, ...rest } = invite;
