@@ -2668,6 +2668,7 @@ fn an_activity_in_a_voice_channel_shows_under_it() {
     });
     assert!(shows(&app, "An Activity (2)"));
     assert!(shows(&app, "Join Activity"));
+}
 
 /// A speaking tile glows round its edge in neon whether it is one plain
 /// colour or runs down a profile theme's two.
