@@ -250,6 +250,13 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
                     .align_y(Alignment::End),
             );
         }
+        // The GPU renderer draws no shadow under a gradient, so a themed
+        // tile's glow goes on a plain box of its colour under it, which the
+        // gradient covers.
+        let (glow, under) = match tile.gradient {
+            Some((top, _)) if glow.color.a > 0.0 => (iced::Shadow::default(), Some((top, glow))),
+            _ => (glow, None),
+        };
         let face = container(stack![tile.content, Above::new(over, 0.0)])
             .id(iced::widget::Id::new(TILE))
             .width(width)
@@ -261,6 +268,19 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
                 shadow: glow,
                 ..Default::default()
             });
+        let face: Element<'a, M> = match under {
+            Some((colour, glow)) => container(face)
+                .width(width)
+                .height(height)
+                .style(move |_| container::Style {
+                    background: Some(colour.into()),
+                    border: Border::default().rounded(radius),
+                    shadow: glow,
+                    ..Default::default()
+                })
+                .into(),
+            None => face.into(),
+        };
         let mut area = mouse_area(face);
         if let Some(press) = tile.on_press {
             area = area.on_press(press);
