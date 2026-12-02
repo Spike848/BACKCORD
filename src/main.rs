@@ -36,6 +36,8 @@ pub const APP_ID: &str = "io.github.spike848.BACKCORD";
 /// On Linux the desktop entry and its icon are named by it.
 #[cfg(not(windows))]
 pub const APP_ID: &str = "io.github.spike848.BACKCORD";
+#[cfg(all(windows, feature = "desktop"))]
+mod overlay_window;
 #[cfg(feature = "desktop")]
 mod tray;
 #[cfg(feature = "desktop")]

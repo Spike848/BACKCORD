@@ -29,3 +29,9 @@ Changes, marked `BACKCORD port` in the source:
   roundness, `set_corner_scale`, scales every quad's corners, and
   `set_round_scale` circles and pills (corners at least half the short
   side); `draw_raster` in `src/layer.rs` scales pictures' corners the same.
+- `src/window/compositor.rs` `request`: on Windows, DX12 presents through
+  DirectComposition (`Dx12SwapchainKind::DxgiFromVisual`, unless
+  `WGPU_DX12_PRESENTATION_SYSTEM` says otherwise), a DX12 adapter is taken
+  before wgpu's own pick, Vulkan, and the surface's alpha is premultiplied.
+  Stock, the swap chain was made on the window's handle, or on Vulkan,
+  both opaque, and the transparent game overlay came out black.

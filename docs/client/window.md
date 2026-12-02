@@ -28,7 +28,11 @@ again on the CPU with the reason, and that start says so in a banner
 (over the conversation, the call, and the sign-in screen's card) and
 turns the setting off. wgpu opens the Vulkan loader, `libvulkan.so.1`, as
 the window opens; the dev shell and the Nix package put Nixpkgs' on the
-library path. The tests draw with tiny-skia, as wgpu is off until chosen.
+library path. On Windows it draws with DX12 rather than Vulkan, presenting
+through DirectComposition, whose swap chains keep their alpha, so the game
+overlay's transparent window shows what's under it (Vulkan's and a window
+handle's swap chains are opaque there). The tests draw with tiny-skia, as
+wgpu is off until chosen.
 
 Each frame the CPU renderer presents tells the compositor only what
 differs from the frame before (a scrolled list's part of the window, say),

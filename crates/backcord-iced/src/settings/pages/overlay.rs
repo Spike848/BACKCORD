@@ -129,6 +129,17 @@ impl<'a> Page<'a> {
             .description(tr("Shows who's in your call and who's speaking, and your notifications, over your games while you're in a call. It's a window over the others, so it shows over games in windowed or borderless mode, not in exclusive full screen; the pointer goes through it until you unlock it."))
             .view(self.cx.look),
         ];
+        // As Discord says when a game in exclusive full screen hides its
+        // overlay, which is a window too.
+        if crate::desktop::desktop().overlay_hidden_by_full_screen() {
+            parts.push(
+                form::error(
+                    theme,
+                    tr("You must run this game in borderless windowed mode to use the Overlay."),
+                )
+                .into(),
+            );
+        }
         if !prefs.enabled {
             return form::page(parts);
         }

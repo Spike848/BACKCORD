@@ -329,12 +329,28 @@ the stream's picture and its own sound only, never the call's voices.
 ## Game overlay
 
 Discord's overlay draws inside the game, injected into it. BACKCORD has
-no injection: its overlay (`overlay.rs`) is a window of its own,
-transparent and undecorated, above every other, out of the taskbar and,
-on Windows, out of screen captures, that the pointer goes through while
-it's locked. It shows over games in a window or borderless full screen, not
-over exclusive full screen, which hides every other window; on Wayland the
-compositor may not keep it above or let the pointer through.
+no injection: its overlay (`overlay.rs`) is a window of its own, as
+Discord's newer overlay out of the game is, transparent and undecorated,
+above every other, out of the taskbar and, on Windows, out of screen
+captures, that the pointer goes through while it's locked. Only its
+pills, avatars and notifications show; the rest of it is see-through, on
+the GPU too ([the window](window.md#building-and-running)). What's asked
+of its window waits until iced has made it, as iced drops what's asked of
+a window not there yet. It shows over games in a window or borderless full
+screen, not over exclusive full screen, which hides every other window; on
+Wayland the compositor may not keep it above or let the pointer through.
+
+On Windows (`src/overlay_window.rs`) it's also out of Alt+Tab and never
+activated by a click (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, kept when
+winit sets its styles again), and since a game in front may be a topmost
+window too, it's raised above the others again every second and as soon as
+another app comes to the front (`EVENT_SYSTEM_FOREGROUND`), when it also
+moves to its corner of that app's monitor, unless that's the desktop or
+the taskbar. While Windows says a game holds the screen in exclusive full
+screen (`QUNS_RUNNING_D3D_FULL_SCREEN`, as Discord checks) it isn't
+raised, which could throw the game out of it, and Game Overlay then says,
+as Discord does: You must run this game in borderless windowed mode to use
+the Overlay.
 
 Settings → Game Overlay (`settings/pages/overlay.rs`) has Enable Overlay,
 off unless turned on; with it on, the voice widget's Avatar Size (Large or
