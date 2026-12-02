@@ -10,7 +10,7 @@ use super::webhooks::{WebhookInput, WebhooksPage};
 use super::*;
 use crate::chat::{
     ApplicationStatus, BulkAction, InvitesAction, JoinRequest, ListedMember, MemberLookup,
-    MembersQuery, ServerInvite, ServerSound, Webhook,
+    MembersQuery, ServerApp, ServerInvite, ServerSound, Webhook,
 };
 
 impl Application {
@@ -622,6 +622,16 @@ impl Application {
     ) {
         if let Some(page) = self.webhooks_page(&server) {
             page.loaded(result);
+        }
+    }
+
+    pub(in crate::application) fn server_apps_loaded(
+        &mut self,
+        server: String,
+        result: Result<Vec<ServerApp>, String>,
+    ) {
+        if let Some(page) = self.webhooks_page(&server) {
+            page.apps_loaded(result);
         }
     }
 

@@ -47,7 +47,9 @@ permission:
 - [Bans](#bans), with Ban Members or View Audit Log, under Moderation: the
   server's bans, and revoking one, which takes Ban Members.
 - [Webhooks](#webhooks), with Manage Webhooks, under Apps, where Discord's
-  Integrations is: the server's webhooks.
+  Integrations is: the server's webhooks, the [channels it
+  follows](#channels-followed) and, with Manage Server too, its [apps and
+  bots](#bots-and-apps).
 - [Enable Community](#community), under Community, with Manage Server and
   Administrator, which turning Community on takes; once on, it's
   Community Overview, with Manage Server.
@@ -675,8 +677,39 @@ channel, any text channel; Save Changes sends `PATCH /webhooks/{id}` with
 Webhook asks Discord's question, then sends `DELETE /webhooks/{id}`. Each
 may wait for [two-factor authentication](#two-factor-authentication), and
 after each the list is asked for again; a refusal shows on the page. The
-avatar isn't offered, nor the other parts of Integrations (bots, followed
-channels).
+avatar isn't offered. Integrations' parts are tabs over the page, as
+Discord's are its sections: Webhooks, which leaves out the followed
+channels' webhooks (type 2), Channels Followed, and Bots and Apps once
+Discord has listed an app.
+
+## Channels Followed
+
+Channels Followed lists the webhooks of type 2 among the server's, those
+Discord made when an announcement channel was
+[followed](servers.md#following-channels) into one of its channels: each
+with its `source_guild`'s and `source_channel`'s names and "Posting to
+#channel", in Discord's words, or "You're not following any channels".
+Unfollow asks Discord's question ("Unfollow {name}"), then sends `DELETE
+/webhooks/{id}` as Delete Webhook does, and the list is asked for again.
+
+## Bots and Apps
+
+With Manage Server as well, which Discord's Bots and Apps takes, the
+loaded page asks `GET /guilds/{id}/integrations` beside `GET
+/guilds/{id}` for the roles; the integrations of type `discord` are the
+apps (Twitch and YouTube aren't), oldest first. Each shows its
+application's icon and name and "Added on {date} by {user}", the date
+from the integration's id and the user who added it. One opens to
+"Granted permissions", those of the role Discord made for its bot (the
+role whose `tags.bot_id` is the bot's) by the Roles editor's names, or
+Discord's "This application does not have a bot in this server.", the
+OAuth2 scopes it was added with, and Remove App. Remove App asks Discord's
+question, then sends `DELETE /guilds/{id}/integrations/{id}`, which
+removes the app, kicks its bot and deletes its webhooks; it may wait for
+[two-factor authentication](#two-factor-authentication), and the apps and
+webhooks are listed again. Discord's search of the apps, Denied
+permissions, an app's own webhooks and its Command Permissions aren't
+offered.
 
 ## Server Widget
 

@@ -799,7 +799,9 @@ channel's updates to your server!", picks a server (Send to) and a text
 channel in it, each among those where this account has View Channel and
 Manage Webhooks (`Application::follow_servers`, `follow_channels`), and
 Follow sends `POST /channels/{id}/followers` with
-`{"webhook_channel_id"}`; Discord makes a webhook there. Without such a
+`{"webhook_channel_id"}`; Discord makes a webhook there, which that
+server's [Channels Followed](server-settings.md#channels-followed) lists
+with Unfollow, where the dialog's words send the person. Without such a
 channel anywhere it says so with Discord's words; Discord's code 30007
 says the channel has too many webhooks. Once followed, the dialog shows
 Discord's cheer until closed. Discord's client also offers Follow from the

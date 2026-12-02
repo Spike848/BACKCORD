@@ -30,9 +30,9 @@ use std::path::PathBuf;
 use backcord_core::{
     application::{
         Action, AppState, ApplicationInput, AuditInput, AutomodInput, BanInput, CommunityInput,
-        EmojiInput, InviteInput, MemberInput, OwnershipInput, RoleInput, ServerSettings,
-        SettingsChoice, SettingsPage, SettingsText, SettingsToggle, SoundInput, StickerInput,
-        WebhookInput,
+        EmojiInput, IntegrationsTab, InviteInput, MemberInput, OwnershipInput, RoleInput,
+        ServerSettings, SettingsChoice, SettingsPage, SettingsText, SettingsToggle, SoundInput,
+        StickerInput, WebhookInput,
     },
     chat::{ServerPicture, SettingsSection},
 };
@@ -242,6 +242,15 @@ impl Screen {
                 urls.extend(expressions::emoji_pictures(page, &self.expressions, height));
             }
             Some(SettingsPage::Stickers(page)) => urls.extend(expressions::sticker_pictures(page)),
+            // Bots and Apps' icons.
+            Some(SettingsPage::Webhooks(page)) if page.tab == IntegrationsTab::Apps => {
+                urls.extend(
+                    page.apps
+                        .iter()
+                        .flatten()
+                        .filter_map(|app| app.icon.clone()),
+                );
+            }
             _ => {}
         }
         if let Some(ownership) = &core.ownership {
@@ -454,7 +463,9 @@ fn dialog_cancel(core: Option<&ServerSettings>) -> Option<Event> {
         SettingsPage::Members(page) if page.prune.is_some() => {
             Some(Event::Member(MemberInput::PruneCancel))
         }
-        SettingsPage::Webhooks(page) if page.deleting => Some(Event::Webhook(WebhookInput::Cancel)),
+        SettingsPage::Webhooks(page) if page.deleting || page.removing => {
+            Some(Event::Webhook(WebhookInput::Cancel))
+        }
         SettingsPage::Soundboard(page) if page.deleting.is_some() => {
             Some(Event::Sound(SoundInput::Cancel))
         }

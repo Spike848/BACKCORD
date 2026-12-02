@@ -1420,3 +1420,78 @@ fn a_name_begun_in_another_emojis_row_sends_only_the_row_left() {
         "the name still being written in the second row waits"
     );
 }
+
+#[test]
+fn integrations_list_followed_channels_and_apps_as_discords_do() {
+    use backcord_core::chat::{ServerApp, Webhook};
+    let (mut app, _folder) = discord_server(
+        permission::MANAGE_GUILD | permission::MANAGE_WEBHOOKS,
+        |_, _| {},
+    );
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Integrations").expect("Integrations");
+    });
+    load(
+        &mut app,
+        SettingsSection::Webhooks,
+        ServerSettingsPage::Webhooks(vec![
+            Webhook {
+                id: "40".into(),
+                name: "Captain Hook".into(),
+                channel: "11".into(),
+                kind: 1,
+                ..Default::default()
+            },
+            Webhook {
+                id: "41".into(),
+                name: "News #announcements".into(),
+                channel: "11".into(),
+                kind: 2,
+                source_guild: Some("News".into()),
+                source_channel: Some("announcements".into()),
+                ..Default::default()
+            },
+        ]),
+    );
+    // Webhooks leaves the followed channel's to Channels Followed; Bots
+    // and Apps waits for an app.
+    assert!(shows(&app, "Captain Hook") && !shows(&app, "News #announcements"));
+    assert!(!shows(&app, "Bots and Apps"));
+    interact(&mut app, |ui| {
+        ui.click("Channels Followed").expect("Channels Followed");
+    });
+    assert!(shows(&app, "News #announcements") && shows(&app, "Posting to #general"));
+    interact(&mut app, |ui| {
+        ui.click("Unfollow").expect("Unfollow");
+    });
+    assert!(shows(&app, "Unfollow News #announcements"));
+    escape(&mut app);
+    assert!(!shows(&app, "Unfollow News #announcements"));
+
+    app.client.apply(Event::ServerAppsLoaded {
+        server: SERVER.into(),
+        result: Ok(vec![ServerApp {
+            id: "50".into(),
+            name: "Status Bot".into(),
+            added_by: Some("Bob".into()),
+            added_ms: 1_767_268_800_000,
+            permissions: Some(permission::SEND_MESSAGES),
+            scopes: vec!["bot".into()],
+            ..Default::default()
+        }]),
+    });
+    let _ = app.sync();
+    interact(&mut app, |ui| {
+        ui.click("Bots and Apps").expect("Bots and Apps");
+    });
+    assert!(shows(&app, "Added on Jan 1, 2026 by Bob"));
+    interact(&mut app, |ui| {
+        ui.click("Status Bot").expect("Status Bot");
+    });
+    assert!(shows(&app, "Granted permissions") && shows(&app, "Send Messages and Create Posts"));
+    interact(&mut app, |ui| {
+        ui.click("Remove App").expect("Remove App");
+    });
+    assert!(shows(&app, "Remove Status Bot"));
+}

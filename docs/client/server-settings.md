@@ -102,11 +102,18 @@ dialog over the page, then the settings.
   the pointer, and Upload Sticker where the next one goes. The sticker
   form: the preview, Browse for a new one's file, the related emoji, name
   and description, Upload or Update.
-- Webhooks (`webhooks.rs`), under Apps as Integrations: Discord's
-  words, New Webhook, and a card for each with its name and when and by
-  whom it was made; a click opens it with its name, its channel as a
-  dropdown, Copy Webhook URL (onto the clipboard), Delete Webhook and Save
-  Changes. Delete asks Discord's question first.
+- Webhooks (`webhooks.rs`), under Apps as Integrations, its parts as
+  tabs over the page (Webhooks, Channels Followed, and Bots and Apps once
+  the server has an app). Webhooks: Discord's words, New Webhook, and a
+  card for each with its name and when and by whom it was made; a click
+  opens it with its name, its channel as a dropdown, Copy Webhook URL
+  (onto the clipboard), Delete Webhook and Save Changes. Delete asks
+  Discord's question first. Channels Followed: a card for each followed
+  announcement channel, its server and name over "Posting to #channel",
+  with Unfollow, which asks first. Bots and Apps: a card for each app with
+  its icon (asked for while the tab shows), name and who added it when,
+  opening to its granted permissions, scopes and Remove App, whose
+  question opens over the settings; Escape closes a question first.
 - Member Applications (`applications.rs`): Pending, Approved and
   Rejected as buttons, each application a card with who applied and when,
   opening to the answers, Approve and Reject on a pending one, and

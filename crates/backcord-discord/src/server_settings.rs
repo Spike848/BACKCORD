@@ -539,10 +539,130 @@ pub fn parse_roles(roles: &Value) -> Vec<Role> {
     roles
 }
 
+/// An app added to a server, as Integrations' Bots and Apps lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerApp {
+    /// The integration's id, which Remove App deletes.
+    pub id: String,
+    pub name: String,
+    /// Its icon's address.
+    pub icon: Option<String>,
+    /// Who added it, by the name Discord shows.
+    pub added_by: Option<String>,
+    /// When it was added, in Unix milliseconds, from the integration's id.
+    pub added_ms: u64,
+    /// The OAuth2 scopes it was added with.
+    pub scopes: Vec<String>,
+    /// What its bot's role allows; none when it has no bot in the server.
+    pub permissions: Option<u64>,
+}
+
+/// The apps among a server's integrations (`GET /guilds/{id}/integrations`),
+/// oldest first, each with the permissions of the role Discord made for its
+/// bot, from the guild's roles (`GET /guilds/{id}`). Twitch's and YouTube's
+/// aren't apps.
+pub fn parse_apps(integrations: &Value, guild: &Value) -> Vec<ServerApp> {
+    let roles = guild["roles"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut apps: Vec<ServerApp> = integrations
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|integration| integration["type"].as_str() == Some("discord"))
+        .filter_map(|integration| {
+            let id = integration["id"].as_str()?.to_owned();
+            let application = &integration["application"];
+            let app = application["id"].as_str()?;
+            let user = &integration["user"];
+            let permissions = application["bot"]["id"].as_str().map(|bot| {
+                roles
+                    .iter()
+                    .find(|role| role["tags"]["bot_id"].as_str() == Some(bot))
+                    .and_then(|role| role["permissions"].as_str()?.parse().ok())
+                    .unwrap_or_default()
+            });
+            Some(ServerApp {
+                added_ms: id
+                    .parse::<u64>()
+                    .map(|id| (id >> 22) + 1_420_070_400_000)
+                    .unwrap_or_default(),
+                name: application["name"]
+                    .as_str()
+                    .or_else(|| integration["name"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                icon: application["icon"]
+                    .as_str()
+                    .map(|icon| format!("{}/app-icons/{app}/{icon}.png?size=64", ready::cdn())),
+                added_by: user["global_name"]
+                    .as_str()
+                    .or_else(|| user["username"].as_str())
+                    .map(str::to_owned),
+                scopes: integration["scopes"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|scope| scope.as_str().map(str::to_owned))
+                    .collect(),
+                permissions,
+                id,
+            })
+        })
+        .collect();
+    apps.sort_by_key(|app| app.id.parse::<u64>().unwrap_or_default());
+    apps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn apps_come_with_their_bots_permissions() {
+        let apps = parse_apps(
+            &json!([
+                {"id": "4194304000", "type": "discord", "name": "Notes",
+                 "application": {"id": "8", "name": "Notes", "icon": null},
+                 "scopes": ["applications.commands"]},
+                {"id": "1", "type": "twitch", "name": "Streamer"},
+                {"id": "4194304", "type": "discord", "name": "Status Bot",
+                 "application": {"id": "7", "name": "Status Bot", "icon": "abc", "bot": {"id": "70"}},
+                 "scopes": ["bot", "applications.commands"],
+                 "user": {"id": "1", "username": "bob", "global_name": "Bob"}},
+            ]),
+            &json!({"roles": [
+                {"id": "2", "name": "Status Bot", "permissions": "2048", "managed": true,
+                 "tags": {"bot_id": "70"}},
+            ]}),
+        );
+        assert_eq!(apps.len(), 2, "Twitch isn't an app");
+        assert_eq!(
+            (
+                apps[0].name.as_str(),
+                apps[0].added_by.as_deref(),
+                apps[0].permissions
+            ),
+            ("Status Bot", Some("Bob"), Some(2048))
+        );
+        assert_eq!(apps[0].added_ms, 1_420_070_400_001);
+        assert!(
+            apps[0]
+                .icon
+                .as_deref()
+                .is_some_and(|icon| icon.contains("/app-icons/7/abc.png"))
+        );
+        assert_eq!(apps[0].scopes, ["bot", "applications.commands"]);
+        assert_eq!(
+            (apps[1].permissions, apps[1].icon.as_ref()),
+            (None, None),
+            "no bot"
+        );
+    }
 
     #[test]
     fn a_roles_requirements_come_in_their_groups() {

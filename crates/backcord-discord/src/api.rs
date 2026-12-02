@@ -2875,6 +2875,20 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
+    /// A server's integrations, as Integrations' Bots and Apps lists them;
+    /// takes Manage Server.
+    pub async fn guild_integrations(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/integrations");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Removes an integration from a server, as Remove App does: Discord
+    /// kicks its bot and deletes its webhooks. Takes Manage Server.
+    pub async fn delete_integration(&self, guild: &str, integration: &str) -> Result<()> {
+        let path = format!("/guilds/{guild}/integrations/{integration}");
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
     /// Up to 100 of a server's applications to join with a status,
     /// `SUBMITTED`, `APPROVED` or `REJECTED`, as Review Applications
     /// lists them: `{guild_join_requests, total}`.

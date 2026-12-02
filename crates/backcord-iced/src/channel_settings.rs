@@ -481,6 +481,7 @@ impl<'a> View<'a> {
             copy: copy_webhook,
             channel_list: webhook_channels,
             open: self.s.webhook_channels,
+            server: false,
         }
     }
 

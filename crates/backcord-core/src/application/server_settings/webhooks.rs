@@ -1,10 +1,12 @@
 //! Integrations' Webhooks, as Discord's server settings list them: each
 //! webhook with who made it and when, and New Webhook; opening one shows
 //! its name and channel, Copy Webhook URL and Delete Webhook, and Save
-//! Changes once either changed. See "Webhooks" in
-//! docs/discord/server-settings.md.
+//! Changes once either changed. In a server's settings, Channels Followed
+//! lists the announcement channels followed, each with Unfollow, and Bots
+//! and Apps the apps added, each with its permissions and Remove App. See
+//! "Webhooks" in docs/discord/server-settings.md.
 
-use crate::chat::{Webhook, WebhooksAction};
+use crate::chat::{ServerApp, Webhook, WebhooksAction};
 
 /// The names Discord's client gives new webhooks, one after the other.
 pub const WEBHOOK_NAMES: [&str; 2] = ["Captain Hook", "Spidey Bot"];
@@ -12,9 +14,27 @@ pub const WEBHOOK_NAMES: [&str; 2] = ["Captain Hook", "Spidey Bot"];
 /// Discord's limit on a webhook's name.
 pub const WEBHOOK_NAME_LIMIT: usize = 80;
 
+/// A part of a server's Integrations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IntegrationsTab {
+    #[default]
+    Webhooks,
+    /// Channels Followed: the webhooks announcement channels post with.
+    Followed,
+    /// Bots and Apps.
+    Apps,
+}
+
 /// Something done on Webhooks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WebhookInput {
+    Tab(IntegrationsTab),
+    /// Unfollow on a followed channel's webhook, by id, which asks first.
+    Unfollow(String),
+    /// Opens an app, by its integration's id, or closes it when it's open.
+    OpenApp(String),
+    /// Remove App on the open app, which asks first.
+    RemoveApp,
     /// New Webhook.
     Create,
     /// Opens a webhook, by id, or closes it when it's open.
@@ -42,8 +62,16 @@ pub struct WebhookDraft {
 pub struct WebhooksPage {
     pub webhooks: Vec<Webhook>,
     pub open: Option<WebhookDraft>,
-    /// Delete Webhook's question is showing.
+    /// Delete Webhook's (or Unfollow's) question is showing.
     pub deleting: bool,
+    pub tab: IntegrationsTab,
+    /// The apps added to the server, once Discord has listed them, which
+    /// takes Manage Server.
+    pub apps: Option<Vec<ServerApp>>,
+    /// The open app, by its integration's id.
+    pub open_app: Option<String>,
+    /// Remove App's question is showing.
+    pub removing: bool,
     /// Discord is taking a change.
     pub busy: bool,
     pub error: Option<String>,
@@ -61,6 +89,32 @@ impl WebhooksPage {
     pub fn opened(&self) -> Option<&Webhook> {
         let open = self.open.as_ref()?;
         self.webhooks.iter().find(|hook| hook.id == open.id)
+    }
+
+    /// The open app, as Discord has it.
+    pub fn opened_app(&self) -> Option<&ServerApp> {
+        let id = self.open_app.as_ref()?;
+        self.apps.iter().flatten().find(|app| app.id == *id)
+    }
+
+    /// Takes in the apps Discord listed; the open one stays open while
+    /// it's still there.
+    pub(in crate::application) fn apps_loaded(&mut self, result: Result<Vec<ServerApp>, String>) {
+        self.busy = false;
+        self.removing = false;
+        match result {
+            Ok(apps) => {
+                if !apps
+                    .iter()
+                    .any(|app| self.open_app.as_ref() == Some(&app.id))
+                {
+                    self.open_app = None;
+                }
+                self.apps = Some(apps);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
     }
 
     /// The open webhook's change, once it differs and may be saved.
@@ -124,6 +178,28 @@ impl WebhooksPage {
             return None;
         }
         match input {
+            WebhookInput::Tab(tab) => {
+                self.tab = tab;
+                self.open = None;
+                self.open_app = None;
+                self.error = None;
+            }
+            WebhookInput::Unfollow(id) => {
+                let hook = self.webhooks.iter().find(|hook| hook.id == id)?;
+                self.open = Some(WebhookDraft {
+                    id,
+                    name: hook.name.clone(),
+                    channel: hook.channel.clone(),
+                });
+                self.deleting = true;
+                self.error = None;
+            }
+            WebhookInput::OpenApp(id) => {
+                self.open_app = (self.open_app.as_ref() != Some(&id)).then_some(id);
+                self.removing = false;
+                self.error = None;
+            }
+            WebhookInput::RemoveApp => self.removing = self.opened_app().is_some(),
             WebhookInput::Create => {
                 let channel = first_channel?;
                 self.busy = true;
@@ -161,12 +237,20 @@ impl WebhooksPage {
                 return Some(change);
             }
             WebhookInput::Delete => self.deleting = self.open.is_some(),
+            WebhookInput::Confirm if self.removing => {
+                let id = self.opened_app()?.id.clone();
+                self.busy = true;
+                return Some(WebhooksAction::RemoveApp(id));
+            }
             WebhookInput::Confirm => {
                 let id = self.open.as_ref().filter(|_| self.deleting)?.id.clone();
                 self.busy = true;
                 return Some(WebhooksAction::Delete(id));
             }
-            WebhookInput::Cancel => self.deleting = false,
+            WebhookInput::Cancel => {
+                self.deleting = false;
+                self.removing = false;
+            }
         }
         None
     }
@@ -225,5 +309,46 @@ mod tests {
         );
         page.loaded(Ok(vec![hook("1", "Captain Hook")]));
         assert!(page.open.is_none() && !page.deleting);
+    }
+
+    #[test]
+    fn a_followed_channel_is_unfollowed_and_an_app_removed() {
+        let followed = Webhook {
+            kind: 2,
+            ..hook("3", "Server #news")
+        };
+        let mut page = WebhooksPage::new(vec![hook("1", "Captain Hook"), followed]);
+        page.input(WebhookInput::Tab(IntegrationsTab::Followed), None);
+        page.input(WebhookInput::Unfollow("3".into()), None);
+        assert!(page.deleting && page.opened().is_some_and(|hook| hook.kind == 2));
+        assert_eq!(
+            page.input(WebhookInput::Confirm, None),
+            Some(WebhooksAction::Delete("3".into()))
+        );
+        page.loaded(Ok(vec![hook("1", "Captain Hook")]));
+        assert!(page.open.is_none() && page.tab == IntegrationsTab::Followed);
+
+        let app = ServerApp {
+            id: "9".into(),
+            name: "Status Bot".into(),
+            ..Default::default()
+        };
+        page.apps_loaded(Ok(vec![app]));
+        page.input(WebhookInput::Tab(IntegrationsTab::Apps), None);
+        page.input(WebhookInput::RemoveApp, None);
+        assert!(!page.removing, "no app is open");
+        page.input(WebhookInput::OpenApp("9".into()), None);
+        page.input(WebhookInput::RemoveApp, None);
+        assert!(page.removing);
+        page.input(WebhookInput::Cancel, None);
+        assert!(!page.removing);
+        page.input(WebhookInput::RemoveApp, None);
+        assert_eq!(
+            page.input(WebhookInput::Confirm, None),
+            Some(WebhooksAction::RemoveApp("9".into()))
+        );
+        page.apps_loaded(Ok(vec![]));
+        assert!(page.open_app.is_none() && !page.removing && !page.busy);
+        assert_eq!(page.apps, Some(vec![]));
     }
 }

@@ -292,7 +292,11 @@
 // message of an announcement channel (flags |= CROSSPOSTED, with
 // MESSAGE_UPDATE), and POST /channels/{id}/followers with a
 // webhook_channel_id follows one into a text channel Alice manages webhooks
-// in; GET /_control/crossposts and /_control/followers list them. DELETE
+// in, making a webhook of type 2 there with its source_guild and
+// source_channel; GET /_control/crossposts and /_control/followers list
+// them. GET /guilds/{id}/integrations lists "Server"'s apps (Status Bot,
+// added by Bob) and DELETE /guilds/{id}/integrations/{id} removes one, both
+// with Manage Server. DELETE
 // /users/@me/guilds/{id} leaves "Server", owned by Bob, with GUILD_DELETE and
 // GUILD_MEMBER_REMOVE, and READY leaves it out until POST /_control/rejoin
 // brings her back with its GUILD_CREATE. So does joining by an invite: GET
@@ -3117,6 +3121,20 @@ const memberSources: Record<string, [number, number, string | null]> = {
 const extraMembers: User[] = [];
 /** The server's webhooks, as Integrations made them. */
 const webhooks: any[] = [];
+/** "Server"'s integrations: Status Bot, which Bob added. Made on first use,
+ *  after Status Bot is. */
+let integrations: any[] | undefined;
+function serverIntegrations(): any[] {
+  return integrations ??= [{
+    id: snowflake(Date.parse(JOINED_AT), 7), name: "Status Bot", type: "discord", enabled: true,
+    account: { id: statusBot.id, name: "Status Bot" },
+    application: {
+      id: statusBot.id, name: "Status Bot", description: "Posts deploys.", icon: null, type: null,
+      is_verified: false, is_discoverable: false, is_monetized: false, bot: wireUser(statusBot),
+    },
+    scopes: ["bot", "applications.commands"], user: wireUser(users.bob),
+  }];
+}
 let membersIndexing = false;
 
 /** "Server"'s members as Members searches them. */
@@ -7236,6 +7254,25 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     logAudit(51, hook.id);
     return json(hook);
   }
+  // Bots and Apps, with Manage Server: GET /guilds/{id}/integrations lists
+  // "Server"'s, and DELETE /guilds/{id}/integrations/{id} removes one with
+  // its webhooks, sending GUILD_INTEGRATIONS_UPDATE and INTEGRATION_DELETE.
+  // Its bot stays a member here.
+  if ((m = path.match(/^\/guilds\/(\d+)\/integrations(?:\/(\d+))?$/)) && (method === "GET" || method === "DELETE")) {
+    if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
+    if (!aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    const listed = serverIntegrations();
+    if (method === "GET" && !m[2]) return json(listed);
+    const at = listed.findIndex((integration) => integration.id === m![2]);
+    if (method !== "DELETE" || at < 0) return notFound("Unknown Integration", 10005);
+    const [gone] = listed.splice(at, 1);
+    const app = gone.application?.id;
+    for (let i = webhooks.length - 1; i >= 0; i--) if (app && webhooks[i].application_id === app) webhooks.splice(i, 1);
+    dispatch("GUILD_INTEGRATIONS_UPDATE", { guild_id: GUILD });
+    dispatch("INTEGRATION_DELETE", { id: gone.id, guild_id: GUILD, application_id: app ?? null });
+    logAudit(82, gone.id);
+    return empty();
+  }
   // Prune Members: GET /guilds/{id}/prune?days=&include_roles= counts the
   // members holding no role but those included, as if none had been seen
   // lately, but Alice and the owner, and POST kicks them, sending
@@ -8647,7 +8684,17 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (!into || into.type !== 0) return json({ message: "Invalid Form Body", code: 50035 }, 400);
     if (!aliceMay(29)) return json({ message: "Missing Permissions", code: 50013 }, 403);
     followed.push({ channel: m[1]!, webhook_channel_id: into.id });
-    return json({ channel_id: m[1], webhook_id: nextId(Date.now()) });
+    // Discord makes a followed channel's webhook (type 2) in the channel
+    // chosen, which Integrations' Channels Followed lists.
+    const source = known.find((channel) => channel.id === m![1])!;
+    const id = nextId(Date.now());
+    webhooks.push({
+      id, type: 2, guild_id: GUILD, channel_id: into.id, name: `${serverSettings.name} #${source.name}`, avatar: null,
+      application_id: null, user: wireUser(users.alice),
+      source_guild: { id: GUILD, name: serverSettings.name, icon: null }, source_channel: { id: source.id, name: source.name },
+    });
+    dispatch("WEBHOOKS_UPDATE", { guild_id: GUILD, channel_id: into.id });
+    return json({ channel_id: m[1], webhook_id: id });
   }
 
   if ((m = path.match(/^\/channels\/(\d+)\/messages\/pins\/(\d+)$/)) && (method === "PUT" || method === "DELETE")) {
