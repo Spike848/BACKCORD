@@ -184,13 +184,21 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     {
         let mut buttons = row![].spacing(8);
         let when = |message: Message| ready.then_some(message);
+        // A stage with more on it than its server's video stages take:
+        // no camera or stream may start, as Discord's says.
+        let video_full = ctx.app.call_stage().is_some_and(|stage| stage.video_full);
+        let full_words = backcord_iced_kit::i18n::tr(
+            "This Stage has reached its audience limit for Video Stages. To enable Video and Go Live, upgrade to the next Boost level.",
+        );
         let face = |icon, on: bool| {
             ctx.look
                 .lively(icon, 20, if on { theme.text } else { theme.secondary })
         };
         if voice.can_film {
             let on = voice.camera_phase != voice::CameraPhase::Off;
-            let label = if voice.camera_phase == voice::CameraPhase::Starting {
+            let label = if video_full && !on {
+                full_words
+            } else if voice.camera_phase == voice::CameraPhase::Starting {
                 backcord_iced_kit::i18n::tr("Starting camera...")
             } else if on {
                 backcord_iced_kit::i18n::tr("Turn off camera")
@@ -204,7 +212,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 label,
                 on,
                 theme,
-                when(Message::Call(Event::Open(Popup::Camera))),
+                when(Message::Call(Event::Open(Popup::Camera))).filter(|_| on || !video_full),
             )));
         }
         // While this account streams it's red, as Discord's, and a press
@@ -219,10 +227,14 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         } else if can_share {
             buttons = buttons.push(ctx.spot(controls::dock_button(
                 face(Icon::ScreenShare, false),
-                backcord_iced_kit::i18n::tr("Share your screen"),
+                if video_full {
+                    full_words
+                } else {
+                    backcord_iced_kit::i18n::tr("Share your screen")
+                },
                 false,
                 theme,
-                when(Message::Call(Event::Open(Popup::Share))),
+                when(Message::Call(Event::Open(Popup::Share))).filter(|_| !video_full),
             )));
         }
         // The limit on the cameras and streams received, lit while one is

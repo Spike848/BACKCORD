@@ -584,14 +584,20 @@ impl Api {
     }
 
     /// Starts a stage on a stage channel with a topic, as its moderator,
-    /// seen by the server's members alone (privacy level 2), telling no
-    /// one.
-    pub async fn create_stage_instance(&self, channel: &str, topic: &str) -> Result<Value> {
+    /// seen by the server's members alone (privacy level 2), and with
+    /// `notify` telling @everyone it started (`send_start_notification`,
+    /// which Mention @everyone allows).
+    pub async fn create_stage_instance(
+        &self,
+        channel: &str,
+        topic: &str,
+        notify: bool,
+    ) -> Result<Value> {
         let body = json!({
             "channel_id": channel,
             "topic": topic,
             "privacy_level": 2,
-            "send_start_notification": false,
+            "send_start_notification": notify,
         });
         self.json(with_json(
             self.request(Method::POST, "/stage-instances"),

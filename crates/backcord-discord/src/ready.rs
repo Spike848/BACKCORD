@@ -234,6 +234,11 @@ pub struct Server {
     /// Its boost level, from 0 to 3, which raises everyone's upload limit
     /// in it; see [`crate::api::upload_limit`].
     pub premium_tier: u8,
+    /// How many may be on one of its stages while someone there shows a
+    /// camera or a stream (`max_stage_video_channel_users`), which its
+    /// boosts raise; 0 while unknown.
+    #[serde(default)]
+    pub stage_video_limit: u32,
     /// Marked explicit or age-restricted as a whole (`nsfw_level` 1 or 3),
     /// which lets age-restricted commands into all its channels.
     #[serde(default)]
@@ -1905,6 +1910,11 @@ pub fn server(guild: &Value) -> Option<Server> {
         member_count: guild["member_count"].as_u64(),
         owner_id,
         premium_tier: u8::try_from(premium_tier).unwrap_or(u8::MAX),
+        stage_video_limit: guild["max_stage_video_channel_users"]
+            .as_u64()
+            .or_else(|| guild["properties"]["max_stage_video_channel_users"].as_u64())
+            .and_then(|limit| u32::try_from(limit).ok())
+            .unwrap_or_default(),
         // EXPLICIT and AGE_RESTRICTED.
         age_restricted: matches!(
             guild["nsfw_level"]
@@ -2149,6 +2159,7 @@ impl Server {
             self.owner_id = update.owner_id;
         }
         self.premium_tier = update.premium_tier;
+        self.stage_video_limit = update.stage_video_limit;
         self.age_restricted = update.age_restricted;
         self.role_icons_allowed = update.role_icons_allowed;
         self.mfa_level = update.mfa_level;

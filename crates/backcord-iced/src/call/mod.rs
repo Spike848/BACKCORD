@@ -149,6 +149,8 @@ pub struct Call {
     pub board_volume: Option<u32>,
     /// The sound whose menu a right click opened, by id.
     pub board_menu: Option<String>,
+    /// What's typed in a stage's audience search.
+    pub audience_search: String,
     pub spot: Cell<Rectangle>,
     /// The device list open in a device menu.
     pub listing: bool,

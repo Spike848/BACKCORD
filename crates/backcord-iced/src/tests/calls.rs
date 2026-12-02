@@ -1764,7 +1764,7 @@ fn a_stage_shows_its_topic_speakers_and_audience() {
     });
     assert!(crate::call::stage::voice_here(&app));
     assert!(shows(&app, "Town news"));
-    assert!(shows(&app, "Live stage"));
+    assert!(shows(&app, "Live stage · 1 speaking"));
     assert!(shows(&app, "Edit Topic") && shows(&app, "End Stage"));
     assert!(shows(&app, "Move to Audience"), "her own, as a speaker");
     assert!(shows(&app, "AUDIENCE — 2"));
@@ -1790,6 +1790,94 @@ fn a_stage_shows_its_topic_speakers_and_audience() {
     });
     assert!(shows(&app, "You're invited to speak."));
     assert!(shows(&app, "Accept") && shows(&app, "Decline"));
+}
+
+/// Over a stage's audience, the requests waiting, its search and for a
+/// moderator Allow requests to speak from @everyone, a raised hand saying
+/// how new its person is; a moderator wears the Stage Moderator mark; the
+/// channel list's card shows the live stage; Invite opens the stage's
+/// invite dialog; and the first time in an audience, Welcome to Stages!
+/// until Got it!.
+#[test]
+fn a_stages_audience_searches_counts_hands_and_welcomes() {
+    use crate::call::stage_channel::{StageEvent, update};
+    use backcord_core::backcord_discord::ready::StageInstance;
+    let (mut app, _folder) = super::server::discord_server(0, |server, _| {
+        server.voice_channels[0].stage = true;
+        server.owner_id = Some("1".into());
+        server.stages = vec![StageInstance {
+            id: "90".into(),
+            channel: "14".into(),
+            topic: "Town news".into(),
+        }];
+    });
+    let room = "discord:10:14";
+    app.client.dispatch(Action::Open(room.into()));
+    let _ = app.sync();
+    assert!(
+        shows(&app, "Live Now") && shows(&app, "Listen In"),
+        "the card"
+    );
+    let person =
+        |id: &str, name: &str, local: bool, audience: bool, hand: bool| voice::Participant {
+            id: id.into(),
+            user: name.into(),
+            person: id.into(),
+            local,
+            muted: audience,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            speaking: false,
+            connected: true,
+            problem: None,
+            streaming: false,
+            video: None,
+            avatar: None,
+            audience,
+            requested_to_speak: hand.then_some(1),
+        };
+    super::change(&mut app, |state| {
+        state.voice.room = Some(room.into());
+        state.voice.phase = voice::Phase::Connected;
+        state.voice.participants = vec![
+            person("1", "Alice", true, false, false),
+            person("2", "Bob", false, true, false),
+            person("3", "Carol", false, true, true),
+        ];
+    });
+    assert!(shows(&app, "1 request to speak pending"));
+    assert!(shows(&app, "Allow requests to speak from @everyone"));
+    assert!(shows(&app, "Member"), "Carol's raised hand, to a moderator");
+    assert!(crate::call::stage_channel::moderates(&app, "1"));
+    let alice = app.client.state().voice.participants[0].clone();
+    assert!(
+        crate::call::stage::person_marks(&app, &alice, false)
+            .iter()
+            .any(|(_, _, label)| *label == Some("Stage Moderator"))
+    );
+    let _ = update(&mut app, StageEvent::Search("bo".into()));
+    assert!(shows(&app, "Bob") && !shows(&app, "Carol"));
+    let _ = update(&mut app, StageEvent::Search("zed".into()));
+    assert!(shows(&app, "No audience members matching \"zed\""));
+    let _ = update(&mut app, StageEvent::Search(String::new()));
+
+    let _ = update(&mut app, StageEvent::InviteFriends);
+    let _ = app.sync();
+    assert!(shows(&app, "Invite friends to Stage"));
+    assert!(shows(&app, "Or, send a Stage invite link to a friend"));
+    app.client.dispatch(Action::CloseInvite);
+
+    // In the audience for the first time.
+    super::change(&mut app, |state| {
+        state.voice.participants[0].audience = true;
+    });
+    assert!(shows(&app, "Welcome to Stages!"));
+    interact(&mut app, |ui| {
+        ui.click("Got it!").expect("Got it!");
+    });
+    assert!(app.layout.stage_welcomed);
+    assert!(!shows(&app, "Welcome to Stages!"));
 }
 
 /// In a call, the account's card holds the call's dock over the account's

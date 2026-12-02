@@ -831,9 +831,17 @@ impl<'a> View<'a> {
         } else {
             format!("#{}", invite.channel)
         };
+        // A stage's, as Discord's: "Invite friends to Stage".
+        let stage = self.cx.state.rooms.iter().any(|room| {
+            room.id == invite.room && room.mark.kind == backcord_core::chat::MarkKind::Stage
+        });
         let mut body = vec![
             self.cx.look.dialog_head(
-                format!("{} {}", tr("Invite friends to"), invite.server),
+                if stage {
+                    tr("Invite friends to Stage").to_owned()
+                } else {
+                    format!("{} {}", tr("Invite friends to"), invite.server)
+                },
                 message(Event::CloseInvite),
             ),
             form::note(theme, format!("{} {place}", tr("Recipients will land in"))),
@@ -891,12 +899,16 @@ impl<'a> View<'a> {
             .into(),
         );
         body.extend([
-            text(tr("Or, send a server invite link to a friend"))
-                .size(16)
-                .font(backcord_iced_kit::fonts::BOLD)
-                .color(theme.text)
-                .width(Length::Fill)
-                .into(),
+            text(if stage {
+                tr("Or, send a Stage invite link to a friend")
+            } else {
+                tr("Or, send a server invite link to a friend")
+            })
+            .size(16)
+            .font(backcord_iced_kit::fonts::BOLD)
+            .color(theme.text)
+            .width(Length::Fill)
+            .into(),
             self.link_box(invite, choice),
         ]);
         if let Some(error) = &invite.error {

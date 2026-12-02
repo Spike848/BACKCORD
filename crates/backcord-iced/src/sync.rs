@@ -173,6 +173,15 @@ impl App {
                 self.client.app.voice_status_offered(),
             ));
         }
+        // A stage channel's live stage, for its card.
+        for row in &mut side {
+            if let crate::sidebar::SideRow::Room(room) = row
+                && room.voice
+                && !room.direct
+            {
+                room.stage = self.client.app.live_stage(&room.id);
+            }
+        }
         if self.sidebar.rows != side {
             self.sidebar.rows = side;
         }

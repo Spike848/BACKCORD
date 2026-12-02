@@ -407,7 +407,7 @@
 // Server Boosts and gifts, and stages with their controls
 // (/_control/devices, /account-changes, /account-state, /totp-code,
 // /linked-state, /boost-state, /gift-state, /stage, /stage-audience,
-// /stage-invite, /stage-changes), are described at "Account security",
+// /stage-invite, /stage-changes, /stage-starts), are described at "Account security",
 // "Connections and authorized apps", "Server Boosts and gifts" and "Stages"
 // below.
 // A gateway session whose connection drops resumes with op 6, getting the
@@ -3091,6 +3091,8 @@ function guild() {
     mfa_level: mfa.on ? 1 : 0,
     nsfw_level: 0,
     premium_tier: serverSettings.premium_tier,
+    // Who may be on a stage while video shows there, which boosts raise.
+    max_stage_video_channel_users: [50, 50, 150, 300][Math.min(serverSettings.premium_tier, 3)],
     premium_features: {
       features: [], additional_emoji_slots: extraEmojiSlots(), additional_sticker_slots: 0, additional_sound_slots: 0,
     },
@@ -4329,11 +4331,14 @@ function inventory(req: Request, method: string, path: string): Promise<Response
 // with {"user": "<id>", "hand": true} puts someone in Town Hall's audience,
 // their hand up or not; POST /_control/stage-invite invites Alice to speak,
 // as a moderator would. GET /_control/stage-changes lists each voice state
-// PATCH, oldest first, with its user (@me for her own) and body.
+// PATCH, oldest first, with its user (@me for her own) and body. A start's
+// `send_start_notification` (telling @everyone) needs Mention @everyone too;
+// GET /_control/stage-starts lists each start's body.
 const TOWN_HALL = "1400000000000000107";
 let stageMade = false;
 const stageInstances = new Map<string, { id: string; guild_id: string; channel_id: string; topic: string; privacy_level: number; invite_code: null; discoverable_disabled: boolean; guild_scheduled_event_id: null }>();
 const stageChanges: { user: string; body: unknown }[] = [];
+const stageStarts: unknown[] = [];
 let stageIds = 0;
 
 /** Whether Alice moderates Town Hall: Manage Channels, Mute Members and Move Members. */
@@ -4349,6 +4354,7 @@ async function stages(req: Request, method: string, path: string): Promise<Respo
     const sent = await body();
     if (sent.channel_id !== TOWN_HALL || !stageMade) return notFound("Unknown Channel", 10003);
     if (!aliceModerates()) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    if (sent.send_start_notification === true && !aliceMay(17)) return json({ message: "Missing Permissions", code: 50013 }, 403);
     const topic = String(sent.topic ?? "");
     if (topic.length < 1 || topic.length > 120) return fieldError("topic", "BASE_TYPE_BAD_LENGTH", "Must be between 1 and 120 in length.");
     if (stageInstances.has(TOWN_HALL)) return json({ message: "Stage already has an instance", code: 150006 }, 400);
@@ -4357,6 +4363,7 @@ async function stages(req: Request, method: string, path: string): Promise<Respo
       privacy_level: Number(sent.privacy_level ?? 2), invite_code: null, discoverable_disabled: false, guild_scheduled_event_id: null,
     };
     stageInstances.set(TOWN_HALL, stage);
+    stageStarts.push(sent);
     dispatch("STAGE_INSTANCE_CREATE", stage);
     return json(stage);
   }
@@ -11602,6 +11609,7 @@ const server = Bun.serve<SocketData>({
       return new Response("Alice is invited to speak\n");
     }
     if (path === "/_control/stage-changes") return Response.json(stageChanges);
+    if (path === "/_control/stage-starts") return Response.json(stageStarts);
     if (path === "/_control/devices") return Response.json(authSessions.map((session) => session.id_hash));
     if (path === "/_control/account-changes") return Response.json(accountChanges);
     if (path === "/_control/linked-state") return Response.json({ connections, tokens: oauthTokens.map((token) => token.id) });

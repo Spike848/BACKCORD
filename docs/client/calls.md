@@ -122,7 +122,11 @@ The call's views and what they do are in `call/`.
   its topic, or that nobody started it, and what this account may do there,
   its topic's field written in place; the tiles are its speakers, and a row
   under them its audience, raised hands first, with Invite to Speak, then
-  the other speakers' Move to Audience, for a moderator. The stage's size
+  the other speakers' Move to Audience, for a moderator. Over that row its
+  count, the requests to speak waiting, Search audience (`Call::audience_search`)
+  and a moderator's Allow requests to speak from @everyone; the first time
+  in an audience, Welcome to Stages! in its place until Got it!
+  (`stage_welcomed` in `layout.json`). The stage's size
   leaves them their room (`stage_channel::height`). See
   [stages](../discord/voice.md#stages).
 - The controls under the stage, in this order: mute and

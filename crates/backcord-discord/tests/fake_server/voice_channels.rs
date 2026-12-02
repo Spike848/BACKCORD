@@ -398,7 +398,8 @@ async fn knows_when_voice_channels_calls_started() {
 }
 
 /// A stage, as Discord's client runs one: joining puts Alice in the
-/// audience; as its moderator she starts it with a topic, which
+/// audience; as its moderator she starts it with a topic, telling
+/// @everyone, which
 /// STAGE_INSTANCE_CREATE tells, becoming a speaker; she edits and ends it;
 /// someone in the audience raises a hand, she invites them, and moves them
 /// back; invited herself, she says yes or no.
@@ -435,12 +436,20 @@ async fn runs_a_stage() {
     })
     .await;
 
-    discord.start_stage(guild, hall, "Town news").await.unwrap();
+    discord
+        .start_stage(guild, hall, "Town news", true)
+        .await
+        .unwrap();
     let snapshot = snapshot_where(discord, |snapshot| {
         mine(snapshot).is_some_and(|me| !me.suppressed) && snapshot.servers[0].stage(hall).is_some()
     })
     .await;
     assert_eq!(snapshot.servers[0].stage(hall).unwrap().topic, "Town news");
+    // Telling @everyone, which her Mention @everyone allows.
+    let starts: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/stage-starts", "")).unwrap();
+    assert_eq!(starts[0]["send_start_notification"], true);
+    assert_eq!(snapshot.servers[0].stage_video_limit, 50);
     discord.edit_stage_topic(hall, "Questions").await.unwrap();
     snapshot_where(discord, |snapshot| {
         snapshot.servers[0]

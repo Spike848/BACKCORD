@@ -492,17 +492,47 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
 - **Moderators**, with Manage Channels, Mute Members and Move Members on the
   stage: Start Stage while nobody started it, its topic (1 to 120
   characters) written in place over the tiles, which `POST /stage-instances`
-  starts, seen by the server alone and telling nobody, and then makes them
+  starts, seen by the server alone, with Notify @everyone for one who may
+  mention @everyone (`send_start_notification`, off unless ticked), and then makes them
   a speaker; Edit Topic (`PATCH /stage-instances/{channel}`) and End Stage
   (`DELETE`); in the audience, Become a Speaker. Under the tiles each of the
   audience has Invite to Speak and each other speaker Move to Audience,
   `PATCH /guilds/{id}/voice-states/{user}` with `suppress` false or true:
   Discord marks an invitation with a request's time until it's answered.
+  Over the audience, Allow requests to speak from @everyone ticks while
+  @everyone holds Request to Speak there (the server's and the channel's
+  permissions for no role); ticking it sets @everyone's overwrite on the
+  channel, `PUT /channels/{id}/permissions/{guild}`, with Request to Speak
+  allowed or denied and the rest of it kept.
+- **Who is who.** A Stage Moderator (the three permissions above, from
+  their roles) wears a shield beside their name and on their tile. Beside a
+  raised hand, a moderator sees how new its person is, as Discord's client
+  says it: New to Discord (an account, by its id's time, made in the last
+  week), New Member (joined in the last week, by the member's
+  `joined_at`), Member with Role(s), or Member. Discord's Visitor
+  (Non-Member), for those who came from its Stage Discovery, isn't shown:
+  that's gone, and a member BACKCORD hasn't learned would look the same.
+- **The audience's row** counts its people and the requests to speak
+  waiting, and has Search audience, which keeps those whose names hold it.
+  The first time this account is in an audience, Welcome to Stages! (its
+  mic muted until invited, leaving without noise, asking to speak) takes
+  the row's place until Got it!, which the layout remembers.
+- **Invite** beside a live topic opens the invite dialog for the stage
+  channel, "Invite friends to Stage", whose link lands in it.
+- **Video.** A server lets so many be on a stage while video shows
+  there: its `max_stage_video_channel_users`, which boosts raise. With
+  more on the stage, the dock's camera and Share Your Screen don't start
+  and say "This Stage has reached its audience limit for Video Stages.",
+  as Discord's client; a camera already on may still be turned off.
+- **The soundboard** is off in the audience and while invited, "Soundboard
+  disabled when suppressed".
+- **In the channel list**, a live stage has a card under its channel: Live
+  Now, its topic, how many speak and how many are in its audience, from
+  the voice states known without joining, and Listen In, which joins it.
 - A change Discord refuses is said under the topic until dismissed; one to
   the topic, in place of its field.
 
-Not done: the stage's privacy and its `@everyone` notification, which
-Discord's start dialog offers, and stages in the channel list's card.
+Not done: choosing the stage's privacy, and its waiting music.
 
 ## DM calls
 

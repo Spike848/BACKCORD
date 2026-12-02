@@ -3715,9 +3715,17 @@ impl Discord {
 
     /// Starts a stage on `channel` of `guild` with `topic`, as its
     /// moderator, and makes this account one of its speakers, as Discord's
-    /// client does.
-    pub async fn start_stage(&self, guild: &str, channel: &str, topic: &str) -> Result<()> {
-        self.api.create_stage_instance(channel, topic).await?;
+    /// client does; `notify` tells @everyone it started.
+    pub async fn start_stage(
+        &self,
+        guild: &str,
+        channel: &str,
+        topic: &str,
+        notify: bool,
+    ) -> Result<()> {
+        self.api
+            .create_stage_instance(channel, topic, notify)
+            .await?;
         self.become_speaker(guild, channel).await
     }
 
