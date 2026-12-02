@@ -262,6 +262,7 @@ impl App {
                 Self::read_monitor_scale(id),
                 Self::read_place(id),
                 crate::web_video::placed(self),
+                crate::playback::placed(self),
             ]),
             Event::At(id, at) => {
                 // None while it's maximized, minimized or full screen: the
@@ -692,6 +693,7 @@ impl App {
         self.focus_changed(false);
         // Its web view is a window inside this one.
         crate::web_video::close(self);
+        crate::playback::hide(self);
         // The next window's timeline starts at its end: where this one was
         // read is kept for it.
         self.timeline.left_at = crate::timeline::scroll::reading(self);

@@ -52,6 +52,7 @@ fn videos_play_in_the_open_room_until_it_closes() {
         sound: true,
         muted: false,
         volume: 1.0,
+        speed: 1.0,
         error: None,
     };
     app.apply(Event::Video(Some(video("elsewhere"))));

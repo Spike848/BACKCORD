@@ -438,20 +438,7 @@ pub fn clip_viewer(app: &App) -> Option<Element<'_, Message>> {
         screen = screen.push(frame);
     }
     if let Some(error) = &video.error {
-        screen = screen.push(
-            container(
-                container(
-                    text(backcord_iced_kit::i18n::t(error))
-                        .size(14)
-                        .color(Color::WHITE),
-                )
-                .padding([0, 10])
-                .height(28)
-                .align_y(Alignment::Center)
-                .style(|_| crate::style::rounded(crate::playback::CLIP_SHADE, 6)),
-            )
-            .center(Length::Fill),
-        );
+        screen = screen.push(container(crate::playback::problem(error)).center(Length::Fill));
     } else if video.loading {
         screen = screen.push(
             container(

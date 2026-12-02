@@ -91,6 +91,9 @@ pub enum Icon {
     HeartFilled,
     SkipBack,
     SkipForward,
+    /// A video's ten seconds back and ahead.
+    Rewind,
+    SkipAhead,
     SmilePlus,
     Smile,
     Pencil,
@@ -341,6 +344,8 @@ impl Icon {
             Icon::ZoomIn => discord!("magnifying-glass-plus.svg"),
             Icon::ZoomOut => discord!("magnifying-glass-minus.svg"),
             Icon::Clips => discord!("clips.svg"),
+            Icon::Rewind => discord!("skip-backward.svg"),
+            Icon::SkipAhead => discord!("skip-forward.svg"),
             _ => return None,
         })
     }
@@ -393,8 +398,8 @@ impl Icon {
             Icon::Brand(brand) => brand.svg(),
             Icon::Heart => icon!("heart.svg"),
             Icon::HeartFilled => icon!("heart-filled.svg"),
-            Icon::SkipBack => icon!("skip-back.svg"),
-            Icon::SkipForward => icon!("skip-forward.svg"),
+            Icon::SkipBack | Icon::Rewind => icon!("skip-back.svg"),
+            Icon::SkipForward | Icon::SkipAhead => icon!("skip-forward.svg"),
             Icon::History => icon!("history.svg"),
             Icon::File => icon!("file.svg"),
             Icon::Download => icon!("download.svg"),

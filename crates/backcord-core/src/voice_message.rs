@@ -440,7 +440,7 @@ fn louder(frames: &[[f32; 2]], gain: f32, samples: &mut Vec<i16>) {
 /// where it best continues the one before, so a voice doesn't warble. At
 /// the normal speed each window continues the last exactly, and the sound
 /// comes out as it went in.
-struct Tempo {
+pub(crate) struct Tempo {
     /// Sound still needed, from where the oldest window may start.
     input: Vec<[f32; 2]>,
     /// Where the next window is taken from, around, in `input`.
@@ -455,7 +455,7 @@ struct Tempo {
 }
 
 impl Tempo {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             input: Vec::new(),
             next: 0.0,
@@ -469,7 +469,7 @@ impl Tempo {
 
     /// Takes interleaved stereo sound and adds to `output` what plays at
     /// `speed`; returns how many frames of the sound that stands for.
-    fn run(&mut self, sound: &[f32], speed: f32, output: &mut Vec<[f32; 2]>) -> f64 {
+    pub(crate) fn run(&mut self, sound: &[f32], speed: f32, output: &mut Vec<[f32; 2]>) -> f64 {
         self.input
             .extend(sound.chunks_exact(2).map(|frame| [frame[0], frame[1]]));
         let mut through = 0.0;

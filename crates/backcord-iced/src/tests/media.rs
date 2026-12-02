@@ -652,6 +652,7 @@ fn a_video_full_screen(app: &mut crate::app::App) {
             sound: true,
             muted: false,
             volume: 0.5,
+            speed: 1.0,
             error: None,
         });
     });
@@ -693,6 +694,39 @@ fn a_video_full_screen_plays_pauses_and_moves_five_seconds_from_the_keys() {
     assert_eq!(video_commands(&mut app), [VideoCommand::Seek(5_000)]);
     press(&mut app, key::Named::Escape);
     assert!(!app.playback.clip_full, "back in its cell");
+}
+
+#[test]
+fn a_videos_buttons_move_ten_seconds_and_change_its_speed() {
+    use crate::playback::{Clip, clip_event};
+    use backcord_core::chat::VideoCommand;
+    let (mut app, _folder) = preview();
+    a_video_full_screen(&mut app);
+    assert!(shows(&app, "1x"), "the speed shows on its bar");
+    app.playback.clip_time = Some(5_000);
+    let _ = clip_event(&mut app, Clip::Skip(10_000));
+    assert_eq!(video_commands(&mut app), [VideoCommand::Seek(15_000)]);
+    let _ = clip_event(&mut app, Clip::Skip(-10_000));
+    assert_eq!(video_commands(&mut app), [VideoCommand::Seek(0)]);
+    let _ = clip_event(&mut app, Clip::Skip(60_000));
+    assert_eq!(video_commands(&mut app), [VideoCommand::Seek(40_000)]);
+    let _ = clip_event(&mut app, Clip::Speed);
+    assert_eq!(video_commands(&mut app), [VideoCommand::Speed(1.25)]);
+}
+
+#[test]
+fn a_video_pauses_when_the_window_is_minimized_and_says_so() {
+    use crate::playback::{Clip, clip_event};
+    use backcord_core::chat::VideoCommand;
+    let (mut app, _folder) = preview();
+    a_video_full_screen(&mut app);
+    let _ = clip_event(&mut app, Clip::Minimized(Some(false)));
+    assert!(video_commands(&mut app).is_empty(), "shown, it plays on");
+    let _ = clip_event(&mut app, Clip::Minimized(Some(true)));
+    assert_eq!(video_commands(&mut app), [VideoCommand::Pause]);
+    assert!(app.playback.clip_hidden);
+    let _ = clip_event(&mut app, Clip::Toggle);
+    assert!(!app.playback.clip_hidden, "playing again, the notice goes");
 }
 
 #[test]

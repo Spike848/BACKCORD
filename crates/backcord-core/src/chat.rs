@@ -2410,6 +2410,8 @@ pub enum VideoCommand {
     /// Play it this loud, from 0 to 1 as the slider stands, unmuted; 0
     /// mutes it, keeping the level it had.
     Volume(f32),
+    /// Play it this many times as fast.
+    Speed(f32),
     Stop,
 }
 
@@ -2436,7 +2438,10 @@ pub struct Video {
     pub muted: bool,
     /// How loud it plays unmuted, from 0 to 1 as the slider stands.
     pub volume: f32,
-    /// Why it stopped, for the person.
+    /// How many times as fast it plays.
+    pub speed: f32,
+    /// Why it stopped, for the person: a title, and on the line under it
+    /// why, when that's known.
     pub error: Option<String>,
 }
 

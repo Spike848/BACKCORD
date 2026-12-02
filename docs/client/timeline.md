@@ -97,8 +97,13 @@ app's answer, the person who used the command opens their card, and a
 slash command, where one may write, is written in the composer
 (`Action::SlashQuery`) with the keys there.
 
-- Pictures (`media.rs`): one shows at its own size, several as square
-  tiles two to a row, scaled down to the room there is. A picture's corners are 4 px round. A moving picture the star
+- Pictures (`media.rs`): one shows at its own size, several in Discord's
+  mosaic (`media::mosaic`), 550 px wide and scaled down to the room there
+  is: two side by side, three as one large on the left and two on its
+  right, four two by two, and more in rows of three under a row of one
+  (full width) or two for what's left over, as 5 (2 + 3), 7 (1 + 3 + 3)
+  or 10 (1 + 3 + 3 + 3); each cut to its box about its middle. A link
+  preview's pictures lie the same way. A picture's corners are 4 px round. A moving picture the star
   could favourite wears a "GIF" badge in its top left while it isn't
   playing (Appearance's animations off, or the window not in front) and isn't
   pointed at, covered or loading, as Discord's does, the star taking its place
@@ -196,7 +201,11 @@ slash command, where one may write, is written in the composer
   plays in its cell, its frames coming through the stream worker's shared
   mapping as a watched stream's do (`video::Sources::clip`). While the
   pointer is on it, or it's paused, a bar along its foot plays or pauses
-  it, shows its time, moves through it and mutes it; a volume slider rises
+  it, goes back or ahead 10 seconds (Discord's SkipBackward and
+  SkipForward icons), shows its time, moves through it, changes its speed
+  (the "1x" button, "Playback speed", through 1.25x, 1.5x, 2x, 0.5x and
+  0.75x) and mutes it, what doesn't fit a narrow cell left out (the speed
+  first, then rewind and skip, then the time); a volume slider rises
   over the mute button under the pointer, the wheel over either turning it
   5 % a step (a touchpad by the part of a step it moved, a turn sideways
   not at all), and the last button shows it full screen in the viewer
@@ -204,7 +213,12 @@ slash command, where one may write, is written in the composer
   same bar below, its frames made at the viewer's size. Full screen it
   takes the keys (`playback::clip_key`): Space plays or pauses, Left and
   Right move five seconds, Escape brings it back; a right click on it
-  opens the video's rows of the menu alone.
+  opens the video's rows of the menu alone. The window minimized (asked
+  after it moves or resizes, `playback::placed`) or closed to the tray
+  pauses it, and "Video paused because the window is not visible" shows
+  over it until it plays again. A video that can't play shows why in a
+  box over its poster (`playback::problem`, also full screen): Discord's
+  title, and under it the reason when known.
 - Stickers show at 160 px, playing if they move (Lottie ones as the core
   renders them).
 - Custom emoji are pictures in the text's line, larger when the message is

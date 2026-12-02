@@ -2,7 +2,7 @@
 //! box (at its own size, cut to cover a tile, or fitted within), on its
 //! ground while it comes, playing while it moves, blurred under a spoiler's
 //! cover until revealed; and the gallery that lays a message's pictures out
-//! (one at its own size, several as square tiles two to a row).
+//! (one at its own size, several in Discord's mosaic).
 //! Attachments, galleries, embeds' pictures, cards' thumbnails and stickers
 //! all show through it.
 
@@ -16,8 +16,8 @@ use iced::{
 
 use crate::{app::Message, fonts::BOLD, style::rounded, widgets::Pic};
 
-/// A gallery's square tiles and the gap between them, as Discord's client
-/// lays out several pictures.
+/// A gallery's two-across tiles (half its width) and the gap between
+/// them, as Discord's client lays out several pictures.
 pub const TILE: f32 = 273.0;
 pub const TILE_GAP: f32 = 4.0;
 /// A spoiler's blur: the picture averaged down to this many pixels across,
@@ -93,8 +93,8 @@ pub struct Gallery {
 
 impl Gallery {
     /// The pictures of `attachments` placed at `placement` (those with a
-    /// preview, coming, or a video): one at its own size, several as square
-    /// tiles two to a row; scaled to be at most `room` wide.
+    /// preview, coming, or a video): one at its own size, several in
+    /// Discord's mosaic ([`mosaic`]); scaled to be at most `room` wide.
     pub fn of(attachments: &[Attachment], placement: Placement, room: f32) -> Self {
         let pictures: Vec<(usize, &Attachment)> = attachments
             .iter()
@@ -108,19 +108,12 @@ impl Gallery {
                 (vec![(*index, Rectangle::with_size(size))], size)
             }
             _ => {
+                let (boxes, size) = mosaic(pictures.len());
                 let cells = pictures
                     .iter()
-                    .enumerate()
-                    .map(|(place, (index, _))| {
-                        let at = iced::Point::new(
-                            (place % 2) as f32 * (TILE + TILE_GAP),
-                            (place / 2) as f32 * (TILE + TILE_GAP),
-                        );
-                        (*index, Rectangle::new(at, Size::new(TILE, TILE)))
-                    })
+                    .map(|(index, _)| *index)
+                    .zip(boxes)
                     .collect();
-                let rows = pictures.len().div_ceil(2) as f32;
-                let size = Size::new(2.0 * TILE + TILE_GAP, rows * TILE + (rows - 1.0) * TILE_GAP);
                 (cells, size)
             }
         };
@@ -156,6 +149,63 @@ impl Gallery {
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
     }
+}
+
+/// Where each of `count` pictures (two or more) goes, in order, as
+/// Discord lays them out, 550 px wide: two side by side; three as one
+/// large on the left and two on its right; four two by two; more in rows
+/// of three under a row of one (a wide one) or two for what's left over.
+/// Each is cut to its box about its middle.
+pub fn mosaic(count: usize) -> (Vec<Rectangle>, Size) {
+    let width = 2.0 * TILE + TILE_GAP;
+    if count == 3 {
+        let small = ((width - 2.0 * TILE_GAP) / 3.0).floor();
+        let large = width - TILE_GAP - small;
+        let height = 2.0 * small + TILE_GAP;
+        let right = large + TILE_GAP;
+        return (
+            vec![
+                Rectangle::new(iced::Point::ORIGIN, Size::new(large, height)),
+                Rectangle::new(iced::Point::new(right, 0.0), Size::new(small, small)),
+                Rectangle::new(
+                    iced::Point::new(right, small + TILE_GAP),
+                    Size::new(small, small),
+                ),
+            ],
+            Size::new(width, height),
+        );
+    }
+    let mut rows = match (count, count % 3) {
+        (2, _) => vec![2],
+        (4, _) => vec![2, 2],
+        (_, 1) => vec![1],
+        (_, 2) => vec![2],
+        _ => Vec::new(),
+    };
+    if count > 4 {
+        rows.extend(std::iter::repeat_n(3, count / 3));
+    }
+    let mut cells = Vec::with_capacity(count);
+    let mut y = 0.0;
+    for across in rows {
+        // Whole pixels, the last box taking what's over.
+        let pitch = (width + TILE_GAP) / across as f32;
+        let height = if across == 1 {
+            TILE
+        } else {
+            (pitch - TILE_GAP).round()
+        };
+        for place in 0..across {
+            let x = (place as f32 * pitch).round();
+            let end = ((place + 1) as f32 * pitch - TILE_GAP).round();
+            cells.push(Rectangle::new(
+                iced::Point::new(x, y),
+                Size::new(end - x, height),
+            ));
+        }
+        y += height + TILE_GAP;
+    }
+    (cells, Size::new(width, y - TILE_GAP))
 }
 
 /// Whether an attachment shows as a picture: a preview, one on its way, or
@@ -330,3 +380,55 @@ impl<'a> crate::ctx::Ctx<'a> {
 }
 
 impl<'a> crate::ctx::Ctx<'a> {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Discord's rows for each count, every box inside the mosaic's
+    /// 550 px and none over another.
+    #[test]
+    fn several_pictures_lie_in_discords_mosaic() {
+        let rows = |count: usize| {
+            let (cells, _) = mosaic(count);
+            let mut rows: Vec<usize> = Vec::new();
+            let mut last = None;
+            for cell in &cells {
+                if last == Some(cell.y) {
+                    *rows.last_mut().unwrap() += 1;
+                } else {
+                    rows.push(1);
+                }
+                last = Some(cell.y);
+            }
+            rows
+        };
+        assert_eq!(rows(2), [2]);
+        assert_eq!(rows(4), [2, 2]);
+        assert_eq!(rows(5), [2, 3]);
+        assert_eq!(rows(6), [3, 3]);
+        assert_eq!(rows(7), [1, 3, 3]);
+        assert_eq!(rows(8), [2, 3, 3]);
+        assert_eq!(rows(9), [3, 3, 3]);
+        assert_eq!(rows(10), [1, 3, 3, 3]);
+        // Three: one large on the left, two on its right, as tall together.
+        let (three, size) = mosaic(3);
+        assert_eq!(three[0].height, size.height);
+        assert_eq!(three[1].x, three[2].x);
+        assert!(three[0].width > three[1].width * 1.5);
+        for count in 2..=10 {
+            let (cells, size) = mosaic(count);
+            assert_eq!(cells.len(), count);
+            assert_eq!(size.width, 2.0 * TILE + TILE_GAP);
+            for (at, cell) in cells.iter().enumerate() {
+                assert!(cell.x + cell.width <= size.width && cell.y + cell.height <= size.height);
+                for other in &cells[at + 1..] {
+                    assert!(
+                        cell.intersection(other).is_none(),
+                        "{count}: {cell:?} {other:?}"
+                    );
+                }
+            }
+        }
+    }
+}

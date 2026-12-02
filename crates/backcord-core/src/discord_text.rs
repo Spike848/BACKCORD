@@ -479,6 +479,7 @@ impl Chat {
             sound: false,
             muted: self.video_sound.1,
             volume: self.video_sound.0,
+            speed: 1.0,
             error: None,
         };
         let found = self

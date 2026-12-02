@@ -352,6 +352,8 @@ pub enum Control {
     Pause,
     /// Move to this many milliseconds into the video.
     Seek(u64),
+    /// Play the video this many times as fast, its sound at its pitch.
+    Speed(f32),
     /// Play the video's sound into the stream of a screen BACKCORD shares,
     /// through the lanes at this path ([`crate::stream_media`]), or no more.
     Media(Option<PathBuf>),
