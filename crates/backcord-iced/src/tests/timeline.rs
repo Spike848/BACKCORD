@@ -12,8 +12,8 @@ use iced::{
 use iced_test::simulator::click;
 
 use super::{
-    at_top, centred_in_button, change, drawn, interact, long_history, numbered, present, preview,
-    right_click, scroll_up, shows, starting,
+    at_top, centred_in_button, change, drawn, interact, long_history, now_ms, numbered, present,
+    preview, right_click, scroll_up, shows, starting,
 };
 use crate::{app::Message, composer::COMPOSER};
 
@@ -390,6 +390,55 @@ fn the_unread_bar_jumps_to_the_new_divider_out_of_view() {
     assert!(present(&app, "Message number 10"), "the view went to it");
     assert!(present(&app, "NEW"));
     assert!(app.timeline.from_end > 0.0);
+}
+
+/// A timestamp reads as it does now, whatever it read as the message came,
+/// and keeps the minute's clock going while it counts; a command's mention
+/// writes the command in the composer when clicked.
+#[test]
+fn a_timestamp_reads_now_and_a_commands_mention_writes_it() {
+    use backcord_core::mention::{Mentioned, Target};
+    let (mut app, _folder) = preview();
+    let soon = i64::try_from(now_ms() / 1000).unwrap() + 5 * 60 + 20;
+    change(&mut app, |state| {
+        let mut message = (**state.messages.last().expect("a message")).clone();
+        message.id = "timed".into();
+        message.item = "timed".into();
+        message.body = "Run /help by then".into();
+        message.formatted = true;
+        message.reply = None;
+        message.notice = None;
+        message.mentions = vec![
+            Mentioned {
+                text: "/help".into(),
+                target: Target::Command("help".into()),
+                color: None,
+                at: vec![4],
+            },
+            Mentioned {
+                text: "then".into(),
+                target: Target::Time {
+                    seconds: soon,
+                    style: 'R',
+                },
+                color: None,
+                at: vec![13],
+            },
+        ];
+        let mut messages = (*state.messages).clone();
+        messages.push(Arc::new(message));
+        state.messages = Arc::new(messages);
+    });
+    assert!(
+        shows(&app, "Run /help by in 5 minutes"),
+        "the time as it reads now"
+    );
+    assert!(app.timeline.clocks.relative, "it counts down each minute");
+    let _ = app.update(Message::Link(
+        backcord_core::mention::link(&Target::Command("help".into())),
+        iced::Point::ORIGIN,
+    ));
+    assert_eq!(app.composer.draft.text(), "/help");
 }
 
 #[test]

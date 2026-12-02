@@ -2246,6 +2246,17 @@ impl Names {
                 MentionTarget::Role(id.to_owned())
             } else if let Some(id) = tag.strip_prefix("@!").or_else(|| tag.strip_prefix('@')) {
                 MentionTarget::User(id.to_owned())
+            } else if let Some(time) = tag.strip_prefix("t:") {
+                let (seconds, style) = time.split_once(':').unwrap_or((time, "f"));
+                let (Ok(seconds), Some(style)) = (seconds.parse(), style.chars().next()) else {
+                    return;
+                };
+                MentionTarget::Time { seconds, style }
+            } else if let Some(command) = tag.strip_prefix('/') {
+                let Some((name, _)) = command.rsplit_once(':') else {
+                    return;
+                };
+                MentionTarget::Command(name.trim().to_owned())
             } else if let Some(sound) = soundmoji(tag) {
                 MentionTarget::Sound(sound.to_owned())
             } else if let Some(id) = tag.strip_prefix('#') {
@@ -2416,6 +2427,11 @@ pub enum MentionTarget {
     Everyone,
     /// A soundboard sound, by id, as Soundmoji.
     Sound(String),
+    /// A `<t:SECONDS:STYLE>` timestamp, its style `f` when it names none.
+    Time { seconds: i64, style: char },
+    /// An app's slash command, `</name:id>`, by its name with any
+    /// subcommand, such as `role add`.
+    Command(String),
 }
 
 /// `text` with Markdown's punctuation escaped by backslashes.
@@ -2512,9 +2528,10 @@ pub fn set_timestamp_format(format: TimestampFormat) {
 /// client shows each style, here with dates day first on a 24-hour clock:
 /// `t` 14:05, `T` 14:05:09, `d` 06/10/2026, `D` 6 October 2026, `f` (and no
 /// style) 6 October 2026 14:05, `F` Tuesday, 6 October 2026 14:05, `s`
-/// 06/10/2026 14:05, `S` 06/10/2026 14:05:09, `R` 3 hours ago. Messages
-/// render once, so `R` says how long ago it was when the message arrived.
-fn timestamp(seconds: i64, style: Option<&str>) -> String {
+/// 06/10/2026 14:05, `S` 06/10/2026 14:05:09, `R` 3 hours ago. A
+/// message's text renders once, but the window writes its timestamps again
+/// as it lays the text out, and its `R` ones each minute.
+pub fn timestamp(seconds: i64, style: Option<&str>) -> String {
     let format = *TIMESTAMP_FORMAT
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -3503,6 +3520,29 @@ mod tests {
                     mention("@everyone", MentionTarget::Everyone, &[12, 23]),
                 ]
             )
+        );
+        // A timestamp and an app's command are mentions too, which the
+        // window draws on a pill: the time with its full date over it, the
+        // command written in the composer when clicked.
+        let (rendered, found) =
+            names.render_mentions(None, "<t:1791295500:R> then </role add:77> <t:1791295500>");
+        assert_eq!(
+            found.iter().map(|found| &found.target).collect::<Vec<_>>(),
+            [
+                &MentionTarget::Time {
+                    seconds: 1_791_295_500,
+                    style: 'R'
+                },
+                &MentionTarget::Command("role add".into()),
+                &MentionTarget::Time {
+                    seconds: 1_791_295_500,
+                    style: 'f'
+                },
+            ]
+        );
+        assert_eq!(
+            &rendered[found[1].at[0]..],
+            "/role add ".to_owned() + &found[2].text
         );
         names.learn_member("10", &json!({"user_id": "2", "roles": ["30"]}));
         names.learn_member("10", &json!({"user_id": "3", "roles": ["31"]}));

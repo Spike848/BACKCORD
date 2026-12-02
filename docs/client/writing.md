@@ -11,7 +11,11 @@ clock Settings chose, Discord disconnected) when it can't, and in a build
 with Matrix whether the room is end-to-end encrypted (with a lock if it
 is; an unencrypted Matrix room is read only). The field writes the core's
 draft for the open room, which
-also tells the room this account is typing; its outline lightens while
+also tells the room this account is typing, and which is kept across
+restarts: Matrix's in the session store, Discord's in
+`discord-drafts.json` beside the account, encrypted for the login as
+its cached messages are, written a second after typing rests and
+cleared once the message is sent; its outline lightens while
 it has the keys. Enter sends, Shift+Enter breaks the line, Up in an
 empty composer edits the last message of one's own, Ctrl+E opens the
 emoji picker, Ctrl+G the GIFs, Ctrl+Shift+V pastes the clipboard's text

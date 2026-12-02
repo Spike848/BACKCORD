@@ -66,6 +66,23 @@ fn pilled(link: &str) -> bool {
     link.starts_with("backcord:user/")
         || link.starts_with("backcord:role/")
         || link == "backcord:everyone"
+        || link.starts_with("backcord:command/")
+}
+
+/// Whether a link is a Discord timestamp's, drawn on a grey pill with its
+/// full date over it.
+pub fn timed(link: &str) -> bool {
+    link.starts_with("backcord:time/")
+}
+
+/// What shows over a link under the pointer: a timestamp's full date.
+pub fn link_title(link: &str) -> Option<String> {
+    match backcord_core::mention::target(link)? {
+        backcord_core::mention::Target::Time { seconds, .. } => {
+            Some(backcord_core::clock::timestamp(seconds, 'F'))
+        }
+        _ => None,
+    }
 }
 
 /// Marks the words `words` found in `body`, as a search's results do:
@@ -947,6 +964,20 @@ impl<'c> crate::ctx::Ctx<'c> {
                 .background(theme.sunken)
                 .border(crate::style::round(3));
         }
+        if run.link.as_deref().is_some_and(timed) {
+            // In the text's ink, on a faint pill of it, as Discord's client
+            // draws a timestamp.
+            return piece
+                .color(ink)
+                .background(Color { a: 0.1, ..ink })
+                .border(crate::style::round(3))
+                .padding(Padding {
+                    top: -1.5,
+                    bottom: -1.5,
+                    left: 2.0,
+                    right: 2.0,
+                });
+        }
         if let Some(rgb) = run.color {
             let color = crate::style::hex(rgb);
             piece = piece.color(color);
@@ -1076,6 +1107,7 @@ impl<'c> crate::ctx::Ctx<'c> {
                     theme.selection,
                 )
                 .spot(self.link_spot)
+                .titles(link_title, theme.tooltip, theme.text)
                 .link_menu(|link| Message::Timeline(crate::timeline::Event::RowLink(link)));
             let shown: Element<'c, Message> = if part.shape == Shape::Code {
                 let (ground, line) = (theme.panel, theme.line);

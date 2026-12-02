@@ -604,6 +604,8 @@ pub(super) fn rendered_with(
                 }
                 MentionTarget::Everyone => (Target::Everyone, None),
                 MentionTarget::Sound(id) => (Target::Sound(id), None),
+                MentionTarget::Time { seconds, style } => (Target::Time { seconds, style }, None),
+                MentionTarget::Command(name) => (Target::Command(name), None),
             };
             Mentioned {
                 text: mention.text,
@@ -954,6 +956,7 @@ pub(super) fn chat_embed(
         color: embed.color,
         provider: text(&embed.provider),
         author: text(&embed.author),
+        author_icon: embed.author_icon.clone(),
         title: text(&embed.title),
         url: text(&embed.url),
         description,
@@ -972,6 +975,7 @@ pub(super) fn chat_embed(
             })
             .collect(),
         footer: text(&embed.footer),
+        footer_icon: embed.footer_icon.clone(),
         video: embed.video,
     }
 }

@@ -81,6 +81,22 @@ pub fn render_timestamps(text: &str) -> String {
     text.to_owned()
 }
 
+/// A Discord timestamp, `<t:SECONDS:STYLE>`, as it reads now: `R` says
+/// how long from now, `F` the full date and time that shows over any.
+pub fn timestamp(seconds: i64, style: char) -> String {
+    #[cfg(feature = "discord")]
+    return backcord_discord::message::timestamp(seconds, Some(style.encode_utf8(&mut [0; 4])));
+    #[cfg(not(feature = "discord"))]
+    {
+        let _ = style;
+        chrono::DateTime::from_timestamp(seconds, 0)
+            .unwrap_or_default()
+            .with_timezone(&chrono::Local)
+            .format("%A, %-d %B %Y %H:%M")
+            .to_string()
+    }
+}
+
 /// Writes the `<t:…>` timestamps in Discord messages on a 12-hour clock from
 /// now on, or a 24-hour one, as the app's setting says, and their dates in
 /// the format [`set_date_format`] set.
