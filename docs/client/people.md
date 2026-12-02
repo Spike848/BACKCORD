@@ -100,7 +100,9 @@ member list, the DMs, and the lists still to come build on it.
   Voice, Open Call or Open Stage, which goes there; the activities with their times (on the
   floating card each with Discord's more menu: View All Activity opens the
   full profile on Activity, and one's own game's Manage Privacy opens Game
-  Activity's settings), the mutual line
+  Activity's settings; someone else's game whose presence lets others join
+  it has Ask to Join under it, which sends them a request in their DM, see
+  [Rich Presence invites](../discord/people.md#rich-presence-invites-in-chat)), the mutual line
   (which opens the full profile on its tab; in the docked card with no
   mutual friend it leads with the first three mutual servers' icons, 16 px
   and overlapping, then the servers' count), the bio cut to three lines

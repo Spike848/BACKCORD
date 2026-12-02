@@ -1097,6 +1097,46 @@ fn an_activitys_message_shows_its_card_until_it_ends() {
     assert!(!shows(&app, "Join Activity"));
 }
 
+/// A Rich Presence invite shows Discord's card: Game Invitation, the game,
+/// and Join, which says Joined once its game took the invite; one asking
+/// to be invited says Ask to Join, with no button.
+#[test]
+fn a_game_invite_shows_its_card() {
+    let (mut app, _folder) = preview();
+    let invite = |request: bool, joined: bool| {
+        move |state: &mut backcord_core::application::AppState| {
+            let mut message = (**state.messages.last().expect("a message")).clone();
+            message.id = "invite".into();
+            message.item = "invite".into();
+            message.body = String::new();
+            message.game_invite = Some(Arc::new(backcord_core::chat::GameInvite {
+                request,
+                user: "2".into(),
+                channel: "3".into(),
+                message: "4".into(),
+                application: "1400000000000000900".into(),
+                name: "Factorio".into(),
+                own: false,
+            }));
+            let mut messages = (*state.messages).clone();
+            messages.retain(|known| known.item != "invite");
+            messages.push(Arc::new(message));
+            state.messages = Arc::new(messages);
+            state.joined_games = if joined { vec!["4".into()] } else { Vec::new() };
+        }
+    };
+    change(&mut app, invite(false, false));
+    for words in ["GAME INVITATION", "Factorio"] {
+        assert!(shows(&app, words), "{words:?} shows");
+    }
+    assert!(!shows(&app, "Joined"));
+    change(&mut app, invite(false, true));
+    assert!(shows(&app, "Joined"));
+    change(&mut app, invite(true, false));
+    assert!(shows(&app, "ASK TO JOIN"));
+    assert!(!shows(&app, "GAME INVITATION"));
+}
+
 /// Changes the message reading `body` with `alter`.
 fn alter(
     app: &mut crate::app::App,

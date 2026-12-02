@@ -125,6 +125,8 @@ All your friends are here already.	Tutti i tuoi amici sono già qui.
 Allow Multiple Answers	Consenti risposte multiple
 Allow anyone to @mention this role	Consenti a tutti di menzionare questo ruolo con @
 Allow multiple windows	Consenti più finestre
+Allow discord.com to open links in BACKCORD	Consenti a discord.com di aprire i link in BACKCORD
+Open in app on discord.com's invites, templates and channels opens them here, through BACKCORD's local server, as it opens Discord's app. Games and apps on this computer reach it either way.	Apri nell'app sugli inviti, i modelli e i canali di discord.com li apre qui, tramite il server locale di BACKCORD, come aprirebbe l'app di Discord. I giochi e le app di questo computer lo raggiungono comunque.
 Allowed by the channel override for this member	Consentito dall'eccezione del canale per questo membro
 Allowed by the channel override for {}	Consentito dall'eccezione del canale per {}
 Always	Sempre
@@ -4785,6 +4787,12 @@ DISBOARD asks to slow down for a few minutes. Try again later.	DISBOARD chiede d
 Ask for a new invite!	Chiedi un nuovo invito!
 Invalid Invite	Invito non valido
 Joined	Entrato
+Game Invitation	Invito a giocare
+Ask to Join	Chiedi di unirti
+Game has ended.	La partita è terminata.
+{} is not detected	{} non è stato rilevato
+Couldn't join the game: {}	Impossibile unirsi alla partita: {}
+Couldn't ask to join: {}	Impossibile chiedere di unirsi: {}
 Resolving invite	Ricerca dell'invito
 Try sending a new invite!	Prova a inviare un nuovo invito!
 You received an invite, but...	Hai ricevuto un invito, ma...

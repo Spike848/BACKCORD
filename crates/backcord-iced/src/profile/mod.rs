@@ -129,6 +129,12 @@ pub enum Event {
         application: String,
         at: usize,
     },
+    /// Ask to Join on someone's joinable game.
+    AskToJoin {
+        user: String,
+        application: String,
+        party: Option<String>,
+    },
     /// Its View All Activity and Manage Privacy.
     AllActivity,
     ActivityPrivacy,
@@ -490,6 +496,15 @@ impl Profiles {
                 session,
                 application,
                 at,
+            }),
+            Event::AskToJoin {
+                user,
+                application,
+                party,
+            } => cx.dispatch(Action::AskToJoin {
+                user,
+                application,
+                party,
             }),
             // The profile is of the open channel's server.
             Event::RemoveRole(user, role) => {

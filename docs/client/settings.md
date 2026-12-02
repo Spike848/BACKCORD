@@ -185,8 +185,12 @@ recording. Each change is kept at once in
   and for a preset its name and Delete preset; each sound's own volume with
   its play button, a button choosing a file for it, one going back to
   Discord's, and the file it plays) and Advanced.
-  Advanced holds Enable Game Mode (see [the window](window.md)), Start when you sign in, Open Discord
-  links in BACKCORD (outside the preview), Close to tray, saying where
+  Advanced holds Enable Game Mode (see [the window](window.md)), Start when you sign in,
+  Close to tray, Allow multiple windows, Allow discord.com to open links in
+  BACKCORD (on unless turned off, kept in `layout.json` as `discord_pages`:
+  whether discord.com's Open in app reaches the [local
+  RPC](../discord/people.md#local-rpc-for-sites-and-apps); games and apps on
+  this computer reach it either way), saying where
   there's no tray, and the renderer's switch: while it differs from the
   renderer drawing, when it takes effect and Restart BACKCORD. After
   Developer Mode, the picture cache: what the pictures and previews kept

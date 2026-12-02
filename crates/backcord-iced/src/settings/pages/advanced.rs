@@ -46,6 +46,12 @@ impl<'a> Page<'a> {
                 Pref::MultipleWindows,
             ),
             self.flip(
+                backcord_iced_kit::i18n::tr("Allow discord.com to open links in BACKCORD"),
+                backcord_iced_kit::i18n::tr("Open in app on discord.com's invites, templates and channels opens them here, through BACKCORD's local server, as it opens Discord's app. Games and apps on this computer reach it either way."),
+                prefs.discord_pages.unwrap_or(true),
+                Pref::DiscordPages,
+            ),
+            self.flip(
                 backcord_iced_kit::i18n::tr("Enable Game Mode"),
                 backcord_iced_kit::i18n::tr("Reduce BACKCORD's CPU and GPU usage while a game is running: while BACKCORD isn't in front, animations hold still and the window redraws less often."),
                 prefs.game_mode.unwrap_or(true),

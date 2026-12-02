@@ -156,6 +156,9 @@ pub struct ActivityLook {
     pub user: String,
     pub session: Option<String>,
     pub application: Option<String>,
+    /// Others may join its game, in its party: Ask to Join asks.
+    pub joinable: bool,
+    pub party: Option<String>,
 }
 
 impl Look {
@@ -417,6 +420,8 @@ pub(crate) fn activity_look(activity: &Activity) -> ActivityLook {
         user: String::new(),
         session: text(&activity.session_id),
         application: text(&activity.application_id),
+        joinable: activity.joinable,
+        party: text(&activity.party_id),
     }
 }
 

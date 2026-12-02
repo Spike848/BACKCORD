@@ -101,6 +101,8 @@ pub enum Pref {
     GpuEncoding(bool),
     CloseToTray(bool),
     MultipleWindows(bool),
+    /// Allow discord.com to open links in BACKCORD.
+    DiscordPages(bool),
     DeveloperMode(bool),
     /// The bytes the pictures kept on disk may take, from
     /// `backcord_core::media_cache::BUDGETS`.
@@ -364,6 +366,11 @@ impl Settings {
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
                 cx.keep("game_mode", on);
+            }
+            Pref::DiscordPages(on) => {
+                prefs.discord_pages = Some(on);
+                cx.keep("discord_pages", on);
+                backcord_core::discord::allow_discord_pages(on);
             }
             Pref::LeaveAlone(index) => {
                 let minutes = LEAVE_ALONE.get(index).copied().unwrap_or(0);

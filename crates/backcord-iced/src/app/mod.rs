@@ -302,6 +302,7 @@ impl App {
             layout.prefs.phoenix_animations.unwrap_or(true),
         );
         backcord_core::discord::set_custom_games(&layout.prefs.game_executables);
+        backcord_core::discord::allow_discord_pages(layout.prefs.discord_pages.unwrap_or(true));
         client.share_typing = layout.prefs.share_typing.unwrap_or(false);
         backcord_core::extras::set_message_logger(layout.prefs.message_logger.unwrap_or(true));
         backcord_core::extras::set_split_long(layout.prefs.split_long_messages.unwrap_or(true));

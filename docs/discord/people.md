@@ -1401,9 +1401,11 @@ Alice.
 
 Games and tools tell Discord what they're doing through its local RPC socket
 (on Windows a named pipe), which the discord-rpc library and Discord's game
-SDK use. While the account shares its game ([game
-detection](#game-detection)), BACKCORD serves it itself, so no bridge such as
-arRPC needs to run. The macOS socket isn't served yet.
+SDK use. BACKCORD serves it itself while Discord is linked, so no bridge such
+as arRPC needs to run, whether or not the account shares its game ([game
+detection](#game-detection)): links, invites and authorizations work either
+way, and what games say shows only while it does. The macOS socket isn't
+served yet.
 
 On Windows it's the first free `\\.\pipe\discord-ipc-0` to
 `discord-ipc-9`: a pipe another program made first, such as Discord's own
@@ -1435,7 +1437,9 @@ their addresses in the activity's `metadata`. Playing, Listening, Watching
 and Competing activities show. BACKCORD copies only the fields it knows, so a
 game can't replace the custom status or claim another application.
 
-The game that set its activity last shows. When it clears it or
+While the account doesn't share its game, games still connect and set their
+activity, which shows once sharing is on again. The game that set its
+activity last shows. When it clears it or
 disconnects, the one before shows again, and once none is left, the game
 detection found. The activity lasts through reconnecting to the gateway and
 is never saved. Presence updates keep to Discord's limit, as every other
@@ -1445,7 +1449,12 @@ presence change does.
 
 Beside the socket, BACKCORD serves RPC's WebSocket on 127.0.0.1, at the first
 free port from 6463 to 6472 (`rpc/web.rs`), as Discord's client does, while
-the socket runs. Only this computer's programs reach it. A WebSocket opens
+the socket runs. Settings → Advanced → Allow discord.com to open links in
+BACKCORD (on unless turned off; `own_activity::allow_discord_pages`) lets
+discord.com's pages in: turned off, a page of Discord's is taken as any other
+page, so one without an application closes with 4000, and Open in app stays
+in the browser. A site an application names, such as Streamkit, isn't
+affected. Only this computer's programs reach it. A WebSocket opens
 with `?v=1`, `encoding=json` if any, and an application's `client_id`;
 another version closes with 4004, another encoding with 4005.
 
@@ -1506,8 +1515,42 @@ Every application, on the socket or the WebSocket, may also:
   and the game's party; it needs the game's activity to have a join secret
   (5006). CLOSE_ACTIVITY_JOIN_REQUEST is answered. SET_ACTIVITY marks the
   activity's `flags` as Discord's client does: INSTANCE for `instance`,
-  JOIN and SPECTATE for those secrets. BACKCORD doesn't redeem invites for
-  its own player yet: ACTIVITY_JOIN never comes.
+  JOIN and SPECTATE for those secrets. A game subscribed to ACTIVITY_JOIN
+  gets `{"secret": ...}` when Join is pressed on an invite to it, below;
+  the one of its application that subscribed last gets it.
+
+### Rich Presence invites in chat
+
+A message with an `activity` of type 1 (JOIN) or 5 (JOIN_REQUEST) and an
+`application` is a Rich Presence invite: `message.rs` keeps its type, the
+game's application (`application_id`, else `application.id`), its name and
+its `activity.party_id`, and the timeline shows Discord's card for it
+([timeline](../client/timeline.md)).
+
+- **Join**, on an invite to play, as Discord's client joins: the sender's
+  presence, as last seen (`sightings.rs`), names the session showing the
+  game, `GET
+  /users/{user}/sessions/{session}/activities/{application}/1?channel_id=...&message_id=...`
+  (Get Activity Secret, action type JOIN) gives its join secret, and the
+  secret goes over RPC as ACTIVITY_JOIN to the game of that application
+  running here and subscribed to it (`RpcBridge::join`). Discord's client
+  starts the game when it isn't running; BACKCORD doesn't launch games, so
+  without one the notice says "{game} is not detected" and Discord isn't
+  asked. A sender no longer playing it gives "Game has ended.", and the card
+  says Joined once the game took the secret.
+- **Ask to Join**, on someone else's game whose activity has the JOIN flag
+  (`flags` 1 << 1, `Activity::joinable`): BACKCORD opens their DM (`POST
+  /users/@me/channels`) and sends, as Discord's client does, a message with
+  `application_id` and an `activity` of type 5 naming this gateway session
+  and their party. Their game hears of it as ACTIVITY_JOIN_REQUEST and may
+  answer with an invite. A request to this account's game reaches the game
+  over RPC (above); its card has no button, and inviting back from the
+  window isn't done: the game sends the invite (SEND_ACTIVITY_JOIN_INVITE).
+
+The fake's Bob plays a joinable Factorio from `bob-session` in
+`bob-party`; `POST /_control/game-invite` has him invite Alice in their
+DM, the fake answers Get Activity Secret for it with `bob-join-secret`, and
+it keeps the `activity` of messages Alice sends.
 
 The fake's fixture game lists `https://fixture.example` and takes the token
 `fake-rpc-token` at `GET /oauth2/@me`; tests set
@@ -1586,8 +1629,8 @@ it from READY and settings updates and writes it with
 `PATCH /users/@me/settings-proto/1`, keeping the status and custom status
 [as their changes do](messages.md); it's on unless the account turned it
 off, and a newly linked account shares nothing until READY says. While it's
-off, nothing scans processes, downloads the game list or serves the RPC
-socket.
+off, nothing scans processes or downloads the game list, and what games say
+over the RPC socket, which stays served, doesn't show.
 
 Every 15 seconds (half a second against the test server, for tests) a
 blocking task lists this user's processes with

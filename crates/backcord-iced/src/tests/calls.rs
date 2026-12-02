@@ -2610,6 +2610,7 @@ fn a_tile_shows_marks_name_and_game_in_pills() {
         emoji: None,
         buttons: Default::default(),
         session_id: None,
+        joinable: false,
     };
     super::change(&mut app, |state| {
         state.voice.participants[at].video = None;

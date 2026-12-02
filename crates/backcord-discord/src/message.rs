@@ -118,6 +118,9 @@ pub struct Message {
     /// A Rich Presence invite's action type: 1 to join, 5 asking to join.
     #[serde(default)]
     pub activity: Option<u8>,
+    /// The party a Rich Presence invite is for, its `activity.party_id`.
+    #[serde(default)]
+    pub party_id: Option<String>,
     #[serde(default)]
     pub flags: u64,
     /// The client's nonce, on messages this account sent.
@@ -1011,10 +1014,18 @@ pub fn parse(value: &Value) -> Option<Message> {
     Some(Message {
         id: value["id"].as_str()?.into(),
         channel_id: value["channel_id"].as_str().unwrap_or_default().into(),
-        application_id: value["application_id"].as_str().map(str::to_owned),
+        // A Rich Presence invite names its game in `application` alone.
+        application_id: value["application_id"]
+            .as_str()
+            .or_else(|| value["application"]["id"].as_str())
+            .map(str::to_owned),
         activity: value["activity"]["type"]
             .as_u64()
             .and_then(|kind| u8::try_from(kind).ok()),
+        party_id: value["activity"]["party_id"]
+            .as_str()
+            .filter(|party| !party.is_empty())
+            .map(str::to_owned),
         flags: value["flags"].as_u64().unwrap_or_default(),
         nonce: match &value["nonce"] {
             Value::String(nonce) => Some(nonce.clone()),

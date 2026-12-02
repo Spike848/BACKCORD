@@ -175,7 +175,10 @@ pub(super) async fn connection(
         return close(socket, INVALID_ENCODING, "Invalid Encoding").await;
     }
     let client = asked.client.filter(|client| snowflake(client));
-    let from_discord = asked.origin.as_deref().is_some_and(discord_origin);
+    // Settings may keep discord.com's pages from opening links here; a
+    // site an application names, Discord's own too, still talks to it.
+    let from_discord =
+        crate::own_activity::discord_pages() && asked.origin.as_deref().is_some_and(discord_origin);
     // Discord's own pages without an application may only open what they
     // link to.
     let browser = (Access::Browser, "Discord".to_owned());
