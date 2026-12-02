@@ -77,7 +77,8 @@ pub struct Tile<'a, M> {
     /// the foot, over [`Self::ground`].
     gradient: Option<(Color, Color)>,
     content: Element<'a, M>,
-    ring: Option<Color>,
+    /// The speaking ring's colours, top and foot (one colour twice).
+    ring: Option<(Color, Color)>,
     chip: Option<Element<'a, M>>,
     top_left: Option<Element<'a, M>>,
     top_right: Vec<Element<'a, M>>,
@@ -129,7 +130,14 @@ impl<'a, M: Clone + 'a> Tile<'a, M> {
 
     /// The ring of someone speaking, in `color`.
     pub fn ring(mut self, color: Option<Color>) -> Self {
-        self.ring = color;
+        self.ring = color.map(|color| (color, color));
+        self
+    }
+
+    /// The ring of someone speaking running from `top` down to `bottom`
+    /// round the tile ([`Ring`]), and its glow in the two.
+    pub fn ring_gradient(mut self, colours: Option<(Color, Color)>) -> Self {
+        self.ring = colours;
         self
     }
 
@@ -203,28 +211,14 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
             ),
             None => tile.ground.map(Into::into),
         };
-        // Speaking, the tile glows in its ring's colour around its edge.
-        let glow = tile
+        // Speaking, the tile glows in its ring's colours around its edge.
+        let glows = tile
             .ring
-            .map(|ring| crate::style::glow_shadow(ring, width.min(height)))
+            .map(|(top, bottom)| crate::style::glows(top, bottom, width.min(height)))
             .unwrap_or_default();
         // The ring is there, unseen, while they're quiet, so what follows it
         // keeps its place as they start and stop speaking.
-        let ring = tile.ring;
-        let mut over =
-            stack![
-                container(Space::new())
-                    .width(width)
-                    .height(height)
-                    .style(move |_| container::Style {
-                        border: Border {
-                            color: ring.unwrap_or(Color::TRANSPARENT),
-                            width: if ring.is_some() { RING } else { 0.0 },
-                            radius: radius.into(),
-                        },
-                        ..Default::default()
-                    })
-            ]
+        let mut over = stack![Ring::new(RING, radius, tile.ring)]
             .width(width)
             .height(height);
         if let Some(chip) = tile.chip {
@@ -256,16 +250,6 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
                     .align_y(Alignment::End),
             );
         }
-        // The GPU renderer draws no shadow under a gradient, so a themed
-        // tile's glow goes on a plain box of its colour under it, which the
-        // gradient covers. The box is there whether they speak or not: their
-        // voice comes and goes many times a second, and a box put in and
-        // taken out each time changed the tile's shape, so everything in it
-        // was made again (its state lost) at every turn.
-        let (glow, under) = match tile.gradient {
-            Some((top, _)) => (iced::Shadow::default(), Some((top, glow))),
-            None => (glow, None),
-        };
         let face = container(stack![tile.content, Above::new(over, 0.0)])
             .id(iced::widget::Id::new(TILE))
             .width(width)
@@ -274,22 +258,29 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
             .style(move |_| container::Style {
                 background: ground,
                 border: Border::default().rounded(radius),
-                shadow: glow,
                 ..Default::default()
             });
-        let face: Element<'a, M> = match under {
-            Some((colour, glow)) => container(face)
+        // The glow goes on plain boxes under the tile, which covers them:
+        // the GPU renderer draws no shadow under a gradient, as a themed
+        // tile's ground is. One per colour of the ring, the top's lifted and
+        // the foot's lowered. They're there whether they speak or not:
+        // their voice comes and goes many times a second, and a box put in
+        // and taken out each time changed the tile's shape, so everything
+        // in it was made again (its state lost) at every turn.
+        let glow = |shadow: iced::Shadow| {
+            container(Space::new())
                 .width(width)
                 .height(height)
                 .style(move |_| container::Style {
-                    background: Some(colour.into()),
                     border: Border::default().rounded(radius),
-                    shadow: glow,
+                    shadow,
                     ..Default::default()
                 })
-                .into(),
-            None => face.into(),
         };
+        let [upper, lower] = glows;
+        let face = stack![glow(upper), glow(lower), face]
+            .width(width)
+            .height(height);
         let mut area = mouse_area(face);
         if let Some(press) = tile.on_press {
             area = area.on_press(press);
@@ -309,6 +300,139 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
         }
         let over = stack(tile.hovered).width(width).height(height);
         Hover::new(area, over).kept(tile.hover_kept).into()
+    }
+}
+
+/// A speaking ring `width` px wide over the edge of what it's stacked on,
+/// its corners `radius` round, filling it: one colour, or running from a
+/// top colour down to a foot one. Iced's borders are one colour, so a
+/// gradient ring is drawn as its straight sides filled with the gradient
+/// and its rounded top and foot in thin bands, each cut to its height and
+/// in the colour there. Quiet (no colours) it draws nothing but keeps its
+/// place. It takes no event.
+pub struct Ring {
+    width: f32,
+    radius: f32,
+    colours: Option<(Color, Color)>,
+}
+
+impl Ring {
+    pub fn new(width: f32, radius: f32, colours: Option<(Color, Color)>) -> Self {
+        Self {
+            width,
+            radius,
+            colours,
+        }
+    }
+}
+
+/// The height of the bands a gradient ring's rounded ends are drawn in.
+const BAND: f32 = 3.0;
+
+impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut iced::advanced::widget::Tree,
+        _renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::Node::new(limits.max())
+    }
+
+    fn draw(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::advanced::mouse::Cursor,
+        _viewport: &iced::Rectangle,
+    ) {
+        use iced::advanced::{Renderer as _, renderer::Quad};
+        let Some((top, bottom)) = self.colours else {
+            return;
+        };
+        let bounds = layout.bounds();
+        let ring = |renderer: &mut iced::Renderer, color: Color| {
+            renderer.fill_quad(
+                Quad {
+                    bounds,
+                    border: Border {
+                        color,
+                        width: self.width,
+                        radius: self.radius.into(),
+                    },
+                    ..Default::default()
+                },
+                Color::TRANSPARENT,
+            );
+        };
+        if top == bottom {
+            ring(renderer, top);
+            return;
+        }
+        // The colour `y` px down.
+        let at = |y: f32| {
+            let t = ((y - bounds.y) / bounds.height).clamp(0.0, 1.0);
+            let mix = |a: f32, b: f32| a + (b - a) * t;
+            Color {
+                r: mix(top.r, bottom.r),
+                g: mix(top.g, bottom.g),
+                b: mix(top.b, bottom.b),
+                a: mix(top.a, bottom.a),
+            }
+        };
+        let end = self
+            .radius
+            .min(bounds.width / 2.0)
+            .min(bounds.height / 2.0)
+            .max(self.width.min(bounds.height / 2.0));
+        let bands = (end / BAND).ceil().max(1.0);
+        let step = end / bands;
+        for from in [bounds.y, bounds.y + bounds.height - end] {
+            for band in 0..bands as u32 {
+                let y = from + band as f32 * step;
+                let cut = iced::Rectangle {
+                    y,
+                    height: step,
+                    ..bounds
+                };
+                renderer.with_layer(cut, |renderer| ring(renderer, at(y + step / 2.0)));
+            }
+        }
+        let side = bounds.height - 2.0 * end;
+        if side > 0.0 {
+            let (y, upper, lower) = (
+                bounds.y + end,
+                at(bounds.y + end),
+                at(bounds.y + bounds.height - end),
+            );
+            for x in [bounds.x, bounds.x + bounds.width - self.width] {
+                crate::widgets::gradient_quad(
+                    renderer,
+                    iced::Rectangle {
+                        x,
+                        y,
+                        width: self.width,
+                        height: side,
+                    },
+                    0.0,
+                    180.0,
+                    &[(0.0, upper), (1.0, lower)],
+                );
+            }
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Ring> for Element<'a, M> {
+    fn from(ring: Ring) -> Self {
+        Element::new(ring)
     }
 }
 
@@ -504,11 +628,25 @@ mod tests {
         shape(&Tree::new(&tile))
     }
 
+    fn lit(speaking: bool) -> String {
+        let ring = (
+            Color::from_rgb8(0xff, 0x40, 0x40),
+            Color::from_rgb8(0x40, 0x40, 0xff),
+        );
+        let tile: Element<'static, ()> = Tile::new(Size::new(320.0, 180.0), Space::new(), None)
+            .gradient(Color::from_rgb8(0xfe, 0x26, 0x00), Color::BLACK)
+            .ring_gradient(speaking.then_some(ring))
+            .into();
+        shape(&Tree::new(&tile))
+    }
+
     /// A themed tile keeps its shape as its person starts and stops
     /// speaking, many times a second: only its ring and glow change, and
     /// what it holds keeps its state.
     #[test]
     fn a_themed_tile_keeps_its_shape_as_they_speak_and_stop() {
         assert_eq!(themed(true), themed(false));
+        assert_eq!(lit(true), lit(false), "a ring in two colours too");
+        assert_eq!(themed(true), lit(true));
     }
 }

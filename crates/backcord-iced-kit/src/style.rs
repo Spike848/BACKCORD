@@ -176,6 +176,29 @@ pub fn glow_shadow(color: Color, size: f32) -> iced::Shadow {
     }
 }
 
+/// The glow of a speaking ring running from `top` down to `bottom`
+/// round something `size` px across ([`glow_shadow`]): one glow when
+/// they're one colour, else the top's lifted a little and the foot's
+/// lowered, so it runs from one to the other. Each goes on a plain box of
+/// its own, as one box has one shadow.
+pub fn glows(top: Color, bottom: Color, size: f32) -> [iced::Shadow; 2] {
+    let upper = glow_shadow(top, size);
+    if top == bottom {
+        return [upper, iced::Shadow::default()];
+    }
+    let lift = upper.blur_radius * 0.35;
+    [
+        iced::Shadow {
+            offset: iced::Vector::new(0.0, -lift),
+            ..upper
+        },
+        iced::Shadow {
+            offset: iced::Vector::new(0.0, lift),
+            ..glow_shadow(bottom, size)
+        },
+    ]
+}
+
 /// A card's shadow, over the window or a dimmed one: the sign-in card, a
 /// dialog.
 pub fn card_shadow() -> iced::Shadow {

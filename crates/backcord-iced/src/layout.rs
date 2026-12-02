@@ -270,9 +270,10 @@ pub struct Prefs {
     /// Appearance's neon glow around speaking rings and tiles, 0 to 100;
     /// [`backcord_iced_kit::style::DEFAULT_GLOW`] unless set.
     pub neon_glow: Option<u8>,
-    /// Themes' Glowing avatars: a halo in each person's profile colours
-    /// round the avatars in voice channels and calls (`call::halo`); off
-    /// unless set.
+    /// Themes' Speaking lights in profile colours: the ring and glow of
+    /// those speaking in voice channels and calls in each one's profile
+    /// colours rather than green (`call::lights`); off unless set. Kept
+    /// under its first name.
     pub avatar_glow: Option<bool>,
     /// Appearance's Dynamic Island (`island.rs`): on (off unless set), its
     /// style (0 glass, 1 OLED), the glass's opacity, the glow's intensity

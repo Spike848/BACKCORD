@@ -1251,7 +1251,7 @@ impl<'a> Page<'a> {
     }
 
     /// Glow and motion: Phoenix animations, the neon rings' intensity and
-    /// Glowing avatars.
+    /// Speaking lights in profile colours.
     fn glow_section(self) -> Element<'a, Message> {
         let prefs = &self.cx.layout.prefs;
         let (id, _) = palette::chosen(self.cx.themes.chosen.as_deref(), &self.cx.themes.custom);
@@ -2069,19 +2069,19 @@ impl<'a> Page<'a> {
         .view(self.cx.look)
     }
 
-    /// Themes' "Glowing avatars", under the neon rings, whose intensity
-    /// it takes: a halo always lit round the avatars in voice channels and
-    /// calls, in each person's profile colours (`call::halo`).
+    /// Themes' "Speaking lights in profile colours", under the neon rings:
+    /// the ring and glow of those speaking, in voice channels and calls, in
+    /// each one's profile colours rather than green (`call::lights`).
     fn avatar_glow_switch(self) -> Element<'a, Message> {
         let on = self.cx.layout.prefs.avatar_glow == Some(true);
         switch(
-            backcord_iced_kit::i18n::tr("Glowing avatars"),
+            backcord_iced_kit::i18n::tr("Speaking lights in profile colours"),
             on,
             Some(Message::Settings(SettingsEvent::Pref(
                 super::pages::Pref::AvatarGlow(!on),
             ))),
         )
-        .description(backcord_iced_kit::i18n::tr("Profile pictures in voice channels and calls glow softly in each person's profile colours: their profile theme, else their tile's colour. Those speaking keep their ring on top. As strong as Neon ring intensity."))
+        .description(backcord_iced_kit::i18n::tr("The green ring and edge of those speaking take their profile's gradient or colour, with neon light."))
         .view(self.cx.look)
     }
 
