@@ -250,7 +250,10 @@ again, which hides it from then on (`layout.json`'s
   (`polls::found_view`) the poll is the same card that nothing is done
   in: its shares show once this account voted or it closed, and its foot
   says "View original message to interact", or the votes and "Poll
-  closed"; a click on it goes to the card.
+  closed"; a click on it goes to the card. In a server where this account
+  is a pending member (`Application::poll_unverified`) the card takes no
+  picks and has no vote button, and says "You must complete the
+  verification steps required by this server."
 - A voice message (`playback.rs`) plays and pauses from its button; its
   waveform fills as it plays, and a press or a drag on it moves there
   (pausing while held); its time counts down. While the pointer is on it,

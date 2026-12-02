@@ -205,6 +205,8 @@ fn card<'a>(
     let revealed = &ctx.lanes.timeline.revealed;
     let shown = interactive && revealed.contains(&results_key(item));
     let results = closed || voted || shown;
+    // A pending member can't vote yet, as Discord's client tells.
+    let unverified = interactive && !closed && ctx.app.poll_unverified(item);
     let picked = |id: u64| interactive && revealed.contains(&pick_key(item, id));
     let total: usize = poll.answers.iter().map(|answer| answer.votes).sum();
     let most = poll.answers.iter().map(|answer| answer.votes).max();
@@ -302,7 +304,7 @@ fn card<'a>(
         };
         let (rest, lit, accent) = (theme.raised, theme.active, theme.accent);
         // Once the results show, an answer shows who voted for it.
-        let press = interactive.then(|| {
+        let press = (interactive && (results || !unverified)).then(|| {
             Message::Poll(if results {
                 Event::Voters(item.clone(), Some(answer.id))
             } else {
@@ -326,8 +328,23 @@ fn card<'a>(
                 }),
         );
     }
+    if unverified {
+        card = card.push(
+            text(backcord_iced_kit::i18n::tr(
+                "You must complete the verification steps required by this server.",
+            ))
+            .size(14)
+            .color(theme.muted),
+        );
+    }
     card = card.push(if interactive {
-        poll_footer(ctx, item, poll, (closed, voted, shown, results), total)
+        poll_footer(
+            ctx,
+            item,
+            poll,
+            (closed, voted, shown, results, unverified),
+            total,
+        )
     } else {
         found_footer(ctx, closed, total)
     });
@@ -349,7 +366,7 @@ fn poll_footer<'a>(
     ctx: crate::ctx::Ctx<'a>,
     item: &str,
     poll: &Poll,
-    (closed, voted, shown, results): (bool, bool, bool, bool),
+    (closed, voted, shown, results, unverified): (bool, bool, bool, bool, bool),
     total: usize,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
@@ -388,7 +405,7 @@ fn poll_footer<'a>(
             .small(),
         );
     }
-    let act = if closed {
+    let act = if closed || unverified {
         None
     } else if voted {
         Some(Act::RemoveVote)

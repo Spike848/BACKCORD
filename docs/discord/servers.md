@@ -331,7 +331,11 @@ questions whose answers give roles and channels
 `server_dialogs/membership.rs`).
 
 - `GET /users/@me/guilds/{guild}/member` says whether this account is
-  still `pending`; joining's `show_verification_form` says so too.
+  still `pending`; joining's `show_verification_form` says so too. The
+  service also keeps it from this account's member in READY's
+  `merged_members`, GUILD_CREATE and GUILD_MEMBER_UPDATE
+  (`ready::Server::my_pending`), which holds its polls' votes back; see
+  [polls you can't vote in](messages.md#polls-you-cant-vote-in).
 - `GET /guilds/{guild}/member-verification?with_guild=false` has the form:
   its `form_fields` (`TERMS` with the rules in `values`, `TEXT_INPUT`,
   `PARAGRAPH`, `MULTIPLE_CHOICE` with `choices`, and the older

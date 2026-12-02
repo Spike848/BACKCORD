@@ -235,6 +235,11 @@ pub struct Server {
     /// rest of what's this account's.
     #[serde(default)]
     pub my_timeout: Option<Timeout>,
+    /// This account is still a pending member here: it hasn't completed
+    /// the server's verification steps (its member object's `pending`).
+    /// Set on a copy of the server as `my_timeout` is.
+    #[serde(default)]
+    pub my_pending: bool,
     /// Its boost level, from 0 to 3, which raises everyone's upload limit
     /// in it; see [`crate::api::upload_limit`].
     pub premium_tier: u8,
@@ -2059,6 +2064,7 @@ impl Server {
         let mut server = self.clone();
         server.unavailable = false;
         server.my_timeout = None;
+        server.my_pending = false;
         let Some(mut given) = self::server(guild) else {
             return server;
         };

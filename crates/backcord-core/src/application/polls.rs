@@ -234,12 +234,29 @@ impl Application {
         }
     }
 
+    /// Whether this account can't vote in the poll in `item` yet: its
+    /// Discord server holds it as a pending member, which hasn't completed
+    /// the server's verification steps, as Discord's client tells.
+    pub fn poll_unverified(&self, item: &str) -> bool {
+        #[cfg(feature = "discord")]
+        if let Some(room) = self.state.room_of(item)
+            && let Some((server, _, _)) = self.discord_place(room)
+        {
+            return server.server.my_pending;
+        }
+        let _ = item;
+        false
+    }
+
     /// Vote for `answers` of the poll in `item` in place of this account's
     /// vote, or take it back with none.
     pub(super) fn vote(&mut self, item: String, answers: Vec<u64>) -> Vec<Effect> {
         let Some(room) = self.state.room_of(&item).cloned() else {
             return vec![];
         };
+        if self.poll_unverified(&item) {
+            return vec![];
+        }
         let now = crate::clock::now_ms() / 1000;
         let Some(poll) = self
             .state

@@ -152,6 +152,64 @@ fn a_poll_is_made_in_discords_dialog_where_polls_may_go() {
 }
 
 #[test]
+#[cfg(feature = "discord")]
+fn a_pending_member_cant_vote_until_it_completes_the_servers_steps() {
+    use crate::chat::{Poll, PollAnswer};
+    use backcord_discord::{
+        ready,
+        service::{Snapshot, Status},
+    };
+    let server = |pending: bool| {
+        let mut server = ready::server(&serde_json::json!({
+            "id": "10", "owner_id": "99", "properties": {"name": "Test"},
+            "roles": [{"id": "10", "name": "@everyone", "position": 0, "permissions": "3072"}],
+            "channels": [{"id": "11", "type": 0, "name": "general", "position": 0}],
+        }))
+        .unwrap();
+        server.my_pending = pending;
+        Arc::new(Snapshot {
+            status: Status::Online,
+            user_id: Some("1".into()),
+            servers: vec![MarkedServer::from(server)],
+            ..Default::default()
+        })
+    };
+    let mut app = Application::default();
+    app.apply(Event::Discord(server(true)));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom("discord:10:11".into()));
+    let mut asked = message("d:500", false);
+    asked.poll = Some(Poll {
+        question: "Lunch?".into(),
+        answers: vec![PollAnswer {
+            id: 1,
+            text: "Pizza".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    app.apply(Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: timeline(vec![asked]),
+    });
+    let vote = |app: &mut Application| {
+        app.dispatch(Action::Vote {
+            item: "d:500".into(),
+            answers: vec![1],
+        })
+    };
+    assert!(app.poll_unverified("d:500"));
+    assert!(vote(&mut app).is_empty());
+
+    app.apply(Event::Discord(server(false)));
+    assert!(!app.poll_unverified("d:500"));
+    assert!(matches!(
+        vote(&mut app).as_slice(),
+        [Effect::Backend(Command::Vote { .. })]
+    ));
+}
+
+#[test]
 fn votes_go_to_discord_and_the_window_lists_who_voted() {
     use crate::chat::{Poll, PollAnswer};
     let mut app = connected();
