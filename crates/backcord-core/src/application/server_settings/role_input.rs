@@ -3,7 +3,7 @@
 //! once, making, copying and deleting roles and giving them to members.
 
 use super::*;
-use crate::chat::{RoleAction, RoleChange, RoleDetail, RoleMember};
+use crate::chat::{RoleAction, RoleChange, RoleDetail, RoleLink, RoleMember};
 
 /// Something done on Roles.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,8 +14,14 @@ pub enum RoleInput {
     Open(Option<String>),
     Tab(RoleTab),
     Name(String),
-    /// One of Discord's colours, or its default for none, or any other.
+    /// One of Discord's colours, or its default for none, or any other;
+    /// a gradient keeps its second.
     Color(u32),
+    /// A gradient's second colour.
+    SecondaryColor(u32),
+    /// Role Style: Solid, Gradient or Holographic, where the server's
+    /// boosts allow the last two.
+    Style(RoleStyle),
     /// A Unicode emoji for the role's icon, in a picture's place.
     Emoji(String),
     Hoist,
@@ -23,6 +29,8 @@ pub enum RoleInput {
     /// Flip a permission, by its bit.
     Permission(u64),
     ClearPermissions,
+    /// The Links tab's Clear all: the role's Linked Roles requirements go.
+    ClearLinks,
     PermissionSearch(String),
     /// Move a role to a place in the list, 0 the top.
     Move {
@@ -143,6 +151,21 @@ impl Application {
                     Some(RoleDraft::new(role, tab))
                 });
             }
+            RoleInput::ClearLinks => {
+                let Some(id) = page.open.as_ref().map(|draft| draft.id.clone()) else {
+                    return vec![];
+                };
+                let assignable = assignable(page, &id);
+                let Some(draft) = page.open.as_mut() else {
+                    return vec![];
+                };
+                let any = matches!(&draft.links, Some(Ok(groups)) if !groups.is_empty());
+                if !assignable || !any || draft.clearing_links {
+                    return vec![];
+                }
+                draft.clearing_links = true;
+                return action(RoleAction::ClearLinks(id));
+            }
             RoleInput::Tab(tab) => {
                 let everyone = page
                     .open
@@ -158,9 +181,14 @@ impl Application {
                 if tab == RoleTab::Members && draft.members.is_none() {
                     return action(RoleAction::Members(draft.id.clone()));
                 }
+                if tab == RoleTab::Links && draft.links.is_none() {
+                    return action(RoleAction::Links(draft.id.clone()));
+                }
             }
             RoleInput::Name(_)
             | RoleInput::Color(_)
+            | RoleInput::SecondaryColor(_)
+            | RoleInput::Style(_)
             | RoleInput::Hoist
             | RoleInput::Mentionable
             | RoleInput::Permission(_)
@@ -178,15 +206,51 @@ impl Application {
                 match input {
                     RoleInput::Name(text) if !everyone => draft.name = text,
                     RoleInput::Color(color) if !everyone => {
-                        // A colour of Discord's makes the role a solid one.
-                        draft.color = if color == DEFAULT_ROLE_COLOR {
-                            0
+                        // A gradient keeps its second colour; a solid or
+                        // holographic role becomes a solid one.
+                        if draft.style() == RoleStyle::Gradient {
+                            draft.color = color;
                         } else {
-                            color
-                        };
-                        draft.secondary_color = None;
-                        draft.tertiary_color = None;
+                            draft.color = if color == DEFAULT_ROLE_COLOR {
+                                0
+                            } else {
+                                color
+                            };
+                            draft.secondary_color = None;
+                            draft.tertiary_color = None;
+                        }
                     }
+                    RoleInput::SecondaryColor(color)
+                        if !everyone && draft.style() == RoleStyle::Gradient =>
+                    {
+                        draft.secondary_color = Some(color);
+                    }
+                    RoleInput::Style(style) if !everyone => match style {
+                        RoleStyle::Solid => {
+                            draft.secondary_color = None;
+                            draft.tertiary_color = None;
+                        }
+                        _ if !page.original.role_styles => {}
+                        RoleStyle::Gradient => {
+                            let was = draft.style();
+                            if was == RoleStyle::Holographic || draft.color == 0 {
+                                draft.color = DEFAULT_ROLE_COLOR;
+                            }
+                            draft.secondary_color = Some(match was {
+                                RoleStyle::Gradient => {
+                                    draft.secondary_color.unwrap_or(DEFAULT_ROLE_COLOR)
+                                }
+                                _ => DEFAULT_ROLE_COLOR,
+                            });
+                            draft.tertiary_color = None;
+                        }
+                        RoleStyle::Holographic => {
+                            let (first, second, third) = HOLOGRAPHIC;
+                            draft.color = first;
+                            draft.secondary_color = Some(second);
+                            draft.tertiary_color = Some(third);
+                        }
+                    },
                     RoleInput::Hoist if !everyone => draft.hoist = !draft.hoist,
                     RoleInput::Mentionable if !everyone => draft.mentionable = !draft.mentionable,
                     RoleInput::Permission(bit) => {
@@ -400,6 +464,35 @@ impl Application {
         }
         if let Some(draft) = page.open.as_mut().filter(|draft| draft.id == role) {
             draft.members = Some(result);
+        }
+    }
+
+    /// A role's Linked Roles requirements as Discord sent them, or why
+    /// not, for its open Links tab.
+    pub(crate) fn role_links(
+        &mut self,
+        server: String,
+        role: String,
+        result: Result<Vec<Vec<RoleLink>>, String>,
+    ) {
+        let Some(settings) = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server)
+        else {
+            return;
+        };
+        let Some(Page::Roles(page)) = settings.page.as_mut() else {
+            return;
+        };
+        if let Some(draft) = page.open.as_mut().filter(|draft| draft.id == role) {
+            draft.clearing_links = false;
+            // A failed Clear all keeps what was listed, and says why.
+            match (&draft.links, result) {
+                (Some(Ok(_)), Err(why)) => settings.error = Some(why),
+                (_, result) => draft.links = Some(result),
+            }
         }
     }
 

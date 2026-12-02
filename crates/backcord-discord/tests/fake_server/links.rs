@@ -460,6 +460,38 @@ async fn lists_makes_and_changes_scheduled_events() {
         .cloned()
         .unwrap();
     assert_eq!(movie.repeat, Repeat::EveryOtherWeek);
+    // Its maker is interested in the series; not in this occurrence, then
+    // following the series again, each answer kept from the gateway and
+    // read back from the subscriptions.
+    assert!(movie.occurrence.is_none());
+    let occurrence = backcord_discord::scheduled_event::occurrence_id(&movie.start).unwrap();
+    discord
+        .set_occurrence_interest(&guild, &movie.id, &occurrence, Some(false))
+        .await
+        .unwrap();
+    snapshot_where(&discord, |snapshot| {
+        events_of(snapshot)
+            .iter()
+            .any(|event| event.id == movie.id && event.occurrence == Some(false))
+    })
+    .await;
+    discord.load_events(&guild).await.unwrap();
+    snapshot_where(&discord, |snapshot| {
+        events_of(snapshot)
+            .iter()
+            .any(|event| event.id == movie.id && event.mine && event.occurrence == Some(false))
+    })
+    .await;
+    discord
+        .set_occurrence_interest(&guild, &movie.id, &occurrence, None)
+        .await
+        .unwrap();
+    snapshot_where(&discord, |snapshot| {
+        events_of(snapshot)
+            .iter()
+            .any(|event| event.id == movie.id && event.occurrence.is_none())
+    })
+    .await;
     let once = EventForm {
         repeat: Repeat::Never,
         ..voice

@@ -3170,6 +3170,24 @@ impl Discord {
         Ok(ids)
     }
 
+    /// A role's Linked Roles requirements, in their groups.
+    pub async fn role_requirements(
+        &self,
+        guild: &str,
+        role: &str,
+    ) -> Result<Vec<Vec<crate::server_settings::RoleRequirement>>> {
+        let answer = self.api.role_connections(guild, role).await?;
+        Ok(crate::server_settings::role_requirements(&answer))
+    }
+
+    /// Clears a role's Linked Roles requirements.
+    pub async fn clear_role_requirements(&self, guild: &str, role: &str) -> Result<()> {
+        self.api
+            .set_role_connections(guild, role, &serde_json::json!([]))
+            .await
+            .map(drop)
+    }
+
     /// Gives a role to these members at once.
     pub async fn add_role_members(
         &self,
@@ -4877,6 +4895,21 @@ impl Discord {
             .await
     }
 
+    /// Answers for one occurrence of a recurring event; see
+    /// [`Api::set_scheduled_event_occurrence`]. Its USER_ADD or _REMOVE
+    /// keeps the event's answer.
+    pub async fn set_occurrence_interest(
+        &self,
+        guild: &str,
+        event: &str,
+        occurrence: &str,
+        interested: Option<bool>,
+    ) -> Result<()> {
+        self.api
+            .set_scheduled_event_occurrence(guild, event, occurrence, interested)
+            .await
+    }
+
     /// What a gift shows before it is redeemed, by its code; see
     /// [`Api::gift_code`]. An answer without a gift code is refused.
     pub async fn gift(&self, code: &str) -> Result<gift::Preview> {
@@ -5941,6 +5974,12 @@ impl Discord {
     /// role's, once their roles are known.
     pub fn color(&self, server: &Server, user: &str) -> Option<u32> {
         server.color(self.read_names().roles(&server.id, user))
+    }
+
+    /// The rest of a member's name's gradient in a server, as
+    /// [`Server::gradient`] has it.
+    pub fn gradient(&self, server: &Server, user: &str) -> Option<(u32, Option<u32>)> {
+        server.gradient(self.read_names().roles(&server.id, user))
     }
 
     /// [`Discord::render`], with the users and roles the message mentions and

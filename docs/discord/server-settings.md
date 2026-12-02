@@ -125,24 +125,49 @@ A role an integration manages, a bot's or the boosters', can't be copied,
 deleted or given by hand. Dragging a row by its handle, or its menu's
 Move Up and Move Down, reorders the roles below the locked ones.
 
-A role opens on three tabs, as Discord's editor has them:
+A role opens on four tabs, as Discord's editor has them:
 
-- Display: the name, up to 100 characters; a colour from Discord's 20
-  swatches, any other written as `#rrggbb` in place of Discord's colour
-  picker, or none (Discord's grey, saved as 0), keeping a gradient's
-  other colours as they are; the icon, from boost level 2 (`ROLE_ICONS`),
+- Display: the name, up to 100 characters; Role Style, Discord's Solid,
+  Gradient and Holographic tiles, the last two only where the server has
+  `ENHANCED_ROLE_COLORS` (else "Unlock new role styles with Boosting.");
+  a colour from Discord's 20 swatches, any other written as `#rrggbb` in
+  place of Discord's colour picker, or none (Discord's grey, saved as 0).
+  A gradient has a Primary Color and a Secondary Color, picked in turn
+  (`colors.secondary_color`); Holographic is Discord's one three-colour
+  set (11127295, 16759788, 16761760), which picks no colours, and a colour
+  picked for it makes the role solid again. Under them, Discord's preview:
+  Wumpus, in the role's colours, saying "rocks are really old". The icon, from boost level 2 (`ROLE_ICONS`),
   an image up to 256 KB and not animated, read at most 128 pixels square,
   or a Unicode emoji typed or pasted in place of Discord's emoji picker,
   each taking the other's place; "Display role members separately" and
   "Allow anyone to @mention this role".
 - Permissions: Discord's 49 permissions in its eight groups, with its
   titles and descriptions (51 on a Community server, with Stage's), a
-  search box, and Clear permissions. They're switches, as Discord's are,
+  search box, and Clear permissions. Once the role holds any permission
+  Discord counts as elevated (those its moderation 2FA covers: Kick, Ban,
+  Administrator, Manage Channels, Server, Messages, Roles, Webhooks,
+  Threads and Expressions, Timeout), Discord's warning heads the list:
+  "This role has potentially dangerous permissions: …", naming them, and
+  "Elevated permissions grant higher levels of access to server settings,
+  and should only be granted to highly trusted mods." They're switches, as Discord's are,
   in a list view that makes only the rows in sight. A
   switch is locked when this account holds that permission through none
   of its roles, or when turning it off on one of its own roles would take
   it from the account; the lock's tooltip gives Discord's reason. Clear
   permissions is locked the same way.
+- Links (not for @everyone or a managed role): the role's Linked Roles
+  requirements, from `GET /guilds/{id}/roles/{role}/connections/configuration`
+  (Manage Roles), read when the tab opens: groups of requirements, a
+  member meeting any one group in full, so several groups say "Must
+  connect at least one" and a group of several "Must connect all". Each
+  shows the connection's service (or an app's id) and its test as Discord
+  sends it, a metadata field, an operator as a symbol (≤, ≥, =, ≠) and a
+  value. Clear all sends `PUT` of the same address with `[]`; a refusal
+  keeps the list and says why. Discord's "Linking a connection or app…"
+  heads it, and its warning that requirements can be added only to a role
+  without members shows while it has any. Adding requirements isn't
+  offered: Discord picks them from the connections' and apps' metadata,
+  which BACKCORD doesn't read.
 - Manage Members: the role's members, with a search box, Remove for each,
   after "Remove member", and Add Members, which searches the server's
   members and adds up to 30 at once.

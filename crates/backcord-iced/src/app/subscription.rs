@@ -215,6 +215,16 @@ impl App {
         }
         subscriptions.extend(crate::arrange::arrange_subscription(self));
         subscriptions.extend(crate::uploads::follow_subscription(self));
+        // A host's prompt for their event comes when its time is near.
+        if shown
+            && let Some(server) = &self.sidebar.header.server
+            && crate::sidebar::awaits_prompt(&self.client.app, server)
+        {
+            subscriptions.push(
+                iced::time::every(Duration::from_secs(30))
+                    .map(|_| Message::Side(crate::sidebar::Event::PromptTick)),
+            );
+        }
         // A slowmode's countdown, a second at a time while one runs.
         if !self.composer.slow_until.is_empty() {
             subscriptions.push(

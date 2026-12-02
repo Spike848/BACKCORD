@@ -144,7 +144,8 @@ pub use security::{
 };
 pub use server_events::{
     EVENT_DESCRIPTION_LIMIT, EVENT_EXTERNAL, EVENT_LOCATION_LIMIT, EVENT_NAME_LIMIT, EVENT_STAGE,
-    EVENT_VOICE, EventField, EventForm, EventsAction, EventsDialog, EventsPage, local_date_time,
+    EVENT_UPCOMING, EVENT_VOICE, EndEventAsk, EventField, EventForm, EventsAction, EventsDialog,
+    EventsPage, RsvpAsk, local_date_time,
 };
 pub use server_settings::{
     ADD_MEMBERS_LIMIT, AFK_TIMEOUTS, AUDIT_ACTIONS, AUDIT_PAGE, AUTOMOD_PRESETS, AUTOMOD_TIMEOUTS,
@@ -153,17 +154,17 @@ pub use server_settings::{
     BAN_REASONS, BANS_BATCH, BANS_PER_PAGE, BOOSTED, BULK_ROLES_LIMIT, BanInput, BansPage,
     BoostPage, BulkDialog, BulkKind, DEFAULT_ROLE_COLOR, DESCRIPTION_LIMIT, DeleteAsk,
     EMOJI_NAME_LIMIT, EmojiInput, EmojiPage, EmojiUpload, EngagementPage, ExpressionRules,
-    FILTER_ALL, HIGHEST_VERIFICATION, InviteInput, InvitesPage, LEVEL_BOOSTS, ListDialog,
-    MEMBER_DATES, MEMBER_JOIN_METHODS, MEMBER_PAGE_SIZES, MEMBER_SIGNALS, MEMBER_SORTS,
+    FILTER_ALL, HIGHEST_VERIFICATION, HOLOGRAPHIC, InviteInput, InvitesPage, LEVEL_BOOSTS,
+    ListDialog, MEMBER_DATES, MEMBER_JOIN_METHODS, MEMBER_PAGE_SIZES, MEMBER_SIGNALS, MEMBER_SORTS,
     MEMBERS_CHUNK, MemberFilters, MemberInput, MembersPage, MfaRule, Ownership, OwnershipInput,
     PAUSE_HOURS, PRUNE_DAYS, Page as SettingsPage, PermissionGroup, PermissionInfo, PermissionLock,
     ProfilePage, PruneDialog, ROLE_COLORS, ROLE_NAME_LIMIT, ROLE_PERMISSIONS, RoleConfirm,
-    RoleDraft, RoleInput, RoleLock, RoleRules, RoleTab, RolesPage, SELECT_LIMIT, SETUP_TIPS,
-    SOUND_NAME_LIMIT, SOUND_NAME_MIN, STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT, SafetyChoice,
-    SafetyPage, SecurityDraft, ServerSettings, SettingsChoice, SettingsText, SettingsToggle,
-    SoundForm, SoundInput, SoundsPage, StickerCard, StickerDraft, StickerInput, StickersPage,
-    TransferAsk, WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WELCOME, WELCOME_STICKER, WebhookDraft,
-    WebhookInput, WebhooksPage, emoji_name, list_entries,
+    RoleDraft, RoleInput, RoleLock, RoleRules, RoleStyle, RoleTab, RolesPage, SELECT_LIMIT,
+    SETUP_TIPS, SOUND_NAME_LIMIT, SOUND_NAME_MIN, STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT,
+    SafetyChoice, SafetyPage, SecurityDraft, ServerSettings, SettingsChoice, SettingsText,
+    SettingsToggle, SoundForm, SoundInput, SoundsPage, StickerCard, StickerDraft, StickerInput,
+    StickersPage, TransferAsk, WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WELCOME, WELCOME_STICKER,
+    WebhookDraft, WebhookInput, WebhooksPage, elevated_permissions, emoji_name, list_entries,
 };
 pub use server_settings::{
     CommunityInput, CommunityPage, EnableForm, EnableTick, LOCALES, NEW_CHANNEL, OnboardingPage,
@@ -692,6 +693,11 @@ pub struct AppState {
     /// The Discord server, by its server id, whose Notification Settings
     /// are open.
     pub notification_settings: Option<String>,
+    /// "Do you want to also end the event?", asked of a host leaving the
+    /// channel of their event under way.
+    pub end_event: Option<EndEventAsk>,
+    /// The events whose host's prompt in the channel list was put away.
+    pub event_prompts_dismissed: Vec<String>,
     /// The Discord server viewed as some of its roles, from a role's menu
     /// on Roles, until the bar's Back to Roles Settings.
     pub view_as: Option<ViewAs>,
@@ -1288,6 +1294,7 @@ impl AppState {
             || self.reactions.is_some()
             || self.add_people.is_some()
             || self.switch_voice.is_some()
+            || self.end_event.is_some()
             || self.viewer.is_some()
     }
 
@@ -5778,6 +5785,7 @@ impl Application {
             mention,
             relationship: false,
             friend: None,
+            event: false,
         }
     }
 
@@ -5901,7 +5909,9 @@ impl Application {
             Event::Discord(snapshot) => {
                 self.discord_real = Some(Arc::clone(&snapshot));
                 let snapshot = self.viewed_as(snapshot);
+                let awaited = self.awaited_events();
                 let mut effects = self.show_snapshot(snapshot);
+                effects.extend(self.started_events(&awaited));
                 effects.extend(self.ask_bookmarks());
                 effects.extend(self.send_pending_voice());
                 return effects;
@@ -6267,6 +6277,11 @@ impl Application {
                 result,
                 count,
             } => self.role_holders(server, role, result, count),
+            Event::RoleLinks {
+                server,
+                role,
+                result,
+            } => self.role_links(server, role, result),
             Event::RoleCandidates {
                 server,
                 query,

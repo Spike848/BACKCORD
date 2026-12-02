@@ -46,7 +46,9 @@ author's name takes their highest coloured role's colour, once their roles are
 known: live messages carry them, and for history BACKCORD asks Discord for the
 authors' member profiles. A profile that's opened and a member list that
 arrives teach them too, and the open channel and the thread beside it
-re-render with the colours.
+re-render with the colours. When that role has a gradient (its
+`colors.secondary_color`, and a holographic role's `tertiary_color`), the
+name's letters run through its colours, left to right.
 
 BACKCORD keeps the open channel's messages in memory, and those of the 40
 channels open before it, so going back to one shows it at once. A closed

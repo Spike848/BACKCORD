@@ -11,7 +11,7 @@ use super::{
 };
 use crate::chat::{
     EventDraft, EventPerson, EventsAnswer, EventsCommand, NewServerAnswer, NewServerCommand,
-    TemplatePreview,
+    RsvpStep, TemplatePreview,
 };
 
 /// A cover's largest size, Discord's 2.5 by 1, and its preview's.
@@ -91,6 +91,10 @@ fn refused(asked: EventsCommand, why: String) -> EventsAnswer {
                 result: Err(why),
             }
         }
+        EventsCommand::Rsvp { event, .. } => EventsAnswer::Rsvp {
+            event,
+            result: Err(why),
+        },
     }
 }
 
@@ -169,6 +173,30 @@ async fn events_answer(discord: &Discord, asked: EventsCommand) -> EventsAnswer 
             guild,
             event: Some(event),
         },
+        EventsCommand::Rsvp {
+            guild,
+            event,
+            steps,
+        } => {
+            let mut result = Ok(());
+            for step in steps {
+                let sent = match step {
+                    RsvpStep::Series(interested) => {
+                        discord.set_event_interest(&guild, &event, interested).await
+                    }
+                    RsvpStep::Occurrence { id, answer } => {
+                        discord
+                            .set_occurrence_interest(&guild, &event, &id, answer)
+                            .await
+                    }
+                };
+                if let Err(error) = sent {
+                    result = Err(failed("answer for a recurring event")(error));
+                    break;
+                }
+            }
+            EventsAnswer::Rsvp { event, result }
+        }
     }
 }
 

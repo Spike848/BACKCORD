@@ -753,11 +753,9 @@ impl Tracker {
                 true
             }
             // Interest in a whole event; one occurrence's of a recurring
-            // event, with its exception id, isn't counted here.
+            // event, with its exception id, isn't counted, but this
+            // account's own answer for it is kept.
             Event::GuildScheduledEventUserAdd | Event::GuildScheduledEventUserRemove => {
-                if !data["guild_scheduled_event_exception_id"].is_null() {
-                    return false;
-                }
                 let me = data["user_id"].as_str() == Some(self.me.as_str());
                 let (Some(guild), Some(id)) = (
                     data["guild_id"].as_str(),
@@ -766,6 +764,15 @@ impl Tracker {
                     return false;
                 };
                 let added = *event == Event::GuildScheduledEventUserAdd;
+                if let Some(exception) = data["guild_scheduled_event_exception_id"].as_str() {
+                    let answer = added.then(|| {
+                        data["response"].as_u64() != Some(crate::scheduled_event::UNINTERESTED)
+                    });
+                    return me
+                        && self
+                            .server_mut(guild)
+                            .is_some_and(|server| server.event_occurrence(id, exception, answer));
+                }
                 self.server_mut(guild)
                     .is_some_and(|server| server.event_user(id, added, me))
             }
@@ -2599,6 +2606,19 @@ mod tests {
         let mut occurrence = user("3");
         occurrence["guild_scheduled_event_exception_id"] = json!("51");
         assert!(!tracker.apply(&Event::GuildScheduledEventUserAdd, &occurrence));
+        // This account's answer for the occurrence shown is kept apart.
+        let shown = crate::scheduled_event::occurrence_id("2030-01-01T10:00:00+00:00").unwrap();
+        let mut own = user("1");
+        own["guild_scheduled_event_exception_id"] = json!(shown);
+        own["response"] = json!(0);
+        assert!(tracker.apply(&Event::GuildScheduledEventUserAdd, &own));
+        let event = &tracker.servers[0].events[0];
+        assert_eq!(
+            (event.interested, event.mine, event.occurrence),
+            (1, true, Some(false))
+        );
+        assert!(tracker.apply(&Event::GuildScheduledEventUserRemove, &own));
+        assert_eq!(tracker.servers[0].events[0].occurrence, None);
         // The list Discord answers replaces what was known.
         let listed = ready::ScheduledEvent {
             interested: 9,

@@ -145,6 +145,7 @@ impl<'a> super::View<'a> {
                 ..Padding::ZERO
             })
             .into(),
+            SideRow::EventPrompt(prompt) => self.event_prompt(prompt),
             SideRow::ServerGuide => self.link_row(
                 (
                     "screen:server-guide",
@@ -460,6 +461,63 @@ impl<'a> super::View<'a> {
 
     /// A row that opens one of the DM home's screens or Browse Channels; the
     /// screens' rows are `tall`, Discord's 38 px with its own greys.
+    /// The prompt Discord shows an event's host: "Upcoming Event" before
+    /// its time, "Start Event" once it's come, when it's scheduled, Start
+    /// Event, and a cross to put it away.
+    fn event_prompt(self, prompt: &'a super::EventPrompt) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let title = if prompt.due {
+            backcord_iced_kit::i18n::t(format!("Start Event: \"{}\"", prompt.name))
+        } else {
+            backcord_iced_kit::i18n::t(format!("Upcoming Event: \"{}\"", prompt.name))
+        };
+        let close = self
+            .cx
+            .look
+            .icon_button(
+                Icon::X,
+                backcord_iced_kit::i18n::tr("Close"),
+                Message::Side(Event::DismissPrompt(prompt.event.clone())),
+            )
+            .size(20.0, 14);
+        let raised = theme.raised;
+        container(
+            column![
+                row![
+                    container(
+                        crate::elide::elide(title)
+                            .size(14)
+                            .font(SEMIBOLD)
+                            .color(theme.text)
+                    )
+                    .width(Length::Fill),
+                    close,
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+                text(backcord_iced_kit::i18n::t(format!(
+                    "Scheduled for {}",
+                    prompt.when
+                )))
+                .size(12)
+                .color(theme.muted),
+                crate::controls::action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Start Event"),
+                    crate::controls::Kind::Primary,
+                    Some(Message::Side(Event::PromptStart(prompt.event.clone()))),
+                )
+                .small(),
+            ]
+            .spacing(6),
+        )
+        .padding(10)
+        .width(Length::Fill)
+        .height(100.0 - GAP)
+        .style(move |_| crate::style::rounded(raised, 8))
+        .into()
+    }
+
     pub(super) fn link_row(
         self,
         (id, icon, label): (&'static str, Icon, &'a str),

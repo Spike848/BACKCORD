@@ -29,7 +29,8 @@ mod top;
 pub(crate) mod voice;
 
 pub use rows::{
-    Room, SideHeader, SideRow, channel_name, lead_rows, room_icon, side_header, sidebar,
+    EventPrompt, Room, SideHeader, SideRow, awaits_prompt, channel_name, lead_rows, room_icon,
+    side_header, sidebar,
 };
 
 /// The sidebar: its header and rows, its viewport, what's dragged in it,
@@ -364,6 +365,11 @@ pub enum Event {
     InviteTo(String),
     /// The events row: the server's scheduled events, under it.
     Events,
+    /// The host's prompt: Start Event, or putting it away, by the event's
+    /// id; and looking again whether it shows, now and then.
+    PromptStart(String),
+    DismissPrompt(String),
+    PromptTick,
     /// Channels & Roles: the server's onboarding questions, to answer again.
     ChannelsRoles,
     /// Server Guide: the server's guide for new members.
@@ -526,6 +532,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.client.dispatch(Action::OpenMembership(server));
             }
         }
+        Event::PromptStart(event) => {
+            if let Some(server) = app.sidebar.header.server.clone() {
+                app.client.dispatch(Action::Events(
+                    backcord_core::application::EventsAction::StartFromPrompt { server, event },
+                ));
+            }
+        }
+        Event::DismissPrompt(event) => {
+            app.client.dispatch(Action::Events(
+                backcord_core::application::EventsAction::DismissPrompt(event),
+            ));
+            app.make_lists();
+        }
+        Event::PromptTick => app.make_lists(),
         Event::ServerGuide => {
             if let Some(server) = app.sidebar.header.server.clone() {
                 app.client.dispatch(Action::OpenServerGuide(server));

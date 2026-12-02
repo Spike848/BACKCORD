@@ -1,6 +1,6 @@
 //! Roles: the roles in their order, which dragging a row by its handle (or
 //! its More menu's Move Up and Move Down) changes, and the editor of one,
-//! with its Display, Permissions and Manage Members tabs; Delete Role's and
+//! with its Display, Permissions, Links and Manage Members tabs; Delete Role's and
 //! Remove member's question, and Add members, over the settings. What may
 //! change is the core's (`RoleRules`): a role at or above this account's
 //! highest is locked, with Discord's words why, as is a permission it
@@ -66,6 +66,8 @@ const SWATCH: f32 = 20.0;
 const CUSTOM: f32 = 50.0;
 const SWATCH_GAP: f32 = 10.0;
 const SMALL_FIELD: f32 = 110.0;
+/// A Role Style tile.
+const STYLE_TILE: f32 = 120.0;
 /// The role icon's box and what's in it.
 const ICON_BOX: f32 = 64.0;
 const ICON_SHOWN: f32 = 48.0;
@@ -86,6 +88,8 @@ pub struct Local {
     /// The custom colour being typed, for the role it's typed for; it
     /// goes once applied.
     hex: Option<(String, String)>,
+    /// A gradient's colours edit its second colour, not its first.
+    secondary: bool,
     /// An emoji being typed for the icon.
     emoji: String,
 }
@@ -103,6 +107,9 @@ pub enum Event {
     More(Option<String>),
     Hex(String),
     ApplyHex,
+    /// A gradient's Primary Color (false) or Secondary Color (true) is the
+    /// one the colours pick.
+    EditSecondary(bool),
     Emoji(String),
     UseEmoji,
     /// A row dragged, or moved from its menu, from one place to another.
@@ -136,6 +143,21 @@ pub fn pictures(page: &RolesPage) -> Vec<String> {
     }
     urls.retain(|url| !url.is_empty());
     urls
+}
+
+/// A role's colours as a fill, left to right: one colour, or its gradient
+/// through its second and a holographic one's third.
+pub(crate) fn role_fill(colour: u32, second: Option<u32>, third: Option<u32>) -> iced::Background {
+    let Some(second) = second else {
+        return role_colour(colour).into();
+    };
+    let stops: Vec<u32> = [colour, second].into_iter().chain(third).collect();
+    let last = (stops.len() - 1) as f32;
+    let fill = stops.iter().enumerate().fold(
+        iced::gradient::Linear::new(iced::Degrees(90.0)),
+        |fill, (at, stop)| fill.add_stop(at as f32 / last, hex(*stop)),
+    );
+    iced::Background::Gradient(fill.into())
 }
 
 /// A role's colour as Roles shows it: Discord's grey for none.
@@ -188,6 +210,9 @@ impl super::Screen {
     pub(super) fn roles_local(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         let state = cx.state();
         let open = roles(state).and_then(|page| page.open.as_ref().map(|draft| draft.id.clone()));
+        let gradient = roles(state)
+            .and_then(|page| page.open.as_ref())
+            .is_some_and(|draft| draft.style() == backcord_core::application::RoleStyle::Gradient);
         let moved = match &event {
             Event::Moved(from, _) => {
                 roles(state).and_then(|page| page.listed().get(*from).map(|role| role.id.clone()))
@@ -208,7 +233,16 @@ impl super::Screen {
                 let Some(colour) = local.hex.take().and_then(|(_, text)| hex_colour(&text)) else {
                     return Task::none();
                 };
-                RoleInput::Color(colour)
+                if local.secondary && gradient {
+                    RoleInput::SecondaryColor(colour)
+                } else {
+                    RoleInput::Color(colour)
+                }
+            }
+            Event::EditSecondary(secondary) => {
+                local.secondary = secondary;
+                local.hex = None;
+                return Task::none();
             }
             Event::Emoji(text) => {
                 local.emoji = text;

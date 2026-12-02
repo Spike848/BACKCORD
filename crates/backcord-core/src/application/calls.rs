@@ -584,6 +584,10 @@ impl Application {
             voice::Command::Mute(false) => Some(Sound::Unmute),
             _ => None,
         };
+        // Leaving the channel of one's own event under way asks first.
+        if matches!(command, voice::Command::Leave) && self.ask_end_event() {
+            return vec![];
+        }
         let mut effects = self.voice_command_quietly(command);
         effects.extend(sound.map(Effect::Sound));
         effects

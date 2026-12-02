@@ -9,7 +9,7 @@
 use super::*;
 use crate::chat::{
     EventDraft, EventPerson, EventPreview, EventRepeat, EventsAnswer, EventsCommand, Permission,
-    ServerEvent,
+    RsvpStep, ServerEvent,
 };
 
 /// The longest an event's name, location and description may be, as
@@ -34,7 +34,19 @@ pub struct EventsDialog {
     pub busy: bool,
     /// The event whose Interested button was pressed, until Discord answers.
     pub marking: Option<String>,
+    /// The RSVP picker a recurring event's Interested or Mark as Not
+    /// Interested opened.
+    pub rsvp: Option<RsvpAsk>,
     pub error: Option<String>,
+}
+
+/// What Discord's RSVP picker asks of a recurring event: "I am interested
+/// in..." or "I am not interested in...", only this event or all events in
+/// the series.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RsvpAsk {
+    pub event: String,
+    pub interested: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,7 +93,13 @@ pub enum EventsAction {
     Close,
     /// Back to the list, from the form, the people or a question.
     Back,
+    /// The Interested button: for a recurring event, the RSVP picker.
     ToggleInterest(String),
+    /// Mark as Not Interested: for a recurring event, the RSVP picker.
+    NotInterested(String),
+    /// The RSVP picker's choice: all events in the series (true) or only
+    /// this one; or closing it (none).
+    Rsvp(Option<bool>),
     Users(String),
     New,
     Edit(String),
@@ -93,6 +111,30 @@ pub enum EventsAction {
     Cancel(String),
     AskDelete(String),
     Delete,
+    /// The host's prompt in the channel list, "Upcoming Event" or "Start
+    /// Event": start it, by its server and id, or put it away.
+    StartFromPrompt {
+        server: String,
+        event: String,
+    },
+    DismissPrompt(String),
+    /// "Do you want to also end the event?" when its host leaves its
+    /// channel: "Yes, end the event" (true), "No, just disconnect"
+    /// (false), or staying (none).
+    EndOnLeave(Option<bool>),
+}
+
+/// How long before its start the host of an event in a channel is told
+/// it's coming, as Discord's "Upcoming Event".
+pub const EVENT_UPCOMING: i64 = 15 * 60;
+
+/// What Discord asks a host who leaves the channel of their event while
+/// it's under way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndEventAsk {
+    /// The server, by its id, and the event.
+    pub server: String,
+    pub event: String,
 }
 
 /// A change to one of the form's fields.
@@ -143,13 +185,24 @@ impl Application {
     }
 
     pub(super) fn events_action(&mut self, action: EventsAction) -> Vec<Effect> {
-        if let EventsAction::Open(server) = action {
-            return self.open_events(server);
-        }
-        if action == EventsAction::Close {
-            self.state.events_dialog = None;
-            return vec![];
-        }
+        let action = match action {
+            EventsAction::Open(server) => return self.open_events(server),
+            EventsAction::Close => {
+                self.state.events_dialog = None;
+                return vec![];
+            }
+            EventsAction::StartFromPrompt { server, event } => {
+                return self.start_from_prompt(&server, event);
+            }
+            EventsAction::DismissPrompt(event) => {
+                if !self.state.event_prompts_dismissed.contains(&event) {
+                    self.state.event_prompts_dismissed.push(event);
+                }
+                return vec![];
+            }
+            EventsAction::EndOnLeave(choice) => return self.end_on_leave(choice),
+            action => action,
+        };
         let Some(dialog) = self.state.events_dialog.as_ref() else {
             return vec![];
         };
@@ -160,8 +213,13 @@ impl Application {
                 .find(|event| event.id == id)
                 .cloned()
         };
+        let not_interested = matches!(action, EventsAction::NotInterested(_));
         let command = match action {
-            EventsAction::Open(_) | EventsAction::Close => return vec![],
+            EventsAction::Open(_)
+            | EventsAction::Close
+            | EventsAction::StartFromPrompt { .. }
+            | EventsAction::DismissPrompt(_)
+            | EventsAction::EndOnLeave(_) => return vec![],
             EventsAction::Back => {
                 self.edit_events(|dialog| {
                     dialog.page = EventsPage::List;
@@ -169,20 +227,57 @@ impl Application {
                 });
                 return vec![];
             }
-            EventsAction::ToggleInterest(id) => {
+            EventsAction::ToggleInterest(id) | EventsAction::NotInterested(id) => {
                 let Some(event) = found(self, &id) else {
                     return vec![];
                 };
-                if dialog.marking.is_some() || self.state.preview {
+                if dialog.marking.is_some() {
+                    return vec![];
+                }
+                let interested = !not_interested && !event.interested_here();
+                if event.repeat != EventRepeat::Never {
+                    self.edit_events(|dialog| {
+                        dialog.rsvp = Some(RsvpAsk {
+                            event: id.clone(),
+                            interested,
+                        });
+                        dialog.error = None;
+                    });
+                    return vec![];
+                }
+                if self.state.preview || event.mine == interested {
                     return vec![];
                 }
                 self.edit_events(|dialog| dialog.marking = Some(id.clone()));
                 return vec![Effect::Backend(Command::Discord(
                     DiscordCommand::SetEventInterest {
-                        interested: !event.mine,
+                        interested,
                         preview: Box::new(preview_of(&guild, &event)),
                     },
                 ))];
+            }
+            EventsAction::Rsvp(choice) => {
+                let ask = self
+                    .state
+                    .events_dialog
+                    .as_mut()
+                    .and_then(|dialog| dialog.rsvp.take());
+                let (Some(series), Some(ask)) = (choice, ask) else {
+                    return vec![];
+                };
+                let Some(event) = found(self, &ask.event) else {
+                    return vec![];
+                };
+                let steps = rsvp_steps(&event, ask.interested, series);
+                if steps.is_empty() || self.state.preview {
+                    return vec![];
+                }
+                self.edit_events(|dialog| dialog.marking = Some(ask.event.clone()));
+                EventsCommand::Rsvp {
+                    guild,
+                    event: ask.event,
+                    steps,
+                }
             }
             EventsAction::Users(event) => {
                 self.edit_events(|dialog| {
@@ -291,6 +386,152 @@ impl Application {
         )))]
     }
 
+    /// The prompt Discord shows an event's host in the channel list: their
+    /// soonest event in a channel that hasn't started, from
+    /// [`EVENT_UPCOMING`] before its start (`now` in Unix seconds), and
+    /// whether its time has come ("Start Event") or not yet ("Upcoming
+    /// Event"). An event somewhere else starts by itself.
+    pub fn event_prompt(&self, server: &str, now: i64) -> Option<(&ServerEvent, bool)> {
+        self.server_events(server)
+            .iter()
+            .filter(|event| {
+                !event.active
+                    && event.kind != EVENT_EXTERNAL
+                    && now >= event.start - EVENT_UPCOMING
+                    && !self.state.event_prompts_dismissed.contains(&event.id)
+                    && self.may_manage_event(server, event)
+            })
+            .min_by_key(|event| event.start)
+            .map(|event| (event, now >= event.start))
+    }
+
+    fn start_from_prompt(&self, server: &str, event: String) -> Vec<Effect> {
+        let startable = self.server_events(server).iter().any(|known| {
+            known.id == event && !known.active && self.may_manage_event(server, known)
+        });
+        if !startable || self.state.preview {
+            return vec![];
+        }
+        let guild = server.strip_prefix("discord:").unwrap_or(server).to_owned();
+        vec![Effect::Backend(Command::Discord(DiscordCommand::Events(
+            EventsCommand::Status {
+                guild,
+                event,
+                status: 2,
+            },
+        )))]
+    }
+
+    /// The event under way in the voice or stage channel this account is
+    /// in, when it may end it: what leaving asks about.
+    pub(super) fn ask_end_event(&mut self) -> bool {
+        if self.state.end_event.is_some()
+            || self.state.voice.phase != crate::voice::Phase::Connected
+        {
+            return false;
+        }
+        let Some(room) = self.state.voice.room.as_deref() else {
+            return false;
+        };
+        let ask = self.state.servers.iter().find_map(|server| {
+            server
+                .events
+                .iter()
+                .find(|event| {
+                    event.active
+                        && event.room.as_deref() == Some(room)
+                        && self.may_manage_event(&server.id, event)
+                })
+                .map(|event| EndEventAsk {
+                    server: server.id.clone(),
+                    event: event.id.clone(),
+                })
+        });
+        let asked = ask.is_some();
+        self.state.end_event = ask;
+        asked
+    }
+
+    fn end_on_leave(&mut self, choice: Option<bool>) -> Vec<Effect> {
+        let (Some(end), Some(ask)) = (choice, self.state.end_event.take()) else {
+            self.state.end_event = None;
+            return vec![];
+        };
+        let mut effects = Vec::new();
+        if end && !self.state.preview {
+            let guild = ask.server.strip_prefix("discord:").unwrap_or(&ask.server);
+            effects.push(Effect::Backend(Command::Discord(DiscordCommand::Events(
+                EventsCommand::Status {
+                    guild: guild.to_owned(),
+                    event: ask.event,
+                    status: 3,
+                },
+            ))));
+        }
+        effects.extend(self.voice_command_quietly(crate::voice::Command::Leave));
+        effects
+    }
+
+    /// The events this account awaits, by server and id: those it's
+    /// interested in that haven't started.
+    pub(super) fn awaited_events(&self) -> Vec<(String, String)> {
+        self.state
+            .servers
+            .iter()
+            .flat_map(|server| {
+                server
+                    .events
+                    .iter()
+                    .filter(|event| !event.active && event.interested_here())
+                    .map(|event| (server.id.clone(), event.id.clone()))
+            })
+            .collect()
+    }
+
+    /// Tells of each awaited event that started, as Discord's "Your event
+    /// is starting in {server}": "\"{topic}\" with {host}. Join in!" for
+    /// one in a channel, "\"{topic}\". Join in!" otherwise. Do Not
+    /// Disturb keeps them quiet.
+    pub(super) fn started_events(&self, awaited: &[(String, String)]) -> Vec<Effect> {
+        if awaited.is_empty() || self.state.do_not_disturb() {
+            return vec![];
+        }
+        awaited
+            .iter()
+            .filter_map(|(server, id)| {
+                let known = self
+                    .state
+                    .servers
+                    .iter()
+                    .find(|known| &known.id == server)?;
+                let event = known
+                    .events
+                    .iter()
+                    .find(|event| &event.id == id && event.active)?;
+                let body = match (&event.creator, event.kind) {
+                    (Some(host), kind) if kind != EVENT_EXTERNAL => {
+                        format!("\"{}\" with {host}. Join in!", event.name)
+                    }
+                    _ => format!("\"{}\". Join in!", event.name),
+                };
+                Some(Effect::Notify(crate::chat::Alert {
+                    room: event.room.clone().unwrap_or_else(|| server.clone()),
+                    title: format!("Your event is starting in {}", known.name),
+                    body,
+                    picture: event
+                        .cover
+                        .as_ref()
+                        .and_then(|cover| self.state.pictures.get(cover).cloned()),
+                    call: false,
+                    mention: false,
+                    relationship: false,
+                    friend: None,
+                    event: true,
+                }))
+            })
+            .collect()
+    }
+
     fn event_status(&mut self, guild: String, event: String, status: u8) -> EventsCommand {
         self.edit_events(|dialog| {
             dialog.busy = true;
@@ -321,6 +562,7 @@ impl Application {
             loading: !self.state.preview,
             busy: false,
             marking: None,
+            rsvp: None,
             error: None,
         };
         let guild = dialog.guild().to_owned();
@@ -367,6 +609,14 @@ impl Application {
                     Err(error) => dialog.error = Some(error),
                 }
             }
+            EventsAnswer::Rsvp { event, result } => {
+                if dialog.marking.as_deref() == Some(event.as_str()) {
+                    dialog.marking = None;
+                }
+                if let Err(error) = result {
+                    dialog.error = Some(error);
+                }
+            }
             EventsAnswer::Loaded { .. } | EventsAnswer::Changed { .. } => {}
         }
         vec![]
@@ -384,6 +634,33 @@ impl Application {
             }
         });
     }
+}
+
+/// What answering a recurring event's RSVP picker sends: interested or
+/// not, in all events of its series or only the occurrence it shows. An
+/// occurrence's own answer goes when the series' answer covers it.
+fn rsvp_steps(event: &ServerEvent, interested: bool, series: bool) -> Vec<RsvpStep> {
+    let occurrence = |answer| RsvpStep::Occurrence {
+        id: event.occurrence_id(),
+        answer,
+    };
+    let mut steps = Vec::new();
+    if series {
+        if event.mine != interested {
+            steps.push(RsvpStep::Series(interested));
+        }
+        if event.occurrence.is_some() {
+            steps.push(occurrence(None));
+        }
+    } else if event.interested_here() != interested {
+        // Following the series again where it says the same.
+        steps.push(occurrence(if event.mine == interested {
+            None
+        } else {
+            Some(interested)
+        }));
+    }
+    steps
 }
 
 /// The event as its link's dialog would show it, for the Interested

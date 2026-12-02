@@ -37,9 +37,12 @@ dialog over the page, then the settings.
   locked, with Discord's words why under its lock; the others move by
   dragging their handle or from More. Edit opens the editor: Back, the
   role's name, a notice for a locked or managed role, and the Display
-  (name, colour swatches and a custom hex, the icon, hoist and mention
-  switches), Permissions (searchable, a permission this account lacks or
-  would lose locked with why) and Manage Members (search, Add Members,
+  (name, Role Style's Solid, Gradient and Holographic tiles with a
+  gradient's Primary and Secondary Color, colour swatches and a custom
+  hex, the "Wumpus" preview, the icon, hoist and mention switches),
+  Permissions (searchable, a permission this account lacks or would lose
+  locked with why, Discord's dangerous-permissions warning over it), Links
+  (the Linked Roles requirements in their groups, Clear all) and Manage Members (search, Add Members,
   remove) tabs. Delete Role's and Remove member's question, and Add
   members (search, up to 30 ticked), open over the settings; Escape closes
   the More menu, then them. What may change is the core's `RoleRules`.

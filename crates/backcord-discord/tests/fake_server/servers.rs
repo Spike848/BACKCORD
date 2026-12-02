@@ -951,6 +951,25 @@ async fn changes_roles_as_discords_client_does() {
         .await
         .unwrap();
 
+    // Links: Crew's requirement, which she clears; Leads' aren't hers to.
+    let crews = discord.role_requirements(guild, crew).await.unwrap();
+    assert_eq!(crews.len(), 1);
+    assert_eq!(crews[0][0].connection, "twitch");
+    assert_eq!(crews[0][0].field.as_deref(), Some("account_age"));
+    assert_eq!(
+        (crews[0][0].operator, crews[0][0].value.as_deref()),
+        (Some(2), Some("30"))
+    );
+    assert!(discord.clear_role_requirements(guild, leads).await.is_err());
+    discord.clear_role_requirements(guild, crew).await.unwrap();
+    assert!(
+        discord
+            .role_requirements(guild, crew)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
     // Members: Staff's are hers to see, Helpers' to change.
     assert_eq!(discord.role_members(guild, staff).await.unwrap(), [alice]);
     discord

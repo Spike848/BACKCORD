@@ -361,7 +361,10 @@
 // an event Alice made, Discord's status steps only (1 to 2 or 4, 2 to 3);
 // each sends GUILD_SCHEDULED_EVENT_CREATE, _UPDATE or _DELETE, making one
 // sends USER_ADD for her too, and GET /_control/event-writes lists each
-// method, event and body.
+// method, event and body. PUT or DELETE on
+// .../scheduled-events/{event}/{occurrence}/users/@me answers for one
+// occurrence of a recurring event Alice made, which her subscriptions then
+// list with its guild_scheduled_event_exception_id.
 // Making a server: POST /guilds (the default template's channels when it
 // sends none) and POST /guilds/templates/hgM48av5Q69A, whose GET previews
 // "Friends & Family", each send GUILD_CREATE for a server Alice owns, and
@@ -2590,7 +2593,14 @@ function serverRole(id: string, name: string, permissions: number, position: num
 // several members. Each takes Manage Roles and a role below Alice's
 // highest, and grants only what Alice holds, as Discord checks them, and
 // sends GUILD_ROLE_CREATE, GUILD_ROLE_UPDATE or GUILD_ROLE_DELETE. POST
-// /_control/roles-reset puts them back.
+// /_control/roles-reset puts them back. GET and PUT
+// .../roles/{role}/connections/configuration read and set a role's Linked
+// Roles requirements, groups of requirements (Crew asks for a Twitch
+// account 30 days old), with Manage Roles, PUT below Alice's highest.
+const ROLE_CONNECTIONS = (): Map<string, unknown[][]> => new Map([
+  [CREW, [[{ connection_type: "twitch", connection_metadata_field: "account_age", operator: 2, value: "30", application_id: null }]]],
+]);
+const roleConnections = ROLE_CONNECTIONS();
 const SERVER_ROLES = () => [
   serverRole(GUILD, "@everyone", EVERYONE, 0),
   serverRole(MODS, "Mods", bit(13), 1, 3447003, true, true),
@@ -6448,6 +6458,9 @@ function eventSubscription(response = 1) {
  *  interested (`count`) and whether she is (`alice`); and each POST, PATCH
  *  and DELETE on them, oldest first, for GET /_control/event-writes. */
 const madeEvents = new Map<string, any>();
+/** Alice's answers for single occurrences of recurring events, by
+ *  "{event}:{occurrence}", each its response, 0 or 1. */
+const occurrenceAnswers = new Map<string, number>();
 const eventWrites: Record<string, unknown>[] = [];
 
 /** "Server"'s applications to join: Frank's, waiting to be reviewed. */
@@ -6914,6 +6927,26 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       approximate_member_count: Object.keys(users).length,
       approximate_presence_count: around.length,
     });
+  }
+
+  // A role's Linked Roles requirements; see "Server"'s roles above.
+  if ((m = path.match(/^\/guilds\/(\d+)\/roles\/(\d+)\/connections\/configuration$/))) {
+    if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
+    const role = serverRoles.find((known) => known.id === m![2]);
+    if (!role) return notFound("Unknown Role", 10011);
+    if (!aliceMay(28)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    if (method === "GET") return json(roleConnections.get(role.id) ?? []);
+    if (method === "PUT") {
+      if (role.position >= rank(ALICE) || role.id === GUILD || role.managed) {
+        return json({ message: "Missing Permissions", code: 50013 }, 403);
+      }
+      const body: any = await req.json().catch(() => null);
+      if (!Array.isArray(body) || !body.every(Array.isArray)) {
+        return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      }
+      roleConnections.set(role.id, body);
+      return json(body);
+    }
   }
 
   // "Server"'s roles; see "Server"'s roles above.
@@ -9873,7 +9906,35 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   // interest in it: marking it fires the gateway event Discord sends.
   if (method === "GET" && path === "/users/@me/scheduled-events") {
     const asked = url.searchParams.getAll("guild_ids").includes(GUILD);
-    return json(asked && eventInterested ? [eventSubscription()] : []);
+    const occurrences = [...occurrenceAnswers.entries()].map(([key, response]) => {
+      const [event, exception] = key.split(":");
+      return { guild_scheduled_event_id: event, guild_scheduled_event_exception_id: exception, user_id: ALICE, response };
+    });
+    return json(asked ? [...(eventInterested ? [eventSubscription()] : []), ...occurrences] : []);
+  }
+  // Alice's answer for one occurrence of a recurring event, by the
+  // occurrence's id (the snowflake of its start): PUT with a `response`
+  // of 0 or 1, DELETE to follow the series again, each sending USER_ADD or
+  // _REMOVE with the occurrence's id as Discord does.
+  if ((m = path.match(/^\/guilds\/(\d+)\/scheduled-events\/(\d+)\/(\d+)\/users\/@me$/)) && (method === "PUT" || method === "DELETE")) {
+    const event = madeEvents.get(m[2]);
+    if (m[1] !== GUILD || !event) return notFound("Unknown Guild Scheduled Event", 10070);
+    if (!event.recurrence_rule) return json({ message: "Event is not recurring", code: 180000 }, 400);
+    const body: any = method === "PUT" ? await req.json().catch(() => ({})) : {};
+    if (method === "PUT" && body.response !== 0 && body.response !== 1) {
+      return json({ message: "Invalid Form Body", code: 50035, errors: { response: { _errors: [{ code: "BASE_TYPE_REQUIRED", message: "This field is required" }] } } }, 400);
+    }
+    const key = `${event.id}:${m[3]}`;
+    if (method === "PUT") occurrenceAnswers.set(key, body.response);
+    else occurrenceAnswers.delete(key);
+    eventInterest.push({ event: event.id, occurrence: m[3], response: body.response ?? null });
+    const answer = { guild_scheduled_event_id: event.id, guild_scheduled_event_exception_id: m[3], user_id: ALICE, guild_id: GUILD };
+    if (method === "DELETE") {
+      dispatch("GUILD_SCHEDULED_EVENT_USER_REMOVE", answer);
+      return empty();
+    }
+    dispatch("GUILD_SCHEDULED_EVENT_USER_ADD", { ...answer, response: body.response });
+    return json({ ...answer, response: body.response });
   }
   if (method === "GET" && (m = path.match(/^\/guilds\/(\d+)\/scheduled-events\/(\d+)$/))) {
     if (m[1] !== GUILD || m[2] !== SCHEDULED_EVENT) return notFound("Unknown Guild Scheduled Event", 10070);
@@ -11926,6 +11987,8 @@ const server = Bun.serve<SocketData>({
           if (!SERVER_ROLES().some((known) => known.id === role.id)) dispatch("GUILD_ROLE_DELETE", { guild_id: GUILD, role_id: role.id });
         }
         serverRoles.splice(0, serverRoles.length, ...SERVER_ROLES());
+        roleConnections.clear();
+        for (const [role, groups] of ROLE_CONNECTIONS()) roleConnections.set(role, groups);
         for (const role of serverRoles) dispatch("GUILD_ROLE_UPDATE", { guild_id: GUILD, role });
       });
       return new Response("roles as they were\n");

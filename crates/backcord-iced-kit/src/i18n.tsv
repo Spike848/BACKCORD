@@ -817,6 +817,21 @@ RELATED EMOJI	EMOJI CORRELATE
 RESOLUTION	RISOLUZIONE
 RNNoise	RNNoise
 ROLE COLOR	COLORE DEL RUOLO
+ROLE STYLE	STILE DEL RUOLO
+Create Linked Role	Crea ruolo collegato
+Linking a connection or app requires members to connect their accounts before being added to the role.	Collegare una connessione o un'app richiede ai membri di collegare i propri account prima di essere aggiunti al ruolo.
+Adding connection or app requirements to an existing role is only possible if the role has no members. Consider creating a new role instead.	Aggiungere requisiti di connessioni o app a un ruolo esistente è possibile solo se il ruolo non ha membri. Valuta di creare un nuovo ruolo.
+Requirements	Requisiti
+Clear all	Cancella tutto
+Must connect all	Devono essere collegati tutti
+Must connect at least one	Deve esserne collegato almeno uno
+Gradient	Sfumatura
+Holographic	Olografico
+Primary Color	Colore primario
+Secondary Color	Colore secondario
+Unlock new role styles with Boosting.	Sblocca nuovi stili per i ruoli con i potenziamenti.
+The "Holographic" role style doesn't require you to select any colors.	Lo stile del ruolo "Olografico" non richiede di selezionare alcun colore.
+rocks are really old	le rocce sono davvero vecchie
 ROLE ICON	ICONA DEL RUOLO
 ROLE NAME	NOME DEL RUOLO
 ROLES	RUOLI
@@ -2501,6 +2516,8 @@ Allows members to create events.	Consente ai membri di creare eventi.
 Allows members to edit and cancel events.	Consente ai membri di modificare e annullare eventi.
 Advanced Permissions	Permessi avanzati
 This is a dangerous permission to grant.	Concedere questo permesso è pericoloso.
+This role has potentially dangerous permissions: {}.	Questo ruolo ha permessi potenzialmente pericolosi: {}.
+Elevated permissions grant higher levels of access to server settings, and should only be granted to highly trusted mods.	I permessi elevati concedono livelli di accesso più alti alle impostazioni del server e dovrebbero essere concessi solo a moderatori di massima fiducia.
 Members with this permission will have every permission and will also bypass all channel specific permissions or restrictions (for example, these members would get access to all private channels).	I membri con questo permesso avranno tutti i permessi e ignoreranno anche tutti i permessi o le restrizioni specifici dei canali (ad esempio, avranno accesso a tutti i canali privati).
 The server name must be between {} and {} characters.	Il nome del server deve avere tra {} e {} caratteri.
 The description can be up to {} characters.	La descrizione può avere al massimo {} caratteri.
@@ -4708,6 +4725,21 @@ Delete Event	Elimina evento
 Save Event	Salva evento
 Plan something for the server: a game night, a stage talk, a meetup.	Organizza qualcosa per il server: una serata di giochi, un talk sul palco, un incontro.
 Interested ✓	Mi interessa ✓
+Mark as Not Interested	Segna come Non mi interessa
+I am interested in...	Mi interessa...
+I am not interested in...	Non mi interessa...
+Only this event	Solo questo evento
+All events in this series	Tutti gli eventi di questa serie
+Do you want to also end the event?	Vuoi terminare anche l'evento?
+If no one is in the channel, the event will automatically end once it feels lonely.	Se nel canale non c'è nessuno, l'evento terminerà automaticamente quando si sentirà solo.
+No, just disconnect	No, disconnettiti e basta
+Yes, end the event	Sì, termina l'evento
+Upcoming Event: "{}"	Evento in arrivo: "{}"
+Start Event: "{}"	Avvia evento: "{}"
+Scheduled for {}	Programmato per le {}
+Your event is starting in {}	Il tuo evento sta per iniziare in {}
+"{}" with {}. Join in!	"{}" con {}. Unisciti!
+"{}". Join in!	"{}". Unisciti!
 Share	Condividi
 End Event	Termina evento
 Start Event	Avvia evento

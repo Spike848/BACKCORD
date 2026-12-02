@@ -676,6 +676,27 @@ pub struct ServerEvent {
     pub creator_id: Option<String>,
     pub creator: Option<String>,
     pub repeat: EventRepeat,
+    /// This account's own answer for the occurrence a recurring event
+    /// shows: interested in it alone, or not interested in it though in
+    /// the series; none while it follows the series.
+    pub occurrence: Option<bool>,
+}
+
+impl ServerEvent {
+    /// Whether this account is interested in what the event shows: the
+    /// occurrence of a recurring one, or the event.
+    pub fn interested_here(&self) -> bool {
+        self.occurrence.unwrap_or(self.mine)
+    }
+
+    /// The id Discord gives the occurrence a recurring event shows: the
+    /// snowflake of its start, as its answers for one occurrence use.
+    pub fn occurrence_id(&self) -> String {
+        /// Discord's epoch, the first second of 2015, in Unix seconds.
+        const DISCORD_EPOCH: i64 = 1_420_070_400;
+        let ms = u64::try_from(self.start.saturating_sub(DISCORD_EPOCH)).unwrap_or_default() * 1000;
+        (ms << 22).to_string()
+    }
 }
 
 /// How an event repeats, as Discord's Event Frequency offers it: never,
@@ -2719,6 +2740,8 @@ pub struct ChatMessage {
     /// The RGB colour of the author's name, from their highest coloured
     /// Discord role.
     pub color: Option<u32>,
+    /// That role's gradient's second colour, and a holographic one's third.
+    pub gradient: Option<(u32, Option<u32>)>,
     /// The author is a Discord bot or webhook.
     pub bot: bool,
     /// The server tag the author wears by their name, on Discord.
@@ -3435,6 +3458,23 @@ pub enum EventsCommand {
         guild: String,
         event: String,
     },
+    /// Answer for a recurring event, step by step: for its series or the
+    /// occurrence it shows. [`EventsAnswer::Rsvp`] follows.
+    Rsvp {
+        guild: String,
+        event: String,
+        steps: Vec<RsvpStep>,
+    },
+}
+
+/// One answer an RSVP picker sends, as Discord's client sends it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RsvpStep {
+    /// Interested in the whole series, or no longer.
+    Series(bool),
+    /// For one occurrence, by its id: interested in it, not interested in
+    /// it, or no answer of its own (none).
+    Occurrence { id: String, answer: Option<bool> },
 }
 
 /// What the event form makes or changes an event into.
@@ -3472,6 +3512,11 @@ pub enum EventsAnswer {
     Changed {
         guild: String,
         event: Option<String>,
+        result: Result<(), String>,
+    },
+    /// The RSVP picker's answer went, or why it didn't.
+    Rsvp {
+        event: String,
         result: Result<(), String>,
     },
 }
@@ -4894,6 +4939,22 @@ pub enum RoleAction {
         role: String,
         member: String,
     },
+    /// A role's Linked Roles requirements, for its Links tab;
+    /// [`Event::RoleLinks`] follows.
+    Links(String),
+    /// Clear all of a role's Linked Roles requirements;
+    /// [`Event::RoleLinks`] follows.
+    ClearLinks(String),
+}
+
+/// One of a Linked Role's requirements, as the Links tab lists it: the
+/// connection (its service's name, or an app's id) and what it must say
+/// of the member, when anything.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoleLink {
+    pub connection: String,
+    /// Its field, operator and value, as "account_age ≥ 30".
+    pub test: Option<String>,
 }
 
 /// A change to a Discord stage, as its controls make it; see
@@ -5629,6 +5690,9 @@ pub struct ServerRoles {
     pub role_icons: bool,
     /// A Community server, whose roles have Stage and Insights permissions.
     pub community: bool,
+    /// The server's boosts give roles Gradient and Holographic styles
+    /// (`ENHANCED_ROLE_COLORS`).
+    pub role_styles: bool,
     /// A role to open, which the action that sent these just made.
     pub open: Option<String>,
 }
@@ -6872,6 +6936,13 @@ pub enum Event {
         /// How many hold it, after a change to them.
         count: Option<u64>,
     },
+    /// A role's Linked Roles requirements, in their groups (a member meets
+    /// any one group in full), or why not.
+    RoleLinks {
+        server: String,
+        role: String,
+        result: Result<Vec<Vec<RoleLink>>, String>,
+    },
     /// The members [`RoleAction::FindMembers`] found for a text.
     RoleCandidates {
         server: String,
@@ -7683,6 +7754,10 @@ pub struct Alert {
     /// A friend request someone sent this account, by their user id: its
     /// notification offers Accept and Ignore.
     pub friend: Option<String>,
+    /// An event this account is interested in started: the window
+    /// translates its English title and body, and shows it while
+    /// BACKCORD is in front too.
+    pub event: bool,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

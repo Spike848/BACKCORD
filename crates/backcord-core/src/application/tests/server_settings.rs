@@ -706,6 +706,47 @@ fn roles_lock_what_ranks_at_or_above_her_highest() {
 }
 
 #[test]
+fn a_roles_style_is_solid_a_gradient_or_holographic_where_boosts_allow() {
+    use crate::application::{HOLOGRAPHIC, RoleStyle};
+    let role = |app: &Application| match app.state.server_settings.as_ref().unwrap().change() {
+        Some(ServerSettingsChange::Roles { role, .. }) => role,
+        _ => None,
+    };
+    let colours = |app: &Application| {
+        let role = role(app).unwrap();
+        (role.color, role.secondary_color, role.tertiary_color)
+    };
+    // Without the server's ENHANCED_ROLE_COLORS, only Solid.
+    let mut app = roles_page();
+    app.dispatch(Action::Roles(RoleInput::Open(Some("30".into()))));
+    app.dispatch(Action::Roles(RoleInput::Style(RoleStyle::Gradient)));
+    assert!(role(&app).is_none());
+
+    let mut boosted = roles();
+    boosted.role_styles = true;
+    let mut app = roles_page_with(boosted);
+    app.dispatch(Action::Roles(RoleInput::Open(Some("30".into()))));
+    app.dispatch(Action::Roles(RoleInput::Color(0x123456)));
+    app.dispatch(Action::Roles(RoleInput::Style(RoleStyle::Gradient)));
+    assert_eq!(colours(&app), (0x123456, Some(DEFAULT_ROLE_COLOR), None));
+    app.dispatch(Action::Roles(RoleInput::SecondaryColor(0x00ff00)));
+    app.dispatch(Action::Roles(RoleInput::Color(0x111111)));
+    assert_eq!(colours(&app), (0x111111, Some(0x00ff00), None));
+    app.dispatch(Action::Roles(RoleInput::Style(RoleStyle::Holographic)));
+    let (first, second, third) = HOLOGRAPHIC;
+    assert_eq!(colours(&app), (first, Some(second), Some(third)));
+    // A colour picked makes a holographic role solid.
+    app.dispatch(Action::Roles(RoleInput::Color(0x222222)));
+    assert_eq!(colours(&app), (0x222222, None, None));
+    app.dispatch(Action::Roles(RoleInput::SecondaryColor(0x00ff00)));
+    assert_eq!(
+        colours(&app),
+        (0x222222, None, None),
+        "a solid role has no second"
+    );
+}
+
+#[test]
 fn a_role_takes_any_colour_and_an_emoji_in_its_pictures_place() {
     let mut boosted = roles();
     boosted.role_icons = true;
@@ -841,6 +882,77 @@ fn making_copying_and_deleting_go_at_once_and_open_what_they_made() {
         role_action(app.dispatch(Action::Roles(RoleInput::Confirm))),
         RoleAction::Delete(role) if role == "30"
     ));
+}
+
+#[test]
+fn links_lists_a_roles_requirements_and_clears_them() {
+    use crate::chat::RoleLink;
+    let mut app = roles_page();
+    app.dispatch(Action::Roles(RoleInput::Open(Some("30".into()))));
+    // Nothing listed yet: Clear all does nothing.
+    assert!(
+        app.dispatch(Action::Roles(RoleInput::ClearLinks))
+            .is_empty()
+    );
+    assert!(matches!(
+        role_action(app.dispatch(Action::Roles(RoleInput::Tab(RoleTab::Links)))),
+        RoleAction::Links(role) if role == "30"
+    ));
+    let twitch = RoleLink {
+        connection: "Twitch".into(),
+        test: Some("account_age ≥ 30".into()),
+    };
+    app.apply(Event::RoleLinks {
+        server: "discord:10".into(),
+        role: "30".into(),
+        result: Ok(vec![vec![twitch.clone()]]),
+    });
+    let links = |app: &Application| roles_of(app).open.as_ref().unwrap().links.clone();
+    assert_eq!(links(&app), Some(Ok(vec![vec![twitch.clone()]])));
+    // Back on the tab, they aren't asked for again.
+    app.dispatch(Action::Roles(RoleInput::Tab(RoleTab::Display)));
+    assert!(
+        app.dispatch(Action::Roles(RoleInput::Tab(RoleTab::Links)))
+            .is_empty()
+    );
+
+    assert!(matches!(
+        role_action(app.dispatch(Action::Roles(RoleInput::ClearLinks))),
+        RoleAction::ClearLinks(role) if role == "30"
+    ));
+    assert!(
+        app.dispatch(Action::Roles(RoleInput::ClearLinks))
+            .is_empty(),
+        "once"
+    );
+    // A refusal keeps them, and says why.
+    app.apply(Event::RoleLinks {
+        server: "discord:10".into(),
+        role: "30".into(),
+        result: Err("That didn't work: 403".into()),
+    });
+    assert_eq!(links(&app), Some(Ok(vec![vec![twitch]])));
+    assert!(app.state.server_settings.as_ref().unwrap().error.is_some());
+    role_action(app.dispatch(Action::Roles(RoleInput::ClearLinks)));
+    app.apply(Event::RoleLinks {
+        server: "discord:10".into(),
+        role: "30".into(),
+        result: Ok(vec![]),
+    });
+    assert_eq!(links(&app), Some(Ok(vec![])));
+    // Nothing to clear now; no change waits for Save Changes.
+    assert!(
+        app.dispatch(Action::Roles(RoleInput::ClearLinks))
+            .is_empty()
+    );
+    assert!(
+        app.state
+            .server_settings
+            .as_ref()
+            .unwrap()
+            .change()
+            .is_none()
+    );
 }
 
 #[test]

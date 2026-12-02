@@ -105,6 +105,224 @@ fn the_events_dialog_lists_a_servers_events_and_asks_for_their_counts() {
 }
 
 #[test]
+fn a_recurring_events_rsvp_picker_answers_for_its_series_or_one_occurrence() {
+    use crate::chat::RsvpStep;
+    let mut app = with_events();
+    change_server(&mut app, |server| {
+        let mut events = (*server.events).clone();
+        events[0].repeat = backcord_discord::scheduled_event::Repeat::Weekly;
+        server.put_events(events);
+    });
+    app.dispatch(Action::Events(EventsAction::Open("discord:10".into())));
+    // Interested opens the picker, "I am interested in...".
+    assert!(
+        app.dispatch(Action::Events(EventsAction::ToggleInterest("50".into())))
+            .is_empty()
+    );
+    let ask = app
+        .state
+        .events_dialog
+        .as_ref()
+        .unwrap()
+        .rsvp
+        .clone()
+        .unwrap();
+    assert!(ask.interested && ask.event == "50");
+    let occurrence = app.server_events("discord:10")[0].occurrence_id();
+    // Only this event.
+    let effects = app.dispatch(Action::Events(EventsAction::Rsvp(Some(false))));
+    assert_eq!(
+        events_command(&effects),
+        &EventsCommand::Rsvp {
+            guild: "10".into(),
+            event: "50".into(),
+            steps: vec![RsvpStep::Occurrence {
+                id: occurrence.clone(),
+                answer: Some(true)
+            }],
+        }
+    );
+    let dialog = app.state.events_dialog.as_ref().unwrap();
+    assert!(dialog.rsvp.is_none() && dialog.marking.as_deref() == Some("50"));
+    app.apply(Event::Events(EventsAnswer::Rsvp {
+        event: "50".into(),
+        result: Ok(()),
+    }));
+    assert_eq!(app.state.events_dialog.as_ref().unwrap().marking, None);
+    // Interested in the series, Mark as Not Interested for this one only.
+    change_server(&mut app, |server| {
+        let mut events = (*server.events).clone();
+        events[0].mine = true;
+        server.put_events(events);
+    });
+    app.dispatch(Action::Events(EventsAction::NotInterested("50".into())));
+    assert!(
+        !app.state
+            .events_dialog
+            .as_ref()
+            .unwrap()
+            .rsvp
+            .as_ref()
+            .unwrap()
+            .interested
+    );
+    let effects = app.dispatch(Action::Events(EventsAction::Rsvp(Some(false))));
+    assert!(matches!(
+        events_command(&effects),
+        EventsCommand::Rsvp { steps, .. }
+            if steps == &[RsvpStep::Occurrence { id: occurrence.clone(), answer: Some(false) }]
+    ));
+    app.apply(Event::Events(EventsAnswer::Rsvp {
+        event: "50".into(),
+        result: Ok(()),
+    }));
+    // Not interested in all of them drops the series and the occurrence's answer.
+    change_server(&mut app, |server| {
+        let mut events = (*server.events).clone();
+        events[0].occurrence = Some(false);
+        server.put_events(events);
+    });
+    app.dispatch(Action::Events(EventsAction::NotInterested("50".into())));
+    let effects = app.dispatch(Action::Events(EventsAction::Rsvp(Some(true))));
+    assert!(matches!(
+        events_command(&effects),
+        EventsCommand::Rsvp { steps, .. }
+            if steps == &[RsvpStep::Series(false), RsvpStep::Occurrence { id: occurrence, answer: None }]
+    ));
+    // Closing the picker sends nothing.
+    app.apply(Event::Events(EventsAnswer::Rsvp {
+        event: "50".into(),
+        result: Ok(()),
+    }));
+    app.dispatch(Action::Events(EventsAction::ToggleInterest("50".into())));
+    assert!(
+        app.dispatch(Action::Events(EventsAction::Rsvp(None)))
+            .is_empty()
+    );
+    assert!(app.state.events_dialog.as_ref().unwrap().rsvp.is_none());
+}
+
+/// `with_events`, where this account manages events and Quiz, in the
+/// Lounge, is under way (`active`) or not.
+fn hosting(active: bool) -> Application {
+    use backcord_discord::ready::permission;
+    let mut app = with_events();
+    app.state.discord_user = Some("1".into());
+    change_server(&mut app, |server| {
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 2,
+            "permissions": permission::MANAGE_EVENTS.to_string()}),
+        );
+        let mut events = (*server.events).clone();
+        events[0].status = if active { 2 } else { 1 };
+        server.put_events(events);
+    });
+    app
+}
+
+#[test]
+fn a_host_is_told_their_event_is_coming_and_starts_it_from_there() {
+    let mut app = hosting(false);
+    let start = app.server_events("discord:10")[0].start;
+    let prompt = |app: &Application, now| {
+        app.event_prompt("discord:10", now)
+            .map(|(event, due)| (event.id.clone(), due))
+    };
+    assert_eq!(prompt(&app, start - EVENT_UPCOMING - 60), None);
+    assert_eq!(prompt(&app, start - 60), Some(("50".into(), false)));
+    assert_eq!(prompt(&app, start + 60), Some(("50".into(), true)));
+    let effects = app.dispatch(Action::Events(EventsAction::StartFromPrompt {
+        server: "discord:10".into(),
+        event: "50".into(),
+    }));
+    assert_eq!(
+        events_command(&effects),
+        &EventsCommand::Status {
+            guild: "10".into(),
+            event: "50".into(),
+            status: 2
+        }
+    );
+    app.dispatch(Action::Events(EventsAction::DismissPrompt("50".into())));
+    assert_eq!(prompt(&app, start + 60), None);
+    // Without Manage Events there's none.
+    let app = with_events();
+    assert_eq!(prompt(&app, start + 60), None);
+}
+
+#[test]
+fn a_host_leaving_their_event_under_way_is_asked_whether_to_end_it() {
+    let mut app = hosting(true);
+    app.state.voice.phase = crate::voice::Phase::Connected;
+    app.state.voice.room = Some("discord:10:15".into());
+    assert!(
+        app.dispatch(Action::Voice(crate::voice::Command::Leave))
+            .is_empty()
+    );
+    assert_eq!(
+        app.state.end_event,
+        Some(EndEventAsk {
+            server: "discord:10".into(),
+            event: "50".into()
+        })
+    );
+    // Staying keeps the call.
+    assert!(
+        app.dispatch(Action::Events(EventsAction::EndOnLeave(None)))
+            .is_empty()
+    );
+    assert!(app.state.end_event.is_none());
+    app.dispatch(Action::Voice(crate::voice::Command::Leave));
+    let effects = app.dispatch(Action::Events(EventsAction::EndOnLeave(Some(true))));
+    assert!(matches!(
+        effects.as_slice(),
+        [
+            Effect::Backend(Command::Discord(DiscordCommand::Events(
+                EventsCommand::Status { status: 3, .. }
+            ))),
+            Effect::Backend(Command::Voice(crate::voice::Command::Leave)),
+        ]
+    ));
+    // "No, just disconnect" only leaves.
+    app.dispatch(Action::Voice(crate::voice::Command::Leave));
+    let effects = app.dispatch(Action::Events(EventsAction::EndOnLeave(Some(false))));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Voice(
+            crate::voice::Command::Leave
+        ))]
+    ));
+}
+
+#[test]
+fn an_event_this_account_awaits_tells_it_has_started() {
+    let mut app = with_events();
+    change_server(&mut app, |server| {
+        let mut events = (*server.events).clone();
+        events[0].mine = true;
+        events[0].creator = Some("Bob".into());
+        server.put_events(events);
+    });
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    let server = Arc::make_mut(&mut snapshot.servers[0].server);
+    let mut events = (*server.events).clone();
+    events[0].status = 2;
+    server.put_events(events);
+    let alerts: Vec<_> = app
+        .apply(discord_event(snapshot))
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Notify(alert) => Some(alert),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].body, "\"Quiz\" with Bob. Join in!");
+    assert!(alerts[0].title.starts_with("Your event is starting in "));
+    assert!(alerts[0].event && alerts[0].room == "discord:10:15");
+}
+
+#[test]
 fn events_are_made_and_changed_by_those_who_may() {
     use backcord_discord::ready::permission;
     let mut app = with_events();

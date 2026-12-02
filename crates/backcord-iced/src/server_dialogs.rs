@@ -211,7 +211,8 @@ fn message(event: Event) -> Message {
 
 /// Whether one of these dialogs is open, which takes the keys.
 pub fn is_open(state: &AppState) -> bool {
-    state.events_dialog.is_some()
+    state.end_event.is_some()
+        || state.events_dialog.is_some()
         || state.new_server.is_some()
         || state.invite.is_some()
         || state
@@ -636,7 +637,12 @@ impl Dialogs {
     /// a channel dialog or a leave without a field.
     pub fn key(&mut self, named: Option<key::Named>, cx: &mut Cx<'_>) -> Task<Message> {
         let state = cx.state();
-        let (close, enter) = if state.events_dialog.is_some() {
+        let (close, enter) = if state.end_event.is_some() {
+            let end = |choice| {
+                Event::Events(backcord_core::application::EventsAction::EndOnLeave(choice))
+            };
+            (end(None), Some(end(Some(true))))
+        } else if state.events_dialog.is_some() {
             (
                 Event::Events(backcord_core::application::EventsAction::Close),
                 None,
@@ -722,6 +728,9 @@ struct View<'a> {
 impl<'a> View<'a> {
     fn view(self) -> Option<Element<'a, Message>> {
         let state = self.cx.state;
+        if state.end_event.is_some() {
+            return self.end_event_view();
+        }
         if state.events_dialog.is_some() {
             return self.events_view();
         }
