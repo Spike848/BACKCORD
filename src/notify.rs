@@ -578,6 +578,7 @@ mod tests {
             mention: false,
             relationship: false,
             friend: None,
+            event: false,
         }
     }
 
