@@ -354,6 +354,42 @@ fn reaction_notifications_show_for_the_discord_account() {
     assert!(shows(&app, "Only Direct Messages"));
 }
 
+/// Disable All Notification Sounds, in Notifications and in the tray's
+/// menu, silences every sound and is kept; each sound's own volume stays.
+#[test]
+fn disable_all_notification_sounds_silences_every_sound() {
+    use crate::desktop::{Heard, TrayChoice};
+    use backcord_core::sounds::Sound;
+    let (mut app, folder) = preview();
+    app.layout.voice.each_sound.insert(Sound::Join, 40);
+    open(&mut app, Section::Notifications);
+    assert!(
+        Sound::ALL
+            .iter()
+            .all(|&sound| crate::call::audible(&app, sound))
+    );
+    interact(&mut app, |ui| {
+        ui.click("Disable All Notification Sounds")
+            .expect("the switch");
+    });
+    assert!(app.layout.prefs.disable_all_sounds);
+    assert_eq!(stored(&folder)["disable_all_sounds"], true);
+    assert!(
+        Sound::ALL
+            .iter()
+            .all(|&sound| !crate::call::audible(&app, sound)),
+        "none plays"
+    );
+    assert_eq!(app.layout.voice.each_sound.get(&Sound::Join), Some(&40));
+    // The tray's row turns them back on.
+    let _ = app.update(Message::Shell(crate::shell::Event::Heard(Heard::Tray(
+        TrayChoice::Sounds,
+    ))));
+    assert!(!app.layout.prefs.disable_all_sounds);
+    assert_eq!(stored(&folder)["disable_all_sounds"], false);
+    assert!(crate::call::audible(&app, Sound::Message));
+}
+
 /// A file chosen for a sound under Discord's makes a preset that plays it
 /// for that sound alone, kept across a restart; deleting the preset plays
 /// Discord's again and lets go of its copy.

@@ -158,6 +158,7 @@ impl backcord_iced::Desktop for Shell {
                 crate::tray::Choice::Available => TrayChoice::Available,
                 crate::tray::Choice::Mute => TrayChoice::Mute,
                 crate::tray::Choice::Deafen => TrayChoice::Deafen,
+                crate::tray::Choice::Sounds => TrayChoice::Sounds,
                 crate::tray::Choice::Settings => TrayChoice::Settings,
                 crate::tray::Choice::Status(status) => TrayChoice::Status(status),
             }));

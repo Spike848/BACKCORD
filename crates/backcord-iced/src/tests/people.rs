@@ -1,6 +1,7 @@
 //! People: a profile's More menu being the person's own and asking before
 //! a block, the profile docked beside a DM and the header's button, the
-//! friends list's tabs and search, requests listing someone once, a blocked
+//! friends list's tabs and search, its friend groups folding, requests
+//! listing someone once, a blocked
 //! person's message folded until asked, and View Reactions.
 
 use std::sync::Arc;
@@ -145,6 +146,69 @@ fn the_friends_list_shows_those_around_or_all_and_its_search_narrows_it() {
     let _ = app.update(Message::Friends(friends::Event::Filter(String::new())));
     let _ = app.update(Message::Friends(friends::Event::All(false)));
     assert!(shows(&app, "Online \u{2014} 2"));
+}
+
+/// Customize Friends List offers Phoenix's orders, Group Friends in Voice
+/// and Create Friend Group; a group made there heads the list, folds away
+/// under its heading, and is kept, edited and deleted.
+#[test]
+fn the_friends_list_keeps_friend_groups_that_fold() {
+    let (mut app, folder) = preview();
+    change(&mut app, |state| {
+        state.friends = vec![
+            friend("1", "Quill", Presence::Online),
+            friend("2", "Zephyr", Presence::Online),
+            friend("3", "Marlo", Presence::Online),
+        ];
+    });
+    dm_screen(&mut app, DmScreen::Friends);
+    assert!(shows(&app, "Online \u{2014} 3"));
+    let _ = app.update(Message::Friends(friends::Event::Customize));
+    assert_eq!(
+        menu_rows(&app),
+        [
+            "Active Now",
+            "Alphabetical",
+            "Game",
+            "Group Friends in Voice",
+            "Create Friend Group"
+        ]
+    );
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(4)));
+    assert!(app.friends.group.is_some(), "the dialog");
+    assert!(shows(&app, "Create Friend Group"));
+    let _ = app.update(Message::Friends(friends::Event::GroupName("Raid".into())));
+    let _ = app.update(Message::Friends(friends::Event::GroupMember("2".into())));
+    let _ = app.update(Message::Friends(friends::Event::SaveGroup));
+    assert!(app.friends.group.is_none());
+    let group = app.layout.friends_list.groups[0].clone();
+    assert_eq!(
+        (group.name.as_str(), group.users),
+        ("Raid", vec!["2".to_owned()])
+    );
+    assert!(shows(&app, "Raid \u{2014} 1"));
+    assert!(shows(&app, "Online \u{2014} 2"), "Zephyr only in the group");
+    interact(&mut app, |ui| {
+        ui.click("Raid \u{2014} 1").expect("the group's heading");
+    });
+    assert!(!shows(&app, "Zephyr"), "folded away");
+    crate::layout::flush(folder.path());
+    let stored: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(folder.path().join("layout.json")).expect("the layout"),
+    )
+    .expect("JSON");
+    assert_eq!(stored["friends_list"]["groups"][0]["name"], "Raid");
+    assert_eq!(
+        stored["friends_list"]["collapsed"][0],
+        format!("group:{}", group.id)
+    );
+    // Edit Group, then Delete Group.
+    let _ = app.update(Message::Friends(friends::Event::EditGroup(group.id)));
+    assert!(shows(&app, "Edit Friend Group"));
+    let _ = app.update(Message::Friends(friends::Event::DeleteGroup));
+    assert!(app.layout.friends_list.groups.is_empty());
+    assert!(app.layout.friends_list.collapsed.is_empty());
+    assert!(shows(&app, "Online \u{2014} 3"));
 }
 
 #[test]

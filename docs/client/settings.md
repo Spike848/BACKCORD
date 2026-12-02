@@ -167,7 +167,11 @@ recording. Each change is kept at once in
   to and tracking taken out of links.
 - Notifications (desktop notifications on or off; with Discord linked,
   Discord's "Someone reacts to my messages": All Messages, Only Direct
-  Messages or Never; then the sounds: the
+  Messages or Never; then the sounds: Discord's "Disable All Notification
+  Sounds" (`disable_all_sounds`, off unless turned on; the tray's menu has it
+  too), which stops every BACKCORD sound, joining and leaving, mute and
+  deafen, streams, messages and mentions, the settings' own Play, and a
+  call's ring and ringback, leaving each sound's settings as they were; the
   volume, the preset playing, which plays a sound when chosen, New preset,
   and for a preset its name and Delete preset; each sound's own volume with
   its play button, a button choosing a file for it, one going back to

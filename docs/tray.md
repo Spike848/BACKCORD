@@ -7,7 +7,8 @@ it opens the window. Its menu, as Discord's, has Open BACKCORD; with Discord
 online, Online, Idle, Do Not Disturb and Invisible, the status ticked (they set
 it as the account panel's menu does, Forever); Mute and Deafen, ticked while on,
 which toggle as the account panel's buttons do (in a call, or for the next one
-out of one); Disconnect during a call; Settings, which opens the window on
+out of one); Disable All Notification Sounds, ticked while on, which toggles as
+Settings → Notifications' switch does; Disconnect during a call; Settings, which opens the window on
 Settings; and Quit. The labels follow BACKCORD's language.
 
 Settings → Advanced has "Close to tray", on unless turned off

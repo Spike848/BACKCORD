@@ -97,6 +97,9 @@ pub struct Layout {
     pub mention_filters: MentionFilters,
     /// The DM list's folders, in order.
     pub dm_folders: Vec<backcord_core::application::DmFolder>,
+    /// The friends list's order, sections folded and friend groups; see
+    /// [`crate::friends::sections`].
+    pub friends_list: crate::friends::sections::FriendsList,
     /// A one-to-one DM's profile beside it is hidden; messages from people
     /// blocked don't show at all; a call from someone's menu starts without
     /// asking; the member list's Activity shows its header alone.
@@ -326,6 +329,10 @@ pub struct Prefs {
     pub window_corners: Option<u8>,
     /// Desktop notifications, shown unless turned off.
     pub notifications: Option<bool>,
+    /// Discord's "Disable All Notification Sounds": none of BACKCORD's
+    /// sounds play, nor does a call ring, while each sound's own settings
+    /// stay as they were.
+    pub disable_all_sounds: bool,
     /// Advanced: rendering with the GPU from the next start (on unless
     /// turned off, or a GPU that failed turned it off), closing to the
     /// tray, starting another BACKCORD rather than showing this one.

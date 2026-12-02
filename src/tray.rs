@@ -2,7 +2,8 @@
 //! closed: a StatusNotifierItem on Linux, on the session bus BACKCORD is given,
 //! and a notification-area icon on Windows. Clicking it opens the window; its
 //! menu, as Discord's, opens BACKCORD, sets the status, toggles Mute and
-//! Deafen, opens Settings, leaves a call and quits.
+//! Deafen, and Disable All Notification Sounds, opens Settings, leaves a
+//! call and quits.
 
 use std::cell::Cell;
 
@@ -38,6 +39,7 @@ pub enum Choice {
     Available,
     Mute,
     Deafen,
+    Sounds,
     Settings,
     Status(Status),
 }
@@ -61,6 +63,11 @@ fn menu(shown: Shown) -> Vec<Option<(&'static str, Choice, bool)>> {
     }
     rows.push(Some((tr("Mute"), Choice::Mute, shown.muted)));
     rows.push(Some((tr("Deafen"), Choice::Deafen, shown.deafened)));
+    rows.push(Some((
+        tr("Disable All Notification Sounds"),
+        Choice::Sounds,
+        shown.sounds_off,
+    )));
     if shown.call {
         rows.push(Some((tr("Disconnect"), Choice::Disconnect, false)));
     }
@@ -314,7 +321,7 @@ mod linux {
                         let activate =
                             Box::new(move |item: &mut Self| choose(&item.chosen, choice));
                         match choice {
-                            Choice::Mute | Choice::Deafen => CheckmarkItem {
+                            Choice::Mute | Choice::Deafen | Choice::Sounds => CheckmarkItem {
                                 label: label.into(),
                                 checked: ticked,
                                 activate,
@@ -662,6 +669,7 @@ mod tests {
                 Choice::Open,
                 Choice::Mute,
                 Choice::Deafen,
+                Choice::Sounds,
                 Choice::Settings,
                 Choice::Quit
             ]
@@ -669,6 +677,7 @@ mod tests {
         let rows = super::menu(Shown {
             call: true,
             muted: true,
+            sounds_off: true,
             status: Some(Status::Idle),
             ..Shown::default()
         });
@@ -678,7 +687,10 @@ mod tests {
             .filter(|row| row.2)
             .map(|row| row.1)
             .collect();
-        assert_eq!(ticked, [Choice::Status(Status::Idle), Choice::Mute]);
+        assert_eq!(
+            ticked,
+            [Choice::Status(Status::Idle), Choice::Mute, Choice::Sounds]
+        );
         assert!(rows.iter().flatten().any(|row| row.1 == Choice::Disconnect));
     }
 
