@@ -893,14 +893,15 @@ fn stage_tile(
                 // last.
                 // Over the name's chip at the foot, however small the tile.
                 // A small tile has it in its middle, small enough to
-                // clear the chip; a large one a little above it.
+                // clear the chip; a large one a little above it, half the
+                // tile's height as Phoenix's grid has it, up to 160 px.
                 let small = size.height < 160.0;
                 let below = if small { 10.0 } else { 16.0 };
                 let side = if small {
                     (size.height * 0.45).min(size.height - 60.0)
                 } else {
-                    (size.height * 0.45)
-                        .min(96.0)
+                    (size.height * 0.5)
+                        .min(160.0)
                         .min(size.height - below - 8.0)
                 }
                 .max(16.0)

@@ -14,10 +14,12 @@ streams by key (`guild:{server}:{channel}:{user}`) and
 states carry `self_stream`, which shows as a LIVE badge beside the person.
 Sharing starts from the call's controls or from the voice panel's Share
 button, which works wherever the window is; the panel says when the stream
-is live and stops it. A click on someone's tile watches their stream, which
-then shows large in it; someone who films as well has a second tile for the
-stream. A stream being watched starts large, however watching began, and
-stays watched in its tile after a click beside it. While the call is off
+is live and stops it. As Phoenix's, Watch Stream on someone's stream tile
+watches it and shows it large; one watched otherwise (the eye beside
+Watch Stream) plays in its own tile of the grid, the same size as the
+others, until a click shows it large. A click beside the large one gives
+the grid back, still watched. Someone who films as well has a second tile
+for the stream. While the call is off
 screen, the large tile's stream or camera, or else the stream being watched,
 or this account's own, shows in a corner (`StreamPip`), as Discord's
 picture in picture does. STREAM_CREATE and STREAM_UPDATE name a stream's
@@ -334,7 +336,7 @@ libwebrtc's lacks, and writes RGBA at up to 1080p into the shared frames.
 dav1d takes 0.07 of a core for 1080p30 AV1 at 3.6 Mbit/s, against 0.1 for
 H265 at the same bitrate. That FFmpeg is built with
 its x86-64 assembly, without which H265 took over three times the processor
-time. Up to four streams are watched at once, as Discord's client watches several: each click on another adds it, its tile beside the others, the newest shown large, and a fifth takes the oldest's place. Each has its own worker, sound and Stop watching; the bar's red button stops them all. Watching is possible only in the call you're in, so clicking someone
+time. Up to four streams are watched at once, as Discord's client watches several: each click on another adds it, its tile beside the others, and a fifth takes the oldest's place. Each has its own worker, sound and Stop watching; the bar's red button stops them all. Watching is possible only in the call you're in, so clicking someone
 sharing in another channel joins it first, once asked, and watches once the
 call is connected; Discord drops a watch sent before. The stream's sound, Opus
 on the streamer's audio SSRC, is DAVE-decrypted as audio and played by the
