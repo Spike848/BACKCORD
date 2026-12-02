@@ -31,6 +31,19 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
+## Novità della 1.7.7
+
+- **Overlay di gioco trasparente e sopra i giochi**: niente più rettangolo nero dietro i nomi; resta sopra i giochi in finestra senza bordi, non prende i clic e non finisce nelle catture. Con i giochi a schermo intero esclusivo non si può: Impostazioni → Overlay lo dice.
+- **Avviso per un nuovo dispositivo audio**: quando colleghi cuffie o un microfono, BACKCORD chiede se passare l'audio lì (ingresso, uscita o entrambi), con "Non suggerire più".
+- **Perché il microfono non si sente**: il test del microfono dice se è silenziato o a volume 0 in Windows (con il link alle impostazioni) o spento dal tasto della cuffia.
+- **Preferiti**: tasto destro su un canale o un DM → "Aggiungi ai preferiti"; la stella in cima alla barra dei server li raccoglie, anche da server diversi, con le tue categorie. Si sincronizzano con Discord.
+- **Canali con limite d'età**: prima di aprirli chiede conferma, come Discord (una volta per server).
+- **Domande di benvenuto dei server complete**: ora si vedono e si compilano tutte, con quello che ogni risposta ti dà (canali e ruoli).
+- **Eccezioni di AutoMod**: nelle regole scegli i ruoli e i canali a cui non si applicano.
+- **Vista moderatore**: dal menu di un membro, una scheda con quando è entrato e come, ruoli, permessi da moderatore, messaggi recenti e azioni rapide (timeout, espelli, banna, soprannome).
+- **Lista amici ordinabile e gruppi di amici**: per attività, alfabetica o per gioco, chi è nello stesso vocale insieme, sezioni che si chiudono, e gruppi di amici tuoi.
+- **Disattiva tutti i suoni**: un interruttore in Notifiche (e nel menu dell'icona vicino all'orologio) che spegne tutti i suoni di BACKCORD.
+
 ## Novità della 1.7.6
 
 - **Volume nel player audio**: i file audio nei messaggi hanno il pulsante del volume come su Discord (clic per silenziare, passa sopra per il cursore); il volume resta anche dopo il riavvio.
