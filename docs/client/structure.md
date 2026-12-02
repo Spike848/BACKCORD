@@ -139,7 +139,7 @@ Each part of the window has its module:
 - the sides: `rail`, `sidebar` (with `arrange`), `account`, `members`,
   `browse_channels`, `place_menus`;
 - the conversation: `conversation` (what takes the timeline's place),
-  `header`, `banners`, `timeline` (with `view`, `keys`, `selection`), `message`, `media`,
+  `header`, `banners`, `age_gate`, `timeline` (with `view`, `keys`, `selection`), `message`, `media`,
   `polls`, `components`, `found`, `header_popovers`, `search`, `thread`, `forum`,
   `composer`, `edit`, `suggest`, `commands`, `typing`, `uploads`,
   `playback`, `links` (where a link goes);

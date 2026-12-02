@@ -85,6 +85,9 @@ pub struct Layout {
     /// The sites whose masked links open without asking, by host, as
     /// Discord keeps them on its device: trusted from the question.
     pub trusted_domains: BTreeSet<String>,
+    /// The servers whose age-restricted channels open without asking, by
+    /// id, as Discord keeps them on its device: agreed to at the gate.
+    pub age_restricted_servers: BTreeSet<String>,
     /// DMs pinned to the top of the list, by room id, the first pinned
     /// first.
     pub pinned: Vec<String>,

@@ -1936,6 +1936,33 @@ async fn manages_automod_rules() {
         json!(["spoiler", "leak"])
     );
 
+    // The roles and channels it leaves alone, which Discord keeps to 20
+    // roles and 50 channels.
+    let exempt = discord
+        .edit_automod_rule(
+            guild,
+            &id,
+            &json!({"exempt_roles": ["20"], "exempt_channels": ["30", "31"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            exempt["exempt_roles"].clone(),
+            exempt["exempt_channels"].clone()
+        ),
+        (json!(["20"]), json!(["30", "31"]))
+    );
+    let roles: Vec<String> = (0..21).map(|role| role.to_string()).collect();
+    let refused = discord
+        .edit_automod_rule(guild, &id, &json!({"exempt_roles": roles}))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "Exempt roles: Must be 20 or fewer in length."
+    );
+
     // Discord's refusals, in words: a regex that doesn't compile, a timeout
     // for a member's profile, and a second rule of a kind that takes one.
     let refused = discord
@@ -1996,7 +2023,9 @@ async fn manages_automod_rules() {
         .collect();
     assert_eq!(
         methods,
-        ["POST", "PATCH", "PATCH", "PATCH", "POST", "POST", "DELETE"],
+        [
+            "POST", "PATCH", "PATCH", "PATCH", "PATCH", "PATCH", "POST", "POST", "DELETE"
+        ],
         "what Discord doesn't have isn't recorded"
     );
 }

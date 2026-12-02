@@ -516,6 +516,7 @@ impl App {
             Message::Control(command) => crate::control_file::control(self, &command),
             Message::Timeline(event) => crate::timeline::update(self, event),
             Message::DismissNotice => crate::banners::dismiss_notice(self),
+            Message::AgeGate(event) => crate::age_gate::update(self, event),
             Message::StopViewingAs => {
                 self.client.dispatch(Action::StopViewingAs);
                 self.sync()

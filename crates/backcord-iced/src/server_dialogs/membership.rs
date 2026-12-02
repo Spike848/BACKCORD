@@ -1,10 +1,13 @@
 //! A Discord server's rules and questions for its members (`state.membership`):
-//! its form, with its rules to agree to and its questions to answer, then
-//! its onboarding questions one at a time, each choice a row to tick.
+//! its form, with its rules to agree to, its questions to answer and
+//! whether the account's email is verified, then its onboarding questions
+//! one at a time, each choice a row to tick, or a dropdown list for a
+//! question that has one, with the channels and roles the choices picked
+//! give.
 
 use backcord_core::{
     application::MembershipStep,
-    chat::{MemberAnswer, MemberField, MemberFieldKind, MemberOption},
+    chat::{MemberAnswer, MemberField, MemberFieldKind, MemberOption, MemberQuestion},
 };
 use backcord_iced_kit::{i18n::tr, widgets::scroll_view};
 use iced::{
@@ -160,20 +163,31 @@ impl<'a> View<'a> {
                             (false, false) => tr("Pick as many as you like."),
                         },
                     ));
-                    let mut choices = column![].spacing(8);
-                    for option in &question.options {
-                        let chosen = dialog.chosen.contains(&option.id);
-                        choices =
-                            choices.push(self.member_choice(at, option, chosen, question.single));
+                    if question.dropdown {
+                        body.push(self.member_dropdown(at, question, &dialog.chosen));
+                    } else {
+                        let mut choices = column![].spacing(8);
+                        for option in &question.options {
+                            let chosen = dialog.chosen.contains(&option.id);
+                            choices = choices.push(self.member_choice(
+                                at,
+                                option,
+                                chosen,
+                                question.single,
+                            ));
+                        }
+                        body.push(
+                            container(scroll_view(choices.padding(iced::Padding {
+                                right: 12.0,
+                                ..iced::Padding::ZERO
+                            })))
+                            .max_height(CHOICES_HEIGHT)
+                            .into(),
+                        );
                     }
-                    body.push(
-                        container(scroll_view(choices.padding(iced::Padding {
-                            right: 12.0,
-                            ..iced::Padding::ZERO
-                        })))
-                        .max_height(CHOICES_HEIGHT)
-                        .into(),
-                    );
+                    for words in self.member_grants(&dialog.server, question, &dialog.chosen) {
+                        body.push(form::note_in(words, theme.secondary));
+                    }
                     let ready = dialog.answered(at) && !dialog.sending;
                     row_.push(if at > 0 {
                         action(
@@ -250,10 +264,15 @@ impl<'a> View<'a> {
         let answer = dialog
             .and_then(|dialog| dialog.answers.get(at))
             .unwrap_or(&MemberAnswer::Nothing);
-        let label = if field.required {
-            format!("{} *", field.label)
+        let label = if field.label.is_empty() && field.kind == MemberFieldKind::Verification {
+            tr("Verify your email.").to_owned()
         } else {
             field.label.clone()
+        };
+        let label = if field.required {
+            format!("{label} *")
+        } else {
+            label
         };
         let mut parts = column![
             text(label)
@@ -333,6 +352,17 @@ impl<'a> View<'a> {
                     ));
                 }
             }
+            MemberFieldKind::Verification => {
+                let verified = dialog.is_some_and(|dialog| dialog.email_verified);
+                parts = parts.push(if verified {
+                    form::note_in(tr("Email Verified"), theme.live)
+                } else {
+                    form::note_in(
+                        tr("Verify your email address in Discord's settings first."),
+                        theme.danger,
+                    )
+                });
+            }
             MemberFieldKind::Unknown => {
                 parts = parts.push(form::note(
                     theme,
@@ -341,6 +371,112 @@ impl<'a> View<'a> {
             }
         }
         parts.into()
+    }
+
+    /// A question whose choices are a dropdown list: the choice picked, or
+    /// those ticked.
+    fn member_dropdown(
+        self,
+        at: usize,
+        question: &'a MemberQuestion,
+        chosen: &[String],
+    ) -> Element<'a, Message> {
+        let picked: Vec<bool> = question
+            .options
+            .iter()
+            .map(|option| chosen.contains(&option.id))
+            .collect();
+        let ids: Vec<String> = question
+            .options
+            .iter()
+            .map(|option| option.id.clone())
+            .collect();
+        let mut list = form::dropdown(
+            question
+                .options
+                .iter()
+                .map(|option| option.title.clone())
+                .collect(),
+            question
+                .single
+                .then(|| picked.iter().position(|picked| *picked))
+                .flatten(),
+            self.s.member_drop,
+            message(Event::MemberDrop),
+            move |index| {
+                message(Event::MemberChoice(
+                    at,
+                    ids.get(index).cloned().unwrap_or_default(),
+                ))
+            },
+        );
+        if !question.single {
+            let count = picked.iter().filter(|picked| **picked).count();
+            list = list.ticks(picked).face(if count == 0 {
+                tr("Choose all that apply.").to_owned()
+            } else {
+                backcord_iced_kit::i18n::t(format!("{count} selected"))
+            });
+        }
+        list.view(self.cx.look)
+    }
+
+    /// What the choices picked of a question give, in Discord's words: the
+    /// channels the member is added to, then the roles they receive.
+    fn member_grants(
+        self,
+        server: &str,
+        question: &MemberQuestion,
+        chosen: &[String],
+    ) -> Vec<String> {
+        let mut channels: Vec<&str> = vec![];
+        let mut roles: Vec<&str> = vec![];
+        for option in question
+            .options
+            .iter()
+            .filter(|option| chosen.contains(&option.id))
+        {
+            for channel in &option.channels {
+                if !channels.contains(&channel.as_str()) {
+                    channels.push(channel);
+                }
+            }
+            for role in &option.roles {
+                if !roles.contains(&role.as_str()) {
+                    roles.push(role);
+                }
+            }
+        }
+        if channels.is_empty() && roles.is_empty() {
+            return vec![];
+        }
+        let app = self.cx.app;
+        let mut known = app.settings_channels(server, false);
+        known.extend(app.settings_channels(server, true));
+        let channels: Vec<String> = channels
+            .into_iter()
+            .filter_map(|id| known.iter().find(|(known, _)| known == id))
+            .map(|(_, name)| format!("#{name}"))
+            .collect();
+        let server_roles = app.server_roles(server);
+        let roles: Vec<String> = roles
+            .into_iter()
+            .filter_map(|id| server_roles.iter().find(|role| role.id == id))
+            .map(|role| role.name.clone())
+            .collect();
+        let mut words = vec![];
+        if let Some(line) = grants(&channels, Grant::Channels) {
+            words.push(line);
+        }
+        let kind = if words.is_empty() {
+            Grant::Roles
+        } else {
+            Grant::AlsoRoles
+        };
+        if let Some(line) = grants(&roles, kind) {
+            words.push(line);
+        }
+        words
     }
 
     /// A box to tick with its words, all of it clickable.
@@ -431,5 +567,71 @@ impl<'a> View<'a> {
                 }
             })
             .into()
+    }
+}
+
+/// What an onboarding question's choices give.
+#[derive(Clone, Copy)]
+enum Grant {
+    Channels,
+    Roles,
+    /// Roles, after the channels' line.
+    AlsoRoles,
+}
+
+/// Discord's line for the channels or roles the choices picked give, by
+/// their names: two named, and how many others.
+fn grants(names: &[String], grant: Grant) -> Option<String> {
+    use backcord_iced_kit::i18n::t;
+    let first = names.first()?;
+    let lead = match grant {
+        Grant::Channels => "You will be added to",
+        Grant::Roles => "You will receive the",
+        Grant::AlsoRoles => "You will also receive the",
+    };
+    let roles = !matches!(grant, Grant::Channels);
+    Some(t(match (names, roles) {
+        ([_], false) => format!("{lead} {first}."),
+        ([_], true) => format!("{lead} {first} role."),
+        ([_, second], false) => format!("{lead} {first} and {second}."),
+        ([_, second], true) => format!("{lead} {first} and {second} roles."),
+        ([_, second, rest @ ..], _) => {
+            let others = match (rest.len(), roles) {
+                (1, false) => "other",
+                (_, false) => "others",
+                (1, true) => "other role",
+                (_, true) => "other roles",
+            };
+            format!("{lead} {first}, {second}, and {} {others}.", rest.len())
+        }
+        ([], _) => return None,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Grant, grants};
+
+    #[test]
+    fn grants_name_two_and_count_the_rest_as_discord_does() {
+        let names =
+            |count: usize| -> Vec<String> { (1..=count).map(|n| format!("#c{n}")).collect() };
+        assert_eq!(grants(&[], Grant::Channels), None);
+        assert_eq!(
+            grants(&names(1), Grant::Channels).as_deref(),
+            Some("You will be added to #c1.")
+        );
+        assert_eq!(
+            grants(&names(2), Grant::Roles).as_deref(),
+            Some("You will receive the #c1 and #c2 roles.")
+        );
+        assert_eq!(
+            grants(&names(3), Grant::AlsoRoles).as_deref(),
+            Some("You will also receive the #c1, #c2, and 1 other role.")
+        );
+        assert_eq!(
+            grants(&names(5), Grant::Channels).as_deref(),
+            Some("You will be added to #c1, #c2, and 3 others.")
+        );
     }
 }

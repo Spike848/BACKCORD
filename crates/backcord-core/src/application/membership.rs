@@ -53,6 +53,9 @@ pub struct MembershipDialog {
     pub answers: Vec<MemberAnswer>,
     /// The choices picked among the questions'.
     pub chosen: Vec<String>,
+    /// This account's email address is verified, as a Verification field
+    /// asks.
+    pub email_verified: bool,
     pub sending: bool,
     pub error: Option<String>,
 }
@@ -78,6 +81,7 @@ impl MembershipDialog {
                     matches!(answer, MemberAnswer::Text(typed) if !typed.trim().is_empty())
                 }
                 MemberFieldKind::Choice => matches!(answer, MemberAnswer::Choice(_)),
+                MemberFieldKind::Verification => self.email_verified,
                 MemberFieldKind::Unknown => true,
             }
         })
@@ -124,6 +128,14 @@ impl Application {
             .find(|listed| listed.id == server)
             .map(|listed| listed.name.clone())
             .unwrap_or_default();
+        #[cfg(feature = "discord")]
+        let email_verified = self
+            .discord
+            .as_ref()
+            .and_then(|discord| discord.account.as_ref())
+            .is_some_and(|account| account.email_verified);
+        #[cfg(not(feature = "discord"))]
+        let email_verified = false;
         self.state.membership = Some(MembershipDialog {
             server: server.clone(),
             name,
@@ -134,6 +146,7 @@ impl Application {
             step: MembershipStep::Nothing,
             answers: vec![],
             chosen: vec![],
+            email_verified,
             sending: false,
             error: None,
         });

@@ -1067,8 +1067,9 @@ seedAudit();
 // POST makes one, PATCH .../rules/{rule} changes one (its trigger type stays)
 // and DELETE deletes it, each with Manage Server, as Discord checks them: at
 // most 6 keyword rules and 1 of each other trigger type, the trigger
-// metadata's lists and lengths, the actions each trigger type takes, and
-// regex patterns that compile, refused with 50035 and the field's error.
+// metadata's lists and lengths, the actions each trigger type takes, at
+// most 20 exempt roles and 50 exempt channels, and regex patterns that
+// compile, refused with 50035 and the field's error.
 // Each answers with the rule (DELETE with 204) and dispatches
 // AUTO_MODERATION_RULE_CREATE, _UPDATE or _DELETE. GET /_control/automod
 // lists what Alice sent, oldest first; POST /_control/automod-reset puts
@@ -1104,6 +1105,10 @@ function automodProblem(rule: AutomodRule): Record<string, unknown> | null {
   if (!(type in AUTOMOD_LIMITS)) return field(["trigger_type"], "BASE_TYPE_CHOICES", "Value must be one of {1, 3, 4, 5, 6}.");
   if (rule.event_type !== (type === 6 ? 2 : 1)) {
     return field(["event_type"], "AUTO_MODERATION_INVALID_EVENT_TYPE", "Invalid event type for this trigger type.");
+  }
+  for (const [key, most] of [["exempt_roles", 20], ["exempt_channels", 50]] as const) {
+    const list = rule[key] ?? [];
+    if (!Array.isArray(list) || list.length > most) return field([key], "BASE_TYPE_MAX_LENGTH", `Must be ${most} or fewer in length.`);
   }
   const meta = rule.trigger_metadata ?? {};
   const strings = (key: string, most: number, longest: number) => {

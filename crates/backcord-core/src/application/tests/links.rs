@@ -441,6 +441,39 @@ fn the_messages_linked_to_on_screen_are_taken_or_looked_up_once_for_their_cards(
 
 #[test]
 #[cfg(feature = "discord")]
+fn a_form_asking_for_a_verified_email_waits_for_one() {
+    use chat::{MemberField, MemberFieldKind};
+    let mut app = discord_server();
+    app.dispatch(Action::OpenMembership("discord:30".into()));
+    app.apply(Event::Membership {
+        server: "discord:30".into(),
+        result: Ok(chat::Membership {
+            form: vec![MemberField {
+                kind: MemberFieldKind::Verification,
+                label: String::new(),
+                description: None,
+                placeholder: None,
+                rules: vec![],
+                choices: vec![],
+                required: true,
+            }],
+            ..chat::Membership::default()
+        }),
+    });
+    let dialog = app.state.membership.as_mut().unwrap();
+    assert_eq!(dialog.step, MembershipStep::Form);
+    assert!(!dialog.email_verified && !dialog.form_ready());
+    assert!(app.dispatch(Action::SendMemberForm).is_empty());
+    app.state.membership.as_mut().unwrap().email_verified = true;
+    assert!(matches!(
+        app.dispatch(Action::SendMemberForm).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::SendMemberForm { answers, .. }))]
+            if answers == &[chat::MemberAnswer::Nothing]
+    ));
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn a_servers_rules_then_questions() {
     use chat::{MemberAnswer, MemberField, MemberFieldKind, MemberOption, MemberQuestion};
     let mut app = discord_server();
@@ -451,6 +484,8 @@ fn a_servers_rules_then_questions() {
         description: None,
         emoji: None,
         emoji_picture: None,
+        channels: vec![],
+        roles: vec![],
     };
     app.apply(Event::Membership {
         server: "discord:30".into(),
@@ -470,6 +505,7 @@ fn a_servers_rules_then_questions() {
                 title: "Games?".into(),
                 single: true,
                 required: true,
+                dropdown: false,
                 options: vec![option("a"), option("b")],
             }],
             chosen: vec![],

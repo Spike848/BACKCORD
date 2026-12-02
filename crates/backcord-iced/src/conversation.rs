@@ -62,11 +62,13 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     if let Some(call) = crate::call::dm::dm_call_view(app) {
         chat = chat.push(call);
     }
-    let chat = match crate::forum::view(app.ctx()) {
-        Some(forum) => chat.push(forum),
-        None => chat
-            .push(crate::timeline::view::timeline(app.ctx()))
-            .push(crate::composer::view(app.ctx())),
+    let chat = if let Some(gate) = crate::age_gate::view(app.ctx()) {
+        chat.push(gate)
+    } else if let Some(forum) = crate::forum::view(app.ctx()) {
+        chat.push(forum)
+    } else {
+        chat.push(crate::timeline::view::timeline(app.ctx()))
+            .push(crate::composer::view(app.ctx()))
     };
     let mut body = row![chat];
     if let Some(search) = crate::search::view(&app.searching, app.ctx()) {

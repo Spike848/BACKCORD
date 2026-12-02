@@ -79,6 +79,9 @@ pub enum Drop {
     PauseHours,
     AutomodAlert,
     AutomodTimeout,
+    /// The roles, or the channels, an AutoMod rule leaves alone.
+    AutomodRoles,
+    AutomodChannels,
     /// Engagement's Server Widget's invite channel.
     ServerWidgetChannel,
     CommunityRules,
@@ -353,7 +356,13 @@ impl Screen {
             }
             Event::Ban(input) => Action::Bans(input),
             Event::Automod(input) => {
-                self.open = None;
+                // The exemptions' lists stay open while they're ticked.
+                if !matches!(
+                    input,
+                    AutomodInput::ExemptRole(_) | AutomodInput::ExemptChannel(_)
+                ) {
+                    self.open = None;
+                }
                 Action::Automod(input)
             }
             Event::AutomodArea(area, event) => match event {

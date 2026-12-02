@@ -510,6 +510,11 @@ limit it's greyed. A kind opens the rule's form in the page's place:
   60 seconds, 5 or 10 minutes, an hour, a day or a week (keyword and
   mention spam rules only, as Discord allows); Block member interactions
   (a member's profile). At least one is needed.
+- **Allow certain roles or channels (optional)**: the rule's exemptions,
+  as Discord's form has them, a list of the server's roles and one of its
+  text and voice channels, each ticked while exempt, with the names picked
+  under them; up to 20 roles and 50 channels, as Discord allows. A member
+  profile rule has roles alone ("Allow certain roles (optional)").
 
 Under the form, the first thing keeping it from being saved shows in red,
 and Save Rule waits for none. A new rule is sent on, with `POST
@@ -524,9 +529,10 @@ form; a refusal stays on the form, with Discord's field errors in words
 ("Regex patterns: Invalid regex"), to try again. Escape closes Delete's
 question, then the form or the kinds.
 
-Exempt roles and channels have no control yet: an edit keeps those the
-rule has, a new rule has none, and the form says so when a rule has
-some. Actions BACKCORD doesn't know are kept as Discord sent them.
+The exemptions go as `exempt_roles` and `exempt_channels`, by id; an
+exempt role or channel the lists don't show, such as a category, stays
+as the rule has it. Actions BACKCORD doesn't know are kept as Discord sent
+them.
 AUTO_MODERATION_RULE_CREATE, _UPDATE and _DELETE from elsewhere aren't
 followed while the page is open; it shows what Discord answered to this
 account's own changes. The page holds the rules only while it's open.

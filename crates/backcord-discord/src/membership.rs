@@ -19,6 +19,9 @@ pub enum FieldKind {
     Paragraph,
     /// One of its `choices`, answered by index.
     Choice,
+    /// A verified email address, which the account has or not: nothing to
+    /// answer.
+    Verification,
     /// One BACKCORD doesn't know, which it can't fill in.
     Other,
 }
@@ -62,6 +65,9 @@ pub struct Choice {
     /// Its emoji: a Unicode one's text, or a custom one's picture.
     pub emoji: Option<String>,
     pub emoji_picture: Option<String>,
+    /// The channels it adds and the roles it gives, by id.
+    pub channels: Vec<String>,
+    pub roles: Vec<String>,
 }
 
 /// One onboarding question.
@@ -72,6 +78,8 @@ pub struct Question {
     /// Only one of its choices may be picked.
     pub single: bool,
     pub required: bool,
+    /// Its choices are a dropdown list (`type` 1) rather than buttons.
+    pub dropdown: bool,
     /// Asked as one joins, rather than only in Channels & Roles.
     pub in_onboarding: bool,
     pub options: Vec<Choice>,
@@ -114,6 +122,7 @@ pub fn form(answer: &Value) -> Option<Form> {
                 Some("TEXT_INPUT") => FieldKind::Text,
                 Some("PARAGRAPH") => FieldKind::Paragraph,
                 Some("MULTIPLE_CHOICE") => FieldKind::Choice,
+                Some("VERIFICATION") => FieldKind::Verification,
                 _ => FieldKind::Other,
             },
             label: text(&field["label"]).unwrap_or_default(),
@@ -197,6 +206,8 @@ pub fn onboarding(answer: &Value) -> Onboarding {
                         },
                         emoji_picture: custom
                             .map(|id| crate::ready::custom_emoji(id, animated, 48)),
+                        channels: strings(&option["channel_ids"]),
+                        roles: strings(&option["role_ids"]),
                     })
                 })
                 .collect();
@@ -205,6 +216,7 @@ pub fn onboarding(answer: &Value) -> Onboarding {
                 title: text(&prompt["title"]).unwrap_or_default(),
                 single: prompt["single_select"].as_bool().unwrap_or(false),
                 required: prompt["required"].as_bool().unwrap_or(false),
+                dropdown: prompt["type"].as_u64() == Some(1),
                 in_onboarding: prompt["in_onboarding"].as_bool().unwrap_or(true),
                 options,
             })
@@ -264,7 +276,8 @@ mod tests {
                  "values": ["No spam", "Be kind"], "required": true},
                 {"field_type": "MULTIPLE_CHOICE", "label": "Age?", "choices": ["<18", "18+"],
                  "required": true},
-                {"field_type": "TEXT_INPUT", "label": "Why?", "required": false}
+                {"field_type": "TEXT_INPUT", "label": "Why?", "required": false},
+                {"field_type": "VERIFICATION", "label": "", "required": true}
             ]
         })
     }
@@ -272,7 +285,8 @@ mod tests {
     #[test]
     fn reads_a_form_and_fills_it_as_sent() {
         let form = form(&verification()).unwrap();
-        assert_eq!(form.fields.len(), 3);
+        assert_eq!(form.fields.len(), 4);
+        assert_eq!(form.fields[3].kind, FieldKind::Verification);
         assert_eq!(form.fields[0].kind, FieldKind::Terms);
         assert_eq!(form.fields[0].rules, ["No spam", "Be kind"]);
         assert_eq!(form.fields[1].choices, ["<18", "18+"]);
@@ -290,6 +304,7 @@ mod tests {
         assert_eq!(body["form_fields"][0]["values"][1], "Be kind");
         assert_eq!(body["form_fields"][1]["response"], 1);
         assert_eq!(body["form_fields"][2]["response"], "hi");
+        assert_eq!(body["form_fields"][3]["response"], Value::Null);
         assert!(super::form(&json!({"form_fields": []})).is_none());
     }
 
@@ -309,16 +324,23 @@ mod tests {
                  "in_onboarding": true, "options": [
                     {"id": "21", "title": "Chess", "emoji": {"id": null, "name": "♟️"}},
                     {"id": "22", "title": "Go", "description": "Baduk",
-                     "emoji": {"id": "99", "name": "go", "animated": false}}
+                     "emoji": {"id": "99", "name": "go", "animated": false},
+                     "channel_ids": ["31"], "role_ids": ["41", "42"]}
+                 ]},
+                {"id": "3", "title": "Region?", "type": 1, "single_select": true, "options": [
+                    {"id": "23", "title": "Europe"}
                  ]},
                 {"id": "2", "title": "Empty", "options": []}
             ]
         });
         let onboarding = onboarding(&answer);
         assert!(onboarding.enabled);
-        assert_eq!(onboarding.questions.len(), 1);
+        assert_eq!(onboarding.questions.len(), 2);
         let question = &onboarding.questions[0];
-        assert!(question.required && !question.single);
+        assert!(question.required && !question.single && !question.dropdown);
+        assert!(onboarding.questions[1].dropdown && onboarding.questions[1].single);
+        assert_eq!(question.options[1].channels, ["31"]);
+        assert_eq!(question.options[1].roles, ["41", "42"]);
         assert_eq!(question.options[0].emoji.as_deref(), Some("♟️"));
         assert!(question.options[1].emoji.is_none());
         assert!(
