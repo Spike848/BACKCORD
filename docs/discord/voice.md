@@ -509,9 +509,22 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
   raised hand, a moderator sees how new its person is, as Discord's client
   says it: New to Discord (an account, by its id's time, made in the last
   week), New Member (joined in the last week, by the member's
-  `joined_at`), Member with Role(s), or Member. Discord's Visitor
-  (Non-Member), for those who came from its Stage Discovery, isn't shown:
-  that's gone, and a member BACKCORD hasn't learned would look the same.
+  `joined_at`), Visitor (Non-Member) for a guest, Member with Role(s), or
+  Member.
+- **Guests.** A guest invite lets someone into one voice or stage channel
+  without joining the server; Discord kicks them as they leave it. Their
+  member object, which their voice state carries, has the guild member
+  flag `IS_GUEST` (`1 << 4`, see
+  [docs.discord.food](https://docs.discord.food/resources/guild#guild-member-flags));
+  `message::Names` keeps who has it while BACKCORD runs, set or cleared by
+  each member object with `flags` (one without says nothing). As Discord's
+  client says it (its `GUEST_NAME_SUFFIX`), their name says (Guest) on
+  their tile, under the voice channel in the channel list and in a stage's
+  audience; beside a guest's raised hand, a moderator reads Visitor
+  (Non-Member). Discord's client has no other guest badge, so the member
+  list shows none. A stage's listener who isn't a member at all, which
+  Stage Discovery once allowed, can't be told apart from a member
+  BACKCORD hasn't learned, and shows nothing.
 - **The audience's row** counts its people and the requests to speak
   waiting, and has Search audience, which keeps those whose names hold it.
   The first time this account is in an audience, Welcome to Stages! (its

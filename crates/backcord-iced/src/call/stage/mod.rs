@@ -1163,7 +1163,7 @@ fn reactions_over<'a>(app: &'a App, person: &voice::Participant) -> Option<Eleme
 
 /// Someone's name on their tile, as Phoenix's: their server nickname, else
 /// their name, in their display name style's font where they have one and
-/// styles show, else the usual one.
+/// styles show, else the usual one; (Guest) after a guest's.
 fn tile_name<'a>(
     app: &'a App,
     person: &'a voice::Participant,
@@ -1183,10 +1183,17 @@ fn tile_name<'a>(
         app.theme.dark,
     );
     let styled = look.as_ref().and_then(crate::looks::NameLook::font);
-    (
-        crate::fonts::shown_name(&person.user, styled),
-        crate::fonts::style_font(styled, 500),
-    )
+    let mut name = crate::fonts::shown_name(&person.user, styled);
+    if state
+        .voice
+        .room
+        .as_deref()
+        .is_some_and(|room| app.client.app.discord_guest(room, &person.id))
+    {
+        name =
+            std::borrow::Cow::Owned(format!("{name} {}", backcord_iced_kit::i18n::tr("(Guest)")));
+    }
+    (name, crate::fonts::style_font(styled, 500))
 }
 
 /// The marks before someone's name on their tile: muted and deafened as

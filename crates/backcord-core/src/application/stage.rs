@@ -58,6 +58,9 @@ pub struct CallStage {
 pub enum Standing {
     /// Their account was made in the last week.
     NewToDiscord,
+    /// A guest, let into the stage alone by a guest invite (the member's
+    /// flag `IS_GUEST`): Discord's Visitor (Non-Member).
+    Visitor,
     /// They joined the server in the last week.
     NewMember,
     WithRoles,
@@ -208,6 +211,8 @@ impl Application {
             let standing =
                 if now.saturating_sub(backcord_discord::message::snowflake_ms(user)) < NEW_MS {
                     Standing::NewToDiscord
+                } else if names.is_guest(&server.id, user) {
+                    Standing::Visitor
                 } else if names
                     .joined_at(&server.id, user)
                     .is_some_and(|joined| now.saturating_sub(joined) < NEW_MS)
@@ -227,6 +232,25 @@ impl Application {
         {
             let _ = (room, user);
             None
+        }
+    }
+
+    /// Whether someone in the Discord server of `place` is a guest there,
+    /// whom a guest invite let into one voice channel: their name says
+    /// (Guest) in its call, as Discord's client says it.
+    pub fn discord_guest(&self, place: &str, user: &str) -> bool {
+        #[cfg(feature = "discord")]
+        {
+            self.discord_place(place).is_some_and(|(server, _, _)| {
+                self.discord
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.names.read().is_guest(&server.id, user))
+            })
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = (place, user);
+            false
         }
     }
 
