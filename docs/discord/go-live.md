@@ -500,7 +500,19 @@ BACKCORD (`clips/mp4.rs`, as libwebrtc's FFmpeg has no muxers): the video
 as it came (H264 and H265 as length-prefixed units with their parameter
 sets in avcC or hvcC, AV1 with av1C from its sequence header, VP8 with
 vpcC), timed by RTP, and the Opus sound in 20 ms steps from the first
-frame, silence where none came. `moov` goes first, so it plays while
+frame, silence where none came.
+
+Settings' Clip Resolution, Clip Frame Rate and Clip Quality reach the core
+as `clips::set_quality` (`Quality`: the most lines and frames a second, 0
+for the stream's own, and a share of its bitrate), read when a clip is
+saved. Asking nothing less than the stream gives (a resolution or frame
+rate at or over its own, 100%), the frames go in as they came. Else the
+save thread decodes them (one thread, so each picture comes at once),
+drops frames to the rate chosen, scales them to fit the lines chosen, and
+encodes them again with x264 (light effort, a keyframe every 2 s) at the
+stream's bitrate over the clip times the share chosen times the share of
+its pixels a second kept, at least 150 kbit/s; the sound is kept as it
+came. If that fails, the clip keeps the stream's frames. `moov` goes first, so it plays while
 it's still copied; the file is written as `.mp4.part` and renamed once
 whole. The call's voices are never in it: Discord's
 `ALLOW_VOICE_RECORDING` consent is about voices, which BACKCORD doesn't

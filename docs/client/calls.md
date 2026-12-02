@@ -326,8 +326,11 @@ Clips, as Discord's, keep the last seconds of a stream and save them on
 the computer (`clips.rs`; recording is the core's, see [Go
 Live](../discord/go-live.md#clips)). Settings → Clips (`settings/pages/clips.rs`)
 has Enable Clipping, off unless turned on as keeping the stream takes
-memory; Clip Length (30 Seconds, 1 Minute or 2 Minutes); Discord's note that
-clips are captured at the stream's own quality; the Storage Location
+memory; Clip Length (30 Seconds, 1 Minute or 2 Minutes); Discord's Clip
+Resolution (Source, 480p, 720p, 1080p, 1440p), Clip Frame Rate (Source, 15,
+30 or 60 FPS) and Clip Quality (a slider from 25% to 100% of the stream's
+bitrate), all the stream's own (Source, 100%) unless chosen, with a note
+that a clip is never sharper or smoother than its stream; the Storage Location
 (`BACKCORD Clips` in the videos folder unless Edit Location picks another);
 the Clipping Keybind; Enable Reminders; and the Clips Gallery, the MP4 files
 in the folder, newest first, each with Share Clip, Show in folder and

@@ -1792,7 +1792,13 @@ Clip Length	Durata clip
 1 Minute	1 minuto
 2 Minutes	2 minuti
 By default, clips are 30 seconds long.	Di norma le clip durano 30 secondi.
-Please note that clips are currently captured at the same quality as your stream when streaming.	Nota: le clip vengono catturate con la stessa qualità della tua diretta.
+Clip Resolution	Risoluzione clip
+This is the maximum resolution your Clips will be captured at.	Questa è la risoluzione massima con cui verranno catturate le tue clip.
+Clip Frame Rate	Frequenza fotogrammi clip
+This is the maximum FPS your Clips will be captured at.	Questo è il numero massimo di FPS con cui verranno catturate le tue clip.
+Clip Quality	Qualità clip
+Higher quality results in larger file sizes. 75% is recommended.	Una qualità maggiore produce file più grandi. Si consiglia il 75%.
+Higher Clip quality may result in larger Clip files. A Clip is never sharper or smoother than the stream it's taken from: at Source and 100%, it keeps the stream's own frames.	Una qualità delle clip maggiore può produrre file più grandi. Una clip non è mai più nitida o fluida della diretta da cui viene presa: con Sorgente e 100% mantiene i fotogrammi della diretta così come sono.
 Clips hold the stream's picture and its sound only, never the voices in the call.	Le clip contengono solo l'immagine e l'audio della diretta, mai le voci della chiamata.
 Edit Location	Cambia percorso
 Open folder	Apri cartella
