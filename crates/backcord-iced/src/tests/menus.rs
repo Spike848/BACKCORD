@@ -643,6 +643,73 @@ fn a_recurring_events_interest_asks_which_events_and_a_leaving_host_whether_to_e
 }
 
 #[test]
+fn a_recurring_events_card_offers_its_series_calendar_and_ids() {
+    use backcord_core::backcord_discord::ready::permission;
+    let (mut app, _folder) = discord_server(
+        permission::MANAGE_EVENTS | permission::CREATE_EVENTS,
+        |server, _| {
+            server.events = std::sync::Arc::new(ready::scheduled_events(&serde_json::json!([
+                {"id": "1", "name": "Movie night", "status": 1,
+                 "scheduled_start_time": "2030-11-14T20:00:00+00:00",
+                 "entity_type": 3, "entity_metadata": {"location": "Lounge"},
+                 "recurrence_rule": {"frequency": 2, "interval": 1, "by_weekday": [3]}},
+            ])));
+        },
+    );
+    app.layout.developer_mode = true;
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    let _ = app.sync();
+    interact(&mut app, |ui| {
+        ui.click("1 Event").expect("the events row");
+    });
+    for words in [
+        "Add to Calendar",
+        "Events in series",
+        "Copy Event ID",
+        "Copy Recurrence ID",
+        "Edit this Event",
+        "Edit all Events in this Series",
+        "Cancel this Event",
+        "Cancel all Events in this Series",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("Add to Calendar").expect("Add to Calendar");
+    });
+    for words in [
+        "Add to Google Calendar",
+        "Add to Yahoo",
+        "Download ICS file",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("Cancel this Event").expect("Cancel this Event");
+    });
+    assert!(shows(&app, "Are you sure you want to cancel this event?"));
+    // Never Mind goes to the series it's one of.
+    interact(&mut app, |ui| {
+        ui.click("Never Mind").expect("Never Mind");
+    });
+    assert!(shows(&app, "EVENTS IN SERIES") && !shows(&app, "Restore Event"));
+    app.client.dispatch(Action::Events(
+        backcord_core::application::EventsAction::New,
+    ));
+    let _ = app.sync();
+    for words in [
+        "Location",
+        "Event Info",
+        "Review",
+        "So no one gets lost on where to go.",
+        "Next",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+}
+
+#[test]
 fn a_community_without_events_says_so_and_a_server_without_a_bar_shows_none() {
     // Only a member who may create events is offered the row.
     let (mut plain, _plain_folder) = discord_server(0, |server, _| {

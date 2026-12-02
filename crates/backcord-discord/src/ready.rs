@@ -373,6 +373,9 @@ pub struct ScheduledEvent {
     /// follows the series.
     #[serde(default)]
     pub occurrence: Option<bool>,
+    /// Its occurrences changed or skipped, for a recurring one.
+    #[serde(default)]
+    pub exceptions: Vec<crate::scheduled_event::Exception>,
 }
 
 /// An event happening in a stage channel, a voice channel, or somewhere
@@ -419,6 +422,9 @@ impl ScheduledEvent {
                 .map(str::to_owned),
             repeat: crate::scheduled_event::Repeat::parse(&value["recurrence_rule"]),
             occurrence: None,
+            exceptions: crate::scheduled_event::exceptions(
+                &value["guild_scheduled_event_exceptions"],
+            ),
         })
     }
 
@@ -967,6 +973,26 @@ impl Server {
             return false;
         };
         Arc::make_mut(&mut self.events)[at].occurrence = answer;
+        true
+    }
+
+    /// Keeps an occurrence of `event` changed or skipped, as
+    /// GUILD_SCHEDULED_EVENT_EXCEPTION_CREATE or _UPDATE gives it, or
+    /// forgets it for a _DELETE. False for an event it doesn't keep.
+    pub fn put_exception(
+        &mut self,
+        event: &str,
+        exception: crate::scheduled_event::Exception,
+        deleted: bool,
+    ) -> bool {
+        let Some(at) = self.events.iter().position(|known| known.id == event) else {
+            return false;
+        };
+        let exceptions = &mut Arc::make_mut(&mut self.events)[at].exceptions;
+        exceptions.retain(|known| known.id != exception.id);
+        if !deleted {
+            exceptions.push(exception);
+        }
         true
     }
 

@@ -350,7 +350,16 @@ fn events_are_made_and_changed_by_those_who_may() {
     let bobs = app.server_events("discord:10")[0].clone();
     assert!(app.may_manage_event("discord:10", &mine));
     assert!(!app.may_manage_event("discord:10", &bobs));
-    let effects = app.dispatch(Action::Events(EventsAction::End("51".into())));
+    // Ending one somewhere else asks first.
+    assert!(
+        app.dispatch(Action::Events(EventsAction::End("51".into())))
+            .is_empty()
+    );
+    assert_eq!(
+        app.state.events_dialog.as_ref().unwrap().page,
+        EventsPage::End("51".into())
+    );
+    let effects = app.dispatch(Action::Events(EventsAction::ConfirmEnd));
     assert_eq!(
         events_command(&effects),
         &EventsCommand::Status {
@@ -446,6 +455,204 @@ fn events_are_made_and_changed_by_those_who_may() {
             guild: "10".into(),
             event: "51".into()
         }
+    );
+}
+
+#[test]
+fn a_new_event_goes_through_location_info_and_review() {
+    let mut app = hosting(false);
+    app.dispatch(Action::Events(EventsAction::Open("discord:10".into())));
+    change_server(&mut app, |server| {
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 2,
+            "permissions": (backcord_discord::ready::permission::CREATE_EVENTS
+                | backcord_discord::ready::permission::MANAGE_EVENTS).to_string()}),
+        );
+    });
+    app.dispatch(Action::Events(EventsAction::New));
+    let step = |app: &Application| match &app.state.events_dialog.as_ref().unwrap().page {
+        EventsPage::Form(form) => form.step,
+        _ => panic!("expected the form"),
+    };
+    app.dispatch(Action::Events(EventsAction::Next));
+    assert_eq!(step(&app), 0, "a channel first");
+    assert_eq!(
+        app.state.events_dialog.as_ref().unwrap().error.as_deref(),
+        Some("Choose a channel for the event.")
+    );
+    app.dispatch(Action::Events(EventsAction::Field(EventField::Room(
+        "discord:10:15".into(),
+    ))));
+    app.dispatch(Action::Events(EventsAction::Next));
+    assert_eq!(step(&app), 1);
+    app.dispatch(Action::Events(EventsAction::Next));
+    assert_eq!(step(&app), 1, "a topic next");
+    app.dispatch(Action::Events(EventsAction::Field(EventField::Name(
+        "Quiz".into(),
+    ))));
+    app.dispatch(Action::Events(EventsAction::Next));
+    assert_eq!(step(&app), 2);
+    app.dispatch(Action::Events(EventsAction::Back));
+    assert_eq!(step(&app), 1, "Back goes a step back");
+}
+
+#[test]
+fn one_event_of_a_series_is_changed_canceled_and_restored_and_the_series_asks() {
+    let mut app = hosting(false);
+    change_server(&mut app, |server| {
+        let mut events = (*server.events).clone();
+        events[0].repeat = backcord_discord::scheduled_event::Repeat::Weekly;
+        events[0].end = Some("2030-01-01T11:00:00+00:00".into());
+        server.put_events(events);
+    });
+    app.dispatch(Action::Events(EventsAction::Open("discord:10".into())));
+    let start = app.server_events("discord:10")[0].start;
+    let second = start + 7 * 86_400;
+
+    // Cancel this Event asks, then skips that one alone.
+    app.dispatch(Action::Events(EventsAction::Series("50".into())));
+    app.dispatch(Action::Events(EventsAction::CancelOccurrence {
+        event: "50".into(),
+        original: second,
+    }));
+    let effects = app.dispatch(Action::Events(EventsAction::ConfirmCancel));
+    assert_eq!(
+        events_command(&effects),
+        &EventsCommand::Occurrence {
+            guild: "10".into(),
+            event: "50".into(),
+            original: second,
+            change: Some(chat::OccurrenceChange {
+                canceled: true,
+                ..chat::OccurrenceChange::default()
+            }),
+        }
+    );
+    app.apply(Event::Events(EventsAnswer::Changed {
+        guild: "10".into(),
+        event: Some("50".into()),
+        result: Ok(()),
+    }));
+    assert_eq!(
+        app.state.events_dialog.as_ref().unwrap().page,
+        EventsPage::Series("50".into())
+    );
+
+    // Restore puts a canceled one back.
+    change_server(&mut app, |server| {
+        server.put_exception(
+            "50",
+            backcord_discord::scheduled_event::Exception {
+                id: chat::occurrence_id(second),
+                canceled: true,
+                ..Default::default()
+            },
+            false,
+        );
+    });
+    let listed = crate::application::occurrences(&app.server_events("discord:10")[0], 3);
+    assert!(listed[1].canceled && !listed[0].canceled);
+    let effects = app.dispatch(Action::Events(EventsAction::Restore {
+        event: "50".into(),
+        original: second,
+    }));
+    assert!(matches!(
+        events_command(&effects),
+        EventsCommand::Occurrence { change: None, original, .. } if *original == second
+    ));
+    app.apply(Event::Events(EventsAnswer::Changed {
+        guild: "10".into(),
+        event: Some("50".into()),
+        result: Ok(()),
+    }));
+
+    // Edit this Event changes only its times.
+    app.dispatch(Action::Events(EventsAction::EditOccurrence {
+        event: "50".into(),
+        original: second,
+    }));
+    let (date, _) = local_date_time(second);
+    app.dispatch(Action::Events(EventsAction::Field(EventField::StartTime(
+        "23:30".into(),
+    ))));
+    app.dispatch(Action::Events(EventsAction::Field(EventField::EndDate(
+        date,
+    ))));
+    app.dispatch(Action::Events(EventsAction::Field(EventField::EndTime(
+        "23:45".into(),
+    ))));
+    let effects = app.dispatch(Action::Events(EventsAction::Save));
+    let EventsCommand::Occurrence {
+        original,
+        change: Some(change),
+        ..
+    } = events_command(&effects)
+    else {
+        panic!("expected one occurrence's change");
+    };
+    assert_eq!(*original, second);
+    assert!(!change.canceled && change.end.unwrap() - change.start.unwrap() == 15 * 60);
+    app.apply(Event::Events(EventsAnswer::Changed {
+        guild: "10".into(),
+        event: Some("50".into()),
+        result: Ok(()),
+    }));
+
+    // Edit all Events in this Series asks before it saves.
+    app.dispatch(Action::Events(EventsAction::Edit("50".into())));
+    assert!(app.dispatch(Action::Events(EventsAction::Save)).is_empty());
+    assert!(matches!(
+        &app.state.events_dialog.as_ref().unwrap().page,
+        EventsPage::Form(form) if form.confirming
+    ));
+    let effects = app.dispatch(Action::Events(EventsAction::Save));
+    assert!(matches!(
+        events_command(&effects),
+        EventsCommand::Save { event: Some(event), .. } if event == "50"
+    ));
+}
+
+#[test]
+fn an_event_goes_to_a_calendar_and_its_invite_links_to_it() {
+    use backcord_discord::ready::permission;
+    let mut app = hosting(false);
+    change_server(&mut app, |server| {
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 2,
+            "permissions": (permission::MANAGE_EVENTS
+                | permission::CREATE_INSTANT_INVITE
+                | permission::VIEW_CHANNEL).to_string()}),
+        );
+    });
+    app.dispatch(Action::Events(EventsAction::Open("discord:10".into())));
+    let effects = app.dispatch(Action::Events(EventsAction::AddToCalendar(
+        "50".into(),
+        crate::application::CalendarSite::Google,
+    )));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::OpenPage(page)] if page.starts_with("https://calendar.google.com/calendar/render?action=TEMPLATE&text=Quiz")
+            && page.contains("&location=Discord%3A%20")
+    ));
+    let effects = app.dispatch(Action::Events(EventsAction::Invite("50".into())));
+    assert!(app.state.events_dialog.is_none());
+    // In the event's channel where this account may invite there, else
+    // the server's, as an invite from its menu.
+    let invite = app.state.invite.as_ref().expect("the invite dialog");
+    let room = invite.room.clone();
+    assert_eq!(invite.event.as_deref(), Some("50"));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::CreateInvite { room: asked, .. }))]
+            if *asked == room
+    ));
+    app.apply(Event::InviteMade {
+        room,
+        result: Ok("abc".into()),
+    });
+    assert_eq!(
+        app.state.invite.as_ref().unwrap().link.as_deref(),
+        Some("https://discord.gg/abc?event=50")
     );
 }
 

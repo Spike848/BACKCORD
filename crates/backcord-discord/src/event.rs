@@ -102,6 +102,11 @@ events! {
     /// Someone became interested in a scheduled event, or stopped being.
     GuildScheduledEventUserAdd = "GUILD_SCHEDULED_EVENT_USER_ADD",
     GuildScheduledEventUserRemove = "GUILD_SCHEDULED_EVENT_USER_REMOVE",
+    /// One occurrence of a recurring event changed or skipped, or back as
+    /// the series has it.
+    GuildScheduledEventExceptionCreate = "GUILD_SCHEDULED_EVENT_EXCEPTION_CREATE",
+    GuildScheduledEventExceptionUpdate = "GUILD_SCHEDULED_EVENT_EXCEPTION_UPDATE",
+    GuildScheduledEventExceptionDelete = "GUILD_SCHEDULED_EVENT_EXCEPTION_DELETE",
     GuildStickersUpdate = "GUILD_STICKERS_UPDATE",
     ChannelCreate = "CHANNEL_CREATE",
     ChannelUpdate = "CHANNEL_UPDATE",
@@ -249,6 +254,18 @@ mod tests {
             (
                 "GUILD_SCHEDULED_EVENT_USER_REMOVE",
                 Event::GuildScheduledEventUserRemove,
+            ),
+            (
+                "GUILD_SCHEDULED_EVENT_EXCEPTION_CREATE",
+                Event::GuildScheduledEventExceptionCreate,
+            ),
+            (
+                "GUILD_SCHEDULED_EVENT_EXCEPTION_UPDATE",
+                Event::GuildScheduledEventExceptionUpdate,
+            ),
+            (
+                "GUILD_SCHEDULED_EVENT_EXCEPTION_DELETE",
+                Event::GuildScheduledEventExceptionDelete,
             ),
             ("GUILD_STICKERS_UPDATE", Event::GuildStickersUpdate),
             ("CHANNEL_CREATE", Event::ChannelCreate),

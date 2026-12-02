@@ -91,9 +91,16 @@ Escape closes it.
 - A server's Events dialog, from its "N Events" row
   (`server_dialogs/events.rs`): a card per event, its cover the only
   picture, with Interested, "N interested" (Who's interested, with
-  avatars), Share, and Edit, Start or End, Cancel and Delete for those who
-  may; Create Event's form, every field the core's, Event Frequency a
-  dropdown worded by the core, Upload Image for the cover; and a question before deleting. Escape closes it.
+  avatars), Share, Invite, Add to Calendar (its choices under the card;
+  Download ICS file asks where to save with the system's dialog), Events
+  in series, developer mode's Copy Event ID and Copy Recurrence ID, and
+  Edit, Start or End, Cancel and Delete for those who may (Edit this
+  Event, Cancel this Event and Restore Event for one occurrence); Create
+  Event's form in Discord's three steps, Location, Event Info and Review
+  (a preview of the card), every field the core's, Event Frequency a
+  dropdown worded by the core, Upload Image for the cover; and questions
+  before deleting, cancelling, ending one somewhere else and saving a
+  whole series. Escape closes it.
 - Join a Server, from Create Your Server or a clicked invite link: the
   field (Join's alone; Enter finds the invite), the server once found
   with its icon and who is online, how joining goes (looking up, joining,

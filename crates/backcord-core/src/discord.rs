@@ -1301,6 +1301,16 @@ fn server_rooms(
                     creator: event.creator.clone(),
                     repeat: event.repeat.into(),
                     occurrence: event.occurrence,
+                    exceptions: event
+                        .exceptions
+                        .iter()
+                        .map(|exception| chat::EventException {
+                            id: exception.id.clone(),
+                            canceled: exception.canceled,
+                            start: exception.start.as_deref().map(seconds),
+                            end: exception.end.as_deref().map(seconds),
+                        })
+                        .collect(),
                 }
             })
             .collect(),

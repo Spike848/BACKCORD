@@ -35,6 +35,7 @@ mod delete_all;
 mod discord_account;
 mod dm_folders;
 mod ephemeral;
+mod event_calendar;
 mod explore;
 mod favorites;
 mod forum;
@@ -97,6 +98,9 @@ pub use commands::{AppCommands, CommandTarget, SlashCommand};
 pub use cosmetics::Cosmetics;
 pub use delete_all::{DeleteAllDialog, DeletingAll};
 pub use dm_folders::{DmFolder, DmFolderChange};
+pub use event_calendar::{
+    CalendarSite, EventCalendar, Occurrence, calendar_link, event_ics, occurrences,
+};
 pub use explore::{Explore, ExploreJoin, ExploreSort};
 pub use favorites::{FAVORITE_CATEGORY, FAVORITE_CATEGORY_NAME, FAVORITES, FavoriteChange};
 pub use forum::{
@@ -150,8 +154,8 @@ pub use security::{
 };
 pub use server_events::{
     EVENT_DESCRIPTION_LIMIT, EVENT_EXTERNAL, EVENT_LOCATION_LIMIT, EVENT_NAME_LIMIT, EVENT_STAGE,
-    EVENT_UPCOMING, EVENT_VOICE, EndEventAsk, EventField, EventForm, EventsAction, EventsDialog,
-    EventsPage, RsvpAsk, local_date_time,
+    EVENT_STEPS, EVENT_UPCOMING, EVENT_VOICE, EndEventAsk, EventField, EventForm, EventsAction,
+    EventsDialog, EventsPage, RsvpAsk, SERIES_SHOWN, local_date_time,
 };
 pub use server_settings::IntegrationsTab;
 pub use server_settings::{

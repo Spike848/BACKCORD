@@ -5158,6 +5158,41 @@ WHERE IS YOUR EVENT?	DOVE SI SVOLGE L'EVENTO?
 LOCATION	LUOGO
 Add a location, link, or something.	Aggiungi un luogo, un link o altro.
 CHANNEL	CANALE
+Edit all Events in this Series	Modifica tutti gli eventi della serie
+Are you sure you want to edit this event?	Vuoi davvero modificare questo evento?
+Editing this event will also update all events in this series.	Modificando questo evento aggiornerai anche tutti gli eventi della serie.
+Cancel Event?	Annullare l'evento?
+Are you sure you want to cancel this event?	Vuoi davvero annullare questo evento?
+Canceling this event will also cancel all events in this series.	Annullando questo evento annullerai anche tutti gli eventi della serie.
+Are you sure you want to end the event?	Vuoi davvero terminare l'evento?
+Cancel all Events	Annulla tutti gli eventi
+Only members who can view this channel can see this event.	Solo i membri che possono vedere questo canale possono vedere l'evento.
+Add to Calendar	Aggiungi al calendario
+Add to Google Calendar	Aggiungi a Google Calendar
+Add to Yahoo	Aggiungi a Yahoo
+Download ICS file	Scarica file ICS
+Events in series	Eventi della serie
+EVENTS IN SERIES	EVENTI DELLA SERIE
+Copy Event ID	Copia ID evento
+Copy Recurrence ID	Copia ID ricorrenza
+Edit this Event	Modifica questo evento
+Restore Event	Ripristina evento
+Cancel this Event	Annulla questo evento
+Cancel all Events in this Series	Annulla tutti gli eventi della serie
+Event Info	Info evento
+Review	Revisione
+So no one gets lost on where to go.	Così nessuno si perde.
+You cannot edit the location type of an event after it starts.	Non puoi cambiare il tipo di luogo di un evento dopo che è iniziato.
+Great for larger community audio events.	Ideale per grandi eventi audio della community.
+Text channel, external link or in-person location	Canale testuale, link esterno o luogo di persona
+Hang out with voice, video, Screen Share and Go Live	Passa il tempo con voce, video, condivisione schermo e Go Live
+Events in private channels will only be visible to people who can access that channel.	Gli eventi nei canali privati saranno visibili solo a chi può accedere a quel canale.
+This event will auto start when it's time.	Questo evento inizierà automaticamente all'ora prevista.
+When it's time, visit {} to start the event!	Quando sarà il momento, vai su {} per avviare l'evento!
+Try using a Stage channel!	Prova a usare un canale Stage!
+Good for: Q&A, AMA, Panel Discussion	Ideale per: domande e risposte, AMA, tavole rotonde
+Invite friends to event	Invita amici all'evento
+Or, send an event invite link to a friend	Oppure, manda un link d'invito all'evento a un amico
 This server has no voice channels.	Questo server non ha canali vocali.
 EVENT TOPIC	ARGOMENTO DELL'EVENTO
 What's your event?	Di che evento si tratta?

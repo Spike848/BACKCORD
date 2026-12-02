@@ -4999,10 +4999,16 @@ impl Discord {
     /// an invite to its `channel` that works once and sends its link in a
     /// message to their DM, which opening finds or starts. The DM's and the
     /// message's gateway events show both.
-    pub async fn send_invite(&self, user: &str, channel: &str) -> Result<()> {
+    ///
+    /// With `event`, the link is to a scheduled event, `?event=` its id, as
+    /// Discord's "Invite friends to event" sends it.
+    pub async fn send_invite(&self, user: &str, channel: &str, event: Option<&str>) -> Result<()> {
         let code = self.api.create_invite_once(channel).await?;
         let dm = self.dm_with(user).await?;
-        let link = format!("https://discord.gg/{code}");
+        let link = match event {
+            Some(event) => format!("https://discord.gg/{code}?event={event}"),
+            None => format!("https://discord.gg/{code}"),
+        };
         let nonce = crate::message::nonce();
         let sent = self
             .api
@@ -5103,6 +5109,39 @@ impl Discord {
     pub async fn save_event(&self, guild: &str, event: Option<&str>, body: &Value) -> Result<()> {
         self.api.save_scheduled_event(guild, event, body).await?;
         Ok(())
+    }
+
+    /// Changes or skips the occurrence of a recurring event that would
+    /// start at `original` (ISO 8601): skipped when `canceled`, else at
+    /// `start` and `end`; its GUILD_SCHEDULED_EVENT_EXCEPTION_CREATE or
+    /// _UPDATE keeps it.
+    pub async fn save_event_exception(
+        &self,
+        guild: &str,
+        event: &str,
+        original: &str,
+        canceled: bool,
+        start: Option<&str>,
+        end: Option<&str>,
+    ) -> Result<()> {
+        let body = scheduled_event::exception_body(original, canceled, start, end);
+        self.api
+            .save_scheduled_event_exception(guild, event, &body)
+            .await?;
+        Ok(())
+    }
+
+    /// Puts an occurrence back as its series has it, by its id; its
+    /// GUILD_SCHEDULED_EVENT_EXCEPTION_DELETE forgets the exception.
+    pub async fn delete_event_exception(
+        &self,
+        guild: &str,
+        event: &str,
+        exception: &str,
+    ) -> Result<()> {
+        self.api
+            .delete_scheduled_event_exception(guild, event, exception)
+            .await
     }
 
     /// Deletes a scheduled event.
