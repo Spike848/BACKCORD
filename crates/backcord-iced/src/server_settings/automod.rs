@@ -1,7 +1,8 @@
 //! AutoMod: the server's rules, each a row with its kind in words, its
 //! switch (saved at once), Edit and Delete, which asks first. Create Rule
 //! lists the kinds the server may still add; the rule's form takes the
-//! page's place: its name, what sets it off, and its actions. The form's
+//! page's place: its name, what sets it off, its actions, and the roles
+//! and channels it leaves alone, each picked from a list. The form's
 //! lists are texts several lines high, which the screen keeps
 //! ([`Local`]) while the form is open.
 
@@ -342,12 +343,7 @@ impl<'a> View<'a> {
             ));
         }
         parts.push(form::group(self.automod_actions(core, rule, screen)));
-        if rule.exempts() {
-            parts.push(form::note(
-                theme,
-                tr("The rule's exempt roles and channels stay as they are."),
-            ));
-        }
+        parts.push(form::group(self.automod_exemptions(core, rule, screen)));
         let problem = rule.problem();
         if let Some(problem) = problem {
             parts.push(form::error(theme, tr(problem)).into());
@@ -490,6 +486,103 @@ impl<'a> View<'a> {
             ));
         }
         actions
+    }
+
+    /// The roles and channels the rule leaves alone, as Discord's "Allow
+    /// certain roles or channels": a list of each, ticked, and the names
+    /// picked. A Member Profile rule has roles alone.
+    fn automod_exemptions(
+        self,
+        core: &'a ServerSettings,
+        rule: &'a AutomodForm,
+        screen: &'a Screen,
+    ) -> Vec<Element<'a, Message>> {
+        let theme = self.cx.look.theme;
+        let ready = !rule.saving;
+        let profile = rule.kind == AutomodKind::MemberProfile;
+        let roles: Vec<(String, String)> = self
+            .cx
+            .app
+            .server_roles(&core.server)
+            .into_iter()
+            .map(|role| (role.id, role.name))
+            .collect();
+        let mut channels = self.cx.app.settings_channels(&core.server, false);
+        channels.extend(self.cx.app.settings_channels(&core.server, true));
+        let mut parts = vec![form::heading(
+            theme,
+            if profile {
+                tr("Allow certain roles (optional)")
+            } else {
+                tr("Allow certain roles or channels (optional)")
+            },
+        )];
+        let role_ids: Vec<String> = roles.iter().map(|(id, _)| id.clone()).collect();
+        let role_picks = form::dropdown(
+            roles.iter().map(|(_, name)| format!("@{name}")).collect(),
+            None,
+            screen.open == Some(Drop::AutomodRoles),
+            message(Event::Drop(Drop::AutomodRoles)),
+            move |index| {
+                automod(AutomodInput::ExemptRole(
+                    role_ids.get(index).cloned().unwrap_or_default(),
+                ))
+            },
+        )
+        .ticks(
+            roles
+                .iter()
+                .map(|(id, _)| rule.exempt_roles.contains(id))
+                .collect(),
+        )
+        .face(t(format!("Roles ({})", rule.exempt_roles.len())))
+        .enabled(ready)
+        .view(self.cx.look);
+        let mut picked: Vec<String> = rule
+            .exempt_roles
+            .iter()
+            .filter_map(|id| roles.iter().find(|(known, _)| known == id))
+            .map(|(_, name)| format!("@{name}"))
+            .collect();
+        if profile {
+            parts.push(role_picks);
+        } else {
+            let channel_ids: Vec<String> = channels.iter().map(|(id, _)| id.clone()).collect();
+            let channel_picks = form::dropdown(
+                channels
+                    .iter()
+                    .map(|(_, name)| format!("#{name}"))
+                    .collect(),
+                None,
+                screen.open == Some(Drop::AutomodChannels),
+                message(Event::Drop(Drop::AutomodChannels)),
+                move |index| {
+                    automod(AutomodInput::ExemptChannel(
+                        channel_ids.get(index).cloned().unwrap_or_default(),
+                    ))
+                },
+            )
+            .ticks(
+                channels
+                    .iter()
+                    .map(|(id, _)| rule.exempt_channels.contains(id))
+                    .collect(),
+            )
+            .face(t(format!("Channels ({})", rule.exempt_channels.len())))
+            .enabled(ready)
+            .view(self.cx.look);
+            parts.push(form::halves(role_picks, channel_picks));
+            picked.extend(
+                rule.exempt_channels
+                    .iter()
+                    .filter_map(|id| channels.iter().find(|(known, _)| known == id))
+                    .map(|(_, name)| format!("#{name}")),
+            );
+        }
+        if !picked.is_empty() {
+            parts.push(form::note(theme, picked.join(", ")));
+        }
+        parts
     }
 
     /// One of the form's lists, with how many more it may have.

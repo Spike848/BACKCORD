@@ -99,6 +99,8 @@ Administrator, from {}	Amministratore, da {}
 Advanced	Avanzate
 After 10 minutes without using BACKCORD, as in Discord. Either way, your phone gets notifications while you're away.	Dopo 10 minuti senza usare BACKCORD, come su Discord. In ogni caso, il telefono riceve le notifiche mentre sei via.
 Age-Restricted Channel	Canale con limiti di età
+This channel contains adult content marked as age-restricted. Do you wish to proceed?	Questo canale contiene contenuti per adulti contrassegnati come soggetti a limiti di età. Vuoi procedere?
+Nope	No
 No Limit	Nessun limite
 USER LIMIT	LIMITE UTENTI
 BITRATE	BITRATE
@@ -4433,6 +4435,22 @@ Pick one.	Scegline una.
 Pick one, if you like.	Scegline una, se vuoi.
 Pick at least one.	Scegline almeno una.
 Pick as many as you like.	Scegline quante vuoi.
+Choose all that apply.	Scegli tutte le opzioni pertinenti.
+You will be added to {}.	Verrai aggiunto a {}.
+You will be added to {} and {}.	Verrai aggiunto a {} e {}.
+You will be added to {}, {}, and {} other.	Verrai aggiunto a {}, {} e {} altro.
+You will be added to {}, {}, and {} others.	Verrai aggiunto a {}, {} e altri {}.
+You will receive the {} role.	Riceverai il ruolo {}.
+You will receive the {} and {} roles.	Riceverai i ruoli {} e {}.
+You will receive the {}, {}, and {} other role.	Riceverai i ruoli {}, {} e {} altro ruolo.
+You will receive the {}, {}, and {} other roles.	Riceverai i ruoli {}, {} e altri {} ruoli.
+You will also receive the {} role.	Riceverai anche il ruolo {}.
+You will also receive the {} and {} roles.	Riceverai anche i ruoli {} e {}.
+You will also receive the {}, {}, and {} other role.	Riceverai anche i ruoli {}, {} e {} altro ruolo.
+You will also receive the {}, {}, and {} other roles.	Riceverai anche i ruoli {}, {} e altri {} ruoli.
+Verify your email.	Verifica la tua email.
+Email Verified	Email verificata
+Verify your email address in Discord's settings first.	Verifica prima il tuo indirizzo email nelle impostazioni di Discord.
 Finish	Fine
 This server doesn't ask its members anything.	Questo server non fa domande ai suoi membri.
 I have read and agree to the rules	Ho letto e accetto le regole
@@ -4823,7 +4841,8 @@ The most role and user mentions a message may have, from 1 to 50.	Quante menzion
 Mention raid protection	Protezione dai raid di menzioni
 Also catch members who spread mentions across many messages.	Ferma anche i membri che distribuiscono le menzioni su molti messaggi.
 Discord decides what looks like spam; there's nothing more to set.	Discord decide cosa sembra spam; non c'è altro da impostare.
-The rule's exempt roles and channels stay as they are.	I ruoli e i canali esclusi dalla regola restano come sono.
+Allow certain roles or channels (optional)	Consenti determinati ruoli o canali (facoltativo)
+Allow certain roles (optional)	Consenti determinati ruoli (facoltativo)
 Save Rule	Salva regola
 ACTIONS	AZIONI
 Block message	Blocca il messaggio

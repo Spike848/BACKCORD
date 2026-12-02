@@ -170,6 +170,7 @@ fn membership(form: Option<gate::Form>, onboarding: gate::Onboarding) -> Members
                     gate::FieldKind::Text => MemberFieldKind::Short,
                     gate::FieldKind::Paragraph => MemberFieldKind::Paragraph,
                     gate::FieldKind::Choice => MemberFieldKind::Choice,
+                    gate::FieldKind::Verification => MemberFieldKind::Verification,
                     gate::FieldKind::Other => MemberFieldKind::Unknown,
                 },
                 label: field.label,
@@ -187,6 +188,7 @@ fn membership(form: Option<gate::Form>, onboarding: gate::Onboarding) -> Members
                 title: question.title,
                 single: question.single,
                 required: question.required && question.in_onboarding,
+                dropdown: question.dropdown,
                 options: question
                     .options
                     .into_iter()
@@ -196,6 +198,8 @@ fn membership(form: Option<gate::Form>, onboarding: gate::Onboarding) -> Members
                         description: option.description,
                         emoji: option.emoji,
                         emoji_picture: option.emoji_picture,
+                        channels: option.channels,
+                        roles: option.roles,
                     })
                     .collect(),
             })

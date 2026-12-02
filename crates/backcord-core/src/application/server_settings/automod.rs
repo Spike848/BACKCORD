@@ -2,8 +2,9 @@
 //! each with its switch, which goes to Discord at once, Edit and Delete
 //! (after asking). Create Rule offers the kinds the server may still add,
 //! then the rule's form: what sets it off, and what it does. Discord's
-//! refusals show on the page or the form. Exempt roles and channels are
-//! kept as the rule has them. See "AutoMod" in docs/discord/server-settings.md.
+//! refusals show on the page or the form. Its exemptions are the roles and
+//! channels it leaves alone, picked as Discord's form picks them. See
+//! "AutoMod" in docs/discord/server-settings.md.
 
 use crate::chat::{AutomodAction, AutomodAsk, AutomodDid, AutomodKind, AutomodRule};
 
@@ -27,6 +28,9 @@ pub const REGEX_LENGTH: usize = 260;
 pub const MENTION_LIMIT: u8 = 50;
 pub const CUSTOM_MESSAGE_LENGTH: usize = 150;
 pub const RULE_NAME_LIMIT: usize = 100;
+/// Discord's limits on a rule's exempt roles and channels.
+pub const EXEMPT_ROLES_LIMIT: usize = 20;
+pub const EXEMPT_CHANNELS_LIMIT: usize = 50;
 /// The mention limit a new Mention Spam rule starts at.
 const DEFAULT_MENTIONS: u8 = 20;
 
@@ -120,6 +124,9 @@ pub enum AutomodInput {
     AlertChannel(String),
     /// Seconds, one of [`AUTOMOD_TIMEOUTS`].
     TimeoutFor(u32),
+    /// Exempt a role, or a channel, by its id, or take it back.
+    ExemptRole(String),
+    ExemptChannel(String),
     Save,
 }
 
@@ -158,10 +165,12 @@ pub struct AutomodForm {
     pub timeout: bool,
     pub timeout_seconds: u32,
     pub block_interaction: bool,
+    /// The roles and channels the rule leaves alone, by id; a Member
+    /// Profile rule has no channels.
+    pub exempt_roles: Vec<String>,
+    pub exempt_channels: Vec<String>,
     /// What the form doesn't change, kept as the rule has it.
     enabled: bool,
-    exempt_roles: Vec<String>,
-    exempt_channels: Vec<String>,
     others: Vec<AutomodAction>,
     pub saving: bool,
     pub error: Option<String>,
@@ -405,12 +414,6 @@ impl AutomodForm {
         form
     }
 
-    /// Whether the rule leaves some roles or channels alone, which the
-    /// form keeps.
-    pub fn exempts(&self) -> bool {
-        !self.exempt_roles.is_empty() || !self.exempt_channels.is_empty()
-    }
-
     /// Takes a change: whether it was the form's to take (none for Save
     /// and Cancel, which are the page's).
     fn input(&mut self, input: &AutomodInput) -> Option<bool> {
@@ -459,6 +462,12 @@ impl AutomodForm {
             {
                 self.timeout_seconds = *seconds;
                 self.timeout = true;
+            }
+            AutomodInput::ExemptRole(role) => {
+                toggle(&mut self.exempt_roles, role, EXEMPT_ROLES_LIMIT);
+            }
+            AutomodInput::ExemptChannel(channel) if kind != AutomodKind::MemberProfile => {
+                toggle(&mut self.exempt_channels, channel, EXEMPT_CHANNELS_LIMIT);
             }
             _ => return Some(false),
         }
@@ -645,6 +654,15 @@ impl AutomodForm {
             exempt_roles: self.exempt_roles.clone(),
             exempt_channels: self.exempt_channels.clone(),
         }
+    }
+}
+
+/// Takes an id out of a list, or adds it while the list is under its limit.
+fn toggle(list: &mut Vec<String>, id: &str, limit: usize) {
+    if let Some(at) = list.iter().position(|known| known == id) {
+        list.remove(at);
+    } else if list.len() < limit {
+        list.push(id.to_owned());
     }
 }
 
@@ -906,11 +924,47 @@ mod tests {
             (form.keywords.as_str(), form.regex.as_str()),
             ("a, b", "x,y\nz")
         );
-        assert!(form.exempts());
+        assert_eq!(
+            (form.exempt_roles.len(), form.exempt_channels.len()),
+            (1, 1)
+        );
         let Some(AutomodAsk::Edit(edited)) = page.input(AutomodInput::Save) else {
             panic!("not edited");
         };
         assert_eq!(*edited, kept, "unchanged, it saves the rule as it was");
+    }
+
+    #[test]
+    fn exemptions_are_picked_and_taken_back_within_discords_limits() {
+        let mut words = rule("7", AutomodKind::Keyword);
+        words.keywords = vec!["bad".into()];
+        let mut page = AutomodPage::new(vec![words]);
+        page.input(AutomodInput::Edit("7".into()));
+        page.input(AutomodInput::ExemptRole("20".into()));
+        page.input(AutomodInput::ExemptChannel("30".into()));
+        page.input(AutomodInput::ExemptChannel("31".into()));
+        page.input(AutomodInput::ExemptChannel("30".into()));
+        for role in 0..30 {
+            page.input(AutomodInput::ExemptRole(format!("r{role}")));
+        }
+        let Some(AutomodAsk::Edit(edited)) = page.input(AutomodInput::Save) else {
+            panic!("not edited");
+        };
+        assert_eq!(edited.exempt_roles.len(), EXEMPT_ROLES_LIMIT);
+        assert_eq!(edited.exempt_roles[0], "20");
+        assert_eq!(edited.exempt_channels, ["31"]);
+
+        let mut page = AutomodPage::new(vec![]);
+        page.input(AutomodInput::New);
+        page.input(AutomodInput::Kind(AutomodKind::MemberProfile));
+        page.input(AutomodInput::ExemptChannel("30".into()));
+        page.input(AutomodInput::ExemptRole("20".into()));
+        let form = page.form.as_ref().unwrap();
+        assert!(
+            form.exempt_channels.is_empty(),
+            "a profile isn't in a channel"
+        );
+        assert_eq!(form.exempt_roles, ["20"]);
     }
 
     #[test]

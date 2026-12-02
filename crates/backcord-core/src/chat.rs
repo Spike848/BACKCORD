@@ -1417,6 +1417,8 @@ pub enum MemberFieldKind {
     Paragraph,
     /// One of its choices.
     Choice,
+    /// That this account's email address is verified: nothing to answer.
+    Verification,
     /// One BACKCORD doesn't know.
     Unknown,
 }
@@ -1452,6 +1454,9 @@ pub struct MemberOption {
     /// A Unicode emoji, or a custom one's picture.
     pub emoji: Option<String>,
     pub emoji_picture: Option<String>,
+    /// The channels picking it adds and the roles it gives, by Discord id.
+    pub channels: Vec<String>,
+    pub roles: Vec<String>,
 }
 
 /// One of a Discord server's onboarding questions.
@@ -1462,6 +1467,8 @@ pub struct MemberQuestion {
     /// Only one choice may be picked.
     pub single: bool,
     pub required: bool,
+    /// Its choices are a dropdown list rather than buttons.
+    pub dropdown: bool,
     pub options: Vec<MemberOption>,
 }
 

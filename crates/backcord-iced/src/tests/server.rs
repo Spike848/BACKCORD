@@ -517,6 +517,133 @@ fn moderation_shows_safety_setup_and_bans_as_discords_pages_do() {
 }
 
 #[test]
+fn onboarding_questions_are_buttons_or_a_dropdown_and_say_what_they_give() {
+    use backcord_core::{
+        application::{MembershipDialog, MembershipStep},
+        chat::{MemberOption, MemberQuestion, Membership},
+    };
+    let (mut app, _folder) = discord_server(0, |server, _| {
+        let mut roles = (*server.role_names).clone();
+        roles.insert("20".into(), "Gamers".into());
+        server.role_names = Arc::new(roles);
+    });
+    let option = |id: String, gives: bool| MemberOption {
+        title: format!("Answer {id}"),
+        id,
+        description: None,
+        emoji: None,
+        emoji_picture: None,
+        channels: if gives { vec!["11".into()] } else { vec![] },
+        roles: if gives { vec!["20".into()] } else { vec![] },
+    };
+    let question = |id: &str, dropdown: bool| MemberQuestion {
+        id: id.into(),
+        title: format!("Question {id}"),
+        single: false,
+        required: false,
+        dropdown,
+        options: vec![
+            option(format!("{id}a"), true),
+            option(format!("{id}b"), false),
+        ],
+    };
+    app.client.app.state.membership = Some(MembershipDialog {
+        server: SERVER.into(),
+        name: "Test".into(),
+        asked: true,
+        form: false,
+        loading: false,
+        gate: Some(Membership {
+            questions: vec![question("1", false), question("2", true)],
+            ..Membership::default()
+        }),
+        step: MembershipStep::Question(0),
+        answers: vec![],
+        chosen: vec![],
+        email_verified: false,
+        sending: false,
+        error: None,
+    });
+    let _ = app.sync();
+    assert!(shows(&app, "Question 1") && shows(&app, "Answer 1b"));
+    interact(&mut app, |ui| {
+        ui.click("Answer 1a").expect("a choice");
+    });
+    for words in [
+        "You will be added to #general.",
+        "You will also receive the Gamers role.",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("Next").expect("Next");
+    });
+    // The second question's choices are in a dropdown list.
+    assert!(shows(&app, "Question 2") && !shows(&app, "Answer 2b"));
+    interact(&mut app, |ui| {
+        ui.click("Choose all that apply.").expect("the dropdown");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Answer 2b").expect("a choice in the list");
+    });
+    assert_eq!(
+        app.client.state().membership.as_ref().unwrap().chosen,
+        ["1a", "2b"]
+    );
+    assert!(shows(&app, "1 selected"), "the list stays open, ticked");
+}
+
+#[test]
+fn an_age_restricted_channel_asks_first_and_the_server_is_remembered() {
+    use backcord_core::application::{Action, Navigation};
+    let (mut app, folder) = discord_server(0, |server, _| {
+        server.text_channels[0].nsfw = true;
+    });
+    let open = |app: &mut App| {
+        app.client
+            .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+        app.client
+            .dispatch(Action::SelectRoom("discord:10:11".into()));
+        let _ = app.sync();
+    };
+    open(&mut app);
+    for words in [
+        "Age-Restricted Channel",
+        "This channel contains adult content marked as age-restricted. Do you wish to proceed?",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("Nope").expect("Nope");
+    });
+    assert_ne!(
+        app.client.state().selected.as_deref(),
+        Some("discord:10:11"),
+        "Nope leaves the channel"
+    );
+    assert!(!shows(&app, "Age-Restricted Channel"));
+
+    open(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Continue").expect("Continue");
+    });
+    assert!(!shows(&app, "Age-Restricted Channel"));
+    assert_eq!(
+        app.client.state().selected.as_deref(),
+        Some("discord:10:11")
+    );
+    let layout: serde_json::Value = serde_json::from_slice(&{
+        crate::layout::flush(folder.path());
+        std::fs::read(folder.path().join("layout.json")).expect("the layout")
+    })
+    .expect("JSON");
+    assert_eq!(
+        layout["age_restricted_servers"],
+        serde_json::json!([SERVER])
+    );
+}
+
+#[test]
 fn automod_lists_its_rules_and_makes_a_kind_still_free() {
     use backcord_core::{
         application::{Action, AutomodInput},
@@ -587,10 +714,20 @@ fn automod_lists_its_rules_and_makes_a_kind_still_free() {
         "ACTIONS",
         "Block message",
         "Time out the member",
+        "Allow certain roles or channels (optional)",
+        "Roles (0)",
+        "Channels (0)",
     ] {
         assert!(shows(&app, words), "{words}");
     }
     assert!(!shows(&app, "KEYWORDS"), "not for mentions");
+    interact(&mut app, |ui| {
+        ui.click("Roles (0)").expect("the exempt roles' list");
+    });
+    app.client
+        .dispatch(Action::Automod(AutomodInput::ExemptRole("77".into())));
+    let _ = app.sync();
+    assert!(shows(&app, "Roles (1)"), "a role exempt");
     interact(&mut app, |ui| {
         ui.click("Time out the member")
             .expect("Time out the member");
@@ -605,6 +742,7 @@ fn automod_lists_its_rules_and_makes_a_kind_still_free() {
         made.actions
             .contains(&AutomodAction::Timeout { seconds: 60 })
     );
+    assert_eq!(made.exempt_roles, ["77"]);
     let mut made = rule("902", "Mentions", AutomodKind::MentionSpam);
     made.enabled = false;
     app.client.apply(Event::AutomodDone {

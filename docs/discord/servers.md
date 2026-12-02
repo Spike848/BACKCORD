@@ -334,23 +334,33 @@ questions whose answers give roles and channels
   still `pending`; joining's `show_verification_form` says so too.
 - `GET /guilds/{guild}/member-verification?with_guild=false` has the form:
   its `form_fields` (`TERMS` with the rules in `values`, `TEXT_INPUT`,
-  `PARAGRAPH`, `MULTIPLE_CHOICE` with `choices`) and `version`.
+  `PARAGRAPH`, `MULTIPLE_CHOICE` with `choices`, and the older
+  `VERIFICATION`, a verified email, which has nothing to answer) and
+  `version`.
 - `PUT /guilds/{guild}/requests/@me` sends it: the fields as Discord sent
   them, each with its `response` (`true` for the rules, the text, or the
-  choice's index), and the `version`. A form of rules alone is approved at
+  choice's index; none for `VERIFICATION`), and the `version`. A form of rules alone is approved at
   once; otherwise `application_status` is `SUBMITTED` and the dialog says
   the moderators will decide, with Withdraw: after Discord's question,
   `DELETE /guilds/{guild}/requests/@me` takes the application back.
 - `GET /guilds/{guild}/onboarding` has the questions (`prompts`, each with
-  `options`, `single_select`, `required`, `in_onboarding`), whether it's
-  `enabled`, and this account's earlier `responses`.
+  `options`, `single_select`, `required`, `in_onboarding`, and `type`, 1
+  for a dropdown list), each option's `channel_ids` and `role_ids`,
+  whether it's `enabled`, and this account's earlier `responses`.
 - `POST /guilds/{guild}/onboarding-responses` sends the choices
   (`onboarding_responses`) with every question and choice as seen now
   (`onboarding_prompts_seen`, `onboarding_responses_seen`, Unix ms).
 
 The dialog shows the form first, then the questions one at a time, those
 asked on joining first; a required one waits for a choice, and a
-single-choice one keeps one. Channels & Roles in a Community server's
+single-choice one keeps one. A `VERIFICATION` field reads "Email Verified"
+when the account's email is verified, and otherwise keeps the form from
+being sent until it is. A question of buttons shows each choice as a row
+with its emoji and description; a dropdown question's choices are a list,
+ticked when several may be picked ("Choose all that apply."). Under a
+question, Discord's words say what the choices picked give: "You will be
+added to #a and #b." and "You will (also) receive the X role.", two named
+and the rest counted. Channels & Roles in a Community server's
 header menu, or its row over the channels, opens it again to change the
 answers; a right click on the server in the list leaves it out. BACKCORD doesn't yet follow the
 channels the answers and default channels name in the channel list, nor
@@ -455,6 +465,17 @@ Channel, or for a voice or stage channel, @everyone may not connect
 (`Server::private`). Other roles may still be let in, so the lock doesn't
 mean the account can't read it; a channel it can't read shows a plain lock,
 greyed, as before.
+
+Opening an age-restricted channel shows Discord's gate in place of its
+messages and the composer (`age_gate.rs` in the window): "Age-Restricted
+Channel", "This channel contains adult content marked as age-restricted.
+Do you wish to proceed?", with Nope and Continue. Continue opens it, and
+from then on every age-restricted channel of that server, as Discord's
+client keeps the servers agreed to on the device (its
+`nsfw_agreed_guilds`): BACKCORD keeps them in `layout.json`'s
+`age_restricted_servers`. Nope goes back to the place before, or to the
+DM home. The gate asks Discord nothing; the channel opens behind it as
+any other.
 
 ## The server header, events and private channels
 

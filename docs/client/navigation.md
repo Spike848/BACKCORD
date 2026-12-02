@@ -276,6 +276,13 @@ A key that doesn't read loses
 only itself, and a file that isn't a layout is kept aside as
 `layout.json.unread` rather than overwritten.
 
+An age-restricted channel of a server not yet agreed to shows Discord's
+gate (`age_gate.rs`) in the place of its messages and the composer, under
+its header: "Age-Restricted Channel", with Nope, which goes back, and
+Continue, which `layout.json`'s `age_restricted_servers` keeps for every
+channel of that server; see [Channels and
+categories](../discord/servers.md#channels-and-categories).
+
 Browse Channels (`browse_channels.rs`),
 from the top of a Community server's list, takes the conversation's place:
 a search of the channels' names, then each category's heading with its

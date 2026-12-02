@@ -86,6 +86,8 @@ pub struct Dialogs {
     /// Settings' list of channels to add.
     frequency: bool,
     notify_pick: bool,
+    /// An onboarding question's dropdown list is open.
+    member_drop: bool,
 }
 
 struct InviteChoice {
@@ -165,6 +167,8 @@ pub enum Event {
     MemberField(usize, MemberAnswer),
     SendMemberForm,
     MemberChoice(usize, String),
+    /// A dropdown question's list, opened or closed.
+    MemberDrop,
     MemberQuestion(usize),
     FinishOnboarding,
     MembershipBrowser,
@@ -464,12 +468,33 @@ impl Dialogs {
             Event::MemberField(index, answer) => Action::AnswerMemberField { index, answer },
             Event::SendMemberForm => Action::SendMemberForm,
             Event::MemberChoice(question, option) => {
+                // A dropdown of one choice closes as it's picked.
+                let single = cx
+                    .state()
+                    .membership
+                    .as_ref()
+                    .and_then(|dialog| dialog.gate.as_ref())
+                    .and_then(|gate| gate.questions.get(question))
+                    .is_some_and(|asked| asked.single);
+                if single {
+                    local.member_drop = false;
+                }
                 Action::ToggleMemberChoice { question, option }
             }
-            Event::MemberQuestion(question) => Action::MemberQuestion(question),
+            Event::MemberDrop => {
+                local.member_drop = !local.member_drop;
+                return Task::none();
+            }
+            Event::MemberQuestion(question) => {
+                local.member_drop = false;
+                Action::MemberQuestion(question)
+            }
             Event::FinishOnboarding => Action::FinishOnboarding,
             Event::MembershipBrowser => Action::OpenMembershipInBrowser,
-            Event::CloseMembership => Action::CloseMembership,
+            Event::CloseMembership => {
+                local.member_drop = false;
+                Action::CloseMembership
+            }
             Event::AskWithdraw(ask) => Action::AskWithdraw(ask),
             Event::Withdraw => Action::WithdrawApplication,
             Event::GuideChannel(channel) => Action::GuideChannel(channel),

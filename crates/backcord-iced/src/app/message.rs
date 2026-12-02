@@ -45,6 +45,8 @@ pub enum Message {
     Timeline(crate::timeline::Event),
     /// The core's notice over the conversation, dismissed.
     DismissNotice,
+    /// The gate before an age-restricted channel (`age_gate.rs`).
+    AgeGate(crate::age_gate::Event),
     /// The bar's Back to Roles Settings, while a Discord server is viewed
     /// as some of its roles.
     StopViewingAs,
