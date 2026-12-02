@@ -786,6 +786,14 @@ impl App {
         if let Some(bytes) = self.client.take_copied_picture() {
             desktop::desktop().copy_picture(bytes);
         }
+        // An RPC program's ask: discord.com's "Open in app", or an
+        // authorization to see.
+        if let Some(link) = self.client.take_shown() {
+            if link.is_some() {
+                self.shell.pending_link = link;
+            }
+            tasks.push(self.open_window());
+        }
         if self.shell.pending_link.is_some() && self.shell.window.is_some() {
             tasks.push(self.open_pending_link());
         }

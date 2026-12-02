@@ -36,9 +36,10 @@ pub(crate) fn start(
     api: Arc<Api>,
     snapshots: watch::Receiver<Arc<Snapshot>>,
     mut shown: watch::Receiver<bool>,
+    bridge: Arc<crate::service::RpcBridge>,
 ) -> watch::Receiver<Activity> {
     #[cfg(not(any(target_os = "linux", windows)))]
-    let _ = snapshots;
+    let _ = (snapshots, bridge);
     let (activity, receiver) = watch::channel(None);
     tokio::spawn(async move {
         loop {
@@ -46,7 +47,7 @@ pub(crate) fn start(
                 let detected = crate::game_detection::start(api.clone());
                 let custom = crate::custom_activity::start(api.clone());
                 #[cfg(any(target_os = "linux", windows))]
-                let rpc = crate::rpc::start(api.clone(), snapshots.clone());
+                let rpc = crate::rpc::start(api.clone(), snapshots.clone(), bridge.clone());
                 #[cfg(not(any(target_os = "linux", windows)))]
                 let rpc = watch::channel(None).1;
                 tokio::select! {

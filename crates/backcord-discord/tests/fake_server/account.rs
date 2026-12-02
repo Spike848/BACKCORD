@@ -1308,3 +1308,177 @@ async fn approves_and_turns_down_another_devices_login() {
         ])
     );
 }
+
+// RPC's WebSocket on 127.0.0.1: discord.com's pages open links here and
+// nothing more, a page its application doesn't name is turned away, and
+// the application's own page controls the call once Alice authorized it.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn opens_links_and_authorizes_apps_over_websocket_rpc() {
+    use backcord_discord::service::RpcAsk;
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{Value, json};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+    let Fixture {
+        _fake,
+        discord,
+        snapshot,
+        ..
+    } = Fixture::start_with_games("opens_links_and_authorizes_apps_over_websocket_rpc").await;
+    let port = std::env::var("BACKCORD_DISCORD_RPC_PORT").unwrap();
+    type Socket = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+    let open = |query: &str, origin: &str| {
+        let mut request = format!("ws://127.0.0.1:{port}/?{query}")
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("origin", origin.parse().unwrap());
+        async move {
+            let mut socket = None;
+            // The server starts with the session; wait for it.
+            for _ in 0..100 {
+                if let Ok((opened, _)) = tokio_tungstenite::connect_async(request.clone()).await {
+                    socket = Some(opened);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            socket.expect("RPC's WebSocket answers")
+        }
+    };
+    async fn receive(socket: &mut Socket) -> Option<Value> {
+        loop {
+            match timeout(Duration::from_secs(20), socket.next())
+                .await
+                .unwrap()?
+            {
+                Ok(Message::Text(text)) => return Some(serde_json::from_str(&text).unwrap()),
+                Ok(Message::Close(_)) | Err(_) => return None,
+                Ok(_) => {}
+            }
+        }
+    }
+    async fn command(socket: &mut Socket, value: Value) -> Value {
+        socket.send(Message::text(value.to_string())).await.unwrap();
+        receive(socket).await.unwrap()
+    }
+    let mut live = discord.live();
+
+    let mut page = open("v=1&encoding=json", "https://discord.com").await;
+    assert_eq!(receive(&mut page).await.unwrap()["evt"], "READY");
+    let invite = command(
+        &mut page,
+        json!({"cmd":"INVITE_BROWSER","nonce":"1","args":{"code":"server"}}),
+    )
+    .await;
+    assert!(invite["evt"].is_null(), "{invite}");
+    assert_eq!(invite["data"]["code"], "server");
+    live_where(&mut live, |event| match event {
+        Live::Rpc(RpcAsk::OpenLink(link)) => {
+            (link == "https://discord.com/invite/server").then_some(())
+        }
+        _ => None,
+    })
+    .await;
+    let refused = command(
+        &mut page,
+        json!({"cmd":"SET_ACTIVITY","nonce":"2","args":{"pid":1,"activity":{"details":"x"}}}),
+    )
+    .await;
+    assert_eq!(refused["evt"], "ERROR");
+
+    // A page the application doesn't name is closed with INVALID_ORIGIN.
+    let mut stranger = open("v=1&client_id=123456789012345678", "https://evil.example").await;
+    match timeout(Duration::from_secs(20), stranger.next())
+        .await
+        .unwrap()
+    {
+        Some(Ok(Message::Close(Some(frame)))) => assert_eq!(u16::from(frame.code), 4001),
+        other => panic!("expected INVALID_ORIGIN, got {other:?}"),
+    }
+
+    let mut app = open(
+        "v=1&client_id=123456789012345678",
+        "https://fixture.example",
+    )
+    .await;
+    assert_eq!(receive(&mut app).await.unwrap()["evt"], "READY");
+    let unauthenticated = command(
+        &mut app,
+        json!({"cmd":"GET_SELECTED_VOICE_CHANNEL","nonce":"3"}),
+    )
+    .await;
+    assert_eq!(unauthenticated["data"]["code"], 4006);
+    let wrong = command(
+        &mut app,
+        json!({"cmd":"AUTHENTICATE","nonce":"4","args":{"access_token":"stolen"}}),
+    )
+    .await;
+    assert_eq!(wrong["data"]["code"], 4009);
+    let authenticated = command(
+        &mut app,
+        json!({"cmd":"AUTHENTICATE","nonce":"5","args":{"access_token":"fake-rpc-token"}}),
+    )
+    .await;
+    assert!(authenticated["evt"].is_null(), "{authenticated}");
+    assert_eq!(
+        authenticated["data"]["user"]["id"].as_str(),
+        snapshot.user_id.as_deref()
+    );
+    let selected = command(
+        &mut app,
+        json!({"cmd":"GET_SELECTED_VOICE_CHANNEL","nonce":"6"}),
+    )
+    .await;
+    assert!(selected["evt"].is_null(), "{selected}");
+    let subscribed = command(
+        &mut app,
+        json!({"cmd":"SUBSCRIBE","evt":"VOICE_SETTINGS_UPDATE","nonce":"7"}),
+    )
+    .await;
+    assert_eq!(subscribed["data"]["evt"], "VOICE_SETTINGS_UPDATE");
+    let muted = command(
+        &mut app,
+        json!({"cmd":"SET_VOICE_SETTINGS","nonce":"8","args":{"mute":true}}),
+    )
+    .await;
+    assert_eq!(muted["data"]["mute"], true);
+    live_where(&mut live, |event| match event {
+        Live::Rpc(RpcAsk::Mute(true)) => Some(()),
+        _ => None,
+    })
+    .await;
+    // The window says it muted; the application hears of it.
+    discord.rpc_voice(backcord_discord::service::RpcVoice {
+        mute: true,
+        ..Default::default()
+    });
+    let update = receive(&mut app).await.unwrap();
+    assert_eq!(update["evt"], "VOICE_SETTINGS_UPDATE");
+    assert_eq!(update["data"]["mute"], true);
+
+    // AUTHORIZE waits for Alice, in the window, and answers with the code.
+    app.send(Message::text(
+        json!({"cmd":"AUTHORIZE","nonce":"9",
+            "args":{"client_id":"123456789012345678","scopes":["rpc","identify"]}})
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    let (id, query) = live_where(&mut live, |event| match event {
+        Live::Rpc(RpcAsk::Authorize { id, query }) => Some((id, query)),
+        _ => None,
+    })
+    .await;
+    assert!(query.contains("client_id=123456789012345678"), "{query}");
+    assert!(query.contains("scope=rpc+identify"), "{query}");
+    discord.rpc_answer(id, Ok("the-code".into()));
+    let authorized = receive(&mut app).await.unwrap();
+    assert_eq!(authorized["nonce"], "9");
+    assert_eq!(authorized["data"]["code"], "the-code");
+}

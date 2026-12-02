@@ -188,6 +188,7 @@ struct Games {
 }
 
 impl Games {
+    const PORT: &str = "BACKCORD_DISCORD_RPC_PORT";
     const VARIABLES: [&str; 3] = [
         "BACKCORD_DISCORD_RPC_DIR",
         "BACKCORD_DISCORD_GAMES_CACHE",
@@ -216,6 +217,13 @@ impl Games {
             // reads these, hasn't started.
             unsafe { std::env::set_var(variable, path) };
         }
+        // RPC's WebSocket on a free port of its own, not Discord's.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .unwrap()
+            .port();
+        // SAFETY: as above.
+        unsafe { std::env::set_var(Self::PORT, port.to_string()) };
         Games {
             _directory: directory,
         }
@@ -224,7 +232,7 @@ impl Games {
 
 impl Drop for Games {
     fn drop(&mut self) {
-        for variable in Self::VARIABLES {
+        for variable in Self::VARIABLES.into_iter().chain([Self::PORT]) {
             // SAFETY: the test still holds the turn.
             unsafe { std::env::remove_var(variable) };
         }

@@ -1589,6 +1589,12 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::RpcAnswer { id, answer }) = command {
+        if let Ok(discord) = discord {
+            discord.rpc_answer(id, answer);
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::ResolveOAuth { query }) = command {
         let request = backcord_discord::oauth::Request::parse(&query);
         match (discord, request) {

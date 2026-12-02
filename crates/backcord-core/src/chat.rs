@@ -4210,6 +4210,12 @@ pub enum DiscordCommand {
         query: String,
         guild: Option<String>,
     },
+    /// Answer the RPC program whose authorization [`RpcAsk::Authorize`]
+    /// asked with `id`: the code Discord gave, or why there's none.
+    RpcAnswer {
+        id: u64,
+        answer: Result<String, String>,
+    },
     /// Make a channel or category in a Discord server, by its server id,
     /// inside the category `parent` names by its room id, or a copy of
     /// `copy_of`'s channel, by its room id, with these settings;
@@ -6537,6 +6543,25 @@ pub struct AutoBumpStatus {
     pub answer: Option<String>,
 }
 
+/// What a program on this computer asks through Discord's local RPC server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RpcAsk {
+    /// discord.com's "Open in app": open this Discord link, the window
+    /// coming forward.
+    OpenLink(String),
+    /// Authorize an application, as its authorization link with this query
+    /// would; [`DiscordCommand::RpcAnswer`] answers with `id`.
+    Authorize {
+        id: u64,
+        query: String,
+    },
+    /// Join the voice channel of this room, or leave the call.
+    JoinVoice(String),
+    LeaveVoice,
+    Mute(bool),
+    Deafen(bool),
+}
+
 pub enum Event {
     /// Auto-bump's status changed; see [`AutoBumpStatus`].
     AutoBump(AutoBumpStatus),
@@ -7350,6 +7375,9 @@ pub enum Event {
         query: String,
         result: Result<String, String>,
     },
+    /// A program on this computer asks something through Discord's local
+    /// RPC server.
+    Rpc(RpcAsk),
     /// The roles and groups a message in a room may mention.
     MentionGroups {
         room: String,
@@ -8252,7 +8280,24 @@ pub async fn run(
             },
             Wake::Voice(changed) => {
                 if changed {
-                    let _ = events.send(Event::Voice(voice.states.borrow_and_update().clone()));
+                    let state = voice.states.borrow_and_update().clone();
+                    // RPC programs, such as Streamkit, show who speaks.
+                    #[cfg(feature = "discord")]
+                    if let Some(discord) = discord.as_ref() {
+                        discord
+                            .service()
+                            .rpc_voice(backcord_discord::service::RpcVoice {
+                                mute: state.muted,
+                                deaf: state.deafened,
+                                speaking: state
+                                    .participants
+                                    .iter()
+                                    .filter(|participant| participant.speaking)
+                                    .map(|participant| participant.person.clone())
+                                    .collect(),
+                            });
+                    }
+                    let _ = events.send(Event::Voice(state));
                 }
             }
             #[cfg(feature = "matrix")]

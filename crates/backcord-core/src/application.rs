@@ -3237,6 +3237,9 @@ pub enum Effect {
     StopDiscordLink,
     /// Open this web page in the browser.
     OpenPage(String),
+    /// Bring the window forward, for an RPC program's ask, and open this
+    /// Discord link in it, as a link handed to a later start.
+    ShowWindow(Option<String>),
     /// Put this picture, a file as it was downloaded, on the clipboard.
     CopyPicture(Vec<u8>),
     /// Film for a preview call with the camera with this id, or the first,
@@ -5075,10 +5078,7 @@ impl Application {
             Action::OpenOAuthLink(query) => self.open_oauth_link(query),
             Action::ChooseOAuthGuild(guild) => self.choose_oauth_guild(guild),
             Action::AuthorizeOAuth => self.authorize_oauth(),
-            Action::CloseOAuth => {
-                self.state.oauth = None;
-                vec![]
-            }
+            Action::CloseOAuth => self.close_oauth(),
             Action::NewChannel { place, kind } => self.new_channel(place, kind),
             Action::AskChannel(ask) => self.ask_channel(ask),
             Action::OpenChannelSettings(room) => self.open_channel_settings(room),
@@ -6166,6 +6166,7 @@ impl Application {
             Event::OAuthAuthorized { query, result } => {
                 return self.oauth_authorized(query, result);
             }
+            Event::Rpc(ask) => return self.rpc_ask(ask),
             Event::EventResolved { event, result } => return self.event_resolved(event, result),
             Event::EventInterestSet {
                 event,

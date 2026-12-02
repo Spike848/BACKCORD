@@ -817,6 +817,10 @@ pub fn live(
         let _ = events.send(Event::CommandsUsed(Ok(commands)));
         return;
     }
+    if let Ok(Live::Rpc(ask)) = &event {
+        let _ = events.send(Event::Rpc(rpc_ask(ask)));
+        return;
+    }
     if let Ok(Live::Emojis(emojis)) = &event {
         let _ = events.send(Event::DiscordEmojis(account::emojis(emojis.clone())));
         return;
@@ -1069,4 +1073,27 @@ fn forward(
         }
         let _ = events.send(Event::Forwarded { room, result });
     });
+}
+
+/// The window's side of what an RPC program asks.
+fn rpc_ask(ask: &backcord_discord::service::RpcAsk) -> crate::chat::RpcAsk {
+    use crate::chat::RpcAsk;
+    use backcord_discord::service::RpcAsk as Asked;
+    match ask {
+        Asked::OpenLink(link) => RpcAsk::OpenLink(link.clone()),
+        Asked::Authorize { id, query } => RpcAsk::Authorize {
+            id: *id,
+            query: query.clone(),
+        },
+        Asked::SelectVoice {
+            guild,
+            channel: Some(channel),
+        } => RpcAsk::JoinVoice(discord::room_id(
+            guild.as_deref().unwrap_or(backcord_discord::ready::PRIVATE),
+            channel,
+        )),
+        Asked::SelectVoice { channel: None, .. } => RpcAsk::LeaveVoice,
+        Asked::Mute(mute) => RpcAsk::Mute(*mute),
+        Asked::Deafen(deaf) => RpcAsk::Deafen(*deaf),
+    }
 }

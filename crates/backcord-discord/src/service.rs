@@ -656,9 +656,96 @@ impl std::fmt::Debug for SharedNames {
     }
 }
 
+/// What a program on this computer asks of the window through the local
+/// RPC server (`rpc.rs`), which [`Live::Rpc`] carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RpcAsk {
+    /// "Open in app" on discord.com: open this Discord link, the window
+    /// coming forward.
+    OpenLink(String),
+    /// Show the authorization of the application this query names, in the
+    /// dialog of an authorization link, and answer with
+    /// [`Discord::rpc_answer`] and `id`: the code Discord gives, or why not.
+    Authorize {
+        id: u64,
+        query: String,
+    },
+    /// Join this voice channel, in this server or none for a DM's call;
+    /// with no channel, leave the call.
+    SelectVoice {
+        guild: Option<String>,
+        channel: Option<String>,
+    },
+    Mute(bool),
+    Deafen(bool),
+}
+
+/// The call as the window has it, for RPC programs: what the gateway
+/// doesn't say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RpcVoice {
+    pub mute: bool,
+    pub deaf: bool,
+    /// Who speaks in this account's call now, by Discord user id.
+    pub speaking: Vec<String>,
+}
+
+/// Between the local RPC server and the window: its asks, their answers,
+/// and the call's state.
+pub(crate) struct RpcBridge {
+    live: broadcast::Sender<Live>,
+    requests: mpsc::UnboundedSender<Request>,
+    answers: Mutex<HashMap<u64, oneshot::Sender<Result<String, String>>>>,
+    next: std::sync::atomic::AtomicU64,
+    pub(crate) voice: watch::Sender<RpcVoice>,
+}
+
+impl RpcBridge {
+    /// The most authorizations waiting for an answer at once.
+    const WAITING: usize = 16;
+
+    pub(crate) fn ask(&self, ask: RpcAsk) {
+        let _ = self.live.send(Live::Rpc(ask));
+    }
+
+    /// Asks the person to authorize the query's application; none when too
+    /// many wait already.
+    pub(crate) fn authorize(
+        &self,
+        query: String,
+    ) -> Option<oneshot::Receiver<Result<String, String>>> {
+        let (reply, answer) = oneshot::channel();
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        {
+            let mut answers = self.answers.lock().unwrap_or_else(|p| p.into_inner());
+            answers.retain(|_, waiting| !waiting.is_closed());
+            if answers.len() >= Self::WAITING {
+                return None;
+            }
+            answers.insert(id, reply);
+        }
+        self.ask(RpcAsk::Authorize { id, query });
+        Some(answer)
+    }
+
+    /// Gateway events from now on.
+    pub(crate) fn live(&self) -> broadcast::Receiver<Live> {
+        self.live.subscribe()
+    }
+
+    /// The gateway session's id, which a Rich Presence invite names.
+    pub(crate) async fn session(&self) -> Option<String> {
+        let (reply, answer) = oneshot::channel();
+        self.requests.send(Request::Session(reply)).ok()?;
+        answer.await.ok().flatten()
+    }
+}
+
 /// A message event from the gateway, for any channel.
 #[derive(Clone, Debug)]
 pub enum Live {
+    /// A program on this computer asks something of the window.
+    Rpc(RpcAsk),
     /// INTERACTION_CREATE: Discord passed this account's interaction to its
     /// app, which gave it `id`. A message that answers it names that id in
     /// its `interaction_metadata`.
@@ -1270,6 +1357,8 @@ struct FeedPlace {
 #[derive(Clone)]
 pub struct Discord {
     requests: mpsc::UnboundedSender<Request>,
+    /// The local RPC server's asks and the call it reports.
+    rpc: Arc<RpcBridge>,
     /// The server list last moved, on its way to the account's settings.
     server_lists: Arc<watch::Sender<Option<Vec<settings::Folder>>>>,
     /// The Favorites last changed, on their way to the account's settings.
@@ -1444,7 +1533,14 @@ impl Discord {
         let notes = Notes::default();
         // Sharing waits for READY unless an earlier session's settings said.
         let (show_game, shown) = watch::channel(watcher.borrow().show_game);
-        let activity = crate::own_activity::start(api.clone(), watcher.clone(), shown);
+        let rpc = Arc::new(RpcBridge {
+            live: live.clone(),
+            requests: requests.clone(),
+            answers: Mutex::default(),
+            next: std::sync::atomic::AtomicU64::new(1),
+            voice: watch::Sender::default(),
+        });
+        let activity = crate::own_activity::start(api.clone(), watcher.clone(), shown, rpc.clone());
         // Nothing is known of a linked Spotify until READY.
         let (spotify, accounts) = watch::channel(crate::spotify::Accounts::default());
         let player = crate::spotify::Music::default();
@@ -1503,6 +1599,7 @@ impl Discord {
         ));
         Ok(Self {
             requests,
+            rpc,
             server_lists: Arc::new(server_lists),
             favorite_lists: Arc::new(favorite_lists),
             snapshots: watcher,
@@ -1530,6 +1627,30 @@ impl Discord {
 
     pub fn snapshots(&self) -> watch::Receiver<Arc<Snapshot>> {
         self.snapshots.clone()
+    }
+
+    /// Answers the authorization [`RpcAsk::Authorize`] asked with `id`.
+    pub fn rpc_answer(&self, id: u64, answer: Result<String, String>) {
+        let waiting = self
+            .rpc
+            .answers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&id);
+        if let Some(waiting) = waiting {
+            let _ = waiting.send(answer);
+        }
+    }
+
+    /// The call as the window has it now, for RPC programs.
+    pub fn rpc_voice(&self, voice: RpcVoice) {
+        self.rpc.voice.send_if_modified(|shown| {
+            let changed = *shown != voice;
+            if changed {
+                *shown = voice;
+            }
+            changed
+        });
     }
 
     /// Message events for every channel, from now on.

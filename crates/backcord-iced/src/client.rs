@@ -41,6 +41,9 @@ pub struct Client {
     /// tell of; a picture to put on the clipboard.
     sounds: Vec<backcord_core::sounds::Sound>,
     alerts: Vec<backcord_core::chat::Alert>,
+    /// The window to bring forward for an RPC program, with the link it
+    /// opens, until the shell takes it.
+    shown: Option<Option<String>>,
     copied_picture: Option<Vec<u8>>,
     /// Others see when this account types, as Messages' settings say; off,
     /// the core's typing commands go nowhere.
@@ -71,6 +74,7 @@ impl Client {
             link_stopped: false,
             sounds: Vec::new(),
             alerts: Vec::new(),
+            shown: None,
             copied_picture: None,
             share_typing: false,
             #[cfg(test)]
@@ -132,6 +136,11 @@ impl Client {
     /// The new messages to tell of since this was last asked.
     pub fn take_alerts(&mut self) -> Vec<backcord_core::chat::Alert> {
         std::mem::take(&mut self.alerts)
+    }
+
+    /// The window an RPC program asked to bring forward, with its link.
+    pub fn take_shown(&mut self) -> Option<Option<String>> {
+        self.shown.take()
     }
 
     /// The picture to put on the clipboard, since this was last asked.
@@ -210,6 +219,11 @@ impl Client {
                 }
                 // Discord's captcha, while linking.
                 Effect::OpenPage(page) => crate::browser::open(&page),
+                // The shell shows it (`shell.rs`); a later link replaces
+                // one not opened yet.
+                Effect::ShowWindow(link) => {
+                    self.shown = Some(link.or(self.shown.take().flatten()));
+                }
                 // The window plays them, as loud as Voice's settings say.
                 Effect::Sound(sound) => self.sounds.push(sound),
                 // The window tells of them, as its focus and the settings

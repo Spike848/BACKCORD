@@ -7059,7 +7059,18 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   // and name images by key, which the client turns into the application's
   // name and image ids before the presence goes to the gateway.
   if (req.method === "GET" && path === "/oauth2/applications/123456789012345678/rpc") {
-    return json({ id: "123456789012345678", name: "Fixture Game" });
+    return json({ id: "123456789012345678", name: "Fixture Game", rpc_origins: ["https://fixture.example"] });
+  }
+  // An RPC client's AUTHENTICATE: what the token Alice gave the fixture
+  // game lets it do, asked with that token instead of hers.
+  if (req.method === "GET" && path === "/oauth2/@me") {
+    if (req.headers.get("authorization") !== "Bearer fake-rpc-token") return json({ message: "401: Unauthorized", code: 0 }, 401);
+    return json({
+      application: { id: "123456789012345678", name: "Fixture Game", icon: null, description: "" },
+      scopes: ["rpc", "identify"],
+      expires: "2030-01-01T00:00:00.000000+00:00",
+      user: wireUser(users.alice),
+    });
   }
   if (req.method === "GET" && path === "/oauth2/applications/123456789012345678/assets") {
     return json([{ id: "123456789012345679", name: "game_cover", type: 1 }]);

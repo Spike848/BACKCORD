@@ -187,6 +187,16 @@ impl Request {
     }
 }
 
+/// The authorization code in the address Discord sends the person to
+/// after authorizing, which an RPC program asked for.
+pub fn code(location: &str) -> Option<String> {
+    let query = location.split_once('?')?.1.split('#').next()?;
+    form_urlencoded::parse(query.as_bytes())
+        .find(|(key, _)| key == "code")
+        .map(|(_, code)| code.into_owned())
+        .filter(|code| !code.is_empty())
+}
+
 /// What a scope lets an application do, in the words of Discord's
 /// authorization page; none for a scope BACKCORD leaves to that page, such
 /// as `webhook.incoming`, which needs a channel picked.
@@ -328,6 +338,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn finds_the_code_discord_sends_an_rpc_program() {
+        assert_eq!(
+            code("https://discord.com/oauth2/authorized?code=abc&state=s").as_deref(),
+            Some("abc")
+        );
+        assert_eq!(
+            code("myapp://done?state=s&code=a%2Bb#x").as_deref(),
+            Some("a+b")
+        );
+        assert_eq!(code("https://discord.com/oauth2/authorized"), None);
+        assert_eq!(code("https://discord.com/oauth2/authorized?code="), None);
+    }
 
     #[test]
     fn reads_what_an_authorization_link_asks_for() {
