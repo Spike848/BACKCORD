@@ -610,8 +610,12 @@ BACKCORD is back, rather than showing an error.
   falling back to the server's default, with mutes leaving only mentions. DMs
   notify unless muted; message requests and spam don't. Apps' answers to
   slash commands and context menu commands notify as people's messages do;
-  joins, pins and call notices don't. Nothing notifies while the account's
-  status is Do Not Disturb. They show while BACKCORD
+  joins, pins and call notices don't. A message carrying an activity invite
+  (its `activity` type 1, 3 or 5 and its `application`'s name, or an
+  `activity_instance`) notifies in Discord's words for it, such as "{user}
+  invited you to play {game}". A message Discord refuses to send notifies
+  "Your message failed to send!" (`Event::SendFailed`). Nothing notifies
+  while the account's status is Do Not Disturb. They show while BACKCORD
   isn't in front, titled with who wrote where, and clicking one opens the
   conversation. On Linux they go to the freedesktop notification service; on
   Windows they're toasts ([Windows](../windows-beta.md#notifications-on-windows)).

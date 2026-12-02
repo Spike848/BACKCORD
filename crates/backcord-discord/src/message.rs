@@ -217,6 +217,43 @@ pub struct Message {
     /// one started in the channel, which its card shows while it runs.
     #[serde(default)]
     pub activity_instance: Option<String>,
+    /// The Rich Presence invite it carries, as its `activity` and
+    /// `application` say, or the Activity it started.
+    #[serde(default)]
+    pub invite: Option<ActivityInvite>,
+}
+
+/// What a message's `activity` asks, or that it started an Activity
+/// (`activity_instance`): its notification says so in Discord's words.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ActivityInvite {
+    /// Type 1: join the game its `application` names.
+    Join(String),
+    /// Type 5: its author asks to be invited to the game.
+    JoinRequest(String),
+    /// Type 3: listen along on Spotify.
+    Listen,
+    /// An Activity started in a call.
+    Started,
+}
+
+impl ActivityInvite {
+    /// The invite a message's JSON carries, if any.
+    fn of(value: &Value) -> Option<Self> {
+        let game = || {
+            value["application"]["name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+        };
+        match value["activity"]["type"].as_u64() {
+            Some(1) => game().map(Self::Join),
+            Some(5) => game().map(Self::JoinRequest),
+            Some(3) => Some(Self::Listen),
+            _ if value["activity_instance"].is_object() => Some(Self::Started),
+            _ => None,
+        }
+    }
 }
 
 /// A soundboard sound in a message's text, as Soundmoji: `<sound:GUILD:SOUND>`,
@@ -1061,6 +1098,7 @@ pub fn parse(value: &Value) -> Option<Message> {
             .as_str()
             .filter(|id| !id.is_empty())
             .map(str::to_owned),
+        invite: ActivityInvite::of(value),
     })
 }
 
@@ -2627,6 +2665,35 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn an_activity_invite_says_what_it_asks() {
+        let invite = |extra: serde_json::Value| {
+            let mut value = json!({"id": "5", "channel_id": "1", "type": 0, "content": "",
+                "author": {"id": "2", "username": "bob"}});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            parse(&value).unwrap().invite
+        };
+        assert_eq!(
+            invite(json!({"activity": {"type": 1, "party_id": "p"},
+                "application": {"id": "9", "name": "Minecraft"}})),
+            Some(ActivityInvite::Join("Minecraft".into()))
+        );
+        assert_eq!(
+            invite(json!({"activity": {"type": 3, "party_id": "spotify:2"}})),
+            Some(ActivityInvite::Listen)
+        );
+        assert_eq!(
+            invite(json!({"activity_instance": {"id": "i-1"}})),
+            Some(ActivityInvite::Started)
+        );
+        // A join with no game named says nothing it can't.
+        assert_eq!(invite(json!({"activity": {"type": 1}})), None);
+        assert_eq!(invite(json!({})), None);
+    }
 
     #[test]
     fn a_pin_notice_links_to_the_message_pinned() {

@@ -911,7 +911,14 @@ impl OpenChannel {
         });
     }
 
-    pub fn sent(&mut self, nonce: &str, result: Result<Message, String>) -> Option<String> {
+    /// Takes in what Discord said of a message sent: the message, or why
+    /// it refused it, which this returns with what the message said, or
+    /// its first file's name.
+    pub fn sent(
+        &mut self,
+        nonce: &str,
+        result: Result<Message, String>,
+    ) -> Option<(String, String)> {
         match result {
             Ok(message) => {
                 self.pending.retain(|pending| pending.nonce != nonce);
@@ -920,13 +927,18 @@ impl OpenChannel {
             }
             Err(error) => {
                 tracing::warn!(%error, "Discord didn't take a message");
+                let mut said = String::new();
                 for pending in &mut self.pending {
                     if pending.nonce == nonce {
                         pending.failed = true;
                         pending.refused = Some(error.clone());
+                        said = match (pending.body.as_str(), pending.files.first()) {
+                            ("", Some(file)) => file.name.clone(),
+                            (body, _) => body.to_owned(),
+                        };
                     }
                 }
-                Some(error)
+                Some((error, said))
             }
         }
     }

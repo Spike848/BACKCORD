@@ -73,6 +73,8 @@ pub enum Pref {
     ReplyPing(bool),
     StripTracking(bool),
     Notifications(bool),
+    /// Friend Gaming Activity.
+    FriendGames(bool),
     /// Disable All Notification Sounds.
     DisableAllSounds(bool),
     /// Which reactions to this account's messages notify it, as Discord
@@ -337,6 +339,10 @@ impl Settings {
             Pref::Notifications(on) => {
                 prefs.notifications = Some(on);
                 cx.keep("notifications", on);
+            }
+            Pref::FriendGames(on) => {
+                prefs.friend_games = on;
+                cx.keep("friend_games", on);
             }
             Pref::DisableAllSounds(on) => {
                 crate::call::disable_all_sounds(cx.client.root(), prefs, on);

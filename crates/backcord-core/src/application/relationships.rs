@@ -143,6 +143,8 @@ impl Application {
             relationship: true,
             friend: None,
             event: false,
+            notice: None,
+            english_body: false,
         }
     }
 

@@ -1079,3 +1079,98 @@ fn stream_proofs_keybind_turns_it_on_and_off() {
     toggle(&mut app);
     assert!(!app.stream_proof.active, "and off");
 }
+
+/// A notifier that keeps the titles it showed and the conversations it was
+/// told were read.
+#[derive(Default)]
+struct Noted {
+    shown: Arc<Mutex<Vec<String>>>,
+    read: Arc<Mutex<Vec<String>>>,
+}
+
+impl crate::desktop::Notifier for Noted {
+    fn show(&self, alert: backcord_core::chat::Alert, _text: bool) {
+        self.shown.lock().expect("shown").push(alert.title);
+    }
+
+    fn read(&self, room: &str) {
+        self.read.lock().expect("read").push(room.to_owned());
+    }
+}
+
+/// What a [`Noted`] keeps, shared with the test.
+type Notes = Arc<Mutex<Vec<String>>>;
+
+fn noted(app: &mut App) -> (Notes, Notes) {
+    let noted = Noted::default();
+    let kept = (Arc::clone(&noted.shown), Arc::clone(&noted.read));
+    app.shell.notifier = Some(Box::new(noted));
+    kept
+}
+
+fn message_alert(room: &str) -> backcord_core::chat::Alert {
+    backcord_core::chat::Alert {
+        room: room.into(),
+        title: "Riley".into(),
+        body: "Around?".into(),
+        picture: None,
+        call: false,
+        mention: false,
+        relationship: false,
+        friend: None,
+        event: false,
+        notice: None,
+        english_body: false,
+    }
+}
+
+#[test]
+fn a_conversations_notification_goes_once_it_is_read() {
+    let (mut app, _folder) = preview();
+    let (shown, read) = noted(&mut app);
+    app.shell.focused = false;
+    change(&mut app, |state| {
+        for room in state.rooms.iter_mut().map(Arc::make_mut) {
+            room.unread = 0;
+            room.mentions = 0;
+        }
+    });
+    let _ = app.alert(message_alert("riley"));
+    assert_eq!(*shown.lock().expect("shown"), ["Riley"]);
+    let _ = app.sync();
+    assert!(
+        read.lock().expect("read").is_empty(),
+        "not before it was seen unread"
+    );
+    unread(&mut app, "riley", 0);
+    assert!(read.lock().expect("read").is_empty());
+    change(&mut app, |state| {
+        for room in state.rooms.iter_mut().map(Arc::make_mut) {
+            room.unread = 0;
+            room.mentions = 0;
+        }
+    });
+    assert_eq!(*read.lock().expect("read"), ["riley"]);
+    assert!(app.shell.notified.is_empty());
+}
+
+#[test]
+fn a_message_that_failed_to_send_notifies_unless_its_conversation_is_in_front() {
+    let (mut app, _folder) = preview();
+    let (shown, _read) = noted(&mut app);
+    app.shell.focused = true;
+    let unsent = |room: &str| backcord_core::chat::Alert {
+        title: "Your message failed to send!".into(),
+        notice: Some(backcord_core::chat::OwnNotice::Unsent),
+        ..message_alert(room)
+    };
+    let front = app.client.state().selected.clone().unwrap_or_default();
+    let _ = app.alert(unsent(&front));
+    assert!(shown.lock().expect("shown").is_empty());
+    let elsewhere = if front == "riley" { "games" } else { "riley" };
+    let _ = app.alert(unsent(elsewhere));
+    assert_eq!(
+        *shown.lock().expect("shown"),
+        ["Your message failed to send!"]
+    );
+}

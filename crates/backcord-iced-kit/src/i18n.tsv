@@ -568,6 +568,7 @@ Mark everything as read	Segna tutto come letto
 Mark all as read?	Segnare tutto come letto?
 This will mark all your unmuted channels as read. Are you sure you want to continue?	Tutti i tuoi canali non silenziati verranno segnati come letti. Vuoi continuare?
 Mark As Read	Segna come letto
+Mute 1H	Silenzia 1 ora
 Mark messages read on Discord	Segna i messaggi come letti su Discord
 Matrix shows	Matrix mostra
 Maybe spam	Forse spam
@@ -1058,6 +1059,19 @@ Show avatar decorations	Mostra le decorazioni degli avatar
 Show boost gems	Mostra le gemme dei boost
 Show channels you can't access	Mostra i canali a cui non hai accesso
 Show desktop notifications	Mostra le notifiche sul desktop
+Friend Gaming Activity	Attività di gioco degli amici
+A notification when a friend starts playing a game, such as "Sam started playing Minecraft!"	Una notifica quando un amico inizia a giocare, come "Sam ha iniziato a giocare a Minecraft!"
+Somebody Playin'	Qualcuno sta giocando
+{} started playing {}!	{} ha iniziato a giocare a {}!
+Your message failed to send!	Il tuo messaggio non è stato inviato!
+{} invited you to play {}	{} ti ha invitato a giocare a {}
+{} has requested an invite to {}	{} ha chiesto un invito a {}
+{} invited you to listen on Spotify	{} ti ha invitato ad ascoltare su Spotify
+{} invited the group to play {}	{} ha invitato il gruppo a giocare a {}
+{} invited the group to listen on Spotify	{} ha invitato il gruppo ad ascoltare su Spotify
+{} invited the channel to play {}	{} ha invitato il canale a giocare a {}
+{} invited the channel to listen on Spotify	{} ha invitato il canale ad ascoltare su Spotify
+{} started an activity	{} ha avviato un'attività
 Disable All Notification Sounds	Disattiva tutti i suoni di notifica
 Disables all notification sounds, including voice & video sound effects. Your individual sound preferences will be saved and restored if you turn this on.	Disattiva tutti i suoni di notifica, compresi gli effetti sonori di voce e video. Le tue preferenze sui singoli suoni verranno salvate e ripristinate se attivi questa opzione.
 Someone reacts to my messages	Qualcuno reagisce ai miei messaggi

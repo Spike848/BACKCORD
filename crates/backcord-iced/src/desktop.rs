@@ -106,6 +106,15 @@ pub enum Heard {
         user: String,
         accept: bool,
     },
+    /// A message's notification: Mark As Read, for its conversation.
+    MarkRead(String),
+    /// A DM's notification: Mute 1H.
+    MuteHour(String),
+    /// A ringing call's notification: Join Call, or Decline.
+    Call {
+        room: String,
+        answer: bool,
+    },
     /// BACKCORD was started again on this folder: the desktop's activation
     /// token for that start, and the link it brought.
     Launched {
@@ -154,6 +163,11 @@ pub trait Tray {
 pub trait Notifier {
     /// `text` says what the message says, rather than only who wrote.
     fn show(&self, alert: Alert, text: bool);
+    /// The conversation `room` was read: its notifications go from the
+    /// notification center, and its count starts again.
+    fn read(&self, room: &str) {
+        let _ = room;
+    }
 }
 
 /// What About shows of the releases.

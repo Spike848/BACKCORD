@@ -6811,6 +6811,11 @@ pub enum Event {
     },
     /// A new message to notify the person of.
     Notify(Notification),
+    /// A message this account sent in `room` failed to send: what it said.
+    SendFailed {
+        room: String,
+        body: String,
+    },
     /// A role's name, colour and the members known to have it.
     RoleMembers {
         room: String,
@@ -8053,6 +8058,9 @@ pub struct Notification {
     pub avatar: Option<String>,
     /// It mentions this account, rather than notifying as any message there does.
     pub mention: bool,
+    /// The body is BACKCORD's English, such as an activity invite's, not
+    /// what was written: see [`Alert::english_body`].
+    pub english_body: bool,
 }
 
 /// A notification ready to show: its conversation, a title naming who wrote where, the
@@ -8078,6 +8086,23 @@ pub struct Alert {
     /// translates its English title and body, and shows it while
     /// BACKCORD is in front too.
     pub event: bool,
+    /// BACKCORD's own notice rather than someone's message, which offers
+    /// no reply: the window translates its English title.
+    pub notice: Option<OwnNotice>,
+    /// Its body is BACKCORD's English rather than what someone wrote, such
+    /// as an activity invite's "{} invited you to play {}": the window
+    /// translates it.
+    pub english_body: bool,
+}
+
+/// What BACKCORD itself tells of in a notification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnNotice {
+    /// A message of this account's failed to send; its body is the message.
+    Unsent,
+    /// A friend started playing a game, which notifies only while the
+    /// window's Friend Gaming Activity is on; its body is English too.
+    Game,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

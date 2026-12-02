@@ -657,7 +657,16 @@ pub fn finished(
         }
         (_, None) => {}
         (Done::Sent { nonce, result, .. }, Some(channel)) => {
-            if let Some(error) = channel.sent(&nonce, result) {
+            if let Some((error, said)) = channel.sent(&nonce, result) {
+                // Away from it, a notification tells of it too.
+                let body = match discord {
+                    Some(discord) => discord.render(None, &said),
+                    None => said,
+                };
+                let _ = events.send(Event::SendFailed {
+                    room: room.clone(),
+                    body,
+                });
                 let _ = events.send(Event::RoomError {
                     room,
                     message: error,

@@ -6,7 +6,12 @@
 
 use std::time::Duration;
 
-use backcord_core::{application::Action, chat::Alert, sounds::Sound, voice, zoom};
+use backcord_core::{
+    application::Action,
+    chat::{Alert, OwnNotice},
+    sounds::Sound,
+    voice, zoom,
+};
 use iced::{
     Size, Subscription, Task,
     keyboard::{self, key},
@@ -26,6 +31,9 @@ pub const MIN_SIZE: Size = Size::new(1000.0, 600.0);
 /// The most a side of the window is asked to be, whatever `layout.json`
 /// says.
 const MOST: f32 = 16384.0;
+
+/// The most conversations whose notifications are followed till read.
+const NOTIFIED: usize = 20;
 
 /// How long the zoom level shows after it changes.
 const ZOOM_NOTE: Duration = Duration::from_millis(1200);
@@ -76,6 +84,9 @@ pub struct Shell {
     pub frame: Size,
     pub tray: Option<Box<dyn Tray>>,
     pub notifier: Option<Box<dyn Notifier>>,
+    /// The conversations whose messages notified, and whether they've been
+    /// seen unread since: once read, their notifications go.
+    pub notified: Vec<(String, bool)>,
     /// Hands the desktop's words to the window's event loop.
     pub tell: Option<Tell>,
     /// A Discord link handed to this start or a later one, kept until
@@ -480,6 +491,28 @@ impl App {
                     .dispatch(Action::ReplyFromNotification { room, text });
                 self.sync()
             }
+            Heard::MarkRead(room) => {
+                self.client.dispatch(Action::MarkRead(room));
+                self.sync()
+            }
+            Heard::MuteHour(room) => {
+                self.client.dispatch(Action::MuteDm {
+                    room,
+                    muting: backcord_core::chat::Muting::Minutes(60),
+                });
+                self.sync()
+            }
+            Heard::Call { room, answer: true } => {
+                self.client.dispatch(Action::AcceptCall(room));
+                Task::batch([self.open_window(), self.sync()])
+            }
+            Heard::Call {
+                room,
+                answer: false,
+            } => {
+                self.client.dispatch(Action::DeclineCall(room));
+                self.sync()
+            }
             Heard::FriendRequest { user, accept } => {
                 self.client.dispatch(if accept {
                     Action::Befriend(user)
@@ -778,6 +811,10 @@ impl App {
         self.show_tray();
         let mut tasks = Vec::new();
         for alert in self.client.take_alerts() {
+            // A friend's game tells only where Friend Gaming Activity is on.
+            if alert.notice == Some(OwnNotice::Game) && !self.layout.prefs.friend_games {
+                continue;
+            }
             // Messages show on the game overlay too; calls ring in the
             // window.
             if !alert.call && !alert.relationship && alert.friend.is_none() {
@@ -785,6 +822,7 @@ impl App {
             }
             tasks.push(self.alert(alert));
         }
+        self.clear_read_notifications();
         if let Some(bytes) = self.client.take_copied_picture() {
             desktop::desktop().copy_picture(bytes);
         }
@@ -798,7 +836,7 @@ impl App {
     /// conversation in front (a call rings instead); while BACKCORD isn't in
     /// front, the taskbar flashes and a notification shows, as the settings
     /// allow.
-    fn alert(&self, alert: Alert) -> Task<Message> {
+    pub(crate) fn alert(&mut self, alert: Alert) -> Task<Message> {
         // Relationship Notifier's come in English, and tell of what shows
         // nowhere else but the inbox, so they notify in front too.
         // So does a friend request's.
@@ -815,7 +853,20 @@ impl App {
                 ..alert
             }
         } else {
-            alert
+            // BACKCORD's own notices, and an activity invite's words.
+            Alert {
+                title: if alert.notice.is_some() {
+                    backcord_iced_kit::i18n::t(&alert.title)
+                } else {
+                    alert.title
+                },
+                body: if alert.english_body {
+                    backcord_iced_kit::i18n::t(&alert.body)
+                } else {
+                    alert.body
+                },
+                ..alert
+            }
         };
         let focused = self.shell.focused;
         let reading = focused && self.client.state().selected.as_ref() == Some(&alert.room);
@@ -837,13 +888,60 @@ impl App {
         {
             task = window::request_user_attention(id, Some(window::UserAttention::Informational));
         }
+        // One that failed to send tells unless its conversation is in front.
+        let unsent = alert.notice == Some(OwnNotice::Unsent) && !reading;
         if prefs.notifications.unwrap_or(true)
-            && (!focused || alert.relationship || alert.event)
+            && (!focused || alert.relationship || alert.event || unsent)
             && let Some(notifier) = &self.shell.notifier
         {
+            // A message's go once its conversation is read.
+            if !alert.call
+                && alert.notice.is_none()
+                && alert.friend.is_none()
+                && !alert.room.is_empty()
+                && !self
+                    .shell
+                    .notified
+                    .iter()
+                    .any(|(room, _)| *room == alert.room)
+            {
+                if self.shell.notified.len() == NOTIFIED {
+                    self.shell.notified.remove(0);
+                }
+                self.shell.notified.push((alert.room.clone(), false));
+            }
             notifier.show(alert, true);
         }
         task
+    }
+
+    /// Takes the notifications of conversations read since from the
+    /// notification center: those seen unread, now read here or elsewhere,
+    /// or in front.
+    fn clear_read_notifications(&mut self) {
+        if self.shell.notified.is_empty() {
+            return;
+        }
+        let state = self.client.state();
+        let front = self
+            .shell
+            .focused
+            .then_some(state.selected.as_deref())
+            .flatten();
+        let notifier = self.shell.notifier.as_deref();
+        self.shell.notified.retain_mut(|(room, seen)| {
+            let unread = state
+                .rooms
+                .iter()
+                .find(|known| known.id == *room)
+                .is_some_and(|known| known.unread > 0 || known.mentions > 0);
+            *seen |= unread;
+            let read = Some(room.as_str()) == front || *seen && !unread;
+            if read && let Some(notifier) = notifier {
+                notifier.read(room);
+            }
+            !read
+        });
     }
 
     /// Opens a Discord link a start handed over, once Discord is online and

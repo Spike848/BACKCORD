@@ -114,6 +114,18 @@ impl<'a> Page<'a> {
         ];
         // Discord's own, kept with the account, which notifies here too.
         if self.linked() {
+            let games = prefs.friend_games;
+            parts.push(
+                switch(
+                    tr("Friend Gaming Activity"),
+                    games,
+                    Some(pref(Pref::FriendGames(!games))),
+                )
+                .description(tr(
+                    "A notification when a friend starts playing a game, such as \"Sam started playing Minecraft!\"",
+                ))
+                .view(self.cx.look),
+            );
             parts.push(form::group(vec![
                 form::heading(theme, tr("Someone reacts to my messages")),
                 crate::controls::choices_within(

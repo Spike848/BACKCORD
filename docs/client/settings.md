@@ -167,8 +167,9 @@ recording. Each change is kept at once in
   (off, the core's typing commands go nowhere), mentioning those replied
   to and tracking taken out of links.
 - Notifications (desktop notifications on or off; with Discord linked,
-  Discord's "Someone reacts to my messages": All Messages, Only Direct
-  Messages or Never; then the sounds: Discord's "Disable All Notification
+  Phoenix's Friend Gaming Activity (`friend_games`, off unless turned on: a
+  friend starting a game notifies) and Discord's "Someone reacts to my
+  messages": All Messages, Only Direct Messages or Never; then the sounds: Discord's "Disable All Notification
   Sounds" (`disable_all_sounds`, off unless turned on; the tray's menu has it
   too), which stops every BACKCORD sound, joining and leaving, mute and
   deafen, streams, messages and mentions, the settings' own Play, and a

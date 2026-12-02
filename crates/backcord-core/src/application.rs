@@ -5846,6 +5846,7 @@ impl Application {
             body,
             avatar,
             mention,
+            english_body,
         } = notification;
         let place = self.state.rooms.iter().find(|known| known.id == room);
         let server = self
@@ -5872,6 +5873,8 @@ impl Application {
             relationship: false,
             friend: None,
             event: false,
+            notice: None,
+            english_body,
         }
     }
 
@@ -5985,6 +5988,23 @@ impl Application {
             // Do Not Disturb holds back message notifications, as in Discord.
             Event::Notify(_) if self.state.do_not_disturb() => {}
             Event::Notify(notification) => return vec![Effect::Notify(self.alert(notification))],
+            // So does it a message that failed to send.
+            Event::SendFailed { .. } if self.state.do_not_disturb() => {}
+            Event::SendFailed { room, body } => {
+                return vec![Effect::Notify(chat::Alert {
+                    room,
+                    title: "Your message failed to send!".into(),
+                    body: chat::notification_text(&body),
+                    picture: None,
+                    call: false,
+                    mention: false,
+                    relationship: false,
+                    friend: None,
+                    event: false,
+                    notice: Some(chat::OwnNotice::Unsent),
+                    english_body: false,
+                })];
+            }
             Event::Typing { room, names } => {
                 if names.is_empty() {
                     self.state.typing.remove(&room);
