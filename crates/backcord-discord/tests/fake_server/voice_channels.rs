@@ -35,6 +35,9 @@ async fn plays_the_soundboard() {
     let names: Vec<&str> = sounds.iter().map(|sound| sound.name.as_str()).collect();
     assert_eq!(names, ["Bob's laugh", "Applause"]);
     assert_eq!(sounds[0].emoji_id.as_deref(), Some("1400000000000000300"));
+    // The server's most played, the best ranked first.
+    let top = discord.top_sounds(&guild).await.unwrap();
+    assert_eq!(top, [sounds[1].id.clone(), sounds[0].id.clone()]);
 
     // Playing one takes being in the call; then everyone there hears of
     // it, Alice too, with the sound's volume.

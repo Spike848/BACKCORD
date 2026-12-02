@@ -164,6 +164,8 @@ enum SoundEvent {
     Defaults(Result<Arc<[backcord_discord::soundboard::Sound]>>),
     /// The account's favourite sounds, and those it played and how often.
     Favorites(Result<(Vec<String>, Played)>),
+    /// The call's server's most played sounds.
+    Top(Result<Vec<String>>),
     /// Discord didn't play a sound for the others.
     Refused(String),
     /// Where a server's sounds come from, as its preview said.
@@ -533,9 +535,14 @@ pub(crate) async fn call(
     let (sound_events, mut sounds) = mpsc::unbounded_channel();
     {
         let (discord, events) = (discord.clone(), sound_events.clone());
+        let server = (guild != PRIVATE).then(|| guild.to_owned());
         tokio::spawn(async move {
             let _ = events.send(SoundEvent::Defaults(discord.default_sounds().await));
             let _ = events.send(SoundEvent::Favorites(discord.sound_frecency().await));
+            // A server's call lists its most played sounds, as Discord's.
+            if let Some(server) = server {
+                let _ = events.send(SoundEvent::Top(discord.top_sounds(&server).await));
+            }
         });
     }
     // The join sound plays once its sound has come, as the call connects,
@@ -1222,6 +1229,10 @@ pub(crate) async fn call(
                         }
                         SoundEvent::Favorites(Err(error)) => {
                             tracing::warn!(error = format!("{error:#}"), "could not read the favourite sounds");
+                        }
+                        SoundEvent::Top(Ok(top)) => soundboard.set_top(top),
+                        SoundEvent::Top(Err(error)) => {
+                            tracing::warn!(error = format!("{error:#}"), "could not list the server's top sounds");
                         }
                         SoundEvent::Origin(guild, origin) => {
                             if state.found_origin(&guild, &origin) {

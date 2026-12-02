@@ -204,7 +204,8 @@
 // checks; VOICE_CHANNEL_STATUS_UPDATE tells everyone. GET
 // /_control/voice-statuses lists each body sent, with its channel.
 // The soundboard: GET /soundboard-default-sounds gives six of Discord's own,
-// and op 31 "Server"'s two, Bob's laugh with :talk: and Carol's applause.
+// and op 31 "Server"'s two, Bob's laugh with :talk: and Carol's applause;
+// GET /guilds/{id}/top-soundboard-sounds ranks them, the applause first.
 // POST /channels/{id}/send-soundboard-sound plays one in the call Alice is in,
 // as Discord checks (not deafened or server muted, a server's sound only in
 // its channels without Nitro), sending everyone VOICE_CHANNEL_EFFECT_SEND; GET
@@ -8139,6 +8140,13 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   // Expressions; PATCH changes the name, volume and emoji of one Alice
   // added, or anyone's with Manage Expressions, and DELETE deletes it, each
   // sending GUILD_SOUNDBOARD_SOUND_CREATE, _UPDATE or _DELETE.
+  // GET /guilds/{id}/top-soundboard-sounds: "Server"'s most played sounds,
+  // the applause first, as {items: [{sound_id, sound_rank}]}.
+  if (method === "GET" && (m = path.match(/^\/guilds\/(\d+)\/top-soundboard-sounds$/))) {
+    if (m[1] !== GUILD) return json({ items: [] });
+    return json({ items: [{ sound_id: SOUND_LAUGH, sound_rank: 2 }, { sound_id: SOUND_APPLAUSE, sound_rank: 1 }] });
+  }
+
   if ((m = path.match(/^\/guilds\/(\d+)\/soundboard-sounds(?:\/(\d+))?$/)) && m[1] === GUILD) {
     const wire = (sound: SoundboardSound) => ({ ...sound, user: wireUser(Object.values(users).find((user) => user.id === sound.user_id) ?? users.bob) });
     if (method === "GET" && !m[2]) return json({ items: serverSounds.map(wire) });
