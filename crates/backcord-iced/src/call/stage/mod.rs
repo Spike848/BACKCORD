@@ -907,18 +907,13 @@ fn stage_tile(
                 .max(16.0)
                 .round();
                 let opacity = if person.connected { 1.0 } else { 0.5 };
-                let cx = app.ctx();
-                let avatar = cx.avatar(
+                let avatar = app.ctx().avatar(
                     person.avatar.as_deref(),
                     &person.user,
                     side,
                     side / 2.0,
                     opacity,
                 );
-                // With Glowing avatars, in their profile's colours; their
-                // speaking ring is the tile's own, round its edge.
-                let halo = super::halo::colours(cx, &person.person, person.avatar.as_deref());
-                let avatar = super::halo::around(avatar, side, halo, opacity);
                 let content = container(avatar).center(Length::Fill).padding(Padding {
                     bottom: below,
                     ..Padding::ZERO
@@ -947,8 +942,13 @@ fn stage_tile(
             let live = person.streaming && person.local;
             // While the wheel has the picture zoomed, no ring or name over it.
             let zoomed = app.video.zoomed(&person.id);
-            let mut tile = Tile::new(size, content, ground)
-                .ring((speaking(person) && !zoomed).then_some(theme.live));
+            // Green, or with Speaking lights in profile colours their
+            // profile's, as neon.
+            let ring = (speaking(person) && !zoomed).then(|| {
+                super::lights::colours(app.ctx(), &person.person, person.avatar.as_deref())
+                    .unwrap_or((theme.live, theme.live))
+            });
+            let mut tile = Tile::new(size, content, ground).ring_gradient(ring);
             if let Some((top, bottom)) = theme_colours {
                 tile = tile.gradient(top, bottom);
             }
@@ -1213,7 +1213,7 @@ pub fn profile_theme(app: &App, user: &str) -> Option<[u32; 2]> {
 /// their profile's own colour when it has one, else their avatar's. A
 /// profile theme's two colours run down the tile instead (`profile_theme`).
 pub fn tile_ground(app: &App, user: &str, avatar: Option<&str>) -> Color {
-    super::halo::ground(app.ctx(), user, avatar)
+    super::lights::ground(app.ctx(), user, avatar)
 }
 
 /// What a watched stream's tile says until its first picture.

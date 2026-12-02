@@ -98,47 +98,36 @@ impl<'a> super::View<'a> {
         let avatar = self
             .cx
             .avatar(person.avatar.as_deref(), &person.name, 22.0, 11.0, opacity);
-        // With Glowing avatars, a halo in their profile's colours, always
-        // lit, under the speaking ring's glow.
-        let halo = crate::call::halo::colours(self.cx, &person.id, person.avatar.as_deref());
         // The ring of someone speaking, over its edge, at the avatar's own
-        // size, so nothing grows when it comes and goes.
+        // size, so nothing grows when it comes and goes: green, or with
+        // Speaking lights in profile colours their profile's, as neon.
         let avatar: Element<'a, Message> = if speaking {
-            let ring = theme.live;
-            // The neon glow under the avatar, showing around it.
-            let glow = backcord_iced_kit::style::glow_shadow(ring, 22.0);
-            let mut layers: Vec<Element<'a, Message>> = halo
-                .map(|halo| crate::call::halo::layers(22.0, halo, opacity).collect())
-                .unwrap_or_default();
-            layers.push(
+            let (top, bottom) =
+                crate::call::lights::colours(self.cx, &person.id, person.avatar.as_deref())
+                    .unwrap_or((theme.live, theme.live));
+            // The neon glow under the avatar, showing around it: one box
+            // per colour, as one box has one shadow.
+            let glow = |shadow: iced::Shadow| {
                 container(iced::widget::Space::new())
                     .width(22)
                     .height(22)
                     .style(move |_| iced::widget::container::Style {
                         border: iced::Border::default().rounded(11.0),
-                        shadow: glow,
+                        shadow,
                         ..Default::default()
                     })
-                    .into(),
-            );
+            };
+            let [upper, lower] = backcord_iced_kit::style::glows(top, bottom, 22.0);
+            let ring = backcord_iced_kit::tile::Ring::new(2.0, 11.0, Some((top, bottom)));
+            let mut layers: Vec<Element<'a, Message>> = vec![glow(upper).into()];
+            if top != bottom {
+                layers.push(glow(lower).into());
+            }
             layers.push(avatar);
-            layers.push(
-                container(iced::widget::Space::new())
-                    .width(22)
-                    .height(22)
-                    .style(move |_| iced::widget::container::Style {
-                        border: iced::Border {
-                            color: ring,
-                            width: 2.0,
-                            radius: 11.0.into(),
-                        },
-                        ..Default::default()
-                    })
-                    .into(),
-            );
+            layers.push(container(ring).width(22).height(22).into());
             iced::widget::stack(layers).into()
         } else {
-            crate::call::halo::around(avatar, 22.0, halo, opacity)
+            avatar
         };
         let avatar: Element<'a, Message> = container(avatar).center(28.0).into();
         // The name, then the server tag Discord draws after it.

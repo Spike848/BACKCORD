@@ -243,8 +243,11 @@ and the app uses them with its one `Message`, so nothing is mapped:
   `pinned` (a small thing at a tile's corner), the foot and the frame,
   and `Masonry`, the GIFs' columns.
 - `tile::Tile`: a video tile, the one piece of the stage, the corner
-  picture and a DM's call: its face (a frame, an avatar or a note), a ring,
-  chips at its corners, `glass_button`s over the video and `pill`s.
+  picture and a DM's call: its face (a frame, an avatar or a note), a ring
+  (`tile::Ring`, in one colour or running from a top one to a foot one,
+  which the voice list's speaking avatars use too) and its glow
+  (`style::glows`), chips at its corners, `glass_button`s over the video
+  and `pill`s.
 - `viewer::Viewer`: something shown large over the whole window on a
   ground (a title bar with its buttons and a `subtitle`, the content
   fitted between, a foot under it, layers `over` it), for the stage full

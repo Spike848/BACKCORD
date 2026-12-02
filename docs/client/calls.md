@@ -41,10 +41,12 @@ The call's views and what they do are in `call/`.
   kept profiles, a 429 waiting and trying again up to three times), and the
   tile takes its colours as each comes (`Event::ProfileColours`). A DM's
   call has no server to ask in, so its tiles keep the avatar's colour
-  unless a profile card was opened. With Themes' Glowing avatars on, the
-  avatar on the tile has a halo always lit in the same person's colours,
-  lighter (`call::halo`, see [themes](../themes.md#glowing-avatars));
-  speaking, the tile's ring and glow stay round its edge. The tile keeps
+  unless a profile card was opened. With Themes' Speaking lights in profile
+  colours on, a speaking tile's ring and glow take the same person's
+  colours instead of green, lit as neon, the ring running from their
+  profile theme's top colour down to its second (`call::lights`,
+  `tile::Ring`, see
+  [themes](../themes.md#speaking-lights-in-profile-colours)). The tile keeps
   the theme's corners. At its foot, as Phoenix's, the name sits in a pill
   of dark glass as wide as it (`tile::chip`), on every tile, camera and
   stream too: first the marks, muted and deafened in light grey (red when

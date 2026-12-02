@@ -193,8 +193,9 @@ The sections:
 - **Glow and motion**: **Phoenix animations** (described below; the preview
   can't show timings, so its line says what it does) and the neon rings'
   intensity, which the preview's speaking ring and tile glow with, then
-  **Glowing avatars** (described below). Reset puts the theme's own neon
-  back, Phoenix animations on and Glowing avatars off.
+  **Speaking lights in profile colours** (described below). Reset puts the
+  theme's own neon back, Phoenix animations on and Speaking lights in
+  profile colours off.
 - **Window**: on Windows, **Window corner roundness** (the preview's own
   frame takes it), a radius of 0 to 16 px. While BACKCORD draws its own
   title bar the window's corners are cut to it by a window region
@@ -247,26 +248,33 @@ All of them ease out. Either way right-click menus and their submenus,
 tooltips, hovers and a channel switch show at once, and a card grows
 without fading, as the renderers draw no layer see-through as a whole.
 
-### Glowing avatars
+### Speaking lights in profile colours
 
-**Glowing avatars** (off unless turned on, in every theme, kept as
-`avatar_glow` in `layout.json`) lights a soft neon halo, always on, round
-each avatar in a voice channel's list in the sidebar and on the call's
-tiles (`call::halo`). Its colour is the person's own: their Nitro
-profile theme's two colours, the top one lifting the halo above the
-avatar and the second lowering it below, so it runs from one to the
-other; else the plain colour of their tile (their profile's colour, else
-the colour most of their avatar is, else the theme's raised ground). Each
-is lit as neon, its hue kept, saturated to at least 75% unless it's a
-grey and between 55% and 70% light (`dominant_colour::neon`), so a dark
-tile's colour still glows and the halo shows on the tile of the same
-colour. The colours come from what BACKCORD keeps (the profiles fetched,
-each avatar's colour worked out once). The halo is as strong as Neon ring
-intensity says, none at 0, faded with a faded avatar. It is drawn as plain
-shadowed boxes under the avatar, one per colour, as the GPU renderer
-draws no shadow under a gradient. While someone speaks, the voice list's
-green ring and its glow lie over the halo; on a tile, the ring and glow
-round the tile's edge.
+**Speaking lights in profile colours** (off unless turned on, in every
+theme, kept as `avatar_glow` in `layout.json`) colours the usual green
+speaking lights in each person's own: the ring round a speaking person's
+avatar in a voice channel's list in the sidebar, and the ring round a
+speaking person's call tile, with their neon glows. Only while they
+speak, exactly where the green shows otherwise; nothing while they're
+quiet. The colours (`call::lights`): their Nitro profile theme's two, the
+ring running from the top one down to the second and its glow in both,
+the top's lifted a little and the second's lowered (`style::glows`);
+else one colour, their profile's own, else the colour most of their
+avatar is (as their tile's plain ground); else, before any of those is
+known, green. Each is lit as neon, its hue kept, saturated to at least 75%
+unless it's a grey and between 55% and 70% light (`dominant_colour::neon`),
+so a dark colour still glows and the ring shows on a tile of the same
+colour. They come from what BACKCORD keeps (the profiles fetched, each
+avatar's colour worked out once). The glow is as strong as Neon ring
+intensity says.
+
+Iced draws a border in one colour, so a ring in two (`tile::Ring`) is
+drawn as its straight sides filled with the gradient and its rounded top
+and foot in bands about 3 px high, each cut to its height and in the
+colour there; the glow goes on plain boxes under the tile or avatar, one
+per colour, as the GPU renderer draws no shadow under a gradient. A tile
+holds its ring and glow boxes whether its person speaks or not, so its
+shape stays as they start and stop.
 
 ## Discord Phoenix's icons and text
 

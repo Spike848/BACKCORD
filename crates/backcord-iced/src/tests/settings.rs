@@ -796,17 +796,19 @@ fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
     assert!(!present(&again, "Performance"));
 }
 
-/// Themes' Glowing avatars, under the neon rings: off unless turned on,
-/// kept, and off again with Glow and motion's Reset.
+/// Themes' Speaking lights in profile colours, under the neon rings: off
+/// unless turned on, kept under its first name, and off again with Glow
+/// and motion's Reset.
 #[test]
-fn glowing_avatars_start_off_and_are_kept() {
+fn speaking_lights_in_profile_colours_start_off_and_are_kept() {
     use crate::settings::{Pref, ThemeEvent, appearance::Part, appearance_event};
     let (mut app, folder) = preview();
     open(&mut app, Section::Appearance);
-    assert!(shows(&app, "Glowing avatars"));
+    assert!(shows(&app, "Speaking lights in profile colours"));
     assert_eq!(app.layout.prefs.avatar_glow, None, "off unless turned on");
     interact(&mut app, |ui| {
-        ui.click("Glowing avatars").expect("the switch");
+        ui.click("Speaking lights in profile colours")
+            .expect("the switch");
     });
     assert_eq!(app.layout.prefs.avatar_glow, Some(true));
     assert_eq!(stored(&folder)["avatar_glow"], true);

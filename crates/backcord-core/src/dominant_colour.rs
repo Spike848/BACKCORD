@@ -140,10 +140,11 @@ pub fn tile_theme(top: u32, foot: u32) -> (u32, u32) {
     (top, foot)
 }
 
-/// A colour lit as a neon halo round an avatar: its hue kept, saturated to
-/// at least 75% unless it is a grey, its lightness between 55% and 70%, so
-/// a dark tile's colour or a profile theme's near-black still glows, and
-/// the halo shows on the tile of the same colour around it.
+/// A colour lit as neon, as the ring of someone speaking in their profile
+/// colours: its hue kept, saturated to at least 75% unless it is a grey,
+/// its lightness between 55% and 70%, so a dark tile's colour or a profile
+/// theme's near-black still glows, and the ring shows on the tile of the
+/// same colour.
 pub fn neon(colour: u32) -> u32 {
     let (hue, saturation, lightness) = hsl(colour);
     let saturation = if saturation < 0.05 {

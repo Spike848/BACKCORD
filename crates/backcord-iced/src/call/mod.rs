@@ -24,7 +24,7 @@ pub mod corner;
 pub mod details;
 pub mod dm;
 pub mod dock;
-pub mod halo;
+pub mod lights;
 pub mod popout;
 pub(crate) mod popups;
 pub mod stage;
