@@ -684,6 +684,42 @@ struct MeterShared {
     playback_failed: AtomicBool,
     /// How many blocks in a row the microphone gave nothing at all.
     silent_blocks: AtomicU32,
+    /// The microphone gave some sound since the meter started.
+    heard: AtomicBool,
+    /// Why the system gives nothing, as it last said while the microphone
+    /// was silent: 0 for no reason it knows, 1 muted, 2 at zero volume.
+    system_mute: std::sync::atomic::AtomicU8,
+}
+
+/// Why the mic test hears nothing, as Discord's notices say it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Silence {
+    /// Nothing at all from the device, for no reason BACKCORD can tell.
+    NoInput,
+    /// Muted in Windows' sound settings.
+    SystemMuted,
+    /// At zero volume in Windows' sound settings.
+    SystemZeroVolume,
+    /// It gave sound, then nothing at all, as a headset's mute switch
+    /// leaves it, while the system doesn't mute it.
+    HardwareMute,
+}
+
+/// Why a microphone gives nothing: none while it gives something
+/// (`no_input` false); the system's mute first, then the hardware's
+/// when it gave sound before.
+fn silence(
+    no_input: bool,
+    system: Option<crate::audio_io::SystemMute>,
+    heard: bool,
+) -> Option<Silence> {
+    use crate::audio_io::SystemMute;
+    no_input.then_some(match system {
+        Some(SystemMute::Muted) => Silence::SystemMuted,
+        Some(SystemMute::ZeroVolume) => Silence::SystemZeroVolume,
+        None if heard => Silence::HardwareMute,
+        None => Silence::NoInput,
+    })
 }
 
 impl GateMeter {
@@ -700,6 +736,8 @@ impl GateMeter {
             failed: AtomicBool::new(!AVAILABLE),
             playback_failed: AtomicBool::new(false),
             silent_blocks: AtomicU32::new(0),
+            heard: AtomicBool::new(false),
+            system_mute: std::sync::atomic::AtomicU8::new(0),
         });
         if cfg!(feature = "test-fixtures") {
             return Self { shared };
@@ -803,7 +841,21 @@ impl GateMeter {
     /// blocks of 10 ms), as a muted or wrong device does, which Discord's
     /// mic test says.
     pub fn no_input(&self) -> bool {
-        self.shared.silent_blocks.load(Ordering::Relaxed) >= 200
+        self.shared.silent_blocks.load(Ordering::Relaxed) >= NO_INPUT_BLOCKS
+    }
+
+    /// Why the microphone gives nothing, once [`Self::no_input`] says so.
+    pub fn silence(&self) -> Option<Silence> {
+        let system = match self.shared.system_mute.load(Ordering::Relaxed) {
+            1 => Some(crate::audio_io::SystemMute::Muted),
+            2 => Some(crate::audio_io::SystemMute::ZeroVolume),
+            _ => None,
+        };
+        silence(
+            self.no_input(),
+            system,
+            self.shared.heard.load(Ordering::Relaxed),
+        )
     }
 }
 
@@ -812,6 +864,9 @@ impl Drop for GateMeter {
         self.shared.stop.store(true, Ordering::Relaxed);
     }
 }
+
+/// Two seconds of 10 ms blocks with nothing at all: no input.
+const NO_INPUT_BLOCKS: u32 = 200;
 
 /// Frames waiting for the speakers; more than this and new ones are dropped.
 const QUEUE: usize = 4;
@@ -1207,6 +1262,9 @@ fn measure(
     let mut blocks = [[0i16; BLOCK]; PAIR];
     let mut shown = f32::NEG_INFINITY;
     let mut silent = 0u32;
+    // When to ask the system next why it's silent: as it's found so, then
+    // each second it stays so.
+    let mut ask_at = NO_INPUT_BLOCKS;
     while !shared.stop.load(Ordering::Relaxed) {
         for block in &mut blocks {
             stream.read(block);
@@ -1226,6 +1284,20 @@ fn measure(
             for block in &blocks {
                 let _ = playback.try_send(*block);
             }
+        }
+        // Why, asked before the silence shows.
+        if silent == 0 {
+            shared.heard.store(true, Ordering::Relaxed);
+            shared.system_mute.store(0, Ordering::Relaxed);
+            ask_at = NO_INPUT_BLOCKS;
+        } else if silent >= ask_at {
+            let why = match crate::audio_io::system_mute(microphone) {
+                Some(crate::audio_io::SystemMute::Muted) => 1,
+                Some(crate::audio_io::SystemMute::ZeroVolume) => 2,
+                None => 0,
+            };
+            shared.system_mute.store(why, Ordering::Relaxed);
+            ask_at = silent.saturating_add(100);
         }
         shared.silent_blocks.store(silent, Ordering::Relaxed);
         // Two blocks' fall.
@@ -1496,6 +1568,24 @@ fn open_microphone(microphone: Option<&str>) -> Result<LastingInput<i16>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The mic test's silence says why, as Discord's notices: the
+    /// system's mute, then a hardware switch once it had heard sound.
+    #[test]
+    fn a_silent_microphone_says_why() {
+        use crate::audio_io::SystemMute;
+        assert_eq!(silence(false, Some(SystemMute::Muted), true), None);
+        assert_eq!(
+            silence(true, Some(SystemMute::Muted), true),
+            Some(Silence::SystemMuted)
+        );
+        assert_eq!(
+            silence(true, Some(SystemMute::ZeroVolume), false),
+            Some(Silence::SystemZeroVolume)
+        );
+        assert_eq!(silence(true, None, true), Some(Silence::HardwareMute));
+        assert_eq!(silence(true, None, false), Some(Silence::NoInput));
+    }
 
     #[test]
     fn mixing_adds_voices_and_clips() {

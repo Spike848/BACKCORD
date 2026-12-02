@@ -35,11 +35,26 @@ The native LiveKit audio engine captures and plays audio through system
 devices. Settings › Voice & video selects the microphone and speakers too.
 BACKCORD remembers the choice in `devices.json` in its data folder; it never
 leaves the machine. A remembered device that is unplugged gives way to the
-system default until it returns. Refresh devices in Settings after plugging in
-hardware. No microphone track is created until Unmute. Leaving releases the
+system default until it returns. A device plugged in while BACKCORD runs is
+offered to switch to (see [Devices plugged in](#devices-plugged-in)). No microphone track is created until Unmute. Leaving releases the
 audio handle, and restarting BACKCORD requires joining again. Preview calls are
 simulated, but the preview lists and chooses real devices without remembering
 them.
+
+## Devices plugged in
+
+`audio_io::watch_devices` lists the system's microphones and speakers on a
+thread of its own, without LiveKit, by the ids calls choose devices by:
+WASAPI's endpoint ids and names on Windows, listed again a second after
+Windows says an endpoint came, went or changed state
+(`IMMNotificationClient`); PulseAudio's sources and sinks, `name:` and
+their description, listed every three seconds on Linux. Each listing that
+differs from the last goes to the window, whose account card offers the
+devices new since the one before, as Discord Phoenix does (see
+[calls](client/calls.md)); the first listing is what was there at the
+start. Each device says the sound card it's on (Windows' adapter name,
+PulseAudio's card index), so a headset's microphone and speakers come as
+one. Tests list nothing.
 
 ## Microphone test
 
@@ -59,8 +74,16 @@ Tests open no device.
 
 As in Discord's client, a meter of notches lights to the microphone's
 level while it plays, under "Playing back your beautiful voice"; after two
-seconds with nothing at all from the device it says it isn't detecting
-any input from your mic. Before it starts in a call, a note says the call
+seconds with nothing at all from the device it says why, with Discord's
+notices: once a second while it stays silent the meter asks Windows
+whether the microphone is muted or at zero volume in its sound settings
+(`IAudioEndpointVolume`'s `GetMute` and `GetMasterVolumeLevelScalar`),
+which it says with Visit Windows settings opening `ms-settings:sound`
+(the window looks every half second while the test runs); a microphone
+that gave sound earlier in the test and then nothing at all, which
+Windows doesn't mute, has its hardware mute switch on, named by the
+microphone's name; otherwise it isn't detecting any input from your mic.
+Linux says only the last two. Before it starts in a call, a note says the call
 will be muted and deafened. Started in a call that isn't deafened, it
 deafens it (and so mutes it), and as it ends it undeafens it and puts its
 mute back as it was. The call undeafened while it plays, or joined

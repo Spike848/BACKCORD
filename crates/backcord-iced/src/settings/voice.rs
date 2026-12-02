@@ -248,6 +248,9 @@ pub struct Voice {
     pub testing: bool,
     /// The test deafened the call, to undeafen as the test ends.
     pub test_deafened: bool,
+    /// Why the mic test hears nothing, as last looked at, for Visit
+    /// Windows settings.
+    pub silence: Option<backcord_core::discord_audio::Silence>,
     /// The call as the test last saw it: going on, and deafened.
     pub test_saw: (bool, bool),
     /// How many times the camera being tried started or stopped.
@@ -274,6 +277,10 @@ pub enum Event {
     /// Advanced mode, showing BACKCORD's own audio extras, on or off.
     Advanced(bool),
     MicTest,
+    /// A beat while the mic test runs: why it hears nothing, looked at again.
+    Silence,
+    /// The mic test's Visit Windows settings.
+    SoundSettings,
     Volume(bool, u32, bool),
     /// The echo reduction chosen: off, normal or strong.
     Echo(usize),
@@ -445,6 +452,15 @@ impl Settings {
                 }
             }
             Event::Refresh => cx.dispatch(Action::Voice(Command::Devices)),
+            Event::Silence => {
+                self.voice.silence = self
+                    .voice
+                    .gate
+                    .as_ref()
+                    .filter(|_| self.voice.testing)
+                    .and_then(backcord_core::discord_audio::GateMeter::silence);
+            }
+            Event::SoundSettings => crate::browser::open_sound_settings(),
             Event::Advanced(on) => {
                 // Only what shows changes: the extras keep working as set.
                 cx.layout.prefs.voice_advanced = Some(on);
@@ -1611,42 +1627,92 @@ impl<'a> Page<'a> {
             notches(renderer, bounds, level, lit, unlit);
         })
         .height(24);
+        let microphone = microphone_name(&self.cx.state.voice);
         // Discord's captions, the failures first.
-        let said = move || -> (&'static str, &'static str) {
+        let said = move || -> (std::borrow::Cow<'static, str>, &'static str, bool) {
+            use backcord_core::discord_audio::Silence;
+            let tr = |english| backcord_iced_kit::i18n::tr(english).into();
             match gate {
-                None => ("", ""),
+                None => ("".into(), "", false),
                 Some(gate) if gate.failed() => (
-                    backcord_iced_kit::i18n::tr("BACKCORD can't read this microphone."),
+                    tr("BACKCORD can't read this microphone."),
                     backcord_iced_kit::i18n::tr("Check that it's connected, or choose another."),
+                    true,
                 ),
                 Some(gate) if gate.playback_failed() => (
-                    backcord_iced_kit::i18n::tr("BACKCORD can't play your voice back."),
+                    tr("BACKCORD can't play your voice back."),
                     backcord_iced_kit::i18n::tr("Check your speakers, or choose others."),
+                    true,
                 ),
-                Some(gate) if gate.no_input() => (
-                    backcord_iced_kit::i18n::tr(
-                        "BACKCORD isn't detecting any input from your mic.",
+                // Why, where BACKCORD can tell, as Discord's notices.
+                Some(gate) => match gate.silence() {
+                    Some(Silence::SystemMuted) => (
+                        tr(
+                            "Well, it looks like your input device is muted in Windows settings. Let's fix that!",
+                        ),
+                        "",
+                        true,
                     ),
-                    backcord_iced_kit::i18n::tr(
-                        "Please check that you've selected the right input device.",
+                    Some(Silence::SystemZeroVolume) => (
+                        tr(
+                            "Well, it looks like your input device's volume is set to zero in Windows settings. Let's fix that!",
+                        ),
+                        "",
+                        true,
                     ),
-                ),
-                Some(_) => (
-                    backcord_iced_kit::i18n::tr("Playing back your beautiful voice"),
-                    "",
-                ),
+                    Some(Silence::HardwareMute) if !microphone.is_empty() => (
+                        backcord_iced_kit::i18n::t(format!(
+                            "Well, it looks like the {microphone} microphone hardware mute switch is on."
+                        ))
+                        .into(),
+                        "",
+                        true,
+                    ),
+                    Some(_) => (
+                        tr("BACKCORD isn't detecting any input from your mic."),
+                        backcord_iced_kit::i18n::tr(
+                            "Please check that you've selected the right input device.",
+                        ),
+                        true,
+                    ),
+                    None => (tr("Playing back your beautiful voice"), "", false),
+                },
             }
         };
         // Trouble reads in the text's colour, the playing back quieter.
-        let trouble = move || !said().1.is_empty();
+        let trouble = move || said().2;
         let (text_ink, quiet) = (theme.text, theme.muted);
-        let caption = crate::widgets::live_text(METER_EVERY, move || said().0.to_owned())
+        let caption = crate::widgets::live_text(METER_EVERY, move || said().0.into_owned())
             .size(12)
             .font(SEMIBOLD)
             .ink(move || if trouble() { text_ink } else { quiet });
         let advice = crate::widgets::live_text(METER_EVERY, move || said().1.to_owned())
             .size(12)
             .color(quiet);
+        // Discord's link under a notice of Windows' own mute.
+        let windows_settings = (testing
+            && matches!(
+                settings.voice.silence,
+                Some(
+                    backcord_core::discord_audio::Silence::SystemMuted
+                        | backcord_core::discord_audio::Silence::SystemZeroVolume
+                )
+            ))
+        .then(|| {
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Visit Windows settings"),
+                Kind::Ghost,
+                Some(voice_message(Event::SoundSettings)),
+            )
+            .small()
+        });
+        let mut words = column![meter, caption, advice]
+            .spacing(4)
+            .width(Length::Fill);
+        if let Some(link) = windows_settings {
+            words = words.push(link);
+        }
         let button = action(
             theme,
             if testing {
@@ -1666,16 +1732,11 @@ impl<'a> Page<'a> {
                     "Having mic issues? Start a test and say something fun, and BACKCORD plays your voice back to you, with your noise suppression and volumes. Wear headphones, or it echoes.",
                 ),
             ),
-            row![
-                button,
-                column![meter, caption, advice]
-                    .spacing(4)
-                    .width(Length::Fill)
-            ]
-            .spacing(16)
-            .width(Length::Fill)
-            .align_y(Alignment::Start)
-            .into(),
+            row![button, words]
+                .spacing(16)
+                .width(Length::Fill)
+                .align_y(Alignment::Start)
+                .into(),
         ];
         if !testing && self.cx.state.voice.active() {
             group.push(form::note(
@@ -1687,6 +1748,28 @@ impl<'a> Page<'a> {
         }
         form::group(group)
     }
+}
+
+/// The microphone chosen's name, as the mic test's notices say it: the
+/// default's own; empty if it isn't listed.
+fn microphone_name(voice: &backcord_core::voice::State) -> &str {
+    let chosen = voice.microphone.as_deref();
+    voice
+        .microphones
+        .iter()
+        .find(|device| Some(device.id.as_str()) == chosen)
+        .or_else(|| {
+            chosen
+                .is_none()
+                .then(|| voice.microphones.first())
+                .flatten()
+        })
+        .map_or("", |device| {
+            device
+                .name
+                .strip_prefix("default: ")
+                .unwrap_or(&device.name)
+        })
 }
 
 /// The mic test's meter: notches across `bounds`, lit up to the

@@ -216,6 +216,38 @@ struct Listed {
         allow(dead_code, reason = "only Discord uses it")
     )]
     index: u32,
+    /// The card it's on, which a headset's sink and source share.
+    card: Option<u32>,
+}
+
+/// The sinks and sources, by the ids WebRTC gives them: `name:` and their
+/// description.
+pub fn list_endpoints() -> Result<super::Endpoints> {
+    let listed = |sinks| -> Result<Vec<super::Endpoint>> {
+        Ok(list(sinks)?
+            .into_iter()
+            .map(|found| super::Endpoint {
+                id: format!("{NAMED}{}", found.description),
+                card: found.card.map(|card| card.to_string()),
+                hardware: None,
+                name: found.description,
+            })
+            .collect())
+    };
+    Ok(super::Endpoints {
+        microphones: listed(false)?,
+        speakers: listed(true)?,
+    })
+}
+
+/// PulseAudio's devices are listed every few seconds rather than followed.
+pub fn watch_devices(_: std::sync::mpsc::Sender<()>) -> Result<()> {
+    bail!("PulseAudio's devices are listed again every few seconds")
+}
+
+/// PulseAudio's mute isn't Discord's "in Windows settings".
+pub fn system_mute(_: Option<&str>) -> Option<super::SystemMute> {
+    None
 }
 
 /// Every sink, or every source that is not a monitor.
@@ -250,6 +282,7 @@ fn list(sinks: bool) -> Result<Vec<Listed>> {
                         name: name.to_string(),
                         description: description.to_string(),
                         index: info.index,
+                        card: info.card,
                     });
                 }
             }
@@ -266,6 +299,7 @@ fn list(sinks: bool) -> Result<Vec<Listed>> {
                         name: name.to_string(),
                         description: description.to_string(),
                         index: info.index,
+                        card: info.card,
                     });
                 }
             }

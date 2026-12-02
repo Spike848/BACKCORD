@@ -15,7 +15,9 @@
 //! - `popout.rs`, a stream or a camera popped out into a window of its own,
 //!   which can stay on top of other apps;
 //! - `stage_channel.rs`, a Discord stage's topic, its audience and what
-//!   its speakers, audience and moderators may do.
+//!   its speakers, audience and moderators may do;
+//! - `new_device.rs`, the account card's suggestion to switch to an audio
+//!   device just plugged in.
 //!
 //! The tiles are the kit's [`crate::tile`]; a frame is drawn by
 //! [`crate::video`].
@@ -25,6 +27,7 @@ pub mod details;
 pub mod dm;
 pub mod dock;
 pub mod lights;
+pub mod new_device;
 pub mod popout;
 pub(crate) mod popups;
 pub mod stage;
@@ -211,6 +214,8 @@ pub struct Call {
     pub folded: bool,
     /// The pointer is on them, which keeps them.
     pub on_controls: bool,
+    /// The audio devices plugged in since the start, offered to switch to.
+    pub new_devices: new_device::NewDevices,
 }
 
 /// What opens from a control, above it.
@@ -278,6 +283,8 @@ pub enum Event {
     Fold(bool),
     /// The pointer came on them, or left them.
     OnControls(bool),
+    /// The suggestion of an audio device plugged in.
+    NewDevice(new_device::Event),
     /// Fake mute (the microphone's menu) or fake deafen (the speaker's)
     /// on or off: others see this account muted or deafened, and it still
     /// talks or hears.
@@ -402,6 +409,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let voice = &app.client.state().voice;
     let action = match event {
         Event::Stage(event) => return stage_channel::update(app, event),
+        Event::NewDevice(event) => {
+            new_device::update(app, event);
+            return app.sync();
+        }
         Event::Join(room) => {
             backcord_core::backcord_discord::devtools::event(
                 backcord_core::backcord_discord::devtools::Kind::Event,

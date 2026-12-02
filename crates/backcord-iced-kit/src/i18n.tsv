@@ -1035,6 +1035,15 @@ Surprise Me	Sorprendimi
 Switch channel	Cambia canale
 Switch voice channel	Cambia canale vocale
 Switch voice channel?	Cambiare canale vocale?
+Switch audio to {}?	Passare l'audio a {}?
+Switch audio input to {}?	Passare l'ingresso audio a {}?
+Switch audio output to {}?	Passare l'uscita audio a {}?
+Switch Input + Output	Cambia ingresso e uscita
+Switch Input	Cambia ingresso
+Switch Output	Cambia uscita
+New audio devices detected	Nuovi dispositivi audio rilevati
+Don't suggest {} again	Non suggerire più {}
+Dismiss device suggestion	Ignora il suggerimento del dispositivo
 Sync Now	Sincronizza ora
 Sync Permissions	Sincronizza i permessi
 TAGS	TAG
@@ -1545,6 +1554,10 @@ Write a reply	Scrivi una risposta
 BACKCORD can't play your voice back.	BACKCORD non riesce a riprodurre la tua voce.
 BACKCORD can't read this microphone.	BACKCORD non riesce a leggere questo microfono.
 BACKCORD isn't detecting any input from your mic.	BACKCORD non rileva nessun segnale dal microfono.
+Well, it looks like your input device is muted in Windows settings. Let's fix that!	Sembra che il tuo dispositivo di ingresso sia disattivato nelle impostazioni di Windows. Risolviamo il problema!
+Well, it looks like your input device's volume is set to zero in Windows settings. Let's fix that!	Sembra che il volume del tuo dispositivo di ingresso sia a zero nelle impostazioni di Windows. Risolviamo il problema!
+Well, it looks like the {} microphone hardware mute switch is on.	Sembra che l'interruttore hardware di silenziamento del microfono {} sia attivo.
+Visit Windows settings	Apri le impostazioni di Windows
 BACKCORD sends your microphone only while you hold a key.	BACKCORD invia il microfono solo mentre tieni premuto un tasto.
 BACKCORD switches to the GPU when it restarts. Restarting leaves any call.	BACKCORD passa alla GPU al riavvio. Il riavvio chiude qualsiasi chiamata.
 Year-Month-Day	AAAA-MM-GG

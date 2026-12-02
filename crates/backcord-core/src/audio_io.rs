@@ -306,6 +306,103 @@ pub fn windows_effects() -> bool {
     WINDOWS_EFFECTS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// A sound device as the system lists it, for noticing one plugged in
+/// ([`watch_devices`]): its id as [`crate::voice::Device`]'s, its name,
+/// and the hardware it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    pub id: String,
+    pub name: String,
+    /// What a headset's microphone and its speakers share: on Windows
+    /// their sound card's name, on Linux PulseAudio's card, by its index.
+    pub card: Option<String>,
+    /// The hardware's own name, where the system says it (Windows' sound
+    /// card's, "Arctis 7"), which its microphone and speakers share.
+    pub hardware: Option<String>,
+}
+
+/// The system's connected microphones and speakers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Endpoints {
+    pub microphones: Vec<Endpoint>,
+    pub speakers: Vec<Endpoint>,
+}
+
+/// How often the devices are listed where the system doesn't say they
+/// changed (Linux).
+const LOOK_EVERY: Duration = Duration::from_secs(3);
+/// How long after Windows says a device changed it's listed: a device
+/// plugged in comes with several notices, its endpoints a moment apart.
+const SETTLE: Duration = Duration::from_secs(1);
+
+/// Lists the system's microphones and speakers on a thread of its own,
+/// handing `found` the list at once and again each time it changes, until
+/// `found` says to stop. Windows says when a device comes or goes
+/// (`IMMNotificationClient`); PulseAudio's devices are listed every few
+/// seconds. Tests list nothing.
+pub fn watch_devices(mut found: impl FnMut(Endpoints) -> bool + Send + 'static) {
+    if !AVAILABLE || !devices() {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("backcord-devices".into())
+        .spawn(move || {
+            let (changed, changes) = std::sync::mpsc::channel();
+            let watch = platform::watch_devices(changed);
+            if let Err(error) = &watch {
+                tracing::debug!(%error, "sound devices are listed every few seconds");
+            }
+            let mut last: Option<Endpoints> = None;
+            loop {
+                match platform::list_endpoints() {
+                    Ok(listed) if last.as_ref() != Some(&listed) => {
+                        last = Some(listed.clone());
+                        if !found(listed) {
+                            return;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => tracing::debug!(%error, "could not list the sound devices"),
+                }
+                if watch.is_ok() {
+                    if changes.recv().is_err() {
+                        return;
+                    }
+                    std::thread::sleep(SETTLE);
+                    while changes.try_recv().is_ok() {}
+                } else {
+                    std::thread::sleep(LOOK_EVERY);
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "could not watch the sound devices");
+    }
+}
+
+/// Why the system gives nothing from a microphone, where it says
+/// (Windows): muted, or its volume at zero, in its sound settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemMute {
+    Muted,
+    ZeroVolume,
+}
+
+/// Whether the system mutes `microphone` (a device id, or the default for
+/// `None`), or has its volume at zero; none where it doesn't say, and in
+/// tests.
+#[cfg_attr(
+    not(feature = "discord"),
+    allow(dead_code, reason = "only Discord's mic test asks")
+)]
+pub fn system_mute(microphone: Option<&str>) -> Option<SystemMute> {
+    if devices() {
+        platform::system_mute(microphone)
+    } else {
+        None
+    }
+}
+
 /// Whether this system has sound here.
 pub const AVAILABLE: bool = cfg!(any(target_os = "linux", target_os = "windows"));
 

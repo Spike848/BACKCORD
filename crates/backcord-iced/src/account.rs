@@ -246,13 +246,17 @@ pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
 }
 
 /// The card, inset from the rail's and the sidebar's edges, as Discord
-/// Phoenix's: on the raised ground in a faint edge, the call's dock at its
-/// top while there's a call, then the account's row.
+/// Phoenix's: on the raised ground in a faint edge, the suggestion of an
+/// audio device just plugged in at its top while there's one, the call's
+/// dock while there's a call, then the account's row.
 pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let ground = theme.raised;
     let edge = seam(theme);
     let mut body = column![];
+    if let Some(suggestion) = crate::call::new_device::view(ctx) {
+        body = body.push(suggestion).push(bar(edge, Length::Fill, 1));
+    }
     let dock = crate::call::dock::view(ctx);
     let docked = dock.is_some();
     if let Some(dock) = dock {

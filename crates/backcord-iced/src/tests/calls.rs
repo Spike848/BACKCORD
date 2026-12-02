@@ -3212,3 +3212,73 @@ fn speaking_lights_take_their_profile_colours() {
         );
     }
 }
+
+/// A headset plugged in after the start is offered on the account's card,
+/// as Phoenix's: Switch Input + Output chooses its microphone and
+/// speakers; Don't suggest again keeps it from being offered again.
+#[test]
+fn a_headset_plugged_in_is_offered_and_switched_to() {
+    use crate::call::new_device::Event as Suggestion;
+    use backcord_core::{Endpoint, Endpoints};
+    let (mut app, _folder) = preview();
+    let device = |id: &str, name: &str| Endpoint {
+        id: id.into(),
+        name: name.into(),
+        card: Some(if id.starts_with("arctis") { "5" } else { "1" }.into()),
+        hardware: None,
+    };
+    let listed = |app: &mut App, microphones: Vec<Endpoint>, speakers: Vec<Endpoint>| {
+        let _ = app.update(crate::app::Message::Call(Event::NewDevice(
+            Suggestion::Listed(Endpoints {
+                microphones,
+                speakers,
+            }),
+        )));
+    };
+    let start = (
+        vec![device("desk", "Desk Mic")],
+        vec![device("speakers", "Speakers")],
+    );
+    listed(&mut app, start.0.clone(), start.1.clone());
+    assert!(
+        !shows(&app, "Switch Input + Output"),
+        "nothing new at the start"
+    );
+    let plugged = (
+        vec![
+            device("desk", "Desk Mic"),
+            device("arctis-mic", "Arctis 7 Mono"),
+        ],
+        vec![
+            device("speakers", "Speakers"),
+            device("arctis-out", "Arctis 7 Analog Stereo"),
+        ],
+    );
+    listed(&mut app, plugged.0.clone(), plugged.1.clone());
+    assert!(shows(&app, "Switch Input"));
+    assert!(shows(&app, "Switch Output"));
+    assert!(shows(&app, "Don't suggest Arctis 7 again"));
+    interact(&mut app, |ui| {
+        ui.click("Switch Input + Output").expect("the switch");
+    });
+    let voice = &app.client.state().voice;
+    assert_eq!(voice.microphone.as_deref(), Some("arctis-mic"));
+    assert_eq!(voice.speaker.as_deref(), Some("arctis-out"));
+    assert!(!shows(&app, "Switch Input + Output"), "answered, it goes");
+    // Unplugged and plugged again, while another is chosen, it's offered
+    // again, until it's not to be suggested.
+    app.client
+        .dispatch(Action::Voice(voice::Command::Microphone("desk".into())));
+    app.client
+        .dispatch(Action::Voice(voice::Command::Speaker("speakers".into())));
+    listed(&mut app, start.0.clone(), start.1.clone());
+    listed(&mut app, plugged.0.clone(), plugged.1.clone());
+    assert!(shows(&app, "Switch Input + Output"));
+    interact(&mut app, |ui| {
+        ui.click("Don't suggest Arctis 7 again").expect("the link");
+    });
+    assert!(app.layout.ignored_devices.contains("arctis-mic"));
+    listed(&mut app, start.0, start.1);
+    listed(&mut app, plugged.0, plugged.1);
+    assert!(!shows(&app, "Switch Input + Output"), "not suggested again");
+}
