@@ -2347,6 +2347,42 @@ fn clips_turn_on_with_a_keybind_and_the_gallery_lists_and_deletes() {
     assert!(shows(&app, "No clips yet."));
 }
 
+/// Clips' quality: the stream's own unless chosen, as a layout from
+/// before it reads; Clip Resolution and Clip Frame Rate are kept and taken
+/// by the clips saved.
+#[test]
+fn clip_quality_is_the_streams_own_until_chosen_and_kept() {
+    let old: crate::clips::ClipsPrefs =
+        serde_json::from_value(serde_json::json!({"enabled": true, "length": 60})).unwrap();
+    assert_eq!(old.quality(), backcord_core::clips::Quality::SOURCE);
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Clips);
+    assert_eq!(
+        app.layout.clips.quality(),
+        backcord_core::clips::Quality::SOURCE
+    );
+    assert!(shows(&app, "Clip Resolution"));
+    assert!(shows(&app, "Clip Quality"));
+    interact(&mut app, |ui| {
+        ui.click("720p").expect("the resolution");
+    });
+    interact(&mut app, |ui| {
+        ui.click("30 FPS").expect("the frame rate");
+    });
+    assert_eq!(
+        app.layout.clips.quality(),
+        backcord_core::clips::Quality {
+            height: 720,
+            fps: 30,
+            percent: 100,
+        }
+    );
+    let layout = stored(&folder);
+    assert_eq!(layout["clips"]["resolution"], 720);
+    assert_eq!(layout["clips"]["frame_rate"], 30);
+    assert_eq!(layout["clips"]["quality"], 100);
+}
+
 /// Game Overlay: off by default, its options only once it's on, and kept.
 #[test]
 fn the_game_overlay_is_off_by_default_and_its_options_are_kept() {

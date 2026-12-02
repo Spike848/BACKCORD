@@ -38,6 +38,14 @@ pub struct ClipsPrefs {
     pub folder: Option<PathBuf>,
     /// Enable Reminders: what became of a clip shows under the call.
     pub reminders: bool,
+    /// Clip Resolution, the most lines: one of
+    /// [`backcord_core::clips::RESOLUTIONS`], 0 for the stream's own.
+    pub resolution: u32,
+    /// Clip Frame Rate, the most a second: one of
+    /// [`backcord_core::clips::FRAME_RATES`], 0 for the stream's own.
+    pub frame_rate: u32,
+    /// Clip Quality, the share of the stream's bitrate in percent.
+    pub quality: u32,
 }
 
 impl Default for ClipsPrefs {
@@ -47,14 +55,32 @@ impl Default for ClipsPrefs {
             length: backcord_core::clips::LENGTHS[0],
             folder: None,
             reminders: true,
+            resolution: 0,
+            frame_rate: 0,
+            quality: 100,
         }
     }
 }
 
 impl ClipsPrefs {
-    /// Streams started from now on keep a clip's length, or nothing.
+    /// Streams started from now on keep a clip's length, or nothing, and
+    /// clips are saved at the quality chosen.
     pub fn apply(&self) {
         backcord_core::clips::set_length(self.seconds());
+        backcord_core::clips::set_quality(self.quality());
+    }
+
+    /// The quality clips are saved at, what isn't offered taken as the
+    /// stream's own.
+    pub fn quality(&self) -> backcord_core::clips::Quality {
+        let offered = |value: u32, offers: &[u32]| {
+            if offers.contains(&value) { value } else { 0 }
+        };
+        backcord_core::clips::Quality {
+            height: offered(self.resolution, &backcord_core::clips::RESOLUTIONS),
+            fps: offered(self.frame_rate, &backcord_core::clips::FRAME_RATES),
+            percent: self.quality.clamp(QUALITY_LEAST, 100),
+        }
     }
 
     /// The seconds kept, 0 with clipping off.
@@ -77,6 +103,9 @@ impl ClipsPrefs {
             .or_else(backcord_core::clips::default_folder)
     }
 }
+
+/// The lowest Clip Quality offered, in percent.
+pub const QUALITY_LEAST: u32 = 25;
 
 #[derive(Clone, Debug)]
 pub enum Event {

@@ -2,8 +2,10 @@
 //! account shares or one it watches, saved as a video file on a keybind or
 //! the call's button. While clipping is on, the stream worker keeps the
 //! stream's encoded frames and its Opus sound in a [`Recorder`], as they
-//! go out or come in, so a clip costs no decoding or encoding: saving
-//! writes those frames into an MP4 file ([`mp4`]) on a thread of its own.
+//! go out or come in, so a clip at the stream's own quality costs no
+//! decoding or encoding: saving writes those frames into an MP4 file
+//! ([`mp4`]) on a thread of its own. A lower [`Quality`] chosen in
+//! settings decodes them and encodes them again there, as H264.
 //! The recorder holds the frames since the last keyframe before the clip's
 //! length, and asks for a keyframe when none came for twice that, so what
 //! it holds stays near one clip's worth.
@@ -31,6 +33,12 @@ mod mp4;
 /// The clip lengths settings offer, in seconds, as Discord's: 30 seconds
 /// by default, up to 2 minutes.
 pub const LENGTHS: [u32; 3] = [30, 60, 120];
+/// The most lines a clip is saved at that settings offer, as Discord's Clip
+/// Resolution: 0 for the stream's own.
+pub const RESOLUTIONS: [u32; 5] = [0, 480, 720, 1080, 1440];
+/// The most frames a second a clip is saved at that settings offer, as
+/// Discord's Clip Frame Rate: 0 for the stream's own.
+pub const FRAME_RATES: [u32; 4] = [0, 15, 30, 60];
 /// What a recorder holds at most, whatever the stream's bitrate: past it,
 /// it starts again.
 const MOST_BYTES: usize = 384 << 20;
@@ -47,6 +55,41 @@ pub fn set_length(seconds: u32) {
 /// The seconds a clip holds, 0 with clipping off.
 pub fn length() -> u32 {
     SECONDS.load(Ordering::Relaxed)
+}
+
+/// How a clip is saved, as Discord's Clip Resolution, Clip Frame Rate and
+/// Clip Quality: at most `height` lines and `fps` frames a second (0 for
+/// the stream's own), at `percent` of the stream's bitrate. A clip is never
+/// sharper or smoother than its stream: at the stream's own of each, its
+/// frames go into the file as they came; else they're decoded, scaled and
+/// encoded again as H264 when it's saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quality {
+    pub height: u32,
+    pub fps: u32,
+    pub percent: u32,
+}
+
+impl Quality {
+    /// The stream's own: its frames as they came.
+    pub const SOURCE: Self = Self {
+        height: 0,
+        fps: 0,
+        percent: 100,
+    };
+}
+
+/// The quality chosen, which the next clip saved takes.
+static QUALITY: Mutex<Quality> = Mutex::new(Quality::SOURCE);
+
+/// Clips saved from now on take `quality`.
+pub fn set_quality(quality: Quality) {
+    *lock(&QUALITY) = quality;
+}
+
+/// The quality the next clip saved takes.
+pub fn quality() -> Quality {
+    *lock(&QUALITY)
 }
 
 /// A clip's file name, as Discord titles a clip ("Clip from ..."), at the
@@ -312,9 +355,18 @@ impl Recorder {
             return;
         };
         let recorder = self.clone();
+        let quality = quality();
         let spawned = std::thread::Builder::new()
             .name("backcord-clip".into())
             .spawn(move || {
+                let taken = match encoded(&taken, quality) {
+                    Ok(Some(encoded)) => encoded,
+                    Ok(None) => taken,
+                    Err(error) => {
+                        tracing::warn!(error = %format!("{error:#}"), "could not encode a clip at its quality; it keeps the stream's");
+                        taken
+                    }
+                };
                 let result = write(&taken, &path)
                     .map(|()| path)
                     .map_err(|error| format!("{error:#}"));
@@ -333,6 +385,136 @@ impl Recorder {
     pub fn results(&self) -> Vec<Outcome> {
         std::mem::take(&mut *lock(&self.results))
     }
+}
+
+/// The frames a second `frames` came at, from the first to the last.
+fn frame_rate(frames: &[Frame]) -> f64 {
+    match (frames.first(), frames.last()) {
+        (Some(first), Some(last)) if frames.len() > 1 => {
+            let seconds = last.at.saturating_duration_since(first.at).as_secs_f64();
+            if seconds > 0.0 {
+                (frames.len() - 1) as f64 / seconds
+            } else {
+                0.0
+            }
+        }
+        _ => 0.0,
+    }
+}
+
+/// `taken` at `quality`, encoded again as H264: smaller, fewer frames a
+/// second, or a smaller share of its bitrate. None when the quality asks
+/// for nothing less than the stream's own, so it's saved as it came.
+///
+/// The bitrate aimed for is the stream's over the clip, times the share
+/// chosen, times the share of its pixels a second kept.
+fn encoded(taken: &Taken, quality: Quality) -> Result<Option<Taken>> {
+    use crate::encode::{Colours, Effort, Encoder};
+    let (width, height) = (taken.width, taken.height);
+    let size = if quality.height > 0 && quality.height < height {
+        crate::picture::fit(width, height, (width, quality.height))
+    } else {
+        (width, height)
+    };
+    let source_fps = frame_rate(&taken.frames);
+    // A little over, as frames come a little early or late.
+    let fewer = quality.fps > 0 && source_fps > f64::from(quality.fps) * 1.1;
+    let percent = quality.percent.clamp(1, 100);
+    if size == (width, height) && !fewer && percent == 100 {
+        return Ok(None);
+    }
+    let (Some(first), Some(last)) = (taken.frames.first(), taken.frames.last()) else {
+        return Ok(None);
+    };
+    let fps = if fewer {
+        quality.fps
+    } else {
+        source_fps.round().max(1.0) as u32
+    };
+    let seconds = last
+        .at
+        .saturating_duration_since(first.at)
+        .as_secs_f64()
+        .max(1.0 / f64::from(fps));
+    let bytes: usize = taken.frames.iter().map(|frame| frame.data.len()).sum();
+    let source_kbps = bytes as f64 * 8.0 / 1000.0 / seconds;
+    let pixels = f64::from(size.0 * size.1) / f64::from((width * height).max(1));
+    let frames = if fewer {
+        f64::from(fps) / source_fps
+    } else {
+        1.0
+    };
+    let kbps = (source_kbps * f64::from(percent) / 100.0 * pixels * frames).max(150.0) as u32;
+    // One thread, so each frame decodes at once rather than a few later.
+    let mut decoder = crate::decode::Decoder::with_threads(taken.codec, 1)?;
+    let mut encoder = Encoder::new(
+        backcord_discord::rtp::Codec::H264,
+        size.0,
+        size.1,
+        fps,
+        kbps,
+        Effort::Light,
+        false,
+        Colours::Bt601,
+    )?;
+    let source_colours = Colours::of_stream(height);
+    let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
+    let mut rgba = vec![0u8; size.0 as usize * size.1 as usize * 4];
+    let mut scratch = Vec::new();
+    let mut out: Vec<Frame> = Vec::new();
+    let mut due = first.at;
+    let mut last_key: Option<Instant> = None;
+    for frame in &taken.frames {
+        let picture = match decoder.decode(&frame.data) {
+            Ok(Some(picture)) => picture,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::debug!(%error, "a clip's frame didn't decode");
+                continue;
+            }
+        };
+        if fewer {
+            // Within a quarter of a frame of when the next is due.
+            if frame.at + interval / 4 < due {
+                continue;
+            }
+            due += interval;
+            if due < frame.at {
+                due = frame.at + interval;
+            }
+        }
+        picture
+            .i420()
+            .to_rgba_as(&mut scratch, &mut rgba, size.0, size.1, source_colours);
+        let keyframe = last_key
+            .is_none_or(|key| frame.at.saturating_duration_since(key) >= Duration::from_secs(2));
+        let pts = u64::from(frame.rtp.wrapping_sub(first.rtp));
+        let Some(encoded) = encoder.encode(&rgba, pts, keyframe)? else {
+            continue;
+        };
+        if out.is_empty() && !encoded.keyframe {
+            continue;
+        }
+        if encoded.keyframe {
+            last_key = Some(frame.at);
+        }
+        out.push(Frame {
+            at: frame.at,
+            rtp: frame.rtp,
+            keyframe: encoded.keyframe,
+            data: encoded.data.into(),
+        });
+    }
+    if out.is_empty() {
+        anyhow::bail!("no frame of the clip could be encoded again");
+    }
+    Ok(Some(Taken {
+        codec: backcord_discord::rtp::Codec::H264,
+        width: size.0,
+        height: size.1,
+        frames: out,
+        sound: taken.sound.clone(),
+    }))
 }
 
 /// Writes `taken` as an MP4 file at `path`, its folder made if missing,
@@ -474,6 +656,43 @@ mod tests {
         let (width, height, _, sound, pictures) = played(&saved(&recorder));
         assert_eq!((width, height, sound.is_some()), (128, 72, true));
         assert_eq!(pictures, 60);
+    }
+
+    #[test]
+    fn a_clip_is_saved_at_the_quality_chosen() {
+        let recorder = record(Codec::Vp8, 30);
+        let taken = recorder.take().unwrap();
+        assert!(encoded(&taken, Quality::SOURCE).unwrap().is_none());
+        // Larger than the stream: still the stream's own.
+        let larger = Quality {
+            height: 1080,
+            fps: 60,
+            percent: 100,
+        };
+        assert!(encoded(&taken, larger).unwrap().is_none());
+        let lower = Quality {
+            height: 36,
+            fps: 15,
+            percent: 50,
+        };
+        let smaller = encoded(&taken, lower).unwrap().unwrap();
+        assert_eq!(smaller.codec, Codec::H264);
+        assert_eq!((smaller.width, smaller.height), (64, 36));
+        assert!(smaller.frames[0].keyframe);
+        assert!(
+            (29..=31).contains(&smaller.frames.len()),
+            "{}",
+            smaller.frames.len()
+        );
+        // Written as a save writes it, without the quality every test's
+        // saves share.
+        let path = tempfile::tempdir().unwrap().keep().join("clip.mp4");
+        write(&smaller, &path).unwrap();
+        let (width, height, duration, sound, pictures) = played(&path);
+        assert_eq!((width, height), (64, 36));
+        assert!((1900..=2100).contains(&duration), "{duration} ms");
+        assert_eq!(sound, Some((48_000, 2)));
+        assert_eq!(pictures, smaller.frames.len());
     }
 
     #[test]

@@ -1,5 +1,6 @@
-//! Clips, as Discord's Clips settings: Enable Clipping, Clip Length, the
-//! quality note, where clips are saved, the Clipping Keybind, Enable
+//! Clips, as Discord's Clips settings: Enable Clipping, Clip Length, Clip
+//! Resolution, Clip Frame Rate, Clip Quality and its note, where clips are
+//! saved, the Clipping Keybind, Enable
 //! Reminders, and the Clips Gallery, each clip with Share Clip (attached to
 //! a message in the open channel), Show in folder and Delete.
 
@@ -18,7 +19,7 @@ use iced::{
 use crate::settings::{Event, Page, Section, Settings};
 use crate::{
     app::Message,
-    controls::{Kind, action, choices},
+    controls::{Kind, action, choices, slider},
     ctx::{Cx, Request, Screen},
     form::{self, switch},
 };
@@ -28,6 +29,12 @@ pub enum ClipsEvent {
     Enabled(bool),
     /// Clip Length, by its place in [`backcord_core::clips::LENGTHS`].
     Length(usize),
+    /// Clip Resolution, by its place in [`backcord_core::clips::RESOLUTIONS`].
+    Resolution(usize),
+    /// Clip Frame Rate, by its place in [`backcord_core::clips::FRAME_RATES`].
+    FrameRate(usize),
+    /// Clip Quality in percent, and whether the slider let go, to keep it.
+    Quality(u32, bool),
     Reminders(bool),
     /// Edit Location: a folder dialog, and the folder chosen.
     EditLocation,
@@ -84,6 +91,22 @@ impl Settings {
             ClipsEvent::Length(index) => {
                 if let Some(&length) = backcord_core::clips::LENGTHS.get(index) {
                     prefs.length = length;
+                }
+            }
+            ClipsEvent::Resolution(index) => {
+                if let Some(&lines) = backcord_core::clips::RESOLUTIONS.get(index) {
+                    prefs.resolution = lines;
+                }
+            }
+            ClipsEvent::FrameRate(index) => {
+                if let Some(&fps) = backcord_core::clips::FRAME_RATES.get(index) {
+                    prefs.frame_rate = fps;
+                }
+            }
+            ClipsEvent::Quality(percent, keep) => {
+                prefs.quality = percent.clamp(crate::clips::QUALITY_LEAST, 100);
+                if !keep {
+                    return Task::none();
                 }
             }
             ClipsEvent::Reminders(on) => prefs.reminders = on,
@@ -179,6 +202,34 @@ impl<'a> Page<'a> {
             .iter()
             .position(|&seconds| seconds == prefs.length)
             .unwrap_or(0);
+        let resolutions: Vec<&str> = backcord_core::clips::RESOLUTIONS
+            .iter()
+            .map(|&lines| match lines {
+                480 => "480p",
+                720 => "720p",
+                1080 => "1080p",
+                1440 => "1440p",
+                _ => tr("Source"),
+            })
+            .collect();
+        let resolution = backcord_core::clips::RESOLUTIONS
+            .iter()
+            .position(|&lines| lines == prefs.resolution)
+            .unwrap_or(0);
+        let frame_rates: Vec<&str> = backcord_core::clips::FRAME_RATES
+            .iter()
+            .map(|&fps| match fps {
+                15 => "15 FPS",
+                30 => "30 FPS",
+                60 => "60 FPS",
+                _ => tr("Source"),
+            })
+            .collect();
+        let frame_rate = backcord_core::clips::FRAME_RATES
+            .iter()
+            .position(|&fps| fps == prefs.frame_rate)
+            .unwrap_or(0);
+        let quality = prefs.quality.clamp(crate::clips::QUALITY_LEAST, 100);
         let folder = prefs
             .folder()
             .map(|folder| folder.display().to_string())
@@ -207,8 +258,40 @@ impl<'a> Page<'a> {
                 }),
                 form::note(theme, tr("By default, clips are 30 seconds long.")),
             ]),
+            form::group([
+                form::heading(theme, tr("Clip Resolution")),
+                choices(theme, &resolutions, resolution, |index| {
+                    clips_message(ClipsEvent::Resolution(index))
+                }),
+                form::note(
+                    theme,
+                    tr("This is the maximum resolution your Clips will be captured at."),
+                ),
+            ]),
+            form::group([
+                form::heading(theme, tr("Clip Frame Rate")),
+                choices(theme, &frame_rates, frame_rate, |index| {
+                    clips_message(ClipsEvent::FrameRate(index))
+                }),
+                form::note(
+                    theme,
+                    tr("This is the maximum FPS your Clips will be captured at."),
+                ),
+            ]),
+            form::group([
+                slider(tr("Clip Quality"), quality, 100, |value| {
+                    clips_message(ClipsEvent::Quality(value, false))
+                })
+                .mark(false)
+                .on_release(clips_message(ClipsEvent::Quality(quality, true)))
+                .view(theme),
+                form::note(
+                    theme,
+                    tr("Higher quality results in larger file sizes. 75% is recommended."),
+                ),
+            ]),
             form::note_in(
-                tr("Please note that clips are currently captured at the same quality as your stream when streaming."),
+                tr("Higher Clip quality may result in larger Clip files. A Clip is never sharper or smoother than the stream it's taken from: at Source and 100%, it keeps the stream's own frames."),
                 theme.accent,
             ),
             form::note(
