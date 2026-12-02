@@ -1487,6 +1487,39 @@ Nobody blocked, no message request or spam, and nothing in Do Not
 Disturb notifies. Discord's client lists these in its inbox and pushes
 them to phones; BACKCORD shows only the desktop notification.
 
+## Polls you can't vote in
+
+A poll's card in a server where this account is still a pending member
+(its member's `pending`, until it completes the server's form; see
+[joining a server's rules and
+questions](servers.md#joining-a-servers-rules-and-questions)) takes no
+picks and has no Vote or Remove Vote, and says under its answers, as
+Discord's client does, "You must complete the verification steps required
+by this server." Show results and who voted still work; once Discord's
+GUILD_MEMBER_UPDATE says `pending: false` the card takes votes. Discord's
+notice also has a title (`POLL_GUILD_MEMBER_UNVERIFIED_TITLE`) whose
+English text isn't in the Phoenix strings, so the card shows only the
+sentence above. The server's verification level (a verified email or
+phone, an account or membership old enough) isn't checked before voting:
+a vote Discord refuses for it says "Couldn't vote: …".
+
+Discord's other notices for polls, "You can't vote on this poll yet!",
+"You have to join the community before you can use polls.", "You can't
+remove your vote unless you're a member." and "You can't see votes on
+this poll yet!", are for lurking: previewing a server without joining it,
+as Discord's client does from Discover or an invite to a server that
+allows it, which joins it as a lurker for that gateway session alone
+(`lurker` and `session_id` on the join, as Phoenix sends them, and
+`{"lurking": ...}` when leaving). BACKCORD never lurks: joining by invite or from Explore
+servers makes it a member (`POST /invites/{code}`), and Explore reads
+DISBOARD rather than Discord's Discover, so every server it lists is one
+this account is in and these notices can't apply. Leaving sends
+`{"lurking": false}` as Discord's client does for a member. A poll in a
+forwarded message can't happen either: Discord forwards only messages
+without a poll, and a forward's `message_snapshots` carry no `poll`.
+Pins, search results and a thread's start show a poll's card that
+nothing is done in, with "View original message to interact".
+
 ## Writing without permission
 
 In Discord mode, in a channel the account can read but not write in (no

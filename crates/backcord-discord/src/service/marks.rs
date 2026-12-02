@@ -15,8 +15,10 @@ use crate::{
 pub(super) struct Published {
     pub(super) source: Arc<Server>,
     pub(super) timeout: Option<u64>,
-    /// `source`, or while a timeout lasts a copy of it that carries the
-    /// timeout, with its marks.
+    /// This account is a pending member there.
+    pub(super) pending: bool,
+    /// `source`, or while a timeout lasts or the account is pending a copy
+    /// of it that carries that, with its marks.
     pub(super) listed: MarkedServer,
 }
 

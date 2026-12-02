@@ -153,6 +153,9 @@ pub(super) struct Tracker {
     calls: HashMap<String, Vec<String>>,
     /// This account's roles, by server id.
     my_roles: HashMap<String, Vec<String>>,
+    /// The servers where this account is a pending member, which hasn't
+    /// completed their verification steps.
+    my_pending: HashSet<String>,
     pub(super) unreads: Unreads,
     /// The versions READY gave the read states and settings, kept with
     /// [`Self::unreads`] for the next IDENTIFY.
@@ -303,12 +306,18 @@ impl Tracker {
         }
         let unreads = Unreads::from_ready_with(ready, kept.map(|kept| kept.unreads));
         let mut tracker = Self::built(me, ready, names, servers, unreads);
-        // This account's roles where READY left its member out.
+        // This account's roles, and whether it's a pending member, where
+        // READY left its member out.
         for known in earlier {
-            if !tracker.my_roles.contains_key(&known.id)
-                && !known.marks.roles.is_empty()
-                && tracker.servers.iter().any(|server| server.id == known.id)
+            if tracker.my_roles.contains_key(&known.id)
+                || !tracker.servers.iter().any(|server| server.id == known.id)
             {
+                continue;
+            }
+            if known.server.my_pending {
+                tracker.my_pending.insert(known.id.clone());
+            }
+            if !known.marks.roles.is_empty() {
                 tracker
                     .my_roles
                     .insert(known.id.clone(), known.marks.roles.clone());
@@ -382,6 +391,7 @@ impl Tracker {
             voice_activities: Arc::default(),
             calls: HashMap::new(),
             my_roles: HashMap::new(),
+            my_pending: HashSet::new(),
             unreads,
             versions: ClientState::versions_from(ready),
             private: Vec::new(),
@@ -2315,6 +2325,15 @@ impl Tracker {
             .or_else(|| member["user"]["id"].as_str());
         if user == Some(self.me.as_str()) {
             self.unreads.learn_own_member(guild, member);
+            match member["pending"].as_bool() {
+                Some(true) => {
+                    self.my_pending.insert(guild.to_owned());
+                }
+                Some(false) => {
+                    self.my_pending.remove(guild);
+                }
+                None => {}
+            }
         }
         if user == Some(self.me.as_str())
             && let Some(roles) = member["roles"].as_array()
@@ -2425,6 +2444,7 @@ impl Tracker {
             let timeout = names
                 .timed_out_until(&server.id, &self.me)
                 .filter(|until| *until > now);
+            let pending = self.my_pending.contains(&server.id);
             let (id, last) = match self.published.remove_entry(&server.id) {
                 Some((id, last)) => (id, Some(last)),
                 None => (server.id.clone(), None),
@@ -2433,6 +2453,7 @@ impl Tracker {
                 Arc::ptr_eq(&last.source, server)
                     && last.listed.marks.roles == roles
                     && last.timeout == timeout
+                    && last.pending == pending
             });
             // What the account may do stays while the server, its roles
             // and its timeout do.
@@ -2449,16 +2470,19 @@ impl Tracker {
                 }
                 None => {
                     // A timeout in force takes what the account may do
-                    // away; a copy of the server carries it while it lasts.
-                    let server = match timeout {
-                        Some(until) => Arc::new(Server {
-                            my_timeout: Some(ready::Timeout {
+                    // away; a copy of the server carries it while it lasts,
+                    // and that the account is pending there.
+                    let server = if timeout.is_some() || pending {
+                        Arc::new(Server {
+                            my_timeout: timeout.map(|until| ready::Timeout {
                                 user: self.me.clone(),
                                 until,
                             }),
+                            my_pending: pending,
                             ..(**server).clone()
-                        }),
-                        None => server.clone(),
+                        })
+                    } else {
+                        server.clone()
                     };
                     let marks = ServerMarks::new(&server, &self.me, roles, &self.unreads, now);
                     MarkedServer {
@@ -2473,6 +2497,7 @@ impl Tracker {
                 Published {
                     source: server.clone(),
                     timeout,
+                    pending,
                     listed,
                 },
             );
@@ -3979,6 +4004,36 @@ mod tests {
             &json!({"guild_id": "10", "user": {"id": "1"}, "roles": ["20"]}),
         );
         assert_eq!(channels(&mut tracker), ["Lounge", "Staff"]);
+    }
+
+    #[test]
+    fn a_pending_member_is_marked_until_it_completes_the_servers_steps() {
+        let ready = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "properties": {"name": "Test", "owner_id": "9"},
+                "roles": [{"id": "10", "permissions": "1024"}],
+                "channels": [{"id": "11", "name": "general", "type": 0, "position": 0}]}],
+            "merged_members": [[{"user_id": "1", "roles": [], "pending": true}]],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let server = tracker.snapshot().servers[0].clone();
+        assert!(server.my_pending);
+        // The copy that carries it is kept while it lasts.
+        assert!(Arc::ptr_eq(
+            &server.server,
+            &tracker.snapshot().servers[0].server
+        ));
+        // Someone else's member says nothing of this account's.
+        tracker.apply(
+            &Event::GuildMemberUpdate,
+            &json!({"guild_id": "10", "user": {"id": "2"}, "roles": [], "pending": false}),
+        );
+        assert!(tracker.snapshot().servers[0].my_pending);
+        tracker.apply(
+            &Event::GuildMemberUpdate,
+            &json!({"guild_id": "10", "user": {"id": "1"}, "roles": [], "pending": false}),
+        );
+        assert!(!tracker.snapshot().servers[0].my_pending);
     }
 
     #[test]
