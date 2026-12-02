@@ -3980,6 +3980,57 @@ impl Discord {
         self.api.delete_oauth_token(id).await
     }
 
+    /// This account's Server Boosts, used or not.
+    pub async fn boost_slots(&self) -> Result<Vec<crate::inventory::BoostSlot>> {
+        Ok(crate::inventory::boost_slots(
+            &self.api.boost_slots().await?,
+        ))
+    }
+
+    /// Puts the boost `slot` on the server `guild`, moving it from the
+    /// one it boosted.
+    pub async fn apply_boost(&self, guild: &str, slot: &str) -> Result<()> {
+        self.api.apply_boosts(guild, &[slot]).await.map(drop)
+    }
+
+    /// Cancels a boost at the end of the billing period, or with `cancel`
+    /// false keeps it again; the boost as changed comes back.
+    pub async fn cancel_boost(
+        &self,
+        slot: &str,
+        cancel: bool,
+    ) -> Result<crate::inventory::BoostSlot> {
+        let answer = self.api.cancel_boost_slot(slot, cancel).await?;
+        crate::inventory::boost_slot(&answer).context("Discord's answer had no boost")
+    }
+
+    /// The gifts this account may give, by kind, each with the links made
+    /// for it that still work.
+    pub async fn gifts(&self) -> Result<Vec<crate::inventory::Gifts>> {
+        let (giftable, codes) =
+            tokio::try_join!(self.api.giftable_entitlements(), self.api.gift_codes())?;
+        Ok(crate::inventory::gifts(
+            crate::inventory::giftables(&giftable),
+            crate::inventory::gift_codes(&codes),
+            now_ms(),
+        ))
+    }
+
+    /// Makes a link for one of the gifts of `sku` and `plan`.
+    pub async fn make_gift_code(
+        &self,
+        sku: &str,
+        plan: Option<&str>,
+    ) -> Result<crate::inventory::GiftCode> {
+        let answer = self.api.create_gift_code(sku, plan).await?;
+        crate::inventory::gift_code(&answer).context("Discord's answer had no gift link")
+    }
+
+    /// Revokes a gift link this account made.
+    pub async fn revoke_gift_code(&self, code: &str) -> Result<()> {
+        self.api.revoke_gift_code(code).await
+    }
+
     /// The account's standing and violations.
     pub async fn safety_hub(&self) -> Result<crate::safety_hub::SafetyHub> {
         Ok(crate::safety_hub::safety_hub(&self.api.safety_hub().await?))

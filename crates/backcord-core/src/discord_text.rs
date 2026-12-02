@@ -53,6 +53,7 @@ mod export;
 mod expressions;
 mod gifs;
 mod interactions;
+mod inventory;
 mod linked;
 mod membership;
 mod open_channel;

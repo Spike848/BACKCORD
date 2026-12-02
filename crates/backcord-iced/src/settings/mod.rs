@@ -42,7 +42,9 @@ pub use pages::{
 pub mod voice;
 
 use crate::widgets::scroll_view;
-use backcord_core::application::{Action, AppState, LinkedInput, SecurityInput};
+use backcord_core::application::{
+    Action, AppState, BoostQuestion, InventoryInput, LinkedInput, SecurityInput,
+};
 use backcord_core::new_tags::{self, Page as NewPage};
 use iced::{
     Alignment, Color, Element, Length, Task,
@@ -148,6 +150,11 @@ pub enum Section {
     Connections,
     /// The applications the Discord account authorized.
     AuthorizedApps,
+    /// The account's Server Boosts: where each is, moving and canceling
+    /// them.
+    ServerBoost,
+    /// The gifts the account bought, their links, and redeeming a code.
+    GiftInventory,
 }
 
 impl Section {
@@ -184,6 +191,8 @@ impl Section {
             Section::Extras => backcord_iced_kit::i18n::tr("Extra Features"),
             Section::Connections => backcord_iced_kit::i18n::tr("Connections"),
             Section::AuthorizedApps => backcord_iced_kit::i18n::tr("Authorized Apps"),
+            Section::ServerBoost => backcord_iced_kit::i18n::tr("Server Boost"),
+            Section::GiftInventory => backcord_iced_kit::i18n::tr("Gift Inventory"),
         }
     }
 
@@ -211,6 +220,8 @@ impl Section {
             Section::Extras => Icon::CirclePlus,
             Section::Connections => Icon::Globe,
             Section::AuthorizedApps => Icon::Verified,
+            Section::ServerBoost => Icon::Gem,
+            Section::GiftInventory => Icon::Shop,
         }
     }
 
@@ -230,6 +241,8 @@ impl Section {
             Section::Language => &["Select a Language"],
             Section::Clips => &["Enable Clipping", "Clips Gallery", "Clipping Keybind"],
             Section::Overlay => &["Enable Overlay", "Overlay"],
+            Section::ServerBoost => &["Transfer Boost", "Active Boosts"],
+            Section::GiftInventory => &["Redeem Codes", "Gifts I Purchased"],
             _ => &[],
         }
     }
@@ -266,8 +279,12 @@ const ACCOUNT_PAGES: [Section; 3] = [
 
 /// The column's groups and their sections, as Discord's settings group
 /// them; the first group's are Account's pages.
-const GROUPS: [(&str, &[Section]); 5] = [
+const GROUPS: [(&str, &[Section]); 6] = [
     ("User Settings", &ACCOUNT_PAGES),
+    (
+        "Billing Settings",
+        &[Section::ServerBoost, Section::GiftInventory],
+    ),
     (
         "Experience",
         &[
@@ -370,6 +387,12 @@ pub struct Settings {
     /// The QR code of the authenticator app's secret being set up, made
     /// once for its address.
     qr: std::cell::RefCell<Option<(String, iced::advanced::image::Handle, f32)>>,
+    /// Server Boost's search for the server a boost goes to.
+    pub boost_search: String,
+    /// Gift Inventory's code as typed, and whether Redeem found no code in
+    /// it.
+    pub redeem: String,
+    pub redeem_invalid: bool,
 }
 
 /// Starting at sign-in, where the build and the desktop can: none where
@@ -474,6 +497,16 @@ pub enum Event {
     AutoStatusFormat(crate::format::Style),
     /// Something done on Connections or Authorized Apps.
     Linked(LinkedInput),
+    /// Something done on Server Boost or Gift Inventory.
+    Inventory(InventoryInput),
+    /// Server Boost's search for a server, as typed.
+    BoostSearch(String),
+    /// Gift Inventory's code as typed, and Redeem, which opens it as a
+    /// gift link's dialog.
+    RedeemTyped(String),
+    Redeem,
+    /// A gift link copied, by its code.
+    CopyGiftLink(String),
 }
 
 impl Settings {
@@ -639,6 +672,12 @@ impl Settings {
                     cx.dispatch(Action::Linked(LinkedInput::LoadConnections));
                 }
                 Section::AuthorizedApps => cx.dispatch(Action::Linked(LinkedInput::LoadApps)),
+                Section::ServerBoost => {
+                    cx.dispatch(Action::Inventory(InventoryInput::LoadBoosts));
+                }
+                Section::GiftInventory => {
+                    cx.dispatch(Action::Inventory(InventoryInput::LoadGifts));
+                }
                 _ => {}
             }
         }
@@ -765,6 +804,30 @@ impl Settings {
                 // A dialog, or the apps' icons, may show.
                 cx.touch();
             }
+            Event::Inventory(input) => {
+                let picking =
+                    matches!(input, InventoryInput::Ask(Some(BoostQuestion::Pick { .. })));
+                cx.dispatch(Action::Inventory(input));
+                if picking {
+                    self.boost_search.clear();
+                    return iced::widget::operation::focus(iced::widget::Id::new(
+                        pages::BOOST_SEARCH,
+                    ));
+                }
+            }
+            Event::BoostSearch(query) => self.boost_search = query,
+            Event::RedeemTyped(typed) => {
+                self.redeem = typed;
+                self.redeem_invalid = false;
+            }
+            Event::Redeem => match pages::typed_code(&self.redeem) {
+                Some(code) => {
+                    self.redeem.clear();
+                    cx.dispatch(Action::OpenGiftCode(code));
+                }
+                None => self.redeem_invalid = true,
+            },
+            Event::CopyGiftLink(code) => return iced::clipboard::write(pages::gift_link(&code)),
             // Settings close as the editor opens (`profile::editor::follow`).
             Event::EditProfile => cx.dispatch(Action::EditProfile),
             Event::Restart => cx.request(Request::Restart),
@@ -834,6 +897,11 @@ impl Settings {
             cx.dispatch(Action::Linked(LinkedInput::Ask(None)));
             return;
         }
+        let inventory = &cx.state().inventory;
+        if inventory.asking.is_some() && !inventory.busy {
+            cx.dispatch(Action::Inventory(InventoryInput::Ask(None)));
+            return;
+        }
         if self.open.take().is_some() {
             return;
         }
@@ -889,6 +957,7 @@ impl Closes for Settings {
         cx.dispatch(Action::Security(SecurityInput::Edit(None)));
         cx.dispatch(Action::Security(SecurityInput::AskLogOut(None)));
         cx.dispatch(Action::Linked(LinkedInput::Ask(None)));
+        cx.dispatch(Action::Inventory(InventoryInput::Ask(None)));
         self.qr.take();
         // The pictures only its pages showed go with it.
         cx.touch();
@@ -958,6 +1027,8 @@ impl<'a> Page<'a> {
             Section::Extras => self.extras_page(),
             Section::Connections => self.connections_page(),
             Section::AuthorizedApps => self.authorized_apps_page(),
+            Section::ServerBoost => self.server_boost_page(),
+            Section::GiftInventory => self.gift_inventory_page(),
         };
         let line = bar(theme.line, Length::Fill, 1);
         let header = column![
@@ -1024,6 +1095,8 @@ impl<'a> Page<'a> {
             self.account_dialog().or_else(|| self.log_out_dialog())
         } else if LINKED_PAGES.contains(&section) {
             self.unlink_dialog()
+        } else if section == Section::ServerBoost {
+            self.boost_dialog()
         } else {
             None
         };

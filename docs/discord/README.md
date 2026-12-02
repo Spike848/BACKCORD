@@ -11,6 +11,7 @@
 | [Friends](people.md#friends-and-requests) and [profiles](people.md#profiles) | Friends list, friend requests, adding by username, profile cards with their badges and [the badge directory](people.md#the-badge-directory) a click on one opens, others' server tags and their servers' cards, the DM panel, custom status, [editing one's profile](people.md#editing-ones-main-profile), with its theme, name style and server tag, and [server profiles](people.md#editing-ones-server-profile), notes, friend nicknames, removing friends, ignoring, blocking and unblocking, also [from a profile](people.md#profiles), [the blocked list](people.md#friends-and-requests), [alerts when someone removes this account](people.md#relationship-alerts), [Badge Spoofer](people.md#badge-spoofer) on one's own profile, here alone, [privacy and safety settings](people.md#privacy-and-safety), also a server's | A list of the ignored |
 | [Account security](#account-security) | Account Info, Password & Security and Account Status: the email, phone and age group; claiming the account; [devices](#account-security) signed in, and signing them out; approving another device's login from its QR code's link; changing the username, email, phone and password; two-factor authentication with an authenticator app on and off, texted codes on and off, renaming and removing security keys, the backup codes; the standing, violations and asking for a review; confirming the age in the browser; disabling or deleting the account | Adding passkeys and security keys; removing an assigned age group; regenerating backup codes |
 | [Connections and authorized apps](#connections-and-authorized-apps) | Settings' Activities & Authorizations: the connected accounts, each one's choices, unlinking it, linking a new one or a revoked one again in the browser; the authorized apps with what they may do, deauthorizing them | Domain and Mastodon connections, which ask for a domain or a server first; Contact Sync; an app's other authorizations |
+| [Server Boosts and gifts](#server-boosts-and-gifts) | Settings' Billing Settings: where each boost is, moving one to another server or putting an unused one on one, canceling one and keeping it again; the gifts bought with their links, making, copying and revoking links; redeeming a gift code typed by hand | Buying boosts, Nitro or gifts; the cancellation's billing date and its invoice preview; the gift styles |
 | [Mirroring](#mirroring-into-matrix) | | Planned and not started |
 
 Each area has a doc of its own: [voice](voice.md) and calls, [Go
@@ -272,6 +273,47 @@ Refresh or Retry), only for a Discord account.
   authorization's snowflake was made, and its `scopes` in the words of
   Discord's authorization page (`oauth::scope_wants`, the scope itself
   for one without). Deauthorize asks, then `DELETE /oauth2/tokens/{id}`.
+
+## Server Boosts and gifts
+
+Settings' Billing Settings group holds what Discord's client has as Server
+Boost and Gift Inventory (`backcord-discord/src/inventory.rs`,
+`discord_text/inventory.rs`, `application/inventory.rs`). Each list is
+read as its page shows (or with Retry), only for a Discord account.
+Nothing is bought here.
+
+- **Server Boost.** `GET /users/@me/guilds/premium/subscription-slots`:
+  each slot of the account's subscription, with the server its
+  `premium_guild_subscription` boosts (none, or one that `ended`, is an
+  unused boost), since the day that subscription's snowflake was made,
+  whether it's `canceled` (Pending Cancellation, with its `ends_at` when
+  Discord gives one) and its `cooldown_ends_at`. While the cooldown runs
+  the boost can't move, which its card says as Discord's countdown does.
+  Transfer Boost, or Select a Server for an unused one, lists the Discord
+  servers this account is in, but the one it boosts, eight at a time with
+  a search by name, then asks (the server it leaves and the one it goes
+  to, and the 7-day cooldown it starts) before `PUT
+  /guilds/{id}/premium/subscriptions` with
+  `user_premium_guild_subscription_slot_ids` moves it; the list is read
+  again after. Cancel Boost Subscription and Uncancel Boost Subscription
+  ask, then `POST .../subscription-slots/{id}/cancel` or `/uncancel`, whose
+  answer is the slot as changed. Discord's cancel dialog also shows the
+  billing period's end and an invoice preview, which come from billing
+  calls BACKCORD doesn't make.
+- **Gift Inventory.** `GET /users/@me/entitlements/gifts` (the gifts the
+  account may give, `consumed` ones left out) and `GET
+  /users/@me/entitlements/gift-codes` (the links it made), read together:
+  the gifts by SKU and subscription plan, named by the entitlement's
+  `sku` or, for Nitro's own SKUs, by Nitro's name, with the plan's
+  length and how many copies there are, and each link that's neither used
+  up nor expired: hidden, Copy (`https://discord.gift/{code}`), Revoke
+  (`DELETE /users/@me/entitlements/gift-codes/{code}`) and how many hours
+  it has left. Generate Link shows while a kind has more copies than
+  links, and `POST /users/@me/entitlements/gift-codes` with `sku_id` and
+  `subscription_plan_id` makes one.
+- **Redeem Codes.** A code typed by hand, or a gift link pasted, opens the
+  dialog a clicked gift link opens (`Action::OpenGiftCode`), which looks
+  it up and redeems it as that does, naming no channel.
 
 ## Account linking
 

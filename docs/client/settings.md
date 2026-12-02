@@ -4,7 +4,7 @@ Settings (`settings/`) is a card over the window dimmed by 70%, 72 px in
 from its
 edges and at most 1400 px wide, centred; on its left, on the chat's ground, the account with Edit Profile,
 a search that keeps the sections whose names hold it, the sections under
-User Settings, Experience, App Settings (Discord, Privacy & Safety, Game
+User Settings, Billing Settings (Server Boost and Gift Inventory), Experience, App Settings (Discord, Privacy & Safety, Game
 Activity and Activity Privacy only
 outside the preview), Extra Features and, last, Activities &
 Authorizations (which a search for its name finds whole), and which build
@@ -273,6 +273,40 @@ Disconnect and Deauthorize ask first in a dialog over the card (Unlink
 {name}, Deauthorize Application), which Escape, Cancel or a click outside
 closes; its error stays in it. Discord's protocol is in
 [Connections and authorized apps](../discord/README.md#connections-and-authorized-apps).
+
+## Billing Settings
+
+The group after User Settings (`pages/inventory.rs`) has Discord's Server
+Boost and Gift Inventory, which a search finds by their names or by Transfer
+Boost, Active Boosts, Redeem Codes and Gifts I Purchased. Each page reads
+its list as it shows (`AppState::inventory`), says Loading... until then,
+Something went wrong... with Retry when the read fails, and for an account
+with no Discord only "Link a Discord account to see this page." The
+preview has its own boosts and gifts, and says it can't change them.
+
+- Server Boost: Discord's words on boosting and its 7-day cooldown, what
+  the last change did (in the live colour); the unused boosts under "You
+  have N unused Boosts", each with Select a Server; then Active Boosts,
+  each card the server's icon and name (Unknown Server for one this
+  account isn't in), Since its day, Cooldown until a day with Discord's
+  countdown under it, or Pending Cancellation in red, with Transfer Boost
+  (greyed while the cooldown runs) and Cancel or Uncancel Boost
+  Subscription. Transfer Boost and Select a Server open a dialog over the
+  card with Search servers, which takes the keys, and up to eight of the
+  Discord servers whose names hold it, the boost's own left out; a click
+  asks before moving it (the current server and where it goes) or
+  putting it there, with the cooldown it starts. Cancel asks with Yes,
+  Cancel Boost, Uncancel with Yes, Uncancel Now. Escape, Cancel or a
+  click outside closes the dialog, except while Discord answers; its
+  error stays in it.
+- Gift Inventory: Redeem Codes, a field that takes a code or a gift link,
+  whose Redeem (or Enter) opens the gift's dialog as a clicked link does,
+  or says Invalid code entered; then Gifts I Purchased, each kind's card
+  with its name and length, its copies, each link hidden with Copy and
+  Revoke and when it expires, and Generate Link while there are more
+  copies than links. A refused link says why above the list.
+
+See [Server Boosts and gifts](../discord/README.md#server-boosts-and-gifts).
 
 ## Extra Features
 

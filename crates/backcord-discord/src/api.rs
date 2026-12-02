@@ -2083,6 +2083,64 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
+    /// This account's Server Boosts, used or not.
+    pub(crate) async fn boost_slots(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/guilds/premium/subscription-slots"))
+            .await
+    }
+
+    /// Puts the boosts `slots` on the server `guild`, moving them from
+    /// where they were; the server's boosts made come back.
+    pub(crate) async fn apply_boosts(&self, guild: &str, slots: &[&str]) -> Result<Value> {
+        let path = format!("/guilds/{}/premium/subscriptions", encode(guild));
+        let body = json!({"user_premium_guild_subscription_slot_ids": slots});
+        self.json(with_json(self.request(Method::PUT, &path), &body))
+            .await
+    }
+
+    /// Cancels the boost `slot` at the end of the billing period, or keeps
+    /// it again; the slot as changed comes back.
+    pub(crate) async fn cancel_boost_slot(&self, slot: &str, cancel: bool) -> Result<Value> {
+        let path = format!(
+            "/users/@me/guilds/premium/subscription-slots/{}/{}",
+            encode(slot),
+            if cancel { "cancel" } else { "uncancel" }
+        );
+        self.json(with_json(self.request(Method::POST, &path), &json!({})))
+            .await
+    }
+
+    /// The entitlements this account may give away.
+    pub(crate) async fn giftable_entitlements(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/entitlements/gifts"))
+            .await
+    }
+
+    /// The gift links this account made.
+    pub(crate) async fn gift_codes(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/entitlements/gift-codes"))
+            .await
+    }
+
+    /// Makes a gift link for one of the gifts of `sku` and `plan`.
+    pub(crate) async fn create_gift_code(&self, sku: &str, plan: Option<&str>) -> Result<Value> {
+        let mut body = json!({"sku_id": sku});
+        if let Some(plan) = plan {
+            body["subscription_plan_id"] = json!(plan);
+        }
+        self.json(with_json(
+            self.request(Method::POST, "/users/@me/entitlements/gift-codes"),
+            &body,
+        ))
+        .await
+    }
+
+    /// Revokes the gift link `code` this account made.
+    pub(crate) async fn revoke_gift_code(&self, code: &str) -> Result<()> {
+        let path = format!("/users/@me/entitlements/gift-codes/{}", encode(code));
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
     /// A token for the linked Spotify account `id`, which Discord renews.
     pub(crate) async fn spotify_access_token(&self, id: &str) -> Result<String> {
         let path = format!("/users/@me/connections/spotify/{}/access-token", encode(id));

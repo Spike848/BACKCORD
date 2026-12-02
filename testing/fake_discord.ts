@@ -399,11 +399,13 @@
 // Start BACKCORD with BACKCORD_DISCORD_TEST_UNLINKED=1 to link. POST
 // /auth/logout ends the session, and GET /_control/logouts counts them.
 // Alice's devices, username, email, phone, password and two-factor
-// authentication, her standing, her connections and authorized apps, and
-// stages with their controls (/_control/devices, /account-changes,
-// /account-state, /totp-code, /linked-state, /stage, /stage-audience,
+// authentication, her standing, her connections and authorized apps, her
+// Server Boosts and gifts, and stages with their controls
+// (/_control/devices, /account-changes, /account-state, /totp-code,
+// /linked-state, /boost-state, /gift-state, /stage, /stage-audience,
 // /stage-invite, /stage-changes), are described at "Account security",
-// "Connections and authorized apps" and "Stages" below.
+// "Connections and authorized apps", "Server Boosts and gifts" and "Stages"
+// below.
 // A gateway session whose connection drops resumes with op 6, getting the
 // events it missed; a close with 1000 or 1001 ends it instead. POST
 // /_control/gateway-reconnect sends op 7, and GET /_control/sessions counts
@@ -4175,6 +4177,102 @@ function accountLinks(req: Request, method: string, path: string): Promise<Respo
   return null;
 }
 
+// --- Server Boosts and gifts ---------------------------------------------------
+// GET /users/@me/guilds/premium/subscription-slots lists Alice's three
+// boosts: one on "Server" that can move, one unused, and one on "Server"
+// still on its cooldown. PUT /guilds/{id}/premium/subscriptions with
+// `user_premium_guild_subscription_slot_ids` puts them on a server she is
+// in, from wherever they were, and starts their 7-day cooldown; one on
+// cooldown is refused. POST .../subscription-slots/{id}/cancel and /uncancel
+// cancel one and keep it again. GET /users/@me/entitlements/gifts lists the
+// gifts she bought, two months of Nitro and a year of it, and GET
+// /users/@me/entitlements/gift-codes the links made for them, one to begin
+// with; POST makes another while she has a gift of that kind without one,
+// and DELETE .../gift-codes/{code} revokes one. GET /_control/boost-state
+// and /_control/gift-state say what's left.
+const BOOST_COOLDOWN = 7 * 86_400_000;
+const NITRO_SKU = "521847234246082599";
+const NITRO_MONTHLY = "511651880837840896";
+const NITRO_YEARLY = "511651885459963904";
+type BoostSlot = { id: string; subscription_id: string; canceled: boolean; cooldown_ends_at: string | null; premium_guild_subscription: Record<string, unknown> | null };
+let appliedBoosts = 0;
+function appliedBoost(guild: string) {
+  appliedBoosts += 1;
+  return { id: `15100000000000000${String(appliedBoosts).padStart(2, "0")}`, guild_id: guild, user_id: ALICE, ended: false, pause_ends_at: null };
+}
+const boostSlots: BoostSlot[] = [
+  { id: "1500000000000000001", subscription_id: "1500000000000000000", canceled: false, cooldown_ends_at: null, premium_guild_subscription: appliedBoost(GUILD) },
+  { id: "1500000000000000002", subscription_id: "1500000000000000000", canceled: false, cooldown_ends_at: null, premium_guild_subscription: null },
+  { id: "1500000000000000003", subscription_id: "1500000000000000000", canceled: false, cooldown_ends_at: new Date(Date.now() + BOOST_COOLDOWN).toISOString(), premium_guild_subscription: appliedBoost(GUILD) },
+];
+const giftable = (id: string, plan: string, interval: number) => ({
+  id, type: 6, sku_id: NITRO_SKU, application_id: "521842831262875670", user_id: ALICE, deleted: false, consumed: false,
+  starts_at: null, ends_at: null, promotion_id: null, gift_code_flags: 0,
+  subscription_plan: { id: plan, name: interval === 1 ? "Nitro Monthly" : "Nitro Yearly", interval, interval_count: 1, sku_id: NITRO_SKU },
+});
+const giftables = [giftable("1520000000000000001", NITRO_MONTHLY, 1), giftable("1520000000000000002", NITRO_MONTHLY, 1), giftable("1520000000000000003", NITRO_YEARLY, 2)];
+let madeGiftCodes = 0;
+function giftCode(plan: string) {
+  madeGiftCodes += 1;
+  return {
+    code: `AliceGiftLink${String(madeGiftCodes).padStart(4, "0")}`, sku_id: NITRO_SKU, application_id: "521842831262875670",
+    subscription_plan_id: plan, uses: 0, max_uses: 1, redeemed: false, flags: 0,
+    expires_at: new Date(Date.now() + 48 * 3_600_000).toISOString(),
+  };
+}
+let giftCodes = [giftCode(NITRO_MONTHLY)];
+
+function inventory(req: Request, method: string, path: string): Promise<Response | null> | Response | null {
+  let found: RegExpMatchArray | null;
+  if (method === "GET" && path === "/users/@me/guilds/premium/subscription-slots") return json(boostSlots);
+  if (method === "POST" && (found = path.match(/^\/users\/@me\/guilds\/premium\/subscription-slots\/(\d+)\/(cancel|uncancel)$/))) {
+    const slot = boostSlots.find((one) => one.id === found![1]);
+    if (!slot) return notFound("Unknown Premium Guild Subscription Slot", 10000);
+    slot.canceled = found[2] === "cancel";
+    return json(slot);
+  }
+  if (method === "PUT" && (found = path.match(/^\/guilds\/(\d+)\/premium\/subscriptions$/))) {
+    const guild = found[1]!;
+    if (guild !== GUILD && !fillers.some((filler) => filler.id === guild)) return notFound("Unknown Guild", 10004);
+    return (async () => {
+      const sent: any = await req.json().catch(() => ({}));
+      const ids: string[] = Array.isArray(sent.user_premium_guild_subscription_slot_ids) ? sent.user_premium_guild_subscription_slot_ids.map(String) : [];
+      const slots = ids.map((id) => boostSlots.find((one) => one.id === id));
+      if (!ids.length || slots.some((slot) => !slot)) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      if (slots.some((slot) => slot!.cooldown_ends_at && Date.parse(slot!.cooldown_ends_at) > Date.now())) {
+        return json({ message: "This Boost is on cooldown", code: 50035 }, 400);
+      }
+      const applied = slots.map((slot) => {
+        slot!.premium_guild_subscription = appliedBoost(guild);
+        slot!.cooldown_ends_at = new Date(Date.now() + BOOST_COOLDOWN).toISOString();
+        return slot!.premium_guild_subscription;
+      });
+      return json(applied);
+    })();
+  }
+  if (method === "GET" && path === "/users/@me/entitlements/gifts") return json(giftables);
+  if (path === "/users/@me/entitlements/gift-codes" && method === "GET") return json(giftCodes);
+  if (path === "/users/@me/entitlements/gift-codes" && method === "POST") {
+    return (async () => {
+      const sent: any = await req.json().catch(() => ({}));
+      const plan = String(sent.subscription_plan_id ?? "");
+      const copies = giftables.filter((one) => one.sku_id === String(sent.sku_id) && one.subscription_plan.id === plan).length;
+      const links = giftCodes.filter((one) => one.subscription_plan_id === plan).length;
+      if (links >= copies) return json({ message: "You have no gift of that kind left to give.", code: 50035 }, 400);
+      const made = giftCode(plan);
+      giftCodes.push(made);
+      dispatch("GIFT_CODE_CREATE", made);
+      return json(made);
+    })();
+  }
+  if (method === "DELETE" && (found = path.match(/^\/users\/@me\/entitlements\/gift-codes\/([\w-]+)$/))) {
+    if (!giftCodes.some((one) => one.code === found![1])) return notFound("Unknown Gift Code", 10038);
+    giftCodes = giftCodes.filter((one) => one.code !== found![1]);
+    return empty();
+  }
+  return null;
+}
+
 // --- Stages -------------------------------------------------------------------
 // "Town Hall", a stage channel, joins "Server" after POST /_control/stage,
 // with CHANNEL_CREATE, so the rest of the fixture stays as it is. Joining it
@@ -6966,6 +7064,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   if (security) return security;
   const links = await accountLinks(req, method, path);
   if (links) return links;
+  const bought = await inventory(req, method, path);
+  if (bought) return bought;
   const staged = await stages(req, method, path);
   if (staged) return staged;
   if (method === "POST" && path === "/mfa/finish") {
@@ -10663,7 +10763,7 @@ const GENERIC_CONTROLS = new Set([
   "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds",
-  "devices", "account-changes", "account-state", "totp-code", "linked-state", "remote-logins",
+  "devices", "account-changes", "account-state", "totp-code", "linked-state", "boost-state", "gift-state", "remote-logins",
 ]);
 
 /** A status's emoji as the env gives it, Unicode or `<:name:id>`, as Discord sends it. */
@@ -11368,6 +11468,8 @@ const server = Bun.serve<SocketData>({
     if (path === "/_control/devices") return Response.json(authSessions.map((session) => session.id_hash));
     if (path === "/_control/account-changes") return Response.json(accountChanges);
     if (path === "/_control/linked-state") return Response.json({ connections, tokens: oauthTokens.map((token) => token.id) });
+    if (path === "/_control/boost-state") return Response.json(boostSlots);
+    if (path === "/_control/gift-state") return Response.json(giftCodes.map((one) => one.code));
     if (path === "/_control/account-state") return Response.json({ ...accountState, keys: securityKeys.map((found) => found.id) });
     if (path === "/_control/totp-code") return new Response(totpCode(url.searchParams.get("secret") ?? "") ?? "");
     if (path === "/_control/voice-identifies") return Response.json(voiceIdentifies);
