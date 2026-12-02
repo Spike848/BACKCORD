@@ -31,9 +31,8 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.7.5
+## Novità della 1.7.6
 
-**Dopo la 1.7.5**
 - **Volume nel player audio**: i file audio nei messaggi hanno il pulsante del volume come su Discord (clic per silenziare, passa sopra per il cursore); il volume resta anche dopo il riavvio.
 - **Video di YouTube, TikTok e Instagram dentro BACKCORD**, come su Discord: premi play sull'anteprima e il video parte nel messaggio con il player del sito (controlli, volume, schermo intero), senza programmi esterni. Su Windows; si spegne in Funzioni aggiuntive → "Riproduci i video nei messaggi" e allora si aprono nel browser.
 - **Luce neon sfumata**: il bagliore di chi parla nei riquadri della chiamata ora sfuma piano, senza tagli netti ai bordi o sui riquadri vicini.
@@ -42,6 +41,8 @@ cifrata.
 - **"Imposta uno stato del canale"** sotto il canale vocale in cui sei, se hai il permesso: clic per scriverlo (Invio salva, Esc annulla).
 - **Luci di chi parla nei colori del profilo** (Temi → Bagliore e movimento, spento di base): il cerchio e il bordo verdi di chi parla, nella lista della vocale e nei riquadri della chiamata, e il tuo cerchio in basso a sinistra mentre parli, prendono la sfumatura o la tinta unita del profilo, con luce neon.
 - **Auto-bump** in Funzioni aggiuntive (spento di base): manda /bump di DISBOARD da solo ogni 2 ore nel canale scelto con il suo ID. Attenzione: automatizzare comandi da un account utente va contro le regole di Discord e DISBOARD.
+
+## Novità della 1.7.5
 
 **Voce e video**
 - **Più scorciatoie globali**, come su Discord:
