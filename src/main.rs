@@ -41,6 +41,8 @@ mod tray;
 #[cfg(feature = "desktop")]
 mod update;
 #[cfg(all(windows, feature = "desktop"))]
+mod web_video;
+#[cfg(all(windows, feature = "desktop"))]
 mod window_corners;
 #[cfg(all(windows, feature = "desktop"))]
 mod window_place;

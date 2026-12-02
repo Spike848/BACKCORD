@@ -90,8 +90,6 @@ const SAVE_EVERY: Duration = Duration::from_secs(20);
 const MAX_SAVE_BYTES: usize = 100 * 1024 * 1024;
 /// The largest video that plays, past Discord's 500 MB limit for Nitro.
 const MAX_VIDEO_BYTES: u64 = 1024 * 1024 * 1024;
-/// The largest YouTube video file played: hours of it, as yt-dlp picks.
-const MAX_YOUTUBE_BYTES: u64 = 4 << 30;
 /// The largest voice message or sound file that plays in place, kept
 /// whole in memory while it does: a song of a few minutes, even lossless.
 const MAX_VOICE_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
@@ -183,8 +181,6 @@ pub(crate) enum Wake {
     /// Time to put changed channels on disk.
     Save,
     Video(crate::playback::Wake),
-    /// yt-dlp found a YouTube video's file, or why not.
-    YouTube(Result<String, &'static str>),
     VoiceMessage(Option<crate::voice_message::Report>),
 }
 
@@ -206,9 +202,6 @@ pub(crate) struct Chat {
     /// How loud the last video played, and whether muted: the next plays
     /// the same.
     video_sound: (f32, bool),
-    /// The YouTube video yt-dlp looks for the file of, to play in place of
-    /// `video`.
-    youtube: Option<Finding>,
     /// The voice message playing, or paused, in the open channel or the
     /// thread beside it.
     voice_message: Option<crate::voice_message::Player>,
@@ -261,7 +254,6 @@ impl Chat {
             },
             video: None,
             video_sound: (1.0, false),
-            youtube: None,
             voice_message: None,
             _auto_bump: auto_bump,
         }))
@@ -292,10 +284,8 @@ impl Chat {
                 width,
                 height,
                 speakers,
-                youtube,
             } => {
-                let video = self.fresh_video(room, item, index);
-                self.play_video(video, (width, height), speakers, youtube, events);
+                self.play_video(room, item, index, (width, height), speakers, events);
                 return;
             }
             Command::Video(VideoCommand::Stop) => {
@@ -380,8 +370,7 @@ impl Chat {
     }
 
     fn stop_video(&mut self, events: &UnboundedSender<Event>) {
-        let finding = self.youtube.take().is_some();
-        if self.video.take().is_some() || finding {
+        if self.video.take().is_some() {
             let _ = events.send(Event::Video(None));
         }
     }
@@ -464,9 +453,19 @@ impl Chat {
         self.voice_message = Some(player);
     }
 
-    /// A video about to play, loading, as loud as the last played.
-    fn fresh_video(&self, room: String, item: String, index: usize) -> Video {
-        Video {
+    /// Plays an attachment's video in place of its poster, as it downloads,
+    /// in place of any other.
+    fn play_video(
+        &mut self,
+        room: String,
+        item: String,
+        index: usize,
+        frame: (u32, u32),
+        speakers: Option<String>,
+        events: &UnboundedSender<Event>,
+    ) {
+        self.video = None;
+        let mut video = Video {
             room,
             item,
             index,
@@ -480,29 +479,11 @@ impl Chat {
             muted: self.video_sound.1,
             volume: self.video_sound.0,
             error: None,
-        }
-    }
-
-    /// Plays an attachment's video in place of its poster, as it downloads,
-    /// in place of any other; a YouTube card's once yt-dlp finds its file.
-    fn play_video(
-        &mut self,
-        mut video: Video,
-        frame: (u32, u32),
-        speakers: Option<String>,
-        youtube: Option<crate::youtube::YouTube>,
-        events: &UnboundedSender<Event>,
-    ) {
-        self.video = None;
-        self.youtube = None;
-        if let Some(youtube) = youtube {
-            self.find_youtube(video, frame, speakers, youtube, events);
-            return;
-        }
+        };
         let found = self
             .channels
             .shown_mut(&video.room)
-            .and_then(|channel| channel.attachment(&video.item, video.index))
+            .and_then(|channel| channel.attachment(&video.item, index))
             .and_then(|attachment| Some((attachment.video_url.clone()?, attachment.size)));
         let Some((url, size)) = found else {
             video.loading = false;
@@ -510,99 +491,21 @@ impl Chat {
             let _ = events.send(Event::Video(Some(video)));
             return;
         };
+        let directory = backcord_discord::cache::videos()
+            .unwrap_or_else(|| std::env::temp_dir().join("backcord-videos"));
         let discord = self.discord.clone();
         let fetch = move |from, to| {
             let (discord, url) = (discord.clone(), url.clone());
             async move { discord.download_part(&url, from, to, MAX_VIDEO_BYTES).await }
         };
-        let playback = crate::playback::Playback::start(
+        match crate::playback::Playback::start(
             video.clone(),
-            &videos(),
+            &directory,
             size,
             frame,
             speakers,
             fetch,
-        );
-        self.started(video, playback, events);
-    }
-
-    /// Asks yt-dlp for a YouTube video's file, which plays once it's found
-    /// ([`Self::youtube_found`]). Without yt-dlp, the video says how to
-    /// get it.
-    fn find_youtube(
-        &mut self,
-        mut video: Video,
-        frame: (u32, u32),
-        speakers: Option<String>,
-        youtube: crate::youtube::YouTube,
-        events: &UnboundedSender<Event>,
-    ) {
-        let Some(program) = crate::youtube::program() else {
-            video.loading = false;
-            video.error = Some(crate::youtube::MISSING.into());
-            let _ = events.send(Event::Video(Some(video)));
-            return;
-        };
-        let _ = events.send(Event::Video(Some(video.clone())));
-        let start_ms = youtube.start_ms;
-        let task = tokio::spawn(async move { crate::youtube::resolve(&program, &youtube).await });
-        self.youtube = Some(Finding {
-            video,
-            frame,
-            speakers,
-            start_ms,
-            task: AbortOnDrop(task),
-        });
-    }
-
-    /// Plays the YouTube video yt-dlp found the file of, from the time its
-    /// link gave, or says why it can't.
-    fn youtube_found(
-        &mut self,
-        finding: Finding,
-        found: Result<String, &'static str>,
-        events: &UnboundedSender<Event>,
-    ) {
-        let Finding {
-            mut video,
-            frame,
-            speakers,
-            start_ms,
-            ..
-        } = finding;
-        let web = match found {
-            Ok(url) => backcord_discord::web::Web::new().map(|web| (web, Arc::<str>::from(url))),
-            Err(why) => {
-                video.loading = false;
-                video.error = Some(why.into());
-                let _ = events.send(Event::Video(Some(video)));
-                return;
-            }
-        };
-        let playback = web.and_then(|(web, url)| {
-            let fetch = move |from, to| {
-                let (web, url) = (web.clone(), url.clone());
-                async move { web.download_part(&url, from, to, MAX_YOUTUBE_BYTES).await }
-            };
-            crate::playback::Playback::start(video.clone(), &videos(), None, frame, speakers, fetch)
-        });
-        let playback = playback.map(|mut playback| {
-            if start_ms > 0 {
-                playback.start_at(start_ms);
-            }
-            playback
-        });
-        self.started(video, playback, events);
-    }
-
-    /// Keeps a video that started playing, or says it couldn't.
-    fn started(
-        &mut self,
-        mut video: Video,
-        playback: anyhow::Result<crate::playback::Playback>,
-        events: &UnboundedSender<Event>,
-    ) {
-        match playback {
+        ) {
             Ok(playback) => {
                 let _ = events.send(Event::Video(Some(playback.video.clone())));
                 self.video = Some(playback);
@@ -624,7 +527,6 @@ impl Chat {
             Some(finished) = self.finished.recv() => Wake::Finished(finished),
             _ = self.saving.tick() => Wake::Save,
             wake = next_video(&mut self.video) => Wake::Video(wake),
-            found = next_youtube(&mut self.youtube) => Wake::YouTube(found),
             report = next_voice_message(&mut self.voice_message) => Wake::VoiceMessage(report),
         }
     }
@@ -684,11 +586,6 @@ impl Chat {
                     let _ = events.send(Event::Video(Some(playback.video.clone())));
                 }
             }
-            Wake::YouTube(found) => {
-                if let Some(finding) = self.youtube.take() {
-                    self.youtube_found(finding, found, events);
-                }
-            }
             Wake::VoiceMessage(report) => {
                 if let Some(player) = &mut self.voice_message {
                     let gone = report.is_none();
@@ -707,39 +604,6 @@ impl Chat {
 }
 
 /// What the playing video next does, or never without one.
-/// A YouTube video whose file yt-dlp is looking for, and how it's to play.
-struct Finding {
-    video: Video,
-    frame: (u32, u32),
-    speakers: Option<String>,
-    start_ms: u64,
-    task: AbortOnDrop<Result<String, &'static str>>,
-}
-
-/// A task that stops when it's dropped, and with it yt-dlp.
-struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
-
-impl<T> Drop for AbortOnDrop<T> {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
-async fn next_youtube(finding: &mut Option<Finding>) -> Result<String, &'static str> {
-    match finding {
-        Some(finding) => (&mut finding.task.0)
-            .await
-            .unwrap_or(Err(crate::youtube::FAILED)),
-        None => std::future::pending().await,
-    }
-}
-
-/// Where videos download to while they play.
-fn videos() -> std::path::PathBuf {
-    backcord_discord::cache::videos()
-        .unwrap_or_else(|| std::env::temp_dir().join("backcord-videos"))
-}
-
 async fn next_video(video: &mut Option<crate::playback::Playback>) -> crate::playback::Wake {
     match video {
         Some(playback) => playback.wait().await,

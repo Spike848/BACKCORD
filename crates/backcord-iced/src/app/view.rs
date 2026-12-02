@@ -394,7 +394,15 @@ impl App {
                 down: arrow(crate::pictures::Icon::ChevronDown),
             },
         );
-        self.frame_layers(content)
+        // Round the title bar's too, whose place moves the content's.
+        crate::web_video::host(
+            self.frame_layers(content),
+            self.playback.web.is_some(),
+            // Over the window: the web view, a window of its own over
+            // BACKCORD's, would show through it.
+            self.layers().any(super::layers::Layer::floats) || self.format.is_some(),
+            self.device_scale(),
+        )
     }
 
     /// The window's content under the title bar, when BACKCORD draws one,

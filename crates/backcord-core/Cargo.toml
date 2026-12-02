@@ -75,7 +75,7 @@ x264-src = { path = "../../vendor/x264-src", optional = true }
 # Go Live's hardware encoders, FFmpeg's, built from source; see native/hwenc.c.
 ffmpeg-src = { path = "../../vendor/ffmpeg-src", optional = true }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["process"] }
+tokio.workspace = true
 # The composer's spellcheck reads Hunspell's dictionaries where the system
 # has no spell checker of its own (`spelling.rs`).
 spellbook = "0.4"

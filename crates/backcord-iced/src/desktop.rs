@@ -338,6 +338,44 @@ pub trait Desktop: Send + Sync {
     /// the window lost the focus (none), which lets the keys go: these run
     /// keybinds while nothing else hears the key, in other apps or here.
     fn window_key(&self, _scancode: Option<u32>, _pressed: bool) {}
+    /// Whether a card's video can play in the window, in a web view of the
+    /// desktop's ([`Desktop::open_web_video`]); else its page opens in the
+    /// browser.
+    fn web_videos(&self) -> bool {
+        false
+    }
+    /// Opens `page` in a web view inside `window`, hidden until placed,
+    /// letting go of any other: whether it opened.
+    fn open_web_video(&self, _window: &dyn iced::window::Window, _page: WebPage) -> bool {
+        false
+    }
+    /// Puts the web view at `place`, or hides it (none).
+    fn place_web_video(&self, _place: Option<WebPlace>) {}
+    /// Lets the web view go.
+    fn close_web_video(&self) {}
+}
+
+/// What a card's video's web view opens: the page holding its player
+/// (`backcord_core::web_video`), the folder the web view keeps its data in
+/// (its cache, apart from the browser's), and what opens the links it
+/// doesn't follow itself in the browser.
+pub struct WebPage {
+    pub html: String,
+    pub folder: PathBuf,
+    pub open: fn(&str),
+}
+
+/// Where a card's video's web view goes, in the window's pixels from the
+/// top left of its content: its whole place, and of that the part shown
+/// (x, y, width, height from the place's corner), as the list it's in
+/// shows part of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebPlace {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub shown: [i32; 4],
 }
 
 /// See [`Desktop::paste_reader`].

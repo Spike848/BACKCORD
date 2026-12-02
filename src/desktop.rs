@@ -389,6 +389,40 @@ impl backcord_iced::Desktop for Shell {
     fn updates(&self) -> Option<&dyn backcord_iced::Updates> {
         Some(self)
     }
+
+    /// WebView2 on Windows; elsewhere the page opens in the browser, as
+    /// no web view comes with BACKCORD there.
+    fn web_videos(&self) -> bool {
+        cfg!(windows)
+    }
+
+    fn open_web_video(
+        &self,
+        window: &dyn backcord_iced::Window,
+        page: backcord_iced::WebPage,
+    ) -> bool {
+        #[cfg(windows)]
+        {
+            crate::web_video::open(window, page)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (window, page);
+            false
+        }
+    }
+
+    fn place_web_video(&self, place: Option<backcord_iced::WebPlace>) {
+        #[cfg(windows)]
+        crate::web_video::place(place);
+        #[cfg(not(windows))]
+        let _ = place;
+    }
+
+    fn close_web_video(&self) {
+        #[cfg(windows)]
+        crate::web_video::close();
+    }
 }
 
 /// The window's Win32 handle.

@@ -55,8 +55,6 @@ pub struct Playback {
     /// Where a screen BACKCORD shares takes the video's sound, as sharing
     /// starts and stops ([`crate::stream_media`]).
     media: tokio::sync::watch::Receiver<Option<std::path::PathBuf>>,
-    /// Where it moves to once its file opens, as a link's start time asks.
-    start_ms: Option<u64>,
     _file: tempfile::TempPath,
 }
 
@@ -131,14 +129,8 @@ impl Playback {
             needs,
             download,
             media,
-            start_ms: None,
             _file: path,
         })
-    }
-
-    /// Moves it `ms` in once its file opens, as a YouTube link's `t=` asks.
-    pub fn start_at(&mut self, ms: u64) {
-        self.start_ms = Some(ms);
     }
 
     /// Waits for the worker or the download. Cancel safe.
@@ -179,13 +171,6 @@ impl Playback {
                 self.video.duration_ms = duration_ms;
                 self.video.size = Some((width, height));
                 self.video.sound = sound;
-                if let Some(ms) = self
-                    .start_ms
-                    .take()
-                    .filter(|ms| duration_ms.is_none_or(|duration| *ms < duration))
-                {
-                    self.command(VideoCommand::Seek(ms));
-                }
             }
             Wake::Report(Some(Report::Finished)) => {
                 self.video.playing = false;

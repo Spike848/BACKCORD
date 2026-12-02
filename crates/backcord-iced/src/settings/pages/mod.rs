@@ -26,7 +26,7 @@ pub use discord::blocked_pictures;
 mod extras;
 pub use extras::{
     AUTO_STATUS_FIELD, Extra, auto_bump, auto_delete, auto_voice_status, custom_activity,
-    emulate_platform, fake_nitro, relationship_notifier, yt_dlp,
+    emulate_platform, fake_nitro, relationship_notifier,
 };
 mod clips;
 pub use clips::ClipsEvent;
@@ -147,9 +147,6 @@ pub enum Pref {
     /// Auto-bump turned on or off, and its channel's id written.
     AutoBump(bool),
     AutoBumpChannel(String),
-    /// YouTube videos playing in their cards, and where yt-dlp is.
-    YouTubePlayer(bool),
-    YtDlp(String),
     /// Auto Voice Status turned on or off, and its status written.
     AutoVoiceStatus(bool),
     AutoVoiceStatusText(String),
@@ -163,6 +160,8 @@ pub enum Pref {
     CustomActivityKind(u8),
     CustomActivityTimes(u8),
     MessageLinkPreviews(bool),
+    /// Play videos in messages turned on or off.
+    WebVideos(bool),
     RelationshipNotifier(bool),
     /// One of Relationship Notifier's removals, by its place in its dialog.
     RelationshipKind(usize, bool),
@@ -690,15 +689,6 @@ impl Settings {
                 crate::settings::auto_bump(prefs);
                 cx.keep("auto_bump_channel", text);
             }
-            Pref::YouTubePlayer(on) => {
-                prefs.youtube_player = Some(on);
-                cx.keep("youtube_player", on);
-            }
-            Pref::YtDlp(text) => {
-                prefs.yt_dlp = Some(text.clone());
-                crate::settings::yt_dlp(prefs);
-                cx.keep("yt_dlp", text);
-            }
             Pref::AutoVoiceStatus(on) => {
                 prefs.auto_voice_status = Some(on);
                 let wanted = crate::settings::auto_voice_status(prefs);
@@ -765,6 +755,10 @@ impl Settings {
                 prefs.message_link_previews = Some(on);
                 cx.dispatch(backcord_core::application::Action::HideMessageLinks(!on));
                 cx.keep("message_link_previews", on);
+            }
+            Pref::WebVideos(on) => {
+                prefs.web_videos = Some(on);
+                cx.keep("web_videos", on);
             }
             Pref::RelationshipNotifier(on) => {
                 prefs.relationship_notifier = Some(on);

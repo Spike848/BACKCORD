@@ -416,12 +416,9 @@ fn a_video_links_poster_opens_the_videos_page() {
     );
 }
 
-#[test]
-fn a_youtube_cards_poster_plays_the_video_in_place() {
-    use crate::app::Message;
-    let (mut app, _folder) = preview();
-    signed_in(&mut app);
-    let page = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+/// The open room holding Sam's message with a card of `page`'s video,
+/// whose 200 px poster is uncovered; the poster's middle.
+fn a_video_card(app: &mut crate::app::App, page: &str, body: &str) -> iced::Point {
     let mut poster = picture_at("hqdefault.jpg", 200, Placement::Embed(0), true);
     poster.image = false;
     poster.preview = Some(Arc::new(Picture {
@@ -431,9 +428,9 @@ fn a_youtube_cards_poster_plays_the_video_in_place() {
         ..Default::default()
     }));
     only(
-        &mut app,
+        app,
         ChatMessage {
-            body: "Look https://youtu.be/dQw4w9WgXcQ?t=42".into(),
+            body: body.into(),
             embeds: vec![backcord_core::chat::Embed {
                 provider: "YouTube".into(),
                 title: "A video".into(),
@@ -445,9 +442,19 @@ fn a_youtube_cards_poster_plays_the_video_in_place() {
             ..Default::default()
         },
     );
-    let at = bounds_of(&app, "SPOILER").center();
-    let uncovered = clicked(&app, at, iced::mouse::Button::Left);
-    apply(&mut app, uncovered);
+    let at = bounds_of(app, "SPOILER").center();
+    let uncovered = clicked(app, at, iced::mouse::Button::Left);
+    apply(app, uncovered);
+    at
+}
+
+#[test]
+fn a_youtube_cards_video_plays_in_its_place_until_its_room_is_left() {
+    use crate::app::Message;
+    crate::web_video::TEST_WEB_VIEW.set(true);
+    let (mut app, _folder) = preview();
+    let page = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+    let at = a_video_card(&mut app, page, "Look https://youtu.be/dQw4w9WgXcQ?t=42");
     let pressed = clicked(&app, at, iced::mouse::Button::Left);
     assert!(
         !pressed
@@ -455,45 +462,68 @@ fn a_youtube_cards_poster_plays_the_video_in_place() {
             .any(|message| matches!(message, Message::Link(..))),
         "it doesn't open the browser"
     );
-    app.client.sent.clear();
     apply(&mut app, pressed);
-    assert!(
-        app.client.sent.iter().any(|command| matches!(
-            command,
-            backcord_core::chat::Command::PlayVideo { index: 0, youtube: Some(youtube), .. }
-                if youtube.id == "dQw4w9WgXcQ" && youtube.start_ms == 42_000
-        )),
-        "it plays in place, from the link's time"
+    let playing = app.playback.web.clone().expect("it plays");
+    assert_eq!((playing.item.as_str(), playing.index), ("i0", 0));
+    assert_eq!(
+        playing.video.player(),
+        "https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&start=42",
+        "from the time the message's link gives"
     );
-    // Without yt-dlp, it says how to get it.
-    change(&mut app, |state| {
-        state.video = Some(backcord_core::chat::Video {
-            room: String::new(),
-            item: "i0".into(),
-            index: 0,
-            frames: None,
-            duration_ms: None,
-            size: None,
-            loading: false,
-            playing: false,
-            ended: false,
-            sound: false,
-            muted: false,
-            volume: 1.0,
-            error: Some(backcord_core::youtube::MISSING.into()),
-        });
-    });
-    assert!(shows(&app, backcord_core::youtube::MISSING));
-    // Turned off, it opens the video's page as before.
-    app.layout.prefs.youtube_player = Some(false);
-    change(&mut app, |state| state.video = None);
-    let opened = clicked(&app, at, iced::mouse::Button::Left);
+    // Its place is the player's now: a press there plays nothing again.
+    let again = clicked(&app, at, iced::mouse::Button::Left);
     assert!(
-        opened
+        !again
             .iter()
-            .any(|message| matches!(message, Message::Link(link, _) if link == page)),
-        "its page"
+            .any(|message| matches!(message, Message::WebVideo(_) | Message::Link(..)))
     );
+    // A message's own video playing lets it go: one plays at a time.
+    let _ = app.update(Message::Clip(crate::playback::Clip::Play(
+        "i0".into(),
+        0,
+        iced::Size::new(200.0, 200.0),
+    )));
+    assert!(app.playback.web.is_none(), "another video took its place");
+    apply(
+        &mut app,
+        vec![Message::WebVideo(crate::web_video::Event::Play(
+            "i0".into(),
+            0,
+        ))],
+    );
+    assert!(app.playback.web.is_some());
+    // Another room: it goes.
+    change(&mut app, |state| state.selected = Some("elsewhere".into()));
+    let _ = app.update(Message::Nothing);
+    assert!(app.playback.web.is_none(), "leaving its room lets it go");
+    crate::web_video::TEST_WEB_VIEW.set(false);
+}
+
+#[test]
+fn a_cards_video_opens_its_page_without_a_web_view_or_turned_off() {
+    use crate::app::Message;
+    let (mut app, _folder) = preview();
+    let page = "https://www.tiktok.com/@someone/video/7311111111111111111";
+    let at = a_video_card(&mut app, page, "Look");
+    let opens = |app: &crate::app::App| {
+        clicked(app, at, iced::mouse::Button::Left)
+            .iter()
+            .any(|message| matches!(message, Message::Link(link, _) if link == page))
+    };
+    assert!(opens(&app), "no web view here: its page");
+    crate::web_video::TEST_WEB_VIEW.set(true);
+    assert!(!opens(&app), "with one, it plays");
+    app.layout.prefs.web_videos = Some(false);
+    assert!(opens(&app), "turned off: its page");
+    crate::web_video::TEST_WEB_VIEW.set(false);
+}
+
+#[test]
+fn play_videos_in_messages_is_on_unless_turned_off() {
+    let mut prefs = crate::layout::Prefs::default();
+    assert!(crate::web_video::enabled(&prefs));
+    prefs.web_videos = Some(false);
+    assert!(!crate::web_video::enabled(&prefs));
 }
 
 /// The open room holding Sam's message "Look" with a 200 px picture,
