@@ -670,6 +670,7 @@ impl App {
                 let mut cx = crate::ctx::cx!(self);
                 crate::permissions::update(event, &mut cx)
             }
+            Message::ModView(event) => crate::mod_view::update(self, event),
             Message::Badges(event) => {
                 let mut cx = crate::ctx::cx!(self);
                 crate::badge_directory::update(event, &mut cx)

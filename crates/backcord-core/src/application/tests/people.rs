@@ -518,3 +518,81 @@ fn prune_counts_then_prunes() {
     assert!(page.prune.is_none());
     assert_eq!(page.notice.as_deref(), Some("Pruned 2 members"));
 }
+
+#[test]
+fn mod_view_opens_for_moderators_and_shows_what_discord_found() {
+    use crate::chat::{ModViewMessage, ModViewMessages};
+    let mut app = discord_server();
+    // Alice's Mods kick and manage roles; her own, or without either, none.
+    assert!(app.offers_mod_view(SERVER, "500"));
+    assert!(!app.offers_mod_view(SERVER, "1"));
+    assert!(!granting(permission::SEND_MESSAGES).offers_mod_view(SERVER, "500"));
+
+    let open = app.dispatch(Action::OpenModView {
+        place: SERVER.into(),
+        user: "500".into(),
+    });
+    assert!(matches!(
+        &open[..],
+        [Effect::Backend(Command::Discord(DiscordCommand::ModView { server, user }))]
+            if server == SERVER && user == "500"
+    ));
+    let shown = app.state.mod_view.as_ref().unwrap();
+    assert_eq!(
+        (&shown.member, &shown.messages),
+        (&Fetched::Loading, &Fetched::Loading)
+    );
+    // What she may do to them, as their menu offers it.
+    assert_eq!(
+        app.mod_view_actions(),
+        [MenuChoice::Message, MenuChoice::Kick, MenuChoice::CopyId]
+    );
+    let held = app.mod_permissions(SERVER, "1");
+    assert_eq!(held.elevated.len(), 2);
+    assert!(held.elevated.contains(&"Manage Roles"));
+    assert!(held.all > 2);
+    assert_eq!(
+        app.mod_permissions(SERVER, "500").elevated,
+        Vec::<&str>::new()
+    );
+
+    // An answer about someone else is dropped.
+    let messages = ModViewMessages {
+        total: 3,
+        recent: vec![ModViewMessage {
+            room: "discord:10:11".into(),
+            item: "e:7".into(),
+            body: "hi".into(),
+            ..ModViewMessage::default()
+        }],
+    };
+    app.apply(Event::ModViewLoaded {
+        server: SERVER.into(),
+        user: "600".into(),
+        member: Ok(Some(member(600, 1))),
+        messages: Ok(messages),
+    });
+    assert_eq!(
+        app.state.mod_view.as_ref().unwrap().member,
+        Fetched::Loading
+    );
+    let mut timed_out = member(500, 1);
+    timed_out.timed_out_until = crate::clock::now_ms() + 60_000;
+    app.apply(Event::ModViewLoaded {
+        server: SERVER.into(),
+        user: "500".into(),
+        member: Ok(Some(timed_out)),
+        messages: Err("no".into()),
+    });
+    let shown = app.state.mod_view.as_ref().unwrap();
+    assert_eq!(
+        shown.member.found().unwrap().as_ref().unwrap().person.id,
+        "500"
+    );
+    assert_eq!(shown.messages, Fetched::Failed("no".into()));
+    // Their timeout, which only the search told of, counts.
+    assert!(app.timed_out_until(SERVER, "500").is_some());
+
+    app.dispatch(Action::CloseModView);
+    assert!(app.state.mod_view.is_none());
+}

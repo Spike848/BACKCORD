@@ -132,6 +132,8 @@ pub enum Message {
     Reactions(crate::reactions::Event),
     /// Something done in Permissions Viewer's window.
     Permissions(crate::permissions::Event),
+    /// Something done in Mod View's window.
+    ModView(crate::mod_view::Event),
     /// Something done in the badge directory a profile's badge opens.
     Badges(crate::badge_directory::Event),
     /// Something done in Export Chat's dialog.

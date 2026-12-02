@@ -894,6 +894,7 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         MenuChoice::ServerNickname
         | MenuChoice::Roles
         | MenuChoice::Permissions
+        | MenuChoice::ModView
         | MenuChoice::MoveTo
         | MenuChoice::ExportChat => 4,
         MenuChoice::Apps => 10,
@@ -976,7 +977,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::FollowVoice => Icon::Headphones,
         C::Mention => Icon::AtSign,
         C::ServerNickname | C::EditChannel | C::EditServerProfile => Icon::Pencil,
-        C::Roles => Icon::Shield,
+        C::Roles | C::ModView => Icon::Shield,
         C::Permissions | C::MyPermissions => Icon::Lock,
         C::Timeout | C::RemoveTimeout => Icon::Clock,
         C::Kick => Icon::UserX,
@@ -1049,6 +1050,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::ServerNickname => backcord_iced_kit::i18n::tr("Change nickname"),
         MenuChoice::Roles => backcord_iced_kit::i18n::tr("Roles"),
         MenuChoice::Permissions => backcord_iced_kit::i18n::tr("Permissions"),
+        MenuChoice::ModView => backcord_iced_kit::i18n::tr("Open in Mod View"),
         MenuChoice::MyPermissions => backcord_iced_kit::i18n::tr("My Permissions"),
         MenuChoice::RemoveTimeout => backcord_iced_kit::i18n::tr("Remove timeout"),
         MenuChoice::Timeout => backcord_iced_kit::i18n::tr("Time out"),

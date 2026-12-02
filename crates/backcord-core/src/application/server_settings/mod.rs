@@ -260,15 +260,10 @@ impl Application {
             ]);
         }
         // Discord's People.
-        let moderates = [
-            Permission::ManageServer,
-            Permission::Ban,
-            Permission::Kick,
-            Permission::Moderate,
-            Permission::ManageRoles,
-            Permission::ManageNicknames,
-        ];
-        if moderates.into_iter().any(|bit| self.may(server, bit)) {
+        if crate::application::mod_view::MODERATES
+            .into_iter()
+            .any(|bit| self.may(server, bit))
+        {
             sections.push(SettingsSection::Members);
         }
         // Member Applications, which Discord's client shows beside Members

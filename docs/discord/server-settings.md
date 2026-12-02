@@ -390,9 +390,44 @@ shows; Prune, while some would, sends `POST /guilds/{id}/prune` with
 to administrators (`PRUNE_REQUIRES_ADMIN`) refuses otherwise, in
 Discord's words.
 
-Left out, as with the rest of the plan's: the mod view, the count
+Left out, as with the rest of the plan's: the count
 of members who joined since the page opened, a custom date range and the
 invite-code search in Join Method, and Show Members In Channel List.
+
+## Mod View
+
+Open in Mod View, in a server member's menu and their profile's More,
+opens Discord's Mod View on them for those who moderate the server: who
+hold Manage Server, Kick, Ban or Time Out Members, Manage Roles or
+Manage Nicknames, as Members asks; never on oneself. It asks, as Discord's
+client does, `POST /guilds/{id}/members-search` for them alone
+(`and_query.user_id` their id, `limit` 1, waiting while Discord indexes
+as Members does) and `GET /guilds/{id}/messages/search` with their
+`author_id`, the newest first, both at once.
+
+It shows, in Discord's words: Account, with Discord Join Date (from their
+id) and Server Join Date, each a date and how long ago, and Join Method as
+Members words it, "Hidden" without Manage Server, or "User is no longer
+a member of this server." when the search doesn't find them; Signals,
+those Discord gives (timed out with the time left, Unusual DM Activity,
+suspected spam, a quarantined name); their roles, "No Roles" for none,
+each with an X taking it away and Add Role opening a menu of those to
+give, where this account may (the same calls as their menu's Roles);
+Mod Permissions, the elevated permissions their roles give them in the
+server (those Discord's two-factor rule covers), "No Mod Permissions"
+for none, and All with how many they hold, which opens
+[Permissions Viewer](servers.md#permissions-viewer) on them; and Server
+Activity, how many messages the search found and the ten newest, each
+with its channel and time, which jump to it. While a channel of the
+server is open, its Messages and Links buttons put `from:` their id (and
+`has:link`) in the search box and search. Along its foot are what their
+menu offers there: Message, Change Nickname with Reset Nickname (which
+sends an empty `nick`), Timeout or Remove Timeout, Kick and Ban, each
+asking first as the menu does, and Copy ID. Their roles, permissions and
+timeout are read as it's drawn, so a change shows at once; what the
+searches found is asked for once, as it opens. Discord's Moderator
+Action Log tab, Passed Verification Level and Agreed to Rules, and the
+media count aren't shown.
 
 ## Member Applications
 

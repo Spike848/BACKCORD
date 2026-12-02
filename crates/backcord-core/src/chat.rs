@@ -4644,6 +4644,13 @@ pub enum DiscordCommand {
         server: String,
         query: MembersQuery,
     },
+    /// What Mod View shows of a member of a Discord server, by its server
+    /// id: how Discord's member search finds them, and their newest
+    /// messages there; [`Event::ModViewLoaded`] follows.
+    ModView {
+        server: String,
+        user: String,
+    },
     /// Do something to several members at once, as Members' selection
     /// does; [`Event::MembersBulkDone`] follows.
     MembersBulk {
@@ -5811,6 +5818,27 @@ pub enum JoinMethod {
     LinkedChannel,
 }
 
+/// A member's messages in a server, as Mod View's Server Activity shows
+/// them: how many Discord's search finds, and the newest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModViewMessages {
+    pub total: u32,
+    pub recent: Vec<ModViewMessage>,
+}
+
+/// One of them, with only what its row shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModViewMessage {
+    /// Its channel's room id, and its item there to jump to.
+    pub room: String,
+    pub item: String,
+    pub body: String,
+    /// When it was sent, as the timeline words it.
+    pub time: String,
+    /// How many files it has.
+    pub files: usize,
+}
+
 /// A server's custom emoji, as Emoji lists it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerEmoji {
@@ -6828,6 +6856,15 @@ pub enum Event {
     MembersIndexing {
         server: String,
         query: MembersQuery,
+    },
+    /// What [`DiscordCommand::ModView`] found of a member: them as the
+    /// member search lists them (none when it doesn't find them), and their
+    /// newest messages in the server; or why not.
+    ModViewLoaded {
+        server: String,
+        user: String,
+        member: Result<Option<ListedMember>, String>,
+        messages: Result<ModViewMessages, String>,
     },
     /// How many of [`DiscordCommand::MembersBulk`]'s members Discord took
     /// it for, and how many it refused.

@@ -153,7 +153,8 @@ fn choice_fold(choice: MenuChoice, kind: &str) -> Fold {
         | C::SelfDeafen
         | C::MoveTo
         | C::FollowVoice => Fold::Voice,
-        C::Timeout
+        C::ModView
+        | C::Timeout
         | C::RemoveTimeout
         | C::Kick
         | C::Ban

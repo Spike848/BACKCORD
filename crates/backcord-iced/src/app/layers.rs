@@ -57,6 +57,9 @@ pub enum Layer {
     /// Permissions Viewer's window, over a server's settings it may open
     /// from.
     Permissions,
+    /// Mod View's window, over the settings' Members it may open from;
+    /// its Add Role menu, Permissions Viewer and its dialogs go over it.
+    ModView,
     Settings,
     ServerSettings,
     ChannelSettings,
@@ -93,7 +96,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 52] = [
+const LAYERS: [Layer; 53] = [
     Layer::Inbox,
     Layer::Mfa,
     Layer::ConfirmDelete,
@@ -118,6 +121,7 @@ const LAYERS: [Layer; 52] = [
     Layer::HeaderPopover,
     Layer::ProfileEditor,
     Layer::Permissions,
+    Layer::ModView,
     Layer::Settings,
     Layer::ServerSettings,
     Layer::ChannelSettings,
@@ -226,6 +230,7 @@ impl Layer {
                 | Layer::HeaderPopover
                 | Layer::ProfileEditor
                 | Layer::Permissions
+                | Layer::ModView
                 | Layer::Settings
                 | Layer::ServerSettings
                 | Layer::ChannelSettings
@@ -353,6 +358,7 @@ impl App {
             Layer::HeaderPopover => crate::header_popovers::popover_open(self),
             Layer::ProfileEditor => self.editor_open(),
             Layer::Permissions => state.permissions.is_some(),
+            Layer::ModView => state.mod_view.is_some(),
             Layer::Badges => state.badges.is_some(),
             Layer::Settings => self.win.settings.is_open(),
             Layer::ServerSettings => self.server_screen.is_open(),
@@ -704,6 +710,12 @@ impl App {
                 let mut cx = crate::ctx::cx!(self);
                 crate::permissions::update(crate::permissions::Event::Close, &mut cx)
             }
+            // Its Add Role menu goes first.
+            Layer::ModView if self.win.menu.is_some() => {
+                self.win.menu = None;
+                Task::none()
+            }
+            Layer::ModView => crate::mod_view::update(self, crate::mod_view::Event::Close),
             Layer::Badges => {
                 let mut cx = crate::ctx::cx!(self);
                 crate::badge_directory::update(crate::badge_directory::Event::Close, &mut cx)

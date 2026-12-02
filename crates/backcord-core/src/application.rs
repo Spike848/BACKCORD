@@ -50,6 +50,7 @@ mod membership;
 mod message_asks;
 mod messages;
 mod mfa;
+mod mod_view;
 mod new_post;
 mod notification_settings;
 mod oauth;
@@ -112,6 +113,7 @@ pub use members::{member_server, with_clubs};
 pub use membership::{GuideDialog, MembershipDialog, MembershipStep};
 pub use message_asks::{Asked, FilePreview, MessageAsk, file_preview_key};
 pub use mfa::MfaPrompt;
+pub use mod_view::{Fetched, ModPermissions, ModView};
 pub use new_post::{NewPost, POST_TAGS, POST_TITLE_LIMIT};
 pub use new_server::{
     NewServerAction, NewServerDialog, NewServerStep, SERVER_NAME_LIMIT, SERVER_TEMPLATES,
@@ -1048,6 +1050,8 @@ pub struct AppState {
     pub role: Option<RoleView>,
     /// Permissions Viewer's window, while it's open.
     pub permissions: Option<PermissionsView>,
+    /// Mod View, while it's open.
+    pub mod_view: Option<ModView>,
     /// The badge directory a profile's badge opened, while it's open.
     pub badges: Option<BadgeDirectory>,
     /// Changes when selecting a room, including selecting the same room to retry opening it.
@@ -3157,6 +3161,13 @@ pub enum Action {
     /// Permissions Viewer: show who may do what, and why, or stop.
     ShowPermissions(PermissionsOf),
     ClosePermissions,
+    /// Mod View: Discord's panel on a member of the server a place is in,
+    /// for its moderators, or stop.
+    OpenModView {
+        place: String,
+        user: String,
+    },
+    CloseModView,
     /// A badge on a profile clicked: Discord's badge directory opens at it.
     ShowBadgeDirectory(BadgesOpen),
     /// Another badge chosen in the directory, by its place in its list.
@@ -5709,6 +5720,11 @@ impl Application {
                 self.state.permissions = None;
                 vec![]
             }
+            Action::OpenModView { place, user } => self.open_mod_view(place, user),
+            Action::CloseModView => {
+                self.state.mod_view = None;
+                vec![]
+            }
             Action::ShowBadgeDirectory(open) => self.open_badge_directory(open),
             Action::PickBadge(at) => {
                 self.pick_badge(at);
@@ -6220,6 +6236,12 @@ impl Application {
                 result,
             } => return self.members_found(server, query, result),
             Event::MembersIndexing { server, query } => self.members_indexing(server, query),
+            Event::ModViewLoaded {
+                server,
+                user,
+                member,
+                messages,
+            } => self.mod_view_loaded(server, user, member, messages),
             Event::MembersBulkDone {
                 server,
                 action,

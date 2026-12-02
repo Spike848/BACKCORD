@@ -557,6 +557,7 @@ mod header;
 mod link_dialogs;
 mod media;
 mod menus;
+mod mod_view;
 mod navigation;
 mod people;
 mod permissions;
