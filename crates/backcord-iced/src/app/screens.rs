@@ -239,6 +239,11 @@ impl App {
                 task
             }
             Event::Editor(event) => self.editor_event(event),
+            // In the open channel's server, whose profile it is.
+            Event::AddRole(user) => match self.client.state().selected.clone() {
+                Some(place) => crate::mod_view::add_role_menu(self, &place, user),
+                None => Task::none(),
+            },
             event => {
                 let mut cx = cx!(self);
                 self.profiles.update(event, &mut cx)

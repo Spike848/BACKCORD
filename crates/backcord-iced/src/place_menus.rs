@@ -893,6 +893,9 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         MenuChoice::CopyLink
         | MenuChoice::CopyId
         | MenuChoice::ViewAvatar
+        | MenuChoice::CopyProfileLink
+        | MenuChoice::CopyAvatarLink
+        | MenuChoice::CopyBannerLink
         | MenuChoice::ViewIcon
         | MenuChoice::ViewBanner
         | MenuChoice::MyPermissions
@@ -996,6 +999,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::CopyLink => Icon::Copy,
         C::CopyId => Icon::Id,
         C::ViewAvatar | C::ViewIcon | C::ViewBanner => Icon::Image,
+        C::CopyProfileLink | C::CopyAvatarLink | C::CopyBannerLink => Icon::Link,
         C::FollowVoice => Icon::Headphones,
         C::Mention => Icon::AtSign,
         C::ServerNickname | C::EditChannel | C::EditServerProfile => Icon::Pencil,
@@ -1070,6 +1074,9 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::CopyLink => backcord_iced_kit::i18n::tr("Copy link"),
         MenuChoice::CopyId => backcord_iced_kit::i18n::tr("Copy ID"),
         MenuChoice::ViewAvatar => backcord_iced_kit::i18n::tr("View Avatar"),
+        MenuChoice::CopyProfileLink => backcord_iced_kit::i18n::tr("Copy Profile Link"),
+        MenuChoice::CopyAvatarLink => backcord_iced_kit::i18n::tr("Copy Avatar Image Link"),
+        MenuChoice::CopyBannerLink => backcord_iced_kit::i18n::tr("Copy Banner Image Link"),
         MenuChoice::FollowVoice => backcord_iced_kit::i18n::tr("Follow"),
         MenuChoice::ViewIcon => backcord_iced_kit::i18n::tr("View Icon"),
         MenuChoice::ViewBanner => backcord_iced_kit::i18n::tr("View Banner"),

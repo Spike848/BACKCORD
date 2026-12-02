@@ -748,6 +748,9 @@ impl Application {
                 return vec![];
             }
             if let Some(server) = server {
+                if let MemberChange::Role { role, add } = &change {
+                    self.show_role_change(&place, &user, role, *add);
+                }
                 return vec![Effect::Backend(Command::Discord(DiscordCommand::Member {
                     server,
                     user,
@@ -757,6 +760,64 @@ impl Application {
         }
         let _ = (place, user, change);
         vec![]
+    }
+
+    /// The open profile of `user`, opened in `place`'s server, shows a
+    /// role given or taken at once, in its place among the server's
+    /// roles, as Discord's popout does; it was Discord's when it came.
+    #[cfg(feature = "discord")]
+    fn show_role_change(&mut self, place: &str, user: &str, role: &str, add: bool) {
+        let server = |place: &str| {
+            self.discord_place(place)
+                .map(|(server, _, _)| server.id.clone())
+        };
+        let here = self.state.selected.as_deref().and_then(server);
+        if here.is_none() || here != server(place) {
+            return;
+        }
+        let Some(view) = self
+            .state
+            .profile
+            .as_ref()
+            .filter(|view| view.profile.id == user)
+        else {
+            return;
+        };
+        let held = view.profile.roles.iter().any(|kept| kept.id == role);
+        if held == add {
+            return;
+        }
+        // Highest first, as the profile lists them.
+        let order = if add {
+            self.server_roles(place)
+        } else {
+            Vec::new()
+        };
+        let Some(view) = self.state.profile.as_mut().map(Arc::make_mut) else {
+            return;
+        };
+        let roles = &mut view.profile.roles;
+        if !add {
+            roles.retain(|kept| kept.id != role);
+            return;
+        }
+        let rank = |id: &str| order.iter().position(|known| known.id == id);
+        let Some(at) = rank(role) else {
+            return;
+        };
+        let given = &order[at];
+        let index = roles
+            .iter()
+            .position(|kept| rank(&kept.id).is_none_or(|other| other > at))
+            .unwrap_or(roles.len());
+        roles.insert(
+            index,
+            crate::chat::ProfileRole {
+                id: given.id.clone(),
+                name: given.name.clone(),
+                color: given.color.filter(|colour| *colour != 0),
+            },
+        );
     }
 }
 

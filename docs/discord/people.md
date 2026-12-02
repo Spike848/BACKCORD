@@ -528,7 +528,11 @@ as the client's, `03:05` and `01:02:03`.
 The More button of a card, a full profile and a DM's profile panel opens
 the person's menu, as a right click on them does: a member's in a server, a
 DM's in their DM, and elsewhere Message, the friend request, Block, or
-Unblock for someone blocked, and Copy ID. One's own profile has no Block, as
+Unblock for someone blocked, and Copy ID. A Discord user's menu, there
+and from a right click, also offers Discord's Copy Profile Link
+(`https://discord.com/users/{id}`), Copy Avatar Image Link and, once their
+profile has come with a banner, Copy Banner Image Link, each picture at the
+largest Discord's CDN gives (`?size=4096`, a GIF for a moving one). One's own profile has no Block, as
 in Discord. What opens over a card or full profile, such as the note's
 dialog, a mutual server's card or a masked link's question, gives the
 keyboard back as it closes, so Escape closes the profile again. Block asks
@@ -540,6 +544,23 @@ as Discord does, and neither a profile nor a DM's header offers a friend
 request to someone blocked. When Discord refuses, the card
 keeps what the member list knew and says so. A linked profile with nobody in
 a list to show first opens with the id as its name while that fetch runs.
+
+A profile opened in a server where this account has Manage Roles, once
+Discord's answer says they're a member there, gives and takes roles as
+Discord's popout does: under the pointer a role this account may take away
+(below its highest role, not managed by an integration) shows an X in its
+dot, which sends `DELETE /guilds/{id}/members/{user}/roles/{role}`, and a
+"+" after the roles opens a menu of those it may give, each sent with
+`PUT` on the same path. The card shows the change at once, the role in its
+place among the server's; GUILD_MEMBER_UPDATE follows from Discord, and a
+refusal shows Discord's reason as the menu's Roles do. The person's voice
+channel shows on the card, the docked panel and the full profile's side
+as Phoenix's does, from the voice states BACKCORD already keeps (only
+channels and calls this account can see): "In voice", "In a call" for a
+DM's or a group's, or "In a stage", the server's icon, the channel and the
+first three there, and Join Voice, Join Call or Join Stage; while this
+account is in it, Open Voice, Open Call or Open Stage shows it. Someone live
+has the stream's card in its place on the card and the panel.
 
 A profile with a theme, Nitro's two colours, is drawn in them as Discord
 draws it: the card, the full profile's panel, the account's card and the

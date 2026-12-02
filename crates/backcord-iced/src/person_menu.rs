@@ -99,6 +99,11 @@ pub fn open_person_menu(
     {
         choices.push(MenuChoice::ViewAvatar);
     }
+    choices.extend(
+        copy_links(state, user)
+            .into_iter()
+            .map(|(choice, _)| choice),
+    );
     if offers_follow(app, user) {
         choices.push(MenuChoice::FollowVoice);
     }
@@ -171,6 +176,40 @@ pub fn open_person_menu(
     // Its Apps follow the permissions as they are now.
     app.client.dispatch(Action::AskAppCommands);
     Task::batch([operation::focus(NOBODY), app.sync()])
+}
+
+/// What a Discord user's menu offers to copy, with the link each copies,
+/// as Discord's: their profile's link, their avatar's picture, and their
+/// banner's once their profile has come with one; pictures at the largest
+/// Discord's CDN gives.
+pub(crate) fn copy_links(state: &AppState, user: &str) -> Vec<(MenuChoice, String)> {
+    if state.discord_user.is_none() || user.is_empty() || !user.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Vec::new();
+    }
+    let profile = [&state.profile, &state.panel_profile]
+        .into_iter()
+        .flatten()
+        .map(|view| &view.profile)
+        .find(|profile| profile.id == user);
+    let avatar = state
+        .person(user)
+        .and_then(|person| person.avatar)
+        .or_else(|| profile.and_then(|profile| profile.avatar.clone()));
+    let banner = profile.and_then(|profile| profile.banner.clone());
+    let mut links = vec![(
+        MenuChoice::CopyProfileLink,
+        format!("https://discord.com/users/{user}"),
+    )];
+    for (choice, picture) in [
+        (MenuChoice::CopyAvatarLink, avatar),
+        (MenuChoice::CopyBannerLink, banner),
+    ] {
+        if let Some(picture) = picture.filter(|url| url.starts_with("https://")) {
+            links.push((choice, crate::icon_viewer::original_url(&picture)));
+        }
+    }
+    links
 }
 
 /// Whether each of the voice rows someone's menu offers is ticked, in the
@@ -332,6 +371,12 @@ pub fn choose_person(
         }
         MenuChoice::CopyLink => return iced::clipboard::write(network_link(&user)),
         MenuChoice::CopyId => return iced::clipboard::write(network_id(&user).to_owned()),
+        MenuChoice::CopyProfileLink | MenuChoice::CopyAvatarLink | MenuChoice::CopyBannerLink => {
+            return copy_links(state, &user)
+                .into_iter()
+                .find(|(offered, _)| *offered == choice)
+                .map_or_else(Task::none, |(_, link)| iced::clipboard::write(link));
+        }
         MenuChoice::ViewAvatar => {
             let Some(url) = app
                 .client
@@ -858,6 +903,9 @@ pub(crate) fn acts(choice: MenuChoice) -> bool {
             | MenuChoice::ModView
             | MenuChoice::CopyLink
             | MenuChoice::CopyId
+            | MenuChoice::CopyProfileLink
+            | MenuChoice::CopyAvatarLink
+            | MenuChoice::CopyBannerLink
             | MenuChoice::DisableVideo
     )
 }
@@ -987,7 +1035,10 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         MenuChoice::ModView => 23,
         MenuChoice::CopyId => 100,
         MenuChoice::CopyLink => 99,
-        MenuChoice::ViewAvatar => 98,
+        MenuChoice::CopyBannerLink => 98,
+        MenuChoice::CopyAvatarLink => 97,
+        MenuChoice::CopyProfileLink => 96,
+        MenuChoice::ViewAvatar => 95,
         _ => 50,
     }
 }

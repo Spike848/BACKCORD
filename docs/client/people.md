@@ -32,7 +32,9 @@ member list, the DMs, and the lists still to come build on it.
   menu (`person_menu.rs`), built from the core's `person_choices`:
   Profile, Mention, Message, Call, Add Note,
   the friend and block choices, Mute, Open in Mod View, Timeout, Kick
-  and Ban by name, Pin,
+  and Ban by name, Pin, for a Discord user Copy Profile Link, Copy Avatar
+  Image Link and (once their profile has come with a banner) Copy Banner
+  Image Link (`person_menu::copy_links`),
   and Copy ID, each row with its icon (`place_menus::icon`, one for a
   choice in every menu that offers it). Roles, Invite to server, Mute and Apps open submenus built
   as the menu opens: the server's roles this account may give or take
@@ -91,14 +93,23 @@ member list, the DMs, and the lists still to come build on it.
   112 px high, its name in 24 px black capitals, its dates in 12 px, and a
   box with how it's unlocked, Get Nitro, and its tiers four to a row with a
   lock on those not reached;
-  [people](../discord/people.md#the-badge-directory)), the activities with their times (on the
+  [people](../discord/people.md#the-badge-directory)), a stream's card for someone live, else for someone in a voice channel or
+  call Phoenix's card of it (`body::voice_card`, also on the full profile's
+  side): "In voice", "In a call" or "In a stage", where it is with the first
+  three there, and Join Voice, Join Call or Join Stage, or inside it Open
+  Voice, Open Call or Open Stage, which goes there; the activities with their times (on the
   floating card each with Discord's more menu: View All Activity opens the
   full profile on Activity, and one's own game's Manage Privacy opens Game
   Activity's settings), the mutual line
   (which opens the full profile on its tab; in the docked card with no
   mutual friend it leads with the first three mutual servers' icons, 16 px
   and overlapping, then the servers' count), the bio cut to three lines
-  with View full bio, the roles, and a box that messages them. The bio
+  with View full bio, the roles, and a box that messages them. Where this
+  account has Manage Roles in the open channel's server and Discord's profile
+  says they're a member, a role it may take away shows an X in its dot under
+  the pointer (Remove Role), and a "+" after the roles (Add Role) opens a menu
+  of those it may give (`mod_view::add_role_menu`, as Mod View's Add Role);
+  the core shows the change on the profile at once (`show_role_change`). The bio
   selects as a message's text does, its links, emoji and formatting kept,
   on the card, the full profile, the DM's panel and one's own card from
   the account panel: its pieces are in the timeline's selection, each

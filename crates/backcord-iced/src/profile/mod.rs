@@ -141,6 +141,11 @@ pub enum Event {
     /// Clickable Roles: a role's chip pressed, by its id: the card of who
     /// holds it, at the press.
     Role(String),
+    /// The roles' "+", by whose profile it is: a menu of the roles this
+    /// account may give them. A role's X, by their id and the role's: it
+    /// takes the role away.
+    AddRole(String),
+    RemoveRole(String, String),
     Bubble(bool),
     /// The status's bubble clicked: the message box replies to it, as
     /// Discord's Reply to status.
@@ -486,7 +491,18 @@ impl Profiles {
                 application,
                 at,
             }),
+            // The profile is of the open channel's server.
+            Event::RemoveRole(user, role) => {
+                if let Some(place) = cx.state().selected.clone() {
+                    cx.dispatch(Action::ChangeMember {
+                        place,
+                        user,
+                        change: chat::MemberChange::Role { role, add: false },
+                    });
+                }
+            }
             Event::ActivityMenu(_)
+            | Event::AddRole(_)
             | Event::CopyMenu(_)
             | Event::BioMenu(_)
             | Event::ActivityPrivacy
