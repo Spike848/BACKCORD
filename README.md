@@ -53,6 +53,16 @@ cifrata.
 - **Ruoli dal profilo**: "+" per dare un ruolo e X per toglierlo, se hai il permesso.
 - **Il vocale nel profilo**: il profilo dice in che vocale, chiamata o Stage è la persona, con Entra o Apri.
 - **Copia i link del profilo**: link al profilo, all'avatar e al banner dal menu della persona.
+- **Messaggi più completi**: le bozze restano anche dopo il riavvio; gli orari `<t:...>` mostrano la data completa e si aggiornano da soli; passando sull'ora di un messaggio vedi giorno e ora; icone di autore e piè di pagina negli embed; i comandi citati (/help) si cliccano.
+- **Immagini e video**: più immagini si dispongono a mosaico come su Discord; il lettore video ha velocità e salti di 10 secondi, si mette in pausa quando riduci la finestra e spiega perché un video non parte.
+- **Scrittura**: barra di avanzamento mentre i file salgono, "Cancellare il messaggio?" prima di un comando, spiegazione di cosa è disattivato nel canale, Inoltra che mostra in grigio dove non si può e trova anche amici senza DM, "Condividi con chi ti segue" nei canali annunci, e il dado con /roll-dice.
+- **Attività**: la scheda dell'attività in chat, i volti di chi partecipa sotto il canale vocale, l'invito a un'attività e messaggi chiari quando non si può usare.
+- **Stage**: avviso a @everyone all'avvio, Stage "In diretta" nella lista canali con Ascolta, ricerca nel pubblico e richieste in attesa, etichette su chi chiede di parlare, invito agli amici, distintivo da moderatore, benvenuto la prima volta e limite del video.
+- **Eventi**: Aggiungi al calendario (Google, Yahoo, .ics), modifica o annulla una sola data di un evento ricorrente, invito agli amici, creazione in tre passi con anteprima e conferme come Discord.
+- **Soundboard e vocale**: reazioni emoji in chiamata, "Entra senza suono d'ingresso", da dove viene un suono, suggeriti sincronizzati con gli altri dispositivi, carica e modifica suoni direttamente dalla chiamata.
+- **Notifiche di Windows**: Rispondi e Rifiuta sulla chiamata, "Segna come letto", "Silenzia 1 ora", una sola notifica per chat che sparisce quando leggi, avviso di messaggio non inviato, "X ha iniziato a giocare a Y" (spento di base).
+- **Finestra e account**: notifiche dentro l'app, Modalità Concentrazione, Modalità gioco, icona del tray per muto e cuffie mute, uscita dalla chiamata se resti solo, "Entra come" negli inviti con più account, avvio con --account.
+- **App esterne**: "Apri nell'app" dal sito di Discord, app come Streamkit, Stream Deck e OBS (con la tua autorizzazione) e inviti dei giochi dal Rich Presence.
 
 ## Novità della 1.7.6
 
