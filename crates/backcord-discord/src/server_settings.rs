@@ -29,6 +29,60 @@ pub fn parse_profile(guild: &str, profile: &Value) -> ServerProfile {
     }
 }
 
+/// A server's Server Tag, as its settings' page shows it, from `GET
+/// /guilds/{id}/profile`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerTag {
+    /// Its letters, 2 to 4, or none while it has no tag.
+    pub tag: Option<String>,
+    /// Discord's badge type, 0 for the sword.
+    pub badge: u8,
+    /// The badge's two colours, as `#rrggbb`.
+    pub primary: Option<String>,
+    pub secondary: Option<String>,
+    /// The address of the badge's picture, as Discord drew it.
+    pub badge_url: Option<String>,
+}
+
+/// A server's tag from its profile.
+pub fn parse_tag(guild: &str, profile: &Value) -> ServerTag {
+    let text = |key: &str| {
+        profile[key]
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    ServerTag {
+        tag: text("tag"),
+        badge: profile["badge"]
+            .as_u64()
+            .map_or(0, |badge| u8::try_from(badge).unwrap_or(0)),
+        primary: text("badge_color_primary"),
+        secondary: text("badge_color_secondary"),
+        badge_url: profile["badge_hash"]
+            .as_str()
+            .map(|hash| ready::guild_tag_badge(guild, hash)),
+    }
+}
+
+/// A server's Custom Invite Link, from `GET /guilds/{id}/vanity-url`: its
+/// code, if set, and how many have joined by it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Vanity {
+    pub code: Option<String>,
+    pub uses: u64,
+}
+
+pub fn parse_vanity(answer: &Value) -> Vanity {
+    Vanity {
+        code: answer["code"]
+            .as_str()
+            .filter(|code| !code.is_empty())
+            .map(str::to_owned),
+        uses: answer["uses"].as_u64().unwrap_or_default(),
+    }
+}
+
 /// What a server's Engagement and Boost Perks pages show, from `GET
 /// /guilds/{id}` or a GUILD_UPDATE.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,6 +129,8 @@ pub struct GuildSettings {
     pub rules_channel: Option<String>,
     pub updates_channel: Option<String>,
     pub locale: String,
+    /// Its Custom Invite Link's code, from `vanity_url_code`.
+    pub vanity_code: Option<String>,
 }
 
 impl GuildSettings {
@@ -126,6 +182,7 @@ pub fn parse_guild(guild: &Value) -> GuildSettings {
         rules_channel: text("rules_channel_id"),
         updates_channel: text("public_updates_channel_id"),
         locale: text("preferred_locale").unwrap_or_else(|| "en-US".to_owned()),
+        vanity_code: text("vanity_url_code").filter(|code| !code.is_empty()),
     }
 }
 
@@ -543,6 +600,29 @@ pub fn parse_roles(roles: &Value) -> Vec<Role> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_servers_tag_and_custom_invite_link_read_as_discord_sends_them() {
+        let tag = parse_tag(
+            "9",
+            &json!({"tag": "BUG", "badge": 6, "badge_color_primary": "#32a070",
+                    "badge_color_secondary": "#57b59e", "badge_hash": "abc"}),
+        );
+        assert_eq!(tag.tag.as_deref(), Some("BUG"));
+        assert_eq!(tag.badge, 6);
+        assert_eq!(tag.primary.as_deref(), Some("#32a070"));
+        assert!(
+            tag.badge_url
+                .unwrap()
+                .ends_with("/clan-badges/9/abc.png?size=32")
+        );
+        assert_eq!(parse_tag("9", &json!({"tag": null})), ServerTag::default());
+        let vanity = parse_vanity(&json!({"code": "crew", "uses": 12}));
+        assert_eq!((vanity.code.as_deref(), vanity.uses), (Some("crew"), 12));
+        assert_eq!(parse_vanity(&json!({"code": null, "uses": 0})).code, None);
+        let guild = parse_guild(&json!({"id": "9", "vanity_url_code": "crew"}));
+        assert_eq!(guild.vanity_code.as_deref(), Some("crew"));
+    }
 
     #[test]
     fn a_roles_requirements_come_in_their_groups() {

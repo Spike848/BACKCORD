@@ -163,6 +163,11 @@ Blocked user	Utente bloccato
 Board	Bacheca
 Boost Goal	Obiettivo boost
 Boost Perks	Vantaggi dei boost
+INVITE URL	URL D'INVITO
+1 use	1 utilizzo
+{} uses	{} utilizzi
+Remove Custom Invite Link	Rimuovi link d'invito personalizzato
+Custom Invite Links can only contain letters, numbers, or dashes.	I link d'invito personalizzati possono contenere solo lettere, numeri o trattini.
 Browse	Sfoglia
 Browse Channels	Sfoglia i canali
 By making a channel private, only select members and roles will be able to view this channel.	Rendendo privato un canale, solo i membri e i ruoli selezionati potranno vederlo.
@@ -949,6 +954,69 @@ Server Ban List	Elenco dei ban del server
 Server Members	Membri del server
 Server Profile	Profilo del server
 Server Tag	Tag del server
+Create a tag that your server members can display next to their name! Anyone outside your server can view your Server Profile through the Server Tag, and if applications are enabled, they can apply to join.	Crea un tag che i membri del tuo server possono mostrare accanto al loro nome! Chiunque al di fuori del tuo server può vedere il tuo Profilo del server tramite il Tag del server e, se le candidature sono attive, può candidarsi per entrare.
+Enable Server Tag	Attiva il tag del server
+CHOOSE NAME	SCEGLI IL NOME
+CHOOSE BADGE	SCEGLI LO STEMMA
+CHOOSE COLOR	SCEGLI IL COLORE
+You may use max 4 characters, alphabet and numbers.	Puoi usare al massimo 4 caratteri, lettere e numeri.
+Primary color: {}, secondary color: {}	Colore primario: {}, colore secondario: {}
+Sword badge	Stemma spada
+Water drop badge	Stemma goccia
+Skull badge	Stemma teschio
+Toadstool badge	Stemma fungo velenoso
+Moon badge	Stemma luna
+Lightning badge	Stemma fulmine
+Leaf badge	Stemma foglia
+Heart badge	Stemma cuore
+Fire badge	Stemma fuoco
+Compass badge	Stemma bussola
+Bunny badge	Stemma coniglietto
+Dog badge	Stemma cane
+Frog badge	Stemma rana
+Goat badge	Stemma capra
+Cat badge	Stemma gatto
+Diamond badge	Stemma diamante
+Crown badge	Stemma corona
+Trophy badge	Stemma trofeo
+Money bag badge	Stemma sacco di soldi
+Dollar sign badge	Stemma simbolo del dollaro
+Clover badge	Stemma trifoglio
+Blossom badge	Stemma fiore di ciliegio
+Potted plant badge	Stemma pianta in vaso
+Maple leaf badge	Stemma foglia d'acero
+Wilted flower badge	Stemma fiore appassito
+Butterfly badge	Stemma farfalla
+Snail badge	Stemma lumaca
+Caterpillar badge	Stemma bruco
+Spider badge	Stemma ragno
+Bee badge	Stemma ape
+Hot pink	Rosa acceso
+Light pink	Rosa chiaro
+Bright orange	Arancione brillante
+Peach	Pesca
+Golden yellow	Giallo oro
+Light yellow	Giallo chiaro
+Teal	Verde acqua
+Mint green	Verde menta
+Blue teal	Blu petrolio
+Light blue	Azzurro
+Purple	Viola
+Lavender	Lavanda
+Violet	Violetto
+Mauve	Malva
+Deep purple	Viola scuro
+Orchid	Orchidea
+Red	Rosso
+Salmon	Salmone
+Brown	Marrone
+Tan	Beige
+Olive green	Verde oliva
+Gray	Grigio
+Burgundy	Bordeaux
+Rose	Rosa antico
+Dark gray	Grigio scuro
+Light gray	Grigio chiaro
 Server deafen	Disattiva audio per il server
 Server Deafened	Audio disattivato dal server
 Server mute	Silenzia per il server

@@ -174,6 +174,7 @@ pub use server_settings::{
     CommunityInput, CommunityPage, EnableForm, EnableTick, LOCALES, NEW_CHANNEL, OnboardingPage,
     PromptFlag, TEMPLATE_DESCRIPTION_LIMIT, TEMPLATE_NAME_LIMIT, TemplatePage, WelcomePage,
 };
+pub use server_settings::{TAG_PALETTES, TagPage};
 pub use slash::{CommandDraft, CommandRow, OptionDraft};
 pub use stage::{CallStage, STAGE_TOPIC_LIMIT, StageInput, StageRole, StageState, TopicEditor};
 pub use stickers::{FREQUENT_STICKERS, ServerStickers, StickerPicker, StickerPicture, StickerUse};
@@ -3599,6 +3600,9 @@ fn pictures_on_screen<'a>(
         .chain(state.server_settings.iter().flat_map(|settings| {
             let (first, second) = match &settings.page {
                 Some(server_settings::Page::Profile(page)) => (page.original.icon.as_deref(), None),
+                Some(server_settings::Page::ServerTag(page)) => {
+                    (page.original.badge_url.as_deref(), None)
+                }
                 Some(server_settings::Page::BoostPerks(page)) => (
                     page.original.banner.as_deref(),
                     page.original.splash.as_deref(),

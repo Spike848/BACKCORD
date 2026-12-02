@@ -2819,8 +2819,15 @@ function guildChannels(): GuildChannel[] {
 // to its members, answers 403 Missing Access, as Discord does, and any other
 // server 404. PATCH changes its name, icon (a data URI, served back from the
 // CDN as it came, or null) and description, as
-// Manage Server allows, answering with the profile and GUILD_UPDATE. POST
-// /_control/guild-reset puts "Server" back as it started.
+// Manage Server allows, answering with the profile and GUILD_UPDATE; with
+// GUILD_TAGS among its features, also its Server Tag: `tag` (2 to 4
+// letters or numbers, or null to take it off), `badge` and its two
+// `badge_color_*`, each change drawing a new `badge_hash`. GET
+// /guilds/{id}/vanity-url gives its Custom Invite Link's code and uses
+// with VANITY_URL, and PATCH sets `code` (2 to 25 letters, numbers and
+// dashes; "server" is taken, code 50020) or takes it off with null,
+// answering with uses 0 and GUILD_UPDATE, whose `vanity_url_code` has it.
+// POST /_control/guild-reset puts "Server" back as it started.
 // Two-factor authentication: POST /_control/mfa, with an optional JSON body
 // {"methods": ["totp", ...], "code": "123456"}, has Discord hold back
 // moderation (a member's PATCH, a kick, a ban, a role), channel changes and
@@ -2868,6 +2875,15 @@ const SERVER_SETTINGS = {
   rules_channel_id: null as string | null,
   public_updates_channel_id: null as string | null,
   preferred_locale: "en-US",
+  // Its Custom Invite Link and how many joined by it.
+  vanity_url_code: null as string | null,
+  vanity_uses: 0,
+  // Its Server Tag, the one Bob wears; see wireUser.
+  tag: "BOB" as string | null,
+  badge: 0,
+  badge_color_primary: "#ff0000",
+  badge_color_secondary: "#800000",
+  badge_hash: "bobtag" as string | null,
 };
 const serverSettings = { ...SERVER_SETTINGS };
 
@@ -2996,7 +3012,7 @@ function needsMfa(method: string, path: string): boolean {
   if (method === "POST" && path === "/auth/sessions/logout") return true;
   if (method === "DELETE" && (path === "/users/@me/phone" || /^\/users\/@me\/mfa\/webauthn\/credentials\/\d+$/.test(path))) return true;
   if (method === "POST" && /^\/users\/@me\/(mfa\/sms\/(enable|disable)|disable|delete)$/.test(path)) return true;
-  if (method === "PATCH" && /^\/guilds\/\d+(\/profile)?$/.test(path)) return true;
+  if (method === "PATCH" && /^\/guilds\/\d+(\/profile|\/vanity-url)?$/.test(path)) return true;
   if (method !== "GET" && /^\/guilds\/\d+\/roles/.test(path)) return true;
   if ((method === "POST" || method === "PATCH") && /^\/guilds\/\d+\/channels$/.test(path)) return true;
   if ((method === "PATCH" || method === "DELETE") && /^\/channels\/\d+$/.test(path)) return true;
@@ -3031,11 +3047,11 @@ function guildProfile() {
     game_application_ids: [],
     game_activity: {},
     // The tag Bob wears; see wireUser.
-    tag: "BOB",
-    badge: 0,
-    badge_color_primary: "#ff0000",
-    badge_color_secondary: "#800000",
-    badge_hash: "bobtag",
+    tag: serverSettings.tag,
+    badge: serverSettings.badge,
+    badge_color_primary: serverSettings.badge_color_primary,
+    badge_color_secondary: serverSettings.badge_color_secondary,
+    badge_hash: serverSettings.badge_hash,
     traits: [],
     features: serverSettings.features,
     visibility: 1,
@@ -3073,6 +3089,7 @@ function guild() {
     afk_channel_id: serverSettings.afk_channel_id,
     afk_timeout: serverSettings.afk_timeout,
     safety_alerts_channel_id: serverSettings.safety_alerts_channel_id,
+    vanity_url_code: serverSettings.vanity_url_code,
     incidents_data: incidents(),
   };
   return {
@@ -7006,12 +7023,67 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         if ("error" in kept) return invalid("icon", "IMAGE_INVALID", kept.error);
         icon = kept.hash;
       }
+      // Server Tag's fields take GUILD_TAGS; a tag is 2 to 4 letters or
+      // numbers, its badge one Discord still offers, its colours #rrggbb.
+      const tagFields = ["tag", "badge", "badge_color_primary", "badge_color_secondary"];
+      if (tagFields.some((field) => field in body)) {
+        if (!serverSettings.features.includes("GUILD_TAGS")) return json({ message: "Missing Access", code: 50001 }, 403);
+        if (body.tag !== null && "tag" in body && !/^[\p{L}\p{N}]{2,4}$/u.test(String(body.tag))) {
+          return invalid("tag", "BASE_TYPE_BAD_LENGTH", "Must be between 2 and 4 in length.");
+        }
+        if ("badge" in body && !(Number.isInteger(body.badge) && (body.badge <= 9 || (body.badge >= 21 && body.badge <= 40)))) {
+          return invalid("badge", "BASE_TYPE_CHOICES", "Value must be one of the badges.");
+        }
+        for (const field of ["badge_color_primary", "badge_color_secondary"]) {
+          if (field in body && !/^#[0-9a-f]{6}$/i.test(String(body[field]))) {
+            return invalid(field, "COLOR_INVALID", "Not a hex colour.");
+          }
+        }
+      }
+      if ("tag" in body) {
+        serverSettings.tag = body.tag;
+        if (body.tag === null) serverSettings.badge_hash = null;
+      }
+      if (Number.isInteger(body.badge)) serverSettings.badge = body.badge;
+      if (typeof body.badge_color_primary === "string") serverSettings.badge_color_primary = body.badge_color_primary;
+      if (typeof body.badge_color_secondary === "string") serverSettings.badge_color_secondary = body.badge_color_secondary;
+      if (serverSettings.tag !== null && tagFields.some((field) => field in body)) {
+        // Discord draws the badge again in its colours.
+        serverSettings.badge_hash = `tag${serverSettings.badge}${serverSettings.badge_color_primary.slice(1)}`;
+      }
       if (typeof body.name === "string") serverSettings.name = body.name.trim();
       if ("description" in body) serverSettings.description = body.description || null;
       if (icon !== undefined) serverSettings.icon = icon;
       const { properties } = guild();
       dispatch("GUILD_UPDATE", { ...properties, roles: serverRoles, emojis: guild().emojis });
       return json(guildProfile());
+    }
+  }
+
+  // "Server"'s Custom Invite Link; see "Server Settings" above.
+  if ((m = path.match(/^\/guilds\/(\d+)\/vanity-url$/))) {
+    if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
+    if (!aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    const has = serverSettings.features.includes("VANITY_URL");
+    if (method === "GET") {
+      if (!has) return json({ message: "Missing Access", code: 50001 }, 403);
+      return json({ code: serverSettings.vanity_url_code, uses: serverSettings.vanity_uses });
+    }
+    if (method === "PATCH") {
+      const body: any = await req.json().catch(() => ({}));
+      const code = body.code ?? null;
+      // Without the feature a link may only come off.
+      if (!has && code !== null) return json({ message: "Missing Access", code: 50001 }, 403);
+      if (code !== null && !/^[A-Za-z0-9-]{2,25}$/.test(String(code))) {
+        return json({ message: "Invalid Form Body", code: 50035, errors: { code: { _errors: [{ code: "BASE_TYPE_BAD_LENGTH", message: "Must be between 2 and 25 in length." }] } } }, 400);
+      }
+      // "server" is "Server"'s own invite's code, so taken.
+      if (code === "server") return json({ message: "Invite code is either invalid or taken.", code: 50020 }, 400);
+      serverSettings.vanity_url_code = code;
+      serverSettings.vanity_uses = 0;
+      const { properties } = guild();
+      dispatch("GUILD_UPDATE", { ...properties, roles: serverRoles, emojis: guild().emojis });
+      return json({ code, uses: 0 });
     }
   }
 

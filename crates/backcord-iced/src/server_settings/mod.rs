@@ -22,6 +22,7 @@ pub(crate) mod people;
 mod profile;
 pub(crate) mod roles;
 mod selection;
+mod server_tag;
 mod soundboard;
 pub(crate) mod webhooks;
 
@@ -94,6 +95,8 @@ pub enum Drop {
     /// The channels, or the roles, an onboarding answer gives, by its place.
     OptionChannels(usize),
     OptionRoles(usize),
+    /// Server Tag's badge.
+    TagBadge,
 }
 
 /// The settings' own state while they're open.
@@ -225,6 +228,9 @@ impl Screen {
         match &core.page {
             Some(SettingsPage::Profile(page)) => {
                 urls.extend(page.icon().0.map(str::to_owned));
+            }
+            Some(SettingsPage::ServerTag(page)) => {
+                urls.extend(page.original.badge_url.clone());
             }
             Some(SettingsPage::BoostPerks(page)) => {
                 for kind in [ServerPicture::Banner, ServerPicture::Splash] {
@@ -511,6 +517,7 @@ impl<'a> View<'a> {
                 SettingsPage::Profile(page) => {
                     (self.server_profile_page(core, page, screen), false)
                 }
+                SettingsPage::ServerTag(page) => (self.server_tag_page(core, page), false),
                 SettingsPage::Engagement(page) => (self.engagement_page(core, page, screen), false),
                 SettingsPage::BoostPerks(page) => (self.boost_page(core, page), false),
                 SettingsPage::Roles(page) => self.roles_page(core, page, screen),
@@ -684,6 +691,7 @@ impl<'a> View<'a> {
 fn section_look(section: SettingsSection) -> (&'static str, Icon) {
     match section {
         SettingsSection::Profile => (backcord_iced_kit::i18n::tr("Server Profile"), Icon::Pencil),
+        SettingsSection::ServerTag => (backcord_iced_kit::i18n::tr("Server Tag"), Icon::Crown),
         SettingsSection::Engagement => (backcord_iced_kit::i18n::tr("Engagement"), Icon::Bell),
         SettingsSection::BoostPerks => (backcord_iced_kit::i18n::tr("Boost Perks"), Icon::Pin),
         SettingsSection::Members => (backcord_iced_kit::i18n::tr("Members"), Icon::Users),

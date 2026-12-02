@@ -22,13 +22,19 @@ dialog over the page, then the settings.
 - Server Profile (`profile.rs`): the name, the icon with Change and
   Remove (the file dialog, then the core reads it), and the description
   with what's left of its 300 characters.
+- Server Tag (`server_tag.rs`), on a server whose boosts unlock one:
+  Discord's words, Enable Server Tag, and while it's on the tag's chip
+  as members will wear it, Choose Name's field, Choose Badge's dropdown,
+  and Choose Color's 13 two-colour swatches, the chosen one ticked and
+  each named in its tip.
 - Engagement: the system messages' channel and its four switches, which
   wait for a channel; the default notifications; the inactive channel and
   its timeout, which waits for one; Server Widget's switch and invite
   channel.
-- Boost Perks: the server's level, the progress bar's switch, and the
+- Boost Perks: the server's level, the progress bar's switch, the
   banner and invite background at 16 by 9, each with the level that
-  unlocks it.
+  unlocks it, and Invite URL: `discord.gg/` beside the code's field, its
+  uses, and Remove Custom Invite Link, or "Unlocks at Level 3".
 - Roles (`roles/`: the list, the editor and its members' tab each a
   file): @everyone's card,
   the search with Create Role, and the roles in their order with how many

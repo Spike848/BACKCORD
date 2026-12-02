@@ -31,6 +31,7 @@ mod profile;
 mod role_input;
 mod roles;
 mod safety;
+mod server_tag;
 mod soundboard;
 mod webhooks;
 
@@ -71,6 +72,7 @@ pub use roles::{
     RoleTab, RolesPage,
 };
 pub use safety::{FILTER_ALL, HIGHEST_VERIFICATION, MfaRule, SafetyChoice, SafetyPage};
+pub use server_tag::{TAG_PALETTES, TagPage};
 pub use soundboard::{SOUND_NAME_LIMIT, SOUND_NAME_MIN, SoundForm, SoundInput, SoundsPage};
 pub use webhooks::{WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WebhookDraft, WebhookInput, WebhooksPage};
 
@@ -98,6 +100,7 @@ pub struct ServerSettings {
 #[derive(Clone, Debug)]
 pub enum Page {
     Profile(ProfilePage),
+    ServerTag(TagPage),
     Engagement(EngagementPage),
     BoostPerks(BoostPage),
     Emoji(Box<EmojiPage>),
@@ -126,6 +129,8 @@ pub enum SettingsToggle {
     ProgressBar,
     /// Engagement's Enable Server Widget.
     Widget,
+    /// Enable Server Tag.
+    ServerTag,
 }
 
 /// A choice from a settings page's lists.
@@ -143,6 +148,10 @@ pub enum SettingsChoice {
     Safety(SafetyChoice),
     /// The channel the widget's invite is to, by Discord id, or none.
     WidgetChannel(Option<String>),
+    /// Server Tag's badge, by Discord's type, and its colours, by their
+    /// place in [`TAG_PALETTES`].
+    TagBadge(u8),
+    TagColors(usize),
 }
 
 impl ServerSettings {
@@ -160,6 +169,7 @@ impl ServerSettings {
     pub fn change(&self) -> Option<ServerSettingsChange> {
         match self.page.as_ref()? {
             Page::Profile(page) => page.change(),
+            Page::ServerTag(page) => page.change(),
             Page::Engagement(page) => page.change(),
             Page::BoostPerks(page) => page.change(),
             Page::Roles(page) => page.change(),
@@ -205,13 +215,14 @@ impl ServerSettings {
     pub fn problem(&self) -> Option<String> {
         match self.page.as_ref()? {
             Page::Profile(page) => page.problem(),
+            Page::ServerTag(page) => page.problem(),
+            Page::BoostPerks(page) => page.problem(),
             Page::Roles(page) => page.problem(),
             Page::Community(page) => page.problem(),
             Page::WelcomeScreen(page) => page.problem(),
             Page::Onboarding(page) => page.problem(),
             Page::Template(_)
             | Page::Engagement(_)
-            | Page::BoostPerks(_)
             | Page::Emoji(_)
             | Page::Stickers(_)
             | Page::Members(_)
@@ -242,8 +253,11 @@ impl Application {
             return sections;
         }
         if self.may(server, Permission::ManageServer) {
+            sections.push(SettingsSection::Profile);
+            if self.guild_tags(server) {
+                sections.push(SettingsSection::ServerTag);
+            }
             sections.extend([
-                SettingsSection::Profile,
                 SettingsSection::Engagement,
                 SettingsSection::BoostPerks,
                 SettingsSection::Template,
@@ -485,8 +499,13 @@ impl Application {
 
     /// Changes a text of the page's draft.
     pub(super) fn write_server_setting(&mut self, field: SettingsText, text: String) {
-        if let Some(Page::Profile(page)) = self.editable_page() {
-            page.write(field, text);
+        match (self.editable_page(), field) {
+            (Some(Page::ServerTag(page)), SettingsText::Tag) => page.write(&text),
+            (Some(Page::BoostPerks(page)), SettingsText::Vanity) => page.vanity = text,
+            (Some(Page::Profile(page)), SettingsText::Name | SettingsText::Description) => {
+                page.write(field, text);
+            }
+            _ => {}
         }
     }
 
@@ -497,6 +516,7 @@ impl Application {
             (Some(Page::BoostPerks(page)), SettingsToggle::ProgressBar) => {
                 page.progress_bar = !page.progress_bar;
             }
+            (Some(Page::ServerTag(page)), SettingsToggle::ServerTag) => page.toggle(),
             (Some(Page::Engagement(page)), SettingsToggle::Widget) => {
                 if let Some(widget) = &mut page.widget {
                     widget.enabled = !widget.enabled;
@@ -511,6 +531,14 @@ impl Application {
     pub(super) fn choose_server_setting(&mut self, choice: SettingsChoice) -> Vec<Effect> {
         if let SettingsChoice::Safety(choice) = choice {
             return self.choose_safety(choice);
+        }
+        if let Some(Page::ServerTag(page)) = self.editable_page() {
+            match choice {
+                SettingsChoice::TagBadge(badge) => page.choose_badge(badge),
+                SettingsChoice::TagColors(palette) => page.choose_colors(palette),
+                _ => {}
+            }
+            return vec![];
         }
         let Some(Page::Engagement(page)) = self.editable_page() else {
             return vec![];
@@ -971,6 +999,7 @@ impl Application {
         settings.reading = None;
         match &mut settings.page {
             Some(Page::Profile(page)) => page.undo(),
+            Some(Page::ServerTag(page)) => *page = TagPage::new(page.original.clone()),
             Some(Page::Engagement(page)) => *page = EngagementPage::new(page.original.clone()),
             Some(Page::BoostPerks(page)) => *page = BoostPage::new(page.original.clone()),
             Some(Page::Roles(page)) => page.undo(),
@@ -1044,6 +1073,14 @@ impl Application {
                     (Some(Page::Onboarding(new)), Some(Page::Onboarding(was))) => {
                         Some(Page::Onboarding(Box::new((*new).carry(&was))))
                     }
+                    (Some(Page::ServerTag(new)), Some(Page::ServerTag(was))) => {
+                        Some(Page::ServerTag(new.carry(&was)))
+                    }
+                    // Saving the rest leaves out the link's uses.
+                    (Some(Page::BoostPerks(mut new)), Some(Page::BoostPerks(was))) => {
+                        new.follow_uses(&was.original);
+                        Some(Page::BoostPerks(new))
+                    }
                     (new, _) => new,
                 };
             }
@@ -1073,6 +1110,7 @@ impl Application {
             Some(Page::Safety(page)) => page.settings = changed,
             Some(Page::Invites(page)) => page.settings = changed,
             Some(Page::Community(page)) => page.follow(changed),
+            Some(Page::ServerTag(page)) => page.follow(&changed.features),
             Some(
                 Page::Profile(_)
                 | Page::Emoji(_)
@@ -1158,6 +1196,9 @@ impl Page {
             (SettingsSection::Profile, ServerSettingsPage::Profile(profile)) => {
                 Self::Profile(ProfilePage::new(profile))
             }
+            (SettingsSection::ServerTag, ServerSettingsPage::Tag(tag)) => {
+                Self::ServerTag(TagPage::new(tag))
+            }
             (SettingsSection::Engagement, ServerSettingsPage::Guild(settings)) => {
                 Self::Engagement(EngagementPage::new(settings))
             }
@@ -1221,6 +1262,17 @@ impl Application {
         #[cfg(feature = "discord")]
         if let Some((known, _, _)) = self.discord_place(server) {
             return known.server.community;
+        }
+        let _ = server;
+        false
+    }
+
+    /// Whether a Discord server's boosts unlock a Server Tag, as its
+    /// snapshot says.
+    pub fn guild_tags(&self, server: &str) -> bool {
+        #[cfg(feature = "discord")]
+        if let Some((known, _, _)) = self.discord_place(server) {
+            return known.server.guild_tags;
         }
         let _ = server;
         false

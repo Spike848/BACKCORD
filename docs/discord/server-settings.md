@@ -14,13 +14,16 @@ permission:
 
 - Server Profile, with Manage Server: the server's name (2 to 100
   characters), icon and description (up to 300).
+- [Server Tag](#server-tag), with Manage Server, on a server whose boosts
+  unlock one (`GUILD_TAGS`): the tag its members may wear, its badge and
+  colours.
 - Engagement, with Manage Server: the channel system messages go to and
   which of them Discord sends, members' default notifications, the
   inactive channel and its timeout, and the [Server
   Widget](#server-widget).
 - Boost Perks, with Manage Server: the server's banner and invite
-  background, each locked until its boost level, and the boost progress
-  bar.
+  background, each locked until its boost level, the boost progress
+  bar, and the [Custom Invite Link](#custom-invite-link).
 - [Server Template](#server-template), with Manage Server: the server's
   template, made, synced, renamed and deleted, and its link.
 - [Emoji](#emoji) and [Stickers](#stickers), under Expression, with
@@ -59,7 +62,7 @@ permission:
 A heading with no page under it doesn't show, so someone who may only
 manage roles sees People alone.
 
-Discord's other pages, from Server Tag to Discovery, are left out on
+Discord's other pages, such as Discovery, are left out on
 purpose; the plan is kept outside the repository. Server Insights isn't
 a page of Discord's client either: its link opens Discord's web dashboard,
 and its API isn't one a user account is given, so BACKCORD has none.
@@ -107,6 +110,43 @@ Level N", as Discord's do. Both pictures are read as the icon is, cut to
 16:9, at most 1920 by 1080, with a 480 by 270 preview. GUILD_UPDATE, which
 follows each save, reaches the open page, so a level reached elsewhere
 unlocks its pictures; it keeps the snapshot's banner and owner current too.
+
+### Custom Invite Link
+
+Boost Perks ends with Invite URL, as Discord's page does: `discord.gg/` and
+the code in a field, how many joined by it ("12 uses"), and Remove Custom
+Invite Link, which empties the field. A server without `VANITY_URL`, which
+Discord gives at boost level 3 or to a partnered or verified server, reads
+"Unlocks at Level 3" there. With it, the page reads `GET
+/guilds/{id}/vanity-url` (`code` and `uses`) after the guild, and the
+bar's Save Changes sends a changed code after the rest with `PATCH
+/guilds/{id}/vanity-url`, `{"code": "..."}` or `{"code": null}` to take
+it off, confirming with two-factor authentication when Discord asks. A
+code with more than letters, numbers and dashes holds the save back with
+Discord's "Custom Invite Links can only contain letters, numbers, or
+dashes."; Discord refuses a code that's taken (50020) or not 2 to 25
+long. GUILD_UPDATE brings `vanity_url_code` but not the uses, which the
+page keeps from its last answer.
+
+### Server Tag
+
+Server Tag, after Server Profile as in Discord's sidebar, shows only on a
+server whose boosts unlock it, `GUILD_TAGS` among the features READY and
+GUILD_UPDATE give. It reads `tag`, `badge`, `badge_color_primary`,
+`badge_color_secondary` and `badge_hash` from `GET /guilds/{id}/profile`,
+and the guild's features for its badge packs. Discord's words head it,
+then Enable Server Tag; while it's on, the tag as members will wear it
+(the badge Discord drew shows until another badge or colours are chosen),
+Choose Name (2 to 4 letters or numbers: "You may use max 4 characters,
+alphabet and numbers."), Choose Badge, a dropdown of Discord's badges, 0
+to 9 always and each pack's five (21 to 40) only with its
+`GUILD_TAGS_BADGE_PACK_PETS`, `_FLEX`, `_PLANT` or `_CREEPY_CRAWLIES`,
+and Choose Color, Discord's 13 pairs of colours, named in their tips.
+Save Changes sends `PATCH /guilds/{id}/profile` with all four fields, as
+Discord's page does, or `{"tag": null}` once the switch is off; the
+answer gives the new `badge_hash`. Custom colours, which Discord's page
+offers beside the pairs, aren't there; a tag already in other colours
+keeps them until a pair is chosen.
 
 The fake's "Server" is the one to test these pages on; its comments say
 what each route takes and refuses. `scripts/ui-session do 'pick ...'`

@@ -2296,6 +2296,24 @@ impl Api {
             .await
     }
 
+    /// A server's Custom Invite Link, as Boost Perks shows it: its code and
+    /// uses. It takes Manage Server and the `VANITY_URL` feature.
+    pub async fn vanity_url(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/vanity-url");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Sets a server's Custom Invite Link, or takes it off with `None`, as
+    /// Boost Perks' Save Changes does; it takes Manage Server and Create
+    /// Invite, and may ask for two-factor authentication. Discord answers
+    /// with the code and its uses, and GUILD_UPDATE.
+    pub async fn modify_vanity_url(&self, guild: &str, code: Option<&str>) -> Result<Value> {
+        let path = format!("/guilds/{guild}/vanity-url");
+        let body = json!({ "code": code });
+        self.json(with_json(self.request(Method::PATCH, &path), &body))
+            .await
+    }
+
     /// A server's guild object, with its settings.
     pub async fn guild(&self, guild: &str) -> Result<Value> {
         self.json(self.request(Method::GET, &format!("/guilds/{guild}")))

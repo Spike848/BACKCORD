@@ -117,6 +117,7 @@ impl EngagementPage {
             verification_level: None,
             explicit_content_filter: None,
             widget,
+            vanity: None,
         })
     }
 }
