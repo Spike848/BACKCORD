@@ -42,6 +42,14 @@ scrolls them when the window is shorter than they are.
   what gives or takes it; it shows over a server's settings, and its X,
   Escape or a click outside close it
   ([servers](../discord/servers.md#permissions-viewer)).
+- Mod View (`mod_view.rs`), from Open in Mod View in a member's menu:
+  the member's name, then Account, Signals, their roles as chips with an
+  X and Add Role (whose menu opens over it), Mod Permissions with All
+  (Permissions Viewer, over it), and Server Activity's newest messages,
+  each jumping to itself, in a scrolled list, with the moderation their
+  menu offers as buttons along its foot, whose dialogs open over it. Its
+  X, Escape or a click outside close it, and so do Message, a message and
+  the search's buttons ([server settings](../discord/server-settings.md#mod-view)).
 - Export chat (`chat_export.rs`, the layer `ChatExport`), from a channel's,
   DM's or group's menu: the format, how much of the history (with its
   number or first day field), Include attachments as links, and Export,

@@ -2471,3 +2471,57 @@ fn message_logger_keeps_deleted_messages_and_what_edited_ones_said() {
     }));
     assert!(!open.shown.messages.contains_key(&5));
 }
+
+/// Mod View on Carol and Bob: the member search for each id says how
+/// they joined, and the server's search finds what each wrote there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn mod_view_finds_how_a_member_joined_and_what_they_wrote() {
+    use crate::chat::{JoinMethod, ListedMember, ModViewMessages};
+    const BOB: &str = "1400000000000000002";
+    const CAROL: &str = "1400000000000000003";
+    let discord = fake_discord().await;
+    let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
+    let mut channels = Channels::default();
+    let mut mod_view = async |who: &str| -> (ListedMember, ModViewMessages) {
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+        command(
+            Command::Discord(DiscordCommand::ModView {
+                server: discord::server_id(FAKE_GUILD),
+                user: who.into(),
+            }),
+            Ok(&discord),
+            &mut channels,
+            &done,
+            &events,
+        );
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Event::ModViewLoaded {
+                    user,
+                    member,
+                    messages,
+                    ..
+                } = received.recv().await.expect("Mod View answers")
+                {
+                    assert_eq!(user, who);
+                    break (member.unwrap().expect("a member"), messages.unwrap());
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for Mod View")
+    };
+    let (carol, _) = mod_view(CAROL).await;
+    assert_eq!(carol.person.id, CAROL);
+    assert_eq!(carol.joined_by, JoinMethod::Invite("carol1".into()));
+    assert!(carol.joined > 0);
+    // Bob's in the server's channels, not his group DM's.
+    let (bob, messages) = mod_view(BOB).await;
+    assert_eq!(bob.person.id, BOB);
+    assert!(!messages.recent.is_empty());
+    assert!(messages.recent.len() <= messages.total as usize);
+    assert!(messages.recent.iter().all(|message| {
+        discord::parse_room(&message.room).is_some_and(|(guild, _)| guild == FAKE_GUILD)
+    }));
+}

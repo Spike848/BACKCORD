@@ -14,8 +14,8 @@ use serde_json::{Map, Value, json};
 use super::{commands::NOT_DISCORD, *};
 use crate::chat::{
     ApplicationStatus, ApplicationsAction, BulkAction, InvitesAction, JoinMethod, JoinRequest,
-    ListedMember, MemberLookup, MemberSignal, MembersQuery, RoleMember, ServerInvite, Webhook,
-    WebhooksAction,
+    ListedMember, MemberLookup, MemberSignal, MembersQuery, ModViewMessage, ModViewMessages,
+    RoleMember, ServerInvite, Webhook, WebhooksAction,
 };
 
 /// How many values Discord takes in one of a search's queries.
@@ -72,6 +72,10 @@ pub(super) fn command(
         }
         Command::Discord(DiscordCommand::MembersByList { server, entries }) => {
             by_list(discord, events, server, entries);
+            return None;
+        }
+        Command::Discord(DiscordCommand::ModView { server, user }) => {
+            mod_view(discord, events, server, user);
             return None;
         }
         Command::Discord(DiscordCommand::Prune {
@@ -474,6 +478,86 @@ pub(super) async fn members(
         }
     }
     Err("Discord is still indexing the server's members. Try again in a while.".to_owned())
+}
+
+/// How many of a member's newest messages Mod View shows.
+const MOD_VIEW_MESSAGES: usize = 10;
+
+/// Mod View's member: Discord's member search for their id, as Members
+/// asks it, and the server's message search for what they wrote, newest
+/// first, both at once.
+fn mod_view(
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+    server: String,
+    user: String,
+) {
+    let Some((discord, guild)) = discord.ok().zip(discord::parse_server(&server)) else {
+        let why = discord.err().unwrap_or(NOT_DISCORD).to_owned();
+        let _ = events.send(Event::ModViewLoaded {
+            server,
+            user,
+            member: Err(why.clone()),
+            messages: Err(why),
+        });
+        return;
+    };
+    let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+    tokio::spawn(async move {
+        let query = MembersQuery {
+            text: user.clone(),
+            limit: 1,
+            ..MembersQuery::default()
+        };
+        let found = members(&discord, &guild, &server, &query, &events);
+        let from = format!("from:{user}");
+        let searched = discord.search(
+            &guild,
+            None,
+            &from,
+            backcord_discord::search::Sort::Newest,
+            0,
+            &|| {},
+        );
+        let (found, searched) = tokio::join!(found, searched);
+        let member =
+            found.map(|(members, _)| members.into_iter().find(|member| member.person.id == user));
+        let messages = match searched {
+            Ok(backcord_discord::service::Searched::Found(page)) => {
+                let hits = super::render::hits_in(&discord, &guild, &page.messages, &[]);
+                Ok(ModViewMessages {
+                    total: page.total,
+                    recent: hits
+                        .into_iter()
+                        .take(MOD_VIEW_MESSAGES)
+                        .map(|hit| ModViewMessage {
+                            room: hit.room,
+                            item: hit.message.item,
+                            body: hit.message.body,
+                            time: hit.message.time,
+                            files: hit.message.attachments.len(),
+                        })
+                        .collect(),
+                })
+            }
+            Ok(backcord_discord::service::Searched::Indexing) => {
+                Err("Before searching, we need to index this server. Give us a bit.".to_owned())
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "could not search their messages"
+                );
+                Err(format!("Discord didn't send their messages: {error}"))
+            }
+        };
+        let _ = events.send(Event::ModViewLoaded {
+            server,
+            user,
+            member,
+            messages,
+        });
+    });
 }
 
 /// Discord's `members-search` body for `query`: names and ids typed,

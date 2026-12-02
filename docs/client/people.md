@@ -31,7 +31,8 @@ member list, the DMs, and the lists still to come build on it.
 - A right click on a member, a DM or a message's author opens the person's
   menu (`person_menu.rs`), built from the core's `person_choices`:
   Profile, Mention, Message, Call, Add Note,
-  the friend and block choices, Mute, Timeout, Kick and Ban by name, Pin,
+  the friend and block choices, Mute, Open in Mod View, Timeout, Kick
+  and Ban by name, Pin,
   and Copy ID, each row with its icon (`place_menus::icon`, one for a
   choice in every menu that offers it). Roles, Invite to server, Mute and Apps open submenus built
   as the menu opens: the server's roles this account may give or take

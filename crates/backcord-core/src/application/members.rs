@@ -395,6 +395,9 @@ impl Application {
         {
             choices.push(MenuChoice::Roles);
         }
+        if self.offers_mod_view(place, user) {
+            choices.push(MenuChoice::ModView);
+        }
         if in_voice && !self.move_targets(place, user).is_empty() {
             choices.push(MenuChoice::MoveTo);
         }
@@ -503,23 +506,7 @@ impl Application {
     /// now, as far as BACKCORD knows.
     #[cfg(feature = "discord")]
     pub(super) fn timed_out(&self, place: &str, user: &str) -> bool {
-        let Some((server, _, _)) = self.discord_place(place) else {
-            return false;
-        };
-        let until = self
-            .discord
-            .as_ref()
-            .and_then(|snapshot| snapshot.names.read().timed_out_until(&server.id, user))
-            .or_else(|| {
-                self.state
-                    .person(user)
-                    .and_then(|person| person.timed_out_until)
-            })
-            .or_else(|| {
-                self.listed_member(place, user)
-                    .map(|member| member.timed_out_until)
-            });
-        until.is_some_and(|until| until > crate::clock::now_ms())
+        self.timed_out_until(place, user).is_some()
     }
 
     /// Whether a member is an administrator, or the owner, whom Discord

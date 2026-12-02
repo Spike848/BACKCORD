@@ -2604,6 +2604,23 @@ Advanced Permissions	Permessi avanzati
 This is a dangerous permission to grant.	Concedere questo permesso è pericoloso.
 This role has potentially dangerous permissions: {}.	Questo ruolo ha permessi potenzialmente pericolosi: {}.
 Elevated permissions grant higher levels of access to server settings, and should only be granted to highly trusted mods.	I permessi elevati concedono livelli di accesso più alti alle impostazioni del server e dovrebbero essere concessi solo a moderatori di massima fiducia.
+Open in Mod View	Apri in Vista moderatore
+Mod View	Vista moderatore
+Discord Join Date	Data di iscrizione a Discord
+Server Join Date	Data di ingresso nel server
+Hidden	Nascosto
+User is no longer a member of this server.	L'utente non è più un membro di questo server.
+1 Role	1 ruolo
+{} Roles	{} ruoli
+No Roles	Nessun ruolo
+Add Role	Aggiungi ruolo
+Mod Permissions	Permessi da moderatore
+All ({})	Tutti ({})
+No Mod Permissions	Nessun permesso da moderatore
+Server Activity	Attività nel server
+1 file	1 file
+{} files	{} file
+Reset Nickname	Reimposta nickname
 Members with this permission will have every permission and will also bypass all channel specific permissions or restrictions (for example, these members would get access to all private channels).	I membri con questo permesso avranno tutti i permessi e ignoreranno anche tutti i permessi o le restrizioni specifici dei canali (ad esempio, avranno accesso a tutti i canali privati).
 The server name must be between {} and {} characters.	Il nome del server deve avere tra {} e {} caratteri.
 The description can be up to {} characters.	La descrizione può avere al massimo {} caratteri.

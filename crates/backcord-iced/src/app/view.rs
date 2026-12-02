@@ -300,6 +300,10 @@ impl App {
                 )))
                 .push(panel);
         }
+        // Under the menu, for its Add Role.
+        if let Some(window) = crate::mod_view::view(self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::ModView), window));
+        }
         if let Some(menu) = self
             .win
             .menu

@@ -295,6 +295,10 @@ pub fn choose_person(
                 user: user.clone(),
             })
         }),
+        MenuChoice::ModView => place.clone().map(|place| Action::OpenModView {
+            place,
+            user: user.clone(),
+        }),
         MenuChoice::ServerNickname => ask_member(PersonAsk::ServerNickname),
         MenuChoice::Timeout => ask_member(PersonAsk::Timeout),
         MenuChoice::Kick => ask_member(PersonAsk::Kick),
@@ -851,6 +855,7 @@ pub(crate) fn acts(choice: MenuChoice) -> bool {
             | MenuChoice::MakeGroupOwner
             | MenuChoice::Mention
             | MenuChoice::Permissions
+            | MenuChoice::ModView
             | MenuChoice::CopyLink
             | MenuChoice::CopyId
             | MenuChoice::DisableVideo
@@ -979,6 +984,7 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         MenuChoice::ServerNickname => 20,
         MenuChoice::Roles => 21,
         MenuChoice::Permissions => 22,
+        MenuChoice::ModView => 23,
         MenuChoice::CopyId => 100,
         MenuChoice::CopyLink => 99,
         MenuChoice::ViewAvatar => 98,

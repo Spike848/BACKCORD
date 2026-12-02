@@ -96,6 +96,9 @@ pub enum MenuChoice {
     ServerNickname,
     /// Give them roles or take them away, in a submenu of the server's.
     Roles,
+    /// Open in Mod View: Discord's panel on them for moderators; see
+    /// `mod_view.rs`.
+    ModView,
     Timeout,
     RemoveTimeout,
     Kick,

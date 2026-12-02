@@ -85,7 +85,7 @@ const PAUSES: [&str; 6] = [
     "1 hour", "2 hours", "4 hours", "6 hours", "12 hours", "24 hours",
 ];
 /// Discord's ids count milliseconds from 2015.
-const DISCORD_EPOCH: u64 = 1_420_070_400_000;
+pub(crate) const DISCORD_EPOCH: u64 = 1_420_070_400_000;
 
 /// Members' own: what's typed in the search and what was sent of it, the
 /// typing's count (only the last settling searches), and the list's
@@ -237,7 +237,7 @@ fn role_chip<'a>(
 
 /// How long ago, as Discord's Members words it: `account` for Joined
 /// Discord, which counts in days at least.
-fn ago(seconds: u64, account: bool) -> String {
+pub(crate) fn ago(seconds: u64, account: bool) -> String {
     let plural = |count: u64, one: &str, other: &str| {
         backcord_iced_kit::i18n::t(format!(
             "{count} {} ago",
@@ -258,7 +258,7 @@ fn ago(seconds: u64, account: bool) -> String {
 }
 
 /// The time left, as Discord's timeout tooltip counts it: "2h 3m 10s".
-fn time_left(seconds: u64) -> String {
+pub(crate) fn time_left(seconds: u64) -> String {
     let parts = [
         (seconds / 86_400, "d"),
         (seconds / 3_600 % 24, "h"),
@@ -291,7 +291,7 @@ fn countdown(expires: Option<u64>, now: u64) -> String {
 
 /// How a member joined, as Members' Join Method names it, and whether
 /// Discord doesn't say.
-fn join_method(joined: &JoinMethod) -> (String, bool) {
+pub(crate) fn join_method(joined: &JoinMethod) -> (String, bool) {
     let label = match joined {
         JoinMethod::Unknown => return (backcord_iced_kit::i18n::tr("Unknown").to_owned(), true),
         JoinMethod::Bot => backcord_iced_kit::i18n::tr("Bot Invite").to_owned(),

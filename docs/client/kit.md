@@ -68,7 +68,7 @@ and the app uses them with its one `Message`, so nothing is mapped:
   a call), its destructive one at its foot in red (Leave, Close, Delete),
   and the rest go under headers in this order: Notifications, Manage (a
   server's own: Server), Friends, Voice, Message, Media, Link, Apps,
-  Moderation (Time out, Kick, Ban, the server's mute and deafen,
+  Moderation (Open in Mod View, Time out, Kick, Ban, the server's mute and deafen,
   Disconnect), Copy and More (Permissions Viewer, Cancella tutto, Export
   Chat, View Icons, Copy link and ID). A row's section follows from its
   act (`fold_of`), so rows a menu gains while open (a link's, a
