@@ -43,6 +43,16 @@ cifrata.
 - **Vista moderatore**: dal menu di un membro, una scheda con quando è entrato e come, ruoli, permessi da moderatore, messaggi recenti e azioni rapide (timeout, espelli, banna, soprannome).
 - **Lista amici ordinabile e gruppi di amici**: per attività, alfabetica o per gioco, chi è nello stesso vocale insieme, sezioni che si chiudono, e gruppi di amici tuoi.
 - **Disattiva tutti i suoni**: un interruttore in Notifiche (e nel menu dell'icona vicino all'orologio) che spegne tutti i suoni di BACKCORD.
+- **App e bot del server**: in Impostazioni del server → Integrazioni ci sono le schede "Canali seguiti" (con "Smetti di seguire") e "Bot e app" (chi li ha aggiunti, permessi, "Rimuovi app").
+- **Link d'invito personalizzato**: nei server di livello 3 si sceglie il proprio discord.gg/nome da Vantaggi dei Boost, con il numero di usi.
+- **Tag del server**: chi gestisce il server sceglie nome (2-4 lettere), simbolo e colori del tag.
+- **I tuoi Boost e i regali**: nuova sezione Fatturazione con i server che potenzi, sposta un Boost su un altro server, annulla o ripristina; l'inventario dei regali con "Genera link", copia e revoca, e il riscatto di un codice.
+- **Qualità delle clip**: risoluzione, fotogrammi al secondo e qualità delle clip si scelgono in Impostazioni → Clip.
+- **Togli un messaggio fissato dal pannello**: una X sul messaggio, con la conferma di Discord (Maiusc la salta).
+- **Chiudi, blocca e riapri thread e post**: dal menu del thread, per i moderatori (chi l'ha aperto può chiuderlo), con gli avvisi sopra la barra di scrittura.
+- **Ruoli dal profilo**: "+" per dare un ruolo e X per toglierlo, se hai il permesso.
+- **Il vocale nel profilo**: il profilo dice in che vocale, chiamata o Stage è la persona, con Entra o Apri.
+- **Copia i link del profilo**: link al profilo, all'avatar e al banner dal menu della persona.
 
 ## Novità della 1.7.6
 
