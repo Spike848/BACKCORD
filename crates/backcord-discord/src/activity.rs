@@ -450,6 +450,9 @@ pub(crate) fn asset(application: Option<&str>, key: &str) -> Option<Box<str>> {
 pub struct VoiceActivity {
     /// `composite_instance_id`, which names it across updates.
     pub instance: Box<str>,
+    /// `instance_id`, when Discord gave one apart: a message that tells
+    /// of the Activity may name it by either ([`Self::named`]).
+    pub id: Box<str>,
     pub application: Box<str>,
     pub users: Vec<Box<str>>,
 }
@@ -463,6 +466,7 @@ pub(crate) fn voice_activity(data: &Value) -> Option<(String, VoiceActivity)> {
     let instance = data["composite_instance_id"]
         .as_str()
         .or_else(|| data["instance_id"].as_str())?;
+    let id = data["instance_id"].as_str().unwrap_or_default();
     let application = data["application_id"].as_str()?;
     let users = data["participants"]
         .as_array()
@@ -475,10 +479,18 @@ pub(crate) fn voice_activity(data: &Value) -> Option<(String, VoiceActivity)> {
         channel.to_owned(),
         VoiceActivity {
             instance: instance.into(),
+            id: id.into(),
             application: application.into(),
             users,
         },
     ))
+}
+
+impl VoiceActivity {
+    /// Whether a message's `activity_instance` id names this Activity.
+    pub fn named(&self, id: &str) -> bool {
+        !id.is_empty() && (*self.instance == *id || *self.id == *id)
+    }
 }
 
 /// Applications' names, by id, as Discord gave them with their icons:
@@ -493,6 +505,32 @@ pub(crate) fn learn_application(application: &Value) {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(id.into(), name.into());
     }
+    // How many may join one of its Activities, where its object says.
+    if let (Some(id), Some(most)) = (
+        application["id"].as_str(),
+        application["max_participants"]
+            .as_u64()
+            .filter(|most| *most > 0),
+    ) {
+        LIMITS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(id.into(), u32::try_from(most).unwrap_or(u32::MAX));
+    }
+}
+
+/// Applications' `max_participants`, by id, where Discord gave one: the
+/// most who may be in one of their Activities at once.
+static LIMITS: LazyLock<Mutex<HashMap<Box<str>, u32>>> = LazyLock::new(Default::default);
+
+/// The most who may be in one of an application's Activities, once
+/// Discord has said, as its `max_participants` does.
+pub fn application_limit(id: &str) -> Option<u32> {
+    LIMITS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(id)
+        .copied()
 }
 
 /// An application's name, once Discord has given it.
@@ -782,5 +820,22 @@ mod tests {
             own(&[status], &[]).is_empty(),
             "a custom status has its own line"
         );
+    }
+
+    #[test]
+    fn an_activity_is_named_by_either_instance_id_and_its_application_by_its_limit() {
+        let (channel, found) = voice_activity(&json!({
+            "application_id": "7", "composite_instance_id": "i-7-gc-1-2",
+            "instance_id": "99", "location": {"channel_id": "2"},
+            "participants": [{"user_id": "5"}],
+        }))
+        .unwrap();
+        assert_eq!(channel, "2");
+        assert!(found.named("i-7-gc-1-2") && found.named("99"));
+        assert!(!found.named("") && !found.named("98"));
+        learn_application(&json!({"id": "7", "name": "Chess", "max_participants": 8}));
+        assert_eq!(application_limit("7"), Some(8));
+        learn_application(&json!({"id": "6", "name": "Any", "max_participants": -1}));
+        assert_eq!(application_limit("6"), None, "no limit");
     }
 }

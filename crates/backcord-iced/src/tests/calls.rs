@@ -2905,6 +2905,7 @@ fn an_activity_in_a_voice_channel_shows_under_it() {
         std::sync::Arc::make_mut(lounge).voice_activities =
             vec![backcord_core::chat::VoiceActivity {
                 instance: "i-1-gc-lounge".into(),
+                id: "".into(),
                 application: "1400000000000000960".into(),
                 users: vec!["bob".into(), "carol".into()],
             }];

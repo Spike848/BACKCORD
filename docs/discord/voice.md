@@ -1069,3 +1069,29 @@ an Activity in a frame of its web view (POST
 doesn't launch or join one itself: iced has no web view to run it in, and
 a participant must have a frame that speaks the Embedded App SDK with
 Discord's client.
+
+Before it opens, the core (`Application::activity_refusal`) says in the
+notice, in the words of Discord's client, why this account can't use the
+Activity where BACKCORD can tell: a thread ("Activities cannot be launched
+in Threads at this time"), an age-restricted channel, a voice channel its
+roles don't let it connect to, or a server channel without Use Activities
+(`USE_EMBEDDED_ACTIVITIES`, `1 << 39`). An Activity Discord refuses for
+the account's age or region, which only Discord knows, isn't told apart:
+its error shows as Discord words it.
+
+Tracked Activities aren't only voice channels': one started in a text
+channel or a DM is kept by its channel too, for the message that tells of
+it. That message carries `activity_instance: {id}`
+(`Message::activity_instance`), which names the instance by `instance_id` or
+`composite_instance_id` (`VoiceActivity::named` takes either).
+
+The application's public object may give `max_participants`, how many
+may be in one of its Activities at once
+(`activity::application_limit`), which shows as "Up to N participants".
+
+Invite friends to an Activity makes an invite with `POST
+/channels/{id}/invites` and `target_type` 2 (an embedded application)
+with `target_application_id`, the Activity's application, besides
+`max_age` and `max_uses` (`Api::create_activity_invite`); the invite's
+`target_application` names it. Invite in its dialog sends that link in a
+DM as it is (`Service::send_invite_link`).

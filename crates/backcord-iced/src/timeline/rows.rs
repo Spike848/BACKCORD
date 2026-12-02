@@ -430,6 +430,9 @@ pub fn row_height(message: &ChatMessage, look: &RowLook, width: f32, edge: f32) 
     if let Some(poll) = &message.poll {
         content += crate::polls::estimate(poll);
     }
+    if message.activity.is_some() {
+        content += crate::message::ACTIVITY_CARD + 7.0;
+    }
     content += message
         .cards
         .iter()

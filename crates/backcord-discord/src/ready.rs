@@ -87,6 +87,8 @@ pub mod permission {
     /// Sending another server's stickers, for those with Nitro.
     pub const USE_EXTERNAL_STICKERS: u64 = 1 << 37;
     pub const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
+    /// Starting and joining Activities, the apps that run in a channel.
+    pub const USE_EMBEDDED_ACTIVITIES: u64 = 1 << 39;
     /// Timing members out.
     pub const MODERATE_MEMBERS: u64 = 1 << 40;
     /// Playing the soundboard's sounds in voice channels, with `SPEAK`.

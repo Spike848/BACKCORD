@@ -2248,6 +2248,7 @@ impl OpenChannel {
             poll: message.poll.as_ref().map(|poll| chat_poll(poll, own)),
             voice: chat_voice(message),
             notice: chat_notice(message),
+            activity: message.activity_instance.clone(),
         }
     }
 

@@ -5009,18 +5009,38 @@ impl Discord {
             .await
     }
 
+    /// Makes an invite to an Activity, by its application, in a server's
+    /// voice channel; its code. See [`Api::create_activity_invite`].
+    pub async fn create_activity_invite(
+        &self,
+        channel: &str,
+        application: &str,
+        max_age: u32,
+        max_uses: u32,
+    ) -> Result<String> {
+        self.api
+            .create_activity_invite(channel, application, max_age, max_uses)
+            .await
+    }
+
     /// Invites `user` to a server as Discord's Invite to Server does: makes
     /// an invite to its `channel` that works once and sends its link in a
     /// message to their DM, which opening finds or starts. The DM's and the
     /// message's gateway events show both.
     pub async fn send_invite(&self, user: &str, channel: &str) -> Result<()> {
         let code = self.api.create_invite_once(channel).await?;
+        self.send_invite_link(user, &format!("https://discord.gg/{code}"))
+            .await
+    }
+
+    /// Sends a Discord user an invite link already made, such as an
+    /// Activity's, in a message to their DM, opening it if need be.
+    pub async fn send_invite_link(&self, user: &str, link: &str) -> Result<()> {
         let dm = self.dm_with(user).await?;
-        let link = format!("https://discord.gg/{code}");
         let nonce = crate::message::nonce();
         let sent = self
             .api
-            .send_from("context_menu", &dm, &link, &nonce, false)
+            .send_from("context_menu", &dm, link, &nonce, false)
             .await?;
         self.write_names().learn_message(None, &sent);
         Ok(())

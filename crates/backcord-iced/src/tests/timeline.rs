@@ -1001,6 +1001,53 @@ fn only_a_web_page_has_an_address_to_copy() {
     assert_eq!(web_address("file:///etc/passwd"), None);
 }
 
+/// A message that tells of an Activity shows its card while it runs: who
+/// is playing, by name and face, and Join Activity; then that it ended.
+#[test]
+fn an_activitys_message_shows_its_card_until_it_ends() {
+    let (mut app, _folder) = preview();
+    let playing = |running: bool| {
+        move |state: &mut backcord_core::application::AppState| {
+            let mut message = (**state.messages.last().expect("a message")).clone();
+            message.id = "activity".into();
+            message.item = "activity".into();
+            message.activity = Some("i-9".into());
+            let mut messages = (*state.messages).clone();
+            messages.retain(|known| known.item != "activity");
+            messages.push(Arc::new(message));
+            state.messages = Arc::new(messages);
+            let room = state
+                .rooms
+                .iter_mut()
+                .find(|room| Some(&room.id) == state.selected.as_ref())
+                .expect("the open room");
+            let room = Arc::make_mut(room);
+            room.people = vec![backcord_core::chat::VoicePerson {
+                id: "anna".into(),
+                name: "Anna".into(),
+                ..Default::default()
+            }];
+            room.voice_activities = if running {
+                vec![backcord_core::chat::VoiceActivity {
+                    instance: "i-9".into(),
+                    id: "9".into(),
+                    application: "1400000000000000960".into(),
+                    users: vec!["anna".into(), "ben".into()],
+                }]
+            } else {
+                Vec::new()
+            };
+        }
+    };
+    change(&mut app, playing(true));
+    for words in ["An Activity", "Anna & 1 other", "Join Activity"] {
+        assert!(shows(&app, words), "{words:?} shows");
+    }
+    change(&mut app, playing(false));
+    assert!(shows(&app, "This activity has ended"));
+    assert!(!shows(&app, "Join Activity"));
+}
+
 /// Changes the message reading `body` with `alter`.
 fn alter(
     app: &mut crate::app::App,

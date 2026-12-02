@@ -17,7 +17,10 @@ use backcord_core::{
     },
     chat::{ChannelKind, ChannelSettings, MemberAnswer},
 };
-use backcord_iced_kit::{i18n::tr, widgets::scroll_view};
+use backcord_iced_kit::{
+    i18n::{t, tr},
+    widgets::scroll_view,
+};
 use iced::{
     Alignment, Element, Length, Task,
     keyboard::key,
@@ -863,16 +866,29 @@ impl<'a> View<'a> {
         let stage = self.cx.state.rooms.iter().any(|room| {
             room.id == invite.room && room.mark.kind == backcord_core::chat::MarkKind::Stage
         });
-        let mut body = vec![
-            self.cx.look.dialog_head(
+        // To an Activity, as Discord's "Invite friends to" it: named, and
+        // the channel it runs in, in its server.
+        let activity = invite.activity.as_deref().map(|application| {
+            backcord_core::chat::application_name(application)
+                .unwrap_or_else(|| tr("An Activity").to_owned())
+        });
+        let (title, lands) = match &activity {
+            Some(name) => (
+                t(format!("Invite friends to {name}")),
+                t(format!("{place} in {}", invite.server)),
+            ),
+            None => (
                 if stage {
                     tr("Invite friends to Stage").to_owned()
                 } else {
                     format!("{} {}", tr("Invite friends to"), invite.server)
                 },
-                message(Event::CloseInvite),
+                format!("{} {place}", tr("Recipients will land in")),
             ),
-            form::note(theme, format!("{} {place}", tr("Recipients will land in"))),
+        };
+        let mut body = vec![
+            self.cx.look.dialog_head(title, message(Event::CloseInvite)),
+            form::note(theme, lands),
             form::field(
                 theme,
                 INVITE_SEARCH,
@@ -927,7 +943,9 @@ impl<'a> View<'a> {
             .into(),
         );
         body.extend([
-            text(if stage {
+            text(if activity.is_some() {
+                tr("Send an activity invite link to a friend")
+            } else if stage {
                 tr("Or, send a Stage invite link to a friend")
             } else {
                 tr("Or, send a server invite link to a friend")
@@ -1068,18 +1086,23 @@ impl<'a> View<'a> {
             controls::choices_within(theme, &uses, choice.uses, CHOICES_WIDTH, |index| {
                 message(Event::InviteUses(index))
             }),
-            form::switch(
-                tr("Grant temporary membership"),
-                choice.temporary,
-                Some(message(Event::InviteTemporary)),
-            )
-            .description(tr(
-                "Temporary members are automatically kicked when they disconnect unless a role has been assigned",
-            ))
-            .view(self.cx.look),
         ];
+        // An Activity's invite takes neither: it's to the Activity.
+        if invite.activity.is_none() {
+            body.push(
+                form::switch(
+                    tr("Grant temporary membership"),
+                    choice.temporary,
+                    Some(message(Event::InviteTemporary)),
+                )
+                .description(tr(
+                    "Temporary members are automatically kicked when they disconnect unless a role has been assigned",
+                ))
+                .view(self.cx.look),
+            );
+        }
         // Phoenix's Invite a Guest, for a voice channel alone.
-        if invite.voice {
+        if invite.voice && invite.activity.is_none() {
             body.push(
                 form::switch(
                     tr("Invite a Guest"),

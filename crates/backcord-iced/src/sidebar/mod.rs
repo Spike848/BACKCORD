@@ -374,6 +374,9 @@ pub enum Event {
     /// An Activity's Join under a voice channel, by its room id: the
     /// channel opens in Discord, in the browser, where the Activity runs.
     JoinActivity(String),
+    /// An Activity's invite button under a voice channel, by its room id
+    /// and the Activity's application id: its invite dialog.
+    InviteToActivity(String, String),
     /// A voice channel's status line, by its room id, where this account
     /// may set it: the dialog that sets it.
     SetStatus(String),
@@ -586,8 +589,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             text: "\u{1F44B}".to_owned(),
         }),
         Event::OpenChat(room) => app.client.dispatch(Action::OpenChat(room)),
-        Event::JoinActivity(room) => {
-            crate::browser::open(&backcord_core::application::network_link(&room));
+        Event::JoinActivity(room) => app.client.dispatch(Action::JoinActivity(room)),
+        Event::InviteToActivity(room, application) => {
+            app.client
+                .dispatch(Action::InviteToActivity { room, application });
         }
         Event::SetStatus(room) => app.client.dispatch(Action::AskChannel(
             backcord_core::application::ChannelAsk::Status(room),

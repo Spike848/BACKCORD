@@ -27,6 +27,7 @@ use crate::{
     widgets::{Fold, RightPress},
 };
 
+mod activity;
 pub mod attachments;
 mod embed;
 pub mod hover_bar;
@@ -34,6 +35,7 @@ mod invite;
 pub mod linked;
 mod reaction_chips;
 
+pub use activity::ACTIVITY_CARD;
 pub use attachments::files;
 pub use invite::INVITE_CARD;
 pub use linked::LINKED_CARD;
@@ -307,6 +309,9 @@ pub fn message_content<'a>(
     }
     if let Some(poll) = &message.poll {
         content = content.push(crate::polls::view(ctx, message, poll));
+    }
+    if let Some(instance) = &message.activity {
+        content = content.push(activity::activity_card(ctx, instance));
     }
     // A card for each invite the text links to, while Discord can say
     // what they invite to.
