@@ -525,6 +525,10 @@ pub fn finished(
             channels.typing_changed(room, events);
             return;
         }
+        Done::AutoBump(status) => {
+            let _ = events.send(Event::AutoBump(status.clone()));
+            return;
+        }
         // The application keeps a list that came; otherwise this says why there's none.
         Done::MembersLate { room } => {
             if channels.is_open(room) {
@@ -695,7 +699,7 @@ pub fn finished(
             let _ = events.send(Event::RoomError { room, message });
         }
         // Handled above.
-        (Done::Typing { .. } | Done::MembersLate { .. }, Some(_)) => {}
+        (Done::Typing { .. } | Done::MembersLate { .. } | Done::AutoBump(_), Some(_)) => {}
     }
     // A page is said to have come once it's published, so the timeline has
     // it, but a window before it: until then the timeline stays as it was.

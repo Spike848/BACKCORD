@@ -310,6 +310,7 @@ impl App {
         backcord_core::extras::set_keep_nickname(layout.prefs.keep_nickname.unwrap_or(false));
         backcord_core::room::set_on(layout.prefs.room_mode.unwrap_or(false));
         crate::settings::auto_delete(&layout.prefs);
+        crate::settings::auto_bump(&layout.prefs);
         crate::settings::custom_activity(&layout.prefs);
         // The proxy and encrypted DNS Security set, before anything connects.
         let (proxy, dns) = crate::settings::network(&layout.prefs);

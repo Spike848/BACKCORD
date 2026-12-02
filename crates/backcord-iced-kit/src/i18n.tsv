@@ -4507,6 +4507,24 @@ Deletes the messages you send, anywhere, once they're as old as you choose. Thos
 DELETE AFTER	ELIMINA DOPO
 How long after you send a message it's deleted. Turning Auto Delete off forgets the messages still waiting: they stay.	Dopo quanto tempo dall'invio un messaggio viene eliminato. Se disattivi l'auto-eliminazione, i messaggi ancora in attesa non vengono più eliminati.
 30 seconds	30 secondi
+Auto-bump	Auto-bump
+Sends DISBOARD's /bump in the channel you choose every two hours, while you're connected. Against Discord's and DISBOARD's terms: use it at your own risk.	Invia il /bump di DISBOARD nel canale che scegli ogni due ore, mentre sei connesso. È contro i termini di Discord e di DISBOARD: usalo a tuo rischio.
+Sends DISBOARD's /bump in the channel you choose every two hours and a few random minutes, only while you're connected, to keep your server near the top of DISBOARD's list.	Invia il /bump di DISBOARD nel canale che scegli ogni due ore e qualche minuto a caso, solo mentre sei connesso, per tenere il tuo server in cima alla lista di DISBOARD.
+Bump automatically	Bump automatico
+Automating commands from a user account goes against Discord's and DISBOARD's terms, and may get your account or your server penalised. Use it at your own risk.	Automatizzare i comandi da un account utente va contro i termini di Discord e di DISBOARD, e può far penalizzare il tuo account o il tuo server. Usalo a tuo rischio.
+Channel ID	ID canale
+The ID of a channel you can see, in a server where DISBOARD is.	L'ID di un canale che puoi vedere, in un server dove c'è DISBOARD.
+This isn't a channel ID: it's 17 to 20 digits, as Copy ID in the channel's menu gives it.	Questo non è un ID canale: ha da 17 a 20 cifre, come lo dà Copia ID nel menu del canale.
+Bumps	Bump
+Last bump	Ultimo bump
+Next bump	Prossimo bump
+Once it's set	Appena impostato
+Not planned	Non previsto
+DISBOARD answered: {}	DISBOARD ha risposto: {}
+No server channel you can see has this ID.	Nessun canale di server che puoi vedere ha questo ID.
+DISBOARD isn't in this channel's server.	DISBOARD non è nel server di questo canale.
+You may not use DISBOARD's /bump in this channel.	Non puoi usare il /bump di DISBOARD in questo canale.
+DISBOARD didn't answer.	DISBOARD non ha risposto.
 Voice limiter	Limitatore voci
 Holds each person's voice under this level, so nobody plays louder however loud they send. Streams, the soundboard and other sounds aren't limited.	Tiene la voce di ogni persona sotto questo livello, così nessuno si sente più forte, per quanto alto trasmetta. Stream, soundboard e altri suoni non vengono limitati.
 Record a voice message	Registra un messaggio vocale

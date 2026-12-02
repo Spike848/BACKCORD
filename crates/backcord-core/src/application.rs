@@ -807,6 +807,8 @@ pub struct AppState {
     /// The status Auto Voice Status's Learn Mode last copied from the voice
     /// channel, for the window to keep as the status chosen.
     pub voice_status_learned: Option<String>,
+    /// Auto-bump as the Discord side last said; off as it starts.
+    pub auto_bump: crate::chat::AutoBumpStatus,
     /// The link of an activity's button pressed, for the window to follow
     /// and take.
     pub activity_link: Option<String>,
@@ -5797,6 +5799,7 @@ impl Application {
             }
             Event::InteractionSucceeded(nonce) => self.interaction_answered(&nonce, None, false),
             Event::InteractionSettled(nonce) => self.interaction_answered(&nonce, None, true),
+            Event::AutoBump(status) => self.state.auto_bump = status,
             // Phase 1 of the bot commands: application/commands.rs.
             Event::InteractionCreated { .. }
             | Event::CommandIndex { .. }

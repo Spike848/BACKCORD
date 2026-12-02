@@ -1382,6 +1382,66 @@ fn auto_delete_starts_off_and_keeps_its_time() {
     assert_eq!(again.layout.prefs.auto_delete_after, Some(4));
 }
 
+/// Auto-bump's card in Extra Features, off as it starts, and its dialog: the
+/// warning under its switch, the channel's ID checked as it's written, what
+/// Discord's side says of it, and when it last bumped, kept across a
+/// restart.
+#[test]
+fn auto_bump_starts_off_warns_and_checks_its_channel() {
+    use backcord_core::chat::AutoBumpStatus;
+    let set = |pref| Message::Settings(Event::Pref(pref));
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Extras);
+    assert!(shows(&app, "Auto-bump"));
+    assert_eq!(app.layout.prefs.auto_bump, None, "off unless turned on");
+    let _ = app.update(Message::Settings(Event::Extra(Some(
+        crate::settings::Extra::AutoBump,
+    ))));
+    for words in [
+        "Bump automatically",
+        "Automating commands from a user account goes against Discord's and DISBOARD's terms, and may get your account or your server penalised. Use it at your own risk.",
+        "Last bump",
+        "Never",
+        "Next bump",
+        "Not planned",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    let bad =
+        "This isn't a channel ID: it's 17 to 20 digits, as Copy ID in the channel's menu gives it.";
+    let _ = app.update(set(crate::settings::Pref::AutoBumpChannel(
+        "general".into(),
+    )));
+    assert!(shows(&app, bad));
+    let _ = app.update(set(crate::settings::Pref::AutoBumpChannel(
+        "1400000000000000102".into(),
+    )));
+    assert!(!shows(&app, bad));
+    interact(&mut app, |ui| {
+        ui.click("Bump automatically").expect("its switch");
+    });
+    assert_eq!(app.layout.prefs.auto_bump, Some(true));
+    // Discord's side bumped, and found DISBOARD gone since.
+    change(&mut app, |state| {
+        state.auto_bump = AutoBumpStatus {
+            last_ms: Some(1_790_000_000_000),
+            error: Some("DISBOARD isn't in this channel's server.".into()),
+            ..AutoBumpStatus::default()
+        };
+    });
+    assert!(shows(&app, "DISBOARD isn't in this channel's server."));
+    assert!(!shows(&app, "Never"));
+    assert_eq!(app.layout.prefs.auto_bump_last, Some(1_790_000_000_000));
+    let again = start(&folder, true);
+    let prefs = &again.layout.prefs;
+    assert_eq!(prefs.auto_bump, Some(true));
+    assert_eq!(
+        prefs.auto_bump_channel.as_deref(),
+        Some("1400000000000000102")
+    );
+    assert_eq!(prefs.auto_bump_last, Some(1_790_000_000_000));
+}
+
 /// The voice limiter under the speakers' volume: off as it starts, in dB as
 /// it's dragged, and kept once let go.
 #[test]

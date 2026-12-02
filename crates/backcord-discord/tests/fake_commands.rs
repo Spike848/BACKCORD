@@ -378,3 +378,53 @@ async fn user_installed_commands_show_in_dms() {
     fixture.discord.command_index(None, DM_BOB).await.unwrap();
     assert_eq!(fixture.fetches().len(), 1);
 }
+
+/// Auto-bump's /bump: refused where there's no such channel or no DISBOARD,
+/// sent as Discord's client sends a command once DISBOARD joins "Server",
+/// and its answers read: done, then too early, with how long is left.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn auto_bump_sends_disboards_bump_and_reads_its_answers() {
+    use backcord_discord::auto_bump::{self, Outcome};
+    let fixture = Fixture::start("auto_bump_sends_disboards_bump_and_reads_its_answers").await;
+    let discord = &fixture.discord;
+    assert_eq!(
+        discord.bump("1400000000000009999").await,
+        Outcome::Unusable(auto_bump::NO_CHANNEL)
+    );
+    assert_eq!(
+        discord.bump(GENERAL).await,
+        Outcome::Unusable(auto_bump::NO_DISBOARD)
+    );
+    control(fixture.server, "POST", "/_control/disboard", "");
+    // The server's index is fetched again once Discord says it changed.
+    timeout(WAIT, async {
+        while discord.bump_target(GENERAL).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("DISBOARD's /bump never showed in the server's index");
+    assert_eq!(discord.bump(GENERAL).await, Outcome::Bumped);
+    assert_eq!(
+        discord.bump(GENERAL).await,
+        Outcome::TooEarly(Some(Duration::from_secs(120 * 60)))
+    );
+    let sent: Vec<serde_json::Value> = serde_json::from_str(&control(
+        fixture.server,
+        "GET",
+        "/_control/interactions",
+        "",
+    ))
+    .unwrap();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    let body = &sent[0];
+    assert_eq!(body["type"], 2);
+    assert_eq!(body["application_id"], auto_bump::DISBOARD);
+    assert_eq!(body["guild_id"], fixture.guild());
+    assert_eq!(body["channel_id"], GENERAL);
+    assert_eq!(body["data"]["name"], "bump");
+    assert_eq!(body["data"]["id"], "947088344167366698");
+    assert_eq!(body["data"]["options"], serde_json::json!([]));
+    assert_eq!(body["data"]["application_command"]["name"], "bump");
+}

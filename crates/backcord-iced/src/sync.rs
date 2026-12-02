@@ -255,6 +255,16 @@ impl App {
             .dispatch(backcord_core::application::Action::RequestJoinVoice(room));
     }
 
+    /// Keeps when Auto-bump last bumped, so a restart waits from it.
+    fn auto_bump_sync(&mut self) {
+        let last = self.client.state().auto_bump.last_ms;
+        if last.is_none() || last == self.layout.prefs.auto_bump_last {
+            return;
+        }
+        self.layout.prefs.auto_bump_last = last;
+        crate::layout::store(self.client.root(), "auto_bump_last", last);
+    }
+
     /// Keeps the status Auto Voice Status learned as the one chosen.
     fn learned_status_sync(&mut self) {
         let Some(learned) = self.client.state().voice_status_learned.clone() else {
@@ -468,6 +478,7 @@ impl App {
             }
         }
         self.learned_status_sync();
+        self.auto_bump_sync();
         self.rejoin_voice_sync();
         // An activity's button link Discord has told, followed as any link.
         if let Some(url) = self.client.app.state.activity_link.take() {

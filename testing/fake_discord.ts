@@ -348,6 +348,14 @@
 // `guilds/{id}`, `channels/{id}` or `users/@me`, oldest first, and POST
 // /_control/commands-changed sends GUILD_APPLICATION_COMMAND_INDEX_UPDATE
 // for "Server", with the index's version moved on.
+// DISBOARD (application 302050872383242240), for Auto-bump, isn't in "Server"
+// until POST /_control/disboard adds it and its /bump to the server's index
+// (moving the version on, with GUILD_APPLICATION_COMMAND_INDEX_UPDATE). Its
+// /bump (type 2, data.name "bump") answers INTERACTION_SUCCESS and a type 20
+// message whose embed says "Bump done! :thumbsup:", or, within two hours of
+// the last, an ephemeral one saying "<@Alice>, Please wait another N minutes
+// until the server can be bumped". GET /_control/interactions lists its
+// bodies with Status Bot's.
 // A gift of Nitro from Bob resolves and redeems the same way: GET
 // /entitlements/gift-codes/{code} shows it, POST .../redeem redeems it
 // once and sends ENTITLEMENT_CREATE and GIFT_CODE_UPDATE, and GET
@@ -6215,6 +6223,12 @@ const STATUS_COMMANDS = {
 /** Notes, an app Alice installed for herself, and its one command. */
 const NOTES_APP = "1400000000000000710";
 const NOTE_COMMAND = "1400000000000000711";
+/** DISBOARD, which /_control/disboard adds to "Server", and its /bump. */
+const DISBOARD_APP = "302050872383242240";
+const DISBOARD_BUMP = "947088344167366698";
+let disboardInstalled = false;
+/** When "Server" was last bumped, in Unix ms. */
+let lastBump: number | null = null;
 // The server's index's version, which /_control/commands-changed moves on.
 let serverCommandsVersion = 1400000000000000720n;
 const COMMANDS_VERSION = "1400000000000000720";
@@ -6233,7 +6247,7 @@ function indexCommand(id: string, application: string, type: number, name: strin
 function serverCommandIndex() {
   const app = statusBot.id;
   const option = (type: number, name: string, description: string, extra: Record<string, unknown> = {}) => ({ type, name, description, ...extra });
-  return {
+  const index: { applications: Record<string, unknown>[]; application_commands: Record<string, unknown>[]; version: string } = {
     applications: [{
       id: app, name: "Status Bot", description: "Posts deploys.", icon: null, bot_id: app, flags: "0",
       bot: { id: app, username: statusBot.username, global_name: statusBot.global_name, avatar: null, discriminator: "0", bot: true },
@@ -6269,6 +6283,15 @@ function serverCommandIndex() {
     ],
     version: String(serverCommandsVersion),
   };
+  if (disboardInstalled) {
+    index.applications.push({
+      id: DISBOARD_APP, name: "DISBOARD", description: "The public server list.", icon: null, bot_id: DISBOARD_APP, flags: "0",
+      bot: { id: DISBOARD_APP, username: "DISBOARD", global_name: null, avatar: null, discriminator: "0", bot: true },
+      permissions: {},
+    });
+    index.application_commands.push(indexCommand(DISBOARD_BUMP, DISBOARD_APP, 1, "bump", "Pushes your server to the top of all your server's tags and the front page"));
+  }
+  return index;
 }
 
 /** Alice's own command index, GET /users/@me/application-command-index:
@@ -6349,6 +6372,10 @@ function answerCommand(body: any, id: string, origin: string, files: Map<string,
     return message;
   };
   const kind: number = body.data?.type ?? 1;
+  if (body.application_id === DISBOARD_APP) {
+    answerBump(body, id, origin);
+    return;
+  }
   if (kind !== 1) {
     answerMenuCommand(body, id, origin, reply);
     return;
@@ -6394,6 +6421,32 @@ function answerCommand(body: any, id: string, origin: string, files: Map<string,
       dispatch("INTERACTION_SUCCESS", { id, nonce });
       dispatch("MESSAGE_CREATE", dispatched(reply(`Ran /${name}.`), origin));
   }
+}
+
+/** DISBOARD's answer to Alice's /bump: done, or, within two hours of the
+ *  last, an ephemeral "Please wait"; see the header. */
+function answerBump(body: any, id: string, origin: string) {
+  dispatch("INTERACTION_SUCCESS", { id, nonce: body.nonce });
+  const now = Date.now();
+  const left = lastBump === null ? 0 : lastBump + 2 * 60 * 60 * 1000 - now;
+  const early = left > 0;
+  if (!early) lastBump = now;
+  const description = early
+    ? `<@${ALICE}>, Please wait another ${Math.ceil(left / 60_000)} minutes until the server can be bumped`
+    : "Bump done! :thumbsup:\nCheck it out [on DISBOARD](https://disboard.org/).";
+  const message: Message = {
+    id: nextId(now), channel: body.channel_id, author: disboardBot, content: "", type: 20,
+    files: [], reactions: [], flags: early ? EPHEMERAL : 0,
+    embeds: () => [{ type: "rich", color: 2406327, description }],
+    interaction: { id, name: "bump", application: DISBOARD_APP },
+  };
+  if (early) {
+    dispatch("MESSAGE_CREATE", wireMessage(message, origin));
+    return;
+  }
+  messages.get(message.channel)?.push(message);
+  byId.set(message.id, message);
+  dispatch("MESSAGE_CREATE", dispatched(message, origin));
 }
 
 /** Status Bot's answer to Alice's message command Quote or user command
@@ -10076,7 +10129,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (!live || typeof body.nonce !== "string" || ![2, 3, 4, 5].includes(body.type) || !form || !named || !command) {
       return json({ message: "Invalid Form Body", code: 50035 }, 400);
     }
-    if (body.application_id !== statusBot.id) return notFound("Unknown Application", 10002);
+    const disboard = disboardInstalled && body.application_id === DISBOARD_APP;
+    if (body.application_id !== statusBot.id && !disboard) return notFound("Unknown Application", 10002);
     interactionsSent.push({ ...body, ...(files.size ? { files: [...files].map(([index, file]) => ({ index, name: (file as globalThis.File).name, size: file.size })) } : {}) });
     const id = nextId(Date.now());
     setTimeout(() => answerInteraction(body, id, origin, files), 0);
@@ -10177,6 +10231,8 @@ function servePart(data: Uint8Array, contentType: string, range: string | null):
 
 // A bot that posts cards; it shares no server member list with anyone.
 const statusBot: User = { id: "1400000000000000007", username: "statusbot", global_name: "Status Bot", avatar: null, bot: true };
+/** DISBOARD's bot, which shares its application's id. */
+const disboardBot: User = { id: "302050872383242240", username: "DISBOARD", global_name: null, avatar: null, bot: true };
 
 /** An embed picture as Discord's proxy gives it: drawn here at any size. */
 function proxied(origin: string, name: string, width: number, height: number) {
@@ -12013,6 +12069,12 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/command-index-fetches") {
       return Response.json(commandIndexFetches);
+    }
+    if (req.method === "POST" && path === "/_control/disboard") {
+      disboardInstalled = true;
+      serverCommandsVersion += 1n;
+      dispatch("GUILD_APPLICATION_COMMAND_INDEX_UPDATE", { guild_id: GUILD, version: String(serverCommandsVersion) });
+      return new Response("DISBOARD joined Server\n");
     }
     if (req.method === "POST" && path === "/_control/commands-changed") {
       serverCommandsVersion += 1n;

@@ -32,6 +32,7 @@ pub enum Extra {
     FakeNitro,
     BadgeSpoofer,
     AutoDelete,
+    AutoBump,
     AutoVoiceStatus,
     CustomActivity,
 }
@@ -263,6 +264,26 @@ pub fn auto_delete(prefs: &crate::layout::Prefs) {
     backcord_core::extras::set_auto_delete(after);
 }
 
+/// Auto-bump's field's id.
+pub const AUTO_BUMP_FIELD: &str = "auto-bump-channel";
+
+/// Hands Discord's side Auto-bump: on only with a channel's id written.
+pub fn auto_bump(prefs: &crate::layout::Prefs) {
+    use backcord_core::extras::{AutoBump, set_auto_bump};
+    let channel = prefs
+        .auto_bump_channel
+        .as_deref()
+        .and_then(backcord_core::extras::auto_bump_channel_id);
+    set_auto_bump(
+        channel
+            .filter(|_| prefs.auto_bump.unwrap_or(false))
+            .map(|channel| AutoBump {
+                channel: channel.to_owned(),
+                last_ms: prefs.auto_bump_last,
+            }),
+    );
+}
+
 /// Fake Nitro's emoji sizes, as `backcord_core::fake_nitro::SIZES` has them.
 const FAKE_NITRO_SIZES: [&str; 6] = ["32", "48", "64", "96", "128", "160"];
 
@@ -417,6 +438,7 @@ impl<'a> Page<'a> {
         let anti_group_call = prefs.anti_group_call.unwrap_or(false);
         let room_mode = prefs.room_mode.unwrap_or(false);
         let auto_delete = prefs.auto_delete.unwrap_or(false);
+        let auto_bump = prefs.auto_bump.unwrap_or(false);
         let message_links = prefs.message_link_previews.unwrap_or(true);
         let hidden = prefs.show_hidden_channels;
         let relationships = prefs.relationship_notifier.unwrap_or(true);
@@ -499,6 +521,13 @@ impl<'a> Page<'a> {
                 auto_delete,
                 Pref::AutoDelete(!auto_delete),
                 Some(Extra::AutoDelete),
+            ),
+            self.plugin(
+                tr("Auto-bump"),
+                tr("Sends DISBOARD's /bump in the channel you choose every two hours, while you're connected. Against Discord's and DISBOARD's terms: use it at your own risk."),
+                auto_bump,
+                Pref::AutoBump(!auto_bump),
+                Some(Extra::AutoBump),
             ),
             self.plugin(
                 tr("Show Hidden Channels"),
@@ -815,6 +844,105 @@ impl<'a> Page<'a> {
                         ),
                         row(0),
                         row(4),
+                    ],
+                )
+            }
+            Extra::AutoBump => {
+                let on = prefs.auto_bump.unwrap_or(false);
+                let written = prefs.auto_bump_channel.as_deref().unwrap_or_default();
+                let status = &self.cx.state.auto_bump;
+                let mut channel = vec![
+                    form::field(theme, AUTO_BUMP_FIELD, tr("Channel ID"), written)
+                        .padding([8.0, 10.0])
+                        .on_input(|typed| pref(Pref::AutoBumpChannel(typed)))
+                        .into(),
+                ];
+                // What's wrong with the channel: the id written, then what
+                // Discord's side found.
+                let problem = if written.trim().is_empty() {
+                    None
+                } else if backcord_core::extras::auto_bump_channel_id(written).is_none() {
+                    Some(tr("This isn't a channel ID: it's 17 to 20 digits, as Copy ID in the channel's menu gives it.").to_owned())
+                } else {
+                    status
+                        .error
+                        .as_deref()
+                        .filter(|_| on)
+                        .map(backcord_iced_kit::i18n::t)
+                };
+                if let Some(problem) = problem {
+                    channel.push(form::error(theme, problem).width(Length::Fill).into());
+                }
+                let twelve_hour = prefs.twelve_hour_clock;
+                let now = backcord_core::clock::now_ms() / 1000;
+                let when = |ms: u64| {
+                    backcord_iced_kit::i18n::t(backcord_core::clock::calendar(
+                        ms / 1000,
+                        now,
+                        twelve_hour,
+                    ))
+                };
+                let last = status
+                    .last_ms
+                    .or(prefs.auto_bump_last)
+                    .map_or_else(|| tr("Never").to_owned(), when);
+                let next = match status.next_ms.filter(|_| on) {
+                    Some(next) => when(next),
+                    None if on && status.error.is_none() => tr("Once it's set").to_owned(),
+                    None => tr("Not planned").to_owned(),
+                };
+                let line = |label: &'static str, value: String| -> Element<'a, Message> {
+                    row![
+                        text(tr(label))
+                            .size(14)
+                            .color(theme.secondary)
+                            .width(Length::Fill),
+                        text(value).size(14).color(theme.text),
+                    ]
+                    .spacing(12)
+                    .into()
+                };
+                let mut times = vec![line("Last bump", last), line("Next bump", next)];
+                if let Some(answer) = status.answer.clone().filter(|_| on) {
+                    times.push(form::note(
+                        theme,
+                        backcord_iced_kit::i18n::t(format!("DISBOARD answered: {answer}")),
+                    ));
+                }
+                (
+                    tr("Auto-bump"),
+                    tr(
+                        "Sends DISBOARD's /bump in the channel you choose every two hours and a few random minutes, only while you're connected, to keep your server near the top of DISBOARD's list.",
+                    ),
+                    vec![
+                        setting_card(
+                            theme,
+                            tr("Auto-bump"),
+                            None,
+                            vec![
+                                switch(
+                                    tr("Bump automatically"),
+                                    on,
+                                    Some(pref(Pref::AutoBump(!on))),
+                                )
+                                .view(look),
+                                form::note_in(
+                                    tr(
+                                        "Automating commands from a user account goes against Discord's and DISBOARD's terms, and may get your account or your server penalised. Use it at your own risk.",
+                                    ),
+                                    theme.danger,
+                                ),
+                            ],
+                        ),
+                        setting_card(
+                            theme,
+                            tr("Channel"),
+                            Some(tr(
+                                "The ID of a channel you can see, in a server where DISBOARD is.",
+                            )),
+                            channel,
+                        ),
+                        setting_card(theme, tr("Bumps"), None, times),
                     ],
                 )
             }

@@ -274,7 +274,7 @@ closes; its error stays in it. Discord's protocol is in
 Extra Features (`pages/extras.rs`), under its own group at the foot of the
 column, has a card for each feature, its switch with what it does and its
 own choices under it while it's on, each kept in `layout.json`. All of
-them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Anti Nickname Change, Anti Group Call, Room mode, Auto Delete, Fake Nitro and Badge Spoofer start on, Message Logger with Log my own
+them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Anti Nickname Change, Anti Group Call, Room mode, Auto Delete, Auto-bump, Fake Nitro and Badge Spoofer start on, Message Logger with Log my own
 messages, Silent Typing (not sharing this account's typing) and No Push To
 Talk included, and Stream Proof's button sits in the header bar, with
 Local Blur and Auto Stream Proof on:
@@ -302,6 +302,15 @@ Local Blur and Auto Stream Proof on:
   Auto Delete (`auto_delete`, off by default, and `auto_delete_after`, the
   place of its dialog's time, 5 minutes unless chosen): see
   [messages](../discord/messages.md#auto-delete).
+  Auto-bump (`auto_bump`, off by default, `auto_bump_channel`, the
+  channel's ID as written, and `auto_bump_last`, when it last bumped, in
+  Unix ms, kept as the core says): its dialog has the switch with the
+  warning that automating commands goes against Discord's and DISBOARD's
+  terms under it in red, the channel's ID, with an error under it when it
+  isn't one or Discord's side can't bump there, and the last and next
+  bump, as calendar words (`AppState::auto_bump`). On with a channel's ID,
+  it reaches the core as `extras::set_auto_bump`, at start too; see
+  [messages](../discord/messages.md#auto-bump).
   Auto Voice Status (`auto_voice_status`, off by default, and
   `auto_voice_status_text`): its dialog writes the status in the same field
   as the bio's, Markdown shown as it's written, with the emoji picker's

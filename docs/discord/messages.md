@@ -1493,6 +1493,44 @@ encrypted for the login as the account is, so the messages due while
 BACKCORD was closed go as it next starts. Turning Auto Delete off forgets
 the queue: the messages still waiting stay.
 
+## Auto-bump
+
+Auto-bump, an Extra Feature, off by default, sends DISBOARD's `/bump`
+(application 302050872383242240) as this account in the channel whose ID its
+dialog holds, two hours after the last bump and one to five random minutes
+more, as Discord's client sends any app's command (see "Sending apps'
+commands"): `POST /interactions` of type 2 with the entry of the
+server's command index for `/bump`, no options. Automating a user
+account's commands goes against Discord's and DISBOARD's terms, and the
+dialog says so under its switch; it is the person's choice.
+
+- The channel's ID is 17 to 20 digits (`auto_bump::channel_id`); anything
+  else shows an error under the field and turns nothing on. A channel this
+  account can't see in one of its servers, a server whose command index
+  has no DISBOARD `/bump`, or one this account may not use there
+  (`CommandIndex::may_use`), stops Auto-bump with the reason, checked as
+  soon as Discord is connected (`Discord::bump_target`) and again before
+  each bump.
+- It runs only while Discord is connected: one task for as long as the
+  account is linked (`discord_text/auto_bump.rs`) waits for the gateway to
+  be online before checking and before each bump, and sleeps in steps of a
+  minute, so a computer asleep past the time bumps soon after it wakes.
+  The first bump goes two hours after the last one Settings kept
+  (`auto_bump_last` in `layout.json`), or a few minutes after it's turned
+  on when that's past or there was none.
+- DISBOARD's answer is the message naming the interaction in its
+  `interaction_metadata`, ephemeral or not, read from its content and its
+  embeds' titles and descriptions (`backcord_discord::auto_bump::read`):
+  "Bump done!" is a bump, and the next goes two hours and a few minutes
+  later. "Please wait another 87 minutes" waits that long and a few minutes
+  more; hours, minutes and seconds are read, in English or Italian. A wait
+  it can't read, a failure (INTERACTION_FAILURE, a refusal, no answer
+  within 30 seconds) tries again in 30 minutes. Any other answer shows in
+  the dialog as DISBOARD wrote it, and the next waits two hours.
+- Each change of its status (the last and next bump, the error, DISBOARD's
+  answer) reaches `AppState::auto_bump` as `Event::AutoBump`; the window
+  keeps the time of the last bump.
+
 ## Export Chat
 
 A server channel's menu (a text channel, a voice channel's chat, a thread),
