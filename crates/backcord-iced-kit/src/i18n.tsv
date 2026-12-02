@@ -4473,6 +4473,14 @@ You sent an invite, but...	Hai inviato un invito, ma...
 Message Link Previews	Anteprime dei link a messaggi
 Message not available	Messaggio non disponibile
 Shows the Discord messages a message links to in a card under it: who wrote them, where, and what they say. Click one to go there.	Mostra in una scheda sotto il messaggio i messaggi di Discord a cui rimanda: chi li ha scritti, dove e cosa dicono. Clicca su una scheda per andarci.
+Play YouTube videos in BACKCORD	Riproduci i video di YouTube in BACKCORD
+A YouTube link's card plays its video where it shows, as Discord's does, rather than opening the browser. It needs yt-dlp, which BACKCORD finds beside it or on the PATH.	La scheda di un link di YouTube riproduce il video dove si trova, come fa Discord, invece di aprire il browser. Serve yt-dlp, che BACKCORD trova accanto a sé o nel PATH.
+Play in the card	Riproduci nella scheda
+Off, the card's play button opens the video in the browser.	Se disattivato, il pulsante di riproduzione della scheda apre il video nel browser.
+yt-dlp finds the file of a YouTube video for BACKCORD to play. Get it from github.com/yt-dlp/yt-dlp (or your system's packages) and put it beside BACKCORD or on the PATH, or write where it is here. BACKCORD doesn't come with it.	yt-dlp trova il file di un video di YouTube da far riprodurre a BACKCORD. Scaricalo da github.com/yt-dlp/yt-dlp (o dai pacchetti del tuo sistema) e mettilo accanto a BACKCORD o nel PATH, oppure scrivi qui dove si trova. BACKCORD non lo include.
+Found on its own	Cercato automaticamente
+Playing YouTube videos here needs yt-dlp. Install it, or set where it is in Settings > Extra Features.	Per riprodurre qui i video di YouTube serve yt-dlp. Installalo, o indica dove si trova in Impostazioni > Funzioni aggiuntive.
+yt-dlp couldn't get this video. Open it in the browser.	yt-dlp non è riuscito a ottenere questo video. Aprilo nel browser.
 Another chat is being exported.	È già in corso l'esportazione di un'altra chat.
 Couldn't export {}: {}	Impossibile esportare {}: {}
 Couldn't save the file: {}	Impossibile salvare il file: {}

@@ -385,12 +385,24 @@ impl Application {
         index: usize,
         (width, height): (u32, u32),
     ) -> Vec<Effect> {
-        let video = self
-            .state
-            .message(&item)
-            .and_then(|message| message.attachments.get(index))
+        let Some(message) = self.state.message(&item) else {
+            return vec![];
+        };
+        let video = message
+            .attachments
+            .get(index)
             .is_some_and(|attachment| attachment.video);
-        let Some(room) = self.state.room_of(&item).cloned().filter(|_| video) else {
+        let youtube = if video {
+            None
+        } else {
+            youtube_of(message, index)
+        };
+        let Some(room) = self
+            .state
+            .room_of(&item)
+            .cloned()
+            .filter(|_| video || youtube.is_some())
+        else {
             return vec![];
         };
         vec![Effect::Backend(Command::PlayVideo {
@@ -400,6 +412,7 @@ impl Application {
             width,
             height,
             speakers: self.state.voice.speaker.clone(),
+            youtube,
         })]
     }
 
@@ -1186,4 +1199,24 @@ impl Application {
         }
         vec![]
     }
+}
+
+/// The YouTube video whose card's poster is `message`'s attachment
+/// `index`, starting where the card's link, or a link to the same video in
+/// the message's text, says.
+fn youtube_of(message: &chat::ChatMessage, index: usize) -> Option<crate::youtube::YouTube> {
+    let chat::Placement::Embed(place) = message.attachments.get(index)?.placement else {
+        return None;
+    };
+    let embed = message.embeds.get(place).filter(|embed| embed.video)?;
+    let mut video = crate::youtube::YouTube::of(&embed.url)?;
+    if video.start_ms == 0 {
+        video.start_ms = message
+            .body
+            .split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '(' | ')'))
+            .filter(|word| crate::youtube::video_id(word) == Some(video.id.as_str()))
+            .find_map(crate::youtube::start_ms)
+            .unwrap_or(0);
+    }
+    Some(video)
 }

@@ -83,6 +83,64 @@ fn videos_play_in_the_open_room_until_it_closes() {
 }
 
 #[test]
+fn a_youtube_cards_poster_plays_its_video_from_the_time_linked() {
+    let mut app = connected();
+    let poster = |place| chat::Attachment {
+        name: "hqdefault.jpg".into(),
+        size: None,
+        image: true,
+        dimensions: Some((480, 360)),
+        preview: None,
+        preview_failed: false,
+        placement: chat::Placement::Embed(place),
+        gif: None,
+        spoiler: false,
+        video: false,
+        url: None,
+        description: None,
+    };
+    let card = |url: &str| chat::Embed {
+        provider: "YouTube".into(),
+        title: "A video".into(),
+        url: url.into(),
+        video: true,
+        ..Default::default()
+    };
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![ChatMessage {
+            id: "m".into(),
+            item: "e:m".into(),
+            body: "from here <https://youtu.be/dQw4w9WgXcQ?t=1m5s>".into(),
+            embeds: vec![
+                card("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+                card("https://vimeo.com/1"),
+            ],
+            attachments: vec![poster(0), poster(1)],
+            ..Default::default()
+        }]),
+    });
+    let play = |index| Action::PlayVideo {
+        item: "e:m".into(),
+        index,
+        width: 400,
+        height: 225,
+    };
+    assert!(
+        matches!(
+            app.dispatch(play(0)).as_slice(),
+            [Effect::Backend(Command::PlayVideo { room, index: 0, youtube: Some(youtube), .. })]
+                if room == "dm" && youtube.id == "dQw4w9WgXcQ" && youtube.start_ms == 65_000
+        ),
+        "YouTube's plays, from the time the message's link gives"
+    );
+    assert!(
+        app.dispatch(play(1)).is_empty(),
+        "another site's video opens its page"
+    );
+}
+
+#[test]
 fn a_voice_message_plays_and_pauses_one_at_a_time() {
     let mut app = connected();
     let recorded = |id: &str, voice: bool| {

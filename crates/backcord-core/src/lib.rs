@@ -124,6 +124,7 @@ pub mod voice_limiter;
 mod voice_message;
 pub mod voice_roster;
 pub mod volume;
+pub mod youtube;
 pub mod zoom;
 
 /// Install the TLS provider before starting Matrix or calling services.

@@ -311,6 +311,7 @@ impl App {
         backcord_core::room::set_on(layout.prefs.room_mode.unwrap_or(false));
         crate::settings::auto_delete(&layout.prefs);
         crate::settings::auto_bump(&layout.prefs);
+        crate::settings::yt_dlp(&layout.prefs);
         crate::settings::custom_activity(&layout.prefs);
         // The proxy and encrypted DNS Security set, before anything connects.
         let (proxy, dns) = crate::settings::network(&layout.prefs);

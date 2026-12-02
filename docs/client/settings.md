@@ -362,6 +362,13 @@ Local Blur and Auto Stream Proof on:
 - No Push To Talk (`no_push_to_talk`): on, a channel that denies Use Voice
   Activity is spoken in as any other; off, push to talk is required there,
   as Discord's client requires it (`push_to_talk::set_required`).
+- Play YouTube videos in BACKCORD (`youtube_player`, on unless turned off,
+  and `yt_dlp`, where yt-dlp is as written): a YouTube card's poster plays
+  the video in place; see [videos](timeline.md). Its dialog has the switch
+  and the path, empty to find yt-dlp beside BACKCORD or on the PATH, which
+  reaches the core as `youtube::set_program`, at start too. BACKCORD comes
+  without yt-dlp; without it, the video says how to get it and Open in
+  Browser stays.
 - Message Link Previews (`message_link_previews`): a card under a message
   for each Discord message it links to (`message/linked.rs`); see
   [message link cards](../discord/messages.md#message-link-cards). Off, the
