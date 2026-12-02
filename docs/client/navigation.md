@@ -296,12 +296,13 @@ underlined. Under a dialog that takes the keys none fires.
 - Escape, with nothing to close, marks the open channel read, as Shift+Page
   Down does; Shift+Escape marks the open server read. Shift+Page Up jumps to
   the oldest unread message.
-- Ctrl+I opens or closes the inbox; Ctrl+Shift+E, with it open on Unreads,
-  marks its first channel read. Ctrl+P opens or closes the pins, Ctrl+U the
-  member list.
+- Ctrl+I opens or closes the inbox; Ctrl+Shift+E, with it open, marks its top
+  item read: the Unreads' first channel, or the Mentions' newest message.
+  Ctrl+P opens or closes the pins, Ctrl+U the member list.
 - Ctrl+E and Ctrl+S open or close the emoji and the sticker picker
   (Ctrl+G the GIFs, as before); Ctrl+Shift+U opens the file dialog to
-  upload; Alt+R starts a voice message where one may be sent;
+  upload; Alt+R starts a voice message where one may be sent,
+  and stops the one going;
   Ctrl+Shift+Alt+N starts a thread, as the + menu's Create Thread does;
   Ctrl+Shift+T opens New message for a group; Ctrl+Shift+N, Add a server.
 - Shift+Tab in the composer steps into the messages (see

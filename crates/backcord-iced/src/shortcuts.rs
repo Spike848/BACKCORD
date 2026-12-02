@@ -141,18 +141,7 @@ impl App {
             }
             Shortcut::Inbox => self.update(Message::Bar(crate::window_bar::Event::Inbox)),
             Shortcut::MarkTopInboxRead => {
-                let top = self
-                    .inbox
-                    .as_ref()
-                    .filter(|inbox| inbox.tab == crate::window_bar::Tab::Unreads)
-                    .and_then(|inbox| inbox.rows.first())
-                    .map(|row| row.id.clone());
-                match top {
-                    Some(room) => {
-                        self.update(Message::Bar(crate::window_bar::Event::InboxRead(room)))
-                    }
-                    None => Task::none(),
-                }
+                self.update(Message::Bar(crate::window_bar::Event::InboxMarkTopRead))
             }
             Shortcut::Pins => {
                 crate::header_popovers::popover_event(self, crate::header_popovers::Event::Pins)
@@ -181,7 +170,7 @@ impl App {
             }
             Shortcut::UploadFile => crate::uploads::attach(self),
             Shortcut::RecordVoiceMessage => self.update(Message::Write(
-                crate::composer::Event::Voice(crate::voice_note::Event::Start),
+                crate::composer::Event::Voice(crate::voice_note::Event::Shortcut),
             )),
             Shortcut::CreateThread => {
                 if !self.client.app.can_start_threads() {
