@@ -383,7 +383,8 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
     .width(width)
     .height(height);
     Some(
-        stack![pin(resizing).x(at.x).y(at.y)]
+        // Over the list: a card's video playing leaves it out.
+        stack![pin(crate::web_video::cover(resizing)).x(at.x).y(at.y)]
             .width(Length::Fill)
             .height(Length::Fill)
             .into(),

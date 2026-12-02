@@ -8,11 +8,14 @@
 //!
 //! One plays at a time. The window works out where its picture is as it
 //! hears each event and frame ([`Host`], from the [`Spot`] drawn in its
-//! place), hides it while the picture is out of view or something opens
-//! over the window's content, and lets it go when another plays, the room
-//! changes, the message goes or the window is minimized.
+//! place), leaves out of it whatever BACKCORD draws over the list there
+//! (iced's overlays, as tooltips and the composer's suggestions, and what
+//! [`cover`] marks, as the hover bar and the jump bar), hides it while the
+//! picture is out of view or a layer that floats opens over the window's
+//! content, and lets it go when another plays, the room changes, the
+//! message goes or the window is minimized.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use backcord_core::web_video::WebVideo;
 use iced::{
@@ -36,6 +39,9 @@ pub struct Playing {
     pub item: String,
     pub index: usize,
     pub video: WebVideo,
+    /// The pointer is on the web view, which keeps its message pointed at
+    /// (its hover bar shows), as the frame in Discord's message does.
+    pub pointed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -46,6 +52,9 @@ pub enum Event {
     Opened(bool),
     /// Whether the window is minimized, as asked when it moved or resized.
     Minimized(Option<bool>),
+    /// The pointer went onto the web view (true), off BACKCORD's window
+    /// there, or came back to the window (false).
+    Pointed(bool),
 }
 
 /// Play videos in messages (Settings > Extra Features), on unless turned off.
@@ -107,7 +116,22 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Minimized(_) => Task::none(),
+        Event::Pointed(pointed) => {
+            if let Some(playing) = &mut app.playback.web {
+                playing.pointed = pointed;
+            }
+            Task::none()
+        }
     }
+}
+
+/// Whether the pointer is on the web view playing `item`'s video, which
+/// keeps the message pointed at.
+pub fn pointed_at(ctx: crate::ctx::Ctx<'_>, item: &str) -> bool {
+    ctx.playback
+        .web
+        .as_ref()
+        .is_some_and(|playing| playing.pointed && playing.item == item)
 }
 
 fn play(app: &mut App, item: String, index: usize) -> Task<Message> {
@@ -142,6 +166,7 @@ fn play(app: &mut App, item: String, index: usize) -> Task<Message> {
         item,
         index,
         video,
+        pointed: false,
     });
     let Some(window) = app.shell.window else {
         return Task::none();
@@ -189,9 +214,13 @@ thread_local! {
     /// Where the [`Spot`] was last found, in the window's units: its whole
     /// bounds and the part of them in view.
     static SEEN: Cell<Option<(Rectangle, Rectangle)>> = const { Cell::new(None) };
+    /// What [`Cover`]s were found over, in the window's units, while the
+    /// host looks for them (`FINDING`).
+    static COVERS: RefCell<Vec<Rectangle>> = const { RefCell::new(Vec::new()) };
+    static FINDING: Cell<bool> = const { Cell::new(false) };
     /// Where the web view was last put, as told to the desktop: none
     /// while it's hidden.
-    static PLACED: Cell<Option<WebPlace>> = const { Cell::new(None) };
+    static PLACED: RefCell<Option<WebPlace>> = const { RefCell::new(None) };
 }
 
 /// The web view is gone: the next one is placed afresh.
@@ -201,10 +230,12 @@ fn forget() {
 }
 
 /// Where the web view goes for the spot `seen` (its bounds and the part
-/// in view, in the window's units), in the window's pixels at `scale`:
-/// none, hiding it, while it's out of view or `covered`.
+/// in view, in the window's units), in the window's pixels at `scale`,
+/// leaving out `over`, what BACKCORD draws over it: none, hiding it,
+/// while it's out of view, `covered`, or wholly under one of those.
 pub fn placement(
     seen: Option<(Rectangle, Rectangle)>,
+    over: &[Rectangle],
     covered: bool,
     scale: f32,
 ) -> Option<WebPlace> {
@@ -219,22 +250,60 @@ pub fn placement(
         pixel(visible.x + visible.width) - pixel(visible.x),
         pixel(visible.y + visible.height) - pixel(visible.y),
     ];
-    (width > 0 && height > 0 && shown[2] > 0 && shown[3] > 0).then_some(WebPlace {
+    if width <= 0 || height <= 0 || shown[2] <= 0 || shown[3] <= 0 {
+        return None;
+    }
+    // Each cut takes in every pixel it touches, so none of the video shows
+    // over its edge.
+    let mut cuts: Vec<[i32; 4]> = Vec::new();
+    for cut in over.iter().filter_map(|cut| cut.intersection(&visible)) {
+        let left = (cut.x * scale).floor() as i32 - x;
+        let top = (cut.y * scale).floor() as i32 - y;
+        let right = ((cut.x + cut.width) * scale).ceil() as i32 - x;
+        let bottom = ((cut.y + cut.height) * scale).ceil() as i32 - y;
+        let cut = [left, top, right - left, bottom - top];
+        if cut[2] > 0 && cut[3] > 0 && !cuts.contains(&cut) {
+            cuts.push(cut);
+        }
+    }
+    let [sx, sy, sw, sh] = shown;
+    let hidden = cuts
+        .iter()
+        .any(|&[cx, cy, cw, ch]| cx <= sx && cy <= sy && cx + cw >= sx + sw && cy + ch >= sy + sh);
+    (!hidden).then_some(WebPlace {
         x,
         y,
         width,
         height,
         shown,
+        cuts,
     })
+}
+
+/// Where in the window the overlays laid out as `node` (moved by `at`)
+/// draw, in the window's units, `window` large: a group's own (the whole
+/// window, with its overlays as its children) are those of its children.
+pub fn overlays_over(node: &layout::Node, at: Vector, window: Size, found: &mut Vec<Rectangle>) {
+    let bounds = node.bounds() + at;
+    let group = bounds.x == 0.0 && bounds.y == 0.0 && bounds.size() == window;
+    if group && !node.children().is_empty() {
+        for child in node.children() {
+            overlays_over(child, Vector::new(bounds.x, bounds.y), window, found);
+        }
+    } else if bounds.width > 0.0 && bounds.height > 0.0 {
+        found.push(bounds);
+    }
 }
 
 /// Tells the desktop where the web view goes, when that changed.
 fn put(place: Option<WebPlace>) {
-    if PLACED.get() != place {
-        tracing::debug!(?place, "a card's video's web view moves");
-        PLACED.set(place);
-        desktop::desktop().place_web_video(place);
-    }
+    PLACED.with_borrow_mut(|placed| {
+        if *placed != place {
+            tracing::debug!(?place, "a card's video's web view moves");
+            desktop::desktop().place_web_video(place.clone());
+            *placed = place;
+        }
+    });
 }
 
 /// Where the playing video's web view goes: its card's picture, as large,
@@ -244,22 +313,33 @@ pub fn spot<'a>(size: Size) -> Element<'a, Message> {
 }
 
 /// The window's content, which finds where the [`Spot`] of the video
-/// `playing` is as events and frames come and puts the web view there:
-/// hidden while `covered` by what opens over the content. `scale` is the
-/// window's pixels to its units. Always there, playing or not, so the
-/// widgets under it keep their state (the lists where they were) as a
-/// video starts and stops.
+/// `playing` is as events and frames come and puts the web view there,
+/// leaving out what's drawn over it: hidden while `covered` by what opens
+/// over the content. `scale` is the window's pixels to its units. Always
+/// there, playing or not, so the widgets under it keep their state (the
+/// lists where they were) as a video starts and stops.
 pub fn host<'a>(
     content: impl Into<Element<'a, Message>>,
-    playing: bool,
+    playing: Option<&Playing>,
     covered: bool,
     scale: f32,
 ) -> Element<'a, Message> {
     Element::new(Host {
         content: content.into(),
-        playing,
+        playing: playing.is_some(),
+        pointed: playing.is_some_and(|playing| playing.pointed),
         covered,
         scale,
+    })
+}
+
+/// Marks `content` as drawn over the list, where a card's video playing
+/// leaves it out of its web view: what floats over the timeline, as the
+/// hover bar, the jump bar or the picker. Give it what draws, not a space
+/// it's placed in, which would leave out all of that space.
+pub fn cover<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    Element::new(Cover {
+        content: content.into(),
     })
 }
 
@@ -333,12 +413,14 @@ impl Widget<Message, Theme, iced::Renderer> for Spot {
 struct Host<'a> {
     content: Element<'a, Message>,
     playing: bool,
+    pointed: bool,
     covered: bool,
     scale: f32,
 }
 
 impl Host<'_> {
-    /// Finds the spot where it is now and puts the web view there.
+    /// Finds the spot where it is now, and what's drawn over it, and puts
+    /// the web view there.
     fn follow(
         &mut self,
         tree: &mut Tree,
@@ -347,15 +429,41 @@ impl Host<'_> {
         viewport: &Rectangle,
     ) {
         SEEN.set(None);
-        // Only asked for where the spot is: what it gives is dropped.
-        let _ = self.content.as_widget_mut().overlay(
+        COVERS.with_borrow_mut(Vec::clear);
+        FINDING.set(true);
+        let mut over = Vec::new();
+        // Asked for where the spot and the covers are; what iced draws over
+        // the window (tooltips, the composer's suggestions) is laid out to
+        // see where, and dropped.
+        if let Some(mut overlay) = self.content.as_widget_mut().overlay(
             &mut tree.children[0],
             layout,
             renderer,
             viewport,
             Vector::ZERO,
-        );
-        put(placement(SEEN.take(), self.covered, self.scale));
+        ) && SEEN.get().is_some()
+        {
+            let node = overlay.as_overlay_mut().layout(renderer, viewport.size());
+            overlays_over(&node, Vector::ZERO, viewport.size(), &mut over);
+        }
+        FINDING.set(false);
+        over.extend(COVERS.take());
+        put(placement(SEEN.take(), &over, self.covered, self.scale));
+    }
+
+    /// The pointer going onto the web view leaves BACKCORD's window there:
+    /// its message stays pointed at until the pointer comes back.
+    fn follow_pointer(&self, event: &iced::Event, shell: &mut Shell<'_, Message>) {
+        let pointed = match event {
+            iced::Event::Mouse(mouse::Event::CursorLeft) => desktop::desktop().web_video_pointed(),
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorEntered) => {
+                false
+            }
+            _ => return,
+        };
+        if pointed != self.pointed {
+            shell.publish(Message::WebVideo(Event::Pointed(pointed)));
+        }
     }
 }
 
@@ -423,6 +531,7 @@ impl Widget<Message, Theme, iced::Renderer> for Host<'_> {
         // After the lists moved on this event or frame.
         if self.playing {
             self.follow(tree, layout, renderer, viewport);
+            self.follow_pointer(event, shell);
         }
     }
 
@@ -482,6 +591,121 @@ impl Widget<Message, Theme, iced::Renderer> for Host<'_> {
     }
 }
 
+struct Cover<'a> {
+    content: Element<'a, Message>,
+}
+
+impl Widget<Message, Theme, iced::Renderer> for Cover<'_> {
+    fn children(&self) -> Vec<Tree> {
+        self.content.as_widget().children()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        self.content.as_widget().diff(tree);
+    }
+
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        self.content.as_widget().tag()
+    }
+
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        self.content.as_widget().state()
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content.as_widget_mut().layout(tree, renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.content
+            .as_widget_mut()
+            .operate(tree, layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &iced::Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget_mut().update(
+            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        self.content
+            .as_widget()
+            .mouse_interaction(tree, layout, cursor, viewport, renderer)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.content
+            .as_widget()
+            .draw(tree, renderer, theme, style, layout, cursor, viewport);
+    }
+
+    /// Notes where it is in the window, as far as the lists it's in show
+    /// it, and gives its content's overlays.
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, iced::Renderer>> {
+        if FINDING.get()
+            && let Some(shown) = (layout.bounds() + translation).intersection(viewport)
+        {
+            COVERS.with_borrow_mut(|covers| covers.push(shown));
+        }
+        self.content
+            .as_widget_mut()
+            .overlay(tree, layout, renderer, viewport, translation)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -494,19 +718,20 @@ mod tests {
     fn the_web_view_goes_over_its_spot_in_the_windows_pixels() {
         let whole = rect(100.0, 50.0, 400.0, 225.0);
         assert_eq!(
-            placement(Some((whole, whole)), false, 1.5),
+            placement(Some((whole, whole)), &[], false, 1.5),
             Some(WebPlace {
                 x: 150,
                 y: 75,
                 width: 600,
                 height: 338,
                 shown: [0, 0, 600, 338],
+                cuts: Vec::new(),
             })
         );
         // Half scrolled under the list's top: only what the list shows.
         let shown = rect(100.0, 162.5, 400.0, 112.5);
         assert_eq!(
-            placement(Some((whole, shown)), false, 1.0).map(|place| place.shown),
+            placement(Some((whole, shown)), &[], false, 1.0).map(|place| place.shown),
             Some([0, 113, 400, 112])
         );
     }
@@ -514,12 +739,74 @@ mod tests {
     #[test]
     fn it_hides_out_of_view_or_under_what_opens_over_it() {
         let whole = rect(0.0, 0.0, 400.0, 225.0);
-        assert_eq!(placement(None, false, 1.0), None, "out of view");
-        assert_eq!(placement(Some((whole, whole)), true, 1.0), None, "covered");
+        assert_eq!(placement(None, &[], false, 1.0), None, "out of view");
         assert_eq!(
-            placement(Some((whole, rect(0.0, 225.0, 400.0, 0.0))), false, 1.0),
+            placement(Some((whole, whole)), &[], true, 1.0),
+            None,
+            "covered"
+        );
+        assert_eq!(
+            placement(Some((whole, rect(0.0, 225.0, 400.0, 0.0))), &[], false, 1.0),
             None,
             "nothing of it shows"
         );
+    }
+
+    #[test]
+    fn what_backcord_draws_over_it_is_left_out_of_it() {
+        let whole = rect(100.0, 50.0, 400.0, 225.0);
+        // The hover bar over its top right corner, a tooltip under it, and
+        // the jump bar out past the list, where none of it shows.
+        let over = [
+            rect(420.0, 34.0, 120.0, 32.0),
+            rect(120.5, 200.25, 50.0, 20.0),
+            rect(0.0, 0.0, 600.0, 40.0),
+        ];
+        let shown = rect(100.0, 50.0, 400.0, 200.0);
+        let place = placement(Some((whole, shown)), &over, false, 1.5).expect("it shows");
+        assert_eq!(place.shown, [0, 0, 600, 300]);
+        // Only the part over what the list shows, each pixel it touches
+        // taken in, from the place's corner.
+        assert_eq!(place.cuts, vec![[480, 0, 120, 24], [30, 225, 76, 31]]);
+    }
+
+    #[test]
+    fn it_hides_under_what_covers_all_it_shows() {
+        let whole = rect(0.0, 0.0, 400.0, 225.0);
+        let dialog = [rect(-10.0, -10.0, 1000.0, 1000.0)];
+        assert_eq!(placement(Some((whole, whole)), &dialog, false, 1.0), None);
+        // Over part of it only: the rest shows.
+        let half = [rect(0.0, 0.0, 200.0, 225.0)];
+        assert_eq!(
+            placement(Some((whole, whole)), &half, false, 1.0).map(|place| place.cuts),
+            Some(vec![[0, 0, 200, 225]])
+        );
+    }
+
+    #[test]
+    fn the_overlays_over_the_window_are_found_inside_their_groups() {
+        use iced::advanced::layout::Node;
+        let window = Size::new(800.0, 600.0);
+        let tooltip = Node::new(Size::new(80.0, 24.0)).move_to((300.0, 200.0));
+        let popover = Node::with_children(
+            Size::new(200.0, 100.0),
+            vec![Node::new(Size::new(200.0, 100.0))],
+        )
+        .move_to((10.0, 400.0));
+        let inner = Node::with_children(window, vec![popover]);
+        let group = Node::with_children(window, vec![tooltip, inner, Node::new(Size::ZERO)]);
+        let mut found = Vec::new();
+        overlays_over(&group, Vector::ZERO, window, &mut found);
+        assert_eq!(
+            found,
+            vec![
+                rect(300.0, 200.0, 80.0, 24.0),
+                rect(10.0, 400.0, 200.0, 100.0)
+            ]
+        );
+        // One that fills the window with nothing in it covers all of it.
+        let mut found = Vec::new();
+        overlays_over(&Node::new(window), Vector::ZERO, window, &mut found);
+        assert_eq!(found, vec![rect(0.0, 0.0, 800.0, 600.0)]);
     }
 }

@@ -264,11 +264,14 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     // The dots centred under the avatars' 72 px gutter, the words where
     // the messages' text starts.
     Some(
-        container(row![dots, words].spacing(68.0 - 20.0 - DOTS))
-            .padding(Padding::ZERO.left(20))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_y(Alignment::End)
-            .into(),
+        // Over the list: a card's video playing leaves it out.
+        container(crate::web_video::cover(
+            row![dots, words].spacing(68.0 - 20.0 - DOTS),
+        ))
+        .padding(Padding::ZERO.left(20))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(Alignment::End)
+        .into(),
     )
 }

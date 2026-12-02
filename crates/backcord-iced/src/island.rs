@@ -233,8 +233,9 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     if tabs.len() > 1 {
         island = island.push(dots(&tabs, tab, look));
     }
+    // Over the list: a card's video playing leaves it out.
     Some(
-        container(island)
+        container(crate::web_video::cover(island))
             .width(Length::Fill)
             .align_x(Alignment::Center)
             .padding(Padding {

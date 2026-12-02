@@ -351,6 +351,11 @@ pub trait Desktop: Send + Sync {
     }
     /// Puts the web view at `place`, or hides it (none).
     fn place_web_video(&self, _place: Option<WebPlace>) {}
+    /// Whether the pointer is on the web view, which BACKCORD's window
+    /// hears only as the pointer leaving it.
+    fn web_video_pointed(&self) -> bool {
+        false
+    }
     /// Lets the web view go.
     fn close_web_video(&self) {}
 }
@@ -368,14 +373,16 @@ pub struct WebPage {
 /// Where a card's video's web view goes, in the window's pixels from the
 /// top left of its content: its whole place, and of that the part shown
 /// (x, y, width, height from the place's corner), as the list it's in
-/// shows part of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// shows part of it, less the parts BACKCORD draws something over
+/// (`cuts`, the same way), which the web view leaves out.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebPlace {
     pub x: i32,
     pub y: i32,
     pub width: i32,
     pub height: i32,
     pub shown: [i32; 4],
+    pub cuts: Vec<[i32; 4]>,
 }
 
 /// See [`Desktop::paste_reader`].

@@ -103,8 +103,16 @@ impl WebVideo {
     /// The page the web view opens: the player alone, in a frame filling
     /// it, allowed to play with sound and to go full screen, as Discord's
     /// client frames it. A frame, rather than the player opened as the
-    /// page, gives the site the referrer its embeds ask for.
+    /// page, gives the site the referrer its embeds ask for. TikTok's
+    /// player starts muted, and no address of it starts with sound (its
+    /// `player/v1` takes `force_muted` alone): the page asks it for sound
+    /// through its messages as it's ready, as its embed's own page lets a
+    /// site do.
     pub fn frame_page(&self) -> String {
+        let script = match self.site {
+            Site::TikTok => TIKTOK_SOUND,
+            _ => "",
+        };
         format!(
             "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
              <meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">\
@@ -112,11 +120,24 @@ impl WebVideo {
              iframe{{border:0;width:100%;height:100%;display:block}}</style></head><body>\
              <iframe src=\"{}\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" \
              allowfullscreen referrerpolicy=\"strict-origin-when-cross-origin\"></iframe>\
-             </body></html>",
+             {script}</body></html>",
             self.player()
         )
     }
 }
+
+/// Asks TikTok's player for sound with its `unMute` message
+/// (developers.tiktok.com/doc/embed-player) as it's ready and as it first
+/// plays, once each: the sound then stays as the player's own button
+/// leaves it.
+const TIKTOK_SOUND: &str = "<script>(()=>{let ready=false,playing=false;\
+     addEventListener('message',e=>{let d=e.data;\
+     if(typeof d==='string'){try{d=JSON.parse(d)}catch(_){return}}\
+     if(!d||!d['x-tiktok-player'])return;\
+     if(d.type==='onPlayerReady'&&!ready)ready=true;\
+     else if(d.type==='onStateChange'&&d.value===1&&!playing)playing=true;\
+     else return;\
+     e.source.postMessage({type:'unMute','x-tiktok-player':true},'*')})})()</script>";
 
 /// A link's host (lower case, without `www.` or `m.`), its path, and what
 /// follows the path.
@@ -418,5 +439,16 @@ mod tests {
             video.page(),
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5s"
         );
+        assert!(!page.contains("<script"), "YouTube's starts with sound");
+    }
+
+    #[test]
+    fn tiktoks_frame_page_asks_its_player_for_sound() {
+        let video =
+            WebVideo::of("https://www.tiktok.com/@someone/video/7311111111111111111").unwrap();
+        let page = video.frame_page();
+        assert!(page.contains("type:'unMute','x-tiktok-player':true"));
+        assert!(page.contains("onPlayerReady"));
+        assert_eq!(page.matches("<script").count(), 1);
     }
 }

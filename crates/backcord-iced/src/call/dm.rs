@@ -228,9 +228,13 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
             }),
     );
     Some(
-        container(column![Space::new().height(INCOMING_TOP), card])
-            .center_x(Length::Fill)
-            .into(),
+        // Over the list: a card's video playing leaves it out.
+        container(column![
+            Space::new().height(INCOMING_TOP),
+            crate::web_video::cover(card)
+        ])
+        .center_x(Length::Fill)
+        .into(),
     )
 }
 
@@ -377,11 +381,13 @@ fn don_t_show_again(app: &App) -> Element<'_, Message> {
 /// corner picture, a call ringing, the question before switching.
 pub fn call_layers(app: &App) -> Vec<Element<'_, Message>> {
     let mut layers = Vec::new();
+    // Over the window: a card's video playing leaves them out, which is
+    // all of it.
     if let Some(theatre) = crate::call::stage::theatre_view(app) {
-        layers.push(theatre);
+        layers.push(crate::web_video::cover(theatre));
     }
     if let Some(full) = crate::call::corner::stage_full_view(app) {
-        layers.push(full);
+        layers.push(crate::web_video::cover(full));
     }
     if let Some(corner) = crate::call::corner::corner_view(app) {
         layers.push(corner);
