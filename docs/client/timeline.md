@@ -69,7 +69,8 @@ A message shows the line above it (the reply it quotes, or who used the
 command it answers), the author line, its text, `(edited)`, its pictures,
 a file's card (its name and size; a sound file sent on Discord, by its
 extension, plays in place, with a button, a bar to move through it and its
-time, on the voice messages' player; a text or code file up to 512 KiB, by
+time, on the voice messages' player, and their mute and volume at its
+end; a text or code file up to 512 KiB, by
 its extension, has Expand, which downloads it once from Discord's CDN
 (`Command::PreviewFile`), keeps its first 32 KiB while shown and shows
 up to 100 lines under the card, coloured by `highlight` as a code block
@@ -183,7 +184,15 @@ slash command, where one may write, is written in the composer
   `widgets::Corner` made `free` to be wider than the button). Pressing
   the slider takes the keys from the fields, once a press; while it's open, keys no
   field took turn it (`playback::voice_key`: Up and Down 5 %, Page Up and
-  Page Down 20 %) or close it (Escape). The core plays it.
+  Page Down 20 %) or close it (Escape). The core plays it. The speaker
+  shows how loud it plays: struck through when muted, one wave below half
+  way, two from there (`playback::speaker`). A sound file's card has the
+  same mute and volume at its end, always shown (the message's hover bar
+  waits while either's volume is open, as it would cover the slider); the
+  two share one volume,
+  which the core's player applies to the samples as it changes (squared,
+  so half way sounds about half as loud) and `layout.json` keeps for the
+  next start (`audio_volume`, fully when unset, and `audio_muted`).
 - An app's components (`components.rs`): text beside a thumbnail or a button,
   galleries and files, gaps and dividers, rows of buttons and menus, in a
   frame with the colour's bar when they're in a container. A row of buttons

@@ -30,7 +30,8 @@ glyphs such as check, x and chevrons.
   signal-high, signal-medium and signal-low bars, soundboard (the speaker of
   volume-2 with two sparkles), thread (a spool of thread,
   as Discord marks threads), user-minus, user-pen, user-plus and user-x, and
-  the speaker of volume-2, volume-2-bold and volume-x; community, gamepad,
+  the speaker of volume-2, volume-1 (one wave, a low volume), volume-2-bold
+  and volume-x; community, gamepad,
   id-filled, music, plus, scallop (a scalloped badge round a server's boost
   level), trophy, tv and verified; calendar-filled (a solid
   calendar, after the one beside Discord's Events row), mark-read (a

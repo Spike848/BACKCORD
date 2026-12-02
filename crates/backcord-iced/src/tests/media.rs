@@ -181,6 +181,58 @@ fn a_voice_messages_volume_opens_over_its_mute_and_the_wheel_turns_it() {
     assert!(app.playback.voice_volume.is_none());
 }
 
+/// A sound file's card has the speaker at its end, shared with the voice
+/// messages: it mutes, shows how loud they play, and what it's set to is
+/// kept for the next start.
+#[test]
+fn a_sound_files_card_mutes_and_its_volume_is_kept_for_the_next_start() {
+    use crate::pictures::Icon;
+    use crate::{
+        app::Message,
+        playback::{Event, speaker},
+    };
+    let (mut app, folder) = preview();
+    let mut song = picture_at("song.mp3", 0, Placement::Message, false);
+    (song.image, song.dimensions, song.size) = (false, None, Some(2048));
+    only(
+        &mut app,
+        ChatMessage {
+            attachments: vec![song],
+            ..Default::default()
+        },
+    );
+    // Along the card's middle, past its name: the speaker before Save.
+    let name = bounds_of(&app, "song.mp3");
+    let y = name.y + name.height;
+    let mutes = (0..60).any(|step| {
+        let at = iced::Point::new(name.x + step as f32 * 8.0, y);
+        clicked(&app, at, iced::mouse::Button::Left)
+            .iter()
+            .any(|message| matches!(message, Message::Voice(Event::Mute(true))))
+    });
+    assert!(mutes, "the card's speaker mutes it");
+    let tuning = |app: &crate::app::App| app.client.state().voice_tuning;
+    let _ = crate::playback::voice_event(&mut app, Event::Volume(0.3));
+    assert!((tuning(&app).volume - 0.3).abs() < 0.001);
+    assert_eq!(
+        speaker(tuning(&app).muted, tuning(&app).volume),
+        Icon::VolumeLow
+    );
+    let _ = crate::playback::voice_event(&mut app, Event::Mute(true));
+    assert_eq!(
+        speaker(tuning(&app).muted, tuning(&app).volume),
+        Icon::VolumeOff
+    );
+    assert_eq!(speaker(false, 0.8), Icon::Volume);
+    let kept = crate::layout::Layout::read(folder.path());
+    assert_eq!((kept.audio_volume, kept.audio_muted), (Some(0.3), true));
+    // The next start plays them as they were left.
+    drop(app);
+    let app = super::start(&folder, true);
+    assert!(tuning(&app).muted);
+    assert!((tuning(&app).volume - 0.3).abs() < 0.001);
+}
+
 /// A picture placed `placement`, `side` px square, at example.com.
 fn picture_at(name: &str, side: u32, placement: Placement, spoiler: bool) -> Attachment {
     Attachment {

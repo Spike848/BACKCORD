@@ -211,6 +211,8 @@ pub enum Icon {
     Play,
     Pause,
     Volume,
+    /// The speaker with one wave: a low volume.
+    VolumeLow,
     VolumeOff,
     Link,
     Chain,
@@ -402,6 +404,7 @@ impl Icon {
             Icon::Play => icon!("play.svg"),
             Icon::Pause => icon!("pause.svg"),
             Icon::Volume => icon!("volume-2.svg"),
+            Icon::VolumeLow => icon!("volume-1.svg"),
             Icon::VolumeOff => icon!("volume-x.svg"),
             Icon::Link => icon!("external-link.svg"),
             Icon::Chain => icon!("link.svg"),

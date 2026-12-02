@@ -394,9 +394,11 @@ pub fn file_card<'a>(
     // icon's place, its bar and time in the size's.
     let sound = (attachment.url.is_some() && chat::is_audio_file(&attachment.name))
         .then(|| crate::playback::sound_player(ctx, item, index, size.clone()));
+    let mut mute = None;
     let icon = match sound {
-        Some((play, bar)) => {
+        Some((play, bar, speaker)) => {
             words = words.push(bar);
+            mute = Some(speaker);
             play
         }
         None => {
@@ -419,7 +421,8 @@ pub fn file_card<'a>(
             .is_none_or(|size| size <= chat::FILE_PREVIEW_LIMIT);
     let mut card = row![icon, container(words).width(Length::Fill).clip(true)]
         .spacing(12)
-        .align_y(Alignment::Center);
+        .align_y(Alignment::Center)
+        .push(mute);
     if previews {
         let (glyph, label) = if previewing.is_some() {
             (Icon::ChevronUp, "Collapse")
