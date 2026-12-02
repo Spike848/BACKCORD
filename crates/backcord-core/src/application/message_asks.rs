@@ -4,6 +4,8 @@
 //! window), and Remove All Embeds (the author's or a moderator's, from the
 //! X over a message's embeds; Shift skips the question), and Unpin Message
 //! (from the X on a pinned message's card in the pins; Shift skips it).
+//! And, from a command named in a message ("used /roll"), whether to clear
+//! what the composer holds for it, as Discord's client asks.
 
 use super::*;
 use crate::chat::{Delivery, Permission};
@@ -17,6 +19,9 @@ pub enum MessageAsk {
     RemoveEmbeds,
     /// Take it out of its channel's pinned messages, from the pins' list.
     Unpin,
+    /// Clear the composer's text for the command of this name, which a
+    /// message's "used /name" offers; the item asked about is empty.
+    UseCommand(String),
 }
 
 /// A question about a message, by its item.
@@ -89,6 +94,11 @@ impl Application {
             }
             MessageAsk::RemoveEmbeds => self.removes_embeds(&item),
             MessageAsk::Unpin => self.unpins(&item),
+            MessageAsk::UseCommand(_) => self
+                .state
+                .selected
+                .as_deref()
+                .is_some_and(|room| self.state.can_write_in(room)),
         };
         if may {
             self.state.asked = Some(Asked { item, ask });
@@ -110,6 +120,9 @@ impl Application {
         if ask == MessageAsk::Unpin {
             return self.unpin(item);
         }
+        if let MessageAsk::UseCommand(name) = ask {
+            return self.slash_query_action(name);
+        }
         let allowed = match &ask {
             MessageAsk::RemoveEmbeds => self.removes_embeds(&item),
             _ => self.removes_reactions(&item),
@@ -124,7 +137,7 @@ impl Application {
                     message.reactions.retain(|reaction| &reaction.key != key);
                 }
                 MessageAsk::RemoveEmbeds => message.embeds.clear(),
-                MessageAsk::Unpin => {}
+                MessageAsk::Unpin | MessageAsk::UseCommand(_) => {}
             });
             return vec![];
         }
@@ -140,7 +153,7 @@ impl Application {
                 key: Some(key),
             },
             MessageAsk::RemoveEmbeds => Command::SuppressEmbeds { room, item },
-            MessageAsk::Unpin => return vec![],
+            MessageAsk::Unpin | MessageAsk::UseCommand(_) => return vec![],
         })]
     }
 

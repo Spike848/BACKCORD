@@ -1574,6 +1574,12 @@ Send a random welcome message when someone joins this server.	Invia un messaggio
 Send helpful tips for server setup.	Invia consigli utili per configurare il server.
 Sending is locked until this device is verified.	L'invio è bloccato finché questo dispositivo non è verificato.
 Sending...	Invio...
+Processing ({}/{})...	Elaborazione ({}/{})...
+Processing...	Elaborazione...
+Uploading 1 File	Caricamento di 1 file
+Uploading {} Files	Caricamento di {} file
+I rolled a D{} and got **{}**!	Ho tirato un D{} e ho fatto **{}**!
+I rolled {} D{} and got **{}**!	Ho tirato {} D{} e ho fatto **{}**!
 Sent in a specific channel	Inviato in un canale specifico
 Server Discovery	Scopri i server
 Sharper, at twice the CPU	Più nitido, con il doppio della CPU
@@ -2674,6 +2680,8 @@ Authorize	Autorizza
 {} more permissions	altri {} permessi
 Message deleted	Messaggio eliminato
 Message forwarded.	Messaggio inoltrato.
+You can't forward messages to this age-restricted channel.	Non puoi inoltrare messaggi in questo canale soggetto a limiti di età.
+Messages cannot be forwarded from age-restricted to unrestricted channels.	I messaggi non possono essere inoltrati da canali soggetti a limiti di età a canali senza limiti.
 Forwarded, but the message you added didn't go to {}: {}	Inoltrato, ma il messaggio che hai aggiunto non è arrivato a {}: {}
 The message couldn't be forwarded to {}: {}	Impossibile inoltrare il messaggio a {}: {}
 BACKCORD couldn't find that message. It may have been deleted.	BACKCORD non ha trovato quel messaggio. Potrebbe essere stato eliminato.
@@ -3239,6 +3247,7 @@ Voice Channel 	Canale vocale
 Announcement Channel	Canale annunci
 Follow to get this channel's updates in your own server.	Segui per ricevere gli aggiornamenti di questo canale nel tuo server.
 Publish	Pubblica
+Share with your followers!	Condividi con chi ti segue!
 Publish Message	Pubblica messaggio
 This message will be sent to all servers following this channel. You can edit or delete this message later, and it will update correspondingly in each following server.	Questo messaggio verrà inviato a tutti i server che seguono questo canale. Potrai modificarlo o eliminarlo in seguito e verrà aggiornato di conseguenza in ogni server che lo segue.
 Add this channel's updates to your server!	Aggiungi gli aggiornamenti di questo canale al tuo server!
@@ -3458,6 +3467,8 @@ Hoisted 	Mostrato separatamente
 Hold shift when clearing embeds to skip this modal.	Tieni premuto Maiusc mentre rimuovi gli embed per saltare questa finestra.
 You sure you want to remove this pinned message?	Vuoi davvero rimuovere questo messaggio fissato?
 Remove it please!	Rimuovilo, per favore!
+Clear message?	Cancellare il messaggio?
+Looks like you've already written something. Do you want to clear it and use a command?	Sembra che tu abbia già scritto qualcosa. Vuoi cancellarlo e usare un comando?
 You can hold down shift when clicking unpin message to bypass this confirmation entirely.	Puoi tenere premuto Maiusc quando fai clic su Rimuovi messaggio fissato per saltare del tutto questa conferma.
 Not hoisted	Non mostrato separatamente
 Not hoisted 	Non mostrato separatamente 
@@ -4772,6 +4783,10 @@ DISBOARD didn't answer.	DISBOARD non ha risposto.
 Voice limiter	Limitatore voci
 Holds each person's voice under this level, so nobody plays louder however loud they send. Streams, the soundboard and other sounds aren't limited.	Tiene la voce di ogni persona sotto questo livello, così nessuno si sente più forte, per quanto alto trasmetta. Stream, soundboard e altri suoni non vengono limitati.
 Record a voice message	Registra un messaggio vocale
+Attachments are disabled in this channel.	Gli allegati sono disattivati in questo canale.
+Embeds are disabled in this channel.	Gli embed sono disattivati in questo canale.
+External stickers are disabled in this channel.	Gli sticker esterni sono disattivati in questo canale.
+Voice messages are disabled in this channel.	I messaggi vocali sono disattivati in questo canale.
 Keyboard Combos	Combinazioni di tasti
 Master these to be the greatest Discord Discord Revolution player	Imparale tutte per diventare il miglior giocatore di Discord Discord Revolution
 Navigate between servers	Naviga tra i server

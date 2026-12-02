@@ -36,6 +36,7 @@ pub mod clock;
 mod declick;
 #[cfg(feature = "discord")]
 pub mod decode;
+pub mod dice;
 pub mod discord;
 #[cfg(feature = "discord")]
 pub mod discord_audio;

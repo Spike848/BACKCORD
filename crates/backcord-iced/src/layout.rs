@@ -88,6 +88,9 @@ pub struct Layout {
     /// The servers whose age-restricted channels open without asking, by
     /// id, as Discord keeps them on its device: agreed to at the gate.
     pub age_restricted_servers: BTreeSet<String>,
+    /// "Share with your followers!" under an announcement just written
+    /// stays hidden: its Don't show again.
+    pub publish_bump_hidden: bool,
     /// DMs pinned to the top of the list, by room id, the first pinned
     /// first.
     pub pinned: Vec<String>,

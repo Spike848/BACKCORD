@@ -238,11 +238,28 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
 }
 
 /// The microphone button, where this account may send voice messages and
-/// nothing is recorded yet.
+/// nothing is recorded yet; greyed, saying so in Discord's words, in a
+/// channel it may write in that turns them off.
 pub fn button<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
-    voice_room(ctx.state)?;
     if ctx.composer.voice.is_some() {
         return None;
+    }
+    if voice_room(ctx.state).is_none() {
+        let room = ctx
+            .state
+            .selected_room()
+            .filter(|room| !room.read_only && ctx.state.writable(room))?;
+        if !ctx.app.disabled_in(&room.id).voice_messages {
+            return None;
+        }
+        return Some(composer_button(
+            ctx,
+            Icon::Mic,
+            backcord_iced_kit::i18n::tr(backcord_core::application::Disabled::VOICE_MESSAGES),
+            22,
+            ctx.look.theme.secondary,
+            None,
+        ));
     }
     Some(composer_button(
         ctx,

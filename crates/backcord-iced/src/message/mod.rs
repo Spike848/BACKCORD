@@ -364,6 +364,9 @@ pub fn message_content<'a>(
     if let Some(delivery) = delivery_line(ctx, message) {
         content = content.push(delivery);
     }
+    if let Some(bump) = publish_bump(ctx, index, message) {
+        content = content.push(bump);
+    }
     if message.flags & EPHEMERAL != 0 {
         content = content.push(ephemeral_line(ctx, message));
     }
@@ -1043,6 +1046,27 @@ fn thread_chip<'a>(ctx: crate::ctx::Ctx<'a>, thread: &'a chat::ThreadLink) -> El
         .into()
 }
 
+/// How wide the bar under a message whose files go is.
+const UPLOAD_BAR: f32 = 200.0;
+
+/// What a message of one's own says while its files go, in Discord's
+/// words: "Processing (2/5)..." while Discord is asked where they go, then
+/// "Uploading 3 Files"; "Sending..." before either is known.
+pub fn upload_words(message: &ChatMessage) -> String {
+    use backcord_iced_kit::i18n::{t, tr};
+    match message.upload {
+        Some(chat::UploadStage::Processing { prepared, total }) if total > 1 => {
+            t(format!("Processing ({prepared}/{total})..."))
+        }
+        Some(chat::UploadStage::Processing { .. }) => tr("Processing...").to_owned(),
+        Some(chat::UploadStage::Uploading { .. }) => match message.attachments.len() {
+            1 => tr("Uploading 1 File").to_owned(),
+            files => t(format!("Uploading {files} Files")),
+        },
+        None => tr("Sending...").to_owned(),
+    }
+}
+
 /// How a message of one's own is going, under it: "Sending..." with Cancel
 /// while its files go, "Not sent yet" while the connection is down, or "Not
 /// sent" with Retry.
@@ -1055,11 +1079,7 @@ fn delivery_line<'a>(
     let (words, retry, cancel) = match message.delivery {
         chat::Delivery::Sent => return None,
         chat::Delivery::Sending if message.attachments.is_empty() => return None,
-        chat::Delivery::Sending => (
-            backcord_iced_kit::i18n::tr("Sending...").to_owned(),
-            false,
-            true,
-        ),
+        chat::Delivery::Sending => (upload_words(message), false, true),
         chat::Delivery::Waiting => (
             backcord_iced_kit::i18n::tr(
                 "Not sent yet. BACKCORD sends it when the connection returns.",
@@ -1101,6 +1121,26 @@ fn delivery_line<'a>(
         ]
         .spacing(4)
         .align_y(Alignment::Center);
+    if let Some(chat::UploadStage::Uploading { percent }) = message
+        .upload
+        .filter(|_| message.delivery == chat::Delivery::Sending)
+    {
+        let (done, rest) = (theme.accent, theme.line);
+        let bar = row![
+            container(Space::new())
+                .width(Length::FillPortion(u16::from(percent).max(1)))
+                .height(4)
+                .style(move |_| crate::style::rounded(done, 2.0)),
+            container(Space::new())
+                .width(Length::FillPortion(100 - u16::from(percent.min(99))))
+                .height(4)
+                .style(move |_| crate::style::rounded(rest, 2.0)),
+        ]
+        .width(UPLOAD_BAR);
+        line = line
+            .push(bar)
+            .push(text(format!("{percent}%")).size(14).color(theme.muted));
+    }
     let item = &message.item;
     if retry {
         line = line.push(
@@ -1125,6 +1165,57 @@ fn delivery_line<'a>(
         );
     }
     Some(line.into())
+}
+
+/// Under an announcement of one's own just written, the newest in its
+/// channel and not yet published, Discord's "Share with your followers!"
+/// with Publish, which asks as the menu's does, and Don't show again.
+fn publish_bump<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    index: usize,
+    message: &ChatMessage,
+) -> Option<Element<'a, Message>> {
+    use crate::timeline::Event;
+    let newest = ctx
+        .state
+        .messages
+        .last()
+        .is_some_and(|last| last.item == message.item);
+    if index >= crate::timeline::ASIDE
+        || !newest
+        || !message.own
+        || !message.can_publish
+        || message.delivery != chat::Delivery::Sent
+        || ctx.layout.publish_bump_hidden
+    {
+        return None;
+    }
+    let theme = ctx.look.theme;
+    let hide = button(text(backcord_iced_kit::i18n::tr("Don't show again")).size(14))
+        .padding(0)
+        .on_press(Message::Timeline(Event::PublishBump(None)))
+        .style(controls::ink_style(theme.link, theme.text));
+    Some(
+        row![
+            ctx.look.glyph(Icon::Announcement, 16, theme.muted),
+            text(backcord_iced_kit::i18n::tr("Share with your followers!"))
+                .size(14)
+                .color(theme.muted),
+            controls::action(
+                theme,
+                backcord_iced_kit::i18n::tr("Publish"),
+                controls::Kind::Primary,
+                Some(Message::Timeline(Event::PublishBump(Some(
+                    message.item.clone()
+                )))),
+            )
+            .small(),
+            hide,
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into(),
+    )
 }
 
 /// As Discord's client marks an answer only this account sees.

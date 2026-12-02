@@ -1,5 +1,6 @@
 //! Forwarding a message: choose up to five conversations (a search finds
-//! them, those chosen tick), add a message if you like, and send. Escape or
+//! them and friends with no DM yet, those chosen tick, those that can't
+//! take it show greyed with why), add a message if you like, and send. Escape or
 //! a click outside closes it. What it lists, and the forwarding itself, are
 //! the core's (`AppState::forward_places`, `Action::Forward`).
 
@@ -159,11 +160,28 @@ impl<'a> View<'a> {
         )
         .on_input(|query| Message::Forward(Event::Search(query)));
         let places = state.forward_places();
+        let people = state.forward_people();
         let mut list = column![].spacing(2);
         for room in &places {
             list = list.push(self.forward_row(room, forwarding.chosen.contains(&room.id), chosen));
         }
-        if places.is_empty() {
+        // Friends with no DM yet, which one is opened with to forward.
+        for friend in &people {
+            let id = backcord_core::discord::person_target(&friend.id);
+            let face = self
+                .cx
+                .avatar(friend.avatar.as_deref(), &friend.name, 32.0, 16.0, 1.0);
+            let ticked = forwarding.chosen.contains(&id);
+            list = list.push(self.choice(
+                face,
+                &friend.name,
+                backcord_iced_kit::i18n::tr("Direct message").to_owned(),
+                id,
+                (ticked, chosen),
+                false,
+            ));
+        }
+        if places.is_empty() && people.is_empty() {
             let discord = Network::of(&forwarding.room) == Network::Discord;
             let empty = if discord {
                 backcord_iced_kit::i18n::tr(
@@ -252,7 +270,8 @@ impl<'a> View<'a> {
     }
 
     /// A conversation to forward to: its avatar, or its server's icon, or
-    /// its channel's icon; its name and where it is; the tick.
+    /// its channel's icon; its name and where it is, or why it's greyed
+    /// (`Application::forward_refusal`); the tick.
     fn forward_row(self, room: &'a ChatRoom, ticked: bool, chosen: usize) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let state = self.cx.state;
@@ -280,11 +299,36 @@ impl<'a> View<'a> {
                 .into()
             }
         };
-        let place = match server {
+        let refusal = self.cx.app.forward_refusal(room);
+        let place = match (refusal, server) {
+            (Some(why), _) => backcord_iced_kit::i18n::tr(why).to_owned(),
             _ if room.direct => backcord_iced_kit::i18n::tr("Direct message").to_owned(),
-            Some(server) => server.name.clone(),
-            None => backcord_iced_kit::i18n::tr("Channel").to_owned(),
+            (_, Some(server)) => server.name.clone(),
+            (_, None) => backcord_iced_kit::i18n::tr("Channel").to_owned(),
         };
+        self.choice(
+            face,
+            &room.name,
+            place,
+            room.id.clone(),
+            (ticked, chosen),
+            refusal.is_some() && !ticked,
+        )
+    }
+
+    /// A place's row: its face, its name and the line under it, and the
+    /// tick, which a click toggles unless it's `refused` or five are
+    /// chosen; a refused one shows greyed.
+    fn choice(
+        self,
+        face: Element<'a, Message>,
+        name: &str,
+        place: String,
+        id: String,
+        (ticked, chosen): (bool, usize),
+        refused: bool,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
         let (accent, faint) = (theme.accent, theme.faint);
         let tick = container(if ticked {
             Element::from(self.cx.look.glyph(Icon::Check, 16, theme.on_accent))
@@ -304,10 +348,10 @@ impl<'a> View<'a> {
         let line = row![
             face,
             column![
-                text(room.name.clone())
+                text(name.to_owned())
                     .size(16)
                     .font(MEDIUM)
-                    .color(theme.text)
+                    .color(if refused { theme.muted } else { theme.text })
                     .wrapping(text::Wrapping::None),
                 text(place)
                     .size(14)
@@ -321,13 +365,13 @@ impl<'a> View<'a> {
         .spacing(12)
         .align_y(Alignment::Center)
         .height(Length::Fill);
-        let can = ticked || chosen < FORWARD_LIMIT;
+        let can = ticked || (chosen < FORWARD_LIMIT && !refused);
         let hover = theme.hover;
         button(line)
             .padding([0, 8])
             .height(ROW)
             .width(Length::Fill)
-            .on_press_maybe(can.then(|| Message::Forward(Event::Choose(room.id.clone()))))
+            .on_press_maybe(can.then(|| Message::Forward(Event::Choose(id))))
             .style(move |_, status| button::Style {
                 background: (can && crate::controls::lights(status)).then(|| hover.into()),
                 border: crate::style::round(6),

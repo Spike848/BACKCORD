@@ -95,7 +95,16 @@ opens their menu, not the message's; the name is underlined under the
 pointer, drawn by the widget with no message sent. On the line over an
 app's answer, the person who used the command opens their card, and a
 slash command, where one may write, is written in the composer
-(`Action::SlashQuery`) with the keys there.
+(`Action::SlashQuery`) with the keys there; with something written
+already, Discord's "Clear message?" asks first (`MessageAsk::UseCommand`):
+"Looks like you've already written something. Do you want to clear it and
+use a command?", Cancel keeping the text and Clear writing the command.
+
+Under an announcement of one's own just written, the newest in its
+channel and not yet published, Discord's "Share with your followers!"
+shows with Publish, which asks as the menu's Publish does, and Don't show
+again, which hides it from then on (`layout.json`'s
+`publish_bump_hidden`).
 
 - Pictures (`media.rs`): one shows at its own size, several as square
   tiles two to a row, scaled down to the room there is. A picture's corners are 4 px round. A moving picture the star
@@ -296,7 +305,9 @@ slash command, where one may write, is written in the composer
   a time as the list nears its end; one's own reaction, or as a moderator
   anyone's, comes off from its row.
   Forward opens Discord's dialog (`forward.rs`): up to five conversations
-  the core finds, an optional message, the slowmode warning, Send.
+  the core finds, and friends with no DM yet that the search finds; a
+  place that can't take the message greyed with Discord's reason; an
+  optional message, the slowmode warning, Send.
 - The keyboard steps through messages (`timeline/keys.rs`): Shift+Tab from the
   composer lands on the newest, lit with its hover bar and a 3 px
   marigold edge down its left (`Lanes::keyed`); the arrows, Page

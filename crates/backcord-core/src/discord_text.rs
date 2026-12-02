@@ -122,6 +122,12 @@ pub enum Done {
         nonce: String,
         result: Result<Message, String>,
     },
+    /// How far a message's files went, while they go.
+    Uploading {
+        room: String,
+        nonce: String,
+        stage: backcord_discord::upload_progress::Stage,
+    },
     Edited {
         room: String,
         item: String,

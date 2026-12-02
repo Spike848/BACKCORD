@@ -30,6 +30,8 @@ pub struct Sending<'a> {
     pub ping_reply: bool,
     /// Notifies nobody, as `@silent` does.
     pub silent: bool,
+    /// Counts its files as they go.
+    pub progress: Option<&'a std::sync::Arc<crate::upload_progress::Progress>>,
 }
 
 /// A poll to post, as Discord's "Create a Poll" dialog makes it.
@@ -1407,7 +1409,13 @@ impl Api {
 
     /// Uploads a file to Discord's storage, as the official client does
     /// before sending a message with it.
-    pub async fn upload(&self, channel: &str, filename: &str, data: Vec<u8>) -> Result<Upload> {
+    pub async fn upload(
+        &self,
+        channel: &str,
+        filename: &str,
+        data: Vec<u8>,
+        progress: Option<&std::sync::Arc<crate::upload_progress::Progress>>,
+    ) -> Result<Upload> {
         let path = format!("/channels/{channel}/attachments");
         let body = json!({"files": [{
             "id": "0",
@@ -1425,11 +1433,17 @@ impl Api {
         ) else {
             bail!("could not understand Discord's answer");
         };
+        let length = data.len();
+        if let Some(progress) = progress {
+            progress.prepared(length as u64);
+        }
+        let body = crate::upload_progress::Counted::new(data, progress.cloned());
         // The upload URL is signed, so it takes no login.
         let response = self
             .http
             .put(url)
-            .body(data)
+            .header(header::CONTENT_LENGTH, length)
+            .body(reqwest::Body::wrap(body))
             .send()
             .await
             .context("Can't reach Discord's file storage.")?;

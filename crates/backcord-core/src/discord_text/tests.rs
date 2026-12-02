@@ -142,6 +142,7 @@ fn live_events_echoes_and_failed_sends() {
             files: vec![],
             failed: false,
             refused: None,
+            upload: None,
         });
     }
     assert!(!open.cancel("n:100"), "still sending");
@@ -2287,6 +2288,14 @@ async fn forwards_with_the_message_added_and_refuses_what_cant_go() {
     // Nor a message Discord doesn't have.
     forward("d:1".into(), &room, None);
     assert!(matches!(answer().await, Err(ForwardFailure::Forward(_))));
+    // A friend with no DM yet: the DM opens, then takes the forward.
+    const CAROL: &str = "1400000000000000003";
+    forward(
+        format!("d:{}", original.id),
+        &discord::person_target(CAROL),
+        None,
+    );
+    assert_eq!(answer().await, Ok(()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -28,6 +28,9 @@ rsa = { version = "0.9", features = ["getrandom"] }
 sha2 = "0.10"
 anyhow.workspace = true
 base64 = "0.22"
+# A message's files go as counted bodies, to show how far they went.
+bytes = "1"
+http-body = "1"
 # The gateway's zlib-stream compression, as the web client asks for it.
 # The gateway's zstd-stream compression, as Discord's desktop client asks.
 zstd-safe = { version = "7", default-features = false, features = ["std"] }

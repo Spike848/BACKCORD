@@ -515,6 +515,7 @@ pub fn finished(
         | Done::Original { room, .. }
         | Done::Source { room, .. }
         | Done::Sent { room, .. }
+        | Done::Uploading { room, .. }
         | Done::Edited { room, .. }
         | Done::Deleted { room, .. }
         | Done::Pinned { room, .. }
@@ -656,6 +657,9 @@ pub fn finished(
                 });
             }
             changed = true;
+        }
+        (Done::Uploading { nonce, stage, .. }, Some(channel)) => {
+            changed = channel.uploading(&nonce, stage);
         }
         (Done::Deleted { id, result, .. }, Some(channel)) => match result {
             Ok(()) => {
@@ -1041,6 +1045,24 @@ fn forward(
     tokio::spawn(async move {
         let [guild, channel] = &source;
         let [target_guild, target] = &place;
+        // A friend with no DM listed: the DM is opened first.
+        let opened;
+        let target = match target.strip_prefix('@') {
+            Some(user) => match discord.open_dm(user).await {
+                Ok(dm) => {
+                    opened = dm;
+                    &opened
+                }
+                Err(error) => {
+                    let _ = events.send(Event::Forwarded {
+                        room,
+                        result: Err(ForwardFailure::Forward(error.to_string())),
+                    });
+                    return;
+                }
+            },
+            None => target,
+        };
         // One after another, so they arrive in the order they were written.
         let mut result = Ok(());
         for id in &ids {

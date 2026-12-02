@@ -522,7 +522,12 @@ fn with_commands(extra: usize) -> (crate::app::App, tempfile::TempDir) {
         chat::{CommandIndex, Event},
     };
     use std::sync::Arc;
-    let (mut app, folder) = super::server::discord_server(USE_APPLICATION_COMMANDS, |_, _| {});
+    // Files may go, as the tests of a command's file option and of waiting
+    // files need.
+    let (mut app, folder) = super::server::discord_server(
+        USE_APPLICATION_COMMANDS | backcord_core::backcord_discord::ready::permission::ATTACH_FILES,
+        |_, _| {},
+    );
     app.client
         .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
     app.client
@@ -717,7 +722,10 @@ fn a_waiting_file_without_a_preview_shows_its_spoiler_cover() {
 #[test]
 fn files_alone_send_on_enter_without_text() {
     use backcord_core::application::{Action, Navigation};
-    let (mut app, folder) = super::server::discord_server(0, |_, _| {});
+    let (mut app, folder) = super::server::discord_server(
+        backcord_core::backcord_discord::ready::permission::ATTACH_FILES,
+        |_, _| {},
+    );
     app.client
         .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
     app.client
@@ -1073,4 +1081,221 @@ fn a_voice_message_records_waits_to_go_and_is_thrown_away() {
     let _ = app.update(voice(Voice::Cancel));
     assert!(app.composer.voice.is_none());
     assert!(!path.exists(), "thrown away with its file");
+}
+
+/// What the channel's permissions turn off is said in Discord's words:
+/// files don't wait where attachments are off, a link written where embeds
+/// are off says it won't unfurl, and the microphone shows greyed where
+/// voice messages are off.
+#[test]
+fn what_the_channel_turns_off_is_said() {
+    use backcord_core::backcord_discord::ready::permission::{ATTACH_FILES, EMBED_LINKS};
+    let (mut app, folder) = in_general(0);
+    let picture = folder.path().join("cat.png");
+    std::fs::write(&picture, b"not really a png").expect("written");
+    let _ = app.update(Message::Write(crate::composer::Event::Uploads(
+        crate::uploads::Event::Chosen(vec![picture]),
+    )));
+    assert!(app.client.state().staged().is_empty(), "nothing waits");
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("Attachments are disabled in this channel.")
+    );
+    let disabled = app.client.app.disabled_in("discord:10:11");
+    assert!(disabled.attachments && disabled.embeds && disabled.voice_messages);
+    let link = "see https://example.com".to_owned();
+    let length = link.len();
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Draft,
+        link.clone(),
+        length,
+    );
+    assert!(shows(&app, "Embeds are disabled in this channel."));
+    let (mut app, _folder) = in_general(ATTACH_FILES | EMBED_LINKS);
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, link, length);
+    assert!(!shows(&app, "Embeds are disabled in this channel."));
+    assert!(!app.client.app.disabled_in("discord:10:11").attachments);
+}
+
+/// A command a message names, taken with something written, asks first as
+/// Discord's client does: Cancel keeps the text, Clear writes the command.
+#[test]
+fn a_named_command_asks_before_clearing_the_composer() {
+    use crate::{dialogs::Event as Dialog, timeline::Event};
+    let (mut app, _folder) = in_general(0);
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, "hello".into(), 5);
+    let _ = app.update(Message::Timeline(Event::UseCommand("roll".into())));
+    assert!(shows(&app, "Clear message?"));
+    let _ = app.update(Message::Dialog(Dialog::Answer(false)));
+    assert!(!shows(&app, "Clear message?"));
+    assert_eq!(app.composer.draft.text(), "hello", "kept");
+    let _ = app.update(Message::Timeline(Event::UseCommand("roll".into())));
+    let _ = app.update(Message::Dialog(Dialog::Answer(true)));
+    assert_eq!(app.client.state().draft(), "/roll");
+    assert_eq!(app.composer.draft.text(), "/roll");
+    // With nothing written, it's written at once.
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, String::new(), 0);
+    let _ = app.update(Message::Timeline(Event::UseCommand("ping".into())));
+    assert!(!shows(&app, "Clear message?"));
+    assert_eq!(app.composer.draft.text(), "/ping");
+}
+
+/// `/roll-dice` sends an ordinary message saying what came up, in
+/// Discord's words.
+#[test]
+fn a_dice_roll_sends_what_came_up() {
+    use backcord_core::dice::Roll;
+    assert_eq!(
+        crate::composer::dice_message(Roll {
+            count: 2,
+            sides: 6,
+            total: 9
+        }),
+        "I rolled 2 D6 and got **9**!"
+    );
+    assert_eq!(
+        crate::composer::dice_message(Roll {
+            count: 1,
+            sides: 20,
+            total: 4
+        }),
+        "I rolled a D20 and got **4**!"
+    );
+    let (mut app, _folder) = in_general(0);
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Draft,
+        "/roll-dice 3 1000".into(),
+        17,
+    );
+    app.client.sent.clear();
+    let _ = app.update(Message::Write(crate::composer::Event::Field(
+        crate::composer::Writing::Draft,
+        crate::field::Event::Send,
+    )));
+    let sent: Vec<&str> = app
+        .client
+        .sent
+        .iter()
+        .filter_map(|command| match command {
+            backcord_core::chat::Command::Send { body, .. } => Some(body.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(
+        sent[0].starts_with("I rolled 3 D1000 and got **"),
+        "{sent:?}"
+    );
+}
+
+/// A message whose files go says how far: "Processing (1/2)..." while
+/// Discord is asked where they go, then "Uploading 2 Files".
+#[test]
+fn a_message_whose_files_go_says_how_far() {
+    use backcord_core::chat::{ChatMessage, Delivery, UploadStage};
+    let mut message = ChatMessage {
+        delivery: Delivery::Sending,
+        upload: Some(UploadStage::Processing {
+            prepared: 1,
+            total: 2,
+        }),
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::message::upload_words(&message),
+        "Processing (1/2)..."
+    );
+    message.upload = Some(UploadStage::Uploading { percent: 40 });
+    assert_eq!(crate::message::upload_words(&message), "Uploading 0 Files");
+    let file = backcord_core::chat::Attachment {
+        name: "cat.png".into(),
+        size: Some(1),
+        image: false,
+        dimensions: None,
+        preview: None,
+        preview_failed: false,
+        placement: Default::default(),
+        spoiler: false,
+        video: false,
+        gif: None,
+        url: None,
+        description: None,
+    };
+    message.attachments = vec![file.clone(), file.clone()];
+    assert_eq!(crate::message::upload_words(&message), "Uploading 2 Files");
+    message.attachments = vec![file];
+    assert_eq!(crate::message::upload_words(&message), "Uploading 1 File");
+    message.upload = None;
+    assert_eq!(crate::message::upload_words(&message), "Sending...");
+}
+
+/// Forward To greys a place that can't take what's forwarded, saying why,
+/// and finds a friend with no DM, which it then forwards to.
+#[test]
+fn forward_greys_places_that_refuse_and_finds_friends_without_a_dm() {
+    use backcord_core::{
+        application::Action,
+        chat::{ChatMessage, Embed, Event, Friend},
+        discord::person_target,
+    };
+    use std::sync::Arc;
+    let (mut app, _folder) = in_general(0);
+    app.client.apply(Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: vec![Arc::new(ChatMessage {
+            id: "d:900".into(),
+            item: "d:900".into(),
+            body: "look".into(),
+            embeds: vec![Embed::default()],
+            can_forward: true,
+            ..Default::default()
+        })],
+    });
+    app.client.app.state.friends.push(Friend {
+        id: "7".into(),
+        name: "Sam".into(),
+        nickname: None,
+        avatar: None,
+        decoration: None,
+        presence: None,
+        activity: None,
+        activities: Default::default(),
+        since: None,
+    });
+    app.client.dispatch(Action::StartForward("d:900".into()));
+    let general = app
+        .client
+        .state()
+        .rooms
+        .iter()
+        .find(|room| room.id == "discord:10:11")
+        .cloned()
+        .expect("#general");
+    assert_eq!(
+        app.client.app.forward_refusal(&general),
+        Some("Embeds are disabled in this channel.")
+    );
+    app.client
+        .dispatch(Action::ChooseForward("discord:10:11".into()));
+    assert!(
+        app.client
+            .state()
+            .forwarding
+            .as_ref()
+            .is_some_and(|f| f.chosen.is_empty()),
+        "not chosen"
+    );
+    app.client.dispatch(Action::SearchForward("sa".into()));
+    let _ = app.sync();
+    assert!(shows(&app, "Sam"));
+    let sam = person_target("7");
+    app.client.dispatch(Action::ChooseForward(sam.clone()));
+    app.client.sent.clear();
+    app.client.dispatch(Action::Forward(String::new()));
+    let forwarded = app.client.sent.iter().any(|command| {
+        matches!(command, backcord_core::chat::Command::Forward { target, .. } if *target == sam)
+    });
+    assert!(forwarded, "forwarded to Sam");
 }
