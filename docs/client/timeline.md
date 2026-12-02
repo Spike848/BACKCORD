@@ -49,7 +49,9 @@ The timeline (`timeline/`: its rows' looks, the view, scrolling and clocks each 
 messages as Discord does: the same person within seven minutes, unless
 one replies, answers a command or is a notice. Each message's time is
 worked out as its row is made, and again at midnight (a timer set for it
-while a timeline shows), so today's become yesterday's. A new day's date and the
+while a timeline shows), so today's become yesterday's. The pointer on a
+message's time, beside its author or in the gutter, shows the day and time
+in full over it (`F`'s form below). A new day's date and the
 "New" divider above the first unread message sit on a line across; a
 message that mentions this account (or replies to its message, while new)
 is tinted marigold with an edge. The first row holds the history's edge:

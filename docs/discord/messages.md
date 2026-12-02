@@ -26,9 +26,16 @@ timestamps (`<t:SECONDS:STYLE>`) as Discord's client writes each style (`t`,
 `T`, `d`, `D`, `f`, `F`, `s`, `S`, `R`), with the app's date format and
 12-hour clock where Discord's follows the locale. `R` counts as Discord's
 does (seconds under a minute, minutes up to 59, then hours, days, months
-and years), when the message renders, as messages render once; a tag with
-another style, or a time it can't place, shows as written. A slash
-command's mention (`</name sub:id>`) shows as `/name sub`, the server's
+and years). A timestamp is a mention of its own (`MentionTarget::Time`):
+the window writes it again each time it lays the message's text out, in
+the text's colour on a faint pill of it, with its full date (`F`) over it
+while the pointer is on it, as Discord's client does, and lays out again
+each minute the messages loaded with an `R` one, so "in 5 minutes" counts
+down. A tag with another style, or a time it can't place, shows as
+written. A slash command's mention (`</name sub:id>`) shows as
+`/name sub` on a pill, as a mention does, and a click writes the command
+in the channel's composer for its list to find, as a click on "used
+/name" does; the server's
 pages (`<id:customize>`, `browse`, `guide`, `linked-roles`) by their
 names, and a game's profile (`<@$id>`) as `@game`. The profile
 editor's preview writes its bio's the same way. Custom emoji and
@@ -302,7 +309,9 @@ BACKCORD is back, rather than showing an error.
   message: Discord's servers read the linked page's Open Graph tags, often a
   moment after sending, and the preview arrives in a message update. A card
   shows the site, author, title, description, fields and footer behind a bar
-  of its colour, with its picture large for articles and videos and small
+  of its colour, the author after its round 24px icon and the footer after
+  its 20px one (`author.proxy_icon_url`, `footer.proxy_icon_url`: the media
+  proxy's copies, none without one), with its picture large for articles and videos and small
   beside the text otherwise. In the iced client the card on a dark theme is a
   darker ground (#242429) with a 1px line (#313137) round it that its 4px bar
   covers at the left, the bar #3a3a40 when the embed gives no colour; the

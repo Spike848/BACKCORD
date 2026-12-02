@@ -19,6 +19,29 @@ pub struct Clocks {
     pub day_armed: bool,
     /// A loaded poll counts down.
     pub polls: bool,
+    /// A loaded message says how long from now a time is (`<t:…:R>`).
+    pub relative: bool,
+}
+
+/// Whether a message's text, or its embeds', says how long from now a
+/// time is, which reads again each minute.
+pub fn relative_time(message: &ChatMessage) -> bool {
+    let relative = |mentions: &[backcord_core::mention::Mentioned]| {
+        mentions.iter().any(|mention| {
+            matches!(
+                mention.target,
+                backcord_core::mention::Target::Time { style: 'R', .. }
+            )
+        })
+    };
+    relative(&message.mentions)
+        || message.embeds.iter().any(|embed| {
+            relative(&embed.description_mentions)
+                || embed
+                    .fields
+                    .iter()
+                    .any(|field| relative(&field.value_mentions))
+        })
 }
 
 /// How long until the next whole minute, a little past it.
@@ -61,6 +84,7 @@ impl Clock {
 /// Whether something on screen shows minutes.
 pub(super) fn minutes_shown(app: &App) -> bool {
     app.timeline.clocks.polls
+        || app.timeline.clocks.relative
         || (crate::header::members_shown(app) && !app.roster.activity_cards.is_empty())
         || crate::active_now::active_now_minutes(app)
         || crate::status::popover_playing(app)
@@ -88,8 +112,48 @@ pub fn minute_turned(app: &mut App) -> Task<Message> {
     app.timeline.clocks.minute_armed = false;
     app.minute = backcord_core::clock::now_ms() / 1000 / 60 * 60;
     app.timeline.clocks.polls = crate::polls::open_poll(&app.timeline.messages, app.minute);
+    if app.timeline.clocks.relative {
+        relay_relative(app);
+    }
     crate::members::make_activity_cards(app);
     arm_clocks(app)
+}
+
+/// Lays out again the text of the messages that say how long from now a
+/// time is, in the timeline and the thread beside, so it reads as it does
+/// now. The rows keep their heights.
+fn relay_relative(app: &mut App) {
+    let rows: Vec<usize> = app
+        .timeline
+        .messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| relative_time(message))
+        .map(|(row, _)| row)
+        .chain(app.aside.iter().flat_map(|aside| {
+            aside
+                .messages
+                .iter()
+                .enumerate()
+                .filter(|(_, message)| relative_time(message))
+                .map(|(index, _)| super::ASIDE + index)
+        }))
+        .collect();
+    for row in rows {
+        let Some(body) = super::body_for(app, row) else {
+            continue;
+        };
+        let look = match row.checked_sub(super::ASIDE) {
+            Some(index) => app
+                .aside
+                .as_mut()
+                .and_then(|aside| aside.looks.get_mut(index)),
+            None => app.timeline.looks.get_mut(row),
+        };
+        if let Some(look) = look {
+            look.body = std::sync::Arc::new(body);
+        }
+    }
 }
 
 /// The day turned: each message's time is worked out again, so

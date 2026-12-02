@@ -57,8 +57,19 @@ pub enum Target {
     /// A soundboard sound, by id, in a message's text as Soundmoji: a click
     /// plays it.
     Sound(String),
+    /// A Discord timestamp, `<t:SECONDS:STYLE>`: written again each time
+    /// its message is laid out, on a grey pill with its full date over it.
+    Time {
+        seconds: i64,
+        style: char,
+    },
+    /// An app's slash command, `</name:id>`, by its name: a click writes
+    /// it in the composer.
+    Command(String),
 }
 
+const TIME_LINK: &str = "backcord:time/";
+const COMMAND_LINK: &str = "backcord:command/";
 const SOUND_LINK: &str = "backcord:sound/";
 const USER_LINK: &str = "backcord:user/";
 const ROLE_LINK: &str = "backcord:role/";
@@ -75,6 +86,8 @@ pub fn link(target: &Target) -> String {
         Target::Channel(room) => format!("{CHANNEL_LINK}{room}"),
         Target::Everyone => EVERYONE_LINK.to_owned(),
         Target::Sound(id) => format!("{SOUND_LINK}{id}"),
+        Target::Time { seconds, style } => format!("{TIME_LINK}{seconds}/{style}"),
+        Target::Command(name) => format!("{COMMAND_LINK}{}", name.replace(' ', "%20")),
     }
 }
 
@@ -94,6 +107,16 @@ pub fn target(link: &str) -> Option<Target> {
     }
     if let Some(id) = link.strip_prefix(SOUND_LINK) {
         return Some(Target::Sound(id.to_owned()));
+    }
+    if let Some(time) = link.strip_prefix(TIME_LINK) {
+        let (seconds, style) = time.split_once('/')?;
+        return Some(Target::Time {
+            seconds: seconds.parse().ok()?,
+            style: style.chars().next()?,
+        });
+    }
+    if let Some(name) = link.strip_prefix(COMMAND_LINK) {
+        return Some(Target::Command(name.replace("%20", " ")));
     }
     let user = link.strip_prefix(MATRIX_TO)?;
     let user = user.split(['?', '/']).next()?;
@@ -140,6 +163,18 @@ pub fn linked(markdown: &str, mentions: &[Mentioned], link_color: u32) -> String
         if code {
             continue;
         }
+        last = at + mention.text.len();
+        // A timestamp is written as it reads now, in the text's own ink.
+        if let Target::Time { seconds, style } = mention.target {
+            let now = crate::clock::timestamp(seconds, style);
+            let _ = write!(
+                out,
+                "[{}](<{}>)",
+                crate::links::escape_markdown(&now),
+                link(&mention.target)
+            );
+            continue;
+        }
         // A name is shown as typed: one such as `[x](https://…)` would
         // otherwise be a link of its own. A channel's comes escaped already.
         let text = match mention.target {
@@ -152,7 +187,6 @@ pub fn linked(markdown: &str, mentions: &[Mentioned], link_color: u32) -> String
             "<font color=\"#{color:06x}\">[{text}](<{}>)</font>",
             link(&mention.target)
         );
-        last = at + mention.text.len();
     }
     out.push_str(&escaped[last..]);
     out
@@ -441,6 +475,28 @@ mod tests {
         assert_eq!(target("backcord:user/2"), Some(Target::User("2".into())));
         assert_eq!(target("backcord:role/30"), Some(Target::Role("30".into())));
         assert_eq!(target(&link(&Target::Everyone)), Some(Target::Everyone));
+        for each in [
+            Target::Time {
+                seconds: -86_400,
+                style: 'R',
+            },
+            Target::Command("role add".into()),
+        ] {
+            assert_eq!(target(&link(&each)), Some(each));
+        }
+        // A timestamp is written again as it reads now, in the text's ink.
+        let time = [Mentioned {
+            text: "in 5 minutes".into(),
+            target: Target::Time {
+                seconds: 1_791_295_500,
+                style: 'd',
+            },
+            color: None,
+            at: vec![3],
+        }];
+        let shown = linked("At in 5 minutes!", &time, 0);
+        assert!(shown.starts_with("At [") && shown.ends_with("](<backcord:time/1791295500/d>)!"));
+        assert!(!shown.contains("in 5 minutes") && !shown.contains("<font"));
         assert_eq!(
             target("https://matrix.to/#/@sam:test?via=test"),
             Some(Target::User("@sam:test".into()))

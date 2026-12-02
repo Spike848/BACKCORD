@@ -28,6 +28,12 @@ pub fn command(
         aside(room, discord, channels, done, events);
         return;
     }
+    if let Command::SaveDraft { room, body } = command {
+        if Network::of(&room) == Network::Discord {
+            channels.drafts.save(room, body);
+        }
+        return;
+    }
     if let Command::SendPoll { room, poll } = command {
         send_poll(discord, room, poll, events);
         return;
@@ -225,6 +231,7 @@ pub fn command(
         }
     };
     if let Command::Open(_) = command {
+        channels.drafts.load(&room, events);
         let _ = events.send(Event::MentionGroups {
             room: room.clone(),
             groups: mention_groups(discord, &room),
@@ -467,6 +474,7 @@ fn aside(
     let (Some(room), Ok(discord)) = (room, discord) else {
         return;
     };
+    channels.drafts.load(&room, events);
     // Shown at once as it was kept, while the latest page loads, unless
     // it kept up with live events since it closed.
     let channel = match channels.reopen(&room) {

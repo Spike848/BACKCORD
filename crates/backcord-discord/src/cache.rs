@@ -331,6 +331,34 @@ pub(crate) fn keep_auto_deletes(waiting: &[crate::service::AutoDeleteWaiting]) {
     }
 }
 
+fn drafts_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-drafts.json"))
+}
+
+/// What was written and not sent in each room, by room id, for this
+/// login, as [`keep_drafts`] kept it. It reads the disk, so the async side
+/// calls it off its threads.
+pub fn drafts() -> std::collections::HashMap<String, String> {
+    drafts_file()
+        .and_then(|file| read_sealed(&file, "the drafts"))
+        .unwrap_or_default()
+}
+
+/// Keeps each room's draft for this login, encrypted, as [`drafts`] reads
+/// them; none deletes the file.
+pub fn keep_drafts(drafts: &std::collections::HashMap<String, String>) {
+    let Some(file) = drafts_file() else {
+        return;
+    };
+    if drafts.is_empty() {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    if let Err(error) = write_sealed(&file, drafts) {
+        tracing::warn!(%error, "could not keep the drafts");
+    }
+}
+
 fn favorite_gifs_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-favorite-gifs.json"))
 }
@@ -854,10 +882,15 @@ pub(crate) fn relogin(token: &str) {
         .filter_map(|directory| std::fs::read_dir(directory).ok())
         .flatten()
         .filter_map(|entry| Some(entry.ok()?.path()));
-    for file in [file(), favorite_gifs_file(), auto_delete_file()]
-        .into_iter()
-        .flatten()
-        .chain(kept)
+    for file in [
+        file(),
+        favorite_gifs_file(),
+        auto_delete_file(),
+        drafts_file(),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(kept)
     {
         if let Err(error) = sealed::relabel(&file, &earlier, &login)
             && error.kind() != std::io::ErrorKind::NotFound
@@ -1317,6 +1350,7 @@ pub fn forget() {
         file(),
         favorite_gifs_file(),
         auto_delete_file(),
+        drafts_file(),
         gif_home_answer_file(),
         sticker_packs_file(),
         profile_frames_file(),
@@ -1574,6 +1608,19 @@ mod tests {
         };
         keep_favorite_gifs(std::slice::from_ref(&favorite));
         assert_eq!(favorite_gifs(), Some(vec![favorite]));
+
+        // The drafts, encrypted; none left deletes the file.
+        assert!(drafts().is_empty());
+        let written = std::collections::HashMap::from([(
+            "discord:10:40".to_owned(),
+            "Secret plan".to_owned(),
+        )]);
+        keep_drafts(&written);
+        assert_eq!(drafts(), written);
+        let sealed = std::fs::read(drafts_file().unwrap()).unwrap();
+        assert!(!sealed.windows(6).any(|window| window == b"Secret"));
+        keep_drafts(&std::collections::HashMap::new());
+        assert!(!drafts_file().unwrap().exists());
         // Their thumbnails, made from a download or written.
         let (gif, video) = (
             "https://media.tenor.com/a.gif",

@@ -2618,6 +2618,8 @@ pub struct Embed {
     /// The site, such as "YouTube".
     pub provider: String,
     pub author: String,
+    /// The address of the picture beside the author's name.
+    pub author_icon: Option<String>,
     pub title: String,
     /// Where the title leads.
     pub url: String,
@@ -2628,6 +2630,8 @@ pub struct Embed {
     pub description_mentions: Vec<crate::mention::Mentioned>,
     pub fields: Vec<EmbedField>,
     pub footer: String,
+    /// The address of the picture before the footer.
+    pub footer_icon: Option<String>,
     /// Its large picture is a video's poster, which opens `url`.
     pub video: bool,
 }

@@ -47,6 +47,7 @@ mod channels;
 mod commands;
 mod community;
 mod delete_all;
+mod drafts;
 mod events;
 mod explore;
 mod export;

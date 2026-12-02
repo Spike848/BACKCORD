@@ -617,16 +617,15 @@ fn gutter<'a>(
             .split_whitespace()
             .find(|word| word.contains(':'))
             .unwrap_or_default();
+        let clock = text(clock)
+            .size(12)
+            .font(MEDIUM)
+            .color(theme.muted)
+            .wrapping(text::Wrapping::None);
         layers = layers.push(placed(
-            container(
-                text(clock)
-                    .size(12)
-                    .font(MEDIUM)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
-            )
-            .width(AVATAR)
-            .align_x(Alignment::End),
+            container(full_date(ctx, message, clock))
+                .width(AVATAR)
+                .align_x(Alignment::End),
             0.0,
             4.0,
         ));
@@ -960,7 +959,31 @@ fn author_line<'a>(
         ctx.lanes.timeline.selecting,
         theme.selection,
     );
-    line.push(time).height(AUTHOR_LINE).into()
+    line.push(full_date(ctx, message, time))
+        .height(AUTHOR_LINE)
+        .into()
+}
+
+/// `time` with the day and time the message was sent in full over it
+/// while the pointer is on it, as Discord's client shows them.
+fn full_date<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    message: &ChatMessage,
+    time: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    if message.timestamp == 0 {
+        return time.into();
+    }
+    let seconds = i64::try_from(message.timestamp).unwrap_or(i64::MAX);
+    iced::widget::tooltip(
+        time,
+        controls::tip(
+            ctx.look.theme,
+            backcord_core::clock::timestamp(seconds, 'F'),
+        ),
+        iced::widget::tooltip::Position::Top,
+    )
+    .into()
 }
 
 /// A body that folds, when long messages fold: once it's a few lines past

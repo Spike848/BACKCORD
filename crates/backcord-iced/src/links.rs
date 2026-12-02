@@ -58,6 +58,15 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
     if let Some(backcord_core::mention::Target::Role(role)) = backcord_core::mention::target(link) {
         return app.show_role(role, at);
     }
+    // An app's command is written in the composer, as Discord's client does.
+    match backcord_core::mention::target(link) {
+        Some(backcord_core::mention::Target::Command(name)) => {
+            return crate::timeline::update(app, crate::timeline::Event::UseCommand(name));
+        }
+        // A timestamp only shows its full date, under the pointer.
+        Some(backcord_core::mention::Target::Time { .. }) => return Task::none(),
+        _ => {}
+    }
     // A Soundmoji plays here.
     if let Some(backcord_core::mention::Target::Sound(sound)) = backcord_core::mention::target(link)
     {

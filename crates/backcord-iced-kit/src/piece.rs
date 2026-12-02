@@ -148,7 +148,13 @@ pub struct Piece<'a, M> {
     spot: Option<&'a std::cell::Cell<Rectangle>>,
     /// Links that start so aren't underlined under the pointer.
     unlined: Option<&'static str>,
+    /// What shows over a link under the pointer, if anything (a
+    /// timestamp's full date), on a tooltip's ground in its ink.
+    titles: Option<Titles>,
 }
+
+/// What a link's title is, and the ground and ink it shows in.
+type Titles = (fn(&str) -> Option<String>, Color, Color);
 
 impl<'a, M> Piece<'a, M> {
     pub fn new(
@@ -193,7 +199,15 @@ impl<'a, M> Piece<'a, M> {
             highlight: Color::TRANSPARENT,
             spot: None,
             unlined: None,
+            titles: None,
         }
+    }
+
+    /// Shows what `title` says of a link over it while the pointer is on
+    /// it, as a tooltip on `ground` in `ink`.
+    pub fn titles(mut self, title: fn(&str) -> Option<String>, ground: Color, ink: Color) -> Self {
+        self.titles = Some((title, ground, ink));
+        self
     }
 
     /// Says which link a right press was on, before the menu it opens is
@@ -304,6 +318,8 @@ struct State {
     /// The last place reported while dragging, so moving within a glyph
     /// reports nothing.
     reported: Option<Mark>,
+    /// The span under the pointer whose link has a title, and the title.
+    titled: Option<(usize, String)>,
 }
 
 impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
@@ -329,6 +345,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             width: -1.0,
             paragraph: Paragraph::default(),
             reported: None,
+            titled: None,
         })
     }
 
@@ -474,6 +491,27 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                             shell.request_redraw_at(due);
                         }
                     }
+                }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
+                if !self.dragging && self.titles.is_some() =>
+            {
+                let titled = self.titles.and_then(|(title, ..)| {
+                    let at = cursor
+                        .position_over(bounds)
+                        .filter(|at| viewport.contains(*at))?;
+                    let index = state
+                        .paragraph
+                        .hit_span(Point::ORIGIN + (at - bounds.position()))?;
+                    let link = self.spans.get(index)?.link?;
+                    Some((index, title(link)?))
+                });
+                if state.titled != titled {
+                    state.titled = titled;
+                    // The tooltip is an overlay, which iced makes again
+                    // with the layout.
+                    shell.invalidate_layout();
+                    shell.request_redraw();
                 }
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if self.dragging => {
@@ -659,6 +697,28 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         }
     }
 
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        _renderer: &Renderer,
+        _viewport: &Rectangle,
+        translation: iced::Vector,
+    ) -> Option<iced::advanced::overlay::Element<'b, M, Theme, Renderer>> {
+        let (_, ground, ink) = self.titles?;
+        let state = tree.state.downcast_ref::<State>();
+        let (index, title) = state.titled.as_ref()?;
+        let region = state.paragraph.span_bounds(*index).into_iter().next()?;
+        let anchor = region + (layout.bounds().position() - Point::ORIGIN) + translation;
+        Some(iced::advanced::overlay::Element::new(Box::new(Title {
+            text: title.clone(),
+            anchor,
+            ground,
+            ink,
+            paragraph: Paragraph::default(),
+        })))
+    }
+
     fn mouse_interaction(
         &self,
         tree: &Tree,
@@ -685,6 +745,82 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
 impl<'a, M: 'a> From<Piece<'a, M>> for Element<'a, M> {
     fn from(piece: Piece<'a, M>) -> Self {
         Element::new(piece)
+    }
+}
+
+/// A link's title over it, as the window's tooltip shows a label: 14 px
+/// bold, 32 px tall, over the link, or under it at the window's top.
+struct Title {
+    text: String,
+    /// The link's first line in the window.
+    anchor: Rectangle,
+    ground: Color,
+    ink: Color,
+    paragraph: Paragraph,
+}
+
+impl<M> iced::advanced::overlay::Overlay<M, Theme, Renderer> for Title {
+    fn layout(&mut self, _renderer: &Renderer, bounds: Size) -> layout::Node {
+        const GAP: f32 = 6.0;
+        self.paragraph = Paragraph::with_text(text::Text {
+            content: self.text.as_str(),
+            bounds: Size::INFINITE,
+            size: Pixels(14.0),
+            line_height: LineHeight::Absolute(Pixels(18.0)),
+            font: crate::fonts::BOLD,
+            align_x: text::Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: text::Shaping::Advanced,
+            wrapping: Wrapping::None,
+        });
+        let size = Size::new(self.paragraph.min_bounds().width + 20.0, 32.0);
+        let x = (self.anchor.center_x() - size.width / 2.0)
+            .min(bounds.width - size.width - 8.0)
+            .max(8.0);
+        let above = self.anchor.y - GAP - size.height;
+        let y = if above >= 0.0 {
+            above
+        } else {
+            self.anchor.y + self.anchor.height + GAP
+        };
+        layout::Node::new(size).move_to(Point::new(x, y))
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+    ) {
+        use iced::advanced::{Renderer as _, text::Renderer as _};
+        let bounds = layout.bounds();
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds,
+                border: iced::Border {
+                    radius: 6.0.into(),
+                    ..iced::Border::default()
+                },
+                shadow: iced::Shadow {
+                    color: Color {
+                        a: 0.5,
+                        ..Color::BLACK
+                    },
+                    offset: iced::Vector::new(0.0, 3.0),
+                    blur_radius: 12.0,
+                },
+                ..Default::default()
+            },
+            self.ground,
+        );
+        renderer.fill_paragraph(
+            &self.paragraph,
+            Point::new(bounds.x + 10.0, bounds.y + 7.0),
+            self.ink,
+            bounds,
+        );
     }
 }
 

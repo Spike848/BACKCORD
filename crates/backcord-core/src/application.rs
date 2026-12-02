@@ -6583,8 +6583,10 @@ impl Application {
                 let files = std::mem::take(&mut self.sent_files);
                 match result {
                     Ok(()) => {
+                        let mut cleared = false;
                         if self.state.drafts.get(&room) == Some(&sent) {
                             self.state.drafts.remove(&room);
+                            cleared = !sent.is_empty();
                         }
                         if let Some(staged) = self.state.staged.get_mut(&room) {
                             staged.retain(|file| !files.contains(&file.path));
@@ -6593,6 +6595,13 @@ impl Application {
                             self.state.compose.remove(&room);
                         }
                         self.state.notice = None;
+                        // Nor is it kept for the next start.
+                        if cleared {
+                            return vec![Effect::Backend(Command::SaveDraft {
+                                room,
+                                body: String::new(),
+                            })];
+                        }
                     }
                     Err(error) => self.state.notice = Some(error.into()),
                 }

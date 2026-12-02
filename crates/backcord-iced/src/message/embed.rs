@@ -42,6 +42,32 @@ pub(super) fn hidden_card(message: &ChatMessage) -> Option<String> {
     })
 }
 
+/// The round icons beside an embed's author and before its footer, as
+/// Discord's client draws them.
+const AUTHOR_ICON: f32 = 24.0;
+const FOOTER_ICON: f32 = 20.0;
+
+/// `line` after its round icon, once the icon's picture has come; until
+/// then, and without one, the line alone.
+fn with_icon<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    icon: Option<&str>,
+    side: f32,
+    line: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let picture = icon.and_then(|url| ctx.picture(url, side as u32, side as u32, true));
+    match picture {
+        Some(picture) => row![
+            crate::widgets::Pic::square(picture, side).radius(side / 2.0),
+            line.into()
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center)
+        .into(),
+        None => line.into(),
+    }
+}
+
 /// A link preview or bot card: behind a bar of its colour, its site,
 /// author, title (a link to its page), description, fields (inline ones
 /// sharing a row), its large picture and its footer.
@@ -72,12 +98,16 @@ pub(super) fn embed<'a>(
         );
     }
     if !embed.author.is_empty() {
-        card = card.push(
-            text(crate::markdown::shortcodes(&embed.author).into_owned())
-                .size(14)
-                .font(MEDIUM)
-                .color(theme.text),
-        );
+        let author = text(crate::markdown::shortcodes(&embed.author).into_owned())
+            .size(14)
+            .font(MEDIUM)
+            .color(theme.text);
+        card = card.push(with_icon(
+            ctx,
+            embed.author_icon.as_deref(),
+            AUTHOR_ICON,
+            author,
+        ));
     }
     if !embed.title.is_empty() {
         let title = text(crate::markdown::shortcodes(&embed.title).into_owned())
@@ -154,11 +184,15 @@ pub(super) fn embed<'a>(
         );
     }
     if !embed.footer.is_empty() {
-        card = card.push(
-            text(crate::markdown::shortcodes(&embed.footer).into_owned())
-                .size(12)
-                .color(theme.text),
-        );
+        let footer = text(crate::markdown::shortcodes(&embed.footer).into_owned())
+            .size(12)
+            .color(theme.text);
+        card = card.push(with_icon(
+            ctx,
+            embed.footer_icon.as_deref(),
+            FOOTER_ICON,
+            footer,
+        ));
     }
     let mut beside = row![card].spacing(16);
     if let Some(at) = thumbnail {

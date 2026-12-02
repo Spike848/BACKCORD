@@ -663,6 +663,12 @@ impl App {
         self.timeline.looks = looks;
         self.timeline.heights = heights;
         self.timeline.clocks.polls = crate::polls::open_poll(&self.timeline.messages, self.minute);
+        self.timeline.clocks.relative = self
+            .timeline
+            .messages
+            .iter()
+            .chain(self.aside.iter().flat_map(|aside| aside.messages.iter()))
+            .any(|message| crate::timeline::clocks::relative_time(message));
         self.place_rows();
     }
 
@@ -1136,6 +1142,11 @@ impl App {
             }
             for emoji in &message.emoji {
                 want(Some(&emoji.picture));
+            }
+            // Its cards' authors' and footers' icons.
+            for embed in &message.embeds {
+                want(embed.author_icon.as_deref());
+                want(embed.footer_icon.as_deref());
             }
             // The cards of the messages it links to: their authors and
             // custom emoji.

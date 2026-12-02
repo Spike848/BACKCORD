@@ -20,6 +20,9 @@ pub struct Embed {
     /// The site, such as "YouTube".
     pub provider: Option<String>,
     pub author: Option<String>,
+    /// The picture beside the author's name, through Discord's media proxy.
+    #[serde(default)]
+    pub author_icon: Option<String>,
     pub title: Option<String>,
     /// Where the title leads.
     pub url: Option<String>,
@@ -28,6 +31,9 @@ pub struct Embed {
     pub fields: Vec<Field>,
     /// The footer, with the embed's date after it.
     pub footer: Option<String>,
+    /// The picture before the footer, through Discord's media proxy.
+    #[serde(default)]
+    pub footer_icon: Option<String>,
     /// A video's: its large picture is the video's poster, which opens the
     /// video at `url` rather than in the image viewer.
     pub video: bool,
@@ -48,6 +54,13 @@ fn text(value: &Value) -> Option<String> {
         .as_str()
         .filter(|text| !text.trim().is_empty())
         .map(str::to_owned)
+}
+
+/// An embed's author's or footer's icon, as Discord's media proxy serves
+/// it: never from the site itself. None without a name or text beside it.
+fn icon(part: &Value) -> Option<String> {
+    text(&part["name"]).or_else(|| text(&part["text"]))?;
+    text(&part["proxy_icon_url"])
 }
 
 /// The most an embed's picture shows at; Discord keeps these smaller than an
@@ -266,6 +279,7 @@ pub fn parse(embeds: &Value) -> Parsed {
                 .and_then(|color| u32::try_from(color).ok()),
             provider: text(&embed["provider"]["name"]),
             author: text(&embed["author"]["name"]),
+            author_icon: icon(&embed["author"]),
             title: text(&embed["title"]),
             url,
             description: text(&embed["description"]),
@@ -285,6 +299,7 @@ pub fn parse(embeds: &Value) -> Parsed {
                 (Some(footer), Some(when)) => Some(format!("{footer} • {when}")),
                 (footer, when) => footer.or(when),
             },
+            footer_icon: icon(&embed["footer"]),
             video,
         });
     }
@@ -304,6 +319,30 @@ mod tests {
             "width": width,
             "height": height,
         })
+    }
+
+    #[test]
+    fn a_cards_author_and_footer_show_their_icons_through_the_proxy() {
+        let parsed = parse(&json!([{
+            "type": "rich",
+            "author": {"name": "Bot", "icon_url": "https://example.com/a.png",
+                       "proxy_icon_url": "https://images-ext-1.discordapp.net/external/a/a.png"},
+            "footer": {"text": "Made by Bot", "icon_url": "https://example.com/f.png"},
+        }]));
+        let embed = &parsed.embeds[0];
+        assert_eq!(
+            embed.author_icon.as_deref(),
+            Some("https://images-ext-1.discordapp.net/external/a/a.png")
+        );
+        // Without the proxy's copy, no icon: the site isn't asked.
+        assert_eq!(embed.footer_icon, None);
+        // A card kept before icons were read still reads.
+        let kept: Embed = serde_json::from_value(json!({
+            "color": null, "provider": null, "author": "Bot", "title": null, "url": null,
+            "description": null, "fields": [], "footer": null, "video": false,
+        }))
+        .unwrap();
+        assert_eq!(kept.author_icon, None);
     }
 
     #[test]
