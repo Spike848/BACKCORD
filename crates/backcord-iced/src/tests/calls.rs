@@ -2553,3 +2553,49 @@ fn the_echo_says_who_played_the_sound() {
         "Played by Ann, Bob, Cy, and 2 others"
     );
 }
+
+/// A speaking tile glows round its edge in neon whether it is one plain
+/// colour or runs down a profile theme's two.
+#[test]
+fn a_themed_tile_glows_as_a_plain_one_does() {
+    let (mut app, _folder, _) = in_call();
+    let person = app.client.state().voice.participants[0].person.clone();
+    let draw = |app: &App| {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        super::drawn(&mut ui).2
+    };
+    let speaking = |app: &mut App, speaking: bool| {
+        super::change(app, |state| {
+            let first = &mut state.voice.participants[0];
+            first.speaking = speaking;
+            first.muted = false;
+            first.connected = true;
+            first.video = None;
+        });
+    };
+    // How many pixels speaking changes: the ring and its glow.
+    let glowing = |app: &mut App| {
+        speaking(app, false);
+        let quiet = draw(app);
+        speaking(app, true);
+        let loud = draw(app);
+        quiet
+            .chunks(4)
+            .zip(loud.chunks(4))
+            .filter(|(quiet, loud)| quiet != loud)
+            .count()
+    };
+    let plain = glowing(&mut app);
+    super::change(&mut app, |state| {
+        state
+            .profile_themes
+            .insert(person.clone(), [0x00fe_2600, 0x0000_0000]);
+    });
+    let themed = glowing(&mut app);
+    assert!(plain > 0, "the plain tile changes as they speak");
+    assert!(
+        themed * 10 >= plain * 9,
+        "the themed tile glows as the plain one: {themed} pixels against {plain}"
+    );
+}
