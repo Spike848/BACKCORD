@@ -2,8 +2,9 @@
 //! conversation on the DM home: the header's Online and All tabs and Add
 //! Friend; the friends with their presence, voice channel and status, a
 //! message button and their menu; friend and message requests with their
-//! answers, those sent, and spam folded away; and the dialog that adds a
-//! friend by username.
+//! answers, those sent, and spam folded away; the dialog that adds a
+//! friend by username; and the list's sections (`sections.rs`) and friend
+//! groups (`groups.rs`).
 
 use crate::widgets::scroll_view;
 use backcord_core::{
@@ -30,13 +31,19 @@ use crate::{
     widgets::{RightPress, Rows},
 };
 
+pub mod groups;
 pub mod requests;
+pub mod sections;
 
 use requests::request_rows;
 pub use requests::waiting;
 
 /// A friend's row, and the list's room above its first.
 const ROW: f32 = 62.0;
+/// A section's heading in the list.
+const HEAD: f32 = 42.0;
+/// The note under the headings when no friend shows.
+const NONE_SHOWN: f32 = 40.0;
 /// The search field's and the add dialog's field's ids.
 pub const SEARCH: &str = "friend-search";
 pub const ADD_FIELD: &str = "add-friend";
@@ -58,6 +65,8 @@ pub struct Friends {
     add_sent: bool,
     /// The note about blocked or ignored accounts was closed.
     pub note_closed: bool,
+    /// The friend group being made or edited.
+    pub group: Option<groups::Draft>,
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +91,20 @@ pub enum Event {
     AddName(String),
     Send,
     CloseAdd,
+    /// Customize Friends List's menu, under its button.
+    Customize,
+    /// A section folded, or unfolded, by its key.
+    Fold(String),
+    /// Create Friend Group, and Edit Group by its id; then the dialog's
+    /// name, a friend ticked or unticked, Create or Save, Delete Group and
+    /// Cancel.
+    NewGroup,
+    EditGroup(String),
+    GroupName(String),
+    GroupMember(String),
+    SaveGroup,
+    DeleteGroup,
+    CloseGroup,
 }
 
 /// The DM home's screen in place of a conversation, if one shows.
@@ -163,8 +186,162 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::CloseAddFriend);
             return Task::batch([app.sync(), crate::composer::refocus(app)]);
         }
+        Event::Customize => return customize(app),
+        Event::Fold(key) => {
+            let collapsed = &mut app.layout.friends_list.collapsed;
+            if !collapsed.remove(&key) {
+                collapsed.insert(key);
+            }
+            keep_list(app);
+            return app.ask();
+        }
+        Event::NewGroup => {
+            app.friends.group = Some(groups::Draft::default());
+            return operation::focus(groups::GROUP_FIELD);
+        }
+        Event::EditGroup(id) => {
+            let Some(group) = app
+                .layout
+                .friends_list
+                .groups
+                .iter()
+                .find(|group| group.id == id)
+            else {
+                return Task::none();
+            };
+            app.friends.group = Some(groups::Draft {
+                id: Some(id),
+                name: group.name.clone(),
+                users: group.users.iter().cloned().collect(),
+            });
+            return operation::focus(groups::GROUP_FIELD);
+        }
+        Event::GroupName(name) => {
+            if let Some(draft) = &mut app.friends.group {
+                draft.name = name.chars().take(groups::NAME_LENGTH).collect();
+            }
+            return Task::none();
+        }
+        Event::GroupMember(user) => {
+            if let Some(draft) = &mut app.friends.group
+                && !draft.users.remove(&user)
+            {
+                draft.users.insert(user);
+            }
+            return Task::none();
+        }
+        Event::SaveGroup => {
+            let Some(draft) = app
+                .friends
+                .group
+                .take_if(|draft| !draft.name.trim().is_empty())
+            else {
+                return Task::none();
+            };
+            let list = &mut app.layout.friends_list;
+            let users = draft.users.into_iter().collect();
+            let name = draft.name.trim().to_owned();
+            match draft
+                .id
+                .and_then(|id| list.groups.iter_mut().find(|group| group.id == id))
+            {
+                Some(group) => {
+                    group.name = name;
+                    group.users = users;
+                }
+                None => {
+                    let id = list.new_id(backcord_core::clock::now_ms());
+                    list.groups.push(sections::FriendGroup { id, name, users });
+                }
+            }
+            keep_list(app);
+            return Task::batch([app.ask(), crate::composer::refocus(app)]);
+        }
+        Event::DeleteGroup => {
+            let Some(id) = app.friends.group.take().and_then(|draft| draft.id) else {
+                return Task::none();
+            };
+            let list = &mut app.layout.friends_list;
+            list.groups.retain(|group| group.id != id);
+            list.collapsed.remove(&format!("group:{id}"));
+            keep_list(app);
+            return Task::batch([app.ask(), crate::composer::refocus(app)]);
+        }
+        Event::CloseGroup => {
+            app.friends.group = None;
+            return crate::composer::refocus(app);
+        }
     }
     app.sync()
+}
+
+/// Keeps the friends list's order, sections and groups in `layout.json`.
+fn keep_list(app: &App) {
+    crate::layout::store(app.client.root(), "friends_list", &app.layout.friends_list);
+}
+
+/// Opens Customize Friends List's menu where its button was pressed:
+/// Phoenix's orders, each ticked while chosen, with what Active Now and
+/// Game do; Group Friends in Voice, a box to tick; and Create Friend Group.
+fn customize(app: &mut App) -> Task<Message> {
+    use crate::menus::{Menu, MenuAct, MenuRow};
+    use backcord_iced_kit::i18n::tr;
+    use sections::Grouping;
+    let list = &app.layout.friends_list;
+    let mut rows: Vec<MenuRow> = Grouping::ALL
+        .into_iter()
+        .map(|grouping| {
+            let (label, about) = match grouping {
+                Grouping::ActiveNow => (
+                    tr("Active Now"),
+                    Some(tr("Friends with live activity at the top")),
+                ),
+                Grouping::Alphabetical => (tr("Alphabetical"), None),
+                Grouping::Game => (
+                    tr("Game"),
+                    Some(tr("Friends organized by the game they're playing now")),
+                ),
+            };
+            MenuRow {
+                check: if list.grouping == grouping {
+                    crate::controls::Check::Current
+                } else {
+                    crate::controls::Check::None
+                },
+                subtitle: about.map(Into::into),
+                ..MenuRow::plain(MenuAct::FriendsList, label).key(grouping.key())
+            }
+        })
+        .collect();
+    rows.push(MenuRow {
+        separated: true,
+        check: crate::controls::Check::Box(list.group_voice),
+        subtitle: Some(tr("Friends in the same voice channel will be grouped together").into()),
+        ..MenuRow::plain(MenuAct::FriendsList, tr("Group Friends in Voice")).key("group_voice")
+    });
+    rows.push(MenuRow {
+        separated: true,
+        ..MenuRow::new(MenuAct::FriendsList, tr("Create Friend Group"), Icon::Plus).key("new_group")
+    });
+    let at = app.pressed.get();
+    app.win.menu = Some(Menu::new(at, rows));
+    operation::focus(crate::app::NOBODY)
+}
+
+/// A row of Customize Friends List's menu chosen: an order, Group Friends
+/// in Voice (`ticked` its box's new state) or Create Friend Group.
+pub fn choose(app: &mut App, key: &str, ticked: Option<bool>) -> Task<Message> {
+    let list = &mut app.layout.friends_list;
+    match key {
+        "group_voice" => list.group_voice = ticked.unwrap_or(!list.group_voice),
+        "new_group" => return update(app, Event::NewGroup),
+        key => match sections::Grouping::of(key) {
+            Some(grouping) => list.grouping = grouping,
+            None => return Task::none(),
+        },
+    }
+    keep_list(app);
+    app.ask()
 }
 
 /// A request that went clears the name, ready for the next.
@@ -187,11 +364,14 @@ pub fn friends_pictures(app: &App) -> Vec<String> {
     let mut urls = Vec::new();
     match dm_screen(app) {
         Some(DmScreen::Friends) => {
-            let shown = friends_shown(app.ctx());
+            let ctx = app.ctx();
+            let (lines, _) = list_lines(ctx);
             let scroll = app.friends.scroll.unwrap_or(Scroll::new(app.window.height));
-            let (first, last) = scroll.range(shown.len(), ROW, 0.0);
             let cosmetics = app.client.state().cosmetics;
-            for friend in &shown[first..last] {
+            for line in sections::in_view(&lines, scroll) {
+                let sections::Entry::Friend(friend) = line.entry else {
+                    continue;
+                };
                 urls.extend(friend.avatar.clone());
                 // The decoration's still, and the animated one it plays
                 // while the friend is pointed at.
@@ -415,7 +595,14 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             )),
         );
     }
-    let shown = friends_shown(ctx);
+    let (lines, total) = list_lines(ctx);
+    let nobody = !lines
+        .iter()
+        .any(|line| matches!(line.entry, sections::Entry::Friend(_)))
+        && lines.iter().all(|line| match &line.entry {
+            sections::Entry::Head(section, _) => section.friends.is_empty(),
+            sections::Entry::Friend(_) => false,
+        });
     // Discord's field: a 1 px border, a magnifier, 40 px in all.
     let (ink, hint, selection) = (theme.text, theme.muted, theme.selection);
     let input =
@@ -444,23 +631,19 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     .align_y(Alignment::Center)
     .style(move |_| crate::style::outlined(ground, line, 8.0));
     // Discord's heading is white, mixed case, set lower, with an en dash.
-    let heading = container(
-        text(format!(
-            "{} \u{2014} {}",
-            if ctx.friends.all {
-                backcord_iced_kit::i18n::tr("All Friends")
-            } else {
-                backcord_iced_kit::i18n::tr("Online")
-            },
-            shown.len()
-        ))
-        .size(14)
-        .font(SEMIBOLD)
-        .color(theme.text),
-    )
-    .height(42)
-    .padding(Padding::ZERO.top(7))
-    .align_y(Alignment::Center);
+    // Phoenix's Customize Friends List, beside the field.
+    let customize = ctx
+        .look
+        .icon_button(
+            Icon::Filter,
+            backcord_iced_kit::i18n::tr("Customize Friends List"),
+            Message::Friends(Event::Customize),
+        )
+        .size(40.0, 20)
+        .below();
+    let search = row![search, customize]
+        .spacing(8)
+        .align_y(Alignment::Center);
     // Discord's list runs to the Active Now divider, so its scroll bar
     // sits there; the field, note and heading keep 16 px off it themselves.
     let mut page = column![].spacing(8).padding(Padding {
@@ -476,35 +659,46 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     }
     page = page
         .push(container(search).padding(Padding::ZERO.right(16)))
-        .push(heading)
         .height(Length::Fill);
-    if shown.is_empty() {
+    let scroll = ctx
+        .friends
+        .scroll
+        .unwrap_or(Scroll::new(ctx.look.window.height));
+    let extra = if nobody { NONE_SHOWN } else { 0.0 };
+    let spots = voice_spots(state);
+    let mut rows = Rows::new(total + extra + 16.0);
+    for line in sections::in_view(&lines, scroll) {
+        match &line.entry {
+            sections::Entry::Head(section, folded) => rows.push(
+                crate::app::key(&format!("head:{}", section.key())),
+                line.top,
+                line.height,
+                container(section_head(ctx, section, *folded)).padding(Padding::ZERO.right(16)),
+            ),
+            sections::Entry::Friend(friend) => rows.push(
+                crate::app::key(&friend.id),
+                line.top,
+                line.height,
+                container(friend_row(
+                    ctx,
+                    friend,
+                    spots.get(friend.id.as_str()).copied(),
+                ))
+                .padding(Padding::ZERO.right(16)),
+            ),
+        }
+    }
+    if nobody {
         let words = if ctx.friends.filter.is_empty() {
             backcord_iced_kit::i18n::tr("None of your friends are around right now.")
         } else {
             backcord_iced_kit::i18n::tr("No friend's name matches that.")
         };
-        page = page.push(container(text(words).size(14).color(theme.secondary)).padding([0, 8]));
-    }
-    let scroll = ctx
-        .friends
-        .scroll
-        .unwrap_or(Scroll::new(ctx.look.window.height));
-    let (first, last) = scroll.range(shown.len(), ROW, 0.0);
-    let total = shown.len() as f32 * ROW + 16.0;
-    let spots = voice_spots(state);
-    let mut rows = Rows::new(total);
-    for (index, friend) in shown.iter().enumerate().take(last).skip(first) {
         rows.push(
-            crate::app::key(&friend.id),
-            index as f32 * ROW,
-            ROW,
-            container(friend_row(
-                ctx,
-                friend,
-                spots.get(friend.id.as_str()).copied(),
-            ))
-            .padding(Padding::ZERO.right(16)),
+            crate::app::key("friends-none"),
+            total,
+            NONE_SHOWN,
+            container(text(words).size(14).color(theme.secondary)).padding([0, 8]),
         );
     }
     let list = scroll_view(rows)
@@ -513,6 +707,110 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .height(Length::Fill)
         .style(scrollbar(theme));
     page.push(list).into()
+}
+
+/// The list's lines, as [`sections::sections`] and [`sections::place`]
+/// make them from the friends shown, and their height in all.
+fn list_lines<'a>(ctx: crate::ctx::Ctx<'a>) -> (Vec<sections::Placed<'a>>, f32) {
+    let shown = friends_shown(ctx);
+    let spots = voice_spots(ctx.state);
+    let people: std::collections::HashMap<&str, usize> = ctx
+        .state
+        .rooms
+        .iter()
+        .filter(|room| room.voice && !room.people.is_empty())
+        .map(|room| (room.id.as_str(), room.people.len()))
+        .collect();
+    let list = &ctx.layout.friends_list;
+    let around = sections::Around {
+        spots: &spots,
+        people: &people,
+        rest: if ctx.friends.all {
+            backcord_iced_kit::i18n::tr("All Friends")
+        } else {
+            backcord_iced_kit::i18n::tr("Online")
+        },
+        searching: !ctx.friends.filter.trim().is_empty(),
+    };
+    let made = sections::sections(&shown, list, &around);
+    sections::place(made, &list.collapsed, HEAD, ROW)
+}
+
+/// A section's heading, as Discord's: white, mixed case, set lower, its
+/// name, an em dash and its count; with a chevron that folds it (a click
+/// anywhere on it does), how many others share a voice channel's, and a
+/// friend group's Edit Group.
+fn section_head<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    section: &sections::Section<'a>,
+    folded: bool,
+) -> Element<'a, Message> {
+    use backcord_iced_kit::i18n::t;
+    let theme = ctx.look.theme;
+    let key = section.key();
+    let mut words = row![
+        ctx.look.glyph(
+            if folded {
+                Icon::ChevronRight
+            } else {
+                Icon::ChevronDown
+            },
+            14,
+            theme.secondary
+        ),
+        text(format!(
+            "{} \u{2014} {}",
+            section.title,
+            section.friends.len()
+        ))
+        .size(14)
+        .font(SEMIBOLD)
+        .color(theme.text)
+        .wrapping(text::Wrapping::None),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if let sections::Kind::Voice { others, .. } = section.kind
+        && others > 0
+    {
+        let others = if others == 1 {
+            t(format!("{others} other in voice"))
+        } else {
+            t(format!("{others} others in voice"))
+        };
+        words = words.push(text(others).size(13).color(theme.muted));
+    }
+    let tip = if folded {
+        t(format!("Expand {}", section.title))
+    } else {
+        t(format!("Collapse {}", section.title))
+    };
+    let fold = iced::widget::tooltip(
+        button(words)
+            .padding([4, 6])
+            .on_press(Message::Friends(Event::Fold(key)))
+            .style(controls::ink_style(theme.text, theme.text)),
+        controls::tip(theme, tip),
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(4);
+    let mut head = row![fold, Space::new().width(Length::Fill)].align_y(Alignment::Center);
+    if let sections::Kind::Group(id) = section.kind {
+        head = head.push(
+            ctx.look
+                .icon_button(
+                    Icon::Pencil,
+                    backcord_iced_kit::i18n::tr("Edit Group"),
+                    Message::Friends(Event::EditGroup(id.to_owned())),
+                )
+                .size(28.0, 16),
+        );
+    }
+    container(head.padding(Padding::ZERO.right(20)))
+        .height(HEAD)
+        .padding(Padding::ZERO.top(7))
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// Discord's note over the friends: accounts blocked or ignored are in

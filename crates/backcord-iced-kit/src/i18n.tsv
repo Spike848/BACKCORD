@@ -971,6 +971,8 @@ Show avatar decorations	Mostra le decorazioni degli avatar
 Show boost gems	Mostra le gemme dei boost
 Show channels you can't access	Mostra i canali a cui non hai accesso
 Show desktop notifications	Mostra le notifiche sul desktop
+Disable All Notification Sounds	Disattiva tutti i suoni di notifica
+Disables all notification sounds, including voice & video sound effects. Your individual sound preferences will be saved and restored if you turn this on.	Disattiva tutti i suoni di notifica, compresi gli effetti sonori di voce e video. Le tue preferenze sui singoli suoni verranno salvate e ripristinate se attivi questa opzione.
 Someone reacts to my messages	Qualcuno reagisce ai miei messaggi
 Only Direct Messages	Solo messaggi diretti
 Show emoji reactions	Mostra le reazioni emoji
@@ -1246,6 +1248,21 @@ After	Dopo
 All	Tutti
 All Actions	Tutte le azioni
 All Friends	Tutti gli amici
+Customize Friends List	Personalizza l'elenco amici
+Friends with live activity at the top	Gli amici con attività in corso in cima
+Alphabetical	Alfabetico
+Game	Gioco
+Friends organized by the game they're playing now	Amici organizzati in base al gioco a cui stanno giocando
+Group Friends in Voice	Raggruppa amici in vocale
+Friends in the same voice channel will be grouped together	Gli amici nello stesso canale vocale verranno raggruppati
+Create Friend Group	Crea gruppo di amici
+Edit Friend Group	Modifica gruppo di amici
+Group Name	Nome del gruppo
+Delete Group	Elimina gruppo
+Collapse {}	Comprimi {}
+Expand {}	Espandi {}
+{} other in voice	{} altro in vocale
+{} others in voice	altri {} in vocale
 All Users	Tutti gli utenti
 All messages will be filtered for sensitive image-based media.	Tutti i messaggi saranno filtrati per contenuti multimediali sensibili.
 All servers	Tutti i server

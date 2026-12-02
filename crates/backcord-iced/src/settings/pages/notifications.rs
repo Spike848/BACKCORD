@@ -1,5 +1,6 @@
 //! Notifications: desktop notifications on or off, and BACKCORD's sounds:
-//! their volume, the preset playing, and each sound's own volume and file.
+//! Disable All Notification Sounds, their volume, the preset playing, and
+//! each sound's own volume and file.
 
 use backcord_core::sounds::Sound;
 use backcord_iced_kit::i18n::tr;
@@ -124,8 +125,18 @@ impl<'a> Page<'a> {
                 ),
             ]));
         }
+        let silent = prefs.disable_all_sounds;
         parts.extend([
             form::heading(theme, tr("SOUNDS")),
+            switch(
+                tr("Disable All Notification Sounds"),
+                silent,
+                Some(pref(Pref::DisableAllSounds(!silent))),
+            )
+            .description(tr(
+                "Disables all notification sounds, including voice & video sound effects. Your individual sound preferences will be saved and restored if you turn this on.",
+            ))
+            .view(self.cx.look),
             form::note(
                 theme,
                 tr(

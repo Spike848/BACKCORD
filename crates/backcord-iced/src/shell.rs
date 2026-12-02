@@ -427,6 +427,11 @@ impl App {
                 let toggled = crate::account::update(self, crate::account::Event::Deafen);
                 Task::batch([toggled, self.sync()])
             }
+            Heard::Tray(TrayChoice::Sounds) => {
+                let on = !self.layout.prefs.disable_all_sounds;
+                crate::call::disable_all_sounds(self.client.root(), &mut self.layout.prefs, on);
+                self.sync()
+            }
             Heard::Tray(TrayChoice::Status(status)) => {
                 self.client
                     .dispatch(Action::SetStatus(status.key().to_owned()));
@@ -754,6 +759,7 @@ impl App {
             call: state.voice.active(),
             muted: self.account.shown_muted(join),
             deafened: self.account.shown_deafened(join),
+            sounds_off: self.layout.prefs.disable_all_sounds,
             status: (state.discord_online && !state.preview && !cfg!(feature = "matrix"))
                 .then_some(match state.discord_presence.as_deref() {
                     Some("idle") => desktop::TrayStatus::Idle,

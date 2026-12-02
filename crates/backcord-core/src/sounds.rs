@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 #[cfg(feature = "discord")]
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -79,6 +80,20 @@ impl Sound {
     }
 }
 
+/// Discord's "Disable All Notification Sounds": while on, no sound plays
+/// and calls ring in silence.
+static SILENCED: AtomicBool = AtomicBool::new(false);
+
+/// Turns every sound off, or back on.
+pub fn silence(on: bool) {
+    SILENCED.store(on, Ordering::Relaxed);
+}
+
+/// Whether every sound is off.
+pub fn silenced() -> bool {
+    SILENCED.load(Ordering::Relaxed)
+}
+
 /// The data folder's folder for sounds: Discord's, as downloaded, and the
 /// files chosen in their place, copied in.
 pub const FOLDER: &str = "sounds";
@@ -111,10 +126,17 @@ pub fn check(data: &[u8]) -> anyhow::Result<f32> {
 /// or the default output, at `volume` from [`gain`]: `file` when given and
 /// playable, otherwise Discord's, downloaded into `root`'s [`FOLDER`] the
 /// first time. It's read and played on a thread of its own, and overlaps any
-/// sound still playing.
-pub fn play(root: &Path, file: Option<PathBuf>, sound: Sound, volume: f32, speaker: Option<&str>) {
-    if volume <= 0.0 {
-        return;
+/// sound still playing. Nothing plays while [`silenced`], or at no volume:
+/// it says whether the sound started.
+pub fn play(
+    root: &Path,
+    file: Option<PathBuf>,
+    sound: Sound,
+    volume: f32,
+    speaker: Option<&str>,
+) -> bool {
+    if volume <= 0.0 || silenced() {
+        return false;
     }
     #[cfg(feature = "discord")]
     {
@@ -133,12 +155,16 @@ pub fn play(root: &Path, file: Option<PathBuf>, sound: Sound, volume: f32, speak
                     );
                 }
             });
-        if let Err(error) = started {
+        if let Err(error) = &started {
             tracing::warn!(%error, "could not start a sound");
         }
+        started.is_ok()
     }
     #[cfg(not(feature = "discord"))]
-    let _ = (root, file, sound, speaker);
+    {
+        let _ = (root, file, sound, speaker);
+        false
+    }
 }
 
 /// `sound`'s samples, as 48 kHz interleaved stereo: `file`'s, or when it
@@ -224,6 +250,19 @@ pub(crate) fn play_samples(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_plays_while_every_sound_is_off() {
+        let root = std::env::temp_dir();
+        silence(true);
+        let played = play(&root, None, Sound::Message, 1.0, None);
+        silence(false);
+        assert!(!played, "silenced");
+        assert!(
+            !play(&root, None, Sound::Mention, 0.0, None),
+            "at no volume"
+        );
+    }
 
     #[test]
     fn each_sound_has_its_own_discord_file() {

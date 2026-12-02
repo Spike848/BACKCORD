@@ -219,8 +219,21 @@ member list, the DMs, and the lists still to come build on it.
   takes the list's place with Discord's Add Friend page (below), and at its end a button for a
   new group DM, which opens the same chooser as a new message; under it,
   once some account is blocked or ignored, a note that they are in the
-  settings ("Go to Settings"; closed by its x for the session), a search box with a magnifier, a heading
-  ("Online" or "All Friends", an em dash and the count), and each friend
+  settings ("Go to Settings"; closed by its x for the session), a search box with a magnifier and
+  Phoenix's Customize Friends List beside it, then the list in sections (`friends/sections.rs`), each
+  under a heading of its name, an em dash and its count that folds it away (a chevron; its tooltip
+  "Collapse …" or "Expand …"). Customize Friends List is a menu: Organize by Active Now (friends with
+  live activity, a game, a stream, music or a voice channel, at the top), Alphabetical (the default)
+  or Game (a section for each game played now, by its name); Group Friends in Voice, a box to tick
+  (a section for each voice channel friends are in, "{channel} — {server}", saying how many others
+  are in voice); and Create Friend Group. Friend groups come first, in the order made, and a friend
+  in one shows only there; one with nobody shown hides while searching. Its heading has Edit Group,
+  which opens the group's dialog (`friends/groups.rs`: Group Name, the friends ticked from the whole
+  list, Delete Group, Cancel, Create or Save). Everyone else goes by name under the tab's heading
+  ("Online" or "All Friends"). The order, Group Friends in Voice, the sections folded and the groups
+  (id, name and friends' ids, as Phoenix's `FriendGroup`) are kept on this device only, in
+  `layout.json`'s `friends_list`, as Phoenix keeps its own on the device
+  (`libdiscord.friend_groups`), not with the account. Each friend shows
   with their presence, voice channel (a click goes to it) and status,
   their avatar decoration (animated while pointed at), ruled apart from 6 px in to
   20 px short of the right, with a message button and a kebab that opens

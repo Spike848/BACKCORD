@@ -65,6 +65,8 @@ pub enum Layer {
     PersonDialog,
     Reactions,
     AddFriend,
+    /// Create Friend Group, or Edit Friend Group.
+    FriendGroup,
     Leaving,
     /// "Your message is too long.", offering it as a file.
     TooLong,
@@ -93,7 +95,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 52] = [
+const LAYERS: [Layer; 53] = [
     Layer::Inbox,
     Layer::Mfa,
     Layer::ConfirmDelete,
@@ -126,6 +128,7 @@ const LAYERS: [Layer; 52] = [
     Layer::PersonDialog,
     Layer::Reactions,
     Layer::AddFriend,
+    Layer::FriendGroup,
     Layer::Leaving,
     Layer::TooLong,
     Layer::Menu,
@@ -234,6 +237,7 @@ impl Layer {
                 | Layer::PersonDialog
                 | Layer::Reactions
                 | Layer::AddFriend
+                | Layer::FriendGroup
                 | Layer::Leaving
                 | Layer::TooLong
                 | Layer::ServerCard
@@ -301,6 +305,7 @@ impl Layer {
         matches!(
             self,
             Layer::AddFriend
+                | Layer::FriendGroup
                 | Layer::PersonDialog
                 | Layer::Forwarding
                 | Layer::Settings
@@ -362,6 +367,7 @@ impl App {
             Layer::PersonDialog => state.person_dialog.is_some(),
             Layer::Reactions => state.reactions.is_some(),
             Layer::AddFriend => state.add_friend.is_some(),
+            Layer::FriendGroup => self.friends.group.is_some(),
             Layer::Leaving => self.leaving.is_some(),
             Layer::TooLong => self.composer.too_long.is_some(),
             Layer::Menu => self.win.menu.is_some(),
@@ -726,6 +732,7 @@ impl App {
                     .update(crate::reactions::Event::Close, &mut cx)
             }
             Layer::AddFriend => crate::friends::update(self, crate::friends::Event::CloseAdd),
+            Layer::FriendGroup => crate::friends::update(self, crate::friends::Event::CloseGroup),
             Layer::SearchFilters => {
                 crate::search_filters::update(self, crate::search_filters::FiltersEvent::Close)
             }

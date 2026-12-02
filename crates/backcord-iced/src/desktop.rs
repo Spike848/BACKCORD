@@ -28,6 +28,8 @@ pub enum TrayChoice {
     /// Mute or Deafen, toggled as the account panel's buttons toggle them.
     Mute,
     Deafen,
+    /// Disable All Notification Sounds, toggled as Notifications' switch.
+    Sounds,
     /// Open the window on Settings.
     Settings,
     /// Set the account's status.
@@ -82,6 +84,8 @@ pub struct TrayShown {
     /// Mute and Deafen are on, in a call or for the next one.
     pub muted: bool,
     pub deafened: bool,
+    /// Disable All Notification Sounds is on.
+    pub sounds_off: bool,
     /// The account's status, with Discord online; the menu offers the others.
     pub status: Option<TrayStatus>,
 }

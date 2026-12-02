@@ -347,6 +347,9 @@ impl App {
         if let Some(dialog) = crate::friends::add_friend_view(self.ctx()) {
             layers = layers.push(self.popup(L(Layer::AddFriend), dialog));
         }
+        if let Some(dialog) = crate::friends::groups::view(self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::FriendGroup), dialog));
+        }
         if let Some(forward) = crate::forward::view(&self.forward, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Forwarding), forward));
         }

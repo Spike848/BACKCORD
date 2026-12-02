@@ -277,6 +277,9 @@ pub enum MenuAct {
     ActivityPrivacy,
     /// An order of the search's Sort menu, by its row's `key`.
     SearchSort,
+    /// A row of the friends list's Customize Friends List menu, by its
+    /// `key` (`friends::choose`).
+    FriendsList,
     /// A watched stream's menu: stop watching it (the row's key is the
     /// streamer), and mute its sound (the key is whose volume it is).
     StopWatchingStream,
@@ -963,6 +966,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             });
             Task::batch([app.sync(), operation::focus(NOBODY)])
         }
+        MenuAct::FriendsList => Task::batch([focus, crate::friends::choose(app, &row.key, ticked)]),
         MenuAct::SearchSort => {
             let sort = crate::search::sort_of(&row.key);
             app.client
@@ -1194,6 +1198,7 @@ pub fn act(
         }
         // A menu's own, which `carry_out` hands to `sub_act`.
         MenuAct::SearchSort
+        | MenuAct::FriendsList
         | MenuAct::StopWatchingStream
         | MenuAct::MuteStream
         | MenuAct::Upscale

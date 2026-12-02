@@ -71,6 +71,8 @@ pub enum Pref {
     ReplyPing(bool),
     StripTracking(bool),
     Notifications(bool),
+    /// Disable All Notification Sounds.
+    DisableAllSounds(bool),
     /// Which reactions to this account's messages notify it, as Discord
     /// keeps it: 0 all, 1 only in DMs, 2 never.
     ReactionNotifications(u8),
@@ -333,6 +335,9 @@ impl Settings {
             Pref::Notifications(on) => {
                 prefs.notifications = Some(on);
                 cx.keep("notifications", on);
+            }
+            Pref::DisableAllSounds(on) => {
+                crate::call::disable_all_sounds(cx.client.root(), prefs, on);
             }
             Pref::SoundPreset(index) => {
                 let voice = &mut cx.layout.voice;

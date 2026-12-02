@@ -875,12 +875,12 @@ pub fn call_sync(app: &mut App) {
 }
 
 /// One of BACKCORD's sounds, as loud as Voice's settings say, unless a
-/// call is deafened.
+/// call is deafened or every sound is off.
 pub(crate) fn play(app: &App, sound: Sound) {
-    let voice = &app.client.state().voice;
-    if voice.active() && voice.deafened && !matches!(sound, Sound::Deafen | Sound::Undeafen) {
+    if !audible(app, sound) {
         return;
     }
+    let voice = &app.client.state().voice;
     let root = app.client.root();
     backcord_core::sounds::play(
         root,
@@ -889,6 +889,26 @@ pub(crate) fn play(app: &App, sound: Sound) {
         app.layout.voice.sound_gain(sound),
         voice.speaker.as_deref(),
     );
+}
+
+/// Whether `sound` plays now: not while Disable All Notification Sounds is
+/// on, nor in a deafened call, but for deafening and undeafening.
+pub(crate) fn audible(app: &App, sound: Sound) -> bool {
+    let voice = &app.client.state().voice;
+    !app.layout.prefs.disable_all_sounds
+        && !(voice.active() && voice.deafened && !matches!(sound, Sound::Deafen | Sound::Undeafen))
+}
+
+/// Disable All Notification Sounds turned on or off, from Notifications or
+/// the tray: kept, and heard by the sounds and the ringing.
+pub(crate) fn disable_all_sounds(
+    root: &std::path::Path,
+    prefs: &mut crate::layout::Prefs,
+    on: bool,
+) {
+    prefs.disable_all_sounds = on;
+    backcord_core::sounds::silence(on);
+    crate::layout::store(root, "disable_all_sounds", on);
 }
 
 /// Out of a call, the account's toggles mute or deafen the next one, or
@@ -997,10 +1017,14 @@ pub(crate) fn choose_suppressor(app: &mut App, suppressor: backcord_core::noise:
     crate::layout::store(app.client.root(), "noise_suppression", suppressor);
 }
 
-/// A call ringing this account rings until it's answered or stops.
+/// A call ringing this account rings until it's answered or stops, in
+/// silence while every sound is off.
 fn ring(app: &mut App) {
     let state = app.client.state();
-    if ringing(state).next().is_none() || state.do_not_disturb() {
+    if ringing(state).next().is_none()
+        || state.do_not_disturb()
+        || app.layout.prefs.disable_all_sounds
+    {
         app.call.ringer = None;
     } else if app.call.ringer.is_none() {
         app.call.ringer = backcord_core::ring::Ringer::start(

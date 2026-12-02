@@ -282,6 +282,7 @@ impl App {
         // How calls send and play, as Voice's settings keep it; message
         // times on the clock Messages chose; the games named by hand.
         layout.voice.apply();
+        backcord_core::sounds::silence(layout.prefs.disable_all_sounds);
         layout.clips.apply();
         layout.prefs.apply_clock();
         backcord_iced_kit::style::set_glow(

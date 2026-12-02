@@ -60,7 +60,8 @@ fn pattern(tone: Tone) -> Vec<f32> {
     samples
 }
 
-/// Plays a tone over and over until dropped.
+/// Plays a tone over and over until dropped, in silence while every sound
+/// is off ([`crate::sounds::silenced`]).
 pub struct Ringer {
     stop: Arc<AtomicBool>,
 }
@@ -111,8 +112,9 @@ fn play(pattern: &[f32], mut output: Output<i16>, stop: &AtomicBool) {
         if stop.load(Ordering::Relaxed) {
             break;
         }
+        let loudness = if crate::sounds::silenced() { 0.0 } else { 1.0 };
         for (pair, sample) in stereo.chunks_exact_mut(2).zip(chunk) {
-            pair.fill((sample * f32::from(i16::MAX)) as i16);
+            pair.fill((loudness * sample * f32::from(i16::MAX)) as i16);
         }
         if let Err(error) = output.write(&stereo[..chunk.len() * 2]) {
             tracing::warn!(error = format!("{error:#}"), "stopped ringing");
