@@ -258,7 +258,7 @@ row opens their card at the pointer, and a right click their voice menu.
 With Themes' Speaking lights in profile colours on, the speaking ring and
 its glow take the person's profile colours, lit as neon, instead of green
 (`call::lights`, see
-[themes](../themes.md#speaking-lights-in-profile-colours)).
+[themes](../themes.md#speaking-lights-in-profile-colours)). The account card's own ring, while the microphone carries voice, takes them too.
 
 Open folders, folded categories and Developer Mode (which shows Copy ID)
 are kept in the data folder's `layout.json` (`layout.rs`), and so is what

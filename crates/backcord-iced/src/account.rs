@@ -65,6 +65,9 @@ pub struct Account {
     pub ready: bool,
     /// The microphone carries voice in the call.
     pub speaking: bool,
+    /// This account in the call, and its avatar there: whose profile's
+    /// colours its ring takes with Speaking lights in profile colours.
+    pub caller: Option<(String, Option<String>)>,
     /// Discord is linked, so the avatar and the name open the status's
     /// popover.
     pub linked: bool,
@@ -180,6 +183,12 @@ pub fn account(state: &AppState) -> Account {
                 .participants
                 .iter()
                 .any(|person| person.local && crate::call::speaking(person)),
+        caller: state
+            .voice
+            .participants
+            .iter()
+            .find(|person| person.local)
+            .map(|person| (person.person.clone(), person.avatar.clone())),
         linked: state.discord_linked || state.servers.iter().any(|server| server.discord),
         dot: if state.preview {
             Dot::Preview
@@ -582,27 +591,64 @@ fn ring_and_dot<'a>(
     // Discord's.
     let mut layers = stack![];
     if account.speaking {
-        let ring = theme.live;
         let side = AVATAR + 6.0;
-        let glow = backcord_iced_kit::style::glow_shadow(ring, side);
-        layers = layers.push(
-            pin(container(Space::new())
-                .width(side)
-                .height(side)
-                .style(move |_| iced::widget::container::Style {
-                    // Round as the avatar, whatever avatars' roundness,
-                    // so it doesn't cut across its decoration.
-                    border: iced::Border {
-                        color: ring,
-                        width: 2.0,
-                        radius: backcord_iced_kit::renderer::ALWAYS_ROUND.into(),
-                    },
-                    shadow: glow,
-                    ..Default::default()
-                }))
-            .x(-3.0)
-            .y(-3.0),
-        );
+        // Green, or with Speaking lights in profile colours the profile's
+        // gradient or colour, as neon, as the call's ring takes them.
+        let profile = account
+            .caller
+            .as_ref()
+            .and_then(|(user, avatar)| crate::call::lights::colours(ctx, user, avatar.as_deref()));
+        match profile {
+            Some((top, bottom)) => {
+                // Round as the avatar, whatever avatars' roundness, so it
+                // doesn't cut across its decoration; its glow on plain
+                // boxes under it, one per colour, as one box has one shadow.
+                let [upper, lower] = backcord_iced_kit::style::glows(top, bottom, side);
+                for shadow in [upper, lower] {
+                    layers = layers.push(
+                        pin(container(Space::new())
+                            .width(side)
+                            .height(side)
+                            .style(move |_| iced::widget::container::Style {
+                                border: iced::Border::default()
+                                    .rounded(backcord_iced_kit::renderer::ALWAYS_ROUND),
+                                shadow,
+                                ..Default::default()
+                            }))
+                        .x(-3.0)
+                        .y(-3.0),
+                    );
+                }
+                let ring = backcord_iced_kit::tile::Ring::new(2.0, side / 2.0, Some((top, bottom)));
+                layers = layers.push(
+                    pin(container(ring).width(side).height(side))
+                        .x(-3.0)
+                        .y(-3.0),
+                );
+            }
+            None => {
+                let ring = theme.live;
+                let glow = backcord_iced_kit::style::glow_shadow(ring, side);
+                layers = layers.push(
+                    pin(container(Space::new())
+                        .width(side)
+                        .height(side)
+                        .style(move |_| iced::widget::container::Style {
+                            // Round as the avatar, whatever avatars' roundness,
+                            // so it doesn't cut across its decoration.
+                            border: iced::Border {
+                                color: ring,
+                                width: 2.0,
+                                radius: backcord_iced_kit::renderer::ALWAYS_ROUND.into(),
+                            },
+                            shadow: glow,
+                            ..Default::default()
+                        }))
+                    .x(-3.0)
+                    .y(-3.0),
+                );
+            }
+        }
     }
     layers = layers.push(face);
     if account.presence.is_none() {
