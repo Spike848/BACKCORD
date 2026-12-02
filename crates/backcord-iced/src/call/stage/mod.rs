@@ -335,10 +335,28 @@ pub fn place_videos(app: &mut App) {
 
 /// New frames that change the view: a source's first, or a message's
 /// video's, how far it's got.
-pub fn frames_found(app: &mut App, clip_time: Option<u64>) {
-    if clip_time.is_some() {
-        app.playback.clip_time = clip_time;
+pub fn frames_found(app: &mut App, clip_time: Option<u64>) -> iced::Task<crate::app::Message> {
+    let Some(at) = clip_time else {
+        return iced::Task::none();
+    };
+    let second = app.playback.clip_time.map(|was| was / 1000);
+    app.playback.clip_time = clip_time;
+    // A quest's video tells the core each second it shows, which counts
+    // what really played (`VideoWatch`).
+    let quest = app
+        .client
+        .state()
+        .video
+        .as_ref()
+        .is_some_and(|video| video.room == backcord_core::quests::VIDEO_ROOM);
+    if quest && second != Some(at / 1000) {
+        app.client
+            .dispatch(backcord_core::application::Action::Quests(
+                backcord_core::application::QuestInput::Watched(at),
+            ));
+        return app.sync();
     }
+    iced::Task::none()
 }
 
 /// A tile was clicked, by its place, and is shown large; or beside the

@@ -1,0 +1,75 @@
+//! Discord's Quests: the list, Accept Quest, a game's heartbeat refused
+//! from anything but Discord's desktop app, a video's progress, the reward claimed and its code, and Hide This, each
+//! with the body Discord's API takes, against the fake's routes.
+
+use super::*;
+
+const VIDEO: &str = "1610000000000000001";
+const PLAY: &str = "1610000000000000002";
+const DONE: &str = "1610000000000000003";
+const GAME: &str = "1600000000000000077";
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn accepts_watches_and_claims_quests() {
+    let fixture = Fixture::start("accepts_watches_and_claims_quests").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let listed = discord.quests().await.unwrap();
+    assert_eq!(listed["quests"].as_array().unwrap().len(), 3);
+    assert!(listed["quests"][0]["user_status"].is_null(), "not accepted");
+
+    let mut live = discord.live();
+    let status = discord.enroll_quest(PLAY).await.unwrap();
+    assert!(status["enrolled_at"].is_string());
+    let told = live_where(&mut live, |event| match event {
+        Live::QuestStatus(status) => Some(status),
+        _ => None,
+    })
+    .await;
+    assert_eq!(told["quest_id"], PLAY);
+
+    // Discord takes heartbeats only from its desktop app; BACKCORD doesn't
+    // claim to be it, so it sends none, and the refusal of one leaves the
+    // login as it was.
+    assert!(!discord.quest_heartbeats_taken());
+    assert!(
+        discord
+            .quest_heartbeat(PLAY, Some(GAME), None, false)
+            .await
+            .is_err()
+    );
+
+    // A video quest's progress, from where it was watched.
+    discord.enroll_quest(VIDEO).await.unwrap();
+    let watched = discord.quest_video_progress(VIDEO, 10).await.unwrap();
+    assert_eq!(watched["progress"]["WATCH_VIDEO"]["value"], 10);
+    let done = discord.quest_video_progress(VIDEO, 30).await.unwrap();
+    assert!(done["completed_at"].is_string(), "its target reached");
+
+    // Claimed for any platform; its code once claimed.
+    assert!(discord.quest_reward_code(DONE).await.is_err());
+    let claimed = discord
+        .claim_quest_reward(DONE, 0, |_| panic!("no captcha asked"))
+        .await
+        .unwrap();
+    assert!(claimed["claimed_at"].is_string());
+    let code = discord.quest_reward_code(DONE).await.unwrap();
+    assert_eq!(code["code"], "SPACE-PACK-1234");
+    let listed = discord.claimed_quests().await.unwrap();
+    assert_eq!(listed["quests"][0]["id"], DONE);
+
+    let hidden = discord.hide_quest(VIDEO).await.unwrap();
+    assert_eq!(hidden["dismissed_quest_content"].as_u64().unwrap() & 2, 2);
+
+    let state: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/quest-state", "")).unwrap();
+    assert_eq!(state["heartbeats"], serde_json::json!([]));
+    assert_eq!(
+        state["progress"],
+        serde_json::json!([{"quest": VIDEO, "timestamp": 10}, {"quest": VIDEO, "timestamp": 30}])
+    );
+    assert_eq!(
+        state["claims"][0],
+        serde_json::json!({"quest": DONE, "platform": 0, "location": 11})
+    );
+}

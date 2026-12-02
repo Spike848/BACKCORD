@@ -1920,7 +1920,7 @@ impl PictureLoads {
             } else {
                 (VIEW_SIZE, VIEW_SIZE)
             }
-        } else if pending.url.contains("/banners/") {
+        } else if pending.url.contains("/banners/") || pending.url.ends_with(crate::quests::ART) {
             BANNER_SIZE
         } else if pending.url.ends_with(chat::EFFECT_PICTURE) {
             EFFECT_SIZE

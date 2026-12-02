@@ -252,6 +252,7 @@ const RADIUS: f32 = 12.0;
 /// The add-a-server tile's id, and the disc and plus drawn on it.
 const ADD: &str = "+";
 const EXPLORE: &str = "explore";
+const QUESTS: &str = "quests";
 const ADD_DISC: f32 = 18.0;
 const ADD_PLUS: u32 = 14;
 const FOLDER_RADIUS: f32 = 16.0;
@@ -294,6 +295,7 @@ pub enum Event {
     Dm(String),
     Join,
     Explore,
+    Quests,
     /// A right click on a server, a folder or an unread DM: its menu, where
     /// the pointer was pressed.
     Menu(String, iced::Point),
@@ -405,8 +407,10 @@ pub enum Kind {
     },
     /// Discord's "Add a server" tile, under the DMs, above the servers.
     Add,
-    /// Explore servers, under Add a server.
+    /// Explore servers, under Quests.
     Explore,
+    /// Discord's Quests, right under Add a server.
+    Quests,
     /// The Favorites, first of the servers, as Discord's Favorites server.
     Favorites,
 }
@@ -492,7 +496,12 @@ impl RailItem {
             Kind::Folder { open: true, .. } => FOLDER + 4.0,
             Kind::Folder { open: false, .. } => FOLDER + GAP,
             Kind::Nested { last, .. } => TILE + if *last { 4.0 } else { 0.0 } + GAP,
-            Kind::Server | Kind::Dm | Kind::Add | Kind::Explore | Kind::Favorites => TILE + GAP,
+            Kind::Server
+            | Kind::Dm
+            | Kind::Add
+            | Kind::Quests
+            | Kind::Explore
+            | Kind::Favorites => TILE + GAP,
         }
     }
 }
@@ -673,7 +682,8 @@ pub fn rail(state: &AppState, open_folders: &BTreeSet<String>) -> Vec<RailItem> 
             unavailable: false,
         })
         .collect();
-    // Add a server and Explore servers, under the DMs and above the servers.
+    // Add a server, Quests and Explore servers, under the DMs and above the
+    // servers.
     if state.discord_online || state.preview {
         items.push(RailItem {
             id: ADD.into(),
@@ -681,6 +691,19 @@ pub fn rail(state: &AppState, open_folders: &BTreeSet<String>) -> Vec<RailItem> 
             icon: None,
             kind: Kind::Add,
             selected: false,
+            unread: false,
+            badge: String::new(),
+            call: false,
+            media: None,
+            busy: Busy::default(),
+            unavailable: false,
+        });
+        items.push(RailItem {
+            id: QUESTS.into(),
+            name: backcord_iced_kit::i18n::tr("Quests").into(),
+            icon: None,
+            kind: Kind::Quests,
+            selected: state.quests.open,
             unread: false,
             badge: String::new(),
             call: false,
@@ -1023,6 +1046,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             backcord_core::application::NewServerAction::Open,
         )),
         Event::Explore => app.client.dispatch(Action::OpenExplore),
+        Event::Quests => app
+            .client
+            .dispatch(Action::Quests(backcord_core::application::QuestInput::Open)),
         Event::Menu(id, at) => {
             // On one of several picked servers, the menu of them all.
             if app.rail.picked.len() > 1 && app.rail.picked.contains(&id) {
@@ -1319,6 +1345,11 @@ impl<'a> View<'a> {
     /// Explore servers' tile: as Add a server's, with Phoenix's disc and
     /// its compass needle cut from it, lit in the accent.
     fn explore_face(self, lit: bool) -> Element<'a, Message> {
+        self.glyph_face(Icon::Explore, lit)
+    }
+
+    /// A tile of one of Discord's glyphs, as Explore servers' and Quests'.
+    fn glyph_face(self, icon: Icon, lit: bool) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let (ground, ink) = if lit {
             (theme.accent, theme.on_accent)
@@ -1329,7 +1360,7 @@ impl<'a> View<'a> {
             )
         };
         crate::widgets::motion::ground(
-            container(self.cx.look.glyph(Icon::Explore, 22, ink)).center(TILE),
+            container(self.cx.look.glyph(icon, 22, ink)).center(TILE),
             ground,
             icon_radius(RADIUS),
         )
@@ -1482,6 +1513,11 @@ impl<'a> View<'a> {
                 TILE,
                 Message::Rail(Event::Explore),
             ),
+            Kind::Quests => (
+                self.glyph_face(Icon::Quests, pointed || item.selected),
+                TILE,
+                Message::Rail(Event::Quests),
+            ),
             Kind::Favorites => (
                 self.favorites_face(lit),
                 TILE,
@@ -1504,7 +1540,7 @@ impl<'a> View<'a> {
                 .map(|media| (media, item.call)),
             pointed,
             open_folder,
-            menu: !matches!(item.kind, Kind::Add | Kind::Explore),
+            menu: !matches!(item.kind, Kind::Add | Kind::Quests | Kind::Explore),
         };
         // A server out of reach in a Discord outage says so, besides
         // fading.

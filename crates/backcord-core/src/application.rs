@@ -63,6 +63,7 @@ mod oauth;
 mod permissions_viewer;
 mod picks;
 mod place_search;
+mod quests;
 mod shop;
 mod view_as;
 pub use picks::Picked;
@@ -150,6 +151,7 @@ pub use profile_editor::{
     BIO_LIMIT, NAME_LIMIT, NotAColour, PRONOUNS_LIMIT, PictureEdit, ProfileEditor, ProfileText,
     parse_colour,
 };
+pub use quests::{QuestBeat, QuestBusy, QuestFilter, QuestInput, QuestSort, QuestTab, QuestsPage};
 pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};
 pub use rooms::{MUTE_TIMES, MenuChoice, network_id, network_link};
 pub use scheduled_event::EventDialog;
@@ -755,6 +757,8 @@ pub struct AppState {
     pub inventory: Inventory,
     /// Discord's Shop, a screen of the DM list.
     pub shop: Shop,
+    /// The Quests page, from the rail, and the quests while it's shut.
+    pub quests: QuestsPage,
     /// The stage the call is on: its topic's dialog, and why the last
     /// change didn't happen.
     pub stage: StageState,
@@ -2911,6 +2915,8 @@ pub enum Action {
     Inventory(InventoryInput),
     /// Something done in Discord's Shop.
     Shop(ShopInput),
+    /// Something done on the Quests page.
+    Quests(QuestInput),
     /// Something done on the Discord stage the call is on.
     StageChannel(StageInput),
     /// Change how the Discord account stands with someone, from `location`
@@ -3658,6 +3664,7 @@ fn pictures_on_screen<'a>(
                 .iter()
                 .filter_map(|server| server.icon.as_deref())
         }))
+        .chain(state.quests.pictures())
         .chain(
             state
                 .membership
@@ -5279,6 +5286,7 @@ impl Application {
             Action::Linked(input) => self.linked_input(input),
             Action::Inventory(input) => self.inventory_input(input),
             Action::Shop(input) => self.shop_input(input),
+            Action::Quests(input) => self.quest_input(input),
             Action::StageChannel(input) => self.stage_input(input),
             Action::ChangeRelationship {
                 user,
@@ -6026,7 +6034,17 @@ impl Application {
             }
             Event::Picture { url, picture } => self.keep_picture(url, picture),
             Event::Video(video) => {
-                self.state.video = video.filter(|video| self.state.shows_room(&video.room));
+                // A quest's plays on the Quests page, over any room.
+                self.state.video = video.filter(|video| {
+                    video.room == crate::quests::VIDEO_ROOM || self.state.shows_room(&video.room)
+                });
+                // A quest's video paused or ended: what played and isn't
+                // yet told goes to Discord.
+                if self.state.video.as_ref().is_some_and(|video| {
+                    video.room == crate::quests::VIDEO_ROOM && (!video.playing || video.ended)
+                }) {
+                    return self.quest_video_paused();
+                }
             }
             Event::VoiceMessage(playback) => {
                 self.state.voice_message =
@@ -6334,6 +6352,7 @@ impl Application {
             Event::Linked(answer) => return self.linked_answered(answer),
             Event::Inventory(answer) => return self.inventory_answered(answer),
             Event::Shop(answer) => return self.shop_answered(answer),
+            Event::Quests(answer) => return self.quest_answered(answer),
             Event::StageChanged { change, result } => self.stage_changed(change, result),
             Event::ServerSettingsLoaded {
                 server,

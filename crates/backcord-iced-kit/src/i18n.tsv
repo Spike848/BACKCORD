@@ -6267,3 +6267,65 @@ You'll be able to view rejected applications here.	Qui potrai vedere le candidat
 Member Applications	Candidature dei membri
 Reason: {}	Motivo: {}
 Couldn't review the applications: {}	Impossibile esaminare le candidature: {}
+Quests	Missioni
+All Quests	Tutte le missioni
+Claimed Quests	Missioni riscattate
+Quest Accepted	Missione accettata
+Reward claimed	Ricompensa riscattata
+Your Reward Code!	Il tuo codice ricompensa!
+Suggested	Suggerite
+Most Recent	Più recenti
+Expiring Soon	In scadenza
+Watch	Guarda
+In-Game Rewards	Ricompense nel gioco
+Orbs	Orb
+You can accept Quests again on {}.	Potrai accettare missioni di nuovo il {}.
+Loading the Quests...	Caricamento delle missioni...
+Sorry adventurer, there are no Quests for you right now	Spiacenti, avventuriero, al momento non ci sono missioni per te
+Watch the video to win {}!	Guarda il video per vincere {}!
+Play {} for {} minutes with your Discord client open and win {}.	Gioca a {} per {} minuti con il client di Discord aperto e vinci {}.
+Stream {} to a friend for {} minutes and win {}.	Trasmetti {} a un amico per {} minuti e vinci {}.
+Complete this Quest to win {}.	Completa questa missione per vincere {}.
+Discord didn't count the last heartbeat: {}	Discord non ha contato l'ultimo segnale: {}
+Streaming the game: BACKCORD is telling Discord.	Stai trasmettendo il gioco: BACKCORD lo sta comunicando a Discord.
+Playing the game: BACKCORD is telling Discord.	Stai giocando: BACKCORD lo sta comunicando a Discord.
+Progress counts while the game runs and BACKCORD's game detection finds it (Settings > Game activity).	I progressi contano mentre il gioco è in esecuzione e il rilevamento dei giochi di BACKCORD lo trova (Impostazioni > Attività di gioco).
+Progress counts while you stream the game with Go Live and BACKCORD's game detection finds it.	I progressi contano mentre trasmetti il gioco con Go Live e il rilevamento dei giochi di BACKCORD lo trova.
+Watch on mobile	Guarda su dispositivo mobile
+in Discord's mobile app.	nell'app mobile di Discord.
+BACKCORD can't make progress on this one: do it in Discord.	BACKCORD non può fare progressi su questa: completala in Discord.
+Claim by {}	Riscatta entro il {}
+Ends {}	Termina il {}
+Accepting...	Accettazione...
+Claiming...	Riscatto...
+Hiding...	Nascondo...
+Verify your account to claim rewards! Solve the captcha in your browser.	Verifica il tuo account per riscattare le ricompense! Risolvi il captcha nel browser.
+{} Orbs	{} Orb
+Reward: {}	Ricompensa: {}
+Quest progress: {}%	Progresso della missione: {}%
+Any one of these completes the Quest.	Una qualsiasi di queste completa la missione.
+Every one of these is needed.	Servono tutte.
+{} lasts until {}.	{} dura fino al {}.
+Claim for	Riscatta per
+Any platform	Qualsiasi piattaforma
+Quest completion can take up to 36 hours to confirm	La conferma del completamento della missione può richiedere fino a 36 ore
+Resume where you left off	Riprendi da dove eri rimasto
+Watched {}	Guardato {}
+Only what plays counts: skipping ahead or a faster speed adds nothing.	Conta solo ciò che viene riprodotto: andare avanti o aumentare la velocità non aggiunge nulla.
+Accept Quest	Accetta missione
+Open the captcha	Apri il captcha
+Claim Reward	Riscatta ricompensa
+Watch video	Guarda il video
+Hide details	Nascondi dettagli
+Details	Dettagli
+Hide This	Nascondi
+Not interested in this Quest?	Non ti interessa questa missione?
+No Quests claimed yet.	Nessuna missione riscattata finora.
+Claimed on {}	Riscattata il {}
+Show code	Mostra codice
+Couldn't load the Quests: {}	Impossibile caricare le missioni: {}
+This Quest's video isn't available.	Il video di questa missione non è disponibile.
+Discord didn't accept it.	Discord non l'ha accettata.
+Discord's answer had no code.	La risposta di Discord non conteneva alcun codice.
+Use the desktop app to make progress!	Usa l'app desktop per fare progressi!
+Discord counts a game played or streamed only from its desktop app, and BACKCORD doesn't claim to be it.	Discord conta un gioco giocato o trasmesso solo dalla sua app desktop, e BACKCORD non si spaccia per essa.

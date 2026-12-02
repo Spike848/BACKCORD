@@ -147,6 +147,9 @@ pub fn command(
     let Some(command) = super::security::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::quests::refused(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::inventory::command(command, discord, events) else {
         return;
     };
@@ -779,6 +782,23 @@ pub fn live(
         tokio::spawn(backcord_discord::service::keep_favorite_gifs(
             favorites.clone(),
         ));
+        return;
+    }
+    if let Ok(Live::QuestStatus(status)) = &event {
+        if let Some((quest, status)) = crate::quests::QuestStatus::parse(status) {
+            let _ = events.send(Event::Quests(crate::quests::QuestAnswer::Status {
+                quest,
+                status,
+            }));
+        }
+        return;
+    }
+    if let Ok(Live::QuestsBlocked(until)) = &event {
+        let until = until.as_deref().and_then(|at| {
+            let at = chrono::DateTime::parse_from_rfc3339(at).ok()?;
+            u64::try_from(at.timestamp_millis()).ok()
+        });
+        let _ = events.send(Event::Quests(crate::quests::QuestAnswer::Blocked(until)));
         return;
     }
     if let Ok(Live::MfaRequired { id, methods }) = &event {
