@@ -731,6 +731,9 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
     glides.focused = focused;
     let now = std::time::Instant::now();
     let mut kept = std::collections::HashMap::new();
+    // The glows of those speaking, above every tile, so the tiles beside
+    // them don't cut them off where they begin: they fade out over them.
+    let mut glows = tile::Glows::default();
     for (place, (slot, bounds)) in slots.iter().zip(&tiles).enumerate() {
         if bounds.width <= 0.0 || (full && focused != Some(place)) {
             continue;
@@ -748,12 +751,16 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
             _ => (iced::Vector::ZERO, now),
         };
         kept.insert(key, (to, from, since));
+        if !full && let Some(ring) = ring(app, *slot) {
+            glows.push(*bounds, tile::RADIUS, ring, from, since);
+        }
         let tile = backcord_iced_kit::widgets::tile_motion::glide(tile, from, since);
         layers = layers.push(pin(tile).x(bounds.x).y(bounds.y));
     }
     glides.at = kept;
     drop(glides);
-    let grid = layers.width(size.width).height(content);
+    // There always, so the stage keeps its shape as they speak and stop.
+    let grid = layers.push(glows).width(size.width).height(content);
     if content <= size.height + 0.5 {
         return container(grid)
             .width(size.width)
@@ -778,6 +785,20 @@ fn slot_key(voice: &voice::State, slot: Slot) -> String {
         Slot::Stream(index) => format!("stream:{}", voice.participants[index].id),
         Slot::Person(index) => voice.participants[index].id.clone(),
     }
+}
+
+/// The speaking ring of the tile at `slot`, top and foot, while they
+/// speak: green, or with Speaking lights in profile colours their
+/// profile's, as neon. None while the wheel has their picture zoomed.
+fn ring(app: &App, slot: Slot) -> Option<(Color, Color)> {
+    let Slot::Person(index) = slot else {
+        return None;
+    };
+    let person = &app.client.state().voice.participants[index];
+    (speaking(person) && !app.video.zoomed(&person.id)).then(|| {
+        super::lights::colours(app.ctx(), &person.person, person.avatar.as_deref())
+            .unwrap_or((app.theme.live, app.theme.live))
+    })
 }
 
 /// One tile on the stage.
@@ -942,13 +963,7 @@ fn stage_tile(
             let live = person.streaming && person.local;
             // While the wheel has the picture zoomed, no ring or name over it.
             let zoomed = app.video.zoomed(&person.id);
-            // Green, or with Speaking lights in profile colours their
-            // profile's, as neon.
-            let ring = (speaking(person) && !zoomed).then(|| {
-                super::lights::colours(app.ctx(), &person.person, person.avatar.as_deref())
-                    .unwrap_or((theme.live, theme.live))
-            });
-            let mut tile = Tile::new(size, content, ground).ring_gradient(ring);
+            let mut tile = Tile::new(size, content, ground).ring_gradient(ring(app, slot));
             if let Some((top, bottom)) = theme_colours {
                 tile = tile.gradient(top, bottom);
             }
@@ -978,6 +993,9 @@ fn stage_tile(
     };
     if full {
         tile = tile.square();
+    } else {
+        // Its glow round it is the stage's, over the tiles beside it.
+        tile = tile.glow_within();
     }
     if let Some(viewers) = viewers {
         tile = tile.top_right(viewers);

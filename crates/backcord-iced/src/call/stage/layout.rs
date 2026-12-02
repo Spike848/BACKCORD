@@ -5,11 +5,12 @@
 use backcord_core::voice::{self, Participant, SharePhase};
 use iced::{Point, Rectangle, Size};
 
-/// Between tiles, and round the stage's edge, as Phoenix's; none full
-/// screen.
+/// Between tiles, as Phoenix's; none full screen.
 pub(super) const GAP: f32 = 8.0;
 
-pub(super) const INSET: f32 = 8.0;
+/// Round the stage's edge: room for a speaking tile's glow to fade out
+/// before it, rather than be cut by it; none full screen.
+pub(super) const INSET: f32 = backcord_iced_kit::style::GLOW_REACH;
 
 /// Tiles' shape: 16:9, streams' and people's alike.
 pub(super) const ASPECT: f32 = 0.5625;
