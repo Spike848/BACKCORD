@@ -382,7 +382,56 @@ impl<'a> View<'a> {
                 backcord_iced_kit::i18n::tr("Servers who reach Boosting Level 1 and above get unique invite embeds with custom Server Invite Backgrounds. The recommended minimum size is 1920x1080 and recommended aspect ratio is 16:9."),
                 ready,
             ),
+            self.vanity(core, page),
         ])
+    }
+
+    /// The Custom Invite Link: discord.gg/ and its code, how many joined
+    /// by it, and Remove Custom Invite Link; the level that unlocks it
+    /// until the server has it.
+    fn vanity(self, core: &'a ServerSettings, page: &'a BoostPage) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let heading = form::heading(theme, backcord_iced_kit::i18n::tr("INVITE URL"));
+        if !page.vanity_unlocked() {
+            return form::group([
+                heading,
+                form::note(theme, backcord_iced_kit::i18n::t("Unlocks at Level 3")),
+            ]);
+        }
+        let ready = !core.saving;
+        let field = form::entry(theme, "server-vanity", "", &page.vanity).on_input_maybe(
+            ready.then_some(|code| message(Event::Write(SettingsText::Vanity, code))),
+        );
+        let mut parts = vec![
+            heading,
+            row![
+                text("discord.gg/").size(16).color(theme.muted),
+                iced::widget::container(field).width(Length::Fill)
+            ]
+            .spacing(form::TIGHT)
+            .align_y(Alignment::Center)
+            .into(),
+        ];
+        if let Some(uses) = page.original.vanity_uses {
+            parts.push(form::note(
+                theme,
+                if uses == 1 {
+                    backcord_iced_kit::i18n::tr("1 use").to_owned()
+                } else {
+                    backcord_iced_kit::i18n::t(format!("{uses} uses"))
+                },
+            ));
+        }
+        if !page.vanity.is_empty() {
+            parts.push(form::buttons([action(
+                theme,
+                backcord_iced_kit::i18n::tr("Remove Custom Invite Link"),
+                Kind::Ghost,
+                ready.then(|| message(Event::Write(SettingsText::Vanity, String::new()))),
+            )
+            .into()]));
+        }
+        form::group(parts)
     }
 
     /// A banner or invite background: the picture at 16 by 9 (or the level

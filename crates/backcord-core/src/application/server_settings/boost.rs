@@ -1,6 +1,7 @@
 //! Boost Perks: the banner, the invite background and the boost progress
-//! bar, each at the boost level that unlocks it, as Discord's client shows
-//! them on that page and saves them with `PATCH /guilds/{id}`.
+//! bar, each at the boost level that unlocks it, and the Custom Invite
+//! Link, as Discord's client shows them on that page and saves them with
+//! `PATCH /guilds/{id}` and `PATCH /guilds/{id}/vanity-url`.
 
 use std::sync::Arc;
 
@@ -17,11 +18,14 @@ pub struct BoostPage {
     pub banner: PictureEdit,
     pub splash: PictureEdit,
     pub progress_bar: bool,
+    /// The Custom Invite Link's code as written, empty for none.
+    pub vanity: String,
 }
 
 impl BoostPage {
     pub(super) fn new(original: GuildSettings) -> Self {
         Self {
+            vanity: original.vanity_code.clone().unwrap_or_default(),
             banner: PictureEdit::Keep,
             splash: PictureEdit::Keep,
             progress_bar: original.progress_bar,
@@ -84,12 +88,40 @@ impl BoostPage {
         }
     }
 
-    /// Takes what changed elsewhere, unless the draft changed it.
+    /// Whether the server may have a Custom Invite Link (`VANITY_URL`),
+    /// which Discord gives at level 3 or to a partnered or verified server.
+    pub fn vanity_unlocked(&self) -> bool {
+        self.original.has("VANITY_URL")
+    }
+
+    /// Takes what changed elsewhere, unless the draft changed it; a
+    /// GUILD_UPDATE carries the link's code but not its uses.
     pub(super) fn follow(&mut self, settings: GuildSettings) {
         if self.progress_bar == self.original.progress_bar {
             self.progress_bar = settings.progress_bar;
         }
-        self.original = settings;
+        if self.vanity == self.original.vanity_code.clone().unwrap_or_default() {
+            self.vanity = settings.vanity_code.clone().unwrap_or_default();
+        }
+        let was = std::mem::replace(&mut self.original, settings);
+        self.follow_uses(&was);
+    }
+
+    /// Keeps the link's uses an answer that left them out had before.
+    pub(super) fn follow_uses(&mut self, was: &GuildSettings) {
+        if self.original.vanity_uses.is_none() && self.original.vanity_code == was.vanity_code {
+            self.original.vanity_uses = was.vanity_uses;
+        }
+    }
+
+    /// Why the draft can't be saved: a code with more than letters,
+    /// numbers and dashes, in Discord's words.
+    pub fn problem(&self) -> Option<String> {
+        let code = self.vanity.trim();
+        (!code
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || letter == '-'))
+        .then(|| "Custom Invite Links can only contain letters, numbers, or dashes.".to_owned())
     }
 
     /// What saving would change; none when nothing does.
@@ -103,8 +135,11 @@ impl BoostPage {
         let splash = picture(&self.splash, &self.original.splash);
         let progress_bar =
             (self.progress_bar != self.original.progress_bar).then_some(self.progress_bar);
-        (banner.is_some() || splash.is_some() || progress_bar.is_some()).then_some(
-            ServerSettingsChange::Guild {
+        let code = self.vanity.trim();
+        let vanity = (code != self.original.vanity_code.as_deref().unwrap_or_default())
+            .then(|| (!code.is_empty()).then(|| code.to_owned()));
+        (banner.is_some() || splash.is_some() || progress_bar.is_some() || vanity.is_some())
+            .then_some(ServerSettingsChange::Guild {
                 system_channel: None,
                 system_flags: None,
                 default_notifications: None,
@@ -116,8 +151,8 @@ impl BoostPage {
                 progress_bar,
                 verification_level: None,
                 explicit_content_filter: None,
-            },
-        )
+                vanity,
+            })
     }
 }
 
@@ -144,6 +179,38 @@ mod tests {
         let two = at(2, &[]);
         assert!(two.unlocked(ServerPicture::Banner) && !two.animated(ServerPicture::Banner));
         assert!(at(0, &["BANNER", "ANIMATED_BANNER"]).animated(ServerPicture::Banner));
+    }
+
+    #[test]
+    fn a_custom_invite_link_is_changed_or_taken_off() {
+        let mut page = BoostPage::new(GuildSettings {
+            premium_tier: 3,
+            features: vec!["VANITY_URL".into()],
+            vanity_code: Some("crew".into()),
+            vanity_uses: Some(12),
+            ..Default::default()
+        });
+        assert!(page.vanity_unlocked() && page.change().is_none());
+        page.vanity = "crew hq".into();
+        assert!(page.problem().is_some());
+        page.vanity = "crew-hq".into();
+        let Some(ServerSettingsChange::Guild { vanity, .. }) = page.change() else {
+            panic!("a change");
+        };
+        assert_eq!(vanity, Some(Some("crew-hq".into())));
+        page.vanity.clear();
+        let Some(ServerSettingsChange::Guild { vanity, .. }) = page.change() else {
+            panic!("a change");
+        };
+        assert_eq!(vanity, Some(None), "an empty code takes it off");
+        // A GUILD_UPDATE elsewhere keeps the uses it doesn't carry.
+        page.vanity = "crew".into();
+        page.follow(GuildSettings {
+            features: vec!["VANITY_URL".into()],
+            vanity_code: Some("crew".into()),
+            ..Default::default()
+        });
+        assert_eq!(page.original.vanity_uses, Some(12));
     }
 
     #[test]

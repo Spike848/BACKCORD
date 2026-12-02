@@ -865,6 +865,83 @@ async fn changes_server_settings_as_discords_client_does() {
     })
     .await;
 
+    // Server Tag: refused until the server's boosts unlock it, then made
+    // whole, its badge drawn again, and taken off.
+    let tag = discord.guild_tag(guild).await.unwrap();
+    assert_eq!((tag.tag.as_deref(), tag.badge), (Some("BOB"), 0));
+    let crew = json!({"tag": "CREW", "badge": 21, "badge_color_primary": "#ff1c90",
+                      "badge_color_secondary": "#ff7fc0"});
+    assert!(discord.save_guild_tag(guild, &crew).await.is_err());
+    post_control(
+        server,
+        "/_control/guild",
+        r#"{"premium_tier": 3, "features": ["GUILD_TAGS", "VANITY_URL"]}"#,
+    );
+    snapshot_where(discord, |snapshot| {
+        snapshot
+            .servers
+            .iter()
+            .any(|known| known.id == guild && known.guild_tags)
+    })
+    .await;
+    let refused = discord
+        .save_guild_tag(guild, &json!({"tag": "CREWS"}))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "Tag: Must be between 2 and 4 in length."
+    );
+    let saved = discord.save_guild_tag(guild, &crew).await.unwrap();
+    assert_eq!(
+        (
+            saved.tag.as_deref(),
+            saved.badge,
+            saved.secondary.as_deref()
+        ),
+        (Some("CREW"), 21, Some("#ff7fc0"))
+    );
+    assert!(
+        saved
+            .badge_url
+            .is_some_and(|url| url.contains(&format!("/clan-badges/{guild}/")))
+    );
+    let off = discord
+        .save_guild_tag(guild, &json!({"tag": null}))
+        .await
+        .unwrap();
+    assert_eq!(off.tag, None);
+
+    // Boost Perks' Custom Invite Link: a code that's taken is refused (code
+    // 50020); one set comes back by GUILD_UPDATE, and comes off.
+    let vanity = discord.vanity(guild).await.unwrap();
+    assert_eq!((vanity.code, vanity.uses), (None, 0));
+    let taken = discord
+        .save_vanity(guild, Some("server"))
+        .await
+        .unwrap_err();
+    assert_eq!(taken.to_string(), "This invite is invalid or has expired.");
+    let set = discord.save_vanity(guild, Some("crew-hq")).await.unwrap();
+    assert_eq!((set.code.as_deref(), set.uses), (Some("crew-hq"), 0));
+    live_where(&mut live, |live| match live {
+        Live::ServerSettings {
+            guild: changed,
+            settings,
+        } if changed == guild && settings.vanity_code.as_deref() == Some("crew-hq") => Some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        discord
+            .guild_settings(guild)
+            .await
+            .unwrap()
+            .vanity_code
+            .as_deref(),
+        Some("crew-hq")
+    );
+    assert_eq!(discord.save_vanity(guild, None).await.unwrap().code, None);
+
     post_control(server, "/_control/guild-reset", "");
     post_control(server, "/_control/members-reset", "");
     snapshot_where(discord, |snapshot| {

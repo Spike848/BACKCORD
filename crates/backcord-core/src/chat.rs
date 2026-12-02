@@ -5478,6 +5478,8 @@ pub enum MfaMethod {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
     Profile,
+    /// Server Tag, on a server whose boosts unlock one.
+    ServerTag,
     Engagement,
     BoostPerks,
     Emoji,
@@ -5523,6 +5525,8 @@ pub enum ServerPicture {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServerSettingsPage {
     Profile(ServerProfile),
+    /// Server Tag's, which the server's profile holds.
+    Tag(TagSettings),
     /// Engagement's and Boost Perks', which the guild object holds.
     Guild(GuildSettings),
     Roles(ServerRoles),
@@ -6112,6 +6116,10 @@ pub struct GuildSettings {
     /// The widget, as Engagement fetches it beside the rest; none
     /// elsewhere, or when Discord didn't send it.
     pub widget: Option<ServerWidget>,
+    /// Its Custom Invite Link's code, and how many joined by it, which
+    /// Boost Perks fetches beside the rest when the server has one.
+    pub vanity_code: Option<String>,
+    pub vanity_uses: Option<u64>,
 }
 
 impl GuildSettings {
@@ -6129,6 +6137,24 @@ pub struct ServerProfile {
     /// The address of its icon, when it has one; see
     /// [`DiscordCommand::Pictures`].
     pub icon: Option<String>,
+}
+
+/// A Discord server's tag, as its settings' Server Tag shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TagSettings {
+    /// Its 2 to 4 letters, or none while it has no tag.
+    pub tag: Option<String>,
+    /// Discord's badge type, 0 for the sword.
+    pub badge: u8,
+    /// The badge's two colours, as `#rrggbb`, when set.
+    pub primary: Option<String>,
+    pub secondary: Option<String>,
+    /// The address of the badge's picture as Discord drew it; see
+    /// [`DiscordCommand::Pictures`].
+    pub badge_url: Option<String>,
+    /// The badge packs its boosts unlock: its features that start
+    /// `GUILD_TAGS_BADGE_PACK_`, from the guild object.
+    pub packs: Vec<String>,
 }
 
 /// What saving a page of a Discord server's settings changes: each field
@@ -6157,7 +6183,13 @@ pub enum ServerSettingsChange {
         /// Engagement's Server Widget, saved with `PATCH
         /// /guilds/{id}/widget`.
         widget: Option<ServerWidget>,
+        /// Boost Perks' Custom Invite Link, `None` to take it off, saved
+        /// with `PATCH /guilds/{id}/vanity-url`.
+        vanity: Option<Option<String>>,
     },
+    /// Server Tag's, saved with `PATCH /guilds/{id}/profile`: the tag with
+    /// its badge and colours, or none to take it off.
+    Tag(Option<TagChange>),
     /// Enable Community's or Community Overview's, saved with `PATCH
     /// /guilds/{id}`.
     Community(Box<CommunityChange>),
@@ -6184,6 +6216,16 @@ pub enum ServerSettingsChange {
         positions: Vec<(String, i64)>,
         role: Option<Box<RoleChange>>,
     },
+}
+
+/// A server tag as Server Tag saves it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TagChange {
+    pub tag: String,
+    pub badge: u8,
+    /// `#rrggbb`.
+    pub primary: String,
+    pub secondary: String,
 }
 
 /// This account's profile as its editor shows it, in a Discord server or

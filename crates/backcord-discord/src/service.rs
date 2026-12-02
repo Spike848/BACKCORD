@@ -3019,6 +3019,40 @@ impl Discord {
         Ok(server_settings::parse_profile(guild, &profile))
     }
 
+    /// A server's tag, for its settings' Server Tag page, from its profile.
+    pub async fn guild_tag(&self, guild: &str) -> Result<server_settings::ServerTag> {
+        let profile = self.api.server_profile(guild).await?;
+        Ok(server_settings::parse_tag(guild, &profile))
+    }
+
+    /// Changes a server's tag with `body`'s fields, as Server Tag's Save
+    /// Changes does, giving it as it now stands.
+    pub async fn save_guild_tag(
+        &self,
+        guild: &str,
+        body: &Value,
+    ) -> Result<server_settings::ServerTag> {
+        let profile = self.api.modify_server_profile(guild, body).await?;
+        Ok(server_settings::parse_tag(guild, &profile))
+    }
+
+    /// A server's Custom Invite Link, for Boost Perks.
+    pub async fn vanity(&self, guild: &str) -> Result<server_settings::Vanity> {
+        let answer = self.api.vanity_url(guild).await?;
+        Ok(server_settings::parse_vanity(&answer))
+    }
+
+    /// Sets a server's Custom Invite Link, or takes it off with `None`;
+    /// GUILD_UPDATE follows.
+    pub async fn save_vanity(
+        &self,
+        guild: &str,
+        code: Option<&str>,
+    ) -> Result<server_settings::Vanity> {
+        let answer = self.api.modify_vanity_url(guild, code).await?;
+        Ok(server_settings::parse_vanity(&answer))
+    }
+
     /// A server's settings, for its Engagement and Boost Perks pages.
     pub async fn guild_settings(&self, guild: &str) -> Result<server_settings::GuildSettings> {
         let settings = self.api.guild(guild).await?;

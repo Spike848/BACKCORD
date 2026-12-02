@@ -149,6 +149,7 @@ impl SafetyPage {
             progress_bar: None,
             verification_level,
             explicit_content_filter,
+            vanity: None,
         };
         match *choice {
             SafetyChoice::Verification(level)

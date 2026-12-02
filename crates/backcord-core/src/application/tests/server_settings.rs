@@ -1063,3 +1063,74 @@ fn integrations_list_the_apps_with_manage_server() {
     };
     assert_eq!(page.apps.as_ref().map(Vec::len), Some(1));
 }
+
+#[test]
+fn server_tag_shows_where_boosts_unlock_it_and_saves_the_tag_whole() {
+    use crate::application::SettingsPage;
+    use crate::chat::{TagChange, TagSettings};
+    let mut app = managing();
+    app.state.discord_online = true;
+    assert!(
+        !app.settings_sections("discord:10")
+            .contains(&SettingsSection::ServerTag)
+    );
+    change_server(&mut app, |server| server.guild_tags = true);
+    let sections = app.settings_sections("discord:10");
+    assert_eq!(
+        sections[..3],
+        [
+            SettingsSection::Profile,
+            SettingsSection::ServerTag,
+            SettingsSection::Engagement
+        ],
+        "after Server Profile, as Discord's sidebar has it"
+    );
+    app.dispatch(Action::OpenServerSettings("discord:10".into()));
+    app.dispatch(Action::ServerSettingsSection(SettingsSection::ServerTag));
+    let packs = vec!["GUILD_TAGS_BADGE_PACK_PETS".to_owned()];
+    app.apply(Event::ServerSettingsLoaded {
+        server: "discord:10".into(),
+        section: SettingsSection::ServerTag,
+        result: Ok(ServerSettingsPage::Tag(TagSettings {
+            packs: packs.clone(),
+            ..Default::default()
+        })),
+    });
+    app.dispatch(Action::ToggleServerSetting(SettingsToggle::ServerTag));
+    app.dispatch(Action::WriteServerSetting {
+        field: SettingsText::Tag,
+        text: "CREW".into(),
+    });
+    app.dispatch(Action::ChooseServerSetting(SettingsChoice::TagBadge(22)));
+    app.dispatch(Action::ChooseServerSetting(SettingsChoice::TagColors(3)));
+    let change = saved(app.dispatch(Action::SaveServerSettings));
+    let ServerSettingsChange::Tag(Some(tag)) = change else {
+        panic!("a tag");
+    };
+    assert_eq!(
+        tag,
+        TagChange {
+            tag: "CREW".into(),
+            badge: 22,
+            primary: "#32a070".into(),
+            secondary: "#57b59e".into(),
+        }
+    );
+    // Discord's answer leaves the packs out; the page keeps them.
+    app.apply(Event::ServerSettingsSaved {
+        server: "discord:10".into(),
+        result: Ok(ServerSettingsPage::Tag(TagSettings {
+            tag: Some("CREW".into()),
+            badge: 22,
+            primary: Some("#32a070".into()),
+            secondary: Some("#57b59e".into()),
+            ..Default::default()
+        })),
+    });
+    let settings = app.state.server_settings.as_ref().unwrap();
+    let Some(SettingsPage::ServerTag(page)) = &settings.page else {
+        panic!("Server Tag");
+    };
+    assert_eq!(page.original.packs, packs);
+    assert!(!settings.changed());
+}

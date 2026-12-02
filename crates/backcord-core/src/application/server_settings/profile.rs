@@ -19,6 +19,10 @@ pub const DESCRIPTION_LIMIT: usize = 300;
 pub enum SettingsText {
     Name,
     Description,
+    /// Server Tag's letters.
+    Tag,
+    /// Boost Perks' Custom Invite Link.
+    Vanity,
 }
 
 /// Server Profile, with its draft.
@@ -45,6 +49,7 @@ impl ProfilePage {
         match field {
             SettingsText::Name => self.name = text,
             SettingsText::Description => self.description = text,
+            SettingsText::Tag | SettingsText::Vanity => {}
         }
     }
 

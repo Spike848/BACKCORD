@@ -7,6 +7,7 @@ use backcord_discord::{
     mfa,
     server_settings::{
         Ban as DiscordBan, GuildSettings as DiscordSettings, ServerProfile as DiscordProfile,
+        ServerTag as DiscordTag,
     },
 };
 use serde_json::{Map, Value};
@@ -18,7 +19,8 @@ use super::{
 };
 use crate::chat::{
     ApplicationStatus, Ban, BansAction, GuildSettings, MfaMethod, RoleMember, ServerPicture,
-    ServerProfile, ServerSettingsChange, ServerSettingsPage, SettingsSection,
+    ServerProfile, ServerSettingsChange, ServerSettingsPage, SettingsSection, TagChange,
+    TagSettings,
 };
 
 /// A server icon as Discord's client crops it, and its preview at the
@@ -112,6 +114,16 @@ pub(super) fn command(
                         .guild_profile(&guild)
                         .await
                         .map(|profile| ServerSettingsPage::Profile(server_profile(profile))),
+                    SettingsSection::ServerTag => {
+                        let (tag, settings) =
+                            tokio::join!(discord.guild_tag(&guild), discord.guild_settings(&guild));
+                        tag.and_then(|tag| {
+                            let mut tag = server_tag(tag);
+                            tag.packs = packs(&settings?.features);
+                            Ok(ServerSettingsPage::Tag(tag))
+                        })
+                    }
+                    SettingsSection::BoostPerks => boost_perks(&discord, &guild).await,
                     SettingsSection::Engagement => {
                         super::community::engagement(&discord, &guild).await
                     }
@@ -121,7 +133,7 @@ pub(super) fn command(
                     | SettingsSection::Template => {
                         super::community::load(&discord, &guild, section).await
                     }
-                    SettingsSection::BoostPerks | SettingsSection::Safety => discord
+                    SettingsSection::Safety => discord
                         .guild_settings(&guild)
                         .await
                         .map(|settings| ServerSettingsPage::Guild(guild_settings(settings))),
@@ -261,9 +273,13 @@ pub(super) fn command(
                             .await
                             .map(|profile| ServerSettingsPage::Profile(server_profile(profile)))
                     }
-                    ServerSettingsChange::Guild { ref widget, .. } => {
+                    ServerSettingsChange::Guild {
+                        ref widget,
+                        ref vanity,
+                        ..
+                    } => {
                         let body = guild_body(&change);
-                        let widget = widget.clone();
+                        let (widget, vanity) = (widget.clone(), vanity.clone());
                         drop(change);
                         let saved = if body.as_object().is_some_and(|body| !body.is_empty()) {
                             discord
@@ -273,7 +289,16 @@ pub(super) fn command(
                             discord.guild_settings(&guild).await
                         }
                         .map(|settings| ServerSettingsPage::Guild(guild_settings(settings)));
-                        super::community::save_widget(&discord, &guild, saved, widget).await
+                        let saved =
+                            super::community::save_widget(&discord, &guild, saved, widget).await;
+                        save_vanity(&discord, &guild, saved, vanity).await
+                    }
+                    ServerSettingsChange::Tag(tag) => {
+                        let body = tag_body(tag.as_ref());
+                        discord
+                            .stepping_up(|| discord.save_guild_tag(&guild, &body))
+                            .await
+                            .map(|tag| ServerSettingsPage::Tag(server_tag(tag)))
                     }
                     ServerSettingsChange::Community(change) => {
                         super::community::community(&discord, &guild, *change).await
@@ -433,6 +458,82 @@ fn server_profile(profile: DiscordProfile) -> ServerProfile {
     }
 }
 
+fn server_tag(tag: DiscordTag) -> TagSettings {
+    TagSettings {
+        tag: tag.tag,
+        badge: tag.badge,
+        primary: tag.primary,
+        secondary: tag.secondary,
+        badge_url: tag.badge_url,
+        packs: Vec::new(),
+    }
+}
+
+/// The badge packs among a server's features.
+fn packs(features: &[String]) -> Vec<String> {
+    features
+        .iter()
+        .filter(|feature| feature.starts_with("GUILD_TAGS_BADGE_PACK_"))
+        .cloned()
+        .collect()
+}
+
+/// Boost Perks: the server's settings and then, when it has the
+/// feature, its Custom Invite Link; a link Discord doesn't send leaves the
+/// page without its uses.
+async fn boost_perks(discord: &Discord, guild: &str) -> anyhow::Result<ServerSettingsPage> {
+    let settings = discord.guild_settings(guild).await?;
+    let has = settings.has("VANITY_URL");
+    let mut settings = guild_settings(settings);
+    if has {
+        match discord.vanity(guild).await {
+            Ok(vanity) => {
+                settings.vanity_code = vanity.code;
+                settings.vanity_uses = Some(vanity.uses);
+            }
+            Err(error) => tracing::info!(error = format!("{error:#}"), "no custom invite link"),
+        }
+    }
+    Ok(ServerSettingsPage::Guild(settings))
+}
+
+/// Saves Boost Perks' Custom Invite Link after the rest, giving the page
+/// as it now stands.
+async fn save_vanity(
+    discord: &Discord,
+    guild: &str,
+    page: anyhow::Result<ServerSettingsPage>,
+    vanity: Option<Option<String>>,
+) -> anyhow::Result<ServerSettingsPage> {
+    let Some(code) = vanity else {
+        return page;
+    };
+    let ServerSettingsPage::Guild(mut settings) = page? else {
+        return Err(anyhow::anyhow!("Discord didn't send the server's settings"));
+    };
+    let saved = discord
+        .stepping_up(|| discord.save_vanity(guild, code.as_deref()))
+        .await?;
+    settings.vanity_code = saved.code;
+    settings.vanity_uses = Some(saved.uses);
+    Ok(ServerSettingsPage::Guild(settings))
+}
+
+/// What Discord's client sends for Server Tag, for `PATCH
+/// /guilds/{id}/profile`: the tag with its badge and colours, or a null
+/// tag to take it off.
+fn tag_body(tag: Option<&TagChange>) -> Value {
+    match tag {
+        Some(tag) => serde_json::json!({
+            "tag": tag.tag,
+            "badge": tag.badge,
+            "badge_color_primary": tag.primary,
+            "badge_color_secondary": tag.secondary,
+        }),
+        None => serde_json::json!({ "tag": null }),
+    }
+}
+
 /// A server's settings as BACKCORD shows them.
 pub(super) fn guild_settings(settings: DiscordSettings) -> GuildSettings {
     GuildSettings {
@@ -457,6 +558,8 @@ pub(super) fn guild_settings(settings: DiscordSettings) -> GuildSettings {
         updates_channel: settings.updates_channel,
         locale: settings.locale,
         widget: None,
+        vanity_code: settings.vanity_code,
+        vanity_uses: None,
     }
 }
 
@@ -476,6 +579,7 @@ fn guild_body(change: &ServerSettingsChange) -> Value {
         verification_level,
         explicit_content_filter,
         widget: _,
+        vanity: _,
     } = change
     else {
         return Value::Object(body);
@@ -553,6 +657,22 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_goes_whole_or_comes_off() {
+        let tag = TagChange {
+            tag: "CREW".into(),
+            badge: 21,
+            primary: "#ff1c90".into(),
+            secondary: "#ff7fc0".into(),
+        };
+        assert_eq!(
+            tag_body(Some(&tag)),
+            json!({"tag": "CREW", "badge": 21, "badge_color_primary": "#ff1c90",
+                   "badge_color_secondary": "#ff7fc0"})
+        );
+        assert_eq!(tag_body(None), json!({"tag": null}));
+    }
+
+    #[test]
     fn a_guild_change_sends_only_what_changed() {
         let change = ServerSettingsChange::Guild {
             system_channel: Some(None),
@@ -566,6 +686,7 @@ mod tests {
             verification_level: Some(2),
             explicit_content_filter: None,
             widget: None,
+            vanity: Some(None),
         };
         assert_eq!(
             guild_body(&change),

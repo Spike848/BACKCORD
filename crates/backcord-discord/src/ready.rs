@@ -215,6 +215,10 @@ pub struct Server {
     /// channel list.
     #[serde(default)]
     pub server_guide: bool,
+    /// Its boosts unlock a Server Tag (`GUILD_TAGS`), which its settings'
+    /// Server Tag page makes and changes.
+    #[serde(default)]
+    pub guild_tags: bool,
     /// The channel its rules are in, from `rules_channel_id`.
     #[serde(default)]
     pub rules_channel: Option<String>,
@@ -1942,6 +1946,7 @@ pub fn server(guild: &Value) -> Option<Server> {
         community: has("COMMUNITY"),
         vip: has("VIP_REGIONS"),
         server_guide: has("GUILD_SERVER_GUIDE"),
+        guild_tags: has("GUILD_TAGS"),
         rules_channel: guild["rules_channel_id"]
             .as_str()
             .or_else(|| guild["properties"]["rules_channel_id"].as_str())
@@ -2153,6 +2158,7 @@ impl Server {
         self.community = update.community;
         self.vip = update.vip;
         self.server_guide = update.server_guide;
+        self.guild_tags = update.guild_tags;
         self.rules_channel = update.rules_channel;
         self.afk_channel = update.afk_channel;
         // A GUILD_UPDATE may leave these out; that isn't zero boosts.
