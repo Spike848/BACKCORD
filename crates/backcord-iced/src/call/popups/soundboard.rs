@@ -639,12 +639,18 @@ pub(crate) fn played_by(names: &[String]) -> String {
     }
 }
 
-/// Why no sound plays now: deafened, or server muted.
+/// Why no sound plays now: deafened, server muted, or on a stage without
+/// leave to speak.
 fn why_not(voice: &voice::State) -> Option<&'static str> {
     let server_muted = voice
         .participants
         .iter()
         .any(|person| person.local && person.server_muted);
+    // In a stage's audience, or invited and not yet said yes.
+    let suppressed = voice
+        .participants
+        .iter()
+        .any(|person| person.local && (person.audience || person.invited()));
     if voice.deafened {
         Some(backcord_iced_kit::i18n::tr(
             "Soundboard disabled when deafened",
@@ -652,6 +658,10 @@ fn why_not(voice: &voice::State) -> Option<&'static str> {
     } else if server_muted {
         Some(backcord_iced_kit::i18n::tr(
             "Soundboard disabled when server muted",
+        ))
+    } else if suppressed {
+        Some(backcord_iced_kit::i18n::tr(
+            "Soundboard disabled when suppressed",
         ))
     } else {
         None

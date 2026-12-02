@@ -179,7 +179,10 @@ pub use server_settings::{
 };
 pub use server_settings::{TAG_PALETTES, TagPage};
 pub use slash::{CommandDraft, CommandRow, OptionDraft};
-pub use stage::{CallStage, STAGE_TOPIC_LIMIT, StageInput, StageRole, StageState, TopicEditor};
+pub use stage::{
+    CallStage, LiveStage, STAGE_TOPIC_LIMIT, StageInput, StagePerson, StageRole, StageState,
+    Standing, TopicEditor,
+};
 pub use stickers::{FREQUENT_STICKERS, ServerStickers, StickerPicker, StickerPicture, StickerUse};
 pub use threads::{
     NewThread, THREAD_NAME_LIMIT, ThreadFrom, ThreadList, ThreadSearch, ThreadSections,

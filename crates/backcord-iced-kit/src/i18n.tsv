@@ -1092,6 +1092,7 @@ Sort	Ordina
 Soundboard	Soundboard
 Soundboard disabled when deafened	Soundboard disattivata con audio disattivato
 Soundboard disabled when server muted	Soundboard disattivata quando il server ti silenzia
+Soundboard disabled when suppressed	Soundboard disattivata quando non puoi parlare
 Soundboard volume	Volume della soundboard
 Soundmoji	Soundmoji
 SOUNDMOJI VOLUME	VOLUME DEI SOUNDMOJI
@@ -1810,6 +1811,8 @@ FRIENDS	AMICI
 SERVER MEMBERS	MEMBRI DEL SERVER
 No one found	Nessun risultato
 Or, send a server invite link to a friend	Oppure, manda un link d'invito al server ad un amico
+Or, send a Stage invite link to a friend	Oppure, manda un link d'invito allo Stage ad un amico
+Invite friends to Stage	Invita amici nello Stage
 Edit invite link.	Modifica il link d'invito.
 Invite link settings	Impostazioni del link d'invito
 Invite	Invita
@@ -5295,6 +5298,26 @@ Lower Hand	Abbassa la mano
 Move to Audience	Sposta nel pubblico
 Invite to Speak	Invita a parlare
 AUDIENCE — {}	PUBBLICO — {}
+1 request to speak pending	1 richiesta di parola in attesa
+{} requests to speak pending	{} richieste di parola in attesa
+Allow requests to speak from @everyone	Consenti richieste di parola da @everyone
+Search audience	Cerca nel pubblico
+No audience members matching "{}"	Nessun membro del pubblico corrisponde a "{}"
+Stage Moderator	Moderatore dello Stage
+New to Discord	Nuovo su Discord
+New Member	Nuovo membro
+Member with Role(s)	Membro con ruoli
+Notify @everyone	Notifica @everyone
+{} speaking	{} stanno parlando
+{} in audience	{} nel pubblico
+Live Now	In diretta ora
+Listen In	Ascolta
+Welcome to Stages!	Benvenuto negli Stage!
+Your mic will be muted unless you are invited to speak.	Il tuo microfono resterà disattivato finché non verrai invitato a parlare.
+You can leave and rejoin anytime without making noise.	Puoi uscire e rientrare quando vuoi senza fare rumore.
+Request to speak to join the conversation!	Chiedi di parlare per unirti alla conversazione!
+Got it!	Ho capito!
+This Stage has reached its audience limit for Video Stages. To enable Video and Go Live, upgrade to the next Boost level.	Questo Stage ha raggiunto il limite di pubblico per gli Stage video. Per attivare il video e Go Live, passa al livello di potenziamento successivo.
 Your username changed.	Il tuo nome utente è cambiato.
 Your password changed. Your other devices were signed out.	La tua password è cambiata. Gli altri tuoi dispositivi sono stati disconnessi.
 Your email changed. Discord sends a link to verify the new address.	La tua email è cambiata. Discord invia un link per verificare il nuovo indirizzo.

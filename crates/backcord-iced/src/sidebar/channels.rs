@@ -662,6 +662,11 @@ impl<'a> super::View<'a> {
             }
             lines.into()
         };
+        // A live stage's card, as Discord lists it under its channel.
+        let line: Element<'a, Message> = match &room.stage {
+            Some(live) => column![line, self.stage_card(room, live)].into(),
+            None => line,
+        };
         if room.people.is_empty() {
             return line;
         }
@@ -829,6 +834,69 @@ impl<'a> super::View<'a> {
             .on_press(Message::Side(Event::JoinActivity(room.id.clone())))
             .interaction(iced::mouse::Interaction::Pointer)
             .into()
+    }
+
+    /// A live stage's card under its channel, as Discord's: Live Now, its
+    /// topic, how many speak and listen, and Listen In, which joins it.
+    fn stage_card(
+        self,
+        room: &'a Room,
+        live: &'a backcord_core::application::LiveStage,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let t = backcord_iced_kit::i18n::t;
+        let tr = backcord_iced_kit::i18n::tr;
+        let card = column![
+            row![
+                self.cx.look.glyph(Icon::Stage, 14, theme.live),
+                text(tr("Live Now"))
+                    .size(12)
+                    .font(backcord_iced_kit::fonts::BOLD)
+                    .color(theme.live),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+            text(live.topic.as_str())
+                .size(14)
+                .font(backcord_iced_kit::fonts::BOLD)
+                .color(theme.text)
+                .wrapping(text::Wrapping::None),
+            row![
+                text(format!(
+                    "{} · {}",
+                    t(format!("{} speaking", live.speakers)),
+                    t(format!("{} in audience", live.audience)),
+                ))
+                .size(12)
+                .color(theme.muted)
+                .wrapping(text::Wrapping::None)
+                .width(Length::Fill),
+                crate::controls::action(
+                    theme,
+                    tr("Listen In"),
+                    crate::controls::Kind::Primary,
+                    Some(Message::Side(Event::Voice(room.id.clone()))),
+                )
+                .small(),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(2);
+        container(
+            container(card)
+                .padding([6, 8])
+                .width(Length::Fill)
+                .clip(true)
+                .style(move |_| rounded(theme.raised, ROW_RADIUS)),
+        )
+        .padding(Padding {
+            left: 32.0,
+            top: GAP,
+            ..Padding::ZERO
+        })
+        .height(super::rows::STAGE_CARD)
+        .into()
     }
 
     /// The line from a channel to its thread, 28 px wide: down from the

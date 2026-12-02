@@ -5017,8 +5017,12 @@ pub struct RoleLink {
 /// docs/discord/voice.md, "Stages".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StageChange {
-    /// Start it with this topic, as its moderator, and speak.
-    Start(String),
+    /// Start it with this topic, as its moderator, and speak; `notify`
+    /// tells @everyone.
+    Start {
+        topic: String,
+        notify: bool,
+    },
     Topic(String),
     End,
     /// Raise this account's hand, or lower it.
@@ -5032,6 +5036,13 @@ pub enum StageChange {
     Invite(String),
     /// Move a speaker to the audience, by user id, as a moderator.
     ToAudience(String),
+    /// Set @everyone's overwrite on the stage channel to these allowed and
+    /// denied permissions: the moderators' Allow requests to speak from
+    /// @everyone.
+    EveryoneRequests {
+        allow: u64,
+        deny: u64,
+    },
 }
 
 /// A device signed in to the Discord account, as its Devices settings

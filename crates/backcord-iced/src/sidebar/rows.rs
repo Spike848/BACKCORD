@@ -73,6 +73,9 @@ pub struct Room {
     pub activities: Vec<backcord_core::chat::VoiceActivity>,
     /// A voice channel with a chat of its own, which a button opens.
     pub chat: bool,
+    /// The stage live on a stage channel, as its card under the row shows
+    /// it; set after the rows are made (`App::make_lists`).
+    pub stage: Option<backcord_core::application::LiveStage>,
     /// A Discord DM's close button on its row, by its label: Close DM, or
     /// Leave Group for a group.
     pub close: Option<&'static str>,
@@ -84,13 +87,22 @@ impl Room {
         if self.direct { DM_ROW } else { ROW }
     }
 
-    /// The lines under the row: its status and its Activities.
+    /// The lines under the row: its status, its Activities and its live
+    /// stage's card.
     pub(super) fn lines_height(&self) -> f32 {
         (usize::from(self.voice_status.is_some() || self.sets_status) + self.activities.len())
             as f32
             * STATUS
+            + if self.stage.is_some() {
+                STAGE_CARD
+            } else {
+                0.0
+            }
     }
 }
+
+/// A live stage's card under its channel, its gap included.
+pub const STAGE_CARD: f32 = 84.0;
 
 /// A row of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -741,6 +753,7 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
             Vec::new()
         },
         chat: !room.direct && room.voice_chat(),
+        stage: None,
         close: (room.direct && room.network == Network::Discord).then_some(
             if room.person.is_some() {
                 backcord_iced_kit::i18n::tr("Close DM")

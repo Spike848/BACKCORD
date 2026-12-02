@@ -122,17 +122,26 @@ fn a_moderator_starts_edits_and_ends_the_stage() {
     )));
     assert_eq!(
         stage(&mut app, StageInput::SaveTopic),
-        Some(StageChange::Start("Town news".into()))
+        Some(StageChange::Start {
+            topic: "Town news".into(),
+            notify: false
+        })
     );
     app.apply(Event::StageChanged {
-        change: StageChange::Start("Town news".into()),
+        change: StageChange::Start {
+            topic: "Town news".into(),
+            notify: false,
+        },
         result: Err("Missing Permissions".into()),
     });
     let editor = app.state.stage.editor.as_ref().unwrap();
     assert_eq!(editor.error.as_deref(), Some("Missing Permissions"));
     assert!(!editor.busy);
     app.apply(Event::StageChanged {
-        change: StageChange::Start("Town news".into()),
+        change: StageChange::Start {
+            topic: "Town news".into(),
+            notify: false,
+        },
         result: Ok(()),
     });
     assert!(app.state.stage.editor.is_none());
@@ -172,4 +181,67 @@ fn a_moderator_starts_edits_and_ends_the_stage() {
 fn a_moderator_in_the_audience_steps_up_without_asking() {
     let mut app = on_stage(Some("News"), true, true, false);
     assert_eq!(stage(&mut app, StageInput::Speak), Some(StageChange::Speak));
+}
+
+/// Starting tells @everyone when asked; a moderator lets @everyone ask to
+/// speak, or not, keeping the rest of their overwrite; the channel list
+/// sees the live stage, who speaks and who listens; and each on it is
+/// marked a Stage Moderator or not, and how new they are.
+#[test]
+fn a_moderator_tells_everyone_and_lets_them_ask_to_speak() {
+    use backcord_discord::ready::{Overwrite, permission::REQUEST_TO_SPEAK};
+    let mut app = on_stage(None, true, false, false);
+    change_server(&mut app, |server| {
+        server.voice_channels[0].overwrites = Arc::new(vec![Overwrite {
+            id: "10".into(),
+            member: false,
+            allow: 1,
+            deny: REQUEST_TO_SPEAK,
+        }]);
+    });
+    let shown = app.call_stage().unwrap();
+    assert!(shown.may_notify, "the owner may mention @everyone");
+    assert!(!shown.everyone_requests);
+    app.dispatch(Action::StageChannel(StageInput::EditTopic(true)));
+    app.dispatch(Action::StageChannel(StageInput::WriteTopic("News".into())));
+    app.dispatch(Action::StageChannel(StageInput::Notify(true)));
+    assert_eq!(
+        stage(&mut app, StageInput::SaveTopic),
+        Some(StageChange::Start {
+            topic: "News".into(),
+            notify: true
+        })
+    );
+    assert!(
+        stage(&mut app, StageInput::EveryoneRequests(false)).is_none(),
+        "already so"
+    );
+    assert_eq!(
+        stage(&mut app, StageInput::EveryoneRequests(true)),
+        Some(StageChange::EveryoneRequests {
+            allow: 1 | REQUEST_TO_SPEAK,
+            deny: 0
+        })
+    );
+    // Not a moderator: no toggle.
+    let mut app = on_stage(Some("News"), false, true, false);
+    assert!(stage(&mut app, StageInput::EveryoneRequests(true)).is_none());
+
+    let app = on_stage(Some("News"), true, false, false);
+    assert_eq!(
+        app.live_stage(HALL).map(|live| live.topic),
+        Some("News".to_owned())
+    );
+    assert!(app.live_stage("discord:10:11").is_none(), "no stage there");
+    let owner = app.stage_person(HALL, "1").unwrap();
+    assert!(owner.moderator);
+    // A snowflake of now: an account made this week.
+    let new = ((crate::clock::now_ms() - 1_420_070_400_000) << 22).to_string();
+    let person = app.stage_person(HALL, &new).unwrap();
+    assert!(!person.moderator);
+    assert_eq!(person.standing, crate::application::Standing::NewToDiscord);
+    assert_eq!(
+        app.stage_person(HALL, "1").unwrap().standing,
+        crate::application::Standing::Member
+    );
 }

@@ -5,10 +5,18 @@
 //! Start Stage, Edit Topic and End Stage, the topic written in place. The
 //! tiles are its speakers alone; under them its audience, the raised hands
 //! first, each with Invite to Speak for a moderator, and the speakers'
-//! Move to Audience in the same row. The core keeps the stage
-//! (`Application::call_stage`, `AppState::stage`); this is its view.
+//! Move to Audience in the same row. Starting it may tell @everyone; the
+//! live topic says how many speak, and Invite opens the invite dialog for
+//! the stage. Over the audience, its count, the requests to speak waiting,
+//! its search and, for moderators, Allow requests to speak from @everyone;
+//! a raised hand shows a moderator how new its person is, and a Stage
+//! Moderator wears a shield. The first time in an audience, Welcome to
+//! Stages! takes the audience's place until Got it!. The core keeps the
+//! stage (`Application::call_stage`, `AppState::stage`); this is its view.
 
-use backcord_core::application::{Action, CallStage, STAGE_TOPIC_LIMIT, StageInput, StageRole};
+use backcord_core::application::{
+    Action, CallStage, STAGE_TOPIC_LIMIT, StageInput, StageRole, Standing,
+};
 use backcord_core::voice::Participant;
 use iced::{
     Alignment, Element, Length, Padding, Task,
@@ -24,9 +32,11 @@ use crate::{
 
 /// The bar over the tiles, and the audience's row under them.
 pub const BAR: f32 = 56.0;
-pub const AUDIENCE: f32 = 124.0;
+pub const AUDIENCE: f32 = 156.0;
 /// The topic's field, for focus and the tests.
 pub const TOPIC_FIELD: &str = "stage-topic";
+/// The audience's search field.
+pub const AUDIENCE_SEARCH: &str = "stage-audience-search";
 
 /// What's done on the stage.
 #[derive(Clone, Debug)]
@@ -41,6 +51,16 @@ pub enum StageEvent {
     Invite(String),
     MoveToAudience(String),
     DismissError,
+    /// Starting tells @everyone, or doesn't.
+    Notify(bool),
+    /// Allow requests to speak from @everyone, as a moderator.
+    EveryoneRequests(bool),
+    /// What's typed in the audience's search.
+    Search(String),
+    /// Invite friends to the stage, from the invite dialog.
+    InviteFriends,
+    /// Welcome to Stages! was read: Got it!.
+    Welcomed,
 }
 
 fn stage(event: StageEvent) -> Message {
@@ -50,6 +70,23 @@ fn stage(event: StageEvent) -> Message {
 pub fn update(app: &mut App, event: StageEvent) -> Task<Message> {
     let focus = matches!(event, StageEvent::EditTopic(true));
     let input = match event {
+        StageEvent::Search(typed) => {
+            app.call.audience_search = typed;
+            return Task::none();
+        }
+        StageEvent::Welcomed => {
+            app.layout.stage_welcomed = true;
+            crate::layout::store(app.client.root(), "stage_welcomed", true);
+            return Task::none();
+        }
+        StageEvent::InviteFriends => {
+            let Some(shown) = shown(app) else {
+                return Task::none();
+            };
+            return crate::sidebar::update(app, crate::sidebar::Event::InviteTo(shown.room));
+        }
+        StageEvent::Notify(notify) => StageInput::Notify(notify),
+        StageEvent::EveryoneRequests(allow) => StageInput::EveryoneRequests(allow),
         StageEvent::EditTopic(open) => StageInput::EditTopic(open),
         StageEvent::WriteTopic(topic) => StageInput::WriteTopic(topic),
         StageEvent::SaveTopic => StageInput::SaveTopic,
@@ -95,11 +132,105 @@ pub fn height(app: &App) -> f32 {
     if shown(app).is_none() {
         return 0.0;
     }
-    BAR + if audience(app).is_empty() {
+    BAR + if audience(app).is_empty() && !welcome(app) {
         0.0
     } else {
         AUDIENCE
     }
+}
+
+/// Welcome to Stages! shows: this account is in a stage's audience for the
+/// first time, as Discord's client tells it once.
+fn welcome(app: &App) -> bool {
+    !app.layout.stage_welcomed
+        && shown(app).is_some_and(|shown| matches!(shown.role, StageRole::Audience { .. }))
+}
+
+/// How many speak on the stage.
+fn speakers(app: &App) -> usize {
+    app.client
+        .state()
+        .voice
+        .participants
+        .iter()
+        .filter(|person| !person.audience)
+        .count()
+}
+
+/// "N speaking", as Discord's stage says it.
+fn speaking(count: usize) -> String {
+    backcord_iced_kit::i18n::t(format!("{count} speaking"))
+}
+
+/// What a moderator sees beside a raised hand: how new its person is.
+fn standing(standing: Standing) -> &'static str {
+    let tr = backcord_iced_kit::i18n::tr;
+    match standing {
+        Standing::NewToDiscord => tr("New to Discord"),
+        Standing::NewMember => tr("New Member"),
+        Standing::WithRoles => tr("Member with Role(s)"),
+        Standing::Member => tr("Member"),
+    }
+}
+
+/// A box ticked or not, with its words, pressed as one.
+fn tick<'a>(
+    app: &'a App,
+    ticked: bool,
+    words: &'a str,
+    press: Option<Message>,
+) -> Element<'a, Message> {
+    iced::widget::button(
+        row![
+            app.ctx().look.checkbox(ticked, false),
+            text(words)
+                .size(12)
+                .color(app.theme.text)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .on_press_maybe(press)
+    .style(|_, _| iced::widget::button::Style::default())
+    .into()
+}
+
+/// Welcome to Stages!, in the audience's place, with Got it!.
+fn welcome_panel(app: &App) -> Element<'_, Message> {
+    let theme = &app.theme;
+    let tr = backcord_iced_kit::i18n::tr;
+    let bullet = |words: &'static str| {
+        row![
+            text("•").size(13).color(theme.muted),
+            text(tr(words)).size(13).color(theme.text),
+        ]
+        .spacing(6)
+    };
+    container(
+        column![
+            text(tr("Welcome to Stages!"))
+                .size(16)
+                .font(BOLD)
+                .color(theme.text),
+            bullet("Your mic will be muted unless you are invited to speak."),
+            bullet("You can leave and rejoin anytime without making noise."),
+            bullet("Request to speak to join the conversation!"),
+            action(
+                theme,
+                tr("Got it!"),
+                Kind::Primary,
+                Some(stage(StageEvent::Welcomed)),
+            ),
+        ]
+        .spacing(6),
+    )
+    .padding([8, 16])
+    .height(AUDIENCE)
+    .width(Length::Fill)
+    .clip(true)
+    .into()
 }
 
 /// The bar over the tiles: the topic and what this account may do.
@@ -139,6 +270,14 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
             .size(12)
             .color(theme.muted),
         );
+        if editor.starting && shown.may_notify {
+            line = line.push(tick(
+                app,
+                editor.notify,
+                tr("Notify @everyone"),
+                (!editor.busy).then(|| stage(StageEvent::Notify(!editor.notify))),
+            ));
+        }
         line = line.push(action(
             theme,
             tr("Cancel"),
@@ -163,7 +302,13 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
                     .font(BOLD)
                     .color(ink)
                     .wrapping(text::Wrapping::None),
-                text(tr("Live stage")).size(12).color(theme.live),
+                text(format!(
+                    "{} · {}",
+                    tr("Live stage"),
+                    speaking(speakers(app))
+                ))
+                .size(12)
+                .color(theme.live),
             ]
             .spacing(2)
             .into(),
@@ -177,6 +322,13 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
             .into(),
         };
         line = line.push(container(words).width(Length::Fill).clip(true));
+        if shown.topic.is_some() {
+            line = line.push(app.ctx().look.icon_button(
+                Icon::UserPlus,
+                tr("Invite friends to Stage"),
+                stage(StageEvent::InviteFriends),
+            ));
+        }
         if shown.moderator {
             match shown.topic {
                 Some(_) => {
@@ -294,28 +446,109 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
 }
 
 /// The audience under the tiles, raised hands first, and for a moderator
-/// Invite to Speak on each, then the speakers' Move to Audience.
+/// Invite to Speak on each, then the speakers' Move to Audience; over them
+/// its count, the requests waiting, its search and for a moderator Allow
+/// requests to speak from @everyone. Welcome to Stages! takes its place
+/// the first time.
 pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
     let shown = shown(app)?;
-    let people = audience(app);
-    if people.is_empty() {
+    if welcome(app) {
+        return Some(welcome_panel(app));
+    }
+    let all = audience(app);
+    if all.is_empty() {
         return None;
     }
     let theme = &app.theme;
     let tr = backcord_iced_kit::i18n::tr;
+    let t = backcord_iced_kit::i18n::t;
     let ctx = app.ctx();
-    let mut list = row![].spacing(12).align_y(Alignment::Center);
+    let count = all.len();
+    let hands = all
+        .iter()
+        .filter(|person| person.requested_to_speak.is_some())
+        .count();
+    let query = app.call.audience_search.trim().to_lowercase();
+    let people: Vec<&Participant> = all
+        .into_iter()
+        .filter(|person| query.is_empty() || person.user.to_lowercase().contains(&query))
+        .collect();
+    let mut head = row![
+        text(t(format!("AUDIENCE — {count}")))
+            .size(12)
+            .font(BOLD)
+            .color(theme.muted),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    if hands > 0 {
+        head = head.push(
+            text(if hands == 1 {
+                tr("1 request to speak pending").to_owned()
+            } else {
+                t(format!("{hands} requests to speak pending"))
+            })
+            .size(12)
+            .color(theme.live),
+        );
+    }
+    head = head.push(Space::new().width(Length::Fill));
+    if shown.moderator {
+        head = head.push(tick(
+            app,
+            shown.everyone_requests,
+            tr("Allow requests to speak from @everyone"),
+            Some(stage(StageEvent::EveryoneRequests(
+                !shown.everyone_requests,
+            ))),
+        ));
+    }
+    head = head.push(
+        field(
+            theme,
+            AUDIENCE_SEARCH,
+            tr("Search audience"),
+            &app.call.audience_search,
+            false,
+            true,
+        )
+        .size(12)
+        .padding([4, 8])
+        .width(180)
+        .on_input(|typed| stage(StageEvent::Search(typed))),
+    );
+    let mut list = row![].spacing(12).align_y(Alignment::Start);
+    if people.is_empty() {
+        list = list.push(
+            text(t(format!(
+                "No audience members matching \"{}\"",
+                app.call.audience_search.trim()
+            )))
+            .size(12)
+            .color(theme.muted),
+        );
+    }
     for person in people {
         let mut face = column![ctx.avatar(person.avatar.as_deref(), &person.user, 32.0, 16.0, 1.0)]
             .spacing(4)
             .align_x(Alignment::Center);
+        let marked = app.client.app.stage_person(&shown.room, &person.id);
         let mut name = row![text(person.user.as_str()).size(12).color(theme.text)]
             .spacing(4)
             .align_y(Alignment::Center);
+        if marked.is_some_and(|marked| marked.moderator) {
+            name = name.push(moderator_mark(app));
+        }
         if person.requested_to_speak.is_some() {
             name = name.push(ctx.look.glyph(Icon::Hand, 14, theme.live));
         }
         face = face.push(name);
+        if shown.moderator
+            && person.requested_to_speak.is_some()
+            && let Some(marked) = marked
+        {
+            face = face.push(text(standing(marked.standing)).size(11).color(theme.muted));
+        }
         if shown.moderator && !person.local {
             face = face.push(action(
                 theme,
@@ -352,21 +585,10 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
             );
         }
     }
-    let count = app
-        .client
-        .state()
-        .voice
-        .participants
-        .iter()
-        .filter(|person| person.audience)
-        .count();
     Some(
         container(
             column![
-                text(backcord_iced_kit::i18n::t(format!("AUDIENCE — {count}")))
-                    .size(12)
-                    .font(BOLD)
-                    .color(theme.muted),
+                head,
                 scrollable(list).direction(scrollable::Direction::Horizontal(
                     scrollable::Scrollbar::new().width(4).scroller_width(4),
                 )),
@@ -379,4 +601,26 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
         .clip(true)
         .into(),
     )
+}
+
+/// Whether someone on the stage the call shows moderates it.
+pub fn moderates(app: &App, user: &str) -> bool {
+    shown(app).is_some_and(|shown| {
+        app.client
+            .app
+            .stage_person(&shown.room, user)
+            .is_some_and(|person| person.moderator)
+    })
+}
+
+/// The shield beside a Stage Moderator's name, which says so under the
+/// pointer.
+pub fn moderator_mark(app: &App) -> Element<'_, Message> {
+    iced::widget::tooltip(
+        app.ctx().look.glyph(Icon::Shield, 12, app.theme.muted),
+        crate::controls::tip(&app.theme, backcord_iced_kit::i18n::tr("Stage Moderator")),
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
 }

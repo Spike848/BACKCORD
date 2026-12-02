@@ -1149,6 +1149,13 @@ pub fn person_marks(
     if video_off {
         marks.push((Icon::VideoOff, tile::MARK, None));
     }
+    if crate::call::stage_channel::moderates(app, &person.id) {
+        marks.push((
+            Icon::Shield,
+            tile::MARK,
+            Some(backcord_iced_kit::i18n::tr("Stage Moderator")),
+        ));
+    }
     marks
 }
 
