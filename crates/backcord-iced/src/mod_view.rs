@@ -63,6 +63,44 @@ pub enum Event {
 }
 
 /// What's done in Mod View.
+/// A menu at the press of the roles this account may give `user` in
+/// `place`'s server, each ticked as it's given: Mod View's Add Role, and
+/// a profile's "+". None when there's none to give.
+pub(crate) fn add_role_menu(app: &mut App, place: &str, user: String) -> Task<Message> {
+    let rows: Vec<MenuRow> = app
+        .client
+        .app
+        .role_choices(place, &user)
+        .into_iter()
+        .filter(|choice| choice.grantable && !choice.held)
+        .map(|choice| {
+            let label = match &choice.role.emoji {
+                Some(emoji) if choice.role.icon.is_none() => {
+                    format!("{emoji} {}", choice.role.name)
+                }
+                _ => choice.role.name,
+            };
+            MenuRow {
+                check: crate::controls::Check::Box(false),
+                picture: choice.role.icon,
+                ..MenuRow::plain(MenuAct::Role, label).key(choice.role.id)
+            }
+        })
+        .collect();
+    if rows.is_empty() {
+        return Task::none();
+    }
+    let at = app.pressed.get();
+    app.win.menu = Some(Menu {
+        place: Some(user),
+        ..Menu::new(at, rows).width(crate::menus::FIELD_WIDTH)
+    });
+    Task::batch([
+        iced::widget::operation::focus(crate::app::NOBODY),
+        app.sync(),
+    ])
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let Some(shown) = app.client.state().mod_view.clone() else {
         return Task::none();
@@ -104,40 +142,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             user,
             change: MemberChange::Role { role, add: false },
         }),
-        Event::AddRole => {
-            let rows: Vec<MenuRow> = app
-                .client
-                .app
-                .role_choices(&place, &user)
-                .into_iter()
-                .filter(|choice| choice.grantable && !choice.held)
-                .map(|choice| {
-                    let label = match &choice.role.emoji {
-                        Some(emoji) if choice.role.icon.is_none() => {
-                            format!("{emoji} {}", choice.role.name)
-                        }
-                        _ => choice.role.name,
-                    };
-                    MenuRow {
-                        check: crate::controls::Check::Box(false),
-                        picture: choice.role.icon,
-                        ..MenuRow::plain(MenuAct::Role, label).key(choice.role.id)
-                    }
-                })
-                .collect();
-            if rows.is_empty() {
-                return Task::none();
-            }
-            let at = app.pressed.get();
-            app.win.menu = Some(Menu {
-                place: Some(user),
-                ..Menu::new(at, rows).width(crate::menus::FIELD_WIDTH)
-            });
-            return Task::batch([
-                iced::widget::operation::focus(crate::app::NOBODY),
-                app.sync(),
-            ]);
-        }
+        Event::AddRole => return add_role_menu(app, &place, user),
         Event::AllPermissions => {
             app.client
                 .dispatch(Action::ShowPermissions(PermissionsOf::Member {

@@ -1835,3 +1835,190 @@ fn the_profile_card_blur_frosts_what_is_behind_the_card() {
     assert!(frosted(&app) > 1000, "the glass under the card");
     set_profile_glass(None);
 }
+
+/// The server's #general open, Alice's Mods over Helpers and Artists,
+/// managing roles when `manage`, and Eve's profile as Discord gave it: a
+/// member there with Helpers, her avatar and banner on Discord's CDN.
+fn eves_profile(manage: bool) -> (App, tempfile::TempDir) {
+    use backcord_core::{
+        application::ProfileView,
+        backcord_discord::ready::permission,
+        chat::{Profile, ProfileRole},
+    };
+    let bits = if manage { permission::MANAGE_ROLES } else { 0 };
+    let (mut app, folder) = super::server::discord_server(0, |server, marks| {
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 3,
+            "permissions": bits.to_string()}),
+        );
+        server.put_role(
+            &serde_json::json!({"id": "30", "name": "Helpers", "position": 2,
+            "permissions": "0"}),
+        );
+        server.put_role(
+            &serde_json::json!({"id": "40", "name": "Artists", "position": 1,
+            "permissions": "0", "color": 0x3498db}),
+        );
+        marks.roles = vec!["20".into()];
+    });
+    app.client.app.state.selected = Some("discord:10:11".into());
+    let _ = app.open_card("50".into(), Point::new(400.0, 200.0));
+    change(&mut app, |state| {
+        state.profile = Some(Arc::new(ProfileView {
+            profile: Profile {
+                id: "50".into(),
+                name: "Eve".into(),
+                avatar: Some("https://cdn.discordapp.com/avatars/50/abc.webp?size=80".into()),
+                banner: Some("https://cdn.discordapp.com/banners/50/a_def.png?size=600".into()),
+                joined: Some("Nov 5, 2026".into()),
+                roles: vec![ProfileRole {
+                    id: "30".into(),
+                    name: "Helpers".into(),
+                    color: None,
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        }));
+    });
+    (app, folder)
+}
+
+fn role_change(app: &App) -> Option<(String, bool)> {
+    use backcord_core::chat::{Command, DiscordCommand, MemberChange};
+    app.client.sent.iter().find_map(|command| match command {
+        Command::Discord(DiscordCommand::Member {
+            user,
+            change: MemberChange::Role { role, add },
+            ..
+        }) if user == "50" => Some((role.clone(), *add)),
+        _ => None,
+    })
+}
+
+fn profile_roles(app: &App) -> Vec<String> {
+    let view = app.client.state().profile.as_ref().expect("her profile");
+    view.profile
+        .roles
+        .iter()
+        .map(|role| role.name.clone())
+        .collect()
+}
+
+#[test]
+fn roles_are_given_and_taken_from_the_profile() {
+    let (mut app, _folder) = eves_profile(true);
+    assert!(shows(&app, "Helpers"));
+    // Her X on Helpers takes it away, and the card shows it gone at once.
+    app.client.sent.clear();
+    let _ = app.update(Message::Profile(profile::Event::RemoveRole(
+        "50".into(),
+        "30".into(),
+    )));
+    let _ = app.sync();
+    assert_eq!(role_change(&app), Some(("30".into(), false)));
+    assert!(profile_roles(&app).is_empty());
+    // The "+" offers what Alice may give, below her own Mods.
+    let _ = app.update(Message::Profile(profile::Event::AddRole("50".into())));
+    assert_eq!(menu_rows(&app), ["Helpers", "Artists"]);
+    app.client.sent.clear();
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(1)));
+    let _ = app.sync();
+    assert_eq!(role_change(&app), Some(("40".into(), true)));
+    assert_eq!(profile_roles(&app), ["Artists"]);
+    assert!(shows(&app, "Artists"));
+}
+
+#[test]
+fn without_manage_roles_the_profile_gives_and_takes_none() {
+    let (mut app, _folder) = eves_profile(false);
+    assert!(shows(&app, "Helpers"));
+    app.client.sent.clear();
+    let _ = app.update(Message::Profile(profile::Event::RemoveRole(
+        "50".into(),
+        "30".into(),
+    )));
+    assert_eq!(role_change(&app), None);
+    assert_eq!(profile_roles(&app), ["Helpers"]);
+    let _ = app.update(Message::Profile(profile::Event::AddRole("50".into())));
+    assert!(app.win.menu.is_none());
+}
+
+#[test]
+fn the_profile_shows_the_voice_channel_they_are_in_with_join_or_open() {
+    let (mut app, _folder) = eves_profile(false);
+    assert!(!shows(&app, "In voice"));
+    let lounge = "discord:10:14";
+    change(&mut app, |state| {
+        let room = state
+            .rooms
+            .iter_mut()
+            .find(|room| room.id == lounge)
+            .expect("the Lounge");
+        Arc::make_mut(room).people = vec![backcord_core::chat::VoicePerson {
+            id: "50".into(),
+            name: "Eve".into(),
+            ..Default::default()
+        }];
+    });
+    assert!(shows(&app, "In voice"));
+    assert!(shows(&app, "Lounge"));
+    let messages: Vec<Message> = {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        ui.click("Join Voice").expect("Join Voice");
+        ui.into_messages().collect()
+    };
+    assert!(
+        messages.iter().any(|message| matches!(
+            message,
+            Message::Call(crate::call::Event::Join(room)) if room == lounge
+        )),
+        "joins the Lounge"
+    );
+    // Inside the call already, it opens it.
+    change(&mut app, |state| state.voice.room = Some(lounge.into()));
+    assert!(shows(&app, "Open Voice"));
+    assert!(!shows(&app, "Join Voice"));
+}
+
+#[test]
+fn a_discord_users_menu_copies_their_profile_avatar_and_banner_links() {
+    use backcord_core::application::MenuChoice;
+    let (mut app, _folder) = eves_profile(false);
+    let links = person_menu::copy_links(app.client.state(), "50");
+    assert_eq!(
+        links,
+        [
+            (
+                MenuChoice::CopyProfileLink,
+                "https://discord.com/users/50".to_owned()
+            ),
+            (
+                MenuChoice::CopyAvatarLink,
+                "https://cdn.discordapp.com/avatars/50/abc.png?size=4096".to_owned()
+            ),
+            (
+                MenuChoice::CopyBannerLink,
+                "https://cdn.discordapp.com/banners/50/a_def.gif?size=4096".to_owned()
+            ),
+        ]
+    );
+    let _ = person_menu::open_person_menu(
+        &mut app,
+        "50",
+        Point::new(300.0, 200.0),
+        person_menu::PROFILE_OVERFLOW,
+    );
+    crate::menu_folds::unfold_all(&mut app);
+    let rows = menu_rows(&app);
+    for label in [
+        "Copy Profile Link",
+        "Copy Avatar Image Link",
+        "Copy Banner Image Link",
+    ] {
+        assert!(rows.iter().any(|row| row == label), "{label} in {rows:?}");
+    }
+    // A Matrix person has none of them.
+    assert!(person_menu::copy_links(app.client.state(), "@eve:test").is_empty());
+}

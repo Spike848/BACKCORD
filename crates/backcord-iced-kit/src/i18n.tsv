@@ -232,6 +232,9 @@ Copy Message ID	Copia ID messaggio
 Copy Sound ID	Copia ID suono
 Copy Message Link	Copia link del messaggio
 Copy User ID	Copia ID utente
+Copy Profile Link	Copia link del profilo
+Copy Avatar Image Link	Copia link immagine avatar
+Copy Banner Image Link	Copia link immagine banner
 Copy link	Copia link
 Copy selection	Copia selezione
 Copy text	Copia testo
@@ -1676,6 +1679,14 @@ Stop streaming	Interrompi la diretta
 Stream settings	Impostazioni diretta
 Streaming	In streaming
 Join Voice	Entra nel vocale
+Join Call	Partecipa alla chiamata
+Join Stage	Partecipa allo Stage
+Open Voice	Apri vocale
+Open Call	Apri chiamata
+Open Stage	Apri Stage
+In voice	In vocale
+In a call	In chiamata
+In a stage	In uno Stage
 Watch Stream	Guarda in diretta
 Import	Importa
 Export	Esporta

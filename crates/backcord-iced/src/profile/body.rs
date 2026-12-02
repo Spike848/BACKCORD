@@ -225,6 +225,8 @@ pub(super) fn profile_body<'a>(
     let live_game = live.as_ref().and_then(|(_, game)| game.clone());
     if let Some((card, _)) = live {
         body = body.push(card);
+    } else if let Some(card) = voice_card(ctx, shown, &inks, room) {
+        body = body.push(card);
     }
     if !mode.large() && !look.activities.is_empty() {
         let mut activities = column![].spacing(12);
@@ -273,12 +275,13 @@ pub(super) fn profile_body<'a>(
             .spacing(6),
         );
     }
-    if !profile.roles.is_empty() {
+    let managing = role_place(ctx, shown);
+    if !profile.roles.is_empty() || managing.is_some() {
         let mut roles = column![].spacing(6);
         if mode.full() {
             roles = roles.push(title(backcord_iced_kit::i18n::tr("Roles"), inks.ink));
         }
-        body = body.push(roles.push(role_chips(ctx, shown, &inks)));
+        body = body.push(roles.push(role_chips(ctx, shown, &inks, managing)));
     }
     if mode.large() && !profile.connections.is_empty() {
         body = body.push(connections(ctx, shown, &inks));
@@ -411,14 +414,81 @@ fn stream_card<'a>(
         .into(),
     };
 
-    // Where: the server's icon, an arrow, the channel; who's there.
+    let place = call_place(ctx, room, inks, inner, Icon::Speaker);
+
+    // Join the call; inside it, watch the stream.
+    let inside = state.voice.room.as_deref() == Some(room.id.as_str());
+    let (label, press) = if inside {
+        (
+            backcord_iced_kit::i18n::tr("Watch Stream"),
+            Message::Call(crate::call::Event::Watch(profile.id.clone())),
+        )
+    } else {
+        (
+            backcord_iced_kit::i18n::tr("Join Voice"),
+            Message::Call(crate::call::Event::Join(room.id.clone())),
+        )
+    };
+    let join = action(theme, label, Kind::Plain, Some(press)).wide(32.0);
+
+    let card = call_box(
+        column![head, preview, place, join].spacing(8),
+        inks,
+        theme.raised,
+    );
+    Some((card, game))
+}
+
+/// A call's card's box: 12 px in, a faint ground and edge in the
+/// profile's ink.
+fn call_box<'a>(
+    content: iced::widget::Column<'a, Message>,
+    inks: &Inks,
+    raised: Color,
+) -> Element<'a, Message> {
+    let edge = Color {
+        a: 0.12,
+        ..inks.ink
+    };
+    let ground = if inks.themed {
+        Color {
+            a: 0.06,
+            ..inks.ink
+        }
+    } else {
+        raised
+    };
+    container(content)
+        .padding(12)
+        .width(Length::Fill)
+        .style(move |_| iced::widget::container::Style {
+            background: Some(ground.into()),
+            border: Border {
+                color: edge,
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+/// Where a call is: the server's icon and an arrow, `icon` and the
+/// channel's name, and the faces of the first three there.
+fn call_place<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    room: &'a chat::ChatRoom,
+    inks: &Inks,
+    inner: f32,
+    icon: Icon,
+) -> Element<'a, Message> {
     let ink2 = inks.ink2;
     let mut place = row![].spacing(4).align_y(Alignment::Center);
-    if let Some(server) = super::look::room_server(state, &room.id) {
+    if let Some(server) = super::look::room_server(ctx.state, &room.id) {
         place = place.push(ctx.avatar(server.icon.as_deref(), &server.name, 18.0, 5.0, 1.0));
         place = place.push(ctx.look.glyph(Icon::ChevronRight, 12, ink2));
     }
-    place = place.push(ctx.look.glyph(Icon::Speaker, 14, ink2));
+    place = place.push(ctx.look.glyph(icon, 14, ink2));
     let faces_shown = room.people.len().min(3);
     let faces_width = if faces_shown == 0 {
         0.0
@@ -450,48 +520,77 @@ fn stream_card<'a>(
         }
         place = place.push(faces);
     }
-    let place = container(place).width(inner).clip(true);
+    container(place).width(inner).clip(true).into()
+}
 
-    // Join the call; inside it, watch the stream.
+/// Phoenix's card of someone in voice who isn't live: "In voice", "In a
+/// call" (a DM's) or "In a stage", where it is, and Join Voice, Join Call
+/// or Join Stage; inside it already, Open Voice, Open Call or Open Stage,
+/// which shows it. Only calls this account can see are known.
+fn voice_card<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    shown: &'a Shown,
+    inks: &Inks,
+    room_width: f32,
+) -> Option<Element<'a, Message>> {
+    use backcord_iced_kit::i18n::tr;
+    let user = shown.look.profile().id.as_str();
+    if user.is_empty() {
+        return None;
+    }
+    let state = ctx.state;
+    let room = state
+        .rooms
+        .iter()
+        .find(|room| room.people.iter().any(|person| person.id == user))?;
+    let (heading, join, open, icon) = if room.direct {
+        (
+            tr("In a call"),
+            tr("Join Call"),
+            tr("Open Call"),
+            Icon::Phone,
+        )
+    } else if room.mark.kind == chat::MarkKind::Stage {
+        (
+            tr("In a stage"),
+            tr("Join Stage"),
+            tr("Open Stage"),
+            Icon::Stage,
+        )
+    } else {
+        (
+            tr("In voice"),
+            tr("Join Voice"),
+            tr("Open Voice"),
+            Icon::Speaker,
+        )
+    };
+    let inner = (room_width - 24.0).max(80.0);
+    let head = text(heading)
+        .size(14)
+        .font(BOLD)
+        .color(inks.ink)
+        .wrapping(text::Wrapping::None);
+    let place = call_place(ctx, room, inks, inner, icon);
     let inside = state.voice.room.as_deref() == Some(room.id.as_str());
     let (label, press) = if inside {
         (
-            backcord_iced_kit::i18n::tr("Watch Stream"),
-            Message::Call(crate::call::Event::Watch(profile.id.clone())),
+            open,
+            Some(Message::Side(crate::sidebar::Event::Open(room.id.clone()))),
         )
     } else {
         (
-            backcord_iced_kit::i18n::tr("Join Voice"),
-            Message::Call(crate::call::Event::Join(room.id.clone())),
+            join,
+            (!room.join_locked).then(|| Message::Call(crate::call::Event::Join(room.id.clone()))),
         )
     };
-    let join = action(theme, label, Kind::Plain, Some(press)).wide(32.0);
-
-    let edge = Color {
-        a: 0.12,
-        ..inks.ink
-    };
-    let ground = if inks.themed {
-        Color {
-            a: 0.06,
-            ..inks.ink
-        }
-    } else {
-        theme.raised
-    };
-    let card = container(column![head, preview, place, join].spacing(8))
-        .padding(PAD)
-        .width(Length::Fill)
-        .style(move |_| iced::widget::container::Style {
-            background: Some(ground.into()),
-            border: Border {
-                color: edge,
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            ..Default::default()
-        });
-    Some((card.into(), game))
+    let theme = ctx.look.theme;
+    let button = action(theme, label, Kind::Plain, press).wide(32.0);
+    Some(call_box(
+        column![head, place, button].spacing(8),
+        inks,
+        theme.raised,
+    ))
 }
 
 /// The bar above a private profile's banner, in the profile's colour
@@ -1442,8 +1541,31 @@ pub(super) fn member_since<'a>(
     line.into()
 }
 
-/// Their roles as chips: the role's colour in a dot, its name.
-fn role_chips<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown, inks: &Inks) -> Element<'a, Message> {
+/// The server whose roles this account may give and take on the profile,
+/// as Discord's "+" and X: the open channel's, once Discord's profile has
+/// said they're a member there, while this account has Manage Roles.
+fn role_place<'a>(ctx: crate::ctx::Ctx<'a>, shown: &Shown) -> Option<&'a str> {
+    let place = ctx.state.selected.as_deref()?;
+    let profile = shown.look.profile();
+    (!ctx.state.preview
+        && !shown.look.view.loading
+        && profile.joined.is_some()
+        && ctx
+            .app
+            .may(place, backcord_core::chat::Permission::ManageRoles))
+    .then_some(place)
+}
+
+/// Their roles as chips: the role's colour in a dot, its name. Where this
+/// account manages roles (`managing`), a role it may take away shows an X
+/// in its dot under the pointer, and a "+" after them opens those it may
+/// give.
+fn role_chips<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    shown: &'a Shown,
+    inks: &Inks,
+    managing: Option<&str>,
+) -> Element<'a, Message> {
     let profile = shown.look.profile();
     let ink = inks.ink;
     let faint = ctx.look.theme.faint;
@@ -1483,7 +1605,7 @@ fn role_chips<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown, inks: &Inks) -> El
             border: crate::style::edge(faded(ink, 0.2), 8.0),
             ..Default::default()
         });
-        chips = chips.push(if clickable && !role.id.is_empty() {
+        let chip = if clickable && !role.id.is_empty() {
             Element::from(
                 button(chip)
                     .padding(0)
@@ -1492,6 +1614,23 @@ fn role_chips<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown, inks: &Inks) -> El
             )
         } else {
             chip.into()
+        };
+        let removable =
+            !role.id.is_empty() && managing.is_some_and(|place| ctx.app.may_grant(place, &role.id));
+        chips = chips.push(if removable {
+            let remove = remove_role(ctx, dot, &profile.id, &role.id);
+            iced::widget::hover(
+                chip,
+                container(remove)
+                    .padding(Padding {
+                        left: 6.0,
+                        ..Padding::ZERO
+                    })
+                    .height(24)
+                    .align_y(Alignment::Center),
+            )
+        } else {
+            chip
         });
     }
     if !open && shown_roles < profile.roles.len() {
@@ -1516,7 +1655,60 @@ fn role_chips<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown, inks: &Inks) -> El
             .gap(6),
         );
     }
+    if managing.is_some() {
+        let face = container(ctx.look.glyph(Icon::Plus, 14, ink))
+            .width(24)
+            .height(24)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(move |_| container::Style {
+                border: crate::style::edge(faded(ink, 0.2), 8.0),
+                ..Default::default()
+            });
+        chips = chips.push(
+            tooltip(
+                button(face)
+                    .padding(0)
+                    .on_press(Message::Profile(Event::AddRole(profile.id.clone())))
+                    .style(|_, _| iced::widget::button::Style::default()),
+                controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Add Role")),
+                tooltip::Position::Top,
+            )
+            .gap(6),
+        );
+    }
     chips.wrap().vertical_spacing(4).into()
+}
+
+/// A role's X, in its dot: it takes the role away.
+fn remove_role<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    dot: Color,
+    user: &str,
+    role: &str,
+) -> Element<'a, Message> {
+    // Dark on a light role, white on the rest.
+    let light = 0.299 * dot.r + 0.587 * dot.g + 0.114 * dot.b > 0.6;
+    let ink = if light { Color::BLACK } else { Color::WHITE };
+    let face = container(ctx.look.glyph(Icon::X, 10, ink))
+        .width(12)
+        .height(12)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(move |_| rounded(dot, 6));
+    tooltip(
+        button(face)
+            .padding(0)
+            .on_press(Message::Profile(Event::RemoveRole(
+                user.to_owned(),
+                role.to_owned(),
+            )))
+            .style(|_, _| iced::widget::button::Style::default()),
+        controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Remove Role")),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
 }
 
 /// Their accounts on other services: each one's name, verified, and

@@ -77,6 +77,13 @@ pub enum MenuChoice {
     /// View Icons: their avatar, or a server's icon, large. The window adds
     /// them while Extra Features turn it on.
     ViewAvatar,
+    /// Copy Profile Link, Copy Avatar Image Link and Copy Banner Image
+    /// Link: a Discord user's `https://discord.com/users/{id}`, and their
+    /// avatar's and banner's pictures at full size. The window adds them to
+    /// someone's menu.
+    CopyProfileLink,
+    CopyAvatarLink,
+    CopyBannerLink,
     /// Follow them into voice, or stop, with its box ticked while it
     /// does; the window adds it while Extra Features turn Follow on.
     FollowVoice,
