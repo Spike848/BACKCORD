@@ -134,6 +134,10 @@ pub struct Layout {
     /// Each place's searches, newest first, by server or DM id, as
     /// Discord's box keeps them (`search_popout::HISTORY`).
     pub search_history: HashMap<String, Vec<String>>,
+    /// How loud voice messages and sound files sent play, from 0 to 1
+    /// (unset, fully), and whether they're muted; their players share it.
+    pub audio_volume: Option<f32>,
+    pub audio_muted: bool,
     /// Clipping, as the Clips page keeps it; see [`crate::clips`].
     pub clips: crate::clips::ClipsPrefs,
     /// The game overlay, as the Game Overlay page keeps it; see
@@ -795,6 +799,8 @@ impl Layout {
             Action::AntiGroupCall(self.prefs.anti_group_call.unwrap_or(false)),
             Action::HideMessageLinks(!self.prefs.message_link_previews.unwrap_or(true)),
             Action::SpoofBadges(self.prefs.badge_spoofer()),
+            Action::VoiceMessageVolume(self.audio_volume.unwrap_or(1.0)),
+            Action::MuteVoiceMessages(self.audio_muted),
         ]
     }
 }

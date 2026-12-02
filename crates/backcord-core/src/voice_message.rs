@@ -572,6 +572,37 @@ mod tests {
         Tuning::new(VoiceTuning::default())
     }
 
+    /// The volume slider's gain, squared, reaches the samples as it
+    /// changes; muted, none does, and its level is kept.
+    #[test]
+    fn the_volume_turns_the_samples_down_and_muted_silences_them() {
+        let tuning = normal();
+        assert!((tuning.gain() - 1.0).abs() < 1e-6, "fully, unless turned");
+        let half = VoiceTuning {
+            volume: 0.5,
+            ..VoiceTuning::default()
+        };
+        tuning.set(half);
+        assert!((tuning.gain() - 0.25).abs() < 1e-6);
+        let mut samples = Vec::new();
+        louder(&[[0.8, -0.4]], tuning.gain(), &mut samples);
+        let full = f32::from(i16::MAX);
+        assert!(
+            (f32::from(samples[0]) - 0.2 * full).abs() <= 1.0,
+            "{samples:?}"
+        );
+        assert!(
+            (f32::from(samples[1]) + 0.1 * full).abs() <= 1.0,
+            "{samples:?}"
+        );
+        tuning.set(VoiceTuning {
+            muted: true,
+            ..half
+        });
+        louder(&[[0.8, -0.4]], tuning.gain(), &mut samples);
+        assert_eq!(samples, [0, 0]);
+    }
+
     /// How many times a second the left channel crosses zero: its pitch,
     /// for a tone.
     fn crossings(samples: &[i16]) -> f32 {

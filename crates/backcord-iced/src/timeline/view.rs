@@ -236,8 +236,10 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
         content = content.push(edged(theme.accent, KEYED_EDGE));
     }
     // The hover bar floats over the row's top edge, so it never moves
-    // the timeline. It stays while what it opened is open.
+    // the timeline. It stays while what it opened is open, and waits while
+    // a player's volume is open over it.
     if (pointed || crate::message::hover_bar::kept(ctx, &message.item))
+        && !crate::playback::volume_open_in(ctx, &message.item)
         && let Some(actions) = crate::message::hover_bar::hover_bar(ctx, index)
     {
         let body = if head { 0.0 } else { top_space(look) };

@@ -3,7 +3,9 @@
 //! it, its waveform filled up to where it has played (pressed, it moves
 //! there, and follows the pointer while held), its time counting down, and
 //! while the pointer is on it (always with animations off) the speed and
-//! mute. And videos: the poster with a play mark, then the video in its
+//! mute. Sound files sent play on the same player, with its mute always
+//! at their card's end; the two share one volume, kept for the next
+//! start. And videos: the poster with a play mark, then the video in its
 //! cell, its controls along the bottom while the pointer is on it or it's
 //! paused, and full screen with keys of its own. The core plays both and
 //! says where they are; nothing here keeps time.
@@ -188,10 +190,14 @@ pub fn voice_event(app: &mut App, event: Event) -> Task<Message> {
             }
         }
         Event::Speed => app.client.dispatch(Action::CycleVoiceMessageSpeed),
-        Event::Mute(muted) => app.client.dispatch(Action::MuteVoiceMessages(muted)),
+        Event::Mute(muted) => {
+            app.client.dispatch(Action::MuteVoiceMessages(muted));
+            keep_volume(app);
+        }
         Event::Volume(volume) => {
             app.client
                 .dispatch(Action::VoiceMessageVolume(volume.clamp(0.0, 1.0)));
+            keep_volume(app);
             // Its slider pressed takes the keys from the fields, for the
             // arrows to turn it: once a press, not at each step of a drag.
             let pressed = app.pressed.get();
@@ -236,6 +242,22 @@ fn turn_voice(app: &mut App, by: f32) {
     let shown = if tuning.muted { 0.0 } else { tuning.volume };
     app.client
         .dispatch(Action::VoiceMessageVolume((shown + by).clamp(0.0, 1.0)));
+    keep_volume(app);
+}
+
+/// Keeps the voice messages' and sound files' volume, and whether they're
+/// muted, in `layout.json` for the next start: only what changed, and
+/// written once a drag of the slider stops.
+fn keep_volume(app: &mut App) {
+    let tuning = app.client.state().voice_tuning;
+    if app.layout.audio_volume != Some(tuning.volume) {
+        app.layout.audio_volume = Some(tuning.volume);
+        crate::layout::store(app.client.root(), "audio_volume", tuning.volume);
+    }
+    if app.layout.audio_muted != tuning.muted {
+        app.layout.audio_muted = tuning.muted;
+        crate::layout::store(app.client.root(), "audio_muted", tuning.muted);
+    }
 }
 
 /// A key no field took while a voice message's volume is open: Up and
@@ -531,40 +553,7 @@ pub fn voice_card<'a>(
             border: crate::style::round(11),
             ..button::Style::default()
         });
-        let mute = ctx.look.icon_button(
-            if tuning.muted {
-                Icon::VolumeOff
-            } else {
-                Icon::Volume
-            },
-            match (volume_open, tuning.muted) {
-                (true, _) => "",
-                (false, true) => backcord_iced_kit::i18n::tr("Unmute"),
-                (false, false) => backcord_iced_kit::i18n::tr("Mute"),
-            },
-            Message::Voice(Event::Mute(!tuning.muted)),
-        );
-        // The pointer on the mute opens the volume over it, upright as
-        // Discord's desktop player has it, centred on the button.
-        let slot = container(mute).center_x(MUTE);
-        let slot: Element<'a, Message> = if volume_open {
-            container(iced::widget::stack![
-                slot,
-                crate::widgets::Corner::new(
-                    voice_volume_slider(ctx, item, tuning),
-                    (MUTE - VOICE_SLOT) / 2.0,
-                    -(VOICE_SLIDER + VOICE_GAP)
-                )
-                .free(),
-            ])
-            .width(MUTE)
-            .into()
-        } else {
-            slot.into()
-        };
-        let mute = mouse_area(slot)
-            .on_enter(Message::Voice(Event::VolumeHover(item.clone(), true)))
-            .on_exit(Message::Voice(Event::VolumeHover(item.clone(), false)));
+        let mute = mute_button(ctx, item.clone());
         card = card.push(row![speed, mute].spacing(4).align_y(Alignment::Center));
     }
     let ground = theme.sidebar;
@@ -592,14 +581,19 @@ const SOUND_TRACK: f32 = 4.0;
 /// What plays a sound file sent, in its card's place of the icon and the
 /// size: a round button that plays or pauses it, and under its name a bar
 /// filled up to where it has played (pressed, it moves there, and follows
-/// the pointer while held), with its time and length. Before it plays it
-/// shows the file's size, as other files' cards do.
+/// the pointer while held), with its time and length; and at the card's
+/// end, the mute with the volume over it, shared with the voice messages.
+/// Before it plays it shows the file's size, as other files' cards do.
 pub fn sound_player<'a>(
     ctx: crate::ctx::Ctx<'a>,
     item: &str,
     index: usize,
     size: Option<String>,
-) -> (Element<'a, Message>, Element<'a, Message>) {
+) -> (
+    Element<'a, Message>,
+    Element<'a, Message>,
+    Element<'a, Message>,
+) {
     let theme = ctx.look.theme;
     let state = ctx.state;
     let playback = state
@@ -706,7 +700,79 @@ pub fn sound_player<'a>(
     .spacing(10)
     .align_y(Alignment::Center)
     .into();
-    (play.into(), bar)
+    let mute = mute_button(ctx, format!("{item}/{index}"));
+    (play.into(), bar, mute)
+}
+
+/// The speaker for how loud something plays: struck through when muted,
+/// one wave below half way, two from there, as Discord's players show it.
+pub fn speaker(muted: bool, volume: f32) -> Icon {
+    if muted || volume <= 0.0 {
+        Icon::VolumeOff
+    } else if volume < 0.5 {
+        Icon::VolumeLow
+    } else {
+        Icon::Volume
+    }
+}
+
+/// Whether the volume over a player of the message `item` is open: its
+/// voice message's, keyed by the item, or a sound file's, by
+/// `{item}/{index}`. Its hover bar waits meanwhile, as it would cover the
+/// slider.
+pub fn volume_open_in(ctx: crate::ctx::Ctx<'_>, item: &str) -> bool {
+    ctx.playback
+        .voice_volume
+        .as_ref()
+        .is_some_and(|(open, count)| {
+            *count > 0
+                && open
+                    .strip_prefix(item)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+}
+
+/// The mute of the voice messages and sound files, which share one
+/// volume: a click mutes or unmutes them, and the pointer on it opens the
+/// volume over it, upright as Discord's desktop player has it, centred on
+/// the button. `key` names the player whose volume is open.
+fn mute_button<'a>(ctx: crate::ctx::Ctx<'a>, key: String) -> Element<'a, Message> {
+    let tuning = ctx.state.voice_tuning;
+    let open = ctx
+        .playback
+        .voice_volume
+        .as_ref()
+        .is_some_and(|(open, count)| *open == key && *count > 0);
+    // Its tip would cover the slider over it while that's open.
+    let mute = ctx.look.icon_button(
+        speaker(tuning.muted, tuning.volume),
+        match (open, tuning.muted) {
+            (true, _) => "",
+            (false, true) => backcord_iced_kit::i18n::tr("Unmute"),
+            (false, false) => backcord_iced_kit::i18n::tr("Mute"),
+        },
+        Message::Voice(Event::Mute(!tuning.muted)),
+    );
+    let slot = container(mute).center_x(MUTE);
+    let slot: Element<'a, Message> = if open {
+        container(iced::widget::stack![
+            slot,
+            crate::widgets::Corner::new(
+                voice_volume_slider(ctx, &key, tuning),
+                (MUTE - VOICE_SLOT) / 2.0,
+                -(VOICE_SLIDER + VOICE_GAP)
+            )
+            .free(),
+        ])
+        .width(MUTE)
+        .into()
+    } else {
+        slot.into()
+    };
+    mouse_area(slot)
+        .on_enter(Message::Voice(Event::VolumeHover(key.clone(), true)))
+        .on_exit(Message::Voice(Event::VolumeHover(key, false)))
+        .into()
 }
 
 /// A voice message's volume, a popup over its mute: an upright slider
@@ -949,7 +1015,7 @@ pub fn clip_controls<'a>(
             )
         } else {
             button(
-                Icon::Volume,
+                speaker(false, video.volume),
                 if open {
                     ""
                 } else {
