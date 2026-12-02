@@ -61,6 +61,7 @@ fn bits(permission: Permission) -> u64 {
         Permission::CreatePublicThreads => permission::CREATE_PUBLIC_THREADS,
         Permission::CreatePrivateThreads => permission::CREATE_PRIVATE_THREADS,
         Permission::ManageMessages => permission::MANAGE_MESSAGES,
+        Permission::PinMessages => permission::PIN_MESSAGES,
         Permission::SendPolls => permission::SEND_POLLS,
         Permission::ManageThreads => permission::MANAGE_THREADS,
         Permission::Connect => permission::CONNECT,

@@ -2,7 +2,8 @@
 //! thread starts from. Its author's avatar, name in their role colour and
 //! when it was sent, its text (eight lines at most), its first pictures
 //! smaller, its poll's card (not to be voted in) and its other files'
-//! names. A click on it, or on Jump under the pointer, shows the message.
+//! names. A click on it, or on Jump under the pointer, shows the message;
+//! a pin's card has the X beside Jump that unpins it.
 
 use std::sync::Arc;
 
@@ -85,6 +86,17 @@ pub fn found_view<'a>(
     ctx: crate::ctx::Ctx<'a>,
     found: &'a Found,
     jump: Message,
+) -> Element<'a, Message> {
+    found_card(ctx, found, jump, None)
+}
+
+/// A found message's card, as [`found_view`]; with `unpin`, the pins'
+/// X beside Jump as the pointer is over it, which sends it.
+pub fn found_card<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    found: &'a Found,
+    jump: Message,
+    unpin: Option<Message>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let message = &found.message;
@@ -188,7 +200,15 @@ pub fn found_view<'a>(
         .width(Length::Fill)
         .on_press(jump.clone())
         .style(controls::outlined_lit_style(rest, lit, edge, edge, 8.0));
-    let jump_button = container(
+    let mut buttons = row![].spacing(4).align_y(Alignment::Center);
+    if let Some(unpin) = unpin {
+        buttons = buttons.push(
+            ctx.look
+                .icon_button(Icon::X, backcord_iced_kit::i18n::tr("Unpin Message"), unpin)
+                .size(28.0, 16),
+        );
+    }
+    buttons = buttons.push(
         controls::action(
             theme,
             backcord_iced_kit::i18n::tr("Jump"),
@@ -196,9 +216,10 @@ pub fn found_view<'a>(
             Some(jump),
         )
         .small(),
-    )
-    .width(Length::Fill)
-    .padding(8)
-    .align_x(Alignment::End);
+    );
+    let jump_button = container(buttons)
+        .width(Length::Fill)
+        .padding(8)
+        .align_x(Alignment::End);
     crate::widgets::Hover::new(card, jump_button).into()
 }

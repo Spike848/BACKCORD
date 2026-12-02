@@ -6,6 +6,22 @@
 use super::*;
 use crate::chat::{ChannelKind, ChannelSettings, Permission};
 
+/// A Discord thread's state, as its menu and composer show it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThreadStatus {
+    /// Closed, by hand or after its quiet: Discord's `archived`.
+    pub archived: bool,
+    /// Only moderators write in it or open it again.
+    pub locked: bool,
+    /// A forum post, which Discord's words call a post.
+    pub post: bool,
+    /// This account may manage threads there: lock and unlock them, and
+    /// open a locked one.
+    pub manages: bool,
+    /// This account started it.
+    pub owns: bool,
+}
+
 /// A Discord category as the channel list heads its channels with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedCategory {
@@ -427,6 +443,13 @@ impl Application {
                     );
                 }
             }
+            // Closing and locking it go before its link, as in Discord's
+            // menu.
+            let at = choices
+                .iter()
+                .position(|choice| *choice == MenuChoice::CopyLink)
+                .unwrap_or(choices.len());
+            choices.splice(at..at, self.thread_state_choices(id));
             return choices;
         }
         if self.state.discord_online
@@ -537,6 +560,100 @@ impl Application {
         self.thread_state(room)
             .map(|(joined, _)| joined)
             .filter(|_| self.state.discord_online)
+    }
+
+    /// A Discord thread's state, by its room id, as its menu and composer
+    /// show it; none for a room that isn't a thread.
+    pub fn thread_status(&self, room: &str) -> Option<ThreadStatus> {
+        #[cfg(feature = "discord")]
+        {
+            let (server, Some(id), me) = self.discord_place(room)? else {
+                return None;
+            };
+            let channel = server.server.channel(id)?;
+            let thread = channel.thread.as_deref()?;
+            let post = channel
+                .parent
+                .as_deref()
+                .and_then(|parent| server.server.channel(parent))
+                .is_some_and(|parent| parent.forum.is_some());
+            Some(ThreadStatus {
+                archived: thread.archived,
+                locked: thread.locked,
+                post,
+                manages: self.may(room, Permission::ManageThreads),
+                owns: thread.owner.as_deref() == Some(me),
+            })
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = room;
+            None
+        }
+    }
+
+    /// Closing a Discord thread or opening it, then locking or unlocking
+    /// it, as its menu offers them, by its room id, while Discord takes
+    /// them: a moderator all four, its owner closing it and opening it
+    /// again while it isn't locked.
+    pub fn thread_state_choices(&self, room: &str) -> Vec<MenuChoice> {
+        let Some(status) = self
+            .thread_status(room)
+            .filter(|_| self.state.discord_online && !self.state.preview)
+        else {
+            return vec![];
+        };
+        let ThreadStatus {
+            archived,
+            locked,
+            post,
+            manages,
+            owns,
+        } = status;
+        let mut choices = vec![];
+        if manages || owns && !locked {
+            choices.push(if archived {
+                MenuChoice::OpenThread(post)
+            } else {
+                MenuChoice::CloseThread(post)
+            });
+        }
+        if manages {
+            choices.push(if locked {
+                MenuChoice::UnlockThread(post)
+            } else {
+                MenuChoice::LockThread(post)
+            });
+        }
+        choices
+    }
+
+    /// Closes a Discord thread, opens it, locks or unlocks it, as `choice`
+    /// names, where its menu offers it. Discord changes an archived thread
+    /// only while opening it, so locking or unlocking a closed one opens it
+    /// too. It shows once Discord's THREAD_UPDATE comes.
+    pub(super) fn change_thread(&self, room: String, choice: MenuChoice) -> Vec<Effect> {
+        let archived = self
+            .thread_status(&room)
+            .is_some_and(|status| status.archived);
+        if !self.thread_state_choices(&room).contains(&choice) {
+            return vec![];
+        }
+        let reopen = archived.then_some(false);
+        let (archived, locked) = match choice {
+            MenuChoice::CloseThread(_) => (Some(true), None),
+            MenuChoice::OpenThread(_) => (Some(false), None),
+            MenuChoice::LockThread(_) => (reopen, Some(true)),
+            MenuChoice::UnlockThread(_) => (reopen, Some(false)),
+            _ => return vec![],
+        };
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::ThreadState {
+                room,
+                archived,
+                locked,
+            },
+        ))]
     }
 
     /// What a Discord thread header's More menu offers, by its room id, as

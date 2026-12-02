@@ -185,6 +185,12 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
             tr("Cancel"),
             tr("Remove All Embeds"),
         ),
+        MessageAsk::Unpin => (
+            tr("Unpin Message"),
+            tr("You sure you want to remove this pinned message?"),
+            tr("Cancel"),
+            tr("Remove it please!"),
+        ),
     };
     let mut body = column![
         text(title).size(20).font(BOLD).color(theme.text),
@@ -197,6 +203,49 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
             text(tr("Hold shift when clearing embeds to skip this modal."))
                 .size(14)
                 .color(theme.faint),
+        );
+    }
+    // The pin asked about, its author and how it starts, and the tip.
+    if asked.ask == MessageAsk::Unpin {
+        let pinned = cx
+            .state
+            .pins
+            .as_ref()
+            .and_then(|pins| pins.messages.as_ref()?.as_ref().ok())
+            .and_then(|pinned| pinned.iter().find(|message| message.item == asked.item));
+        if let Some(message) = pinned {
+            let (ground, edge) = (theme.panel, theme.line);
+            body = body.push(
+                container(
+                    column![
+                        text(message.author.clone())
+                            .size(16)
+                            .font(BOLD)
+                            .color(theme.text),
+                        text(backcord_core::chat::plain_snippet(&message.body))
+                            .size(14)
+                            .color(theme.secondary),
+                    ]
+                    .spacing(2),
+                )
+                .padding(12)
+                .width(Length::Fill)
+                .style(move |_| crate::style::outlined(ground, edge, 8.0)),
+            );
+        }
+        body = body.push(
+            column![
+                text(tr("Protip:"))
+                    .size(14)
+                    .font(BOLD)
+                    .color(crate::style::hex(0x5eb479)),
+                text(tr(
+                    "You can hold down shift when clicking unpin message to bypass this confirmation entirely."
+                ))
+                .size(14)
+                .color(theme.secondary),
+            ]
+            .spacing(2),
         );
     }
     body = body.push(

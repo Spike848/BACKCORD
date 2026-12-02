@@ -464,6 +464,19 @@ Leave Group	Esci dal gruppo
 Leave group	Esci dal gruppo
 Leave server	Esci dal server
 Leave thread	Esci dal thread
+Close Thread	Chiudi thread
+Close Post	Chiudi post
+Open Thread	Apri thread
+Open Post	Apri post
+Lock Thread	Blocca thread
+Lock Post	Blocca post
+Unlock Thread	Sblocca thread
+Unlock post	Sblocca post
+Unlock	Sblocca
+This thread has been closed and locked. Only moderators can reopen it.	Questo thread è stato chiuso e bloccato. Solo i moderatori possono riaprirlo.
+This post has been closed and locked. Only moderators can reopen it.	Questo post è stato chiuso e bloccato. Solo i moderatori possono riaprirlo.
+This thread has been locked. Only moderators can send messages.	Questo thread è stato bloccato. Solo i moderatori possono inviare messaggi.
+This post has been locked. Only moderators can send messages.	Questo post è stato bloccato. Solo i moderatori possono inviare messaggi.
 Leave voice	Esci dalla vocale
 Leave without notifying other members	Esci senza avvisare gli altri membri
 Clean Up Inactive Group DMs	Pulisci i gruppi inattivi
@@ -3331,6 +3344,9 @@ Set the gradient to [{}] 	Ha impostato il gradiente su [{}]
 Hoisted	Mostrato separatamente
 Hoisted 	Mostrato separatamente 
 Hold shift when clearing embeds to skip this modal.	Tieni premuto Maiusc mentre rimuovi gli embed per saltare questa finestra.
+You sure you want to remove this pinned message?	Vuoi davvero rimuovere questo messaggio fissato?
+Remove it please!	Rimuovilo, per favore!
+You can hold down shift when clicking unpin message to bypass this confirmation entirely.	Puoi tenere premuto Maiusc quando fai clic su Rimuovi messaggio fissato per saltare del tutto questa conferma.
 Not hoisted	Non mostrato separatamente
 Not hoisted 	Non mostrato separatamente 
 Mentionable	Menzionabile
@@ -3804,6 +3820,10 @@ remove it from the channel list	rimuoverlo dall'elenco dei canali
 change which channels show	cambiare i canali visibili
 join the thread	unirsi al thread
 leave the thread	abbandonare il thread
+close the thread	chiudere il thread
+open the thread	riaprire il thread
+lock the thread	bloccare il thread
+unlock the thread	sbloccare il thread
 mute the DM	silenziare il messaggio diretto
 unmute the DM	riattivare il messaggio diretto
 Couldn't load the stickers: {}	Impossibile caricare gli sticker: {}

@@ -314,7 +314,13 @@ threads](servers.md#a-channels-list-of-threads).
 
 - Pinned messages open under the pin, the latest pinned first, from `GET
   /channels/{id}/messages/pins`, whose `items` carry each `message`. BACKCORD asks
-  each time they open, and for the first 50.
+  each time they open, and for the first 50. In a DM, or a channel where the
+  account has Pin Messages, a pin's card has an X beside Jump under the
+  pointer: Discord's Unpin Message asks "You sure you want to remove this
+  pinned message?" with the message and the tip that Shift skips it, and
+  "Remove it please!" sends `DELETE /channels/{id}/messages/pins/{id}` (the
+  same as Unpin in a message's menu). The card goes from the list at once;
+  a refusal shows as the room's error.
 - Notices, such as that someone pinned a message, joined, started a thread
   or a call, or that a poll closed, show as Discord's client shows them: a
   row of their own with an icon in place of the avatar, the author's name

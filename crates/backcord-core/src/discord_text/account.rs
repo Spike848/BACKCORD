@@ -1776,6 +1776,7 @@ pub(super) fn command(
         | DiscordCommand::FollowChannel { .. }
         | DiscordCommand::ShowAllChannels { .. }
         | DiscordCommand::JoinThread { .. }
+        | DiscordCommand::ThreadState { .. }
         | DiscordCommand::Member { .. }),
     ) = command
     {
@@ -2546,6 +2547,21 @@ fn change_person(
                     "join the thread"
                 } else {
                     "leave the thread"
+                },
+            ),
+            DiscordCommand::ThreadState {
+                room,
+                archived,
+                locked,
+            } => (
+                discord
+                    .set_thread_state(&channel(&room), archived, locked)
+                    .await,
+                match (archived, locked) {
+                    (_, Some(true)) => "lock the thread",
+                    (_, Some(false)) => "unlock the thread",
+                    (Some(true), None) => "close the thread",
+                    _ => "open the thread",
                 },
             ),
             DiscordCommand::Mute { room, muting } => {

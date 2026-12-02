@@ -1448,7 +1448,9 @@ them to phones; BACKCORD shows only the desktop notification.
 In Discord mode, in a channel the account can read but not write in (no
 `SEND_MESSAGES`, a locked thread or an archived one), the composer is one
 disabled bar in place of the box and its toolbar, with Discord's words "You do
-not have permission to send messages in this channel."
+not have permission to send messages in this channel.", or in a locked thread
+Discord's notice for it ([closing and locking a
+thread](servers.md#closing-and-locking-a-thread)).
 A timed-out account keeps its own banner.
 
 ## Cancella tutto

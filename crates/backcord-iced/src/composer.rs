@@ -143,6 +143,8 @@ pub enum Event {
     TooLong(bool),
     /// A second of a slowmode's countdown.
     SlowTick,
+    /// The locked thread's notice's Open or Unlock, by its room id.
+    ChangeThread(String, backcord_core::application::MenuChoice),
 }
 
 /// What the composer shows for the open room, from the core's state.
@@ -300,6 +302,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Answer(accept) => {
             app.client.dispatch(Action::AnswerRequest(accept));
             Task::batch([app.sync(), refocus(app)])
+        }
+        Event::ChangeThread(room, choice) => {
+            app.client.dispatch(Action::ChangeThread { room, choice });
+            app.sync()
         }
         Event::Plus => plus(app),
         Event::CancelEdit => {
@@ -1089,6 +1095,14 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         if let Some(reply) = reply_bar_info(ctx.state.compose()) {
             compose = compose.push(reply_bar(ctx, reply));
         }
+        // A moderator writes in a locked thread under Discord's notice; the
+        // rest see it in the locked bar.
+        if !look.locked
+            && let Some(room) = ctx.state.selected.as_deref()
+            && let Some(notice) = thread_notice(ctx, room)
+        {
+            compose = compose.push(notice);
+        }
         compose = compose.push(if look.locked {
             locked_bar(ctx)
         } else {
@@ -1545,13 +1559,20 @@ fn locked_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .state
         .selected_room()
         .filter(|room| !room.locked && ctx.app.is_announcement(&room.id));
+    let thread = ctx
+        .state
+        .selected
+        .as_deref()
+        .and_then(|room| thread_words(ctx, room));
     let words = if announcement.is_some() {
-        "Follow to get this channel's updates in your own server."
+        backcord_iced_kit::i18n::tr("Follow to get this channel's updates in your own server.")
+    } else if let Some((words, _)) = thread {
+        words
     } else {
-        "You do not have permission to send messages in this channel."
+        backcord_iced_kit::i18n::tr("You do not have permission to send messages in this channel.")
     };
     let mut line = row![
-        text(backcord_iced_kit::i18n::tr(words))
+        text(words)
             .size(16)
             .color(theme.muted)
             .wrapping(text::Wrapping::None)
@@ -1579,6 +1600,78 @@ fn locked_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .align_y(Alignment::Center)
         .style(move |_| crate::style::outlined(ground, edge, 10.0))
         .into()
+}
+
+/// What Discord says of a locked thread or forum post, by its room id: closed
+/// and locked, or locked while open; and what a moderator may do about
+/// it there, Open or Unlock. None for one that isn't locked.
+fn thread_words(
+    ctx: crate::ctx::Ctx<'_>,
+    room: &str,
+) -> Option<(&'static str, Option<backcord_core::application::MenuChoice>)> {
+    use backcord_core::application::MenuChoice;
+    use backcord_iced_kit::i18n::tr;
+    let status = ctx.app.thread_status(room).filter(|status| status.locked)?;
+    let words = match (status.archived, status.post) {
+        (true, false) => {
+            tr("This thread has been closed and locked. Only moderators can reopen it.")
+        }
+        (true, true) => tr("This post has been closed and locked. Only moderators can reopen it."),
+        (false, false) => tr("This thread has been locked. Only moderators can send messages."),
+        (false, true) => tr("This post has been locked. Only moderators can send messages."),
+    };
+    let choice = ctx
+        .app
+        .thread_state_choices(room)
+        .into_iter()
+        .find(|choice| match choice {
+            MenuChoice::OpenThread(_) => status.archived,
+            MenuChoice::UnlockThread(_) => !status.archived,
+            _ => false,
+        });
+    Some((words, choice))
+}
+
+/// Discord's notice over a locked thread's composer, by its room id, with
+/// Open or Unlock where this account may; none for a thread that isn't
+/// locked.
+pub fn thread_notice<'a>(ctx: crate::ctx::Ctx<'a>, room: &str) -> Option<Element<'a, Message>> {
+    use backcord_core::application::MenuChoice;
+    let (words, choice) = thread_words(ctx, room)?;
+    let theme = ctx.look.theme;
+    let mut line = row![
+        ctx.look.glyph(Icon::Lock, 16, theme.muted),
+        text(words)
+            .size(14)
+            .color(theme.secondary)
+            .width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if let Some(choice) = choice {
+        let label = if matches!(choice, MenuChoice::OpenThread(_)) {
+            backcord_iced_kit::i18n::tr("Open")
+        } else {
+            backcord_iced_kit::i18n::tr("Unlock")
+        };
+        line = line.push(
+            controls::action(
+                theme,
+                label,
+                controls::Kind::Primary,
+                Some(Message::Write(Event::ChangeThread(room.to_owned(), choice))),
+            )
+            .small(),
+        );
+    }
+    let ground = theme.panel;
+    Some(
+        container(line)
+            .padding([8, 12])
+            .width(Length::Fill)
+            .style(move |_| rounded(ground, corners([10.0, 10.0, 0.0, 0.0])))
+            .into(),
+    )
 }
 
 /// A message request's answer.

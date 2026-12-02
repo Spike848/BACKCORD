@@ -181,6 +181,14 @@ pub enum MenuChoice {
     /// Join a Discord thread this account isn't in, or leave one it is.
     JoinThread,
     LeaveThread,
+    /// Close a Discord thread or open it again, lock it or unlock it, as a
+    /// moderator may, and its owner close and open it while it isn't
+    /// locked; `true` for a forum post, which Discord's menu names so. See
+    /// `places.rs`.
+    CloseThread(bool),
+    OpenThread(bool),
+    LockThread(bool),
+    UnlockThread(bool),
     /// Change this account's nickname in a Discord server, through a
     /// member's nickname dialog.
     EditServerProfile,

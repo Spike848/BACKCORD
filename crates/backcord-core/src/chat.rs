@@ -820,6 +820,8 @@ pub enum Permission {
     CreatePrivateThreads,
     /// Remove others' reactions, among more.
     ManageMessages,
+    /// Pin messages and unpin them.
+    PinMessages,
     /// Post polls, besides sending messages.
     SendPolls,
     /// Manage threads and forum posts, and give posts a forum's moderated
@@ -4084,6 +4086,15 @@ pub enum DiscordCommand {
         room: String,
         join: bool,
         location: &'static str,
+    },
+    /// Close a Discord thread or forum post, by room id, or open it again
+    /// (`archived`); lock or unlock it (`locked`); a field left `None`
+    /// stays. Snapshots show it once Discord confirms it, and a failure
+    /// comes back as [`Event::Error`].
+    ThreadState {
+        room: String,
+        archived: Option<bool>,
+        locked: Option<bool>,
     },
     /// Move a Discord server's channels and categories, by the server's id,
     /// as dragging them in its channel list does, locking the permissions

@@ -121,7 +121,11 @@ fn choice_fold(choice: MenuChoice, kind: &str) -> Fold {
         | C::DeleteDmFolder
         | C::FolderColour
         | C::ServerNickname
-        | C::Roles => Fold::Manage,
+        | C::Roles
+        | C::CloseThread(_)
+        | C::OpenThread(_)
+        | C::LockThread(_)
+        | C::UnlockThread(_) => Fold::Manage,
         C::InviteToServer
         | C::AddToGroup
         | C::AddNote

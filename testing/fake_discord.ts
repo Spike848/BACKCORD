@@ -457,7 +457,9 @@
 // lists each request's method and `location`. PATCH
 // /channels/{id}/thread-members/@me/settings changes Alice's flags and mute
 // in a thread she's in, with THREAD_MEMBER_UPDATE; GET
-// /_control/thread-settings lists each body.
+// /_control/thread-settings lists each body. PATCH /channels/{id} of a
+// thread with `archived` and `locked` closes, opens, locks or unlocks it,
+// with THREAD_UPDATE; GET /_control/thread-states lists each body.
 // #ideas is a forum, whose posts are threads with tags: Bob's welcome,
 // pinned; Carol's dark theme idea, which Alice is in, with reactions and
 // replies; Dave's crash report, with a screenshot; Bob's newest, which Alice
@@ -2326,6 +2328,9 @@ const forumTagEdits: unknown[] = [];
 /** Each change Alice made to her settings in a thread, as GET
  *  /_control/thread-settings lists them: the thread and the body sent. */
 const threadSettings: Record<string, unknown>[] = [];
+/** Each PATCH /channels/{id} of a thread's `archived` and `locked`, as GET
+ *  /_control/thread-states lists them: the thread and the body sent. */
+const threadStates: Record<string, unknown>[] = [];
 /** Each thread Alice started: the channel, the message, if any, and the body
  *  she sent, as GET /_control/thread-creates lists them. */
 const threadCreates: Record<string, unknown>[] = [];
@@ -9238,6 +9243,19 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   if (method === "GET" && (m = path.match(/^\/channels\/(\d+)$/)) && threads.has(m[1]!)) {
     return json(wireThread(threads.get(m[1]!)!));
   }
+  // Closing, opening, locking and unlocking a thread, as its menu does.
+  if (method === "PATCH" && (m = path.match(/^\/channels\/(\d+)$/)) && threads.has(m[1]!)) {
+    const thread = threads.get(m[1]!)!;
+    const body = (await req.json().catch(() => ({}))) as { archived?: boolean; locked?: boolean };
+    threadStates.push({ thread: thread.id, ...body });
+    if (typeof body.locked === "boolean") thread.locked = body.locked;
+    if (typeof body.archived === "boolean" && body.archived !== thread.archived) {
+      thread.archived = body.archived;
+      thread.archiveChanged = Date.now();
+    }
+    dispatch("THREAD_UPDATE", wireThread(thread));
+    return json(wireThread(thread));
+  }
   const envServer = (m = path.match(/^\/channels\/(\d+)$/)) ? world?.channelGuild.get(m[1]!) : undefined;
   if (method === "GET" && envServer) return json(envGuild(envServer).channels.find((channel) => channel.id === m![1]));
   // A channel's overwrites, one at a time, as Channel Permissions saves them.
@@ -11899,6 +11917,9 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/thread-settings") {
       return Response.json(threadSettings);
+    }
+    if (req.method === "GET" && path === "/_control/thread-states") {
+      return Response.json(threadStates);
     }
     if (req.method === "GET" && path === "/_control/forum-tags") {
       return Response.json(forumTagEdits);

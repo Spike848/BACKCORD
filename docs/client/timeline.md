@@ -17,7 +17,9 @@ own line breaks, mentions and links, until Escape, a click outside or
 another room; the core says which is open, and the
 window keeps only the rows it built while one shows. Pinned Messages lists
 the conversation's pins as found cards (`found::Found`), a click or Jump
-showing one, or says why it can't. Threads lists a channel's threads as
+showing one, or says why it can't; where the core says this account may
+unpin (`Application::unpins`), an X beside Jump asks first in
+`dialogs::ask_view` (Unpin Message), or with Shift unpins at once. Threads lists a channel's threads as
 Discord's list does: the joined, other active and older ones under their
 headings, older ones loading as a scroll nears the end, Enter in its
 search finding threads by name, Create starting one, and a thread clicked

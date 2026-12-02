@@ -970,7 +970,15 @@ fn aside_composer<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a,
             .aside_can_attach()
             .then_some(Message::Thread(Event::Attach)),
     );
-    composer.view(ctx)
+    // Discord's notice over a locked thread's composer, level with it.
+    match crate::composer::thread_notice(ctx, &aside.room) {
+        Some(notice) => column![
+            container(notice).padding(Padding::ZERO.left(12).right(12)),
+            composer.view(ctx),
+        ]
+        .into(),
+        None => composer.view(ctx),
+    }
 }
 
 /// Discord's New Thread form, beside the channel.

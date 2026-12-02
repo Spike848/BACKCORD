@@ -5724,6 +5724,26 @@ impl Discord {
         self.api.thread_member(thread, join, location).await
     }
 
+    /// Closes a thread or forum post, or opens it again, with `archived`;
+    /// locks or unlocks it with `locked`; as Discord's client does from its
+    /// menu: `PATCH /channels/{id}` with those fields alone. Snapshots show
+    /// it once Discord's THREAD_UPDATE comes.
+    pub async fn set_thread_state(
+        &self,
+        thread: &str,
+        archived: Option<bool>,
+        locked: Option<bool>,
+    ) -> Result<()> {
+        let mut body = serde_json::Map::new();
+        if let Some(archived) = archived {
+            body.insert("archived".into(), archived.into());
+        }
+        if let Some(locked) = locked {
+            body.insert("locked".into(), locked.into());
+        }
+        self.api.edit_channel(thread, &Value::Object(body)).await
+    }
+
     /// Changes this account's notifications in a thread it's in: its mute,
     /// or which of its messages notify. Snapshots show it once Discord's
     /// THREAD_MEMBER_UPDATE comes.

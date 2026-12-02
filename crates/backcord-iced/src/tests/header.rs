@@ -57,6 +57,44 @@ fn pinned_messages_show_under_their_button_and_a_click_jumps_and_closes_them() {
 }
 
 #[test]
+fn a_pins_x_asks_before_unpinning_it_and_shift_skips_the_question() {
+    use crate::header_popovers::Event;
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        let room = state.selected.clone().expect("an open room");
+        state.pins = Some(Pins {
+            room,
+            messages: Some(Ok(vec![
+                said("p0", "Pinned rules of the place"),
+                said("p1", "Pinned plans for Friday"),
+            ])),
+        });
+    });
+    assert!(app.client.app.unpins("p0"), "its card has the X");
+    let _ = app.update(Message::Popover(Event::Unpin("p0".into())));
+    assert!(app.client.state().asked.is_some(), "asked first");
+    assert!(shows(
+        &app,
+        "You sure you want to remove this pinned message?"
+    ));
+    assert!(shows(
+        &app,
+        "You can hold down shift when clicking unpin message to bypass this confirmation entirely."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Remove it please!").expect("the answer");
+    });
+    assert!(app.client.state().asked.is_none());
+    assert!(!shows(&app, "Pinned rules of the place"), "unpinned");
+    assert!(shows(&app, "Pinned plans for Friday"));
+    // With Shift it goes at once.
+    app.modifiers = keyboard::Modifiers::SHIFT;
+    let _ = app.update(Message::Popover(Event::Unpin("p1".into())));
+    assert!(app.client.state().asked.is_none());
+    assert!(!shows(&app, "Pinned plans for Friday"));
+}
+
+#[test]
 fn no_pins_says_so_and_escape_closes_them() {
     let (mut app, _folder) = preview();
     change(&mut app, |state| {

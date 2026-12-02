@@ -400,3 +400,205 @@ fn without_manage_messages_only_ones_own_embeds_go() {
         .is_empty()
     );
 }
+
+#[test]
+fn a_pinned_message_unpins_from_the_pins_once_asked_with_pin_messages() {
+    use crate::application::{MessageAsk, Pins};
+    let room = "discord:10:11";
+    let pins = |app: &mut Application| {
+        app.dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+        app.dispatch(Action::SelectRoom(room.into()));
+        app.state.pins = Some(Pins {
+            room: room.into(),
+            messages: Some(Ok(vec![message("d:7", false), message("d:8", false)])),
+        });
+    };
+    let ask = |app: &mut Application, item: &str| {
+        app.dispatch(Action::AskAboutMessage {
+            item: item.into(),
+            ask: MessageAsk::Unpin,
+        })
+    };
+    let mut app = granting(0);
+    pins(&mut app);
+    assert!(!app.unpins("d:7"), "without Pin Messages");
+    ask(&mut app, "d:7");
+    assert!(app.state.asked.is_none());
+    let mut app = granting(permission::PIN_MESSAGES);
+    pins(&mut app);
+    assert!(app.unpins("d:7") && !app.unpins("d:9"), "only those listed");
+    assert!(ask(&mut app, "d:7").is_empty());
+    assert!(app.state.asked.is_some(), "asked first");
+    assert!(matches!(
+        app.dispatch(Action::AnswerAboutMessage(true)).as_slice(),
+        [Effect::Backend(Command::Pin { room: unpinned, item, pinned: false })]
+            if item == "d:7" && unpinned == room
+    ));
+    let listed = |app: &Application| -> Vec<String> {
+        match &app.state.pins.as_ref().unwrap().messages {
+            Some(Ok(pinned)) => pinned.iter().map(|message| message.item.clone()).collect(),
+            _ => vec![],
+        }
+    };
+    assert_eq!(listed(&app), ["d:8"], "gone from the list at once");
+    // Shift on the X unpins without asking.
+    assert!(matches!(
+        app.dispatch(Action::ActOnMessage {
+            item: "d:8".into(),
+            ask: MessageAsk::Unpin,
+        })
+        .as_slice(),
+        [Effect::Backend(Command::Pin { item, pinned: false, .. })] if item == "d:8"
+    ));
+    assert!(listed(&app).is_empty());
+}
+
+/// `granting(bits)` with #general's thread "Plans", which `owner` started,
+/// and #ideas, a forum, with its post "Welcome", both open and unlocked.
+fn with_threads(bits: u64, owner: &str) -> Application {
+    let mut app = granting(bits);
+    change_server(&mut app, |server| {
+        server.put_channel(&serde_json::json!({
+            "id": "15", "type": 15, "name": "ideas", "position": 4, "parent_id": "4"}));
+        for (id, parent, name) in [("50", "11", "Plans"), ("51", "15", "Welcome")] {
+            server.put_channel(&serde_json::json!({
+                "id": id, "type": 11, "name": name, "parent_id": parent, "guild_id": "10",
+                "owner_id": owner, "member": {"id": id, "user_id": "1", "flags": 1},
+                "thread_metadata": {"archived": false, "locked": false}}));
+        }
+    });
+    // Open, as a closed thread must be to list.
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    snapshot.viewing = vec!["50".into()];
+    app.apply(discord_event(snapshot));
+    app
+}
+
+/// Changes a thread of `with_threads`, as Discord's THREAD_UPDATE does.
+fn thread_now(app: &mut Application, id: &str, archived: bool, locked: bool) {
+    change_server(app, |server| {
+        let thread = server.thread_mut(id).unwrap();
+        thread.archived = archived;
+        thread.locked = locked;
+    });
+}
+
+fn thread_choices(app: &Application, room: &str) -> Vec<MenuChoice> {
+    app.menu_choices(room)
+        .into_iter()
+        .filter(|choice| {
+            matches!(
+                choice,
+                MenuChoice::CloseThread(_)
+                    | MenuChoice::OpenThread(_)
+                    | MenuChoice::LockThread(_)
+                    | MenuChoice::UnlockThread(_)
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_moderator_closes_and_locks_threads_and_posts_from_their_menu() {
+    let mut app = with_threads(permission::MANAGE_THREADS, "2");
+    let plans = "discord:10:50";
+    assert_eq!(
+        thread_choices(&app, plans),
+        [
+            MenuChoice::CloseThread(false),
+            MenuChoice::LockThread(false)
+        ]
+    );
+    // A forum's post says so.
+    assert_eq!(
+        thread_choices(&app, "discord:10:51"),
+        [MenuChoice::CloseThread(true), MenuChoice::LockThread(true)]
+    );
+    // Before its link, as in Discord's menu.
+    let choices = app.menu_choices(plans);
+    let at = |wanted: MenuChoice| choices.iter().position(|choice| *choice == wanted);
+    assert!(at(MenuChoice::LockThread(false)) < at(MenuChoice::CopyLink));
+    let change = |app: &mut Application, choice| {
+        app.dispatch(Action::ChangeThread {
+            room: plans.into(),
+            choice,
+        })
+    };
+    let sent = |effects: &[Effect]| match effects {
+        [
+            Effect::Backend(Command::Discord(DiscordCommand::ThreadState {
+                room,
+                archived,
+                locked,
+            })),
+        ] if room == plans => Some((*archived, *locked)),
+        _ => None,
+    };
+    assert_eq!(
+        sent(&change(&mut app, MenuChoice::LockThread(false))),
+        Some((None, Some(true)))
+    );
+    assert_eq!(
+        sent(&change(&mut app, MenuChoice::CloseThread(false))),
+        Some((Some(true), None))
+    );
+    assert!(
+        change(&mut app, MenuChoice::OpenThread(false)).is_empty(),
+        "not offered while it's open"
+    );
+    // Locked, then closed and locked: it opens, and unlocking a closed one
+    // opens it too, as Discord changes a closed thread only so.
+    thread_now(&mut app, "50", false, true);
+    assert_eq!(
+        thread_choices(&app, plans),
+        [
+            MenuChoice::CloseThread(false),
+            MenuChoice::UnlockThread(false)
+        ]
+    );
+    thread_now(&mut app, "50", true, true);
+    assert_eq!(
+        thread_choices(&app, plans),
+        [
+            MenuChoice::OpenThread(false),
+            MenuChoice::UnlockThread(false)
+        ]
+    );
+    assert_eq!(
+        sent(&change(&mut app, MenuChoice::OpenThread(false))),
+        Some((Some(false), None))
+    );
+    assert_eq!(
+        sent(&change(&mut app, MenuChoice::UnlockThread(false))),
+        Some((Some(false), Some(false)))
+    );
+    let status = app.thread_status(plans).unwrap();
+    assert!(status.archived && status.locked && status.manages && !status.post);
+}
+
+#[test]
+fn a_threads_owner_closes_and_opens_it_while_it_isnt_locked() {
+    let mut app = with_threads(0, "1");
+    let plans = "discord:10:50";
+    assert_eq!(
+        thread_choices(&app, plans),
+        [MenuChoice::CloseThread(false)]
+    );
+    thread_now(&mut app, "50", true, false);
+    assert_eq!(thread_choices(&app, plans), [MenuChoice::OpenThread(false)]);
+    thread_now(&mut app, "50", true, true);
+    assert!(
+        thread_choices(&app, plans).is_empty(),
+        "locked by a moderator"
+    );
+    assert!(
+        app.dispatch(Action::ChangeThread {
+            room: plans.into(),
+            choice: MenuChoice::OpenThread(false),
+        })
+        .is_empty()
+    );
+    // Someone else's thread offers neither.
+    let app = with_threads(0, "2");
+    assert!(thread_choices(&app, plans).is_empty());
+}

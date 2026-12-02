@@ -45,6 +45,59 @@ async fn joins_and_leaves_threads_as_discords_client_does() {
     );
 }
 
+/// Locking a thread, closing it, then opening and unlocking it at once, as
+/// Discord's client does from the thread's menu.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn closes_and_locks_threads_as_discords_client_does() {
+    let fixture = Fixture::start("closes_and_locks_threads_as_discords_client_does").await;
+    let discord = &fixture.discord;
+    let server = fixture.server;
+    let plans = |snapshot: &Snapshot| {
+        snapshot.servers[0]
+            .threads
+            .iter()
+            .find(|thread| thread.name == "Plans")
+            .and_then(|thread| {
+                let details = thread.thread.as_deref()?;
+                Some((thread.id.clone(), details.archived, details.locked))
+            })
+    };
+    let (id, archived, locked) =
+        plans(&*snapshot_where(discord, |snapshot| plans(snapshot).is_some()).await).unwrap();
+    assert!(!archived && !locked);
+    discord
+        .set_thread_state(&id, None, Some(true))
+        .await
+        .unwrap();
+    snapshot_where(discord, |snapshot| {
+        plans(snapshot).is_some_and(|(_, archived, locked)| !archived && locked)
+    })
+    .await;
+    discord
+        .set_thread_state(&id, Some(true), None)
+        .await
+        .unwrap();
+    snapshot_where(discord, |snapshot| {
+        plans(snapshot).is_some_and(|(_, archived, locked)| archived && locked)
+    })
+    .await;
+    discord
+        .set_thread_state(&id, Some(false), Some(false))
+        .await
+        .unwrap();
+    snapshot_where(discord, |snapshot| {
+        plans(snapshot).is_some_and(|(_, archived, locked)| !archived && !locked)
+    })
+    .await;
+    assert_eq!(
+        self::control(server, "GET", "/_control/thread-states", ""),
+        format!(
+            r#"[{{"thread":"{id}","locked":true}},{{"thread":"{id}","archived":true}},{{"thread":"{id}","archived":false,"locked":false}}]"#
+        )
+    );
+}
+
 /// Changing this account's notifications in a thread it's in, as Discord's
 /// client does from the thread's menu: a level of its own, then a mute.
 #[tokio::test(flavor = "multi_thread")]
