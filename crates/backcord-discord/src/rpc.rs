@@ -1,8 +1,10 @@
 //! Discord RPC over IPC, for games and tools using discord-rpc/arRPC: a
 //! Unix socket on Linux, a named pipe (`\\.\pipe\discord-ipc-N`) on Windows.
 //! Protocol: https://docs.discord.food/topics/rpc#ipc-transport.
-//! Only local Rich Presence is exposed; account/voice control needs OAuth2
-//! and is deliberately unsupported here.
+//! Beside it, a WebSocket server on 127.0.0.1, the first free port of 6463
+//! to 6472, for discord.com's "Open in app" and the sites an application
+//! names. Rich Presence and its invites need nothing more; voice control
+//! needs an OAuth2 token the person authorized (`session.rs`).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -29,8 +31,12 @@ use tokio::{
 
 use crate::{
     api::Api,
-    service::{Snapshot, Status},
+    service::{RpcBridge, Snapshot, Status},
 };
+
+mod session;
+mod voice;
+mod web;
 
 const MAX_PACKET: usize = 64 * 1024;
 /// The most image addresses a client's images are kept for: a music player
@@ -42,6 +48,7 @@ const WAIT: Duration = Duration::from_secs(15);
 pub(crate) fn start(
     api: Arc<Api>,
     snapshots: watch::Receiver<Arc<Snapshot>>,
+    bridge: Arc<RpcBridge>,
 ) -> watch::Receiver<Option<Arc<Value>>> {
     let (activity, receiver) = watch::channel(None);
     tokio::spawn(async move {
@@ -64,13 +71,14 @@ pub(crate) fn start(
                     tracing::info!(pipe = %pipe.name, "Discord RPC listening");
                 })
             };
-            match bound {
-                Ok(listener) => {
-                    serve(listener, api, snapshots, &activity).await;
-                    activity.send_replace(None);
-                    return;
-                }
-                Err(error) => tracing::warn!(%error, "Discord RPC unavailable"),
+            let bound = bound
+                .inspect_err(|error| tracing::warn!(%error, "Discord IPC RPC unavailable"))
+                .ok();
+            let web = web::Web::bind().await;
+            if bound.is_some() || web.is_some() {
+                serve(bound, web, api, snapshots, bridge, &activity).await;
+                activity.send_replace(None);
+                return;
             }
         }
         // Keep the sender alive without work until the service drops its
@@ -270,13 +278,39 @@ impl Drop for Socket {
     }
 }
 
-async fn serve<L: Listener>(
-    mut listener: L,
+/// What each client's connection shares.
+#[derive(Clone)]
+struct Shared {
     api: Arc<Api>,
     snapshots: watch::Receiver<Arc<Snapshot>>,
+    bridge: Arc<RpcBridge>,
+    /// Each client's activity, as it sets it: none clears it.
+    updates: mpsc::Sender<(u64, Option<Arc<Value>>)>,
+}
+
+/// Takes the next client of a listener, waiting forever without one.
+async fn accept<L: Listener>(listener: &mut Option<L>) -> L::Stream {
+    match listener {
+        Some(listener) => listener.accept().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn serve<L: Listener>(
+    mut listener: Option<L>,
+    mut web: Option<web::Web>,
+    api: Arc<Api>,
+    snapshots: watch::Receiver<Arc<Snapshot>>,
+    bridge: Arc<RpcBridge>,
     activity: &watch::Sender<Option<Arc<Value>>>,
 ) {
     let (updates, mut incoming) = mpsc::channel(MAX_CLIENTS);
+    let context = Shared {
+        api,
+        snapshots,
+        bridge,
+        updates,
+    };
     let mut clients = JoinSet::new();
     let mut connected = HashSet::new();
     let mut next = 0_u64;
@@ -285,16 +319,27 @@ async fn serve<L: Listener>(
         let removed = tokio::select! {
             biased;
             () = activity.closed() => break,
-            stream = listener.accept(), if clients.len() < MAX_CLIENTS => {
+            stream = accept(&mut listener), if clients.len() < MAX_CLIENTS => {
                 next += 1;
                 let id = next;
                 connected.insert(id);
-                let api = api.clone();
-                let snapshots = snapshots.clone();
-                let updates = updates.clone();
+                let context = context.clone();
                 clients.spawn(async move {
-                    if let Err(error) = connection(stream, api, snapshots, updates, id).await {
+                    if let Err(error) = connection(stream, context, id).await {
                         tracing::debug!(%error, "Discord RPC client ended");
+                    }
+                    id
+                });
+                continue;
+            }
+            (stream, port) = web::accept(&mut web), if clients.len() < MAX_CLIENTS => {
+                next += 1;
+                let id = next;
+                connected.insert(id);
+                let context = context.clone();
+                clients.spawn(async move {
+                    if let Err(error) = web::connection(stream, port, context, id).await {
+                        tracing::debug!(%error, "Discord RPC WebSocket client ended");
                     }
                     id
                 });
@@ -350,23 +395,81 @@ async fn write(stream: &mut (impl AsyncWrite + Unpin), opcode: u32, payload: &[u
     Ok(())
 }
 
-async fn send(stream: &mut (impl AsyncWrite + Unpin), value: Value) -> Result<()> {
-    write(stream, 1, &serde_json::to_vec(&value)?).await
+/// What a client sent next.
+enum Incoming {
+    /// A command's JSON.
+    Command(Vec<u8>),
+    /// IPC's PING, to answer with its payload.
+    Ping(Vec<u8>),
+    /// IPC's PONG, which needs nothing.
+    Nothing,
+    Closed,
+}
+
+/// How a client's commands come and their answers go: IPC's frames or
+/// WebSocket's messages.
+trait Transport: Send {
+    /// Cancel-safe: the session waits for other things beside it.
+    fn next(&mut self) -> impl Future<Output = Result<Incoming>> + Send;
+    fn send(&mut self, value: &Value) -> impl Future<Output = Result<()>> + Send;
+    fn pong(&mut self, payload: &[u8]) -> impl Future<Output = Result<()>> + Send;
+}
+
+/// An IPC client: its frames come through a reader of their own, so
+/// waiting for one can stop without losing half of it.
+struct Ipc<W> {
+    frames: mpsc::Receiver<Result<(u32, Vec<u8>)>>,
+    writer: W,
+}
+
+impl<W: AsyncWrite + Unpin + Send> Transport for Ipc<W> {
+    async fn next(&mut self) -> Result<Incoming> {
+        let (opcode, payload) = self.frames.recv().await.context("RPC client ended")??;
+        Ok(match opcode {
+            1 => Incoming::Command(payload),
+            2 => Incoming::Closed,
+            3 => Incoming::Ping(payload),
+            4 => Incoming::Nothing,
+            _ => bail!("invalid RPC opcode"),
+        })
+    }
+
+    async fn send(&mut self, value: &Value) -> Result<()> {
+        write(&mut self.writer, 1, &serde_json::to_vec(value)?).await
+    }
+
+    async fn pong(&mut self, payload: &[u8]) -> Result<()> {
+        write(&mut self.writer, 4, payload).await
+    }
+}
+
+/// The application a client names, by its name, once Discord is online.
+async fn application(context: &Shared, client: &str) -> Result<Value> {
+    // A game that retries while Discord is offline must not cost an API call each time.
+    ensure!(
+        context.snapshots.borrow().status == Status::Online,
+        "Discord is not connected"
+    );
+    let application = tokio::time::timeout(WAIT, context.api.rpc_application(client)).await??;
+    ensure!(
+        application["name"].is_string(),
+        "RPC application has no name"
+    );
+    Ok(application)
 }
 
 async fn connection(
-    mut stream: impl AsyncRead + AsyncWrite + Unpin,
-    api: Arc<Api>,
-    snapshots: watch::Receiver<Arc<Snapshot>>,
-    updates: mpsc::Sender<(u64, Option<Arc<Value>>)>,
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    context: Shared,
     id: u64,
 ) -> Result<()> {
-    let (opcode, payload) = tokio::time::timeout(WAIT, read(&mut stream)).await??;
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let (opcode, payload) = tokio::time::timeout(WAIT, read(&mut reader)).await??;
     let handshake: Value = serde_json::from_slice(&payload)?;
     let client = handshake["client_id"].as_str().unwrap_or_default();
     if opcode != 0 || handshake["v"] != 1 || !snowflake(client) {
         write(
-            &mut stream,
+            &mut writer,
             2,
             br#"{"code":4000,"message":"Invalid RPC handshake"}"#,
         )
@@ -377,115 +480,29 @@ async fn connection(
     // A connected, idle game must not retain its handshake JSON/packet buffer.
     drop(handshake);
     drop(payload);
-    // A game that retries while Discord is offline must not cost an API call each time.
-    ensure!(
-        snapshots.borrow().status == Status::Online,
-        "Discord is not connected"
-    );
-    let application = tokio::time::timeout(WAIT, api.rpc_application(&client)).await??;
-    let name = application["name"]
+    let name = application(&context, &client).await?["name"]
         .as_str()
-        .context("RPC application has no name")?
+        .unwrap_or_default()
         .to_owned();
-    drop(application);
-    let user = {
-        let snapshot = snapshots.borrow();
-        ensure!(
-            snapshot.status == Status::Online,
-            "Discord is not connected"
-        );
-        json!({"id": snapshot.user_id, "username": snapshot.account.as_ref().map(|a| a.name.as_str()),
-            "discriminator": "0", "avatar": null, "bot": false})
+    // The reader ends with the connection, which owns it.
+    let mut reading = JoinSet::new();
+    let (frames, received) = mpsc::channel(4);
+    reading.spawn(async move {
+        loop {
+            let frame = read(&mut reader).await;
+            let ended = frame.is_err();
+            if frames.send(frame).await.is_err() || ended {
+                return;
+            }
+        }
+    });
+    let transport = Ipc {
+        frames: received,
+        writer,
     };
-    send(&mut stream, json!({"cmd":"DISPATCH", "evt":"READY", "nonce":null,
-        "data":{"v":1,"config":{"cdn_host":"cdn.discordapp.com","api_endpoint":"//discord.com/api","environment":"production"},"user":user}})).await?;
-    let mut assets = None;
-    let mut images = Assets::new();
-    loop {
-        let (opcode, payload) = read(&mut stream).await?;
-        match opcode {
-            2 => return Ok(()),
-            3 => {
-                write(&mut stream, 4, &payload).await?;
-                continue;
-            }
-            4 => continue,
-            1 => {}
-            _ => bail!("invalid RPC opcode"),
-        }
-        let packet: Value = serde_json::from_slice(&payload)?;
-        drop(payload);
-        let cmd = packet["cmd"].as_str().unwrap_or_default();
-        let nonce = &packet["nonce"];
-        if cmd != "SET_ACTIVITY" {
-            send(
-                &mut stream,
-                json!({"cmd":cmd,"nonce":nonce,"evt":"ERROR",
-                "data":{"code":4002,"message":"Only SET_ACTIVITY is supported"}}),
-            )
-            .await?;
-            continue;
-        }
-        let result = async {
-            let args = &packet["args"];
-            ensure!(
-                args["pid"].as_u64().is_some_and(|pid| pid > 0),
-                "pid must be a positive integer"
-            );
-            ensure!(
-                args.get("activity").is_some(),
-                "activity is required (null clears it)"
-            );
-            if args["activity"].is_null() {
-                return Ok(None);
-            }
-            let pictures = &args["activity"]["assets"];
-            let (addresses, keys): (Vec<&str>, Vec<&str>) = ["large_image", "small_image"]
-                .iter()
-                .filter_map(|key| pictures[key].as_str())
-                .partition(|image| web_address(image, 512));
-            let addresses: Vec<&str> = addresses
-                .into_iter()
-                .filter(|address| !images.contains_key(*address))
-                .collect();
-            if assets.is_none() && !keys.is_empty() {
-                let response = tokio::time::timeout(WAIT, api.rpc_assets(&client)).await??;
-                assets = Some(asset_lookup(&response)?);
-            }
-            if !addresses.is_empty() {
-                // As the desktop client does, Discord's media proxy takes them.
-                let response =
-                    tokio::time::timeout(WAIT, api.rpc_external_assets(&client, &addresses))
-                        .await??;
-                if images.len() + addresses.len() > KEPT_IMAGES {
-                    images.clear();
-                }
-                images.extend(external_lookup(&response)?);
-            }
-            normalize(&args["activity"], &client, &name, assets.as_ref(), &images)
-                .map(|value| Some(Arc::new(value)))
-        }
-        .await;
-        match result {
-            Ok(value) => {
-                // Bound queued updates even when games publish very frequently.
-                updates.send((id, value.clone())).await?;
-                send(
-                    &mut stream,
-                    json!({"cmd":cmd,"nonce":nonce,"evt":null,"data":value}),
-                )
-                .await?;
-            }
-            Err(error) => {
-                send(
-                    &mut stream,
-                    json!({"cmd":cmd,"nonce":nonce,"evt":"ERROR",
-                    "data":{"code":4000,"message":error.to_string()}}),
-                )
-                .await?;
-            }
-        }
-    }
+    session::Session::new(context, id, session::Access::App, Some(client), name)
+        .run(transport)
+        .await
 }
 
 fn snowflake(value: &str) -> bool {
@@ -683,6 +700,14 @@ fn normalize(
         }
         output["buttons"] = json!(labels);
         output["metadata"] = json!({"button_urls":urls});
+    }
+    // As Discord's client marks them: a match, and a game others may join
+    // or watch.
+    let flags = u64::from(output["instance"] == true)
+        | (u64::from(output["secrets"]["join"].is_string()) << 1)
+        | (u64::from(output["secrets"]["spectate"].is_string()) << 2);
+    if flags != 0 {
+        output["flags"] = json!(flags);
     }
     // Leave room for a custom status and the rest of the Gateway envelope.
     ensure!(

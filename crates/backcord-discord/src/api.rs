@@ -441,6 +441,16 @@ impl Api {
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        let request = self.unsigned(method, path);
+        let token = self.token();
+        if token.is_empty() {
+            return request;
+        }
+        request.header(header::AUTHORIZATION, token.as_str())
+    }
+
+    /// A request as [`Self::request`] makes it, without the account's token.
+    fn unsigned(&self, method: Method, path: &str) -> RequestBuilder {
         // Only the API gets the client's description, as in the web client;
         // it changes through a run, so each request makes it again. The
         // web client sends its language and time zone with every request
@@ -456,15 +466,10 @@ impl Api {
             None => request,
         };
         // A request sent again once confirmed carries what confirmed it.
-        let request = match mfa::token() {
+        match mfa::token() {
             Some(confirmed) => request.header("X-Discord-MFA-Authorization", confirmed),
             None => request,
-        };
-        let token = self.token();
-        if token.is_empty() {
-            return request;
         }
-        request.header(header::AUTHORIZATION, token.as_str())
     }
 
     fn token(&self) -> std::sync::RwLockReadGuard<'_, String> {
@@ -978,6 +983,47 @@ impl Api {
     pub(crate) async fn rpc_application(&self, id: &str) -> Result<Value> {
         let path = format!("/oauth2/applications/{id}/rpc");
         self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// What an application's OAuth2 access token may do, and whose it is,
+    /// as an RPC client's AUTHENTICATE asks: `GET /oauth2/@me` with the
+    /// token instead of the account's.
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) async fn oauth_me(&self, access_token: &str) -> Result<Value> {
+        // Sent on its own: a 401 here refuses the application's token,
+        // never the account's login, which `execute` would stop on.
+        let response = self
+            .unsigned(Method::GET, "/oauth2/@me")
+            .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+            .send()
+            .await?;
+        let status = response.status();
+        let body = response.bytes().await?;
+        anyhow::ensure!(status.is_success(), "Discord refused the token: {status}");
+        serde_json::from_slice(&body).context("could not understand Discord's answer")
+    }
+
+    /// Invites someone to the game this session plays, in a DM, as Discord's
+    /// client sends a Rich Presence invite: an `activity` of type 1 (JOIN)
+    /// naming this gateway session and the game's party.
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) async fn send_activity_invite(
+        &self,
+        channel: &str,
+        application: &str,
+        session: &str,
+        party: Option<&str>,
+    ) -> Result<()> {
+        let path = format!("/channels/{}/messages", encode(channel));
+        let body = json!({
+            "content": "",
+            "tts": false,
+            "application_id": application,
+            "activity": {"type": 1, "session_id": session, "party_id": party},
+        });
+        self.json(with_json(self.request(Method::POST, &path), &body))
+            .await
+            .map(drop)
     }
 
     /// Discord's media proxy's names for images a game's Rich Presence gives

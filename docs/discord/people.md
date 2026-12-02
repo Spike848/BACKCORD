@@ -1422,8 +1422,9 @@ sandboxed game that can't see the runtime directory; BACKCORD doesn't change
 sandbox permissions or set up Wine's bridge.
 
 BACKCORD answers the handshake with READY, PING with PONG, and CLOSE and
-SET_ACTIVITY, where `activity: null` clears the activity; other commands get
-an error. As Discord's desktop client does when a game connects, it asks
+SET_ACTIVITY, where `activity: null` clears the activity; the commands
+under [Local RPC for sites and apps](#local-rpc-for-sites-and-apps) work too,
+and others get an error (4002). As Discord's desktop client does when a game connects, it asks
 `GET /oauth2/applications/{id}/rpc` for the application's name, and the
 first time the game names an image, `GET /oauth2/applications/{id}/assets`
 for its images' ids. Images given by https address go to
@@ -1439,6 +1440,79 @@ disconnects, the one before shows again, and once none is left, the game
 detection found. The activity lasts through reconnecting to the gateway and
 is never saved. Presence updates keep to Discord's limit, as every other
 presence change does.
+
+### Local RPC for sites and apps
+
+Beside the socket, BACKCORD serves RPC's WebSocket on 127.0.0.1, at the first
+free port from 6463 to 6472 (`rpc/web.rs`), as Discord's client does, while
+the socket runs. Only this computer's programs reach it. A WebSocket opens
+with `?v=1`, `encoding=json` if any, and an application's `client_id`;
+another version closes with 4004, another encoding with 4005.
+
+- **discord.com's pages.** A page of `discord.com`, `discordapp.com` or
+  one of their subdomains, over https, with no application (or one that
+  doesn't list it), may only open its links here: INVITE_BROWSER (looked up
+  with `GET /invites/{code}`, answered with `invite` and `code`),
+  GUILD_TEMPLATE_BROWSER (`GET /guilds/templates/{code}`, answered with
+  `guildTemplate` and `code`) and DEEP_LINK of type `CHANNEL` (a server's
+  channel, a DM, or a message in one). The window comes forward and opens
+  the link as one handed to a later start does, so "Open in app" on an
+  invite or template page lands in BACKCORD. Any other command from such a
+  page gets 4006, another deep link an error.
+- **Other pages and programs.** A connection without an application closes
+  with 4000, one whose application Discord doesn't know too. A page must be
+  one of the application's `rpc_origins` (from `GET
+  /oauth2/applications/{id}/rpc`), or it closes with 4001; a program, which
+  sends no origin, is taken as one on the socket.
+
+Every application, on the socket or the WebSocket, may also:
+
+- **AUTHORIZE**: the person decides. Its `scopes`, `response_type`,
+  `redirect_uri`, PKCE challenge, `state` and `nonce` become the query of
+  an authorization link, whose dialog opens with the window brought forward
+  ([Dialogs](../client/dialogs.md)); Authorize makes it with `POST
+  /oauth2/authorize` and the application gets the `code` in the address
+  Discord answers with. Closing the dialog, another authorization already
+  open, or Discord giving no code answers 5000. One application waits for
+  one authorization at a time.
+- **AUTHENTICATE** with the access token it traded the code for: BACKCORD
+  asks `GET /oauth2/@me` with that token, takes it only when it's this
+  application's and this account's (4009 otherwise; a refused token never
+  counts against the account's own login), and answers with what
+  Discord said plus the token. Its scopes then allow the voice commands:
+  - GET_SELECTED_VOICE_CHANNEL and GET_CHANNEL (`rpc` or
+    `rpc.voice.read`; GET_CHANNEL `rpc`): the channel as RPC describes it,
+    with who is in it from the gateway's voice states.
+  - SELECT_VOICE_CHANNEL (`rpc`): joins as the call button does, or leaves
+    with `channel_id: null`. While in another call it needs `force` (5003);
+    it answers once the gateway shows the account there, within `timeout`
+    seconds (10, at most 60), or with 5001.
+  - GET_VOICE_SETTINGS and SET_VOICE_SETTINGS (`rpc`, `rpc.voice.read` or
+    `rpc.voice.write`): only `mute` and `deaf`, which mute and deafen as
+    the call's buttons do; BACKCORD's devices, modes and processing stay
+    its own.
+  - SUBSCRIBE and UNSUBSCRIBE to VOICE_STATE_CREATE, _UPDATE and _DELETE and
+    SPEAKING_START and _STOP of a channel, VOICE_SETTINGS_UPDATE and
+    VOICE_CHANNEL_SELECT. Who speaks comes from the window's call, so only
+    in the account's own call; the rest from the gateway. Each tells only
+    what changed after subscribing.
+- **Rich Presence invites**: SUBSCRIBE to ACTIVITY_JOIN, ACTIVITY_SPECTATE
+  and ACTIVITY_JOIN_REQUEST. A message asking to join (`activity.type` 5)
+  that names the application, from someone else, reaches it as
+  ACTIVITY_JOIN_REQUEST with the user, channel and message, so the game can
+  ask its player. SEND_ACTIVITY_JOIN_INVITE opens the DM (`POST
+  /users/@me/channels`) and sends, as Discord's client does, a message with
+  `application_id` and `activity` of type 1 naming this gateway session
+  and the game's party; it needs the game's activity to have a join secret
+  (5006). CLOSE_ACTIVITY_JOIN_REQUEST is answered. SET_ACTIVITY marks the
+  activity's `flags` as Discord's client does: INSTANCE for `instance`,
+  JOIN and SPECTATE for those secrets. BACKCORD doesn't redeem invites for
+  its own player yet: ACTIVITY_JOIN never comes.
+
+The fake's fixture game lists `https://fixture.example` and takes the token
+`fake-rpc-token` at `GET /oauth2/@me`; tests set
+`BACKCORD_DISCORD_RPC_PORT` to a port of their own, and without it a test
+serves no WebSocket.
 
 ## Listening to Spotify
 

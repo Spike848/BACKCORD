@@ -5,7 +5,7 @@
 //! the account authorized it before.
 
 use super::*;
-use crate::chat::OAuthPreview;
+use crate::chat::{OAuthPreview, RpcAsk};
 
 /// The authorization dialog, while it's open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,6 +26,9 @@ pub struct OAuthDialog {
     /// and never opens it, as it opens no such link in a message.
     pub next: Option<String>,
     pub error: Option<String>,
+    /// The RPC program that asked for it, by its ask's id: it gets the code
+    /// instead of a page opening, and a refusal when the dialog closes.
+    pub rpc: Option<u64>,
 }
 
 impl Application {
@@ -35,17 +38,58 @@ impl Application {
         if !self.state.discord_online && !self.state.preview {
             return vec![];
         }
+        let mut effects = self.close_oauth();
         self.state.oauth = Some(OAuthDialog {
             query: Some(query.clone()),
             resolving: true,
             ..OAuthDialog::default()
         });
         if self.state.preview {
-            return vec![];
+            return effects;
         }
-        vec![Effect::Backend(Command::Discord(
+        effects.push(Effect::Backend(Command::Discord(
             DiscordCommand::ResolveOAuth { query },
-        ))]
+        )));
+        effects
+    }
+
+    /// Closes the dialog; an RPC program that asked for it hears no.
+    pub(super) fn close_oauth(&mut self) -> Vec<Effect> {
+        match self.state.oauth.take().and_then(|dialog| dialog.rpc) {
+            Some(id) => vec![rpc_answer(
+                id,
+                Err("User cancelled the authorization".into()),
+            )],
+            None => vec![],
+        }
+    }
+
+    /// What a program on this computer asks through Discord's local RPC
+    /// server. An authorization shows in the dialog of an authorization
+    /// link, which waits for the person: nothing is authorized unasked.
+    pub(super) fn rpc_ask(&mut self, ask: RpcAsk) -> Vec<Effect> {
+        match ask {
+            RpcAsk::OpenLink(link) => vec![Effect::ShowWindow(Some(link))],
+            RpcAsk::Authorize { id, query } => {
+                // One at a time: another program's waits for none.
+                if self.state.oauth.is_some() || !self.state.discord_online {
+                    return vec![rpc_answer(
+                        id,
+                        Err("Another authorization is open in BACKCORD".into()),
+                    )];
+                }
+                let mut effects = self.open_oauth_link(query);
+                if let Some(dialog) = self.state.oauth.as_mut() {
+                    dialog.rpc = Some(id);
+                }
+                effects.push(Effect::ShowWindow(None));
+                effects
+            }
+            RpcAsk::JoinVoice(room) => self.dispatch(Action::RequestJoinVoice(room)),
+            RpcAsk::LeaveVoice => self.dispatch(Action::Voice(voice::Command::Leave)),
+            RpcAsk::Mute(mute) => self.dispatch(Action::Voice(voice::Command::Mute(mute))),
+            RpcAsk::Deafen(deaf) => self.dispatch(Action::Voice(voice::Command::Deafen(deaf))),
+        }
     }
 
     pub(super) fn oauth_resolved(
@@ -154,6 +198,22 @@ impl Application {
             return vec![];
         };
         dialog.authorizing = false;
+        if let Some(id) = dialog.rpc {
+            // The program takes the code; Discord sends the person nowhere.
+            return match result {
+                Ok(url) => {
+                    self.state.oauth = None;
+                    vec![rpc_answer(
+                        id,
+                        code_of(&url).ok_or_else(|| "Discord gave no code".to_owned()),
+                    )]
+                }
+                Err(error) => {
+                    dialog.error = Some(error);
+                    vec![]
+                }
+            };
+        }
         match result {
             Ok(url) if on_discord(&url) => {
                 dialog.done = true;
@@ -178,6 +238,21 @@ impl Application {
             }
         }
     }
+}
+
+fn rpc_answer(id: u64, answer: Result<String, String>) -> Effect {
+    Effect::Backend(Command::Discord(DiscordCommand::RpcAnswer { id, answer }))
+}
+
+/// The authorization code in the address Discord sends the person to.
+#[cfg(feature = "discord")]
+fn code_of(url: &str) -> Option<String> {
+    backcord_discord::oauth::code(url)
+}
+
+#[cfg(not(feature = "discord"))]
+fn code_of(_url: &str) -> Option<String> {
+    None
 }
 
 /// Whether an address is a page on one of Discord's own web hosts.

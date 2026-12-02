@@ -139,4 +139,7 @@ it couldn't, and Close, or Cancel beside its main button.
   red what of it can take over the account or a server, what it asks
   for, the server it's added to (a list to choose from, or the one its
   link names), the address Discord sends on to with Copy where BACKCORD
-  won't open it, and Authorize.
+  won't open it, and Authorize. A program on this computer asking through
+  Discord's local RPC opens the same dialog, the window coming forward;
+  authorizing gives it the code and closes the dialog, and closing it tells
+  the program no ([Local RPC](../discord/people.md#local-rpc-for-sites-and-apps)).
