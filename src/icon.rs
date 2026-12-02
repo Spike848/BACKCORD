@@ -16,8 +16,7 @@ pub struct Rgba {
 }
 
 /// An SVG drawn `size` pixels across its wider side, with resvg: the
-/// window's icon on Linux.
-#[cfg(target_os = "linux")]
+/// window's icon on Linux, and the tray icon's badges.
 pub fn rasterize(svg: &[u8], size: u32) -> Option<Rgba> {
     use resvg::{tiny_skia, usvg};
     let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;

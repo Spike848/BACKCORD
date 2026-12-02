@@ -450,7 +450,7 @@ impl Hooks<Message> for Pulse {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
             state.began.get_or_insert(*now);
             state.now = Some(*now);
-            shell.request_redraw_at(*now + PULSE_FRAME);
+            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(PULSE_FRAME));
         }
         child.update(shell);
     }

@@ -103,8 +103,8 @@ impl Tray {
         self.platform.available()
     }
 
-    /// Shows the unread dot and the call's Disconnect, telling the tray only
-    /// when they change.
+    /// Shows the icon's badge and the call's Disconnect, telling the tray
+    /// only when they change.
     pub fn show(&self, shown: Shown) {
         if self.shown.replace(shown) != shown {
             self.platform.show(shown);
@@ -112,9 +112,57 @@ impl Tray {
     }
 }
 
-/// BACKCORD's logo (packaging/backcord-logo.png), `size` pixels square, with a
-/// red dot for unread messages cut into its corner.
-fn logo(size: u32, unread: bool) -> Option<crate::icon::Rgba> {
+/// What the icon's corner shows, as Discord's tray icons do: headphones
+/// struck through while deafened, else a microphone struck through while
+/// muted, else a dot while a mention or a DM waits unread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Badge {
+    None,
+    Unread,
+    Muted,
+    Deafened,
+}
+
+impl Badge {
+    /// Each, in the order the platforms keep their icons.
+    const ALL: [Self; 4] = [Self::None, Self::Unread, Self::Muted, Self::Deafened];
+
+    fn of(shown: Shown) -> Self {
+        if shown.deafened {
+            Self::Deafened
+        } else if shown.muted {
+            Self::Muted
+        } else if shown.unread {
+            Self::Unread
+        } else {
+            Self::None
+        }
+    }
+
+    /// Its place in [`Badge::ALL`].
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    /// What the tooltip adds.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only Linux's tooltip says more than BACKCORD")
+    )]
+    fn description(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Unread => "Unread messages",
+            Self::Muted => "Muted",
+            Self::Deafened => "Deafened",
+        }
+    }
+}
+
+/// BACKCORD's logo (packaging/backcord-logo.png), `size` pixels square, with
+/// its [`Badge`] cut into its corner: a red dot, or a red disc with a white
+/// microphone or headphones struck through.
+fn logo(size: u32, badge: Badge) -> Option<crate::icon::Rgba> {
     use std::sync::OnceLock;
     static SOURCE: OnceLock<Option<image::RgbaImage>> = OnceLock::new();
     let source = SOURCE
@@ -127,9 +175,25 @@ fn logo(size: u32, unread: bool) -> Option<crate::icon::Rgba> {
     let mut pixels =
         image::imageops::resize(source, size, size, image::imageops::FilterType::Lanczos3)
             .into_raw();
-    if unread {
+    let glyph = match badge {
+        Badge::None => None,
+        Badge::Unread => Some(None),
+        Badge::Muted => Some(Some(
+            include_str!("../crates/backcord-iced-kit/icons/discord/microphone-slash.svg")
+                .as_bytes(),
+        )),
+        Badge::Deafened => Some(Some(
+            include_str!("../crates/backcord-iced-kit/icons/discord/headphones-slash.svg")
+                .as_bytes(),
+        )),
+    };
+    if let Some(glyph) = glyph {
         let side = size as f32;
-        let (centre, ring, dot) = (0.74 * side, 0.21 * side, 0.15 * side);
+        // A struck-through glyph needs a larger disc than the dot to read.
+        let (centre, ring, dot) = match glyph {
+            None => (0.74 * side, 0.21 * side, 0.15 * side),
+            Some(_) => (0.7 * side, 0.34 * side, 0.29 * side),
+        };
         for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
             let x = (index as u32 % size) as f32 + 0.5;
             let y = (index as u32 / size) as f32 + 0.5;
@@ -147,6 +211,30 @@ fn logo(size: u32, unread: bool) -> Option<crate::icon::Rgba> {
                 }
             }
             pixel[3] = (out * 255.0).round() as u8;
+        }
+        if let Some(svg) = glyph {
+            // White, a little inside the disc, over its red.
+            let svg = String::from_utf8_lossy(svg).replace("#000", "#fff");
+            let across = (dot * 1.3).round().max(1.0) as u32;
+            if let Some(mark) = crate::icon::rasterize(svg.as_bytes(), across) {
+                let left = (centre - mark.width as f32 / 2.0).round().max(0.0) as u32;
+                let top = (centre - mark.height as f32 / 2.0).round().max(0.0) as u32;
+                for (index, over) in mark.pixels.chunks_exact(4).enumerate() {
+                    let x = left + index as u32 % mark.width;
+                    let y = top + index as u32 / mark.width;
+                    if x >= size || y >= size {
+                        continue;
+                    }
+                    let at = ((y * size + x) * 4) as usize;
+                    let alpha = f32::from(over[3]) / 255.0;
+                    let pixel = &mut pixels[at..at + 4];
+                    for channel in 0..3 {
+                        let mixed = f32::from(over[channel]) * alpha
+                            + f32::from(pixel[channel]) * (1.0 - alpha);
+                        pixel[channel] = mixed.round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
         }
     }
     Some(crate::icon::Rgba {
@@ -189,10 +277,10 @@ mod linux {
 
     impl Tray {
         pub fn start(chosen: super::Chosen) -> Option<Self> {
-            let icons = |unread| {
+            let icons = |badge| {
                 SIZES
                     .iter()
-                    .filter_map(|&size| super::logo(size, unread))
+                    .filter_map(|&size| super::logo(size, badge))
                     .map(|pixels| ksni::Icon {
                         width: pixels.width as i32,
                         height: pixels.height as i32,
@@ -208,7 +296,7 @@ mod linux {
             let online = Arc::new(AtomicBool::new(false));
             let item = Item {
                 shown: Shown::default(),
-                icons: [icons(false), icons(true)],
+                icons: super::Badge::ALL.map(icons),
                 chosen,
                 online: online.clone(),
             };
@@ -260,8 +348,8 @@ mod linux {
 
     struct Item {
         shown: Shown,
-        /// The icon without the unread dot, and with it.
-        icons: [Vec<ksni::Icon>; 2],
+        /// The icon with each badge, in [`super::Badge::ALL`]'s order.
+        icons: [Vec<ksni::Icon>; 4],
         chosen: super::Chosen,
         online: Arc<AtomicBool>,
     }
@@ -293,17 +381,13 @@ mod linux {
         }
 
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            self.icons[usize::from(self.shown.unread)].clone()
+            self.icons[super::Badge::of(self.shown).index()].clone()
         }
 
         fn tool_tip(&self) -> ksni::ToolTip {
             ksni::ToolTip {
                 title: "BACKCORD".into(),
-                description: if self.shown.unread {
-                    "Unread messages".into()
-                } else {
-                    String::new()
-                },
+                description: super::Badge::of(self.shown).description().into(),
                 ..Default::default()
             }
         }
@@ -407,8 +491,8 @@ mod windows {
         data: NOTIFYICONDATAW,
         /// The notification area shows it.
         added: bool,
-        /// Without the unread dot, and with it.
-        icons: [HICON; 2],
+        /// With each badge, in [`super::Badge::ALL`]'s order.
+        icons: [HICON; 4],
         shown: Shown,
         chosen: super::Chosen,
     }
@@ -453,7 +537,7 @@ mod windows {
                 }
                 TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
                 let size = GetSystemMetrics(SM_CXSMICON).clamp(16, 256) as u32;
-                let icons = [icon(size, false), icon(size, true)];
+                let icons = super::Badge::ALL.map(|badge| icon(size, badge));
                 let mut data = NOTIFYICONDATAW {
                     cbSize: size_of::<NOTIFYICONDATAW>() as u32,
                     hWnd: window,
@@ -489,7 +573,7 @@ mod windows {
             let data = ICON.with_borrow_mut(|icon| {
                 let icon = icon.as_mut()?;
                 icon.shown = shown;
-                icon.data.hIcon = icon.icons[usize::from(shown.unread)];
+                icon.data.hIcon = icon.icons[super::Badge::of(shown).index()];
                 Some(icon.data)
             });
             if let Some(data) = data {
@@ -521,8 +605,8 @@ mod windows {
 
     /// The logo as an icon with an alpha channel: colour as BGRA, and an empty
     /// mask, which the alpha replaces.
-    fn icon(size: u32, unread: bool) -> HICON {
-        let Some(pixels) = super::logo(size, unread) else {
+    fn icon(size: u32, badge: super::Badge) -> HICON {
+        let Some(pixels) = super::logo(size, badge) else {
             return std::ptr::null_mut();
         };
         let colour: Vec<u8> = pixels
@@ -696,8 +780,9 @@ mod tests {
 
     #[test]
     fn the_logo_is_drawn_and_unread_adds_a_red_dot() {
-        let plain = super::logo(32, false).unwrap();
-        let unread = super::logo(32, true).unwrap();
+        use super::Badge;
+        let plain = super::logo(32, Badge::None).unwrap();
+        let unread = super::logo(32, Badge::Unread).unwrap();
         assert_eq!((plain.width, plain.height), (32, 32));
         let red = |pixel: &[u8]| pixel == [0xf0, 0x54, 0x5e, 255];
         assert!(plain.pixels.chunks_exact(4).any(|pixel| pixel[3] == 255));
@@ -705,5 +790,38 @@ mod tests {
         // The dot is in the bottom-right corner.
         let corner = (24 * 32 + 24) * 4;
         assert!(red(&unread.pixels[corner..corner + 4]));
+    }
+
+    #[test]
+    fn muted_and_deafened_draw_their_own_badge_over_the_unread_dot() {
+        use super::{Badge, Shown};
+        let badge = |muted, deafened| {
+            Badge::of(Shown {
+                unread: true,
+                muted,
+                deafened,
+                ..Shown::default()
+            })
+        };
+        assert_eq!(badge(false, false), Badge::Unread);
+        assert_eq!(badge(true, false), Badge::Muted);
+        assert_eq!(badge(true, true), Badge::Deafened);
+        let white =
+            |pixel: &[u8]| pixel[..3].iter().all(|&channel| channel > 200) && pixel[3] == 255;
+        let red = |pixel: &[u8]| pixel == [0xf0, 0x54, 0x5e, 255];
+        let pictures = [Badge::Muted, Badge::Deafened].map(|badge| super::logo(64, badge).unwrap());
+        for picture in &pictures {
+            // A red disc in the corner, with the white glyph inside it.
+            let corner: Vec<&[u8]> = picture
+                .pixels
+                .chunks_exact(4)
+                .enumerate()
+                .filter(|(index, _)| index % 64 >= 32 && index / 64 >= 32)
+                .map(|(_, pixel)| pixel)
+                .collect();
+            assert!(corner.iter().any(|pixel| red(pixel)));
+            assert!(corner.iter().any(|pixel| white(pixel)));
+        }
+        assert_ne!(pictures[0].pixels, pictures[1].pixels);
     }
 }

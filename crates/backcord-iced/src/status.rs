@@ -84,6 +84,11 @@ pub enum Event {
     AddAccount,
     /// Forgets a saved account, by its id.
     ForgetAccount(String),
+    /// Focus Mode's row: on, or off.
+    FocusMode,
+    /// The question turning Focus Mode on in Do Not Disturb asks: Okay
+    /// switches to Online too, No thanks stays.
+    FocusOnline(bool),
     // The dialog.
     Text(String),
     /// The emoji's button, where it was pressed.
@@ -93,6 +98,13 @@ pub enum Event {
     Save,
     Clear,
     Cancel,
+}
+
+/// Turns Focus Mode on or off and keeps it, as Settings → Notifications'
+/// switch does.
+fn set_focus_mode(cx: &mut Cx<'_>, on: bool) {
+    cx.layout.prefs.focus_mode = on;
+    cx.keep("focus_mode", on);
 }
 
 fn message(event: Event) -> Message {
@@ -107,6 +119,8 @@ pub struct AccountPopover {
     durations: Option<&'static str>,
     /// Switch Accounts' list shows.
     accounts: bool,
+    /// Turning Focus Mode on in Do Not Disturb asks about going Online.
+    focus_asks: bool,
 }
 
 /// The popover and the dialog, while each is open.
@@ -191,6 +205,26 @@ impl Status {
                 cx.dispatch(Action::SwitchAccount(None));
             }
             Event::ForgetAccount(id) => cx.dispatch(Action::ForgetAccount(id)),
+            Event::FocusMode => {
+                let on = !cx.layout.prefs.focus_mode;
+                if on
+                    && cx.state().do_not_disturb()
+                    && let Some(popover) = &mut self.popover
+                {
+                    popover.focus_asks = true;
+                    return Task::none();
+                }
+                set_focus_mode(cx, on);
+            }
+            Event::FocusOnline(online) => {
+                if let Some(popover) = &mut self.popover {
+                    popover.focus_asks = false;
+                }
+                set_focus_mode(cx, true);
+                if online {
+                    cx.dispatch(Action::SetStatus("online".into()));
+                }
+            }
             Event::Text(text) => {
                 if let Some(draft) = &mut self.draft {
                     draft.text = text;
@@ -345,6 +379,7 @@ impl<'a> View<'a> {
             }
             first = first.push(options);
         }
+        first = first.push(self.focus_row(popover.focus_asks));
         first = first.push(self.popover_row(
             if custom {
                 backcord_iced_kit::i18n::tr("Change custom status")
@@ -561,6 +596,65 @@ impl<'a> View<'a> {
             pressed,
             ROW,
         )
+    }
+
+    /// Phoenix's Focus Mode, ticked while on; turned on in Do Not Disturb,
+    /// it asks first whether to switch to Online, as Discord does.
+    fn focus_row(self, asks: bool) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let on = self.cx.layout.prefs.focus_mode;
+        let row = self.cx.look.menu_item_sized(
+            Item {
+                picture: None,
+                label: backcord_iced_kit::i18n::tr("Focus Mode").into(),
+                icon: Some(Icon::BellOff),
+                danger: false,
+                slot: false,
+                disabled: false,
+                subtitle: Some(
+                    backcord_iced_kit::i18n::tr("Disables desktop notifications & message sounds.")
+                        .into(),
+                ),
+                check: Check::Box(on),
+            },
+            Light::Pointer,
+            message(Event::FocusMode),
+            ROW + 12.0,
+        );
+        if !asks {
+            return row;
+        }
+        let question = column![
+            text(backcord_iced_kit::i18n::tr("Switch to Online?"))
+                .size(14)
+                .font(BOLD)
+                .color(theme.text),
+            text(backcord_iced_kit::i18n::tr(
+                "With Focus Mode, BACKCORD will no longer show in-app, desktop notifications or play message sounds, just like with DND. Would you like to switch to Online?",
+            ))
+            .size(13)
+            .color(theme.secondary),
+            row![
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("No thanks"),
+                    Kind::Plain,
+                    Some(message(Event::FocusOnline(false))),
+                )
+                .small(),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Okay"),
+                    Kind::Primary,
+                    Some(message(Event::FocusOnline(true))),
+                )
+                .small(),
+            ]
+            .spacing(8),
+        ]
+        .spacing(6)
+        .padding([4, 8]);
+        column![row, question].spacing(4).into()
     }
 
     /// Switch Accounts, which shows the accounts kept and Add an Account.

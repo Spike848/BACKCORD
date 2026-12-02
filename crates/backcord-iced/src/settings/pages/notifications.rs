@@ -111,6 +111,25 @@ impl<'a> Page<'a> {
                 "For new messages while BACKCORD isn't in front. {rules} which: usually DMs and mentions. Clicking one opens the conversation."
             )))
             .view(self.cx.look),
+            {
+                let in_app = prefs.in_app_notifications.unwrap_or(true);
+                switch(
+                    tr("Show in-app notifications"),
+                    in_app,
+                    Some(pref(Pref::InAppNotifications(!in_app))),
+                )
+                .description(tr(
+                    "While BACKCORD is in front on another conversation, a message that notifies shows in a card in the window's corner. Clicking it opens the conversation.",
+                ))
+                .view(self.cx.look)
+            },
+            switch(
+                tr("Focus Mode"),
+                prefs.focus_mode,
+                Some(pref(Pref::FocusMode(!prefs.focus_mode))),
+            )
+            .description(tr("Disables desktop notifications & message sounds."))
+            .view(self.cx.look),
         ];
         // Discord's own, kept with the account, which notifies here too.
         if self.linked() {

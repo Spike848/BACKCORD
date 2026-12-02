@@ -46,6 +46,12 @@ impl<'a> Page<'a> {
                 Pref::MultipleWindows,
             ),
             self.flip(
+                backcord_iced_kit::i18n::tr("Enable Game Mode"),
+                backcord_iced_kit::i18n::tr("Reduce BACKCORD's CPU and GPU usage while a game is running: while BACKCORD isn't in front, animations hold still and the window redraws less often."),
+                prefs.game_mode.unwrap_or(true),
+                Pref::GameMode,
+            ),
+            self.flip(
                 backcord_iced_kit::i18n::tr("Render with the GPU"),
                 backcord_iced_kit::i18n::tr("Hardware acceleration. Off, BACKCORD draws on the processor, which uses about half the memory."),
                 prefs.gpu_rendering.unwrap_or(true),

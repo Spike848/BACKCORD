@@ -97,6 +97,7 @@ mod menu_folds;
 mod menus;
 mod message;
 mod mfa;
+mod notices;
 mod overlay;
 mod paint;
 mod people;

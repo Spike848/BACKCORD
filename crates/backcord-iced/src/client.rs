@@ -130,6 +130,12 @@ impl Client {
     }
 
     /// The new messages to tell of since this was last asked.
+    /// An alert, as the core raises one, for tests.
+    #[cfg(test)]
+    pub fn raise(&mut self, alert: backcord_core::chat::Alert) {
+        self.alerts.push(alert);
+    }
+
     pub fn take_alerts(&mut self) -> Vec<backcord_core::chat::Alert> {
         std::mem::take(&mut self.alerts)
     }

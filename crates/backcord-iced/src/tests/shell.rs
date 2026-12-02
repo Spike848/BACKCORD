@@ -1108,11 +1108,12 @@ fn noted(app: &mut App) -> (Notes, Notes) {
     kept
 }
 
+/// A message alert for `room`, as the core raises one.
 fn message_alert(room: &str) -> backcord_core::chat::Alert {
     backcord_core::chat::Alert {
         room: room.into(),
         title: "Riley".into(),
-        body: "Around?".into(),
+        body: "Are you coming tonight?".into(),
         picture: None,
         call: false,
         mention: false,
@@ -1173,4 +1174,89 @@ fn a_message_that_failed_to_send_notifies_unless_its_conversation_is_in_front() 
         *shown.lock().expect("shown"),
         ["Your message failed to send!"]
     );
+}
+
+/// In front on another conversation, a message that notifies shows as a
+/// card in the corner, and clicking it opens its conversation; not for
+/// the conversation in front, nor in Focus Mode.
+#[test]
+fn an_in_app_notification_shows_for_another_conversation_and_opens_it() {
+    let (mut app, _folder) = preview();
+    app.shell.window = Some(window::Id::unique());
+    app.shell.focused = true;
+    change(&mut app, |state| state.selected = Some("games".into()));
+    app.client.raise(message_alert("games"));
+    let _ = app.shell_sync();
+    assert!(app.shell.notices.rooms().is_empty(), "it's being read");
+    app.client.raise(message_alert("riley"));
+    let _ = app.shell_sync();
+    assert_eq!(app.shell.notices.rooms(), ["riley"]);
+    assert!(shows(&app, "Are you coming tonight?"));
+    let _ = app.update(Message::Shell(Event::Notice(crate::notices::Event::Open(
+        1,
+    ))));
+    assert!(app.shell.notices.rooms().is_empty());
+    assert_eq!(app.client.state().selected.as_deref(), Some("riley"));
+    app.layout.prefs.focus_mode = true;
+    app.client.raise(message_alert("games"));
+    let _ = app.shell_sync();
+    assert!(
+        app.shell.notices.rooms().is_empty(),
+        "Focus Mode holds it back"
+    );
+}
+
+/// Alone in a call for as long as Voice's "Leave when alone" says,
+/// BACKCORD leaves it and says why; anyone joining starts the count again.
+#[test]
+fn a_call_left_alone_is_left_after_the_time_chosen() {
+    let (mut app, _folder) = preview();
+    app.shell.window = Some(window::Id::unique());
+    app.layout.prefs.leave_alone_after = 5;
+    change(&mut app, |state| {
+        state.voice.phase = backcord_core::voice::Phase::Connected;
+        state.voice.participants.clear();
+    });
+    let count = app.shell.alone.expect("alone");
+    let _ = app.update(Message::Shell(Event::AloneWarning(count)));
+    assert!(shows(
+        &app,
+        "BACKCORD leaves it in a minute unless someone joins."
+    ));
+    let _ = app.update(Message::Shell(Event::AloneLeave(count)));
+    assert!(shows(
+        &app,
+        "It appears you've been by yourself in this call for more than 5 minutes."
+    ));
+    assert_eq!(app.shell.alone, None);
+    // Off, nothing counts.
+    app.layout.prefs.leave_alone_after = 0;
+    change(&mut app, |state| {
+        state.voice.phase = backcord_core::voice::Phase::Connected;
+    });
+    assert_eq!(app.shell.alone, None);
+}
+
+/// Game Mode holds moving pictures still while a game plays and BACKCORD
+/// isn't in front, unless it's turned off.
+#[test]
+fn game_mode_holds_animations_while_a_game_plays_behind() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.animate = crate::layout::Animate::Always;
+    app.shell.focused = false;
+    assert!(crate::pictures::plays(&app));
+    change(&mut app, |state| {
+        state.discord_playing = Some(backcord_core::chat::Playing {
+            name: "Factorio".into(),
+            started_ms: None,
+        });
+    });
+    assert!(crate::pictures::game_mode(&app));
+    assert!(!crate::pictures::plays(&app));
+    app.shell.focused = true;
+    assert!(crate::pictures::plays(&app), "in front, it lifts");
+    app.shell.focused = false;
+    app.layout.prefs.game_mode = Some(false);
+    assert!(crate::pictures::plays(&app));
+    backcord_iced_kit::widgets::set_game_mode(false);
 }

@@ -146,6 +146,30 @@ own, which a stream hands to the event loop as messages; nothing polls.
   activity"). Do Not Disturb silences all of these, as it does every
   notification the core raises (messages, reactions, calls, friend
   requests, events, Relationship Notifier).
+- In-app notifications (`notices.rs`): while BACKCORD is in front on
+  another conversation, a message that notifies shows as a card in the
+  window's bottom-right corner, with who wrote and what, as Discord's do
+  (up to three, a newer one from the same conversation taking its card's
+  place, each going after six seconds or at its ×); a click opens the
+  conversation as a notification's does. Settings › Notifications' "Show
+  in-app notifications" (`in_app_notifications`, on unless turned off)
+  turns them off. Relationship and event alerts, shown on the desktop in
+  front too, don't make a card.
+- Focus Mode, Phoenix's (`focus_mode`, off unless turned on): no desktop
+  notifications, in-app cards or message sounds, as Do Not Disturb, whatever
+  the status; a call still rings. Settings › Notifications and the account's
+  popover turn it on and off. Turned on from the popover in Do Not Disturb,
+  it asks first, with Phoenix's words, whether to switch to Online: Okay
+  does, No thanks stays; either turns it on.
+- Game Mode, Phoenix's (Settings › Advanced › Enable Game Mode,
+  `game_mode`, on unless turned off): while this account shows a game it
+  plays (found running, or set by a game's Rich Presence) and the window
+  isn't in front, moving pictures hold still (`pictures::game_mode`) and
+  what redraws on a timer of its own (meters, clocks, the typing dots,
+  the Dynamic Island's glow, a DM call's ringing pulse) does so at most
+  four times a second (`widgets::paced`). Video tiles and streams keep
+  their frames. A game BACKCORD doesn't show (its activity sharing off)
+  doesn't count.
 - A later start of BACKCORD on the same data folder hands over to the
   running one and ends: the window comes forward with that start's token,
   and a Discord link it brought (a `LINK` on its command line, or a

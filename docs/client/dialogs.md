@@ -112,7 +112,11 @@ Escape closes it.
   with its icon and who is online, how joining goes (looking up, joining,
   already in it, a captcha or a form to finish in the browser), and Find
   Invite, Join Server or Open Server; Open the captcha again and Open in
-  browser go through the core to `browser.rs`.
+  browser go through the core to `browser.rs`. With other accounts kept
+  to switch to, a found invite shows Phoenix's "Joining as" with this
+  account chosen and the others beside it: picking one switches to it
+  (`server_dialogs::join_as`) and keeps the invite as a pending link,
+  which opens again, for that account, once it's online.
 - Create channel (Text or Voice) and Create category, in the server or
   the category the menu was for, Duplicate channel with its name to change,
   and Delete channel or category in red, which Delete Channel in the

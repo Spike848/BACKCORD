@@ -178,6 +178,32 @@ pub fn use_saved(id: &str) -> Result<()> {
     store(&kept.token)
 }
 
+/// Links the saved account `id` for a start that names it, as Discord's
+/// `--account` does: whether it switched. The linked account stays only
+/// when it's `id`, or when its login isn't kept to switch back to, which
+/// an error says.
+pub fn link_at_start(id: &str) -> Result<bool> {
+    let wanted = kept(id)?.ok_or_else(|| anyhow!("BACKCORD keeps no login for account {id}"))?;
+    match load() {
+        Ok(linked) if linked == wanted.token => return Ok(false),
+        Ok(linked) => {
+            let kept_elsewhere = ids().iter().any(|other| {
+                kept(other)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|kept| kept.token == linked)
+            });
+            if !kept_elsewhere {
+                bail!("the linked account's login isn't kept to switch back to");
+            }
+        }
+        Err(error) if error.is::<NotLinked>() => {}
+        Err(error) => return Err(error),
+    }
+    use_saved(id)?;
+    Ok(true)
+}
+
 /// Unlinks the account on this device without ending its session, for
 /// another to sign in; a login [`remember`] kept stays.
 pub fn park() -> Result<()> {

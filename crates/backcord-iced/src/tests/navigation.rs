@@ -643,6 +643,36 @@ fn a_status_chosen_for_a_while_says_until_when() {
     assert!(shows(&app, &format!("Until {when}")));
 }
 
+/// Focus Mode turned on in Do Not Disturb asks, as Phoenix does, whether
+/// to switch to Online; either answer turns it on, and Okay goes Online.
+#[test]
+fn focus_mode_turned_on_in_do_not_disturb_offers_online() {
+    use crate::status::Event;
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.discord_linked = true;
+        state.discord_presence = Some("dnd".into());
+    });
+    let _ = app.update(Message::Status(Event::Toggle));
+    assert!(shows(&app, "Focus Mode"));
+    let _ = app.update(Message::Status(Event::FocusMode));
+    assert!(shows(&app, "Switch to Online?"));
+    assert!(!app.layout.prefs.focus_mode, "not before an answer");
+    let _ = app.update(Message::Status(Event::FocusOnline(false)));
+    assert!(app.layout.prefs.focus_mode);
+    assert!(!shows(&app, "Switch to Online?"));
+    let _ = app.update(Message::Status(Event::FocusMode));
+    assert!(!app.layout.prefs.focus_mode, "off at once");
+    change(&mut app, |state| {
+        state.discord_presence = Some("online".into())
+    });
+    let _ = app.update(Message::Status(Event::FocusMode));
+    assert!(
+        app.layout.prefs.focus_mode,
+        "on at once outside Do Not Disturb"
+    );
+}
+
 #[test]
 fn the_account_cards_cog_opens_settings_where_they_were_last() {
     use crate::settings::{Event, Section};
