@@ -245,7 +245,7 @@ impl App {
         // Every place's conversations, in order, the one on screen as the
         // list shows it.
         let here = match &state.navigation {
-            Navigation::DirectMessages => None,
+            Navigation::DirectMessages | Navigation::Favorites => None,
             Navigation::Server(id) => Some(id.as_str()),
         };
         let rooms: std::collections::HashMap<&str, &backcord_core::chat::ChatRoom> = state
@@ -320,7 +320,7 @@ impl App {
         let mut places: Vec<Option<String>> = vec![None];
         places.extend(state.servers.iter().map(|server| Some(server.id.clone())));
         let here = match &state.navigation {
-            Navigation::DirectMessages => None,
+            Navigation::DirectMessages | Navigation::Favorites => None,
             Navigation::Server(id) => Some(id.clone()),
         };
         let at = places.iter().position(|place| *place == here).unwrap_or(0);
@@ -340,7 +340,7 @@ impl App {
                 self.last_server = Some(id);
                 self.go_to(None)
             }
-            Navigation::DirectMessages => match self.last_server.clone() {
+            Navigation::DirectMessages | Navigation::Favorites => match self.last_server.clone() {
                 Some(id)
                     if self
                         .client

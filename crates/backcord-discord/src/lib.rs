@@ -24,6 +24,7 @@ pub mod devtools;
 pub mod embed;
 pub mod event;
 pub mod explore;
+pub mod favorites;
 pub mod forum;
 pub mod frecency;
 pub mod game_detection;

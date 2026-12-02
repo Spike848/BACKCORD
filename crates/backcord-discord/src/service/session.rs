@@ -682,6 +682,11 @@ impl Session<'_> {
                 self.publisher.changed();
                 Ok(())
             }
+            Request::Favorites(favorites) => {
+                self.tracker.set_favorites(favorites);
+                self.publisher.changed();
+                Ok(())
+            }
             Request::Session(reply) => {
                 let _ = reply.send(self.tracker.session.clone());
                 Ok(())

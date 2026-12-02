@@ -214,6 +214,9 @@ Right-clicking a DM offers, besides Profile and copying, these:
 
 - Pin keeps a DM or group DM at the top of the list. Discord's desktop client
   doesn't pin DMs, so BACKCORD keeps the pins in `layout.json`, on this device.
+- Add to Favorites puts it in the account's
+  [Favorites](servers.md#favorites), beside channels from any server, which
+  Discord keeps; Remove from Favorites takes it out.
 - Start call joins the DM's call, as the phone in its header does.
 - Add note writes this account's note on the other person:
   `GET /users/@me/notes/{id}` fills the dialog, a 404 meaning there's none,

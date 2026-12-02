@@ -332,6 +332,8 @@ mod discord_account;
 mod events;
 #[cfg(feature = "discord")]
 mod expressions;
+#[cfg(feature = "discord")]
+mod favorites;
 mod forwarding;
 mod kept_pictures;
 #[cfg(feature = "discord")]

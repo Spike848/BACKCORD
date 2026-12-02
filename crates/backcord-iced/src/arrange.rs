@@ -20,7 +20,7 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use backcord_core::application::Action;
+use backcord_core::application::{Action, Navigation};
 use backcord_core::chat::VoicePerson;
 use iced::{
     Alignment, Element, Length, Point, Subscription, Task,
@@ -442,8 +442,10 @@ fn start_dm(app: &mut App, room: String) {
     if side.arranging.is_some() || side.moving_person.is_some() || side.dm_moving.is_some() {
         return;
     }
+    // DMs on the DM home; any conversation in the Favorites.
+    let favorites = app.client.state().navigation == Navigation::Favorites;
     let Some(listed) = side.rows.iter().find_map(|row| match row {
-        SideRow::Room(listed) if listed.direct && listed.id == room => Some(listed),
+        SideRow::Room(listed) if (listed.direct || favorites) && listed.id == room => Some(listed),
         _ => None,
     }) else {
         return;
@@ -473,6 +475,9 @@ fn finish_dm(app: &mut App) -> Task<Message> {
     let within = (left..left + sidebar::width(&app.layout)).contains(&moving.at.x)
         && (top..bottom).contains(&moving.at.y);
     match moving.hovered.filter(|_| within) {
+        Some(target) if app.client.state().navigation == Navigation::Favorites => {
+            sidebar::favorites::drop_rooms(app, moving.rooms, target)
+        }
         Some(target) => sidebar::folders::drop_dms(app, moving.rooms, target),
         None => Task::none(),
     }

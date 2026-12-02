@@ -175,6 +175,8 @@ pub(super) struct Tracker {
     /// The server list's order and folders, from the settings.
     order: Vec<String>,
     folders: Vec<settings::Folder>,
+    /// The Favorites, from the settings.
+    favorites: Arc<crate::favorites::Favorites>,
     /// This account's status and custom status, from its settings.
     pub(super) status: String,
     pub(super) custom_status: Option<CustomStatus>,
@@ -391,6 +393,7 @@ impl Tracker {
             friends_since: HashMap::new(),
             order: Vec::new(),
             folders: Vec::new(),
+            favorites: Arc::default(),
             status: "online".into(),
             custom_status: None,
             afk_timeout: settings::AFK_TIMEOUT,
@@ -1790,6 +1793,18 @@ impl Tracker {
             self.folders = list.folders;
             self.sort_servers();
         }
+        if let Some(favorites) = crate::favorites::read(encoded) {
+            self.set_favorites(favorites);
+        }
+    }
+
+    /// The Favorites as the settings hold them, or as this session just
+    /// set them, before Discord's settings update says the same; shared
+    /// with the snapshots while they stay the same.
+    pub(super) fn set_favorites(&mut self, favorites: crate::favorites::Favorites) {
+        if *self.favorites != favorites {
+            self.favorites = Arc::new(favorites);
+        }
     }
 
     /// The server list as this session just set it, before Discord's
@@ -2470,6 +2485,7 @@ impl Tracker {
             }),
             servers,
             folders: self.folders.clone(),
+            favorites: self.favorites.clone(),
             conversations: people.conversations,
             friends: people.friends,
             friend_list: people.friend_list,
@@ -3429,6 +3445,40 @@ mod tests {
             ["Echo", "Bravo", "Delta", "Alpha", "Charlie"]
         );
         assert_eq!(tracker.snapshot().folders, [games]);
+    }
+
+    #[test]
+    fn keeps_the_favorites_the_settings_hold() {
+        use crate::favorites::{Favorite, Favorites};
+        let favorites = |ids: &[&str]| Favorites {
+            items: ids
+                .iter()
+                .map(|id| Favorite {
+                    id: (*id).into(),
+                    ..Favorite::default()
+                })
+                .collect(),
+            rest: Vec::new(),
+        };
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [],
+            "user_settings_proto": crate::favorites::write(&favorites(&["30", "10"])),
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        assert_eq!(*tracker.snapshot().favorites, favorites(&["30", "10"]));
+        let shared = tracker.snapshot().favorites;
+        // Another field changing leaves them as they were, shared.
+        tracker.apply(
+            &Event::UserSettingsProtoUpdate,
+            &json!({"settings": {"type": 1, "proto": settings::write_server_order(&[&[30]])}, "partial": true}),
+        );
+        assert!(Arc::ptr_eq(&shared, &tracker.snapshot().favorites));
+        tracker.apply(
+            &Event::UserSettingsProtoUpdate,
+            &json!({"settings": {"type": 1, "proto": crate::favorites::write(&favorites(&["10"]))}, "partial": true}),
+        );
+        assert_eq!(*tracker.snapshot().favorites, favorites(&["10"]));
     }
 
     #[test]

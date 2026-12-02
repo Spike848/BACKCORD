@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use backcord_core::{
-    application::{Action, AppState, Navigation},
+    application::{Action, AppState, FAVORITES, Navigation, network_id},
     chat::{ChatRoom, ChatServer, MarkKind, VoicePerson},
     discord,
 };
@@ -286,6 +286,8 @@ pub enum Event {
     /// "+" for the add-a-server tile).
     Point(String, bool),
     Home,
+    /// The Favorites' star.
+    Favorites,
     Server(String),
     Folder(String),
     /// An unread DM on the rail opens.
@@ -405,6 +407,8 @@ pub enum Kind {
     Add,
     /// Explore servers, under Add a server.
     Explore,
+    /// The Favorites, first of the servers, as Discord's Favorites server.
+    Favorites,
 }
 
 /// One row of the rail.
@@ -488,7 +492,7 @@ impl RailItem {
             Kind::Folder { open: true, .. } => FOLDER + 4.0,
             Kind::Folder { open: false, .. } => FOLDER + GAP,
             Kind::Nested { last, .. } => TILE + if *last { 4.0 } else { 0.0 } + GAP,
-            Kind::Server | Kind::Dm | Kind::Add | Kind::Explore => TILE + GAP,
+            Kind::Server | Kind::Dm | Kind::Add | Kind::Explore | Kind::Favorites => TILE + GAP,
         }
     }
 }
@@ -711,6 +715,33 @@ pub fn rail(state: &AppState, open_folders: &BTreeSet<String>) -> Vec<RailItem> 
         busy: Busy::default(),
         unavailable: false,
     });
+    // The Favorites, first of the servers while they hold anything or
+    // show: unread while any of theirs is, with all their mentions.
+    if !state.favorites.is_empty() || state.navigation == Navigation::Favorites {
+        let ids = state.favorite_ids();
+        let (mut unread, mut mentions) = (false, 0);
+        for room in state
+            .rooms
+            .iter()
+            .filter(|room| ids.contains(network_id(&room.id)))
+        {
+            unread |= room.mentions > 0 || (room.unread > 0 && !room.muted);
+            mentions += room.mentions;
+        }
+        items.push(RailItem {
+            id: FAVORITES.into(),
+            name: backcord_iced_kit::i18n::tr("Favorites").into(),
+            icon: None,
+            kind: Kind::Favorites,
+            selected: state.navigation == Navigation::Favorites,
+            unread,
+            badge: count_badge(mentions),
+            call: false,
+            media: None,
+            busy: Busy::default(),
+            unavailable: false,
+        });
+    }
     let call = state
         .voice
         .active()
@@ -974,6 +1005,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Home => app
             .client
             .dispatch(Action::Navigate(Navigation::DirectMessages)),
+        Event::Favorites => app.client.dispatch(Action::Navigate(Navigation::Favorites)),
         Event::Server(id) => app
             .client
             .dispatch(Action::Navigate(Navigation::Server(id))),
@@ -1303,6 +1335,25 @@ impl<'a> View<'a> {
         )
     }
 
+    /// The Favorites' tile: Discord's star on the raised ground, lit in the
+    /// accent while open or pointed at.
+    fn favorites_face(self, lit: bool) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let (ground, ink) = if lit {
+            (theme.accent, theme.on_accent)
+        } else {
+            (
+                crate::theme::mix(theme.raised, theme.rail, 0.83),
+                theme.text,
+            )
+        };
+        crate::widgets::motion::ground(
+            container(self.cx.look.glyph(Icon::StarFilled, 22, ink)).center(TILE),
+            ground,
+            icon_radius(RADIUS),
+        )
+    }
+
     /// A server's or a DM's face: its picture, else its initials on the
     /// raised ground (the accent while lit); faded while out of reach.
     fn server_face(self, item: &RailItem, lit: bool) -> Element<'a, Message> {
@@ -1430,6 +1481,11 @@ impl<'a> View<'a> {
                 self.explore_face(pointed || item.selected),
                 TILE,
                 Message::Rail(Event::Explore),
+            ),
+            Kind::Favorites => (
+                self.favorites_face(lit),
+                TILE,
+                Message::Rail(Event::Favorites),
             ),
             _ => (
                 self.server_face(item, lit),

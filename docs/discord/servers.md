@@ -636,7 +636,8 @@ Discord keep the one-line text.
 ## A channel's menu
 
 Right-clicking a server's channel offers, in order, as Discord's menu
-does: Mark as read when it has unread messages, Join voice for a voice
+does: Mark as read when it has unread messages, Add to Favorites or
+Remove from Favorites ([Favorites](#favorites)), Join voice for a voice
 channel, then Invite to channel, Pin channel to top or Unpin channel, the
 channel list's choice while it [lists only the channels
 followed](#following-channels), and Copy link, then Mute channel and
@@ -675,9 +676,58 @@ BACKCORD works out the pinned channels when it lists a server's rooms, which
 happens only when the server's snapshot changes, and keeps them in the
 server's `ChatServer::pinned`; the sidebar rebuilds only when the servers
 it hashes change. Discord's "Move to…", which reorders the server's
-channels for everyone, and its Favorites server, kept in the settings
-protobuf, are different features; Discord's client only hides "Move to…"
-and dragging for a pinned channel, which BACKCORD has neither of.
+channels for everyone, and its [Favorites](#favorites), kept in the
+settings protobuf, are different features; Discord's client only hides
+"Move to…" and dragging for a pinned channel, which BACKCORD has neither
+of.
+
+### Favorites
+
+Discord's Favorites server, as its client lists it: channels, threads and
+DMs from any server in one list of their own, in categories of the
+account's. A Discord channel's, thread's or DM's menu offers Add to
+Favorites after Mark as read, or Remove from Favorites once it's in them;
+a message request's doesn't. While the Favorites hold anything, the rail
+shows a star first of the servers, unread while any of them is, its badge
+all their mentions; a click opens them in the sidebar under the header
+"Favorites", whose menu, like the star's, offers Create Category. The
+conversations in no category come first, then each category's heading
+and what it holds, in their order, each row with its unread mark and
+mentions as anywhere else. A conversation opens there without leaving the
+Favorites, and so does one of them opened from elsewhere (a link, a
+notification) while they're open. A category folds on a click, keeping
+the open conversation, and its menu has Create Category, Rename Category
+and Delete Category. A category is named in place; one made and left
+unnamed isn't kept, and one deleted leaves what it held in no category.
+Dragged onto a category's heading, a conversation goes into it, last;
+onto another conversation, before it, in that one's category or in none.
+Taken out while it's open there, another of them shows. With none, the
+list says "Right-click any channel or DM and add to your Favorites for
+quick access."
+
+They're the account's, so they follow it everywhere: the settings
+protobuf's `PreloadedUserSettings.favorites` (field 15), whose
+`favorite_channels` maps each channel's or category's id (`fixed64`) to a
+`FavoriteChannel`: `nickname`, `type` (1 a channel or DM, 2 a
+category), `position`, `parent_id` (its category), `channel_type` and
+`collapsed`. `backcord_discord::favorites` reads them from READY's
+`user_settings_proto` and each USER_SETTINGS_PROTO_UPDATE that carries
+them, and writes them whole with `PATCH /users/@me/settings-proto/1`: each
+item with its place in the list as its `position`, and the rest of
+`Favorites` (`muted`, `guild_visible`, the auto-added threads' settings)
+as it came, since a PATCH puts each top-level field in place of the old. A
+category made here takes an id made as Discord makes its ids, from the
+time. A change shows at once, the tracker taking it before Discord's
+update agrees, and changes close together go as one, the last, 800 ms
+after, as the server list's moves do. A channel's nickname shows in place
+of its name; BACKCORD doesn't set one.
+
+Not there yet: Discord's confirmation before a category is deleted,
+setting a nickname, adding the threads this account joins and removing
+read ones, hiding the Favorites (`guild_visible`: BACKCORD shows the star
+whatever it says), and the limit Discord sets for accounts without Nitro,
+which BACKCORD doesn't count; Discord refuses a write past it, and
+BACKCORD logs it.
 
 ### Following channels
 

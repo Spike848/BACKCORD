@@ -553,6 +553,7 @@ mod devtools;
 mod dialogs;
 mod dm_folders;
 mod editor;
+mod favorites;
 mod header;
 mod link_dialogs;
 mod media;

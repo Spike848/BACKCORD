@@ -36,6 +36,7 @@ mod discord_account;
 mod dm_folders;
 mod ephemeral;
 mod explore;
+mod favorites;
 mod forum;
 mod gifs;
 mod gift;
@@ -95,6 +96,7 @@ pub use cosmetics::Cosmetics;
 pub use delete_all::{DeleteAllDialog, DeletingAll};
 pub use dm_folders::{DmFolder, DmFolderChange};
 pub use explore::{Explore, ExploreJoin, ExploreSort};
+pub use favorites::{FAVORITE_CATEGORY, FAVORITE_CATEGORY_NAME, FAVORITES, FavoriteChange};
 pub use forum::{
     FORUM_TAG_NAME, FORUM_TAGS, ForumInfo, ForumPost, ForumPosts, ForumSort, ForumTagsEditor,
     ForumTagsInput, ForumView, ForumViewChange,
@@ -199,6 +201,8 @@ pub enum Navigation {
     #[default]
     DirectMessages,
     Server(String),
+    /// The Discord account's Favorites, from any server; see `favorites.rs`.
+    Favorites,
 }
 
 /// The dialog for starting a DM, while it's open.
@@ -623,6 +627,8 @@ pub struct AppState {
     pub pinned: Vec<String>,
     /// The DM list's folders on this device, in order; see `dm_folders.rs`.
     pub dm_folders: Vec<DmFolder>,
+    /// The Discord account's Favorites, in order; see `favorites.rs`.
+    pub favorites: Vec<chat::Favorite>,
     pub person_dialog: Option<PersonDialog>,
     /// The people picked together with Ctrl, whose menu acts on them all.
     pub picked: Vec<Picked>,
@@ -1367,6 +1373,7 @@ impl AppState {
                         .iter()
                         .any(|server| &server.id == id && server.channels.contains(&room.id))
             }
+            Navigation::Favorites => self.is_favorite(&room.id),
         }
     }
 
@@ -1384,11 +1391,12 @@ impl AppState {
     /// doesn't with many servers.
     pub fn scoped_rooms(&self) -> impl Iterator<Item = &ChatRoom> {
         let server = match &self.navigation {
-            Navigation::DirectMessages => None,
+            Navigation::DirectMessages | Navigation::Favorites => None,
             Navigation::Server(id) => self.servers.iter().find(|server| &server.id == id),
         };
+        let favorites = (self.navigation == Navigation::Favorites).then(|| self.favorite_ids());
         let channels: Option<HashSet<&str>> = match &self.navigation {
-            Navigation::DirectMessages => None,
+            Navigation::DirectMessages | Navigation::Favorites => None,
             Navigation::Server(_) => Some(
                 server
                     .map(|server| server.channels.iter().map(String::as_str).collect())
@@ -1409,9 +1417,10 @@ impl AppState {
         self.rooms
             .iter()
             .map(Arc::as_ref)
-            .filter(move |room| match &channels {
-                None => room.direct,
-                Some(channels) => {
+            .filter(move |room| match (&channels, &favorites) {
+                (_, Some(favorites)) => favorites.contains(network_id(&room.id)),
+                (None, None) => room.direct,
+                (Some(channels), None) => {
                     !room.direct
                         && channels.contains(room.id.as_str())
                         && !(hide_muted && self.hidden_muted(room))
@@ -2360,6 +2369,8 @@ pub enum Action {
     SetDmFolders(Vec<DmFolder>),
     /// A change to the DM list's folders.
     DmFolder(DmFolderChange),
+    /// A change to the Discord account's Favorites.
+    Favorite(FavoriteChange),
     /// Close a Discord DM; it comes back when either side writes.
     CloseDm(String),
     /// Show the selected DM's pinned messages, or stop.
@@ -4798,6 +4809,7 @@ impl Application {
                 vec![]
             }
             Action::DmFolder(change) => self.change_dm_folders(change),
+            Action::Favorite(change) => self.change_favorites(change),
             Action::SetPinned(pinned) => {
                 self.state.pinned = pinned;
                 self.state.people_changed();
@@ -6923,7 +6935,7 @@ impl Application {
             .iter()
             .filter_map(|(navigation, room)| match navigation {
                 Navigation::Server(server) => Some((server.clone(), room.clone())),
-                Navigation::DirectMessages => None,
+                Navigation::DirectMessages | Navigation::Favorites => None,
             })
             .collect()
     }

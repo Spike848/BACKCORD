@@ -1034,6 +1034,23 @@ pub struct ServerFolder {
     pub color: Option<u32>,
 }
 
+/// A channel, DM or thread among the Discord account's Favorites, or a
+/// category of them, as Discord's settings keep them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Favorite {
+    /// Discord's id: the channel's, or the category's own.
+    pub id: String,
+    pub category: bool,
+    /// A category's name; a channel's nickname, empty for none.
+    pub name: String,
+    /// The category it's in, by Discord's id.
+    pub parent: Option<String>,
+    /// A category folded.
+    pub collapsed: bool,
+    /// Discord's type of the channel, kept as its client wrote it.
+    pub channel_type: Option<u32>,
+}
+
 /// A room's standing from its power levels: Matrix's admin is 100 and moderator 50.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Role {
@@ -4362,6 +4379,8 @@ pub enum DiscordCommand {
         name: Option<String>,
         color: Option<u32>,
     },
+    /// Set the account's Favorites, whole, in order.
+    SetFavorites(Vec<Favorite>),
     /// Set how loud the soundboard plays, as Discord keeps it, from 0 to
     /// 100; [`Event::SoundboardVolumeSet`] follows.
     SoundboardVolume(f32),

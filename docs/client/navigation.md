@@ -2,7 +2,11 @@
 
 The rail (`rail.rs`) holds, from the top: the DM home (the logo; its
 badge counts DM mentions and friend
-requests), the DMs with unread messages, a line, then the servers and
+requests), the DMs with unread messages, a line, then the Favorites'
+star while they hold anything or are open (Discord's star on the raised
+ground, lit in the accent; unread while any of them is, its badge their
+mentions; a click opens them, a right click offers Create Category; see
+[Favorites](../discord/servers.md#favorites)), the servers and
 folders, then the "Add a server" tile after the last of them, which opens Create Your Server (a plus
 cut from a disc on a raised ground, a step toward the rail's at rest; it has no menu and is
 there while Discord is connected or in the preview). Each tile has its pill at the
@@ -77,7 +81,12 @@ server) and what they're up to; a Discord DM's row, under the pointer or
 while selected, has a close button (an x), which closes the DM as its menu's
 Close DM does, or for a group asks to leave it as Leave Group does; in a
 server its name, which opens the server's menu, then its pinned channels,
-then each category's heading and channels. A category folds on a click,
+then each category's heading and channels; in the Favorites
+(`sidebar/favorites.rs`), "Favorites", whose menu makes a category, then
+the conversations in no category and each category's heading (drawn as a
+DM folder's, without the folder, named in place, its menu renaming or
+deleting it) with what it holds, set in under it; a conversation dragged
+onto a heading goes into its category, onto another, before it. A category folds on a click,
 keeping the open channel, unread ones and busy voice channels, as
 Discord's does, and its menu's Collapse All Categories folds every
 category of the server at once; under the pointer its heading offers a "+" that makes a

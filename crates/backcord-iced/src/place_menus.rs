@@ -26,11 +26,18 @@ use crate::{
 /// when `header`.
 pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task<Message> {
     let core = &app.client.app;
-    let mut choices = if header {
+    // The Favorites' header opens their own menu.
+    let mut choices = if header && id != backcord_core::application::FAVORITES {
         core.header_choices(id)
     } else {
         core.menu_choices(id)
     };
+    // A Discord conversation's menu adds it to the Favorites, or takes it
+    // out, after Mark as read, as Discord's does.
+    if !header && let Some(choice) = core.state.favorite_choice(id) {
+        let at = usize::from(choices.first() == Some(&MenuChoice::MarkRead));
+        choices.insert(at, choice);
+    }
     // A right click on a server in the list leaves Channels & Roles to its
     // header's dropdown and the row over its channels.
     if !header {
@@ -363,6 +370,13 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         | MenuChoice::RenameDmFolder
         | MenuChoice::DeleteDmFolder => {
             return crate::sidebar::folders::choose(app, place, choice);
+        }
+        MenuChoice::AddToFavorites
+        | MenuChoice::RemoveFromFavorites
+        | MenuChoice::CreateFavoriteCategory
+        | MenuChoice::RenameFavoriteCategory
+        | MenuChoice::DeleteFavoriteCategory => {
+            return crate::sidebar::favorites::choose(app, place, choice);
         }
         MenuChoice::CloseDm => Action::CloseDm(place),
         MenuChoice::LeaveGroup => Action::AskLeaveGroup(place),
@@ -918,14 +932,17 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::CreateChannel
         | MenuChoice::CreateCategory
         | MenuChoice::EditChannel
-        | MenuChoice::DuplicateChannel => 6,
+        | MenuChoice::DuplicateChannel
+        | MenuChoice::CreateFavoriteCategory
+        | MenuChoice::RenameFavoriteCategory => 6,
         MenuChoice::DeleteChannel
         | MenuChoice::LeaveServer
         | MenuChoice::LeaveGroup
         | MenuChoice::EditGroup
         | MenuChoice::DeleteAll
         | MenuChoice::StopDeleteAll
-        | MenuChoice::DeleteDmFolder => 7,
+        | MenuChoice::DeleteDmFolder
+        | MenuChoice::DeleteFavoriteCategory => 7,
         MenuChoice::CollapseAllCategories | MenuChoice::CloseAllFolders => 12,
         _ => 0,
     }
@@ -952,6 +969,11 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::RemoveFromDmFolder => Icon::Folder,
         C::RenameDmFolder => Icon::Pencil,
         C::DeleteDmFolder => Icon::Trash,
+        C::AddToFavorites => Icon::Star,
+        C::RemoveFromFavorites => Icon::StarFilled,
+        C::CreateFavoriteCategory => Icon::FolderPlus,
+        C::RenameFavoriteCategory => Icon::Pencil,
+        C::DeleteFavoriteCategory => Icon::Trash,
         C::AddNote => Icon::StickyNote,
         C::AddNickname | C::EditNickname => Icon::UserPen,
         C::LeaveGroup | C::LeaveServer | C::LeaveThread => Icon::LogOut,
@@ -1019,6 +1041,11 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::RemoveFromDmFolder => backcord_iced_kit::i18n::tr("Remove from folder"),
         MenuChoice::RenameDmFolder => backcord_iced_kit::i18n::tr("Rename folder"),
         MenuChoice::DeleteDmFolder => backcord_iced_kit::i18n::tr("Delete folder"),
+        MenuChoice::AddToFavorites => backcord_iced_kit::i18n::tr("Add to Favorites"),
+        MenuChoice::RemoveFromFavorites => backcord_iced_kit::i18n::tr("Remove from Favorites"),
+        MenuChoice::CreateFavoriteCategory => backcord_iced_kit::i18n::tr("Create Category"),
+        MenuChoice::RenameFavoriteCategory => backcord_iced_kit::i18n::tr("Rename Category"),
+        MenuChoice::DeleteFavoriteCategory => backcord_iced_kit::i18n::tr("Delete Category"),
         MenuChoice::Call => backcord_iced_kit::i18n::tr("Start call"),
         MenuChoice::AddNote => backcord_iced_kit::i18n::tr("Add note"),
         MenuChoice::AddNickname => backcord_iced_kit::i18n::tr("Add friend nickname"),

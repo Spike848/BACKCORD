@@ -187,6 +187,14 @@ pub enum MenuChoice {
     /// Name and colour a Discord server folder of the rail, in a dialog
     /// of Discord's preset colours and a colour pad.
     FolderColour,
+    /// Add a Discord channel, thread or DM to the account's Favorites, or
+    /// take it out; make a category of them, rename one, or delete it. See
+    /// `favorites.rs`.
+    AddToFavorites,
+    RemoveFromFavorites,
+    CreateFavoriteCategory,
+    RenameFavoriteCategory,
+    DeleteFavoriteCategory,
     /// Fold every category of a Discord server's channel list, from a
     /// category's menu; close every folder of the rail, from a folder's.
     /// The window keeps both.
@@ -214,6 +222,8 @@ impl AppState {
             self.folder_choices(id)
         } else if self.is_dm_folder(id) {
             self.dm_folder_choices()
+        } else if id == FAVORITES || self.favorite_category(id).is_some() {
+            self.favorites_choices(id)
         } else if self.is_category(id) {
             self.notification_choices()
         } else {
@@ -545,15 +555,19 @@ impl Application {
         let Some(room) = self.state.rooms.iter().find(|room| room.id == id) else {
             return self.open_thread(id, false);
         };
-        let navigation = if room.direct {
-            Some(Navigation::DirectMessages)
-        } else {
-            self.state
-                .servers
-                .iter()
-                .find(|server| server.channels.contains(&id))
-                .map(|server| Navigation::Server(server.id.clone()))
-        };
+        // In the Favorites, one of them opens there.
+        let navigation =
+            if self.state.navigation == Navigation::Favorites && self.state.is_favorite(&id) {
+                Some(Navigation::Favorites)
+            } else if room.direct {
+                Some(Navigation::DirectMessages)
+            } else {
+                self.state
+                    .servers
+                    .iter()
+                    .find(|server| server.channels.contains(&id))
+                    .map(|server| Navigation::Server(server.id.clone()))
+            };
         // Crossing to another server or the direct messages restores a
         // conversation there first, which is no stop of its own: the history
         // notes the one that gives way to this conversation instead.
