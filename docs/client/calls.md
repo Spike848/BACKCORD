@@ -10,7 +10,9 @@ The call's views and what they do are in `call/`.
 - The stage (`call/stage/`; `layout.rs` places the tiles with no window
   in it)
   lays the tiles out as Discord Phoenix's even grid: every tile, a
-  stream's too, the same 16:9 size, 8 px apart, in the columns that make
+  stream's too, the same 16:9 size, 8 px apart and 24 px in from the
+  stage's edge (`style::GLOW_REACH`, room for a speaking tile's glow to
+  fade out before it), in the columns that make
   them largest within the stage's width and height, centred; or one large
   with the rest in rows under it. A click on a tile makes it large, and a
   click beside it the grid again. Watch Stream shows its stream large
@@ -46,7 +48,11 @@ The call's views and what they do are in `call/`.
   colours instead of green, lit as neon, the ring running from their
   profile theme's top colour down to its second (`call::lights`,
   `tile::Ring`, see
-  [themes](../themes.md#speaking-lights-in-profile-colours)). The tile keeps
+  [themes](../themes.md#speaking-lights-in-profile-colours)). A speaking
+  tile's glow fades out to nothing within 24 px, never cut: the stage
+  draws it in a layer above all its tiles (`tile::Glows`), outside the
+  tile only (the tile draws it within, round its corners:
+  `Tile::glow_within`), so it fades out over the tiles beside it. The tile keeps
   the theme's corners. At its foot, as Phoenix's, the name sits in a pill
   of dark glass as wide as it (`tile::chip`), on every tile, camera and
   stream too: first the marks, muted and deafened in light grey (red when

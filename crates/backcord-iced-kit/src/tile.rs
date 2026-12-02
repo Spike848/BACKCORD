@@ -6,7 +6,7 @@
 
 use iced::{
     Alignment, Border, Color, Element, Length, Point, Size,
-    widget::{Space, button, container, mouse_area, pin, row, stack, text, tooltip},
+    widget::{button, container, mouse_area, pin, row, stack, text, tooltip},
 };
 
 use crate::look::Look;
@@ -79,6 +79,8 @@ pub struct Tile<'a, M> {
     content: Element<'a, M>,
     /// The speaking ring's colours, top and foot (one colour twice).
     ring: Option<(Color, Color)>,
+    /// Its glow drawn only within its bounds, [`Glows`] drawing the rest.
+    glow_within: bool,
     chip: Option<Element<'a, M>>,
     top_left: Option<Element<'a, M>>,
     top_right: Vec<Element<'a, M>>,
@@ -102,6 +104,7 @@ impl<'a, M: Clone + 'a> Tile<'a, M> {
             gradient: None,
             content: content.into(),
             ring: None,
+            glow_within: false,
             chip: None,
             top_left: None,
             top_right: Vec::new(),
@@ -138,6 +141,14 @@ impl<'a, M: Clone + 'a> Tile<'a, M> {
     /// round the tile ([`Ring`]), and its glow in the two.
     pub fn ring_gradient(mut self, colours: Option<(Color, Color)>) -> Self {
         self.ring = colours;
+        self
+    }
+
+    /// Its glow drawn only within its bounds, round its corners: what it's
+    /// laid out among draws the rest above the tiles beside it
+    /// ([`Glows`]), so they don't cover it and it fades out over them.
+    pub fn glow_within(mut self) -> Self {
+        self.glow_within = true;
         self
     }
 
@@ -260,27 +271,18 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
                 border: Border::default().rounded(radius),
                 ..Default::default()
             });
-        // The glow goes on plain boxes under the tile, which covers them:
-        // the GPU renderer draws no shadow under a gradient, as a themed
-        // tile's ground is. One per colour of the ring, the top's lifted and
-        // the foot's lowered. They're there whether they speak or not:
-        // their voice comes and goes many times a second, and a box put in
-        // and taken out each time changed the tile's shape, so everything
-        // in it was made again (its state lost) at every turn.
-        let glow = |shadow: iced::Shadow| {
-            container(Space::new())
-                .width(width)
-                .height(height)
-                .style(move |_| container::Style {
-                    border: Border::default().rounded(radius),
-                    shadow,
-                    ..Default::default()
-                })
+        // The glow goes under the tile, which covers it: the GPU renderer
+        // draws no shadow under a gradient, as a themed tile's ground is.
+        // It's there whether they speak or not: their voice comes and goes
+        // many times a second, and a widget put in and taken out each time
+        // changed the tile's shape, so everything in it was made again (its
+        // state lost) at every turn.
+        let glow = Glow {
+            shadows: glows,
+            radius,
+            within: tile.glow_within,
         };
-        let [upper, lower] = glows;
-        let face = stack![glow(upper), glow(lower), face]
-            .width(width)
-            .height(height);
+        let face = stack![glow, face].width(width).height(height);
         let mut area = mouse_area(face);
         if let Some(press) = tile.on_press {
             area = area.on_press(press);
@@ -433,6 +435,201 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
 impl<'a, M: 'a> From<Ring> for Element<'a, M> {
     fn from(ring: Ring) -> Self {
         Element::new(ring)
+    }
+}
+
+/// The glow of a speaking tile's ring, under it: a shadow per colour, the
+/// top's lifted and the foot's lowered ([`crate::style::glows`]), drawn
+/// round plain boxes of the tile's size, all of it or only within the
+/// tile (round its corners), [`Glows`] drawing the rest. It takes no
+/// event.
+struct Glow {
+    shadows: [iced::Shadow; 2],
+    radius: f32,
+    within: bool,
+}
+
+/// Draws `shadows` round a plain box of `bounds` with its corners
+/// `radius` round.
+fn shadows(
+    renderer: &mut iced::Renderer,
+    bounds: iced::Rectangle,
+    radius: f32,
+    shadows: &[iced::Shadow],
+) {
+    use iced::advanced::{Renderer as _, renderer::Quad};
+    for &shadow in shadows.iter().filter(|shadow| shadow.color.a > 0.0) {
+        renderer.fill_quad(
+            Quad {
+                bounds,
+                border: Border::default().rounded(radius),
+                shadow,
+                ..Default::default()
+            },
+            Color::TRANSPARENT,
+        );
+    }
+}
+
+impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glow {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut iced::advanced::widget::Tree,
+        _renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::Node::new(limits.max())
+    }
+
+    fn draw(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::advanced::mouse::Cursor,
+        viewport: &iced::Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        if crate::style::glow_reach(&self.shadows) <= 0.0 {
+            return;
+        }
+        let bounds = layout.bounds();
+        if !self.within {
+            shadows(renderer, bounds, self.radius, &self.shadows);
+        } else if let Some(within) = bounds.intersection(viewport) {
+            renderer.with_layer(within, |renderer| {
+                shadows(renderer, bounds, self.radius, &self.shadows);
+            });
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Glow> for Element<'a, M> {
+    fn from(glow: Glow) -> Self {
+        Element::new(glow)
+    }
+}
+
+/// The glows of the speaking tiles laid out with it, above them all, as
+/// a layer over the stage: each outside its tile only (the tile draws it
+/// within, round its corners: [`Tile::glow_within`]), so it fades out
+/// over the tiles beside it rather than being cut where they begin. Each
+/// moves with its tile as it glides to a new place
+/// ([`crate::widgets::tile_motion::glide`]). It fills what it's in and
+/// takes no event.
+#[derive(Default)]
+pub struct Glows {
+    lit: Vec<Lit>,
+}
+
+/// A speaking tile's place in [`Glows`] and its ring's colours.
+struct Lit {
+    bounds: iced::Rectangle,
+    radius: f32,
+    ring: (Color, Color),
+    from: iced::Vector,
+    since: std::time::Instant,
+}
+
+impl Glows {
+    /// The glow of the tile at `bounds` (from the layer's top left), its
+    /// corners `radius` round, ringed in `ring` (top and foot), gliding
+    /// `from` an offset `since` as the tile does.
+    pub fn push(
+        &mut self,
+        bounds: iced::Rectangle,
+        radius: f32,
+        ring: (Color, Color),
+        from: iced::Vector,
+        since: std::time::Instant,
+    ) {
+        self.lit.push(Lit {
+            bounds,
+            radius,
+            ring,
+            from,
+            since,
+        });
+    }
+}
+
+impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glows {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut iced::advanced::widget::Tree,
+        _renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::Node::new(limits.max())
+    }
+
+    fn draw(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::advanced::mouse::Cursor,
+        viewport: &iced::Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        let origin = layout.bounds().position();
+        let now = std::time::Instant::now();
+        for lit in &self.lit {
+            let (top, bottom) = lit.ring;
+            let size = lit.bounds.width.min(lit.bounds.height);
+            let glows = crate::style::glows(top, bottom, size);
+            let reach = crate::style::glow_reach(&glows);
+            if reach <= 0.0 {
+                continue;
+            }
+            let off = crate::widgets::tile_motion::glided(lit.from, lit.since, now);
+            let bounds = lit.bounds + (origin - iced::Point::ORIGIN) + off;
+            let iced::Rectangle {
+                x,
+                y,
+                width,
+                height,
+            } = bounds;
+            // The bands round the tile, each edge shared with the tile's
+            // own or the next band's, so none is drawn twice or missed.
+            let bands = [
+                iced::Rectangle::new(
+                    iced::Point::new(x - reach, y - reach),
+                    Size::new(width + 2.0 * reach, reach),
+                ),
+                iced::Rectangle::new(
+                    iced::Point::new(x - reach, y + height),
+                    Size::new(width + 2.0 * reach, reach),
+                ),
+                iced::Rectangle::new(iced::Point::new(x - reach, y), Size::new(reach, height)),
+                iced::Rectangle::new(iced::Point::new(x + width, y), Size::new(reach, height)),
+            ];
+            for band in bands {
+                if let Some(band) = band.intersection(viewport) {
+                    renderer.with_layer(band, |renderer| {
+                        shadows(renderer, bounds, lit.radius, &glows);
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Glows> for Element<'a, M> {
+    fn from(glows: Glows) -> Self {
+        Element::new(glows)
     }
 }
 
@@ -613,6 +810,7 @@ pub fn note<'a, M: Clone + 'a>(
 mod tests {
     use super::*;
     use iced::advanced::widget::Tree;
+    use iced::widget::Space;
 
     /// A tree's shape: each widget's kind of state and what it holds.
     fn shape(tree: &Tree) -> String {

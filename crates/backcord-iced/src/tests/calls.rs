@@ -2050,7 +2050,8 @@ fn the_tiles_are_an_even_grid_until_one_is_clicked() {
         "centred down: {tiles:?} in {stage:?}"
     );
     assert!(
-        left <= 9.0 || top <= 9.0,
+        left <= backcord_iced_kit::style::GLOW_REACH + 1.0
+            || top <= backcord_iced_kit::style::GLOW_REACH + 1.0,
         "filling the width or the height: {tiles:?} in {stage:?}"
     );
     let _ = crate::call::update(&mut app, Event::Focus(Some(0)));
@@ -2808,6 +2809,225 @@ fn a_themed_tile_glows_as_a_plain_one_does() {
         themed * 10 >= plain * 9,
         "the themed tile glows as the plain one: {themed} pixels against {plain}"
     );
+}
+
+/// A speaking tile's glow fades out to nothing, never cut: above the top
+/// row, where the stage's edge is, and over the tile beside it, which is
+/// drawn after it, at the strongest glow.
+#[test]
+fn a_speaking_tiles_glow_fades_out_and_is_never_cut() {
+    use iced_test::selector::Candidate;
+    let _glow = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    backcord_iced_kit::style::set_glow(100);
+    let (mut app, _folder, _) = in_call();
+    // Two rows of three in a wide window, as tall as the stage lets them.
+    super::change(&mut app, |state| {
+        for index in 0..5 {
+            let mut other = state.voice.participants[0].clone();
+            other.id = format!("preview-glow-{index}");
+            other.person = format!("glow-{index}");
+            other.local = false;
+            state.voice.participants.push(other);
+        }
+        for (index, person) in state.voice.participants.iter_mut().enumerate() {
+            person.speaking = index == 0;
+            person.muted = false;
+            person.connected = true;
+            person.video = None;
+        }
+    });
+    app.shell.frame = Size::new(1600.0, 640.0);
+    crate::window_bar::fit_window(&mut app);
+    let (_, _, rects, _) = crate::call::stage::stage(&app);
+    assert!(
+        (rects[0].y - backcord_iced_kit::style::GLOW_REACH).abs() <= 1.0,
+        "the top row at the stage's edge: {rects:?}"
+    );
+    assert_eq!(rects[0].y, rects[1].y, "side by side: {rects:?}");
+    let tile_id = iced::widget::Id::new(backcord_iced_kit::tile::TILE);
+    let draw = |app: &App| {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let mut tiles = Vec::new();
+        let _ = ui.find(|candidate: Candidate<'_>| {
+            if let Candidate::Container {
+                id: Some(id),
+                bounds,
+                ..
+            } = candidate
+                && *id == tile_id
+            {
+                tiles.push(bounds);
+            }
+            None::<()>
+        });
+        (tiles, super::drawn(&mut ui))
+    };
+    let (tiles, (width, _, loud)) = draw(&app);
+    super::change(&mut app, |state| {
+        state.voice.participants[0].speaking = false;
+    });
+    let (_, (_, _, quiet)) = draw(&app);
+    let first = *tiles
+        .iter()
+        .min_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap())
+        .expect("the tiles");
+    let live = app.theme.live;
+    // How much of the glow's green covers the pixel at (x, y), the
+    // window's pixels being twice its units.
+    let glow = |x: f32, y: f32| {
+        let at = ((y as u32 * width + x as u32) * 4 + 1) as usize;
+        let (lit, under) = (f32::from(loud[at]), f32::from(quiet[at]));
+        let green = live.g * 255.0;
+        if (green - under).abs() < 8.0 {
+            return 0.0;
+        }
+        ((lit - under) / (green - under)).clamp(0.0, 1.0)
+    };
+    // From the tile's edge outwards, a pixel at a time, `steps` of them.
+    let fades = |from: (f32, f32), step: (f32, f32), steps: u32, place: &str| {
+        let seen: Vec<f32> = (0..steps)
+            .map(|at| glow(from.0 + step.0 * at as f32, from.1 + step.1 * at as f32))
+            .collect();
+        assert!(seen[0] > 0.1, "it glows {place}: {seen:?}");
+        assert!(*seen.last().unwrap() < 0.01, "to nothing {place}: {seen:?}");
+        for pair in seen.windows(2) {
+            assert!(
+                pair[1] <= pair[0] + 0.01 && pair[0] - pair[1] < 0.04,
+                "it fades out smoothly {place}, never cut: {seen:?}"
+            );
+        }
+    };
+    let reach = 2 * backcord_iced_kit::style::GLOW_REACH as u32 + 4;
+    let middle = (first.x + first.width / 2.0) * 2.0;
+    fades(
+        (middle, first.y * 2.0 - 1.0),
+        (0.0, -1.0),
+        reach,
+        "above the top row",
+    );
+    let across = (first.y + first.height / 2.0) * 2.0;
+    fades(
+        (first.x * 2.0 - 1.0, across),
+        (-1.0, 0.0),
+        reach,
+        "by the stage's edge",
+    );
+    fades(
+        ((first.x + first.width) * 2.0, across),
+        (1.0, 0.0),
+        reach,
+        "over the tile beside it",
+    );
+    backcord_iced_kit::style::set_glow(backcord_iced_kit::style::DEFAULT_GLOW);
+}
+
+/// A speaking avatar's glow fades out to nothing, never cut by its row or
+/// card: in the voice channel's list and on the account's card, at the
+/// strongest glow.
+#[test]
+fn a_speaking_avatars_glow_fades_out_in_the_list_and_on_the_card() {
+    let _glow = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    backcord_iced_kit::style::set_glow(100);
+    let (mut app, _folder, room) = in_call();
+    let you = app.client.state().voice.participants[0].clone();
+    super::change(&mut app, |state| {
+        let lounge = state
+            .rooms
+            .iter_mut()
+            .find(|listed| listed.id == room)
+            .expect("Lounge");
+        std::sync::Arc::make_mut(lounge).people = vec![backcord_core::chat::VoicePerson {
+            id: you.person.clone(),
+            name: you.user.clone(),
+            ..Default::default()
+        }];
+    });
+    let speak = |app: &mut App, speaking: bool| {
+        super::change(app, |state| {
+            for person in &mut state.voice.participants {
+                person.speaking = speaking;
+                person.muted = false;
+                person.connected = true;
+                person.video = None;
+            }
+        });
+    };
+    let draw = |app: &App| {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        super::drawn(&mut ui)
+    };
+    speak(&mut app, true);
+    let (width, height, loud) = draw(&app);
+    speak(&mut app, false);
+    let (_, _, quiet) = draw(&app);
+    let live = app.theme.live;
+    // How much of the glow's green covers the pixel at (x, y).
+    let glow = |x: u32, y: u32| {
+        let at = ((y * width + x) * 4 + 1) as usize;
+        let (lit, under) = (f32::from(loud[at]), f32::from(quiet[at]));
+        let green = live.g * 255.0;
+        if (green - under).abs() < 8.0 {
+            return 0.0;
+        }
+        ((lit - under) / (green - under)).clamp(0.0, 1.0)
+    };
+    // In the sidebar, the list above the card and the card: from past
+    // where the glow reaches down to the ring's middle, then from its left
+    // to its middle, it fades in smoothly from nothing to the ring.
+    let sidebar = width / 4;
+    let card = height * 85 / 100;
+    for (rows, place) in [
+        (0..card, "in the voice channel's list"),
+        (card..height, "on the card"),
+    ] {
+        let changed: Vec<(u32, u32)> = rows
+            .flat_map(|y| (0..sidebar).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                // Green, not the name's ink, which speaking lights too.
+                let at = ((y * width + x) * 4) as usize;
+                loud[at..at + 4] != quiet[at..at + 4] && loud[at + 1] > loud[at].saturating_add(16)
+            })
+            .collect();
+        assert!(!changed.is_empty(), "it glows {place}");
+        let top = changed.iter().map(|&(_, y)| y).min().unwrap();
+        let bottom = changed.iter().map(|&(_, y)| y).max().unwrap();
+        let left = changed.iter().map(|&(x, _)| x).min().unwrap();
+        let right = changed.iter().map(|&(x, _)| x).max().unwrap();
+        let (middle, across) = ((left + right) / 2, (top + bottom) / 2);
+        // Out past where the glow can reach, in the window's pixels.
+        let out = 2 * backcord_iced_kit::style::GLOW_REACH as u32;
+        for (seen, side) in [
+            (
+                (top.saturating_sub(out)..across)
+                    .map(|y| glow(middle, y))
+                    .collect::<Vec<f32>>(),
+                "above",
+            ),
+            (
+                (left.saturating_sub(out)..middle)
+                    .map(|x| glow(x, across))
+                    .collect(),
+                "beside",
+            ),
+        ] {
+            let ring = seen.iter().position(|&lit| lit > 0.5).unwrap_or(seen.len());
+            assert!(seen[0] < 0.03, "from nothing {side} it {place}: {seen:?}");
+            assert!(ring > 4, "a glow {side} it {place}: {seen:?}");
+            for pair in seen[..ring].windows(2) {
+                assert!(
+                    pair[1] + 0.01 >= pair[0] && pair[1] - pair[0] < 0.08,
+                    "it fades smoothly {side} it {place}, never cut: {seen:?}"
+                );
+            }
+        }
+    }
+    backcord_iced_kit::style::set_glow(backcord_iced_kit::style::DEFAULT_GLOW);
 }
 
 /// Speaking lights in profile colours, off unless turned on: off, the

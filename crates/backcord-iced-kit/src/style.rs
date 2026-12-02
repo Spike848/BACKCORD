@@ -157,10 +157,19 @@ pub fn shade_of(shade: Color, dim: f32) -> Color {
     }
 }
 
+/// The farthest a glow reaches out from what glows, at any intensity: it
+/// has faded to nothing there. The call's stage keeps this much room round
+/// its tiles, so a glow is never cut by its edge.
+pub const GLOW_REACH: f32 = 24.0;
+
+/// How far the glow of a two-coloured ring lifts its top colour and lowers
+/// its foot one, for each px it's blurred.
+const GLOW_LIFT: f32 = 0.35;
+
 /// A soft neon glow of `color` around a speaking ring or tile `size` px
 /// across: a shadow with no offset, wider and brighter as the intensity
-/// goes up, none at 0. It shows outside its shape; what's drawn over the
-/// shape hides the rest.
+/// goes up, none at 0, fading to nothing within [`GLOW_REACH`]. It shows
+/// outside its shape; what's drawn over the shape hides the rest.
 pub fn glow_shadow(color: Color, size: f32) -> iced::Shadow {
     let intensity = f32::from(glow()) / 100.0;
     if intensity <= 0.0 {
@@ -172,28 +181,41 @@ pub fn glow_shadow(color: Color, size: f32) -> iced::Shadow {
             ..color
         },
         offset: iced::Vector::ZERO,
-        blur_radius: (size * 0.3).clamp(5.0, 18.0) * (0.4 + 1.1 * intensity),
+        blur_radius: ((size * 0.3).clamp(5.0, 18.0) * (0.4 + 1.1 * intensity)).min(GLOW_REACH),
     }
+}
+
+/// How far out from its shape a glow of `shadows` ([`glows`]) shows.
+pub fn glow_reach(shadows: &[iced::Shadow]) -> f32 {
+    shadows
+        .iter()
+        .filter(|shadow| shadow.color.a > 0.0)
+        .map(|shadow| shadow.blur_radius + shadow.offset.x.abs().max(shadow.offset.y.abs()))
+        .fold(0.0, f32::max)
 }
 
 /// The glow of a speaking ring running from `top` down to `bottom`
 /// round something `size` px across ([`glow_shadow`]): one glow when
 /// they're one colour, else the top's lifted a little and the foot's
-/// lowered, so it runs from one to the other. Each goes on a plain box of
-/// its own, as one box has one shadow.
+/// lowered, so it runs from one to the other, the two within
+/// [`GLOW_REACH`] too. Each goes on a plain box of its own, as one box
+/// has one shadow.
 pub fn glows(top: Color, bottom: Color, size: f32) -> [iced::Shadow; 2] {
     let upper = glow_shadow(top, size);
     if top == bottom {
         return [upper, iced::Shadow::default()];
     }
-    let lift = upper.blur_radius * 0.35;
+    let blur_radius = upper.blur_radius.min(GLOW_REACH / (1.0 + GLOW_LIFT));
+    let lift = blur_radius * GLOW_LIFT;
     [
         iced::Shadow {
             offset: iced::Vector::new(0.0, -lift),
+            blur_radius,
             ..upper
         },
         iced::Shadow {
             offset: iced::Vector::new(0.0, lift),
+            blur_radius,
             ..glow_shadow(bottom, size)
         },
     ]
