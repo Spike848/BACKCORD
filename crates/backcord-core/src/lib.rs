@@ -13,7 +13,10 @@ pub use backcord_discord;
 
 pub mod application;
 mod audio_io;
-pub use audio_io::{Health, glitches, health, set_windows_effects, silence_audio, windows_effects};
+pub use audio_io::{
+    Endpoint, Endpoints, Health, glitches, health, set_windows_effects, silence_audio,
+    watch_devices, windows_effects,
+};
 pub mod backend;
 pub mod badge_spoofer;
 pub mod blocks;

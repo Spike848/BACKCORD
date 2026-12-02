@@ -25,6 +25,20 @@ pub fn open(page: &str) {
     }
 }
 
+/// Opens Windows' sound settings (`ms-settings:sound`), where a microphone
+/// is muted or turned up; elsewhere there's none to open.
+pub fn open_sound_settings() {
+    if cfg!(test) || std::env::var("BACKCORD_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1") {
+        tracing::info!("not opening sound settings from the test display");
+    } else if cfg!(windows)
+        && let Err(error) = std::process::Command::new("explorer.exe")
+            .arg("ms-settings:sound")
+            .spawn()
+    {
+        tracing::warn!(%error, "could not open Windows' sound settings");
+    }
+}
+
 /// Opens one of BACKCORD's own folders in the file manager, making it first
 /// if it isn't there yet, and logs why if it couldn't.
 pub fn open_folder(folder: &std::path::Path) {

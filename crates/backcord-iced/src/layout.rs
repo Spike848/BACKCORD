@@ -108,6 +108,9 @@ pub struct Layout {
     pub skip_call_prompt: bool,
     /// Switching voice channels no longer asks first.
     pub skip_switch_prompt: bool,
+    /// The audio devices, by id, whose suggestion said "Don't suggest
+    /// again" (`call::new_device`).
+    pub ignored_devices: BTreeSet<String>,
     pub activity_cards_hidden: bool,
     /// How wide the sidebar and the member list were dragged; unset, each
     /// has its own width.

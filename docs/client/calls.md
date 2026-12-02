@@ -230,6 +230,22 @@ The call's views and what they do are in `call/`.
   their senders film smaller; streams come at their streamer's quality and
   are shown no larger and no oftener (`Control::Limit`), every frame
   still decoded; and the soundboard. Then an error, with Dismiss.
+- A new audio device (`call/new_device.rs`): over the dock, at the top
+  of the account's card, Discord Phoenix's suggestion as a headset or a
+  microphone is plugged in while BACKCORD runs: "Switch audio to
+  **Arctis 7**?" (input or output alone, "Switch audio input to" and
+  "Switch audio output to") with Switch Input + Output, Switch Input and
+  Switch Output as fit what came, which choose it as the device menus
+  do; "Don't suggest Arctis 7 again", kept in `layout.json` as
+  `ignored_devices`; and a cross that puts it away. Several at once
+  read "New audio devices detected", a button for each picking the one
+  asked about. The core lists the devices as they change
+  (`watch_devices`, see [voice](../voice.md#devices-plugged-in)): those
+  there at the start, the one already chosen and those not to suggest
+  aren't offered; a microphone and speakers on one sound card (Windows'
+  adapter, PulseAudio's card) come as one, named by the card on Windows
+  and by the words their names share on Linux; an offer whose device is
+  unplugged goes. The device menus, once listed, list again.
 - The connection's details (`call/details.rs`): once the call measures
   its connection, its signal (the
   dock's, and the header's in the call's conversation) shows the last ping

@@ -20,17 +20,18 @@ use std::{
 use anyhow::{Context as _, Result, anyhow, ensure};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0},
+        Foundation::{CloseHandle, HANDLE, PROPERTYKEY, WAIT_OBJECT_0},
         Media::{
             Audio::{
                 AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
                 AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
                 AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
                 AUDCLNT_STREAMOPTIONS_RAW, AudioCategory_Other, AudioClientProperties,
-                DEVICE_STATE_ACTIVE, EDataFlow, IAudioCaptureClient, IAudioClient, IAudioClient2,
-                IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-                WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0, eCapture, eConsole,
-                eRender,
+                DEVICE_STATE, DEVICE_STATE_ACTIVE, EDataFlow, ERole,
+                Endpoints::IAudioEndpointVolume, IAudioCaptureClient, IAudioClient, IAudioClient2,
+                IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, IMMNotificationClient,
+                IMMNotificationClient_Impl, MMDeviceEnumerator, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+                WAVEFORMATEXTENSIBLE_0, eCapture, eConsole, eRender,
             },
             KernelStreaming::{
                 KSDATAFORMAT_SUBTYPE_PCM, SPEAKER_FRONT_CENTER, SPEAKER_FRONT_LEFT,
@@ -41,6 +42,8 @@ use windows::{
         System::{
             Com::{
                 CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+                STGM_READ,
+                StructuredStorage::{PropVariantClear, PropVariantToBSTR},
             },
             Threading::{
                 AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW,
@@ -48,7 +51,7 @@ use windows::{
             },
         },
     },
-    core::{HSTRING, w},
+    core::{HSTRING, PCWSTR, implement, w},
 };
 
 use super::Format;
@@ -635,6 +638,167 @@ impl Input {
     }
 }
 
+/// The connected endpoints that play, or record.
+fn endpoints(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Result<Vec<IMMDevice>> {
+    // SAFETY: plain COM calls.
+    unsafe {
+        let collection = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
+        Ok((0..collection.GetCount()?)
+            .filter_map(|index| collection.Item(index).ok())
+            .collect())
+    }
+}
+
+fn endpoint_id(device: &IMMDevice) -> Option<String> {
+    // SAFETY: GetId lends a string the caller frees.
+    unsafe {
+        let name = device.GetId().ok()?;
+        let id = name.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(name.0 as *const _));
+        id
+    }
+}
+
+/// One of an endpoint's text properties.
+fn property(device: &IMMDevice, key: &PROPERTYKEY) -> Option<String> {
+    // SAFETY: plain COM calls; the value is cleared once read.
+    unsafe {
+        let store = device.OpenPropertyStore(STGM_READ).ok()?;
+        let mut value = store.GetValue(key).ok()?;
+        let name = PropVariantToBSTR(&value).ok().map(|name| name.to_string());
+        let _ = PropVariantClear(&mut value);
+        name.filter(|name| !name.is_empty())
+    }
+}
+
+/// The name of the sound card an endpoint belongs to, which its playing
+/// and recording endpoints share.
+fn adapter(device: &IMMDevice) -> Option<String> {
+    // PKEY_DeviceInterface_FriendlyName.
+    const ADAPTER: PROPERTYKEY = PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822),
+        pid: 2,
+    };
+    property(device, &ADAPTER)
+}
+
+/// An endpoint's name as Windows' sound settings show it, as
+/// "Headphones (Arctis 7)", which WebRTC lists it by too.
+fn friendly_name(device: &IMMDevice) -> Option<String> {
+    // PKEY_Device_FriendlyName.
+    const NAME: PROPERTYKEY = PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 14,
+    };
+    property(device, &NAME)
+}
+
+fn enumerator() -> Result<IMMDeviceEnumerator> {
+    com();
+    // SAFETY: a plain COM call on this thread's apartment.
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+        .context("no audio device service")
+}
+
+/// The connected microphones and speakers, by their endpoint ids.
+pub fn list_endpoints() -> Result<super::Endpoints> {
+    let enumerator = enumerator()?;
+    let listed = |flow| -> Result<Vec<super::Endpoint>> {
+        Ok(endpoints(&enumerator, flow)?
+            .iter()
+            .filter_map(|device| {
+                let id = endpoint_id(device)?;
+                let hardware = adapter(device);
+                Some(super::Endpoint {
+                    name: friendly_name(device).unwrap_or_else(|| id.clone()),
+                    card: hardware.clone(),
+                    hardware,
+                    id,
+                })
+            })
+            .collect())
+    };
+    Ok(super::Endpoints {
+        microphones: listed(eCapture)?,
+        speakers: listed(eRender)?,
+    })
+}
+
+/// Windows telling `changed` of endpoints added, removed, enabled or
+/// disabled, until dropped.
+pub struct Watch {
+    enumerator: IMMDeviceEnumerator,
+    client: IMMNotificationClient,
+}
+
+pub fn watch_devices(changed: std::sync::mpsc::Sender<()>) -> Result<Watch> {
+    let enumerator = enumerator()?;
+    let client: IMMNotificationClient = Notified(changed).into();
+    // SAFETY: the client stays registered while `Watch` holds it.
+    unsafe { enumerator.RegisterEndpointNotificationCallback(&client) }
+        .context("Windows won't say when sound devices change")?;
+    Ok(Watch { enumerator, client })
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // SAFETY: registered in `watch_devices`.
+        let _ = unsafe {
+            self.enumerator
+                .UnregisterEndpointNotificationCallback(&self.client)
+        };
+    }
+}
+
+/// Passes on each endpoint coming, going or changing state; Windows calls
+/// it on threads of its own.
+#[implement(IMMNotificationClient)]
+struct Notified(std::sync::mpsc::Sender<()>);
+
+impl IMMNotificationClient_Impl for Notified_Impl {
+    fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> windows::core::Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+
+    fn OnDeviceAdded(&self, _: &PCWSTR) -> windows::core::Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+
+    fn OnDeviceRemoved(&self, _: &PCWSTR) -> windows::core::Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+
+    fn OnDefaultDeviceChanged(
+        &self,
+        _: EDataFlow,
+        _: ERole,
+        _: &PCWSTR,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
+/// Whether Windows mutes the microphone `id` (or the default one), or has
+/// its volume at zero, in its sound settings.
+pub fn system_mute(id: Option<&str>) -> Option<super::SystemMute> {
+    let device = device(id, eCapture).ok()?;
+    // SAFETY: plain COM calls on this thread's apartment.
+    unsafe {
+        let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
+        if volume.GetMute().ok()?.as_bool() {
+            return Some(super::SystemMute::Muted);
+        }
+        (volume.GetMasterVolumeLevelScalar().ok()? <= 0.0).then_some(super::SystemMute::ZeroVolume)
+    }
+}
+
 #[cfg(feature = "discord")]
 pub use others::others;
 
@@ -659,7 +823,7 @@ mod others {
 
     use windows::{
         Win32::{
-            Foundation::{PROPERTYKEY, S_OK, WAIT_TIMEOUT},
+            Foundation::{S_OK, WAIT_TIMEOUT},
             Media::Audio::{
                 AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS,
                 AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
@@ -673,10 +837,9 @@ mod others {
             },
             System::{
                 Com::{
-                    BLOB, STGM_READ,
+                    BLOB,
                     StructuredStorage::{
                         PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
-                        PropVariantClear, PropVariantToBSTR,
                     },
                 },
                 Diagnostics::ToolHelp::{
@@ -686,7 +849,7 @@ mod others {
                 Variant::VT_BLOB,
             },
         },
-        core::{HRESULT, Interface, Ref, implement},
+        core::{HRESULT, Interface, Ref},
     };
 
     use super::*;
@@ -1072,45 +1235,6 @@ mod others {
                 }
             }
             Ok(playing)
-        }
-    }
-
-    /// The connected endpoints that play, or record.
-    fn endpoints(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Result<Vec<IMMDevice>> {
-        // SAFETY: plain COM calls.
-        unsafe {
-            let collection = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
-            Ok((0..collection.GetCount()?)
-                .filter_map(|index| collection.Item(index).ok())
-                .collect())
-        }
-    }
-
-    fn endpoint_id(device: &IMMDevice) -> Option<String> {
-        // SAFETY: GetId lends a string the caller frees.
-        unsafe {
-            let name = device.GetId().ok()?;
-            let id = name.to_string().ok();
-            windows::Win32::System::Com::CoTaskMemFree(Some(name.0 as *const _));
-            id
-        }
-    }
-
-    /// The name of the sound card an endpoint belongs to, which its playing
-    /// and recording endpoints share.
-    fn adapter(device: &IMMDevice) -> Option<String> {
-        // PKEY_DeviceInterface_FriendlyName.
-        const ADAPTER: PROPERTYKEY = PROPERTYKEY {
-            fmtid: windows::core::GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822),
-            pid: 2,
-        };
-        // SAFETY: plain COM calls; the value is cleared once read.
-        unsafe {
-            let store = device.OpenPropertyStore(STGM_READ).ok()?;
-            let mut value = store.GetValue(&ADAPTER).ok()?;
-            let name = PropVariantToBSTR(&value).ok().map(|name| name.to_string());
-            let _ = PropVariantClear(&mut value);
-            name.filter(|name| !name.is_empty())
         }
     }
 

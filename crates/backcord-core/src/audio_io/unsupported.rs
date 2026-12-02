@@ -50,6 +50,18 @@ impl Input {
     }
 }
 
+pub fn list_endpoints() -> Result<super::Endpoints> {
+    bail!(UNSUPPORTED)
+}
+
+pub fn watch_devices(_: std::sync::mpsc::Sender<()>) -> Result<()> {
+    bail!(UNSUPPORTED)
+}
+
+pub fn system_mute(_: Option<&str>) -> Option<super::SystemMute> {
+    None
+}
+
 #[cfg(feature = "discord")]
 pub fn endpoint(_: Option<&str>, _: bool) -> String {
     String::new()

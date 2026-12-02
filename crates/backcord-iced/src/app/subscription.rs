@@ -60,6 +60,7 @@ impl App {
             crate::window_bar::history_keys(),
             Self::shell_subscription(),
             crate::devtools::subscription(self),
+            crate::call::new_device::subscription(),
         ];
         // The title bar pressed: the pointer anywhere may move the window.
         if self.bar_drag.armed.is_some() {
@@ -184,6 +185,18 @@ impl App {
             subscriptions.push(
                 iced::time::every(Duration::from_millis(250))
                     .map(|_| crate::settings::theme_linger()),
+            );
+        }
+        // The mic test: why it hears nothing, for Visit Windows settings.
+        if self
+            .win
+            .settings
+            .get()
+            .is_some_and(crate::settings::mic_testing)
+        {
+            subscriptions.push(
+                iced::time::every(Duration::from_millis(500))
+                    .map(|_| crate::settings::silence_beat()),
             );
         }
         if themes.is_some() {

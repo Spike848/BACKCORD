@@ -79,6 +79,16 @@ pub fn theme_linger() -> Message {
     Message::Settings(Event::Theme(appearance::Event::Linger))
 }
 
+/// A beat while the mic test runs: why it hears nothing, looked at again.
+pub fn silence_beat() -> Message {
+    Message::Settings(Event::Voice(voice::Event::Silence))
+}
+
+/// Whether the mic test runs on Voice & video.
+pub fn mic_testing(settings: &Settings) -> bool {
+    settings.section() == Section::Voice && settings.voice.testing
+}
+
 /// What a theme editor's change sends.
 #[cfg(test)]
 pub fn appearance_event(event: ThemeEvent) -> Message {

@@ -93,7 +93,8 @@ recording. Each change is kept at once in
   switch, the Voice gate, in dB, and the Voice compressor's switch (see
   [voice](../discord/voice.md#voice-limiter)); Discord's mic test (Let's check), which runs the
   gate's meter with playback and lights its notches to the level, with
-  Discord's captions (read as they're drawn), and the call's deafening
+  Discord's captions (read as they're drawn), saying why it hears nothing
+  with Visit Windows settings under Windows' own mute, and the call's deafening
   while it runs (see [Voice](../voice.md#microphone-test)); the camera's
   preview, filmed only while Test video
   is on (`camera:settings` among the window's video sources, at 400 by
