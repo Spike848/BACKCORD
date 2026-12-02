@@ -115,7 +115,8 @@ cifrata.
 - **Privacy delle attività**, anche per server, e "gli amici possono unirsi".
 - **Stato a tempo**: Inattivo, Non disturbare o Invisibile per 15 minuti, 1 ora, 8 ore, 24 ore, 3 giorni o per sempre.
 - **Scheda dei badge come su Discord**: clic su un badge del profilo per vedere tutti i badge della persona, le date, come si ottiene e i livelli (Nitro, boost e altri) con quelli ancora da raggiungere; "Visualizza i tuoi badge" mostra i tuoi.
-- **Pagina Temi più semplice**: impostazioni raggruppate in sezioni con "Ripristina" ciascuna, opzioni rare in "Altre opzioni" e un'**anteprima dal vivo** che cambia mentre muovi i cursori.
+- **Pagina Temi più chiara**: ogni colore ha un nome che dice quale parte dell'app cambia e una breve descrizione, raggruppati per zona (barra dei server, lista canali, chat, messaggi, menu, chiamate, finestra). 17 colori in più si possono cambiare (menzioni, evidenziazioni, barre di scorrimento, stato Inattivo/Non disturbare, colori del codice e altri). L'anteprima compare solo mentre muovi un cursore o cambi un colore, mostra solo la parte che cambia e poi sparisce.
+- **Neon anche sui riquadri con la sfumatura**: chi ha i colori del tema Nitro ora ha il bagliore quando parla, come gli altri.
 - **Notifiche**:
   - rispondi a un messaggio direttamente dalla notifica;
   - accetta o ignora una richiesta d'amicizia.
