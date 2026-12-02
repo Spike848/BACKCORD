@@ -1924,6 +1924,82 @@ fn activities_and_authorizations_list_connections_and_apps() {
     ));
 }
 
+/// Billing Settings: Server Boost lists the preview's boosts, one unused
+/// with Select a Server, which asks for a server and then before boosting
+/// it, one on cooldown with its words, one pending cancellation with
+/// Uncancel, which asks first; Gift Inventory lists the gifts with their
+/// hidden link, Copy and Generate Link, and opens a code typed by hand as
+/// a gift link's dialog, or says it isn't one.
+#[test]
+fn server_boost_and_gift_inventory_show_what_was_bought() {
+    use backcord_core::application::{BoostQuestion, InventoryInput};
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Extras);
+    assert!(shows(&app, "Billing Settings"));
+    open(&mut app, Section::ServerBoost);
+    assert!(shows(&app, "Active Boosts"));
+    assert!(shows(&app, "You have 1 unused Boost"));
+    assert!(shows(&app, "Looks like this Boost could use a new home!"));
+    assert!(shows(&app, "Cooldown! Boost cannot be moved for 4 days."));
+    assert!(present(&app, "Transfer Boost"));
+    interact(&mut app, |ui| {
+        ui.click("Select a Server")
+            .expect("the unused boost's button");
+    });
+    assert!(shows(&app, "Search servers"));
+    let server = app.client.state().servers[0].clone();
+    assert!(shows(&app, server.name.as_str()));
+    let _ = app.update(Message::Settings(Event::Inventory(InventoryInput::Ask(
+        Some(BoostQuestion::Move {
+            slot: "3".into(),
+            server: server.id.clone(),
+        }),
+    ))));
+    assert!(shows(&app, "Ready to Boost this server?"));
+    assert!(shows(
+        &app,
+        "Boosting this server will prevent transferring this Boost to another server for 7 days."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Boost").expect("the dialog's button");
+    });
+    assert!(shows(&app, "The preview can't change a Discord account."));
+    let _ = app.update(Message::Key(
+        Key::Named(key::Named::Escape),
+        Default::default(),
+    ));
+    assert!(
+        !present(&app, "Ready to Boost this server?"),
+        "Escape closed it"
+    );
+    interact(&mut app, |ui| {
+        ui.click("Uncancel Boost Subscription")
+            .expect("the canceled boost's button");
+    });
+    assert!(shows(&app, "Would you like to uncancel this Server Boost?"));
+    assert!(shows(&app, "Yes, Uncancel Now"));
+    let _ = app.update(Message::Settings(Event::Inventory(InventoryInput::Ask(
+        None,
+    ))));
+
+    open(&mut app, Section::GiftInventory);
+    assert!(shows(&app, "Nitro (1 month)"));
+    assert!(shows(&app, "2 copies"));
+    assert!(shows(&app, "Gift code hidden. Use copy button."));
+    assert!(shows(&app, "You have more gifts! Make another link?"));
+    assert!(shows(&app, "Generate Link"));
+    let _ = app.update(Message::Settings(Event::RedeemTyped("not a code".into())));
+    let _ = app.update(Message::Settings(Event::Redeem));
+    assert!(shows(&app, "Invalid code entered"));
+    let _ = app.update(Message::Settings(Event::RedeemTyped(
+        "https://discord.gift/2CG6SV9QtRxerJTgCYNDnU7M".into(),
+    )));
+    let _ = app.update(Message::Settings(Event::Redeem));
+    let gift = app.client.state().gift.clone().expect("the gift's dialog");
+    assert_eq!(gift.code, "2CG6SV9QtRxerJTgCYNDnU7M");
+    assert_eq!(gift.room, None, "a typed code names no room");
+}
+
 /// Voice & video's Show cursor is Go Live's own choice: on until turned
 /// off, and it changes the quality the next stream, or the one live, uses.
 #[test]

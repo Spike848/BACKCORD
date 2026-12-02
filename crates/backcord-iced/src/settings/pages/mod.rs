@@ -32,6 +32,8 @@ mod clips;
 pub use clips::ClipsEvent;
 pub(super) use clips::list as clips_list;
 mod games;
+mod inventory;
+pub(super) use inventory::{BOOST_SEARCH, gift_link, typed_code};
 mod language;
 pub use language::language;
 mod overlay;

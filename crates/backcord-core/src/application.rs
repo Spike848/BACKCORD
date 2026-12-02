@@ -42,6 +42,7 @@ mod gifs;
 mod gift;
 mod header;
 mod interactions;
+mod inventory;
 mod join;
 mod link_cards;
 mod link_prompts;
@@ -105,6 +106,7 @@ pub use forum::{
 pub use gifs::{AskedPicture, GifPicker, GifPicture, GifView};
 pub use gift::GiftDialog;
 pub use interactions::{InteractionModal, Interactions, ModalField, SelectChoice, SelectMenu};
+pub use inventory::{BoostNotice, BoostQuestion, Inventory, InventoryInput};
 pub use join::{InviteCard, JoinDialog};
 pub use link_cards::MessageCard;
 pub use link_prompts::{EventPrompt, GiftPrompt, OAuthPrompt, permission_names};
@@ -730,6 +732,8 @@ pub struct AppState {
     pub security: Security,
     /// Connections and Authorized Apps, from Settings.
     pub linked: Linked,
+    /// Server Boost and Gift Inventory, from Settings.
+    pub inventory: Inventory,
     /// The stage the call is on: its topic's dialog, and why the last
     /// change didn't happen.
     pub stage: StageState,
@@ -2693,6 +2697,8 @@ pub enum Action {
     /// shows, when asked; open it in the browser, for a gift only Discord
     /// can redeem; or close its dialog.
     OpenGiftLink(String),
+    /// Open a gift code typed on Gift Inventory, as a link's dialog.
+    OpenGiftCode(String),
     RedeemGift,
     OpenGiftInBrowser,
     CloseGift,
@@ -2861,6 +2867,8 @@ pub enum Action {
     Security(SecurityInput),
     /// Something done on Connections or Authorized Apps.
     Linked(LinkedInput),
+    /// Something done on Server Boost or Gift Inventory.
+    Inventory(InventoryInput),
     /// Something done on the Discord stage the call is on.
     StageChannel(StageInput),
     /// Change how the Discord account stands with someone, from `location`
@@ -5057,6 +5065,7 @@ impl Application {
                 vec![]
             }
             Action::OpenGiftLink(code) => self.open_gift_link(code),
+            Action::OpenGiftCode(code) => self.open_gift_code(code),
             Action::RedeemGift => self.redeem_gift(),
             Action::OpenGiftInBrowser => self.open_gift_in_browser(),
             Action::CloseGift => {
@@ -5205,6 +5214,7 @@ impl Application {
             Action::CancelMfa => self.cancel_mfa(),
             Action::Security(input) => self.security_input(input),
             Action::Linked(input) => self.linked_input(input),
+            Action::Inventory(input) => self.inventory_input(input),
             Action::StageChannel(input) => self.stage_input(input),
             Action::ChangeRelationship {
                 user,
@@ -6214,6 +6224,7 @@ impl Application {
             Event::AccountInfo(result) => self.account_read(result),
             Event::Standing(result) => self.standing_read(result),
             Event::Linked(answer) => return self.linked_answered(answer),
+            Event::Inventory(answer) => return self.inventory_answered(answer),
             Event::StageChanged { change, result } => self.stage_changed(change, result),
             Event::ServerSettingsLoaded {
                 server,

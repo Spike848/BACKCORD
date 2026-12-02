@@ -28,12 +28,23 @@ impl Application {
     /// Opens the dialog for a clicked gift link, by its code, and looks
     /// the gift up.
     pub(super) fn open_gift_link(&mut self, code: String) -> Vec<Effect> {
+        let room = self.state.selected.clone();
+        self.open_gift(code, room)
+    }
+
+    /// Opens the dialog for a gift code typed on Gift Inventory, which
+    /// names no room when it's redeemed.
+    pub(super) fn open_gift_code(&mut self, code: String) -> Vec<Effect> {
+        self.open_gift(code, None)
+    }
+
+    fn open_gift(&mut self, code: String, room: Option<String>) -> Vec<Effect> {
         if !self.state.discord_online && !self.state.preview {
             return vec![];
         }
         self.state.gift = Some(GiftDialog {
             code: code.clone(),
-            room: self.state.selected.clone(),
+            room,
             resolving: true,
             ..GiftDialog::default()
         });

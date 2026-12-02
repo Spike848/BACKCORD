@@ -66,7 +66,7 @@ fn logo(page: Page<'_>, kind: &str, size: u32) -> iced::advanced::image::Handle 
 impl<'a> Page<'a> {
     /// The note that stands for a page without a Discord account, if this
     /// one has none.
-    fn needs_discord(self) -> Option<Element<'a, Message>> {
+    pub(super) fn needs_discord(self) -> Option<Element<'a, Message>> {
         (!self.linked() && !self.cx.state.preview).then(|| {
             form::note(
                 self.cx.look.theme,

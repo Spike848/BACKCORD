@@ -1078,6 +1078,76 @@ async fn changes_connections_and_revokes_an_authorized_app() {
     assert_eq!(state["tokens"], serde_json::json!([]));
 }
 
+/// Alice's Server Boosts: where each is, the unused one put on "Server"
+/// (which starts its cooldown), one on cooldown and a server she isn't in
+/// refused, one canceled and kept again; her gifts by kind with their
+/// links, another link made while a gift has none, and one revoked.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn moves_and_cancels_boosts_and_makes_gift_links() {
+    const SERVER: &str = "1400000000000000100";
+    let fixture = Fixture::start("moves_and_cancels_boosts_and_makes_gift_links").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let slots = discord.boost_slots().await.unwrap();
+    assert_eq!(slots.len(), 3);
+    assert_eq!(slots[0].guild.as_deref(), Some(SERVER));
+    assert!(slots[0].since.is_some());
+    assert!(slots[1].guild.is_none(), "unused");
+    assert!(slots[2].cooldown.is_some(), "on cooldown");
+    discord.apply_boost(SERVER, &slots[1].id).await.unwrap();
+    assert!(discord.apply_boost(SERVER, &slots[2].id).await.is_err());
+    assert!(
+        discord.apply_boost("1", &slots[0].id).await.is_err(),
+        "not her server"
+    );
+    assert!(
+        discord
+            .cancel_boost(&slots[0].id, true)
+            .await
+            .unwrap()
+            .canceled
+    );
+    assert!(
+        !discord
+            .cancel_boost(&slots[0].id, false)
+            .await
+            .unwrap()
+            .canceled
+    );
+    let state: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/boost-state", "")).unwrap();
+    assert_eq!(state[1]["premium_guild_subscription"]["guild_id"], SERVER);
+    assert!(
+        state[1]["cooldown_ends_at"].is_string(),
+        "its cooldown began"
+    );
+    let moved = discord.boost_slots().await.unwrap();
+    assert_eq!(moved[1].guild.as_deref(), Some(SERVER));
+
+    let gifts = discord.gifts().await.unwrap();
+    assert_eq!(gifts.len(), 2, "a month of Nitro and a year of it");
+    assert_eq!(gifts[0].name.as_deref(), Some("Nitro"));
+    assert_eq!((gifts[0].copies, gifts[0].codes.len()), (2, 1));
+    assert_eq!(gifts[1].interval, Some((2, 1)));
+    let made = discord
+        .make_gift_code(&gifts[0].sku, gifts[0].plan.as_deref())
+        .await
+        .unwrap();
+    assert!(
+        discord
+            .make_gift_code(&gifts[0].sku, gifts[0].plan.as_deref())
+            .await
+            .is_err(),
+        "each has a link"
+    );
+    let first = &gifts[0].codes[0].code;
+    discord.revoke_gift_code(first).await.unwrap();
+    assert!(discord.revoke_gift_code(first).await.is_err(), "gone");
+    let left: Vec<String> =
+        serde_json::from_str(&control(server, "GET", "/_control/gift-state", "")).unwrap();
+    assert_eq!(left, [made.code]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn a_status_set_for_a_while_goes_back_to_online() {

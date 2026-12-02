@@ -35,6 +35,7 @@ pub mod guild;
 pub mod guild_template;
 pub mod inbound;
 pub mod interactions;
+pub mod inventory;
 pub mod invite;
 pub mod level;
 pub mod limits;

@@ -335,6 +335,8 @@ mod expressions;
 #[cfg(feature = "discord")]
 mod favorites;
 mod forwarding;
+#[cfg(feature = "discord")]
+mod inventory;
 mod kept_pictures;
 #[cfg(feature = "discord")]
 mod linked;

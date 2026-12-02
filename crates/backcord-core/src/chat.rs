@@ -4633,6 +4633,9 @@ pub enum DiscordCommand {
     /// Something on Connections or Authorized Apps; [`Event::Linked`]
     /// follows.
     Linked(LinkedAsk),
+    /// Something on Server Boost or Gift Inventory; [`Event::Inventory`]
+    /// follows.
+    Inventory(InventoryAsk),
     /// A page of a Discord server's settings, by its server id, as it
     /// opens; [`Event::ServerSettingsLoaded`] follows.
     ServerSettings {
@@ -5220,6 +5223,105 @@ pub enum LinkedAnswer {
     Apps(Result<Vec<AuthorizedApp>, String>),
     Deauthorized {
         id: String,
+        result: Result<(), String>,
+    },
+}
+
+/// One of the account's Server Boosts, as Server Boost shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoostSlot {
+    /// The slot's id, which moving and canceling it take.
+    pub id: String,
+    /// The server it boosts, by BACKCORD's id for it; none for one unused.
+    pub server: Option<String>,
+    /// When it was put there, in Unix milliseconds.
+    pub since: Option<u64>,
+    /// Canceled: it goes at the end of the billing period.
+    pub canceled: bool,
+    /// When it ends, in Unix milliseconds, when Discord says.
+    pub ends: Option<u64>,
+    /// Until when it can't move, in Unix milliseconds.
+    pub cooldown: Option<u64>,
+}
+
+impl BoostSlot {
+    /// Whether it can't be moved yet at `now`.
+    pub fn cooling(&self, now: u64) -> bool {
+        self.cooldown.is_some_and(|until| until > now)
+    }
+}
+
+/// One kind of gift the account bought, as Gift Inventory shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gift {
+    pub sku: String,
+    /// The subscription plan, for a subscription's gift.
+    pub plan: Option<String>,
+    /// What it grants, such as Nitro.
+    pub name: String,
+    /// A subscription's length: months (1) or years (2), and how many.
+    pub interval: Option<(u8, u32)>,
+    /// How many of it the account has.
+    pub copies: usize,
+    /// The links made for it that still work.
+    pub codes: Vec<GiftLink>,
+}
+
+/// A gift link the account made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GiftLink {
+    pub code: String,
+    /// When it stops working, in Unix milliseconds.
+    pub expires: Option<u64>,
+}
+
+/// What Server Boost and Gift Inventory ask of Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InventoryAsk {
+    Boosts,
+    /// Put the boost `slot` on `server` (BACKCORD's id), from wherever
+    /// it was.
+    Boost {
+        slot: String,
+        server: String,
+    },
+    /// Cancel the boost `slot`, or with `cancel` false keep it again.
+    Cancel {
+        slot: String,
+        cancel: bool,
+    },
+    Gifts,
+    /// Make a link for one of the gifts of `sku` and `plan`.
+    MakeLink {
+        sku: String,
+        plan: Option<String>,
+    },
+    /// Revoke the gift link `code`.
+    Revoke(String),
+}
+
+/// What Discord answered an [`InventoryAsk`] with, by the same names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InventoryAnswer {
+    Boosts(Result<Vec<BoostSlot>, String>),
+    Boosted {
+        slot: String,
+        server: String,
+        result: Result<(), String>,
+    },
+    Canceled {
+        slot: String,
+        cancel: bool,
+        result: Result<BoostSlot, String>,
+    },
+    Gifts(Result<Vec<Gift>, String>),
+    LinkMade {
+        sku: String,
+        plan: Option<String>,
+        result: Result<GiftLink, String>,
+    },
+    Revoked {
+        code: String,
         result: Result<(), String>,
     },
 }
@@ -6899,6 +7001,8 @@ pub enum Event {
     Standing(Result<Standing, String>),
     /// What Discord answered a [`DiscordCommand::Linked`] with.
     Linked(LinkedAnswer),
+    /// What Discord answered a [`DiscordCommand::Inventory`] with.
+    Inventory(InventoryAnswer),
     /// A page of a Discord server's settings, by its server id, as
     /// [`DiscordCommand::ServerSettings`] asked, or why Discord didn't give
     /// it.

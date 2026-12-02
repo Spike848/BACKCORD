@@ -2224,6 +2224,50 @@ Pick an emoji for your status.	Scegli un'emoji per il tuo stato.
 1 week	1 settimana
 2 weeks	2 settimane
 Server boosting since {}	Potenzia il server dal {}
+Server Boost	Potenziamento server
+Billing Settings	Impostazioni di fatturazione
+Boosting a server unlocks perks for everyone in that server. You can manage your Boosts here (add, subtract, cancel — just beware the 7 day cooldown).	Potenziare un server sblocca vantaggi per tutti i suoi membri. Qui puoi gestire i tuoi potenziamenti (aggiungerli, toglierli, annullarli; attenzione solo all'attesa di 7 giorni).
+You just Boosted the server.	Hai appena potenziato il server.
+You just Boosted {}.	Hai appena potenziato {}.
+Boost Canceled!	Potenziamento annullato!
+This Server Boost is saved from cancellation! Keep on Boosting!	Questo potenziamento è salvo dall'annullamento! Continua a potenziare!
+Nitro users get 2 Boosts included with their membership.	Chi ha Nitro riceve 2 potenziamenti inclusi nell'abbonamento.
+You have 1 unused Boost	Hai 1 potenziamento non usato
+You have {} unused Boosts	Hai {} potenziamenti non usati
+Active Boosts	Potenziamenti attivi
+These are your purchased Boosts, powering your favorite servers.	Questi sono i potenziamenti che hai acquistato, al servizio dei tuoi server preferiti.
+Looks like this Boost could use a new home!	Sembra che questo potenziamento abbia bisogno di una nuova casa!
+Pending Cancellation	Annullamento in sospeso
+Pending Cancellation: {}	Annullamento in sospeso: {}
+Cooldown until {}	In attesa fino al {}
+Since {}	Dal {}
+Transfer Boost	Trasferisci potenziamento
+Select a Server	Seleziona un server
+Cancel Boost Subscription	Annulla l'abbonamento al potenziamento
+Uncancel Boost Subscription	Ripristina l'abbonamento al potenziamento
+Cooldown! Boost cannot be moved for 1 day.	Attesa! Il potenziamento non può essere spostato per 1 giorno.
+Cooldown! Boost cannot be moved for {} days.	Attesa! Il potenziamento non può essere spostato per {} giorni.
+Cooldown! Boost cannot be moved for 1 minute.	Attesa! Il potenziamento non può essere spostato per 1 minuto.
+Cooldown! Boost cannot be moved for {} minutes.	Attesa! Il potenziamento non può essere spostato per {} minuti.
+Cooldown! Boost cannot be moved for {} hours and {} minutes.	Attesa! Il potenziamento non può essere spostato per {} ore e {} minuti.
+Boosting this server will prevent transferring this Boost to another server for {} days.	Potenziare questo server impedirà di trasferire questo potenziamento a un altro server per {} giorni.
+Select a server to transfer to	Seleziona il server a cui trasferirlo
+Search servers	Cerca server
+Couldn't find any guilds by that name.	Nessun server con quel nome.
+Are you sure you want to transfer this Server Boost? The current server will lose progress if you continue.	Vuoi davvero trasferire questo potenziamento? Se continui, il server attuale perderà i suoi progressi.
+Current server	Server attuale
+Move boost to	Sposta il potenziamento su
+Ready to Boost this server?	Pronto a potenziare questo server?
+Boost	Potenzia
+Cancel Server Boost	Annulla il potenziamento del server
+Are you sure you want to cancel this Server Boost? We'll smash this gem to pieces.	Vuoi davvero annullare questo potenziamento? Faremo a pezzi questa gemma.
+It will be removed from associated servers and canceled from your subscription at the end of your billing period.	Verrà tolto dai server a cui è associato e dal tuo abbonamento alla fine del periodo di fatturazione.
+Yes, Cancel Boost	Sì, annulla il potenziamento
+Would you like to uncancel this Server Boost?	Vuoi ripristinare questo potenziamento?
+Yes, Uncancel Now	Sì, ripristina ora
+Couldn't read your Server Boosts: {}	Impossibile leggere i tuoi potenziamenti: {}
+That isn't a Discord server.	Non è un server Discord.
+Discord's answer had no boost	La risposta di Discord non conteneva il potenziamento
 Time out {}	Metti in timeout {}
 Kick {}	Espelli {}
 Ban {}	Banna {}
@@ -3841,6 +3885,28 @@ Couldn't send the invite: {}	Impossibile inviare l'invito: {}
 Couldn't join the server: {}	Impossibile unirsi al server: {}
 Couldn't change your interest: {}	Impossibile cambiare il tuo interesse: {}
 Couldn't redeem the gift: {}	Impossibile riscattare il regalo: {}
+Gift Inventory	Inventario regali
+Redeem Codes	Riscatta codici
+Received a code for Nitro or a game?	Hai ricevuto un codice per Nitro o un gioco?
+Redeem	Riscatta
+Invalid code entered	Codice non valido
+Gifts I Purchased	Regali acquistati
+There are no gifts.	Non ci sono regali.
+Feeling generous? Give someone the gift of Nitro and make their day!	Ti senti generoso? Regala Nitro a qualcuno e rendigli la giornata!
+{} (1 month)	{} (1 mese)
+{} ({} months)	{} ({} mesi)
+{} (1 year)	{} (1 anno)
+{} ({} years)	{} ({} anni)
+1 copy	1 copia
+{} copies	{} copie
+You have more gifts! Make another link?	Hai altri regali! Vuoi creare un altro link?
+Generate Link	Genera link
+Gift code hidden. Use copy button.	Codice regalo nascosto. Usa il pulsante Copia.
+Link expires in 1 hour	Il link scade tra 1 ora
+Link expires in {} hours	Il link scade tra {} ore
+Revoke	Revoca
+Couldn't read your gifts: {}	Impossibile leggere i tuoi regali: {}
+Discord's answer had no gift link	La risposta di Discord non conteneva il link del regalo
 That isn't an authorization link.	Questo non è un link di autorizzazione.
 Couldn't authorize it: {}	Impossibile autorizzarlo: {}
 Couldn't open the thread: {}	Impossibile aprire il thread: {}
