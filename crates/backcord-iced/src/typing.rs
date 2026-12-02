@@ -78,7 +78,7 @@ impl Widget<Message, Theme, Renderer> for Dots {
         if self.plays
             && let iced::Event::Window(window::Event::RedrawRequested(now)) = event
         {
-            shell.request_redraw_at(*now + FRAME);
+            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
         }
     }
 
@@ -168,7 +168,7 @@ impl Hooks<Message> for Breathe {
         {
             state.began.get_or_insert(*now);
             state.now = Some(*now);
-            shell.request_redraw_at(*now + FRAME);
+            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
         }
         child.update(shell);
     }

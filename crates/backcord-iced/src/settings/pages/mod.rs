@@ -73,6 +73,12 @@ pub enum Pref {
     ReplyPing(bool),
     StripTracking(bool),
     Notifications(bool),
+    /// In-app notifications, Focus Mode and Game Mode.
+    InAppNotifications(bool),
+    FocusMode(bool),
+    GameMode(bool),
+    /// Leave a call when alone, by its place in [`LEAVE_ALONE`].
+    LeaveAlone(usize),
     /// Disable All Notification Sounds.
     DisableAllSounds(bool),
     /// Which reactions to this account's messages notify it, as Discord
@@ -238,6 +244,9 @@ fn pref(pref: Pref) -> Message {
     Message::Settings(Event::Pref(pref))
 }
 
+/// The minutes alone in a call Voice offers to leave after; 0 never.
+pub(super) const LEAVE_ALONE: [u16; 5] = [0, 1, 5, 10, 30];
+
 impl Settings {
     pub(in crate::settings) fn pref(&mut self, pref: Pref, cx: &mut Cx<'_>) {
         let prefs = &mut cx.layout.prefs;
@@ -337,6 +346,23 @@ impl Settings {
             Pref::Notifications(on) => {
                 prefs.notifications = Some(on);
                 cx.keep("notifications", on);
+            }
+            Pref::InAppNotifications(on) => {
+                prefs.in_app_notifications = Some(on);
+                cx.keep("in_app_notifications", on);
+            }
+            Pref::FocusMode(on) => {
+                prefs.focus_mode = on;
+                cx.keep("focus_mode", on);
+            }
+            Pref::GameMode(on) => {
+                prefs.game_mode = Some(on);
+                cx.keep("game_mode", on);
+            }
+            Pref::LeaveAlone(index) => {
+                let minutes = LEAVE_ALONE.get(index).copied().unwrap_or(0);
+                prefs.leave_alone_after = minutes;
+                cx.keep("leave_alone_after", minutes);
             }
             Pref::DisableAllSounds(on) => {
                 crate::call::disable_all_sounds(cx.client.root(), prefs, on);

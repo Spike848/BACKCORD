@@ -515,7 +515,7 @@ impl Hooks<Message> for Comet {
         {
             state.began.get_or_insert(*now);
             state.now = Some(*now);
-            shell.request_redraw_at(*now + FRAME);
+            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
         }
         child.update(shell);
     }

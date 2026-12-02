@@ -1012,6 +1012,34 @@ impl<'a> Page<'a> {
                 .view(self.cx.look)
             },
         ]));
+        // Leaving a call nobody else is in, as Discord does with its
+        // "by yourself in this call" message.
+        let after = self.cx.layout.prefs.leave_alone_after;
+        parts.push(form::group([
+            form::heading(theme, backcord_iced_kit::i18n::tr("LEAVE WHEN ALONE")),
+            crate::controls::choices_within(
+                theme,
+                &[
+                    backcord_iced_kit::i18n::tr("Never"),
+                    backcord_iced_kit::i18n::tr("After 1 minute"),
+                    backcord_iced_kit::i18n::tr("After 5 minutes"),
+                    backcord_iced_kit::i18n::tr("After 10 minutes"),
+                    backcord_iced_kit::i18n::tr("After 30 minutes"),
+                ],
+                super::pages::LEAVE_ALONE
+                    .iter()
+                    .position(|&minutes| minutes == after)
+                    .unwrap_or(0),
+                520.0,
+                |index| Message::Settings(SettingsEvent::Pref(super::pages::Pref::LeaveAlone(index))),
+            ),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "After this long alone in a call, BACKCORD leaves it, saying so a minute before.",
+                ),
+            ),
+        ]));
         parts.push(form::buttons([action(
             theme,
             backcord_iced_kit::i18n::tr("Refresh devices"),

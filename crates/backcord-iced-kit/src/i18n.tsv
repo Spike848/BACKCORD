@@ -890,6 +890,8 @@ Remove timeout	Rimuovi timeout
 Remove tracking from links you send	Rimuovi il tracciamento dai link che invii
 Removed you as a friend.	Ti ha rimosso dagli amici.
 Render with the GPU	Usa la GPU per il rendering
+Enable Game Mode	Attiva la Modalità gioco
+Reduce BACKCORD's CPU and GPU usage while a game is running: while BACKCORD isn't in front, animations hold still and the window redraws less often.	Riduce l'uso di CPU e GPU di BACKCORD mentre è in esecuzione un gioco: quando BACKCORD non è in primo piano, le animazioni restano ferme e la finestra si ridisegna meno spesso.
 Reply	Rispondi
 Reply to {}'s status	Rispondi allo stato di {}
 Sent a friend request.	Ti ha inviato una richiesta di amicizia.
@@ -1057,6 +1059,23 @@ Show avatar decorations	Mostra le decorazioni degli avatar
 Show boost gems	Mostra le gemme dei boost
 Show channels you can't access	Mostra i canali a cui non hai accesso
 Show desktop notifications	Mostra le notifiche sul desktop
+Show in-app notifications	Mostra le notifiche nell'app
+While BACKCORD is in front on another conversation, a message that notifies shows in a card in the window's corner. Clicking it opens the conversation.	Quando BACKCORD è in primo piano su un'altra conversazione, un messaggio che notifica compare in un riquadro nell'angolo della finestra. Cliccandolo si apre la conversazione.
+Focus Mode	Modalità Concentrazione
+Disables desktop notifications & message sounds.	Disattiva le notifiche desktop e i suoni dei messaggi.
+Switch to Online?	Passare a Online?
+With Focus Mode, BACKCORD will no longer show in-app, desktop notifications or play message sounds, just like with DND. Would you like to switch to Online?	Con la Modalità Concentrazione, BACKCORD non mostrerà più le notifiche nell'app e sul desktop né riprodurrà i suoni dei messaggi, proprio come con Non disturbare. Vuoi passare a Online?
+No thanks	No, grazie
+You're alone in this call	Sei da solo in questa chiamata
+BACKCORD leaves it in a minute unless someone joins.	BACKCORD ne esce tra un minuto, a meno che non entri qualcuno.
+Disconnected	Disconnesso
+It appears you've been by yourself in this call for more than {} minutes.	Sembra che tu sia rimasto da solo in questa chiamata per più di {} minuti.
+LEAVE WHEN ALONE	ESCI QUANDO SEI DA SOLO
+After 1 minute	Dopo 1 minuto
+After 5 minutes	Dopo 5 minuti
+After 10 minutes	Dopo 10 minuti
+After 30 minutes	Dopo 30 minuti
+After this long alone in a call, BACKCORD leaves it, saying so a minute before.	Dopo questo tempo da solo in una chiamata, BACKCORD ne esce, avvisando un minuto prima.
 Disable All Notification Sounds	Disattiva tutti i suoni di notifica
 Disables all notification sounds, including voice & video sound effects. Your individual sound preferences will be saved and restored if you turn this on.	Disattiva tutti i suoni di notifica, compresi gli effetti sonori di voce e video. Le tue preferenze sui singoli suoni verranno salvate e ripristinate se attivi questa opzione.
 Someone reacts to my messages	Qualcuno reagisce ai miei messaggi
@@ -4487,6 +4506,7 @@ Sends your microphone in Discord calls at the best the codec offers: Opus at 320
 Download	Scarica
 Open Original	Apri originale
 Switch Accounts	Cambia account
+Joining as	Entri come
 Add an Account	Aggiungi un account
 Switching accounts...	Cambio account in corso...
 Look for a newer BACKCORD.	Cerca una versione più recente di BACKCORD.

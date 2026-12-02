@@ -432,6 +432,9 @@ impl App {
         if let Some(note) = self.zoom_note_view() {
             layers = layers.push(note);
         }
+        if let Some(notices) = crate::notices::view(self) {
+            layers = layers.push(notices);
+        }
         if let Some(inbox) = crate::window_bar::inbox_view(self) {
             layers = layers.push(inbox);
         }

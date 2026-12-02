@@ -2,7 +2,11 @@
 
 Closing the window leaves BACKCORD running in the system tray: the session, a call, notifications, ringing and sounds go on. The
 tray icon is BACKCORD's logo in Yap's marigold, with a red dot cut into its
-corner while a mention or a DM waits unread, as Discord counts them. Clicking
+corner while a mention or a DM waits unread, as Discord counts them. Like
+Discord's own tray icons, it shows a red disc with Discord's headphones
+struck through instead while deafened, or its microphone struck through
+while muted (in a call, or for the next one), either taking the dot's
+place. Clicking
 it opens the window. Its menu, as Discord's, has Open BACKCORD; with Discord
 online, Online, Idle, Do Not Disturb and Invisible, the status ticked (they set
 it as the account panel's menu does, Forever); Mute and Deafen, ticked while on,
@@ -23,7 +27,17 @@ Starting BACKCORD while it runs on the same data folder brings the running
 one's window forward, making it again if it was closed to the tray, and the
 new start ends (`src/instance.rs`). A start can carry one link (see
 [Links from other apps](#links-from-other-apps)), which the running BACKCORD
-opens. A start with `--background`, as at sign-in, just ends. Settings → Advanced → "Allow multiple windows"
+opens. A start with `--background`, as at sign-in, just ends.
+
+A start with `--account USER_ID`, as Discord's desktop client takes it,
+links that saved account (one Switch Accounts keeps) before the window
+opens, so a shortcut can start each account; `--open-account USER_ID`,
+which opens another account's window in Discord's client, does the same,
+as a BACKCORD shows one account at a time, and two different ids are
+refused. The account linked stays when it's the one named, when BACKCORD
+keeps no login for that id, or when its own login isn't kept to switch
+back to (`token::link_at_start`), each said in the log. Handed to a
+BACKCORD already running, the start only brings its window forward. Settings → Advanced → "Allow multiple windows"
 (`multiple_windows` in `layout.json`, off unless turned on) starts another
 BACKCORD instead, with its own window and tray icon. Each folder is its own:
 another `--data-dir` always starts. The preview never asks.

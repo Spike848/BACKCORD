@@ -110,6 +110,9 @@ struct ChannelDraft {
 
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// The invite's "Joining as": another saved account, by its id, to
+    /// switch to and see the invite again with (`join_as`).
+    JoinAs(String),
     InviteAge(usize),
     InviteUses(usize),
     InviteTemporary,
@@ -500,6 +503,8 @@ impl Dialogs {
             Event::GuideChannel(channel) => Action::GuideChannel(channel),
             Event::CloseGuide => Action::CloseServerGuide,
             Event::CloseJoin => Action::CloseJoin,
+            // The root switches accounts (`join_as`).
+            Event::JoinAs(_) => return Task::none(),
             Event::ChannelName(name) => {
                 if let Some(draft) = &mut local.channel {
                     draft.name = name;
@@ -1130,6 +1135,34 @@ impl<'a> View<'a> {
                     [detail],
                 ),
             );
+        }
+        // Phoenix's "Joining as", with more than one account kept: the
+        // account the invite joins, and the others to switch to.
+        let accounts = &self.cx.state.saved_accounts;
+        if let Some(current) = self.cx.state.discord_user.as_deref()
+            && preview.is_some()
+            && !join.member
+            && !busy
+            && accounts.iter().any(|saved| saved.id != current)
+        {
+            let mut names: Vec<&'a str> =
+                vec![self.cx.state.account_name.as_deref().unwrap_or(current)];
+            let mut ids = vec![current.to_owned()];
+            for saved in accounts.iter().filter(|saved| saved.id != current) {
+                names.push(saved.name.as_str());
+                ids.push(saved.id.clone());
+            }
+            body.push(form::heading(
+                theme,
+                backcord_iced_kit::i18n::tr("Joining as"),
+            ));
+            body.push(crate::controls::choices_within(
+                theme,
+                &names,
+                0,
+                360.0,
+                move |index| message(Event::JoinAs(ids[index].clone())),
+            ));
         }
         let status = if join.captcha.is_some() {
             backcord_iced_kit::i18n::tr(
@@ -1810,6 +1843,23 @@ fn works(uses: u32) -> &'static str {
         50 => " and works 50 times",
         _ => " and works 100 times",
     })
+}
+
+/// "Joining as" another saved account: BACKCORD switches to it, and the
+/// invite opens again once it's online, to join with it.
+pub fn join_as(app: &mut crate::app::App, account: String) -> Task<Message> {
+    let state = app.client.state();
+    let code = state.join.as_ref().and_then(|join| join.code.clone());
+    if state.discord_user.as_deref() == Some(account.as_str()) {
+        return Task::none();
+    }
+    let Some(code) = code else {
+        return Task::none();
+    };
+    app.shell.pending_link = Some(format!("https://discord.gg/{code}"));
+    app.client.dispatch(Action::CloseJoin);
+    app.client.dispatch(Action::SwitchAccount(Some(account)));
+    app.sync()
 }
 
 /// The system's dialog for a picture file, then the file chosen.

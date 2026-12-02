@@ -100,6 +100,12 @@ pub struct Shell {
     pub own_title_bar: bool,
     /// That the GPU failed to start, until the banner is dismissed.
     pub gpu_notice: bool,
+    /// The in-app notifications' cards showing.
+    pub notices: crate::notices::Notices,
+    /// Since when this account has been alone in its call, by the count
+    /// of the times it was, while Voice's "Leave when alone" is on.
+    pub alone: Option<u64>,
+    pub alone_count: u64,
 }
 
 /// Something the desktop or the window's frame did.
@@ -116,6 +122,12 @@ pub enum Event {
     Release,
     /// The zoom level's note is due to go.
     ZoomNoted(u64),
+    /// An in-app notification's card was clicked, dismissed, or went.
+    Notice(crate::notices::Event),
+    /// A minute before leaving a call this account has been alone in, by
+    /// the count of that time alone, and the time to leave.
+    AloneWarning(u64),
+    AloneLeave(u64),
     /// The display's scale factor, as the window opened or moved to
     /// another display.
     Scaled(window::Id, f32),
@@ -244,6 +256,31 @@ impl App {
                 self.shell.gpu_notice = false;
                 Task::none()
             }
+            Event::Notice(event) => crate::notices::update(self, event),
+            Event::AloneWarning(count)
+                if self.shell.alone == Some(count) && self.layout.prefs.leave_alone_after > 1 =>
+            {
+                self.shell.notices.note(
+                    backcord_iced_kit::i18n::tr("You're alone in this call"),
+                    backcord_iced_kit::i18n::tr(
+                        "BACKCORD leaves it in a minute unless someone joins.",
+                    )
+                    .into(),
+                )
+            }
+            Event::AloneLeave(count) if self.shell.alone == Some(count) => {
+                self.shell.alone = None;
+                let minutes = self.layout.prefs.leave_alone_after;
+                self.client.dispatch(Action::Voice(voice::Command::Leave));
+                let noted = self.shell.notices.note(
+                    backcord_iced_kit::i18n::tr("Disconnected"),
+                    backcord_iced_kit::i18n::t(format!(
+                        "It appears you've been by yourself in this call for more than {minutes} minutes."
+                    )),
+                );
+                Task::batch([noted, self.sync()])
+            }
+            Event::AloneWarning(_) | Event::AloneLeave(_) => Task::none(),
             Event::ZoomNoted(count) => {
                 if self.shell.zoom_note == Some(count) {
                     self.shell.zoom_note = None;
@@ -314,6 +351,7 @@ impl App {
             let reads = self.reads();
             self.client.dispatch(Action::Reading(reads));
             crate::call::stage::place_videos(self);
+            backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
         }
     }
 
@@ -774,7 +812,8 @@ impl App {
     /// link waiting for Discord.
     pub fn shell_sync(&mut self) -> Task<Message> {
         self.show_tray();
-        let mut tasks = Vec::new();
+        backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
+        let mut tasks = vec![self.follow_alone()];
         for alert in self.client.take_alerts() {
             // Messages show on the game overlay too; calls ring in the
             // window.
@@ -792,11 +831,37 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// Voice's "Leave when alone": as this account is left alone in a call,
+    /// a warning a minute before the time and leaving at it; anyone
+    /// joining, or the call ending, starts the count again.
+    fn follow_alone(&mut self) -> Task<Message> {
+        let minutes = self.layout.prefs.leave_alone_after;
+        let voice = &self.client.state().voice;
+        let alone =
+            minutes > 0 && voice.phase == voice::Phase::Connected && voice.participants.len() <= 1;
+        if !alone {
+            self.shell.alone = None;
+            return Task::none();
+        }
+        if self.shell.alone.is_some() {
+            return Task::none();
+        }
+        self.shell.alone_count += 1;
+        let count = self.shell.alone_count;
+        self.shell.alone = Some(count);
+        let total = Duration::from_secs(u64::from(minutes) * 60);
+        let warning = total.saturating_sub(Duration::from_secs(60));
+        Task::batch([
+            after(warning, Message::Shell(Event::AloneWarning(count))),
+            after(total, Message::Shell(Event::AloneLeave(count))),
+        ])
+    }
+
     /// A new message the core says to tell of: it sounds unless it's in the
     /// conversation in front (a call rings instead); while BACKCORD isn't in
     /// front, the taskbar flashes and a notification shows, as the settings
     /// allow.
-    fn alert(&self, alert: Alert) -> Task<Message> {
+    fn alert(&mut self, alert: Alert) -> Task<Message> {
         // Relationship Notifier's come in English, and tell of what shows
         // nowhere else but the inbox, so they notify in front too.
         // So does a friend request's.
@@ -817,7 +882,9 @@ impl App {
         };
         let focused = self.shell.focused;
         let reading = focused && self.client.state().selected.as_ref() == Some(&alert.room);
-        if !alert.call && !reading {
+        // Focus Mode holds back what Do Not Disturb does, but a call rings.
+        let quiet = self.layout.prefs.focus_mode && !alert.call;
+        if !alert.call && !reading && !quiet {
             crate::call::play(
                 self,
                 if alert.mention {
@@ -829,6 +896,18 @@ impl App {
         }
         let prefs = &self.layout.prefs;
         let mut task = Task::none();
+        if focused
+            && !reading
+            && !quiet
+            && !alert.call
+            && !alert.relationship
+            && !alert.event
+            && prefs.in_app_notifications.unwrap_or(true)
+            && self.shell.window.is_some()
+        {
+            task = self.shell.notices.show(&alert);
+        }
+        let prefs = &self.layout.prefs;
         if !focused
             && !alert.call
             && let Some(id) = self.shell.window
@@ -836,6 +915,7 @@ impl App {
             task = window::request_user_attention(id, Some(window::UserAttention::Informational));
         }
         if prefs.notifications.unwrap_or(true)
+            && !quiet
             && (!focused || alert.relationship || alert.event)
             && let Some(notifier) = &self.shell.notifier
         {

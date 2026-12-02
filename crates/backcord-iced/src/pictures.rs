@@ -460,7 +460,7 @@ pub use crate::icons::Icon;
 /// Animate says (`crate::away`); while they don't, each shows its first
 /// frame and nothing asks for frames.
 pub fn plays(app: &App) -> bool {
-    if app.away.inactive {
+    if app.away.inactive || game_mode(app) {
         return false;
     }
     match app.layout.prefs.animate {
@@ -468,6 +468,17 @@ pub fn plays(app: &App) -> bool {
         crate::layout::Animate::Always => true,
         crate::layout::Animate::Never => false,
     }
+}
+
+/// Whether Game Mode holds BACKCORD back, as Phoenix's does: it's on (as
+/// it is unless turned off), this account shows a game it plays, which
+/// BACKCORD found running or a game's Rich Presence set, and the window
+/// isn't in front. Moving pictures then hold still and what redraws on a
+/// timer does a few times a second (`widgets::paced`).
+pub fn game_mode(app: &App) -> bool {
+    app.layout.prefs.game_mode.unwrap_or(true)
+        && !app.shell.focused
+        && app.client.state().discord_playing.is_some()
 }
 
 /// What [`App::face`] draws.

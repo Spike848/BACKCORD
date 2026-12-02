@@ -336,6 +336,21 @@ pub struct Prefs {
     /// sounds play, nor does a call ring, while each sound's own settings
     /// stay as they were.
     pub disable_all_sounds: bool,
+    /// In-app notifications: a card in the window's corner for a message
+    /// that notifies while BACKCORD is in front on another conversation,
+    /// shown unless turned off.
+    pub in_app_notifications: Option<bool>,
+    /// Phoenix's Focus Mode: no desktop or in-app notifications and no
+    /// message sounds, as Do Not Disturb, whatever the status; off unless
+    /// turned on.
+    pub focus_mode: bool,
+    /// Phoenix's Game Mode: while a detected game runs and BACKCORD isn't
+    /// in front, animations hold still and the window redraws less; on
+    /// unless turned off.
+    pub game_mode: Option<bool>,
+    /// Leave a call after being alone in it for this many minutes; 0, the
+    /// default, never.
+    pub leave_alone_after: u16,
     /// Advanced: rendering with the GPU from the next start (on unless
     /// turned off, or a GPU that failed turned it off), closing to the
     /// tray, starting another BACKCORD rather than showing this one.

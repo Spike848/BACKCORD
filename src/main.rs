@@ -90,6 +90,7 @@ fn main() -> Result<()> {
     let handed = handed_link(&mut arguments);
     let renderer = renderer_argument(&mut arguments)?;
     let background = flag_argument(&mut arguments, "--background");
+    let account = account_argument(&mut arguments)?;
     let mut links: Vec<String> = handed.clone().ok().flatten().into_iter().collect();
     if !arguments
         .first()
@@ -146,6 +147,7 @@ fn main() -> Result<()> {
     let start = Start {
         renderer,
         background,
+        account,
         arguments: &arguments,
         open_link,
     };
@@ -241,6 +243,7 @@ fn help() -> String {
          --renderer selects tiny-skia (software) or wgpu (gpu) for this start, over the setting.\n\
          If wgpu fails to start, BACKCORD restarts with tiny-skia.\n\
          --background starts in the system tray with a saved session, as starting at sign-in does.\n\
+         --account (or --open-account) USER_ID starts with that Discord account, one Switch Accounts keeps.\n\
          LINK opens a Discord server, channel, message, profile or invite link in BACKCORD.\n\
          --release-discord-links gives discord:// links back to the app that had them, as uninstalling does.\n"
     } else {
@@ -252,7 +255,7 @@ fn help() -> String {
         ""
     };
     format!(
-        "Usage: backcord [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n\
+        "Usage: backcord [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [--account USER_ID] [LINK]\n\
          \x20      backcord [--smoke-test | --version | --help{links}]\n\
          \x20      backcord --call-experiment [--resume PATH]\n\
          \x20      backcord [--voice-demo | --audio-devices]\n\
@@ -284,8 +287,10 @@ const GPU_FALLBACK_REASON: &str = "BACKCORD_GPU_FALLBACK_REASON";
 struct Start<'a> {
     renderer: Option<&'static str>,
     background: bool,
+    /// `--account`: the saved Discord account to start with.
+    account: Option<String>,
     /// What a restart starts with: the arguments without `--renderer`,
-    /// `--background` or a link.
+    /// `--background`, `--account` or a link.
     arguments: &'a [String],
     /// A link handed to this start, as one word.
     open_link: Option<String>,
@@ -393,6 +398,19 @@ fn launch(
             instance::Start::Handed => return Ok(()),
         }
     };
+    // Only once this start is the folder's BACKCORD, so a running one
+    // never has its login swapped under it.
+    #[cfg(feature = "discord")]
+    if let Some(account) = start.account.as_deref().filter(|_| !preview) {
+        match backcord_core::backcord_discord::token::link_at_start(account) {
+            Ok(switched) => {
+                tracing::info!(switched, "starting with the account --account names");
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not start with the account --account names");
+            }
+        }
+    }
     // Before the window maps, as the desktop looks up its icon then.
     #[cfg(target_os = "linux")]
     if !preview {
@@ -522,6 +540,31 @@ fn written_link(link: &str) -> Option<String> {
     }
 }
 
+/// The Discord account `--account` names, by its user id, as Discord's own
+/// desktop client takes it; `--open-account`, which opens another account's
+/// window there, starts with it too, as a BACKCORD shows one account at a
+/// time. Both are taken out of `arguments`.
+fn account_argument(arguments: &mut Vec<String>) -> Result<Option<String>> {
+    let mut account: Option<String> = None;
+    while let Some(index) = arguments
+        .iter()
+        .position(|argument| argument == "--account" || argument == "--open-account")
+    {
+        let id = match arguments.get(index + 1) {
+            Some(id) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) => {
+                id.clone()
+            }
+            _ => bail!("--account requires a Discord user id"),
+        };
+        arguments.drain(index..index + 2);
+        if account.as_ref().is_some_and(|named| *named != id) {
+            bail!("specify one account; BACKCORD shows one at a time");
+        }
+        account = Some(id);
+    }
+    Ok(account)
+}
+
 /// The renderer `--renderer` asks for; without it, the setting decides.
 fn renderer_argument(arguments: &mut Vec<String>) -> Result<Option<&'static str>> {
     let Some(index) = arguments
@@ -551,6 +594,25 @@ mod tests {
             .iter()
             .map(|&argument| argument.to_owned())
             .collect()
+    }
+
+    #[test]
+    fn the_account_to_start_with_is_taken_out() {
+        let mut arguments = strings(&["--account", "42", "--data-dir", "folder"]);
+        assert_eq!(account_argument(&mut arguments).unwrap(), Some("42".into()));
+        assert_eq!(arguments, ["--data-dir", "folder"]);
+        let mut arguments = strings(&["--open-account", "42", "--account", "42"]);
+        assert_eq!(account_argument(&mut arguments).unwrap(), Some("42".into()));
+        assert!(arguments.is_empty());
+        assert!(
+            account_argument(&mut strings(&["--account", "7", "--open-account", "8"])).is_err()
+        );
+        assert!(account_argument(&mut strings(&["--account", "--preview"])).is_err());
+        assert!(account_argument(&mut strings(&["--account"])).is_err());
+        assert_eq!(
+            account_argument(&mut strings(&["--preview"])).unwrap(),
+            None
+        );
     }
 
     #[test]

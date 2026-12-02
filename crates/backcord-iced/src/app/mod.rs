@@ -699,6 +699,9 @@ impl App {
             Message::Updates(event) => crate::updates::update(self, event),
             Message::Keybinds(count, told) => crate::keybinds::keybinds_told(self, count, told),
             Message::ServerSettings(event) => self.server_settings_event(event),
+            Message::ServerDialog(crate::server_dialogs::Event::JoinAs(account)) => {
+                crate::server_dialogs::join_as(self, account)
+            }
             Message::ServerDialog(event) => {
                 let mut cx = crate::ctx::cx!(self);
                 self.server_dialogs.update(event, &mut cx)

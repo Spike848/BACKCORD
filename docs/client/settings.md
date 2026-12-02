@@ -109,7 +109,13 @@ recording. Each change is kept at once in
   camera, joining unmuted, the entrance sound for every server or one (Choose, with
   Nitro, opens the sounds Discord has as the call's soundboard does,
   `soundboard::sound_board`, a click choosing one) and, on Windows,
-  Windows' own effects. After the camera, Screen share's Show cursor, Go
+  Windows' own effects. Leave when alone (`leave_alone_after`: Never,
+  the default, or after 1, 5, 10 or 30 minutes) leaves a call this account
+  has been alone in that long, with an in-app card a minute before ("You're
+  alone in this call") and one after, in the words of Discord's own message
+  ("It appears you've been by yourself in this call for more than N
+  minutes."); anyone joining, or leaving the call, starts the count again.
+  After the camera, Screen share's Show cursor, Go
   Live's own choice (`StreamQuality::cursor`, see
   [calls](calls.md)), which the core takes at once
   (`Command::StreamQuality`), the stream live too; and Show Stream
@@ -166,7 +172,8 @@ recording. Each change is kept at once in
   folding, boost gems in the member list, sharing that this account types
   (off, the core's typing commands go nowhere), mentioning those replied
   to and tracking taken out of links.
-- Notifications (desktop notifications on or off; with Discord linked,
+- Notifications (desktop notifications on or off, in-app notifications
+  and Focus Mode, see [the window](window.md); with Discord linked,
   Discord's "Someone reacts to my messages": All Messages, Only Direct
   Messages or Never; then the sounds: Discord's "Disable All Notification
   Sounds" (`disable_all_sounds`, off unless turned on; the tray's menu has it
@@ -177,7 +184,7 @@ recording. Each change is kept at once in
   and for a preset its name and Delete preset; each sound's own volume with
   its play button, a button choosing a file for it, one going back to
   Discord's, and the file it plays) and Advanced.
-  Advanced holds Start when you sign in, Open Discord
+  Advanced holds Enable Game Mode (see [the window](window.md)), Start when you sign in, Open Discord
   links in BACKCORD (outside the preview), Close to tray, saying where
   there's no tray, and the renderer's switch: while it differs from the
   renderer drawing, when it takes effect and Restart BACKCORD. After

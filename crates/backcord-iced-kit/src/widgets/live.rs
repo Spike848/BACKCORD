@@ -3,7 +3,10 @@
 //! while they show. Neither sends a message, so iced builds and lays out
 //! nothing anew for them; tiny-skia repaints only what changed.
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use iced::{
     Color, Element, Font, Length, Pixels, Rectangle, Size, Theme,
@@ -19,6 +22,27 @@ use iced::{
 
 use super::Renderer;
 use crate::fonts::REGULAR;
+
+/// Game Mode is on: a game runs and BACKCORD isn't in front.
+static GAME_MODE: AtomicBool = AtomicBool::new(false);
+/// The shortest wait between the timed redraws while Game Mode is on.
+const GAME_FRAME: Duration = Duration::from_millis(250);
+
+/// Turns Game Mode's slower redraws on or off.
+pub fn set_game_mode(on: bool) {
+    GAME_MODE.store(on, Ordering::Relaxed);
+}
+
+/// How long what redraws on a timer waits for its next frame: `every`, or
+/// no less than [`GAME_FRAME`] while Game Mode is on, so meters, clocks
+/// and glows ask for a few frames a second rather than dozens.
+pub fn paced(every: Duration) -> Duration {
+    if GAME_MODE.load(Ordering::Relaxed) {
+        every.max(GAME_FRAME)
+    } else {
+        every
+    }
+}
 
 /// What paints a [`Gauge`] into its bounds.
 type Paint<'a> = dyn Fn(&mut Renderer, Rectangle) + 'a;
@@ -80,7 +104,7 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
         _viewport: &Rectangle,
     ) {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            shell.request_redraw_at(*now + self.every);
+            shell.request_redraw_at(*now + paced(self.every));
         }
     }
 
@@ -223,7 +247,7 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
         let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
             return;
         };
-        shell.request_redraw_at(*now + self.every);
+        shell.request_redraw_at(*now + paced(self.every));
         let shown = tree.state.downcast_mut::<Shown>();
         let content = (self.read)();
         if content == shown.content {
