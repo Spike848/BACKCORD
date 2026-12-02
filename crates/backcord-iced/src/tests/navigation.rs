@@ -664,7 +664,7 @@ fn focus_mode_turned_on_in_do_not_disturb_offers_online() {
     let _ = app.update(Message::Status(Event::FocusMode));
     assert!(!app.layout.prefs.focus_mode, "off at once");
     change(&mut app, |state| {
-        state.discord_presence = Some("online".into())
+        state.discord_presence = Some("online".into());
     });
     let _ = app.update(Message::Status(Event::FocusMode));
     assert!(
