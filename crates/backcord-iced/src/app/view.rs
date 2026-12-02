@@ -326,6 +326,9 @@ impl App {
         if let Some(window) = crate::badge_directory::view(self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Badges), window));
         }
+        if let Some(dialog) = crate::shop::view(self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::Shop), dialog));
+        }
         if let Some(dialog) = crate::chat_export::view(self.ctx()) {
             layers = layers.push(self.popup(L(Layer::ChatExport), dialog));
         }

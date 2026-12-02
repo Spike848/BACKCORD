@@ -1150,6 +1150,133 @@ async fn moves_and_cancels_boosts_and_makes_gift_links() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn buys_from_the_shop_once_at_the_price_it_showed() {
+    use backcord_discord::shop::Outcome;
+    const GHOST: &str = "1600000000000000011";
+    const BONSAI: &str = "1600000000000000012";
+    const HAUNTED: &str = "1600000000000000013";
+    const LANTERN: &str = "1600000000000000014";
+    const BOB: &str = "1400000000000000002";
+    const CAROL: &str = "1400000000000000003";
+    let fixture = Fixture::start("buys_from_the_shop_once_at_the_price_it_showed").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let shop = discord.shop().await.unwrap();
+    let ghostly = shop
+        .categories
+        .iter()
+        .find(|category| category.name == "Ghostly")
+        .expect("the shop's category");
+    let ghost = &ghostly.products[0];
+    assert_eq!(ghost.name, "Ghost");
+    assert_eq!(ghost.standard.money.as_ref().unwrap().amount, 599);
+    assert_eq!(ghost.standard.orbs, Some(1200));
+    assert_eq!(
+        ghost.nitro.as_ref().unwrap().money.as_ref().unwrap().amount,
+        449
+    );
+    assert!(shop.owned.contains("1600000000000000010"), "Wisp is hers");
+    assert_eq!(shop.orbs, Some(1500));
+    assert_eq!(shop.sources.len(), 2);
+    let visa = shop.sources[0].id.clone();
+    assert_eq!(
+        shop.sources[0].last_4.as_deref(),
+        Some("4242"),
+        "the default first"
+    );
+
+    // With Orbs, once per checkout.
+    let claimed = discord.redeem_orbs(GHOST, "checkout-1", |_| {}).await;
+    assert_eq!(claimed, Outcome::Done { gift_code: None });
+    let again = discord.redeem_orbs(GHOST, "checkout-1", |_| {}).await;
+    assert_eq!(again, Outcome::Done { gift_code: None });
+
+    // With money: the preview says the taxes, and only its total is taken.
+    let invoice = discord
+        .purchase_preview(BONSAI, &visa, Some("eur"), false, "load-1")
+        .await
+        .unwrap();
+    assert_eq!(
+        (invoice.subtotal, invoice.tax, invoice.total),
+        (499, 110, 609)
+    );
+    assert_eq!(invoice.currency, "eur");
+    let cheaper = discord
+        .buy(BONSAI, &visa, (499, "eur"), None, "load-0", |_| {})
+        .await;
+    assert!(matches!(cheaper, Outcome::Refused(_)), "{cheaper:?}");
+    for _ in 0..2 {
+        let bought = discord
+            .buy(BONSAI, &visa, (609, "eur"), None, "load-1", |_| {})
+            .await;
+        assert_eq!(bought, Outcome::Done { gift_code: None });
+    }
+
+    // A gift, for a friend who may have it.
+    assert!(discord.gift_recipient(BOB, HAUNTED).await.unwrap());
+    assert!(!discord.gift_recipient(CAROL, HAUNTED).await.unwrap());
+    let gift = discord
+        .buy(HAUNTED, &visa, (1097, "eur"), Some(BOB), "load-2", |_| {})
+        .await;
+    assert_eq!(
+        gift,
+        Outcome::Done {
+            gift_code: Some("ShopGift0001".into())
+        }
+    );
+
+    // A payment the bank must confirm isn't done here.
+    let strict = discord
+        .buy(LANTERN, &visa, (365, "eur"), None, "load-3", |_| {})
+        .await;
+    assert_eq!(strict, Outcome::Authenticate { url: None });
+
+    let sent: Vec<serde_json::Value> =
+        serde_json::from_str(&control(server, "GET", "/_control/shop-purchases", "")).unwrap();
+    let charged: Vec<_> = sent
+        .iter()
+        .map(|one| (one["sku"].as_str().unwrap(), one["charged"] == true))
+        .collect();
+    assert_eq!(
+        charged,
+        [
+            (GHOST, true),
+            (GHOST, false),
+            (BONSAI, true),
+            (BONSAI, true),
+            (BONSAI, false),
+            (HAUNTED, true),
+            (LANTERN, true),
+        ],
+        "a checkout sent twice is charged once"
+    );
+    let bonsai = &sent[3];
+    assert_eq!(bonsai["expected_amount"], 609);
+    assert_eq!(bonsai["expected_currency"], "eur");
+    assert_eq!(bonsai["payment_source_id"], visa.as_str());
+    assert_eq!(bonsai["gift"], false);
+    assert!(
+        bonsai["purchase_token"]
+            .as_str()
+            .is_some_and(|token| !token.is_empty())
+    );
+    assert_eq!(sent[5]["gift_info_options"]["recipient_id"], BOB);
+    assert_eq!(sent[0]["checkout_session_id"], "checkout-1");
+    let previews: Vec<String> =
+        serde_json::from_str(&control(server, "GET", "/_control/shop-previews", "")).unwrap();
+    assert!(
+        previews[0].contains(&format!("payment_source_id={visa}")),
+        "{previews:?}"
+    );
+    assert!(previews[0].contains("currency=eur"));
+
+    let after = discord.shop().await.unwrap();
+    assert!(after.owned.contains(GHOST) && after.owned.contains(BONSAI));
+    assert!(!after.owned.contains(HAUNTED), "a gift is the friend's");
+    assert_eq!(after.orbs, Some(300));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn a_status_set_for_a_while_goes_back_to_online() {
     let Fixture {
         _fake,

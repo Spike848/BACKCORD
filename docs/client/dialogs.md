@@ -143,3 +143,19 @@ it couldn't, and Close, or Cancel beside its main button.
   Discord's local RPC opens the same dialog, the window coming forward;
   authorizing gives it the code and closes the dialog, and closing it tells
   the program no ([Local RPC](../discord/people.md#local-rpc-for-sites-and-apps)).
+
+The Shop's (`shop.rs`), over its screen:
+
+- A product's details, from its card: the larger preview on the account,
+  what a bundle holds, its prices in money, with Nitro and in Orbs, the
+  Orbs there are, and Buy, Claim with Orbs, Buy Gift, or Use Now.
+- The checkout, from those: the product; for a gift the friends, with
+  what Discord said of the one chosen; the saved payment methods, one
+  Discord can't charge greyed, and Add Payment Method (Discord's billing
+  page in the browser); the subtotal, tax and Total Due in the currency
+  Discord's preview gave, or the Orbs price, balance and what's left;
+  Discord's terms; and Buy or Claim with Orbs, lit only when all of that
+  is there. While the purchase is sent neither Buy nor closing works;
+  then "Purchase Complete!" with a gift's link and Copy, the bank's
+  confirmation to finish on Discord's page, or why it didn't go through
+  ([buying](../discord/shop.md#buying)).

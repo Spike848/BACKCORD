@@ -1,0 +1,448 @@
+//! Discord's Shop: the catalog read as the screen opens, searched,
+//! filtered and sorted; and a checkout that sends a purchase only from Buy,
+//! once, at the total Discord's preview said.
+
+use super::*;
+use crate::application::{CheckoutStage, ShopFilter, ShopInput, ShopPay, ShopSort};
+use crate::chat::{
+    Collectible, CollectibleKind, PaymentMethod, ShopAnswer, ShopAsk, ShopCatalog, ShopCategory,
+    ShopInvoice, ShopKind, ShopOutcome, ShopPrice, ShopProduct, ShopPurchase, ShopTier,
+};
+
+fn input(app: &mut Application, input: ShopInput) -> Vec<Effect> {
+    app.dispatch(Action::Shop(input))
+}
+
+fn asked(effects: &[Effect]) -> Option<&ShopAsk> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::Backend(Command::Discord(DiscordCommand::Shop(ask))) => Some(ask),
+        _ => None,
+    })
+}
+
+fn product(sku: &str, kind: ShopKind, name: &str, euros: u64, orbs: Option<u64>) -> ShopProduct {
+    let item = match kind {
+        ShopKind::Decoration => Some(CollectibleKind::Decoration),
+        ShopKind::Nameplate => Some(CollectibleKind::Nameplate),
+        _ => None,
+    };
+    ShopProduct {
+        sku: sku.into(),
+        kind,
+        name: name.into(),
+        summary: String::new(),
+        items: item
+            .map(|kind| Collectible {
+                kind,
+                sku: sku.into(),
+                product: sku.into(),
+                name: name.into(),
+                picture: None,
+                frame: Vec::new(),
+            })
+            .into_iter()
+            .collect(),
+        picture: None,
+        standard: ShopTier {
+            money: Some(ShopPrice {
+                amount: euros,
+                currency: "eur".into(),
+                exponent: 2,
+            }),
+            orbs,
+            by_source: Vec::new(),
+        },
+        nitro: None,
+        nitro_only: false,
+        ends: None,
+    }
+}
+
+fn catalog() -> ShopCatalog {
+    let category = |sku: &str, name: &str, products| ShopCategory {
+        sku: sku.into(),
+        name: name.into(),
+        summary: String::new(),
+        orbs_only: false,
+        ends: None,
+        products,
+    };
+    let method = |id: &str, invalid: bool| PaymentMethod {
+        id: id.into(),
+        kind: 1,
+        brand: Some("visa".into()),
+        last_4: Some("4242".into()),
+        email: None,
+        invalid,
+        default: false,
+    };
+    ShopCatalog {
+        categories: vec![
+            category(
+                "1",
+                "Ghostly",
+                vec![
+                    product("11", ShopKind::Decoration, "Ghost", 599, Some(1200)),
+                    product("12", ShopKind::Nameplate, "Bonsai", 499, None),
+                ],
+            ),
+            category(
+                "2",
+                "Sparkles",
+                vec![
+                    product("21", ShopKind::Bundle, "Glitter", 899, None),
+                    product("22", ShopKind::Decoration, "Wisp", 299, Some(500)),
+                ],
+            ),
+        ],
+        owned: ["22".to_owned()].into_iter().collect(),
+        orbs: Some(1000),
+        sources: vec![method("90", true), method("91", false)],
+    }
+}
+
+/// The Shop open, its catalog come.
+fn shop() -> Application {
+    let mut app = connected();
+    let effects = app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    assert_eq!(asked(&effects), Some(&ShopAsk::Load));
+    app.apply(Event::Shop(ShopAnswer::Loaded(Ok(catalog()))));
+    app
+}
+
+fn invoice(total: i64) -> ShopInvoice {
+    ShopInvoice {
+        subtotal: total - 100,
+        tax: 100,
+        total,
+        currency: "eur".into(),
+        tax_inclusive: false,
+    }
+}
+
+/// A checkout for `sku` with money, its preview answered with `total`.
+fn previewed(app: &mut Application, sku: &str, gift: bool, total: i64) -> String {
+    let effects = input(
+        app,
+        ShopInput::Checkout {
+            sku: sku.into(),
+            pay: ShopPay::Money,
+            gift,
+        },
+    );
+    let Some(ShopAsk::Preview {
+        source,
+        load_id,
+        currency,
+        gift: previewed_gift,
+        ..
+    }) = asked(&effects).cloned()
+    else {
+        panic!("a checkout asks the price");
+    };
+    assert_eq!(source, "91", "the first method Discord can charge");
+    assert_eq!(currency.as_deref(), Some("eur"));
+    assert_eq!(previewed_gift, gift);
+    app.apply(Event::Shop(ShopAnswer::Previewed {
+        load_id: load_id.clone(),
+        source,
+        result: Ok(invoice(total)),
+    }));
+    load_id
+}
+
+#[test]
+fn opening_the_shop_reads_its_catalog_once_while_fresh() {
+    let mut app = shop();
+    assert_eq!(app.state.dm_screen, Some(DmScreen::Shop));
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    let effects = app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    assert_eq!(asked(&effects), None, "still fresh");
+    assert_eq!(
+        asked(&input(&mut app, ShopInput::Reload)),
+        Some(&ShopAsk::Load)
+    );
+    assert_eq!(
+        asked(&input(&mut app, ShopInput::Reload)),
+        None,
+        "one at a time"
+    );
+}
+
+#[test]
+fn search_filter_and_sort_choose_what_shows() {
+    let mut app = shop();
+    let names = |app: &Application| -> Vec<Vec<String>> {
+        app.state
+            .shop
+            .sections(false)
+            .iter()
+            .map(|section| section.products.iter().map(|p| p.name.clone()).collect())
+            .collect()
+    };
+    assert_eq!(
+        names(&app),
+        [vec!["Ghost", "Bonsai"], vec!["Glitter", "Wisp"]]
+    );
+    input(&mut app, ShopInput::Filter(ShopFilter::Decorations));
+    assert_eq!(names(&app), [vec!["Ghost"], vec!["Wisp"]]);
+    input(&mut app, ShopInput::Filter(ShopFilter::Orbs));
+    assert_eq!(names(&app), [vec!["Ghost"], vec!["Wisp"]]);
+    input(&mut app, ShopInput::Filter(ShopFilter::All));
+    input(&mut app, ShopInput::Search("BON".into()));
+    assert_eq!(names(&app), [vec!["Bonsai"]], "by name or category");
+    input(&mut app, ShopInput::Search("sparkles".into()));
+    assert_eq!(names(&app), [vec!["Glitter", "Wisp"]]);
+    input(&mut app, ShopInput::Search(String::new()));
+    input(&mut app, ShopInput::Sort(ShopSort::PriceLow));
+    assert_eq!(names(&app), [vec!["Wisp", "Bonsai", "Ghost", "Glitter"]]);
+    input(&mut app, ShopInput::Sort(ShopSort::PriceHigh));
+    assert_eq!(names(&app), [vec!["Glitter", "Ghost", "Bonsai", "Wisp"]]);
+}
+
+#[test]
+fn buy_sends_one_purchase_at_the_previews_total() {
+    let mut app = shop();
+    let effects = input(
+        &mut app,
+        ShopInput::Checkout {
+            sku: "11".into(),
+            pay: ShopPay::Money,
+            gift: false,
+        },
+    );
+    assert!(matches!(asked(&effects), Some(ShopAsk::Preview { .. })));
+    assert!(
+        asked(&input(&mut app, ShopInput::Buy)).is_none(),
+        "nothing before the price is known"
+    );
+    let load_id = app.state.shop.checkout.as_ref().unwrap().load_id.clone();
+    app.apply(Event::Shop(ShopAnswer::Previewed {
+        load_id: load_id.clone(),
+        source: "91".into(),
+        result: Ok(invoice(731)),
+    }));
+    let effects = input(&mut app, ShopInput::Buy);
+    assert_eq!(
+        asked(&effects),
+        Some(&ShopAsk::Buy(Box::new(ShopPurchase {
+            sku: "11".into(),
+            source: "91".into(),
+            amount: 731,
+            currency: "eur".into(),
+            gift_to: None,
+            load_id: load_id.clone(),
+        })))
+    );
+    assert!(
+        input(&mut app, ShopInput::Buy).is_empty(),
+        "one per click, once"
+    );
+    assert!(input(&mut app, ShopInput::CloseCheckout).is_empty());
+    assert!(
+        app.state.shop.checkout.is_some(),
+        "it stays while Discord answers"
+    );
+    let effects = app.apply(Event::Shop(ShopAnswer::Bought {
+        load_id,
+        outcome: ShopOutcome::Done { gift_code: None },
+    }));
+    assert_eq!(
+        app.state.shop.checkout.as_ref().unwrap().stage,
+        CheckoutStage::Done { gift_code: None }
+    );
+    assert_eq!(
+        asked(&effects),
+        Some(&ShopAsk::Load),
+        "what's owned changed"
+    );
+}
+
+#[test]
+fn an_answer_decides_whether_a_next_buy_is_a_new_purchase() {
+    let mut app = shop();
+    let first = previewed(&mut app, "12", false, 609);
+    input(&mut app, ShopInput::Buy);
+    // Refused: nothing charged, so a new checkout id and a new price.
+    let effects = app.apply(Event::Shop(ShopAnswer::Bought {
+        load_id: first.clone(),
+        outcome: ShopOutcome::Refused("The price changed".into()),
+    }));
+    let checkout = app.state.shop.checkout.as_ref().unwrap();
+    assert_ne!(checkout.load_id, first);
+    assert!(matches!(asked(&effects), Some(ShopAsk::Preview { .. })));
+    let second = checkout.load_id.clone();
+    app.apply(Event::Shop(ShopAnswer::Previewed {
+        load_id: second.clone(),
+        source: "91".into(),
+        result: Ok(invoice(619)),
+    }));
+    input(&mut app, ShopInput::Buy);
+    // No answer: the same id goes again, so Discord charges once at most.
+    app.apply(Event::Shop(ShopAnswer::Bought {
+        load_id: second.clone(),
+        outcome: ShopOutcome::Unsure("Can't reach Discord.".into()),
+    }));
+    let checkout = app.state.shop.checkout.as_ref().unwrap();
+    assert_eq!(checkout.load_id, second);
+    assert!(matches!(
+        checkout.stage,
+        CheckoutStage::Failed { unsure: true, .. }
+    ));
+    let Some(ShopAsk::Buy(again)) = asked(&input(&mut app, ShopInput::Buy)).cloned() else {
+        panic!("Buy again");
+    };
+    assert_eq!(
+        (again.load_id.as_str(), again.amount),
+        (second.as_str(), 619)
+    );
+}
+
+#[test]
+fn a_payment_the_bank_must_confirm_opens_discords_page() {
+    let mut app = shop();
+    let load_id = previewed(&mut app, "11", false, 731);
+    input(&mut app, ShopInput::Buy);
+    let effects = app.apply(Event::Shop(ShopAnswer::Bought {
+        load_id,
+        outcome: ShopOutcome::Authenticate { url: None },
+    }));
+    assert!(matches!(effects.as_slice(), [Effect::OpenPage(page)] if page == BILLING_PAGE));
+    assert!(
+        input(&mut app, ShopInput::Buy).is_empty(),
+        "no second payment"
+    );
+    assert!(matches!(
+        input(&mut app, ShopInput::Authenticate).as_slice(),
+        [Effect::OpenPage(_)]
+    ));
+    let effects = app.apply(Event::Shop(ShopAnswer::Captcha(
+        "http://127.0.0.1:1/c".into(),
+    )));
+    assert!(matches!(effects.as_slice(), [Effect::OpenPage(page)] if page.ends_with("/c")));
+}
+
+#[test]
+fn orbs_claim_only_what_the_balance_covers() {
+    let mut app = shop();
+    // Ghost costs 1200 Orbs; Alice has 1000.
+    input(
+        &mut app,
+        ShopInput::Checkout {
+            sku: "11".into(),
+            pay: ShopPay::Orbs,
+            gift: false,
+        },
+    );
+    assert!(input(&mut app, ShopInput::Buy).is_empty());
+    input(&mut app, ShopInput::CloseCheckout);
+    // Bonsai has no Orbs price.
+    input(
+        &mut app,
+        ShopInput::Checkout {
+            sku: "12".into(),
+            pay: ShopPay::Orbs,
+            gift: false,
+        },
+    );
+    assert!(app.state.shop.checkout.is_none());
+    if let Some(catalog) = app.state.shop.catalog.value.as_mut() {
+        catalog.orbs = Some(1500);
+    }
+    input(
+        &mut app,
+        ShopInput::Checkout {
+            sku: "11".into(),
+            pay: ShopPay::Orbs,
+            gift: false,
+        },
+    );
+    let checkout_id = app.state.shop.checkout.as_ref().unwrap().load_id.clone();
+    assert_eq!(
+        asked(&input(&mut app, ShopInput::Buy)),
+        Some(&ShopAsk::Redeem {
+            sku: "11".into(),
+            checkout_id: checkout_id.clone(),
+        })
+    );
+    assert!(input(&mut app, ShopInput::Buy).is_empty());
+    let effects = app.apply(Event::Shop(ShopAnswer::Redeemed {
+        checkout_id,
+        outcome: ShopOutcome::Done { gift_code: None },
+    }));
+    assert_eq!(asked(&effects), Some(&ShopAsk::Load), "the Orbs changed");
+}
+
+#[test]
+fn a_gift_goes_to_a_friend_discord_says_may_have_it() {
+    let mut app = shop();
+    // An item this account owns may still be given; with Orbs it can't.
+    input(
+        &mut app,
+        ShopInput::Checkout {
+            sku: "22".into(),
+            pay: ShopPay::Orbs,
+            gift: true,
+        },
+    );
+    assert!(app.state.shop.checkout.is_none());
+    let load_id = previewed(&mut app, "22", true, 399);
+    assert!(input(&mut app, ShopInput::Buy).is_empty(), "no friend yet");
+    let effects = input(&mut app, ShopInput::GiftTo("2".into()));
+    assert_eq!(
+        asked(&effects),
+        Some(&ShopAsk::GiftCheck {
+            recipient: "2".into(),
+            sku: "22".into(),
+        })
+    );
+    app.apply(Event::Shop(ShopAnswer::GiftChecked {
+        recipient: "2".into(),
+        sku: "22".into(),
+        result: Ok(false),
+    }));
+    assert!(
+        input(&mut app, ShopInput::Buy).is_empty(),
+        "they may not have it"
+    );
+    input(&mut app, ShopInput::GiftTo("3".into()));
+    app.apply(Event::Shop(ShopAnswer::GiftChecked {
+        recipient: "3".into(),
+        sku: "22".into(),
+        result: Ok(true),
+    }));
+    let Some(ShopAsk::Buy(purchase)) = asked(&input(&mut app, ShopInput::Buy)).cloned() else {
+        panic!("a gift is bought");
+    };
+    assert_eq!(purchase.gift_to.as_deref(), Some("3"));
+    let effects = app.apply(Event::Shop(ShopAnswer::Bought {
+        load_id,
+        outcome: ShopOutcome::Done {
+            gift_code: Some("abc".into()),
+        },
+    }));
+    assert!(asked(&effects).is_none(), "nothing new is this account's");
+}
+
+#[test]
+fn an_owned_item_is_put_on_from_the_shop() {
+    let mut app = shop();
+    assert!(
+        input(&mut app, ShopInput::Use("11".into())).is_empty(),
+        "not owned"
+    );
+    let effects = input(&mut app, ShopInput::Use("22".into()));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Wear {
+            kind: CollectibleKind::Decoration,
+            sku: Some(sku),
+        }))] if sku == "22"
+    ));
+    app.apply(Event::Worn {
+        kind: CollectibleKind::Decoration,
+        result: Ok(()),
+    });
+    assert!(app.state.shop.used);
+    assert_eq!(app.state.shop.using, None);
+}

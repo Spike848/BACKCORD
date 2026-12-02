@@ -708,7 +708,7 @@ fn crop(picture: &DynamicImage, largest: (u32, u32)) -> DynamicImage {
 }
 
 /// A collectible as the profile editor offers it.
-fn collectible(item: backcord_discord::wardrobe::Item) -> crate::chat::Collectible {
+pub(super) fn collectible(item: backcord_discord::wardrobe::Item) -> crate::chat::Collectible {
     use crate::chat::CollectibleKind;
     use backcord_discord::wardrobe::Kind;
     crate::chat::Collectible {

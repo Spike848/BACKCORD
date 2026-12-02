@@ -94,6 +94,13 @@ pub fn shop(answer: &Value, now_ms: u64) -> Vec<Item> {
     dedupe(found)
 }
 
+/// The items a product gives, and its variants', for a preview of it.
+pub(crate) fn items_of(product: &Value) -> Vec<Item> {
+    let mut found = Vec::new();
+    walk(product, &mut found);
+    dedupe(found)
+}
+
 fn walk(product: &Value, found: &mut Vec<Item>) {
     let product_sku = product["sku_id"].as_str().unwrap_or_default();
     for item in product["items"].as_array().into_iter().flatten() {

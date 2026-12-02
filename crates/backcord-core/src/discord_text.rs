@@ -67,6 +67,7 @@ mod render;
 mod roles;
 mod security;
 mod server_settings;
+mod shop;
 mod stage;
 mod stickers;
 

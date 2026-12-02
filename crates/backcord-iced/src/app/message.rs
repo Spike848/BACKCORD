@@ -138,6 +138,8 @@ pub enum Message {
     ModView(crate::mod_view::Event),
     /// Something done in the badge directory a profile's badge opens.
     Badges(crate::badge_directory::Event),
+    /// Something done in Discord's Shop, its details or its checkout.
+    Shop(crate::shop::Event),
     /// Something done in Export Chat's dialog.
     ChatExport(crate::chat_export::Event),
     /// New video frames the view shows differently: a source's first, or

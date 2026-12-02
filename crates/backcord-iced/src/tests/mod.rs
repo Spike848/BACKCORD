@@ -569,6 +569,7 @@ mod server;
 mod server_dialogs;
 mod settings;
 mod shell;
+mod shop;
 mod shortcuts;
 mod signin;
 mod threads;

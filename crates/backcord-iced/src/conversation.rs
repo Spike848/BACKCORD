@@ -33,12 +33,16 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     }
     let outline = app.theme.outline_chat;
     let line = bar(outline, Length::Fill, 1);
+    if crate::friends::dm_screen(app) == Some(backcord_core::application::DmScreen::Shop) {
+        return crate::shop::screen(app.ctx());
+    }
     if let Some(screen) = crate::friends::dm_screen(app) {
         let page = match screen {
             backcord_core::application::DmScreen::Friends => {
                 crate::friends::friends_screen(app.ctx())
             }
-            backcord_core::application::DmScreen::Requests => {
+            backcord_core::application::DmScreen::Requests
+            | backcord_core::application::DmScreen::Shop => {
                 crate::friends::requests::requests_screen(app.ctx())
             }
         };

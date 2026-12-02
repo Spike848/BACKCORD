@@ -1,0 +1,1195 @@
+//! Discord's Shop, a screen of the DM list as in Discord's desktop client:
+//! a search, filters by kind and Orbs, an order, and the products by
+//! category as cards that preview each on this account's own avatar or
+//! name, with their price in money and Orbs and whether they're owned. A
+//! card opens its details, which buy it, claim it with Orbs, give it to a
+//! friend or put it on; buying opens the checkout, which shows the payment
+//! method and the price Discord would charge, taxes and all, before its
+//! Buy. What it shows is the core's (`AppState::shop`); see
+//! docs/discord/shop.md, docs/client/navigation.md and docs/client/dialogs.md.
+
+use backcord_core::{
+    application::{Checkout, CheckoutStage, ShopFilter, ShopInput, ShopPay, ShopSort},
+    chat::{ORBS, PaymentMethod, ShopCatalog, ShopKind, ShopProduct},
+};
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{
+    Alignment, Element, Length, Padding, Task,
+    widget::{Space, button, column, container, row, text},
+};
+
+use crate::{
+    app::Message,
+    controls::{self, Kind, bar, lit_style},
+    ctx::{Ctx, Cx},
+    dialog::dialog,
+    fonts::{BOLD, MEDIUM, SEMIBOLD},
+    pictures::{Face, Icon},
+    style::{outlined, rounded, scrollbar},
+    widgets::{Pic, PlateRow, scroll_view},
+};
+
+/// A card's width, its preview's height, and the details' and the
+/// checkout's widths.
+const CARD: f32 = 188.0;
+const PREVIEW: f32 = 132.0;
+const DETAILS: f32 = 520.0;
+const CHECKOUT: f32 = 480.0;
+/// The avatar a decoration is shown around, on a card and in the details.
+const AVATAR: f32 = 72.0;
+const LARGE_AVATAR: f32 = 120.0;
+/// Where a gift's link goes.
+const GIFT_LINK: &str = "https://discord.gift/";
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    Input(ShopInput),
+    /// Copy a gift's link.
+    Copy(String),
+}
+
+fn input(input: ShopInput) -> Message {
+    Message::Shop(Event::Input(input))
+}
+
+pub fn update(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
+    match event {
+        Event::Input(input) => {
+            cx.dispatch(backcord_core::application::Action::Shop(input));
+            Task::none()
+        }
+        Event::Copy(text) => iced::clipboard::write(text),
+    }
+}
+
+/// Whether the details or the checkout is open over the window.
+pub fn dialog_open(state: &backcord_core::application::AppState) -> bool {
+    state.shop.details.is_some() || state.shop.checkout.is_some()
+}
+
+/// What Escape does to them: the checkout closes, unless a purchase is
+/// under way, else the details.
+pub fn escape(cx: &mut Cx<'_>) -> Task<Message> {
+    let shop = &cx.client.state().shop;
+    let close = if shop.checkout.is_some() {
+        ShopInput::CloseCheckout
+    } else {
+        ShopInput::Details(None)
+    };
+    cx.dispatch(backcord_core::application::Action::Shop(close));
+    Task::none()
+}
+
+/// An amount in a currency's smallest unit as Discord's checkout writes it:
+/// "€5.99", "$5.99", "5.99 PLN".
+pub fn money(amount: i64, currency: &str, exponent: u8) -> String {
+    let unit = 10i64.pow(u32::from(exponent));
+    let sign = if amount < 0 { "-" } else { "" };
+    let amount = amount.unsigned_abs();
+    let unit = unit.unsigned_abs();
+    let number = if exponent == 0 {
+        grouped(amount)
+    } else {
+        format!(
+            "{}.{:0width$}",
+            grouped(amount / unit),
+            amount % unit,
+            width = usize::from(exponent)
+        )
+    };
+    let symbol = match currency {
+        "usd" | "cad" | "aud" => Some("$"),
+        "eur" => Some("€"),
+        "gbp" => Some("£"),
+        "jpy" => Some("¥"),
+        _ => None,
+    };
+    match symbol {
+        Some(symbol) => format!("{sign}{symbol}{number}"),
+        None => format!("{sign}{number} {}", currency.to_uppercase()),
+    }
+}
+
+/// A count with its thousands apart: "1,200".
+fn grouped(count: u64) -> String {
+    let digits = count.to_string();
+    let mut out = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Orbs as Discord writes them: "1,200 Orbs".
+pub fn orbs(count: u64) -> String {
+    t(format!("{} Orbs", grouped(count)))
+}
+
+/// A saved payment method in words, never more than Discord gives: "Visa
+/// ending in 4242", "PayPal (alice@example.com)".
+pub fn method_words(method: &PaymentMethod) -> String {
+    let brand = method.brand.as_deref().map(|brand| {
+        let mut words = brand.replace('_', " ");
+        if let Some(first) = words.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        words
+    });
+    match (
+        method.kind,
+        brand,
+        method.last_4.as_deref(),
+        method.email.as_deref(),
+    ) {
+        (_, Some(brand), Some(last), _) => t(format!("{brand} ending in {last}")),
+        (2, _, _, Some(email)) => format!("PayPal ({email})"),
+        (2, _, _, None) => "PayPal".to_owned(),
+        (_, _, Some(last), _) => t(format!("Card ending in {last}")),
+        (_, _, _, Some(email)) => email.to_owned(),
+        _ => tr("Payment method").to_owned(),
+    }
+}
+
+/// A product's kind, as the Shop's filters name it.
+fn kind_words(kind: ShopKind) -> &'static str {
+    tr(match kind {
+        ShopKind::Decoration => "Avatar Decoration",
+        ShopKind::Effect => "Profile Effect",
+        ShopKind::Nameplate => "Nameplate",
+        ShopKind::Frame => "Profile Frame",
+        ShopKind::Bundle => "Bundle",
+        ShopKind::Other => "Shop",
+    })
+}
+
+fn filter_words(filter: ShopFilter) -> &'static str {
+    tr(match filter {
+        ShopFilter::All => "Shop All",
+        ShopFilter::Decorations => "Avatar Decorations",
+        ShopFilter::Effects => "Profile Effects",
+        ShopFilter::Nameplates => "Nameplates",
+        ShopFilter::Frames => "Profile Frames",
+        ShopFilter::Bundles => "Bundles",
+        ShopFilter::Orbs => "Orbs",
+    })
+}
+
+fn sort_words(sort: ShopSort) -> &'static str {
+    tr(match sort {
+        ShopSort::Featured => "Featured",
+        ShopSort::PriceLow => "Price: Low to High",
+        ShopSort::PriceHigh => "Price: High to Low",
+    })
+}
+
+/// The account has Nitro, whose prices it pays.
+fn nitro(ctx: Ctx<'_>) -> bool {
+    ctx.app.discord_nitro()
+}
+
+/// A product's price line: its money price for this account, or Owned.
+fn price_words(catalog: &ShopCatalog, product: &ShopProduct, nitro: bool) -> String {
+    if catalog.owns(product) {
+        return tr("Owned").to_owned();
+    }
+    let tier = product.tier(nitro);
+    let money = tier
+        .money
+        .as_ref()
+        .map(|price| money(price.amount as i64, &price.currency, price.exponent));
+    let orbs = tier.orbs.or(product.standard.orbs).map(self::orbs);
+    match (money, orbs) {
+        (Some(money), Some(orbs)) => t(format!("{money} or {orbs}")),
+        (Some(money), None) => money,
+        (None, Some(orbs)) => orbs,
+        (None, None) => tr("Not available").to_owned(),
+    }
+}
+
+/// The pictures the Shop shows: each card's in view, and the open
+/// details' or checkout's product.
+pub fn pictures(ctx: Ctx<'_>) -> Vec<String> {
+    let shop = &ctx.state.shop;
+    let mut urls: Vec<String> = ctx.state.account_avatar.iter().cloned().collect();
+    let product_pictures = |product: &ShopProduct, urls: &mut Vec<String>| {
+        urls.extend(product.picture.clone());
+        for item in &product.items {
+            urls.extend(item.picture.clone());
+            urls.extend(item.frame.iter().map(|layer| layer.src.clone()));
+        }
+    };
+    for section in shop.sections(nitro(ctx)) {
+        for product in section.products {
+            product_pictures(product, &mut urls);
+        }
+    }
+    let open = shop
+        .details
+        .as_deref()
+        .or(shop.checkout.as_ref().map(|checkout| checkout.sku.as_str()));
+    if let Some((_, product)) = open.and_then(|sku| shop.catalog.value.as_ref()?.product(sku)) {
+        product_pictures(product, &mut urls);
+    }
+    urls
+}
+
+/// A product shown on this account: a decoration round its avatar, a
+/// nameplate behind its name, anything else its picture.
+fn preview<'a>(ctx: Ctx<'a>, product: &'a ShopProduct, large: bool) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let state = ctx.state;
+    let name = state.account_name.as_deref().unwrap_or_default();
+    let avatar = state.account_avatar.as_deref();
+    let item = product.items.first();
+    let picture = item
+        .and_then(|item| item.picture.as_deref())
+        .or(product.picture.as_deref());
+    let side = if large { 200.0 } else { PREVIEW - 16.0 };
+    let still = |url: &str| -> Option<Element<'a, Message>> {
+        let pixels = (side * ctx.scale).round() as u32;
+        let handle = ctx.picture(url, pixels, pixels, false)?;
+        Some(Pic::square(handle, side).into())
+    };
+    let blank = || -> Element<'a, Message> {
+        ctx.look
+            .glyph(Icon::Shop, if large { 48 } else { 32 }, theme.faint)
+            .into()
+    };
+    match (product.kind, picture) {
+        (ShopKind::Decoration, Some(decoration)) => ctx.face(Face {
+            decoration: Some(decoration),
+            round: true,
+            ..Face::new(avatar, name, if large { LARGE_AVATAR } else { AVATAR })
+        }),
+        (ShopKind::Nameplate, Some(plate)) => {
+            let face = row![
+                ctx.avatar(avatar, name, 32.0, 16.0, 1.0),
+                text(name.to_owned())
+                    .size(14)
+                    .font(SEMIBOLD)
+                    .color(theme.text)
+                    .wrapping(text::Wrapping::None),
+                Space::new().width(Length::Fill),
+            ]
+            .spacing(8)
+            .padding([0, 8])
+            .height(44)
+            .align_y(Alignment::Center);
+            let strip = crate::members::plate_picture(ctx, plate, 44.0, 8.0, 0.6, false);
+            container(PlateRow::new(face, strip, None, theme.raised, 0.0, 1.0).account())
+                .width(if large { 320.0 } else { CARD - 16.0 })
+                .clip(true)
+                .into()
+        }
+        (_, Some(url)) => still(url).unwrap_or_else(blank),
+        (_, None) => blank(),
+    }
+}
+
+/// The Shop's screen, in place of a conversation.
+pub fn screen(ctx: Ctx<'_>) -> Element<'_, Message> {
+    let theme = ctx.look.theme;
+    let shop = &ctx.state.shop;
+    let catalog = shop.catalog.value.as_ref();
+    let mut head = row![
+        ctx.look.glyph(Icon::Shop, 22, theme.channel_read),
+        text(tr("Shop"))
+            .size(16)
+            .font(SEMIBOLD)
+            .color(theme.channel_white),
+        Space::new().width(Length::Fill),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+    if let Some(count) = catalog.and_then(|catalog| catalog.orbs) {
+        let ground = theme.wash(0.06);
+        head = head.push(
+            container(text(orbs(count)).size(14).font(SEMIBOLD).color(theme.text))
+                .padding([4, 10])
+                .style(move |_| rounded(ground, 12)),
+        );
+    }
+    head = head.push(
+        ctx.look
+            .icon_button(Icon::Refresh, tr("Refresh"), input(ShopInput::Reload))
+            .size(28.0, 18)
+            .below(),
+    );
+    let head = container(head)
+        .padding([0, 16])
+        .height(48)
+        .align_y(Alignment::Center);
+    let line = bar(theme.line, Length::Fill, 1);
+    let body: Element<'_, Message> = match catalog {
+        None if shop.catalog.loading || shop.catalog.error.is_none() => {
+            container(text(tr("Loading...")).size(14).color(theme.muted))
+                .center(Length::Fill)
+                .into()
+        }
+        None => {
+            let why = shop.catalog.error.clone().unwrap_or_default();
+            container(
+                column![
+                    text(why).size(14).color(theme.muted),
+                    controls::action(
+                        theme,
+                        tr("Try Again"),
+                        Kind::Primary,
+                        Some(input(ShopInput::Reload))
+                    ),
+                ]
+                .spacing(12)
+                .align_x(Alignment::Center),
+            )
+            .center(Length::Fill)
+            .into()
+        }
+        Some(catalog) => catalog_view(ctx, catalog),
+    };
+    column![head, line, body]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// A chip of the filters or the order, lit when chosen.
+fn chip<'a>(ctx: Ctx<'a>, label: &'a str, on: bool, message: Message) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let (lit, hover, accent) = (theme.wash(0.1), theme.hover, theme.accent);
+    button(
+        text(label)
+            .size(14)
+            .font(MEDIUM)
+            .color(if on { theme.text } else { theme.secondary }),
+    )
+    .padding([4, 12])
+    .on_press(message)
+    .style(move |_, status| {
+        let fill = if on {
+            lit
+        } else if controls::lights(status) {
+            hover
+        } else {
+            iced::Color::TRANSPARENT
+        };
+        let face = outlined(
+            fill,
+            if on { accent } else { iced::Color::TRANSPARENT },
+            16.0,
+        );
+        button::Style {
+            background: face.background,
+            border: face.border,
+            ..button::Style::default()
+        }
+    })
+    .into()
+}
+
+fn catalog_view<'a>(ctx: Ctx<'a>, catalog: &'a ShopCatalog) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let shop = &ctx.state.shop;
+    let (ink, hint, selection) = (theme.text, theme.muted, theme.selection);
+    let field = iced::widget::text_input(tr("Search the Shop"), &shop.search)
+        .size(16)
+        .padding(0)
+        .on_input(|words| input(ShopInput::Search(words)))
+        .style(move |_, _| iced::widget::text_input::Style {
+            background: iced::Color::TRANSPARENT.into(),
+            border: iced::Border::default(),
+            icon: ink,
+            placeholder: hint,
+            value: ink,
+            selection,
+        });
+    let ground = theme.sunken;
+    let search = container(
+        row![ctx.look.glyph(Icon::Search, 16, theme.secondary), field]
+            .spacing(8)
+            .align_y(Alignment::Center),
+    )
+    .padding([0, 14])
+    .height(40)
+    .width(Length::Fill)
+    .align_y(Alignment::Center)
+    .style(move |_| outlined(ground, iced::Color::TRANSPARENT, 8.0));
+    let mut filters = row![].spacing(6);
+    for filter in ShopFilter::ALL {
+        filters = filters.push(chip(
+            ctx,
+            filter_words(filter),
+            shop.filter == filter,
+            input(ShopInput::Filter(filter)),
+        ));
+    }
+    let mut sorts = row![text(tr("Sort by")).size(14).color(theme.muted)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    for sort in [ShopSort::Featured, ShopSort::PriceLow, ShopSort::PriceHigh] {
+        sorts = sorts.push(chip(
+            ctx,
+            sort_words(sort),
+            shop.sort == sort,
+            input(ShopInput::Sort(sort)),
+        ));
+    }
+    let nitro = nitro(ctx);
+    let sections = shop.sections(nitro);
+    let mut list = column![search, filters.wrap().vertical_spacing(6), sorts].spacing(12);
+    if sections.is_empty() {
+        list = list.push(
+            container(text(tr("No results found")).size(14).color(theme.muted)).padding([24, 0]),
+        );
+    }
+    for section in &sections {
+        if let Some(category) = section.category {
+            let mut heading = column![
+                text(category.name.clone())
+                    .size(20)
+                    .font(BOLD)
+                    .color(theme.text)
+            ]
+            .spacing(2);
+            if !category.summary.is_empty() {
+                heading = heading.push(
+                    text(category.summary.clone())
+                        .size(14)
+                        .color(theme.secondary),
+                );
+            }
+            list = list.push(container(heading).padding(Padding::ZERO.top(12)));
+        }
+        let mut cards = row![].spacing(12);
+        for product in &section.products {
+            cards = cards.push(card(ctx, catalog, product, nitro));
+        }
+        list = list.push(cards.wrap().vertical_spacing(12));
+    }
+    scroll_view(container(list).padding(16).width(Length::Fill))
+        .height(Length::Fill)
+        .style(scrollbar(theme))
+        .into()
+}
+
+/// A product's card: its preview, its name, and its price or Owned.
+fn card<'a>(
+    ctx: Ctx<'a>,
+    catalog: &'a ShopCatalog,
+    product: &'a ShopProduct,
+    nitro: bool,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let owned = catalog.owns(product);
+    let backdrop = theme.wash(0.04);
+    let mut tags = row![].spacing(4);
+    if product.nitro_only {
+        tags = tags.push(tag(ctx, tr("Nitro exclusive")));
+    }
+    if product.standard.orbs.is_some() && product.standard.money.is_none() {
+        tags = tags.push(tag(ctx, tr("Orbs Exclusive")));
+    }
+    let face = column![
+        container(preview(ctx, product, false))
+            .width(Length::Fill)
+            .height(PREVIEW)
+            .center(Length::Fill)
+            .clip(true)
+            .style(move |_| rounded(backdrop, 8)),
+        text(product.name.clone())
+            .size(14)
+            .font(SEMIBOLD)
+            .color(theme.text)
+            .wrapping(text::Wrapping::WordOrGlyph),
+        text(kind_words(product.kind)).size(12).color(theme.muted),
+        text(price_words(catalog, product, nitro))
+            .size(14)
+            .font(if owned { MEDIUM } else { SEMIBOLD })
+            .color(if owned { theme.secondary } else { theme.text }),
+        tags,
+    ]
+    .spacing(4)
+    .padding(8);
+    let (ground, hover) = (theme.raised, theme.hover);
+    button(face)
+        .width(CARD)
+        .padding(0)
+        .on_press(input(ShopInput::Details(Some(product.sku.clone()))))
+        .style(move |_, status| {
+            let fill = if controls::lights(status) {
+                hover
+            } else {
+                ground
+            };
+            let mut style = button::Style::default().with_background(fill);
+            style.border = iced::Border {
+                radius: 8.0.into(),
+                ..Default::default()
+            };
+            style
+        })
+        .into()
+}
+
+fn tag<'a>(ctx: Ctx<'a>, words: &'a str) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let ground = theme.wash(0.08);
+    container(text(words).size(11).font(SEMIBOLD).color(theme.secondary))
+        .padding([1, 6])
+        .style(move |_| rounded(ground, 4))
+        .into()
+}
+
+/// The details or the checkout, over the dimmed window, while one is open.
+pub fn view(ctx: Ctx<'_>) -> Option<Element<'_, Message>> {
+    let shop = &ctx.state.shop;
+    let catalog = shop.catalog.value.as_ref()?;
+    if let Some(checkout) = &shop.checkout {
+        let (_, product) = catalog.product(&checkout.sku)?;
+        let width = CHECKOUT.min(ctx.look.window.width - 48.0);
+        return Some(dialog(
+            ctx.look.theme,
+            checkout_view(ctx, catalog, product, checkout),
+            width,
+            input(ShopInput::CloseCheckout),
+        ));
+    }
+    let (category, product) = catalog.product(shop.details.as_deref()?)?;
+    let width = DETAILS.min(ctx.look.window.width - 48.0);
+    Some(dialog(
+        ctx.look.theme,
+        details_view(ctx, catalog, &category.name, product),
+        width,
+        input(ShopInput::Details(None)),
+    ))
+}
+
+fn close_button<'a>(ctx: Ctx<'a>, message: Option<Message>) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    button(ctx.look.glyph(Icon::X, 18, theme.secondary).boxed(28))
+        .padding(0)
+        .on_press_maybe(message)
+        .style(lit_style(None, theme.hover, 6.0))
+        .into()
+}
+
+fn details_view<'a>(
+    ctx: Ctx<'a>,
+    catalog: &'a ShopCatalog,
+    category: &'a str,
+    product: &'a ShopProduct,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let shop = &ctx.state.shop;
+    let nitro = nitro(ctx);
+    let owned = catalog.owns(product);
+    let backdrop = theme.wash(0.04);
+    let mut part = column![
+        row![
+            column![
+                text(product.name.clone())
+                    .size(20)
+                    .font(BOLD)
+                    .color(theme.text),
+                text(format!("{} · {category}", kind_words(product.kind)))
+                    .size(12)
+                    .color(theme.muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            close_button(ctx, Some(input(ShopInput::Details(None)))),
+        ],
+        container(preview(ctx, product, true))
+            .width(Length::Fill)
+            .height(240)
+            .center(Length::Fill)
+            .clip(true)
+            .style(move |_| rounded(backdrop, 12)),
+    ]
+    .spacing(12)
+    .padding(20);
+    if !product.summary.is_empty() {
+        part = part.push(text(product.summary.clone()).size(14).color(theme.text));
+    }
+    if product.kind == ShopKind::Bundle && !product.items.is_empty() {
+        let names: Vec<&str> = product
+            .items
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect();
+        part = part.push(
+            text(t(format!("Includes: {}", names.join(", "))))
+                .size(14)
+                .color(theme.secondary),
+        );
+    }
+    // The prices: this account's, and Nitro's or Orbs' where they differ.
+    let mut prices = column![].spacing(4);
+    let line = |label: &'a str, value: String| {
+        row![
+            text(label)
+                .size(14)
+                .color(theme.secondary)
+                .width(Length::Fill),
+            text(value).size(14).font(SEMIBOLD).color(theme.text),
+        ]
+    };
+    if let Some(price) = &product.standard.money {
+        prices = prices.push(line(
+            tr("Price"),
+            money(price.amount as i64, &price.currency, price.exponent),
+        ));
+    }
+    if let Some(price) = product.nitro.as_ref().and_then(|tier| tier.money.as_ref()) {
+        prices = prices.push(line(
+            tr("With Nitro"),
+            money(price.amount as i64, &price.currency, price.exponent),
+        ));
+    }
+    if let Some(count) = product.tier(nitro).orbs.or(product.standard.orbs) {
+        prices = prices.push(line(tr("Orbs"), orbs(count)));
+    }
+    if let Some(count) = catalog.orbs {
+        prices = prices.push(line(tr("Your Orbs"), orbs(count)));
+    }
+    if let Some(ends) = product.ends {
+        let days = ends.saturating_sub(backcord_core::clock::now_ms()) / 86_400_000;
+        let words = if days == 0 {
+            tr("Last day to buy").to_owned()
+        } else {
+            t(format!("{days} days left"))
+        };
+        prices = prices.push(text(words).size(12).color(theme.muted));
+    }
+    if product.nitro_only && !nitro {
+        prices = prices.push(text(tr("Nitro exclusive")).size(12).color(theme.muted));
+    }
+    part = part.push(prices);
+    let mut buttons = row![].spacing(8);
+    let checkout = |pay, gift| {
+        input(ShopInput::Checkout {
+            sku: product.sku.clone(),
+            pay,
+            gift,
+        })
+    };
+    if owned {
+        let busy = shop.using.is_some();
+        buttons = buttons.push(controls::action(
+            theme,
+            tr("Use Now"),
+            Kind::Primary,
+            (!busy).then(|| input(ShopInput::Use(product.sku.clone()))),
+        ));
+    } else {
+        let can_buy = product.tier(nitro).money.is_some() && (!product.nitro_only || nitro);
+        buttons = buttons.push(controls::action(
+            theme,
+            tr("Buy"),
+            Kind::Primary,
+            can_buy.then(|| checkout(ShopPay::Money, false)),
+        ));
+        if product.standard.orbs.is_some() {
+            buttons = buttons.push(controls::action(
+                theme,
+                tr("Claim with Orbs"),
+                Kind::Plain,
+                Some(checkout(ShopPay::Orbs, false)),
+            ));
+        }
+    }
+    if product.standard.money.is_some() {
+        buttons = buttons.push(controls::action(
+            theme,
+            tr("Buy Gift"),
+            Kind::Plain,
+            Some(checkout(ShopPay::Money, true)),
+        ));
+    }
+    part = part.push(buttons.wrap().vertical_spacing(8));
+    if shop.used {
+        part = part.push(
+            text(tr("It's on your profile now."))
+                .size(14)
+                .color(theme.secondary),
+        );
+    }
+    if let Some(why) = &shop.use_error {
+        part = part.push(text(why.clone()).size(14).color(theme.danger));
+    }
+    scroll_view(part)
+        .height(Length::Shrink)
+        .style(scrollbar(theme))
+        .into()
+}
+
+fn checkout_view<'a>(
+    ctx: Ctx<'a>,
+    catalog: &'a ShopCatalog,
+    product: &'a ShopProduct,
+    checkout: &'a Checkout,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let nitro = nitro(ctx);
+    let sending = checkout.stage == CheckoutStage::Sending;
+    let title = if checkout.gift {
+        tr("Buy Gift")
+    } else if checkout.pay == ShopPay::Orbs {
+        tr("Claim with Orbs")
+    } else {
+        tr("Checkout")
+    };
+    let label = |words: &'a str| text(words).size(12).font(BOLD).color(theme.secondary);
+    let mut part = column![
+        row![
+            text(title)
+                .size(20)
+                .font(BOLD)
+                .color(theme.text)
+                .width(Length::Fill),
+            close_button(ctx, (!sending).then(|| input(ShopInput::CloseCheckout))),
+        ],
+        row![
+            container(preview(ctx, product, false))
+                .width(96)
+                .height(96)
+                .center(Length::Fill)
+                .clip(true),
+            column![
+                text(product.name.clone())
+                    .size(16)
+                    .font(SEMIBOLD)
+                    .color(theme.text),
+                text(kind_words(product.kind)).size(12).color(theme.muted),
+            ]
+            .spacing(2),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(14)
+    .padding(20);
+    if let CheckoutStage::Done { gift_code } = &checkout.stage {
+        part = part.push(
+            text(tr("Purchase Complete!"))
+                .size(16)
+                .font(SEMIBOLD)
+                .color(theme.text),
+        );
+        if let Some(code) = gift_code {
+            let link = format!("{GIFT_LINK}{code}");
+            part = part
+                .push(
+                    text(tr("Send this link to your friend: it's their gift."))
+                        .size(14)
+                        .color(theme.secondary),
+                )
+                .push(
+                    row![
+                        text(link.clone())
+                            .size(14)
+                            .color(theme.text)
+                            .width(Length::Fill),
+                        controls::action(
+                            theme,
+                            tr("Copy"),
+                            Kind::Plain,
+                            Some(Message::Shop(Event::Copy(link))),
+                        ),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                );
+        }
+        let mut buttons = row![Space::new().width(Length::Fill)].spacing(8);
+        if !checkout.gift {
+            buttons = buttons.push(controls::action(
+                theme,
+                tr("Use Now"),
+                Kind::Plain,
+                Some(input(ShopInput::Use(product.sku.clone()))),
+            ));
+        }
+        buttons = buttons.push(controls::action(
+            theme,
+            tr("Close"),
+            Kind::Primary,
+            Some(input(ShopInput::CloseCheckout)),
+        ));
+        return part.push(buttons).into();
+    }
+    if checkout.gift {
+        part = part.push(label(tr("SEND TO")));
+        part = part.push(friends(ctx, checkout));
+    }
+    match checkout.pay {
+        ShopPay::Orbs => {
+            let price = product
+                .tier(nitro)
+                .orbs
+                .or(product.standard.orbs)
+                .unwrap_or(0);
+            let balance = catalog.orbs.unwrap_or(0);
+            let mut lines = column![
+                total_line(ctx, tr("Price"), orbs(price), false),
+                total_line(ctx, tr("Your Orbs"), orbs(balance), false),
+            ]
+            .spacing(6);
+            if balance >= price {
+                lines = lines.push(total_line(
+                    ctx,
+                    tr("Left after"),
+                    orbs(balance - price),
+                    true,
+                ));
+            } else {
+                lines = lines.push(text(tr("Not enough Orbs")).size(14).color(theme.danger));
+            }
+            part = part.push(lines);
+        }
+        ShopPay::Money => {
+            part = part.push(label(tr("PAYMENT METHOD")));
+            part = part.push(methods(ctx, catalog, checkout));
+            part = part.push(invoice(ctx, catalog, product, checkout));
+        }
+    }
+    // Discord's terms, as its checkout says them before its button.
+    let terms = match checkout.pay {
+        ShopPay::Money => tr(
+            "By clicking 'Buy', you agree to Discord's Paid Services Terms. Buying an item from the Shop means you're buying a limited license to use it on Discord. This purchase is non-refundable.",
+        ),
+        ShopPay::Orbs => tr(
+            "By clicking 'Claim with Orbs', you agree to Discord's Paid Services Terms. Claiming an item from the Shop means you're claiming a limited license to use it on Discord. Orbs redemptions are non-refundable.",
+        ),
+    };
+    part = part.push(text(terms).size(12).color(theme.muted));
+    match &checkout.stage {
+        CheckoutStage::Sending => {
+            part = part.push(
+                text(tr("Waiting for Discord..."))
+                    .size(14)
+                    .color(theme.secondary),
+            );
+        }
+        CheckoutStage::Authenticate { .. } => {
+            part = part.push(
+                column![
+                    text(tr("Your bank needs to confirm this payment. Finish it on Discord's page in your browser; BACKCORD doesn't charge again."))
+                        .size(14)
+                        .color(theme.text),
+                    controls::action(
+                        theme,
+                        tr("Open Discord's Page"),
+                        Kind::Plain,
+                        Some(input(ShopInput::Authenticate)),
+                    ),
+                ]
+                .spacing(8),
+            );
+        }
+        CheckoutStage::Failed { why, unsure } => {
+            part = part.push(text(why.clone()).size(14).color(theme.danger));
+            if *unsure {
+                part = part.push(
+                    text(tr("Discord didn't answer, so it may have gone through. Check your email or billing history before buying again: a new Buy here is this same purchase, which Discord charges once."))
+                        .size(14)
+                        .color(theme.secondary),
+                );
+            }
+        }
+        CheckoutStage::Review | CheckoutStage::Done { .. } => {}
+    }
+    let ready = checkout.ready(catalog, nitro);
+    let buy = match checkout.pay {
+        ShopPay::Money => tr("Buy"),
+        ShopPay::Orbs => tr("Claim with Orbs"),
+    };
+    part = part.push(
+        row![
+            Space::new().width(Length::Fill),
+            controls::action(
+                theme,
+                tr("Cancel"),
+                Kind::Ghost,
+                (!sending).then(|| input(ShopInput::CloseCheckout)),
+            ),
+            controls::action(
+                theme,
+                buy,
+                Kind::Primary,
+                ready.then(|| input(ShopInput::Buy))
+            ),
+        ]
+        .spacing(8),
+    );
+    scroll_view(part)
+        .height(Length::Shrink)
+        .style(scrollbar(theme))
+        .into()
+}
+
+fn total_line<'a>(
+    ctx: Ctx<'a>,
+    label: &'a str,
+    value: String,
+    strong: bool,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    row![
+        text(label)
+            .size(14)
+            .font(if strong { SEMIBOLD } else { MEDIUM })
+            .color(if strong { theme.text } else { theme.secondary })
+            .width(Length::Fill),
+        text(value)
+            .size(14)
+            .font(if strong { BOLD } else { SEMIBOLD })
+            .color(theme.text),
+    ]
+    .into()
+}
+
+/// The saved payment methods to choose from, one Discord can't charge
+/// greyed, and Add Payment Method, which opens Discord's billing page.
+fn methods<'a>(
+    ctx: Ctx<'a>,
+    catalog: &'a ShopCatalog,
+    checkout: &'a Checkout,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let sending = checkout.stage == CheckoutStage::Sending;
+    let mut list = column![].spacing(6);
+    if catalog.sources.is_empty() {
+        list = list.push(
+            text(tr("You have no saved payment method."))
+                .size(14)
+                .color(theme.muted),
+        );
+    }
+    for method in &catalog.sources {
+        let chosen = checkout.source.as_deref() == Some(method.id.as_str());
+        let mut words = method_words(method);
+        if method.invalid {
+            words = format!("{words} · {}", tr("Invalid"));
+        }
+        let (ground, hover, accent) = (theme.sunken, theme.hover, theme.accent);
+        let dot = if chosen { Icon::Check } else { Icon::Square };
+        list = list.push(
+            button(
+                row![
+                    ctx.look
+                        .glyph(dot, 16, if chosen { theme.accent } else { theme.muted }),
+                    text(words).size(14).color(if method.invalid {
+                        theme.muted
+                    } else {
+                        theme.text
+                    }),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([8, 12])
+            .on_press_maybe(
+                (!method.invalid && !sending).then(|| input(ShopInput::Source(method.id.clone()))),
+            )
+            .style(move |_, status| {
+                let fill = if controls::lights(status) {
+                    hover
+                } else {
+                    ground
+                };
+                let face = outlined(
+                    fill,
+                    if chosen {
+                        accent
+                    } else {
+                        iced::Color::TRANSPARENT
+                    },
+                    8.0,
+                );
+                button::Style {
+                    background: face.background,
+                    border: face.border,
+                    ..button::Style::default()
+                }
+            }),
+        );
+    }
+    list = list.push(controls::action(
+        theme,
+        tr("Add Payment Method"),
+        Kind::Ghost,
+        Some(input(ShopInput::AddPaymentMethod)),
+    ));
+    list.into()
+}
+
+/// What Discord says it would charge: the subtotal, the taxes and the
+/// total, in the currency it charges.
+fn invoice<'a>(
+    ctx: Ctx<'a>,
+    catalog: &'a ShopCatalog,
+    product: &'a ShopProduct,
+    checkout: &'a Checkout,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    if checkout.source.is_none() {
+        return Space::new().into();
+    }
+    if let Some(why) = &checkout.invoice.error {
+        return text(why.clone()).size(14).color(theme.danger).into();
+    }
+    let Some(invoice) = checkout
+        .invoice
+        .value
+        .as_ref()
+        .filter(|_| !checkout.invoice.loading)
+    else {
+        return text(tr("Getting the price..."))
+            .size(14)
+            .color(theme.muted)
+            .into();
+    };
+    // The exponent of the currency charged, from the product's prices.
+    let exponent = std::iter::once(&product.standard)
+        .chain(product.nitro.as_ref())
+        .flat_map(|tier| {
+            tier.money
+                .iter()
+                .chain(tier.by_source.iter().map(|(_, price)| price))
+        })
+        .find(|price| price.currency == invoice.currency && price.currency != ORBS)
+        .map_or(2, |price| price.exponent);
+    let amount = |value: i64| money(value, &invoice.currency, exponent);
+    let _ = catalog;
+    let mut lines = column![total_line(
+        ctx,
+        tr("Subtotal"),
+        amount(invoice.subtotal),
+        false
+    ),]
+    .spacing(6);
+    if invoice.tax_inclusive {
+        lines = lines.push(total_line(
+            ctx,
+            tr("Taxes included"),
+            amount(invoice.tax),
+            false,
+        ));
+    } else {
+        lines = lines.push(total_line(ctx, tr("Tax"), amount(invoice.tax), false));
+    }
+    lines = lines.push(bar(theme.line, Length::Fill, 1));
+    lines = lines.push(total_line(
+        ctx,
+        tr("Total Due"),
+        format!(
+            "{} ({})",
+            amount(invoice.total),
+            invoice.currency.to_uppercase()
+        ),
+        true,
+    ));
+    lines.into()
+}
+
+/// The friends to give it to, the one chosen lit, and what Discord said of
+/// them.
+fn friends<'a>(ctx: Ctx<'a>, checkout: &'a Checkout) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let sending = checkout.stage == CheckoutStage::Sending;
+    let mut list = column![].spacing(2);
+    for friend in &ctx.state.friends {
+        let chosen = checkout.gift_to.as_deref() == Some(friend.id.as_str());
+        let (lit, hover) = (theme.wash(0.1), theme.hover);
+        list = list.push(
+            button(
+                row![
+                    ctx.avatar(friend.avatar.as_deref(), &friend.name, 24.0, 12.0, 1.0),
+                    text(friend.name.clone()).size(14).color(theme.text),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([4, 8])
+            .on_press_maybe((!sending).then(|| input(ShopInput::GiftTo(friend.id.clone()))))
+            .style(move |_, status| {
+                let fill = if chosen {
+                    lit
+                } else if controls::lights(status) {
+                    hover
+                } else {
+                    iced::Color::TRANSPARENT
+                };
+                button::Style::default().with_background(fill)
+            }),
+        );
+    }
+    if ctx.state.friends.is_empty() {
+        list = list.push(text(tr("No friends yet")).size(14).color(theme.muted));
+    }
+    let said: Option<Element<'a, Message>> = match (&checkout.gift_to, &checkout.gift_valid) {
+        (Some(_), None) => Some(text(tr("Checking...")).size(12).color(theme.muted).into()),
+        (Some(_), Some(Ok(false))) => Some(
+            text(tr("They can't receive this gift."))
+                .size(12)
+                .color(theme.danger)
+                .into(),
+        ),
+        (Some(_), Some(Err(why))) => Some(text(why.clone()).size(12).color(theme.danger).into()),
+        _ => None,
+    };
+    let ground = theme.sunken;
+    let mut part = column![
+        container(
+            scroll_view(list)
+                .height(Length::Shrink)
+                .style(scrollbar(theme))
+        )
+        .max_height(160)
+        .padding(4)
+        .style(move |_| rounded(ground, 8))
+    ]
+    .spacing(4);
+    if let Some(said) = said {
+        part = part.push(said);
+    }
+    part.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prices_read_as_discords_checkout_writes_them() {
+        assert_eq!(money(599, "eur", 2), "€5.99");
+        assert_eq!(money(123_456, "usd", 2), "$1,234.56");
+        assert_eq!(money(1999, "pln", 2), "19.99 PLN");
+        assert_eq!(money(500, "jpy", 0), "¥500");
+        assert_eq!(money(-5, "eur", 2), "-€0.05");
+        assert_eq!(orbs(1200), "1,200 Orbs");
+        let card = PaymentMethod {
+            id: "1".into(),
+            kind: 1,
+            brand: Some("visa".into()),
+            last_4: Some("4242".into()),
+            email: None,
+            invalid: false,
+            default: true,
+        };
+        assert_eq!(method_words(&card), "Visa ending in 4242");
+        let paypal = PaymentMethod {
+            kind: 2,
+            brand: None,
+            last_4: None,
+            email: Some("a@b.c".into()),
+            ..card
+        };
+        assert_eq!(method_words(&paypal), "PayPal (a@b.c)");
+    }
+}

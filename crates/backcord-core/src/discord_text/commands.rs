@@ -150,6 +150,9 @@ pub fn command(
     let Some(command) = super::inventory::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::shop::command(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::linked::command(command, discord, events) else {
         return;
     };
