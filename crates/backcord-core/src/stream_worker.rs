@@ -109,6 +109,9 @@ pub enum Job {
         /// [`crate::stream_media`].
         #[serde(default)]
         media: Option<PathBuf>,
+        /// The seconds kept for a clip, 0 for none; see [`crate::clips`].
+        #[serde(default)]
+        clips: u32,
     },
     /// Receives and decodes the stream at `server`, writing pictures that
     /// fit `width` by `height` to the frames file at `frames`.
@@ -127,6 +130,9 @@ pub enum Job {
         /// How loud its sound plays; see [`crate::volume`].
         #[serde(default = "as_it_comes")]
         volume: f32,
+        /// The seconds kept for a clip, 0 for none; see [`crate::clips`].
+        #[serde(default)]
+        clips: u32,
     },
     /// Plays the video file at `file`, which may still be downloading,
     /// writing pictures that fit `width` by `height` to the frames file at
@@ -366,6 +372,11 @@ pub enum Control {
     Downloaded {
         size: Option<u64>,
     },
+    /// Keep this many seconds of a shared or watched stream for a clip
+    /// from now on, 0 for none.
+    ClipLength(u32),
+    /// Save the seconds kept as a clip, an MP4 file at this path.
+    Clip(PathBuf),
 }
 
 fn as_it_comes() -> f32 {
@@ -437,8 +448,28 @@ pub enum Report {
         #[serde(default)]
         tasks: Vec<backcord_discord::timing::Task>,
     },
+    /// A clip saved at `path`, or why it wasn't.
+    Clipped {
+        path: Option<PathBuf>,
+        error: Option<String>,
+    },
     /// The job ended: without an error when it was told to stop.
     Ended { error: Option<String> },
+}
+
+impl Report {
+    fn clipped(outcome: crate::clips::Outcome) -> Self {
+        match outcome {
+            Ok(path) => Report::Clipped {
+                path: Some(path),
+                error: None,
+            },
+            Err(error) => Report::Clipped {
+                path: None,
+                error: Some(error),
+            },
+        }
+    }
 }
 
 /// This worker's [`Report::Traffic`], once it has measured a second.
@@ -531,6 +562,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             hardware,
             cursor,
             media,
+            clips,
         } => {
             let fps = fps.clamp(1, 60);
             let media = media.and_then(|path| {
@@ -566,6 +598,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 cursor,
                 recapture: false,
                 media,
+                clips: crate::clips::Recorder::new(clips),
             };
             report(Report::Ready);
             match source {
@@ -581,6 +614,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             speakers,
             deafened,
             volume,
+            clips,
         } => {
             let writer = Writer::open(&frames)?;
             report(Report::Ready);
@@ -590,6 +624,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 hearing,
                 volume: Arc::new(stream_audio::Volume::new(volume)),
                 controls: received,
+                clips: crate::clips::Recorder::new(clips),
             };
             watch(server, writer, (width, height), sound, &stop, report)
         }
@@ -675,6 +710,8 @@ struct Sink {
     recapture: bool,
     /// What BACKCORD's own players play, for the stream's sound.
     media: Option<Arc<stream_media::Mix>>,
+    /// The last seconds sent, kept for a clip.
+    clips: Arc<crate::clips::Recorder>,
 }
 
 /// `picture` blurred past reading: scaled down to a few dozen pixels
@@ -783,11 +820,16 @@ impl Sink {
             let (offers, encoder) = self.offers(width, height)?;
             let sender = StreamSender::start(server, width, height, self.fps, offers)?;
             let sound = if self.sound && crate::volume::share_stream_sound() {
-                stream_audio::Capture::start(sender.sound(), self.window, self.media.clone())
-                    .inspect_err(|error| {
-                        tracing::warn!(error = format!("{error:#}"), "sharing without sound");
-                    })
-                    .ok()
+                stream_audio::Capture::start(
+                    sender.sound(),
+                    self.window,
+                    self.media.clone(),
+                    Some(self.clips.clone()),
+                )
+                .inspect_err(|error| {
+                    tracing::warn!(error = format!("{error:#}"), "sharing without sound");
+                })
+                .ok()
             } else {
                 None
             };
@@ -809,6 +851,7 @@ impl Sink {
                         video.sender.sound(),
                         self.window,
                         self.media.clone(),
+                        Some(self.clips.clone()),
                     )
                     .inspect_err(|error| {
                         tracing::warn!(error = format!("{error:#}"), "sharing without sound");
@@ -871,13 +914,24 @@ impl Sink {
             video.encoder.encode_i420(picture, pts, keyframe)
         });
         match encoded {
-            Ok(Some(frame)) => video.sender.send(stream_connection::Frame {
-                data: frame.data.to_vec(),
-                codec,
-                timestamp: pts as u32,
-                keyframe: frame.keyframe,
-                captured: Some(captured),
-            }),
+            Ok(Some(frame)) => {
+                if self.clips.frame(
+                    codec,
+                    (width, height),
+                    (pts as u32, frame.keyframe),
+                    captured,
+                    frame.data,
+                ) {
+                    video.sender.request_keyframe();
+                }
+                video.sender.send(stream_connection::Frame {
+                    data: frame.data.to_vec(),
+                    codec,
+                    timestamp: pts as u32,
+                    keyframe: frame.keyframe,
+                    captured: Some(captured),
+                });
+            }
             Ok(None) => {}
             // Only the GPU encodes AV1 and H265: Discord chooses another
             // codec instead, which the next frame encodes.
@@ -958,12 +1012,16 @@ impl Sink {
         {
             // The old capture stops before the new one starts.
             video._sound = None;
-            video._sound =
-                stream_audio::Capture::start(video.sender.sound(), window, self.media.clone())
-                    .inspect_err(|error| {
-                        tracing::warn!(error = format!("{error:#}"), "sharing without sound");
-                    })
-                    .ok();
+            video._sound = stream_audio::Capture::start(
+                video.sender.sound(),
+                window,
+                self.media.clone(),
+                Some(self.clips.clone()),
+            )
+            .inspect_err(|error| {
+                tracing::warn!(error = format!("{error:#}"), "sharing without sound");
+            })
+            .ok();
         }
     }
 
@@ -991,8 +1049,13 @@ impl Sink {
                     self.cursor = cursor;
                 }
                 Control::Blur(on) => self.blur = on,
+                Control::ClipLength(seconds) => self.clips.set_seconds(seconds),
+                Control::Clip(path) => self.clips.save(path),
                 _ => {}
             }
+        }
+        for outcome in self.clips.results() {
+            report(Report::clipped(outcome));
         }
         match self.video.as_ref().map(|video| video.sender.link()) {
             Some(Link::Connected) if !self.streaming => {
@@ -1071,6 +1134,8 @@ struct Sound {
     hearing: Arc<AtomicBool>,
     volume: Arc<stream_audio::Volume>,
     controls: channel::Receiver<Control>,
+    /// The last seconds watched, kept for a clip.
+    clips: Arc<crate::clips::Recorder>,
 }
 
 /// How long a watched stream's frames are held before they show: enough
@@ -1131,6 +1196,7 @@ fn watch(
             sound.speakers,
             sound.hearing.clone(),
             sound.volume.clone(),
+            Some(sound.clips.clone()),
         )
         .inspect_err(|error| tracing::warn!(error = format!("{error:#}"), "watching without sound"))
         .ok()
@@ -1151,6 +1217,8 @@ fn watch(
     let mut last_shown: Option<Instant> = None;
     let mut second = crate::video_in::Second::default();
     let mut viewing = crate::video_in::Viewing::default();
+    // The size the stream last decoded at, which a clip's frames take.
+    let mut decoded_size = None;
     while !stop.load(Ordering::Relaxed) {
         let quality = receiver.quality();
         if quality != told_quality {
@@ -1166,8 +1234,13 @@ fn watch(
                 Control::Limit { height, fps } => {
                     (limit_height, limit_fps) = (height, fps);
                 }
+                Control::ClipLength(seconds) => sound.clips.set_seconds(seconds),
+                Control::Clip(path) => sound.clips.save(path),
                 _ => {}
             }
+        }
+        for outcome in sound.clips.results() {
+            report(Report::clipped(outcome));
         }
         if let Link::Ended(reason) = receiver.link() {
             bail!("Lost the stream: {reason}");
@@ -1184,7 +1257,7 @@ fn watch(
         let due = held
             .front()
             .is_some_and(|(due, _)| *due <= Instant::now() || held.len() > PLAYOUT_HELD);
-        let Some((_, frame)) = due.then(|| held.pop_front()).flatten() else {
+        let Some((due, frame)) = due.then(|| held.pop_front()).flatten() else {
             continue;
         };
         if decoder
@@ -1213,9 +1286,32 @@ fn watch(
                         report(traffic);
                     }
                 }
+                decoded_size = Some((picture.width, picture.height));
+                if sound.clips.frame(
+                    frame.codec,
+                    (picture.width, picture.height),
+                    (frame.timestamp, frame.keyframe),
+                    due,
+                    &frame.data,
+                ) {
+                    receiver.request_keyframe();
+                }
                 picture
             }
-            Ok(None) => continue,
+            Ok(None) => {
+                if let Some(size) = decoded_size
+                    && sound.clips.frame(
+                        frame.codec,
+                        size,
+                        (frame.timestamp, frame.keyframe),
+                        due,
+                        &frame.data,
+                    )
+                {
+                    receiver.request_keyframe();
+                }
+                continue;
+            }
             Err(error) => {
                 failures += 1;
                 viewing.failed();
@@ -1933,6 +2029,7 @@ fn share_job(
         hardware,
         cursor: quality.cursor,
         media,
+        clips: crate::clips::length(),
     }
 }
 
@@ -2029,6 +2126,7 @@ impl Worker {
             speakers,
             deafened,
             volume,
+            clips: crate::clips::length(),
         };
         let (worker, reports) = Self::start(&job)?;
         Ok((worker, frames, reports))
@@ -2090,6 +2188,17 @@ impl Worker {
     /// Hands the worker the server Discord started the stream on.
     pub fn send(&mut self, server: &StreamServer) -> Result<()> {
         self.control(&Control::Send(server.clone()))
+    }
+
+    /// Keeps `seconds` of the stream for a clip from now on, 0 for none.
+    pub fn clip_length(&mut self, seconds: u32) -> Result<()> {
+        self.control(&Control::ClipLength(seconds))
+    }
+
+    /// Saves the seconds kept as a clip at `path`; a
+    /// [`Report::Clipped`] says how it went.
+    pub fn clip(&mut self, path: PathBuf) -> Result<()> {
+        self.control(&Control::Clip(path))
     }
 
     /// Tells a sharing worker to share `source` in place of what it shares.
@@ -2602,6 +2711,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (controls, received) = channel::channel();
         let mut sink = Sink {
+            clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
             server: None,
@@ -2646,6 +2756,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
             server: None,
@@ -2687,6 +2798,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
             server: None,
@@ -2732,6 +2844,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (controls, received) = channel::channel();
         let mut sink = Sink {
+            clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
             server: None,
@@ -2767,6 +2880,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
             server: None,
@@ -2827,6 +2941,7 @@ mod tests {
             hardware: false,
             cursor: true,
             media: None,
+            clips: 0,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -2878,6 +2993,7 @@ mod tests {
             hardware: false,
             cursor: true,
             media: None,
+            clips: 0,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -3018,6 +3134,7 @@ mod tests {
                 hardware: false,
                 cursor: true,
                 media: None,
+                clips: 0,
             };
             let (input, mut feed) = std::io::pipe().unwrap();
             writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -3073,6 +3190,7 @@ mod tests {
             hardware: false,
             cursor: true,
             media: None,
+            clips: 0,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -3110,6 +3228,7 @@ mod tests {
             hardware: false,
             cursor: true,
             media: None,
+            clips: 0,
         };
         let mut reports = Vec::new();
         let input = format!("{}\n", serde_json::to_string(&gone).unwrap());

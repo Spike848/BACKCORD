@@ -1,0 +1,229 @@
+//! Clips in the window, as Discord's: the settings `layout.json` keeps
+//! under `clips`, saving a clip from the call's button or the Save Clip
+//! keybind, and what became of it under the call's controls, with Share
+//! Clip, which attaches it to a message in the open channel. Recording and
+//! saving are the core's ([`backcord_core::clips`]); the Clips page of
+//! Settings lists the clips saved (`settings/pages/clips.rs`).
+
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use backcord_core::{
+    application::Action,
+    voice::{ClipNote, Command},
+};
+use iced::{
+    Alignment, Element, Padding, Task,
+    widget::{column, container, row, text},
+};
+
+use crate::{
+    app::{App, Message},
+    controls::{self, Kind},
+    ctx::Ctx,
+};
+
+/// Clipping as Settings keep it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ClipsPrefs {
+    /// Enable Clipping: off unless turned on, as keeping the stream's last
+    /// seconds takes memory.
+    pub enabled: bool,
+    /// Clip Length in seconds: one of [`backcord_core::clips::LENGTHS`].
+    pub length: u32,
+    /// Storage Location; none for [`backcord_core::clips::default_folder`].
+    pub folder: Option<PathBuf>,
+    /// Enable Reminders: what became of a clip shows under the call.
+    pub reminders: bool,
+}
+
+impl Default for ClipsPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            length: backcord_core::clips::LENGTHS[0],
+            folder: None,
+            reminders: true,
+        }
+    }
+}
+
+impl ClipsPrefs {
+    /// Streams started from now on keep a clip's length, or nothing.
+    pub fn apply(&self) {
+        backcord_core::clips::set_length(self.seconds());
+    }
+
+    /// The seconds kept, 0 with clipping off.
+    pub fn seconds(&self) -> u32 {
+        if self.enabled {
+            if backcord_core::clips::LENGTHS.contains(&self.length) {
+                self.length
+            } else {
+                backcord_core::clips::LENGTHS[0]
+            }
+        } else {
+            0
+        }
+    }
+
+    /// Where clips are saved.
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.folder
+            .clone()
+            .or_else(backcord_core::clips::default_folder)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Save Clip, from the call's button.
+    Save,
+    /// Share Clip: attaches the clip to a message in the open channel.
+    Share(PathBuf),
+    /// Shows the folder the clips are saved in.
+    Reveal,
+    /// The note about the clip with this number goes.
+    Dismiss(u64),
+}
+
+/// The clip note dismissed last, by its number: one window shows it.
+static DISMISSED: AtomicU64 = AtomicU64::new(0);
+
+fn dismiss(number: u64) {
+    DISMISSED.fetch_max(number, Ordering::Relaxed);
+}
+
+pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    match event {
+        Event::Save => save(app),
+        Event::Share(path) => {
+            if let Some(note) = &app.client.state().voice.clip {
+                dismiss(note.number());
+            }
+            app.client.dispatch(Action::Stage(vec![path]));
+            Task::batch([app.sync(), crate::composer::refocus(app)])
+        }
+        Event::Reveal => {
+            if let Some(folder) = app.layout.clips.folder() {
+                crate::browser::open_folder(&folder);
+            }
+            Task::none()
+        }
+        Event::Dismiss(number) => {
+            dismiss(number);
+            Task::none()
+        }
+    }
+}
+
+/// Save Clip: the last seconds of the stream watched last, or of this
+/// account's own, into the clips' folder, named for now.
+pub fn save(app: &mut App) -> Task<Message> {
+    let Some(folder) = app.layout.clips.folder() else {
+        return Task::none();
+    };
+    let path = folder.join(backcord_core::clips::file_name(chrono::Local::now()));
+    app.client.dispatch(Action::Voice(Command::Clip(path)));
+    app.sync()
+}
+
+/// The Save Clip keybind's keys, as Settings name them, if one is set.
+pub fn keybind(ctx: Ctx<'_>) -> Option<String> {
+    ctx.layout
+        .keybinds
+        .iter()
+        .filter(|binding| binding.action == backcord_core::keybinds::Action::SaveClip)
+        .filter(|binding| !binding.disabled)
+        .find_map(|binding| binding.keys.as_ref())
+        .map(|keys| keys.name())
+}
+
+/// A clip can be saved now: clipping is on, and a stream is shared or
+/// watched.
+pub fn can_clip(ctx: Ctx<'_>) -> bool {
+    let voice = &ctx.state.voice;
+    ctx.layout.clips.enabled && (voice.sharing.is_some() || !voice.watching.is_empty())
+}
+
+/// What became of the last clip, under the call's controls, until
+/// dismissed: Saving clip, the clip saved with Share Clip, or why it
+/// wasn't. Reminders off, a saved clip doesn't show.
+pub fn note_view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
+    let theme = ctx.look.theme;
+    let note = ctx.state.voice.clip.as_ref()?;
+    if note.number() <= DISMISSED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let tr = backcord_iced_kit::i18n::tr;
+    let dismiss = controls::action(
+        theme,
+        tr("Dismiss"),
+        Kind::Ghost,
+        Some(Message::Clips(Event::Dismiss(note.number()))),
+    )
+    .small();
+    let body: Element<'a, Message> = match note {
+        ClipNote::Saving(_) => text(tr("Saving clip")).size(14).color(theme.text).into(),
+        ClipNote::Saved(number, path) => {
+            if !ctx.layout.clips.reminders {
+                return None;
+            }
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            column![
+                text(tr("Clip saved")).size(14).color(theme.text),
+                text(name).size(12).color(theme.secondary),
+                row![
+                    controls::action(
+                        theme,
+                        tr("Share Clip"),
+                        Kind::Plain,
+                        Some(Message::Clips(Event::Share(path.clone()))),
+                    )
+                    .small(),
+                    controls::action(
+                        theme,
+                        tr("Show in folder"),
+                        Kind::Ghost,
+                        Some(Message::Clips(Event::Reveal)),
+                    )
+                    .small(),
+                    controls::action(
+                        theme,
+                        tr("Dismiss"),
+                        Kind::Ghost,
+                        Some(Message::Clips(Event::Dismiss(*number))),
+                    )
+                    .small(),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(4)
+            .into()
+        }
+        ClipNote::Failed(_, why) => column![
+            text(tr("Unable to save clip")).size(14).color(theme.danger),
+            text(backcord_iced_kit::i18n::t(why))
+                .size(12)
+                .color(theme.secondary),
+            dismiss,
+        ]
+        .spacing(4)
+        .into(),
+    };
+    Some(
+        container(body)
+            .padding(Padding {
+                left: crate::call::dock::LEAD,
+                ..Padding::ZERO
+            })
+            .into(),
+    )
+}

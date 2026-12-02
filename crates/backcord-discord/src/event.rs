@@ -140,6 +140,9 @@ events! {
     /// A voice channel's status, the line under its name, changed: `id`,
     /// `guild_id` and `status`, which is null or empty once cleared.
     VoiceChannelStatusUpdate = "VOICE_CHANNEL_STATUS_UPDATE",
+    /// An Activity in a voice channel or call started, changed who is in
+    /// it, or ended: an embedded activity instance.
+    EmbeddedActivityUpdateV2 = "EMBEDDED_ACTIVITY_UPDATE_V2",
     /// A server's channels' extra fields, asked for with op 43.
     ChannelInfo = "CHANNEL_INFO",
     /// A server's soundboard sounds, asked for with op 31.
@@ -279,6 +282,10 @@ mod tests {
             (
                 "VOICE_CHANNEL_STATUS_UPDATE",
                 Event::VoiceChannelStatusUpdate,
+            ),
+            (
+                "EMBEDDED_ACTIVITY_UPDATE_V2",
+                Event::EmbeddedActivityUpdateV2,
             ),
             ("CHANNEL_INFO", Event::ChannelInfo),
             ("SOUNDBOARD_SOUNDS", Event::SoundboardSounds),

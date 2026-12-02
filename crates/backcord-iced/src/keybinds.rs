@@ -227,7 +227,11 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
             }
             open_soundboard(app)
         }
+        Action::SaveClip if in_call(app) => crate::clips::save(app),
+        Action::ToggleOverlay => crate::overlay::update(app, crate::overlay::Event::Toggle),
+        Action::ToggleOverlayLock => crate::overlay::update(app, crate::overlay::Event::ToggleLock),
         Action::ToggleCamera
+        | Action::SaveClip
         | Action::DisconnectVoice
         | Action::ToggleGoLive
         | Action::ToggleVoiceChannelChat

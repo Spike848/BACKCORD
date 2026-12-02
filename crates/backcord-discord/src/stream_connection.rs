@@ -278,6 +278,11 @@ impl StreamSender {
         *lock(&self.shared.size) = (width, height);
     }
 
+    /// Makes the next frame a keyframe, as a viewer asking for one does.
+    pub fn request_keyframe(&self) {
+        self.shared.keyframe.store(true, Ordering::Relaxed);
+    }
+
     /// Whether the next frame should be a keyframe: at the start, after
     /// dropped frames, or when a viewer asked for one.
     pub fn take_keyframe_request(&self) -> bool {

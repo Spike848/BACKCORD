@@ -455,7 +455,14 @@ impl App {
         )
     }
 
-    pub fn window_style(&self, _: &iced::Theme) -> iced::theme::Style {
+    pub fn window_style(&self, theme: &iced::Theme) -> iced::theme::Style {
+        // The game overlay's window shows what's under it.
+        if iced::theme::Base::name(theme) == crate::overlay::THEME {
+            return iced::theme::Style {
+                background_color: iced::Color::TRANSPARENT,
+                text_color: self.theme.text,
+            };
+        }
         iced::theme::Style {
             background_color: self.theme_solid.chat,
             text_color: self.theme.text,

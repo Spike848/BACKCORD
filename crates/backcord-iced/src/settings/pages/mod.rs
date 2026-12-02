@@ -28,7 +28,12 @@ pub use extras::{
     AUTO_STATUS_FIELD, Extra, auto_delete, auto_voice_status, custom_activity, emulate_platform,
     fake_nitro, relationship_notifier,
 };
+mod clips;
+pub use clips::ClipsEvent;
+pub(super) use clips::list as clips_list;
 mod games;
+mod overlay;
+pub use overlay::OverlayEvent;
 mod linked;
 pub use linked::app_pictures;
 mod messages;

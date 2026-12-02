@@ -225,15 +225,7 @@ fn boxed(app: &mut App, area: Rectangle, done: bool) -> Task<Message> {
             {
                 dms.push(room.id.clone());
             }
-            let first = at
-                + GAP
-                + room.row_height()
-                + if room.voice_status.is_some() {
-                    STATUS
-                } else {
-                    0.0
-                }
-                + GAP;
+            let first = at + GAP + room.row_height() + room.lines_height() + GAP;
             for (index, person) in room.people.iter().enumerate() {
                 let pick = (room.id.clone(), person.id.clone());
                 if touches(first + index as f32 * PERSON, PERSON) && !people.contains(&pick) {
@@ -370,6 +362,9 @@ pub enum Event {
     Menu(String, Point),
     /// Wave, in an empty DM, by its person.
     Wave(String),
+    /// An Activity's Join under a voice channel, by its room id: the
+    /// channel opens in Discord, in the browser, where the Activity runs.
+    JoinActivity(String),
     /// A DM's close button, by its room id.
     CloseDm(String),
     /// A voice channel's chat, without joining its call.
@@ -557,6 +552,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             text: "\u{1F44B}".to_owned(),
         }),
         Event::OpenChat(room) => app.client.dispatch(Action::OpenChat(room)),
+        Event::JoinActivity(room) => {
+            crate::browser::open(&backcord_core::application::network_link(&room));
+        }
         Event::VoiceChat(chat) => {
             app.client.dispatch(Action::ShowVoiceChat(chat));
             // The stage is narrower or wider by the chat beside it.

@@ -281,6 +281,8 @@ pub enum Icon {
     UserX,
     FolderPlus,
     CopyPlus,
+    /// Save Clip: Discord's clapperboard.
+    Clips,
     /// An attachment's page, in its own colours, by the kind of file:
     /// drawn for BACKCORD (a page with its corner folded and a mark of the
     /// kind), after the shape Discord gives attachments.
@@ -334,6 +336,7 @@ impl Icon {
             Icon::Chat => discord!("chat.svg"),
             Icon::ZoomIn => discord!("magnifying-glass-plus.svg"),
             Icon::ZoomOut => discord!("magnifying-glass-minus.svg"),
+            Icon::Clips => discord!("clips.svg"),
             _ => return None,
         })
     }
@@ -436,7 +439,7 @@ impl Icon {
             Icon::BookmarkFilled => include_str!("../icons/discord/bookmark-filled.svg"),
             Icon::Users => icon!("users.svg"),
             Icon::X => icon!("x.svg"),
-            Icon::Scissors => icon!("scissors.svg"),
+            Icon::Scissors | Icon::Clips => icon!("scissors.svg"),
             Icon::Paste => icon!("clipboard-paste.svg"),
             Icon::Plus => icon!("circle-plus.svg"),
             Icon::Crown => icon!("crown.svg"),

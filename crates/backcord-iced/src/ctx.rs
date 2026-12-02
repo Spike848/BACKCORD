@@ -127,6 +127,8 @@ pub struct Open {
 pub enum Request {
     /// Stream Proof's settings changed: its rows and the window again.
     StreamProof,
+    /// The game overlay was turned on or off, or moved: its window again.
+    Overlay,
     /// A screen the window opened closes, its own close run.
     Close(Screen),
     /// The menu open, if any, closes.

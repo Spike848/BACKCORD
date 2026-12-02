@@ -20,14 +20,26 @@ use crate::{
     soundboard::Soundboard,
     stream_worker::{self, Report, Worker},
     voice::{
-        CameraPhase, Chosen, Command, Link, LinkStats, Participant, Phase, Quality, SharePhase,
-        Sharing, State, StreamQuality, StreamStats, Watching, devices,
+        CameraPhase, Chosen, ClipNote, Command, Link, LinkStats, Participant, Phase, Quality,
+        SharePhase, Sharing, State, StreamQuality, StreamStats, Watching, devices,
     },
 };
 
 /// How long the call's details show a shared screen's last report: the
 /// worker sends one each second while the stream is live.
 const SENDING_STALE: Duration = Duration::from_secs(3);
+
+/// The clips asked for in this run, which number each one's note.
+static CLIPS_ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A stream worker saved the clip asked for last, or couldn't.
+fn clipped(state: &mut State, path: Option<std::path::PathBuf>, error: Option<String>) {
+    let number = state.clip.as_ref().map_or(0, ClipNote::number);
+    state.clip = Some(match path {
+        Some(path) => ClipNote::Saved(number, path),
+        None => ClipNote::Failed(number, error.unwrap_or_default()),
+    });
+}
 
 /// Going live: the worker capturing the screen, then the stream Discord
 /// started for it.
@@ -940,6 +952,40 @@ pub(crate) async fn call(
                             continue;
                         }
                         Some(Command::LeaveStale | Command::Announce) => {}
+                        Some(Command::ClipLength(seconds)) => {
+                            crate::clips::set_length(seconds);
+                            if let Some(going) = share.as_mut()
+                                && let Err(error) = going.worker.clip_length(seconds)
+                            {
+                                tracing::warn!(error = format!("{error:#}"), "could not tell the stream worker");
+                            }
+                            for watch in &mut watches {
+                                if let Some((worker, _)) = watch.worker.as_mut()
+                                    && let Err(error) = worker.clip_length(seconds)
+                                {
+                                    tracing::warn!(error = format!("{error:#}"), "could not tell the stream worker");
+                                }
+                            }
+                            continue;
+                        }
+                        // The stream watched last, else this account's own.
+                        Some(Command::Clip(path)) => {
+                            let number = CLIPS_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                            let watched = watches.iter_mut().rev().find_map(|watch| watch.worker.as_mut().map(|(worker, _)| worker));
+                            let worker = match watched {
+                                Some(worker) => Some(worker),
+                                None => share.as_mut().map(|going| &mut going.worker),
+                            };
+                            state.clip = Some(if crate::clips::length() == 0 {
+                                ClipNote::Failed(number, "Clipping is disabled".into())
+                            } else {
+                                match worker.map(|worker| worker.clip(path)) {
+                                    Some(Ok(())) => ClipNote::Saving(number),
+                                    Some(Err(error)) => ClipNote::Failed(number, format!("{error:#}")),
+                                    None => ClipNote::Failed(number, "Stream to Start Clipping".into()),
+                                }
+                            });
+                        }
                     }
                     discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
                     snapshots.send_replace(state.clone());
@@ -1012,6 +1058,7 @@ pub(crate) async fn call(
                             | Report::Receiving { .. }
                             | Report::Screen { .. },
                         ) => {}
+                        Some(Report::Clipped { path, error }) => clipped(state, path, error),
                         Some(Report::Ended { error }) => {
                             if let Some(stopped) = share.take() {
                                 stopped.stop(discord, state);
@@ -1128,6 +1175,7 @@ pub(crate) async fn call(
                             crate::video_in::worker_traffic(&user, sent_kbps, received_kbps, tasks);
                         }
                         WatchEvent::Report(Some(Report::Ended { error })) => stop = Some(error),
+                        WatchEvent::Report(Some(Report::Clipped { path, error })) => clipped(state, path, error),
                         WatchEvent::Report(Some(
                             Report::Sharing { .. }
                             | Report::Sending(_)

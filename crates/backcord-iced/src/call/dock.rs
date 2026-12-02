@@ -25,7 +25,7 @@ use crate::{
 /// The signal's tile, and the dock's left column: the tile and the room
 /// after it, where the words start.
 const TILE: f32 = 32.0;
-const LEAD: f32 = TILE + 8.0;
+pub(crate) const LEAD: f32 = TILE + 8.0;
 
 /// The call's clock starts as it connects and stops as it ends, by
 /// its room.
@@ -179,7 +179,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     // Discord Phoenix's row of four, as wide as each other: the camera,
     // the screen, what's received (where its Activities are) and the
     // soundboard.
-    if active && (voice.can_film || can_share || sharing || voice.soundboard.is_some()) {
+    let can_clip = crate::clips::can_clip(ctx);
+    if active && (voice.can_film || can_share || sharing || voice.soundboard.is_some() || can_clip)
+    {
         let mut buttons = row![].spacing(8);
         let when = |message: Message| ready.then_some(message);
         let face = |icon, on: bool| {
@@ -244,6 +246,23 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 when(Message::Call(Event::Open(Popup::Soundboard))),
             )));
         }
+        // Save Clip, while clipping is on and a stream is shared or
+        // watched, its keybind in its tooltip as Discord's.
+        if can_clip {
+            let label = match crate::clips::keybind(ctx) {
+                Some(keys) => {
+                    backcord_iced_kit::i18n::tr("Save Clip ({hotkey})").replace("{hotkey}", &keys)
+                }
+                None => backcord_iced_kit::i18n::tr("Save Clip").to_owned(),
+            };
+            buttons = buttons.push(ctx.spot(controls::dock_button(
+                face(Icon::Clips, false),
+                label,
+                false,
+                theme,
+                when(Message::Clips(crate::clips::Event::Save)),
+            )));
+        }
         dock = dock.push(buttons);
     }
     let indent = |child: Element<'static, Message>| {
@@ -268,6 +287,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 .color(theme.accent)
                 .into(),
         ));
+    }
+    if let Some(note) = crate::clips::note_view(ctx) {
+        dock = dock.push(note);
     }
     if !active {
         let dismiss: Element<'a, Message> = controls::action(

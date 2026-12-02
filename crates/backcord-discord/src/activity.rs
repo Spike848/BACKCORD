@@ -3,7 +3,11 @@
 //! pictures and times. A custom status shows on its own line, as
 //! [`crate::member_list::activity`] writes it, so it isn't one of these.
 
-use std::{borrow::Cow, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 use serde_json::Value;
 
@@ -438,8 +442,70 @@ pub(crate) fn asset(application: Option<&str>, key: &str) -> Option<Box<str>> {
     Some(url.into())
 }
 
+/// An Activity going on in a voice channel, as Discord's embedded activity
+/// instance tells of it: the application, by id, and who is in it.
+/// BACKCORD can't run one (that takes a web view, which iced hasn't); it
+/// shows it, and Join opens it in Discord.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct VoiceActivity {
+    /// `composite_instance_id`, which names it across updates.
+    pub instance: Box<str>,
+    pub application: Box<str>,
+    pub users: Vec<Box<str>>,
+}
+
+/// The channel an embedded activity instance is in, and what it is, from
+/// `activity_instances` or EMBEDDED_ACTIVITY_UPDATE_V2: `{application_id,
+/// composite_instance_id, location: {channel_id, ...}, participants:
+/// [{user_id, ...}]}`. None participants once it has ended.
+pub(crate) fn voice_activity(data: &Value) -> Option<(String, VoiceActivity)> {
+    let channel = data["location"]["channel_id"].as_str()?;
+    let instance = data["composite_instance_id"]
+        .as_str()
+        .or_else(|| data["instance_id"].as_str())?;
+    let application = data["application_id"].as_str()?;
+    let users = data["participants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|participant| participant["user_id"].as_str())
+        .map(Into::into)
+        .collect();
+    Some((
+        channel.to_owned(),
+        VoiceActivity {
+            instance: instance.into(),
+            application: application.into(),
+            users,
+        },
+    ))
+}
+
+/// Applications' names, by id, as Discord gave them with their icons:
+/// what an Activity in a voice channel is called once its icon came.
+static NAMES: LazyLock<Mutex<HashMap<Box<str>, Box<str>>>> = LazyLock::new(Default::default);
+
+/// Keeps an application's name from its public object.
+pub(crate) fn learn_application(application: &Value) {
+    if let (Some(id), Some(name)) = (application["id"].as_str(), application["name"].as_str()) {
+        NAMES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(id.into(), name.into());
+    }
+}
+
+/// An application's name, once Discord has given it.
+pub fn application_name(id: &str) -> Option<String> {
+    NAMES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(id)
+        .map(|name| name.to_string())
+}
+
 /// An address standing for an application's icon, once it's named by id.
-pub(crate) fn application_icon(id: &str) -> Option<Box<str>> {
+pub fn application_icon(id: &str) -> Option<Box<str>> {
     id.bytes()
         .all(|byte| byte.is_ascii_digit())
         .then(|| format!("{ICON}{id}").into())

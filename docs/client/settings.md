@@ -212,6 +212,8 @@ recording. Each change is kept at once in
   the activity (all, those of 200 members or fewer, none), a switch a
   server for those joined already, and whether friends and voice channel
   participants join the game without asking.
+- Clips (`pages/clips.rs`) and Game Overlay (`pages/overlay.rs`), both off
+  unless turned on; see [Calls](calls.md#clips).
 - Updates (Aggiornamento in Italian; the About page in the code): the build with Copy version, the update switches, the releases
   (Updates in [the window](window.md#the-window-and-the-desktop)), and
   the links.

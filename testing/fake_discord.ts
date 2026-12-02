@@ -3275,7 +3275,7 @@ function readySupplemental() {
           return wire;
         }),
         embedded_activities: [],
-        activity_instances: [],
+        activity_instances: activityRunning ? [activityInstance()] : [],
       },
     ],
     merged_members: [
@@ -3447,9 +3447,29 @@ function deletedEntityIds(asked: any) {
 // Factorio, as Discord knows the game: Bob plays it, and its icon comes
 // from GET /applications/public and the CDN's /app-icons/.
 const FACTORIO = "1400000000000000900";
+// Watch Together, the Activity Bob runs in the Lounge (see "Activities").
+const WATCH_TOGETHER = "1400000000000000960";
 const applications: Record<string, { id: string; name: string; icon: string | null }> = {
   [FACTORIO]: { id: FACTORIO, name: "Factorio", icon: "factorioicon" },
+  [WATCH_TOGETHER]: { id: WATCH_TOGETHER, name: "Watch Together", icon: "watchicon" },
 };
+
+// Activities: Bob runs Watch Together in the Lounge, an embedded activity
+// instance that READY_SUPPLEMENTAL lists in the server's
+// activity_instances. POST /_control/activity?stop ends it, and
+// /_control/activity starts it again, each with EMBEDDED_ACTIVITY_UPDATE_V2,
+// whose instance has no participants once it has ended.
+let activityRunning = true;
+function activityInstance() {
+  return {
+    application_id: WATCH_TOGETHER,
+    composite_instance_id: `i-${WATCH_TOGETHER}-gc-${LOUNGE}`,
+    instance_id: "1400000000000000961",
+    launch_id: "1400000000000000962",
+    location: { id: `gc-${GUILD}-${LOUNGE}`, kind: "gc", channel_id: LOUNGE, guild_id: GUILD },
+    participants: activityRunning ? [{ user_id: users.bob.id, session_id: "voice-bob", nonce: null }] : [],
+  };
+}
 // Bob has played for 42 minutes when the fake starts, and Carol is 80 seconds
 // into an eight-minute song, its cover on /spotify/.
 const fakeStarted = Date.now();
@@ -10797,6 +10817,11 @@ const server = Bun.serve<SocketData>({
     if (path === "/_control/voice-identifies") return Response.json(voiceIdentifies);
     if (path === "/_control/voice-changes") return Response.json(voiceChanges);
     if (path === "/_control/channel-info") return Response.json(channelInfoRequests);
+    if (req.method === "POST" && path === "/_control/activity") {
+      activityRunning = !url.searchParams.has("stop");
+      dispatch("EMBEDDED_ACTIVITY_UPDATE_V2", activityInstance());
+      return new Response(`Watch Together ${activityRunning ? "runs" : "ended"} in the Lounge\n`);
+    }
     if (req.method === "POST" && path === "/_control/voice-reset") {
       // Bob, Carol and Dave back in the Lounge as they started, after a
       // test moved or disconnected them.

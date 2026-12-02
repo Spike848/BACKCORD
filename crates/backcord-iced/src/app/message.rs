@@ -141,6 +141,10 @@ pub enum Message {
     Call(crate::call::Event),
     /// Something done in Settings (`settings/`).
     Settings(crate::settings::Event),
+    /// Saving a clip and what became of it (`clips.rs`).
+    Clips(crate::clips::Event),
+    /// The game overlay's window (`overlay.rs`).
+    Overlay(crate::overlay::Event),
     /// The update check's, which runs with Settings closed.
     Updates(crate::updates::Event),
     /// The keybinds' watcher told where they work, or of a toggling one's

@@ -441,3 +441,31 @@ and [the issue about it](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/issues/
 The Stream tab gives the size BACKCORD encodes, before the rounding.
 
 Wine has no AMF runtime, so there AMF fails to open and x264 encodes.
+
+## Clips
+
+Clipping keeps the stream's last seconds in the stream worker that sends
+or receives it, as the encoded packets they already are, nothing encoded
+again (`backcord_core::clips::Recorder`). Sharing, each frame the encoder
+makes and each Opus packet of the shared sound goes in; watching, each
+frame received and each Opus packet of the stream's sound, before it's
+decoded. The ring starts at a keyframe and keeps what a clip of its length
+needs back to the keyframe before; a codec or size change starts it again.
+With no keyframe for twice the length, the worker asks for one (the
+encoder's next frame, or a PLI to the streamer), at most every half
+length. It's bounded to 384 MiB. Length 0 (clipping off) keeps nothing.
+
+The length goes to workers in the `Job` (`clips`) and changes with
+`Control::ClipLength`; `voice::Command::Clip(path)` sends `Control::Clip` to
+the stream watched last, else the one shared, and the worker writes the
+file on a thread of its own, answering `Report::Clipped`, which
+`voice::State::clip` (`ClipNote`) tells the window. The file is MP4, written by
+BACKCORD (`clips/mp4.rs`, as libwebrtc's FFmpeg has no muxers): the video
+as it came (H264 and H265 as length-prefixed units with their parameter
+sets in avcC or hvcC, AV1 with av1C from its sequence header, VP8 with
+vpcC), timed by RTP, and the Opus sound in 20 ms steps from the first
+frame, silence where none came. `moov` goes first, so it plays while
+it's still copied; the file is written as `.mp4.part` and renamed once
+whole. The call's voices are never in it: Discord's
+`ALLOW_VOICE_RECORDING` consent is about voices, which BACKCORD doesn't
+record.

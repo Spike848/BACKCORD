@@ -222,6 +222,7 @@ impl App {
                         }
                     }
                     Request::StreamProof => tasks.push(self.refresh_stream_proof()),
+                    Request::Overlay => tasks.push(crate::overlay::reopen(self)),
                     Request::TitleBar(system) => {
                         tasks.push(crate::window_bar::choose_title_bar(self, system));
                     }

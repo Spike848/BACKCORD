@@ -13,7 +13,7 @@ use backcord_core::{
 };
 use iced::{Point, Rectangle, Size};
 
-use super::{centred_in_button, interact, last, preview, shows};
+use super::{centred_in_button, change, interact, last, preview, shows};
 use crate::{
     app::App,
     call::{Event, Popup},
@@ -2421,4 +2421,120 @@ fn a_tile_shows_marks_name_and_game_in_pills() {
     assert!(super::shows(&app, "Grand Theft Auto VI"), "the game's pill");
     assert!(super::shows(&app, &person.user), "the name's pill");
     backcord_core::platforms::set(&user, Default::default());
+}
+
+/// Clipping on and a stream watched, the call offers Save Clip with
+/// Discord's keybind in its tooltip; Save Clip asks the call for a clip
+/// in the clips' folder, and what became of it shows under the call, with
+/// Share Clip, until dismissed. Off, nothing is offered.
+#[test]
+fn save_clip_is_offered_while_clipping_and_tells_of_the_clip() {
+    use backcord_core::voice::ClipNote;
+    let (mut app, folder, _) = in_call();
+    let watched = voice::Watching {
+        user: "preview-bob".into(),
+        name: "Bob".into(),
+        opening: false,
+        frames: None,
+        viewers: Vec::new(),
+        quality: None,
+    };
+    change(&mut app, move |state| state.voice.watching.push(watched));
+    assert!(!crate::clips::can_clip(app.ctx()), "off by default");
+    app.layout.clips.enabled = true;
+    app.layout.clips.folder = Some(folder.path().join("clips"));
+    assert!(crate::clips::can_clip(app.ctx()));
+    let _ = app.update(crate::app::Message::Clips(crate::clips::Event::Save));
+    let path = folder.path().join("clips").join("Clip.mp4");
+    let note = 9_000_001;
+    change(&mut app, move |state| {
+        state.voice.clip = Some(ClipNote::Saved(note, path));
+    });
+    assert!(shows(&app, "Clip saved"));
+    assert!(shows(&app, "Share Clip"));
+    let _ = app.update(crate::app::Message::Clips(crate::clips::Event::Dismiss(
+        note,
+    )));
+    assert!(!shows(&app, "Clip saved"), "dismissed");
+    change(&mut app, move |state| {
+        state.voice.clip = Some(ClipNote::Failed(
+            note + 1,
+            "Stream to Start Clipping".into(),
+        ));
+    });
+    assert!(shows(&app, "Unable to save clip"));
+    assert!(shows(&app, "Stream to Start Clipping"));
+}
+
+/// The game overlay is off until Settings turn it on; then it opens with
+/// the call, transparent and above the others, shows who's in it, hides
+/// and shows again with Toggle Overlay, lets the pointer on with Toggle
+/// Overlay Lock, and closes as the call ends.
+#[test]
+fn the_overlay_is_off_until_turned_on_and_follows_the_call() {
+    use crate::keybinds::Told;
+    use backcord_core::keybinds::Action as Bind;
+    let (mut app, _folder, _) = in_call();
+    let _ = app.sync();
+    assert!(app.overlay.id.is_none(), "off by default");
+    app.layout.overlay.enabled = true;
+    let _ = app.sync();
+    let id = app.overlay.id.expect("open with the call");
+    assert_ne!(Some(id), app.shell.window);
+    assert_eq!(app.title(id), "BACKCORD Overlay");
+    let ground = app
+        .window_style(&crate::overlay::theme(&app))
+        .background_color;
+    assert_eq!(ground.a, 0.0, "transparent");
+    let name = app.client.state().voice.participants[0].user.clone();
+    let view = |app: &App| {
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            Size::new(300.0, 460.0),
+            app.view_of(id),
+        );
+        (
+            ui.find(name.as_str()).is_ok(),
+            ui.find("Overlay unlocked").is_ok(),
+        )
+    };
+    assert_eq!(view(&app), (true, false), "who's in the call, locked");
+    let told = |app: &mut App, told: Told| {
+        let count = app.keybinds.count;
+        let _ = app.update(crate::app::Message::Keybinds(count, told));
+    };
+    told(&mut app, Told::Toggled(Bind::ToggleOverlay));
+    assert!(app.overlay.hidden);
+    assert_eq!(view(&app), (false, false), "hidden");
+    told(&mut app, Told::Toggled(Bind::ToggleOverlay));
+    told(&mut app, Told::Toggled(Bind::ToggleOverlayLock));
+    assert!(!app.overlay.locked);
+    assert_eq!(view(&app), (true, true), "unlocked");
+    let _ = crate::call::update(&mut app, Event::Leave);
+    let _ = app.sync();
+    assert!(app.overlay.id.is_none(), "closed with the call");
+}
+
+/// An Activity going on in a voice channel shows under it, by its name
+/// once Discord has given it (until then, as An Activity) and how many are
+/// in it, with Join Activity, which opens the channel in Discord.
+#[test]
+fn an_activity_in_a_voice_channel_shows_under_it() {
+    let (mut app, _folder, room) = in_call();
+    assert!(!shows(&app, "Join Activity"));
+    change(&mut app, move |state| {
+        let lounge = state
+            .rooms
+            .iter_mut()
+            .find(|found| found.id == room)
+            .unwrap();
+        std::sync::Arc::make_mut(lounge).voice_activities =
+            vec![backcord_core::chat::VoiceActivity {
+                instance: "i-1-gc-lounge".into(),
+                application: "1400000000000000960".into(),
+                users: vec!["bob".into(), "carol".into()],
+            }];
+    });
+    assert!(shows(&app, "An Activity (2)"));
+    assert!(shows(&app, "Join Activity"));
 }

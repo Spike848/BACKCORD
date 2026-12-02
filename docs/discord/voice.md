@@ -921,3 +921,24 @@ a deafened account muted too. The call goes on sending the microphone and
 playing what others say as the user's own mute and deafen have it. Turning
 either on or off sends the state again at once (`Command::Announce`).
 They last until BACKCORD closes.
+
+## Activities
+
+Discord tells of the Activities (embedded activity instances) in a
+server's voice channels in READY_SUPPLEMENTAL's and GUILD_CREATE's
+`activity_instances`, and of each start, change and end with
+EMBEDDED_ACTIVITY_UPDATE_V2: `{application_id, composite_instance_id,
+instance_id, launch_id, location: {id, kind, channel_id, guild_id},
+participants: [{user_id, session_id, nonce}]}`, an instance with nobody in
+it having ended. The tracker keeps them by channel
+(`Snapshot::voice_activities`, `activity::VoiceActivity`); each room has its
+own (`ChatRoom::voice_activities`). The application's icon is asked for as
+an activity's is, with GET `/applications/public?application_ids=`, whose
+answer names it too (`activity::application_name`).
+
+Join Activity opens the channel on discord.com, as Discord's client runs
+an Activity in a frame of its web view (POST
+`/activities/{channel.id}/{application.id}` launches one there). BACKCORD
+doesn't launch or join one itself: iced has no web view to run it in, and
+a participant must have a frame that speaks the Embedded App SDK with
+Discord's client.
