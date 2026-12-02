@@ -1209,13 +1209,14 @@ impl<'a> View<'a> {
                 )),
                 backcord_iced_kit::i18n::tr("Create channel").to_owned(),
             ),
+            // Discord's own words for its status dialog.
             ChannelAsk::Status(_) => (
-                "Imposta stato del canale".to_owned(),
-                format!(
-                    "Cosa sta succedendo in {}? Compare sotto il nome del canale finché ci sono persone dentro.",
-                    named(&asked.name)
-                ),
-                backcord_iced_kit::i18n::tr("Imposta stato").to_owned(),
+                backcord_iced_kit::i18n::tr("What are we chatting about?").to_owned(),
+                backcord_iced_kit::i18n::tr(
+                    "Let others know what you're up to in the voice channel!",
+                )
+                .to_owned(),
+                backcord_iced_kit::i18n::tr("Set Status").to_owned(),
             ),
             ChannelAsk::Group(_) => (
                 backcord_iced_kit::i18n::tr("Edit Group").to_owned(),
@@ -1259,7 +1260,10 @@ impl<'a> View<'a> {
         }
         if !deleting {
             let (field, placeholder) = if matches!(asked.ask, ChannelAsk::Status(_)) {
-                ("STATO DEL CANALE", "Imposta uno stato del canale")
+                (
+                    backcord_iced_kit::i18n::tr("STATUS"),
+                    backcord_iced_kit::i18n::tr("Set a channel status"),
+                )
             } else if matches!(asked.ask, ChannelAsk::Group(_)) {
                 ("NOME DEL GRUPPO", asked.name.as_str())
             } else if category {

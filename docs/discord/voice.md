@@ -115,7 +115,7 @@ channel list how long its call has gone on, counted from when its first
 person joined: `<1m`, `42m`, `1h 05m`, `2d 3h`. Discord keeps that time,
 not BACKCORD. Opening a server asks for its voice channels' start times with
 op 43 (Request Channel Info, `fields: ["status", "voice_start_time"]`, the
-web client's own request, whose statuses BACKCORD doesn't use), once a
+web client's own request, whose statuses the list shows too), once a
 session, and again when the server comes back from an outage or is joined
 again; a new session asks again only for the server on screen, and the
 others as they're opened. Discord answers with CHANNEL_INFO, which lists the
@@ -149,6 +149,27 @@ away after a click, a drag or the row's menu until the pointer comes back; it go
 the list scrolls or shows another server, as a dialog, the quick switcher
 or a ringing call covers the window, and as its channel empties, is deleted
 or is filtered out by the channel search.
+
+## A voice channel's status
+
+As in Discord's client, a voice channel's status, the line its people set
+for it ("Chilling", with emoji), shows muted under its name in the channel
+list. CHANNEL_INFO gives each channel's, and VOICE_CHANNEL_STATUS_UPDATE
+each change (`Snapshot::voice_status`). Under the voice channel this
+account is connected to, where it may set the status, a channel without
+one shows "Set a channel status" with a pencil, as Discord's list does
+(`Application::voice_status_offered`); a click on it, or on the status
+there, opens the status dialog, as Set channel status in the channel's
+menu does: Discord's "What are we chatting about?", whose field starts
+with the status set (empty when it holds custom emoji, which the field
+would only write as their names). Enter or Set Status sends
+`PUT /channels/{id}/voice-status` with `{"status": ...}`, up to 500
+characters, empty sending `null`, which clears it; Escape cancels.
+Discord takes it with Set Voice Channel Status (which the owner and
+administrators hold) from inside the channel, even without Connect, and
+from outside only with Manage Channels as well, which the menu's choice
+follows (`Application::may_set_voice_status`). Without it, the status
+shows as text that opens nothing, and the line isn't offered.
 
 ## The call's channel line
 

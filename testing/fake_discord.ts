@@ -191,9 +191,14 @@
 // A server voice channel's session starts as its first person joins and ends
 // as its last leaves, which VOICE_CHANNEL_START_TIME_UPDATE says; the Lounge's
 // started 47 minutes before the fake did. Op 43 answers CHANNEL_INFO with the
-// server's voice channels and the fields asked for, `voice_start_time` and a
-// `status` that's always null, and GET
-// /_control/channel-info lists the servers it was asked about.
+// server's voice channels and the fields asked for, `voice_start_time` and
+// the `status` set, and GET
+// /_control/channel-info lists the servers it was asked about. PUT
+// /channels/{id}/voice-status sets a voice channel's status, up to 500
+// characters, empty or null clearing it, with Set Voice Channel Status there
+// and, unless Alice is in the channel, Manage Channels too, as Discord
+// checks; VOICE_CHANNEL_STATUS_UPDATE tells everyone. GET
+// /_control/voice-statuses lists each body sent, with its channel.
 // The soundboard: GET /soundboard-default-sounds gives six of Discord's own,
 // and op 31 "Server"'s two, Bob's laugh with :talk: and Carol's applause.
 // POST /channels/{id}/send-soundboard-sound plays one in the call Alice is in,
@@ -2396,6 +2401,10 @@ const voice = new Map<string, VoiceState>(startingVoice());
 const voiceStarted = new Map<string, { guild: string; at: number }>();
 /** The servers op 43 asked about, for /_control/channel-info. */
 const channelInfoRequests: string[] = [];
+/** Each voice channel's status, by channel id, while it has one. */
+const voiceStatuses = new Map<string, string>();
+/** Each PUT /channels/{id}/voice-status, for /_control/voice-statuses. */
+const voiceStatusSets: { channel: string; status: unknown }[] = [];
 
 /** Starts the sessions of server voice channels someone is in now and ends
  *  those of channels nobody is, telling everyone with
@@ -4549,7 +4558,7 @@ function gatewayMessage(ws: Socket, text: string) {
         guild_id: d.guild_id,
         channels: [...ids].map((id) => ({
           id,
-          ...(statuses ? { status: null } : {}),
+          ...(statuses ? { status: voiceStatuses.get(id) ?? null } : {}),
           ...(wanted ? { voice_start_time: voiceStarted.get(id)?.at ?? null } : {}),
         })),
       }, "CHANNEL_INFO");
@@ -7872,6 +7881,26 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     const needed = (1n << 21n) | (1n << 42n);
     if (channel && (alicePermissionsIn(channel) & needed) !== needed) return json({ message: "Missing Permissions", code: 50013 }, 403);
     playSound(ALICE, (own ?? server)!);
+    return new Response(null, { status: 204 });
+  }
+
+  // A voice channel's status: Set Voice Channel Status there, and Manage
+  // Channels too from outside it; empty or null clears it.
+  if (method === "PUT" && (m = path.match(/^\/channels\/(\d+)\/voice-status$/))) {
+    const body: any = await req.json();
+    voiceStatusSets.push({ channel: m[1], status: body.status });
+    const channel = guild().channels.find((found: any) => found.id === m![1] && (found.type === 2 || found.type === 13));
+    if (!channel) return notFound("Unknown Channel", 10003);
+    const status = typeof body.status === "string" ? body.status : "";
+    if ([...status].length > 500) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    const held = alicePermissionsIn(channel);
+    const here = voice.get(ALICE)?.channel === m[1];
+    if ((held & (1n << 48n)) === 0n || (!here && (held & (1n << 4n)) === 0n)) {
+      return json({ message: "Missing Permissions", code: 50013 }, 403);
+    }
+    if (status) voiceStatuses.set(m[1], status);
+    else voiceStatuses.delete(m[1]);
+    dispatch("VOICE_CHANNEL_STATUS_UPDATE", { id: m[1], guild_id: GUILD, status: status || null });
     return new Response(null, { status: 204 });
   }
 
@@ -11260,6 +11289,7 @@ const server = Bun.serve<SocketData>({
     if (path === "/_control/voice-identifies") return Response.json(voiceIdentifies);
     if (path === "/_control/voice-changes") return Response.json(voiceChanges);
     if (path === "/_control/channel-info") return Response.json(channelInfoRequests);
+    if (path === "/_control/voice-statuses") return Response.json(voiceStatusSets);
     if (req.method === "POST" && path === "/_control/activity") {
       activityRunning = !url.searchParams.has("stop");
       dispatch("EMBEDDED_ACTIVITY_UPDATE_V2", activityInstance());

@@ -453,20 +453,8 @@ impl Application {
                 },
             );
         }
-        // A voice channel's status goes after its link, as in Discord's menu:
-        // Discord lets it be set with Set Voice Channel Status from inside
-        // the channel, even without Connect, and from outside only with
-        // Manage Channels as well.
-        let connected_here =
-            self.state.voice.active() && self.state.voice.room.as_deref() == Some(id);
-        if self.state.discord_online
-            && self
-                .state
-                .rooms
-                .iter()
-                .any(|room| room.id == id && room.voice && !room.direct)
-            && self.may(id, Permission::SetVoiceStatus)
-            && (connected_here || self.may(id, Permission::ManageChannels))
+        // A voice channel's status goes after its link, as in Discord's menu.
+        if self.may_set_voice_status(id)
             && let Some(at) = choices
                 .iter()
                 .position(|choice| *choice == MenuChoice::CopyLink)
@@ -1417,8 +1405,39 @@ impl Application {
         vec![]
     }
 
+    /// Whether this account may set a Discord voice channel's status, as
+    /// Discord lets it: with Set Voice Channel Status (which the owner and
+    /// administrators hold) from inside the channel, even without Connect,
+    /// and from outside only with Manage Channels as well.
+    pub fn may_set_voice_status(&self, id: &str) -> bool {
+        let connected_here =
+            self.state.voice.active() && self.state.voice.room.as_deref() == Some(id);
+        self.state.discord_online
+            && self.state.rooms.iter().any(|room| {
+                room.id == id && room.voice && !room.direct && room.network == Network::Discord
+            })
+            && self.may(id, Permission::SetVoiceStatus)
+            && (connected_here || self.may(id, Permission::ManageChannels))
+    }
+
+    /// The voice channel whose row offers its status to set, under its
+    /// name, as Discord's channel list does: the one this account is
+    /// connected to, where it may set it. A click there opens the same
+    /// dialog as Set channel status in its menu.
+    pub fn voice_status_offered(&self) -> Option<&str> {
+        let room = self
+            .state
+            .voice
+            .active()
+            .then_some(self.state.voice.room.as_deref())
+            .flatten()?;
+        self.may_set_voice_status(room).then_some(room)
+    }
+
     /// Opens a Discord channel's or category's dialog from its menu: to
-    /// copy it, or to make sure before deleting it.
+    /// copy it, or to make sure before deleting it, or to set a voice
+    /// channel's status, which starts as the one it has unless that holds
+    /// custom emoji, which the field would only write as their names.
     pub(super) fn ask_channel(&mut self, ask: ChannelAsk) -> Vec<Effect> {
         let (room, choice) = match &ask {
             ChannelAsk::Duplicate(room) => (room.clone(), MenuChoice::DuplicateChannel),
@@ -1433,10 +1452,17 @@ impl Application {
         let kind = self.channel_kind(&room);
         let name = self.channel_title(&room);
         let settings = ChannelSettings {
-            name: if matches!(ask, ChannelAsk::Delete(_) | ChannelAsk::Status(_)) {
-                String::new()
-            } else {
-                name.clone()
+            name: match &ask {
+                ChannelAsk::Delete(_) => String::new(),
+                ChannelAsk::Status(room) => self
+                    .state
+                    .rooms
+                    .iter()
+                    .find(|known| &known.id == room && known.voice_status_emoji.is_empty())
+                    .and_then(|known| known.voice_status.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+                _ => name.clone(),
             },
             ..Default::default()
         };

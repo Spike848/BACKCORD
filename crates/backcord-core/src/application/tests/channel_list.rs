@@ -719,6 +719,74 @@ fn a_voice_channel_made_or_deleted_shows_or_goes_with_the_next_snapshot() {
     assert_ne!(app.state.list_changes, changes);
 }
 
+/// A voice channel's status may be set where Discord lets it: with Set
+/// Voice Channel Status, which administrators and the owner hold, from
+/// inside the channel. The list offers it under the channel this account is
+/// in, and its dialog starts with the status there and sends what's written.
+#[test]
+#[cfg(feature = "discord")]
+fn a_voice_channels_status_is_offered_only_where_it_may_be_set() {
+    use crate::chat::{ChannelKind, ChannelSettings};
+    use backcord_discord::ready::{Server, permission};
+    const LOUNGE: &str = "discord:10:14";
+    let everyone = |extra: u64| {
+        move |server: &mut Server| {
+            server.put_role(&serde_json::json!({"id": "10", "name": "@everyone", "position": 0,
+                "permissions": (permission::VIEW_CHANNEL | permission::SEND_MESSAGES | extra).to_string()}));
+        }
+    };
+    let offered = |app: &Application| {
+        (
+            app.voice_status_offered().map(str::to_owned),
+            app.menu_choices(LOUNGE)
+                .contains(&MenuChoice::SetChannelStatus),
+        )
+    };
+    let mut app = discord_server();
+    change_server(&mut app, everyone(permission::SET_VOICE_CHANNEL_STATUS));
+    assert_eq!(
+        offered(&app),
+        (None, false),
+        "out of its call, it takes Manage Channels too"
+    );
+    app.state.voice.room = Some(LOUNGE.into());
+    app.state.voice.phase = voice::Phase::Connected;
+    assert_eq!(offered(&app), (Some(LOUNGE.into()), true));
+    // Without the permission, neither the line nor the menu, nor the dialog.
+    change_server(&mut app, everyone(0));
+    assert_eq!(offered(&app), (None, false));
+    app.dispatch(Action::AskChannel(ChannelAsk::Status(LOUNGE.into())));
+    assert!(app.state.channel_dialog.is_none());
+    change_server(&mut app, everyone(permission::ADMINISTRATOR));
+    assert_eq!(
+        offered(&app),
+        (Some(LOUNGE.into()), true),
+        "an administrator"
+    );
+    change_server(&mut app, |server| {
+        everyone(0)(server);
+        server.owner_id = Some("1".into());
+    });
+    assert_eq!(offered(&app), (Some(LOUNGE.into()), true), "the owner");
+
+    // The dialog starts with the status the channel has.
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    Arc::make_mut(&mut snapshot.voice_status).insert("14".into(), Arc::from("Chilling"));
+    app.apply(discord_event(snapshot));
+    app.dispatch(Action::AskChannel(ChannelAsk::Status(LOUNGE.into())));
+    let dialog = app.state.channel_dialog.as_ref().expect("the dialog");
+    assert_eq!(dialog.settings.as_ref().unwrap().name, "Chilling");
+    let settings = ChannelSettings {
+        name: "Games night".into(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        app.dispatch(Action::SaveChannel { kind: ChannelKind::Voice, settings }).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::SetVoiceStatus { room, status }))]
+            if room == LOUNGE && status == "Games night"
+    ));
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn a_voice_channel_shown_tells_discord_its_server_is_on_screen() {

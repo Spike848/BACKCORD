@@ -373,6 +373,9 @@ pub enum Event {
     /// An Activity's Join under a voice channel, by its room id: the
     /// channel opens in Discord, in the browser, where the Activity runs.
     JoinActivity(String),
+    /// A voice channel's status line, by its room id, where this account
+    /// may set it: the dialog that sets it.
+    SetStatus(String),
     /// A DM's close button, by its room id.
     CloseDm(String),
     /// A voice channel's chat, without joining its call.
@@ -582,6 +585,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::JoinActivity(room) => {
             crate::browser::open(&backcord_core::application::network_link(&room));
         }
+        Event::SetStatus(room) => app.client.dispatch(Action::AskChannel(
+            backcord_core::application::ChannelAsk::Status(room),
+        )),
         Event::VoiceChat(chat) => {
             app.client.dispatch(Action::ShowVoiceChat(chat));
             // The stage is narrower or wider by the chat beside it.
