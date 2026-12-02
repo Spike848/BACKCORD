@@ -25,8 +25,8 @@ mod discord;
 pub use discord::blocked_pictures;
 mod extras;
 pub use extras::{
-    AUTO_STATUS_FIELD, Extra, auto_delete, auto_voice_status, custom_activity, emulate_platform,
-    fake_nitro, relationship_notifier,
+    AUTO_STATUS_FIELD, Extra, auto_bump, auto_delete, auto_voice_status, custom_activity,
+    emulate_platform, fake_nitro, relationship_notifier,
 };
 mod clips;
 pub use clips::ClipsEvent;
@@ -143,6 +143,9 @@ pub enum Pref {
     /// How long after sending Auto Delete deletes, by its place in its
     /// dialog's times.
     AutoDeleteAfter(usize),
+    /// Auto-bump turned on or off, and its channel's id written.
+    AutoBump(bool),
+    AutoBumpChannel(String),
     /// Auto Voice Status turned on or off, and its status written.
     AutoVoiceStatus(bool),
     AutoVoiceStatusText(String),
@@ -668,6 +671,16 @@ impl Settings {
                 prefs.auto_delete_after = Some(index);
                 crate::settings::auto_delete(prefs);
                 cx.keep("auto_delete_after", index);
+            }
+            Pref::AutoBump(on) => {
+                prefs.auto_bump = Some(on);
+                crate::settings::auto_bump(prefs);
+                cx.keep("auto_bump", on);
+            }
+            Pref::AutoBumpChannel(text) => {
+                prefs.auto_bump_channel = Some(text.clone());
+                crate::settings::auto_bump(prefs);
+                cx.keep("auto_bump_channel", text);
             }
             Pref::AutoVoiceStatus(on) => {
                 prefs.auto_voice_status = Some(on);

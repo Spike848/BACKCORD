@@ -36,7 +36,7 @@ pub use pages::PrivacyEvent;
 pub use pages::SecurityEvent;
 pub use pages::message_size;
 pub use pages::{
-    app_pictures, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
+    app_pictures, auto_bump, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
     emulate_platform, fake_nitro, language, network, relationship_notifier,
 };
 pub mod voice;

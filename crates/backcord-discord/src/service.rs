@@ -16,7 +16,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use crate::{
     activity, activity_feed,
     api::{self, Api, PAGE, Span},
-    cache, commands, forum, gift, guild, interactions, invite, limits,
+    auto_bump, cache, commands, forum, gift, guild, interactions, invite, limits,
     marked::MarkedServer,
     member_list::{ListedMember, Presence},
     message::{self, Message, Names, Page, Reply},
@@ -1784,6 +1784,123 @@ impl Discord {
         let files = run.files.iter().cloned().zip(files).collect();
         self.interact_with_files(&interactions::Interaction::Command(run), files)
             .await
+    }
+
+    /// Where Auto-bump's `/bump` goes from `channel`: its server, which
+    /// this account must see it in, and DISBOARD's `/bump` there, which it
+    /// must be allowed to use; or why it can't go, as [`auto_bump::Outcome`].
+    pub async fn bump_target(
+        &self,
+        channel: &str,
+    ) -> std::result::Result<auto_bump::Target, auto_bump::Outcome> {
+        use auto_bump::Outcome;
+        let snapshot = self.snapshots.borrow().clone();
+        if snapshot.status != Status::Online {
+            return Err(Outcome::Failed(auto_bump::NOT_CONNECTED.into()));
+        }
+        let me = snapshot.user_id.as_deref().unwrap_or_default();
+        let found = snapshot.servers.iter().find_map(|server| {
+            let found = server
+                .server
+                .channel(channel)
+                .filter(|found| found.thread.is_none())?;
+            let seen = server.access(found, me, &server.marks.roles) != ready::Access::Hidden;
+            seen.then_some((server, found))
+        });
+        let Some((server, found)) = found else {
+            return Err(Outcome::Unusable(auto_bump::NO_CHANNEL));
+        };
+        let index = self
+            .command_index(Some(&server.id), channel)
+            .await
+            .map_err(|error| Outcome::Failed(error.to_string()))?;
+        let Some(command) = index.commands.iter().find(|command| {
+            command.application_id == auto_bump::DISBOARD
+                && command.name == auto_bump::BUMP
+                && command.kind == commands::CHAT_INPUT
+        }) else {
+            return Err(Outcome::Unusable(auto_bump::NO_DISBOARD));
+        };
+        let place = commands::Place {
+            guild: Some(&server.id),
+            channel,
+            parent: None,
+            recipient: None,
+            permissions: server.channel_permissions(found, me, &server.marks.roles),
+            roles: &server.marks.roles,
+            nsfw: found.nsfw,
+        };
+        if !index.may_use(command, &place) {
+            return Err(Outcome::Unusable(auto_bump::NOT_ALLOWED));
+        }
+        Ok(auto_bump::Target {
+            guild: server.id.clone(),
+            command: command.clone(),
+        })
+    }
+
+    /// Sends DISBOARD's `/bump` in `channel` as this account, as
+    /// [`Self::run_command`] runs a command the person sent, and reads
+    /// DISBOARD's answer, waiting for it up to [`auto_bump::ANSWER_WAIT`].
+    pub async fn bump(&self, channel: &str) -> auto_bump::Outcome {
+        use auto_bump::Outcome;
+        let target = match self.bump_target(channel).await {
+            Ok(target) => target,
+            Err(outcome) => return outcome,
+        };
+        let run = interactions::CommandUse {
+            nonce: message::nonce(),
+            guild: Some(target.guild),
+            channel: channel.to_owned(),
+            application: auto_bump::DISBOARD.to_owned(),
+            command: Arc::new(target.command.to_json()),
+            options: json!([]),
+            target: None,
+            files: Vec::new(),
+        };
+        let nonce = run.nonce.clone();
+        // Listening before sending, so the answer's message is heard.
+        let mut live = self.live.subscribe();
+        match self.run_command(run, Vec::new()).await {
+            Ok(true) => {}
+            Ok(false) => return Outcome::Failed(auto_bump::NO_ANSWER.into()),
+            Err(error) => return Outcome::Failed(error.to_string()),
+        }
+        let answered = async {
+            let mut id = None;
+            loop {
+                match live.recv().await {
+                    Ok(Live::InteractionCreated {
+                        nonce: created,
+                        id: given,
+                    }) if created == nonce => id = Some(given),
+                    Ok(Live::InteractionFailure {
+                        nonce: failed,
+                        reason,
+                    }) if failed == nonce => {
+                        return Outcome::Failed(interactions::failure_reason(reason).into());
+                    }
+                    Ok(Live::Created(message) | Live::Updated(message))
+                        if id.is_some()
+                            && message.interaction.as_ref().map(|used| &used.id) == id.as_ref() =>
+                    {
+                        let text = auto_bump::answer_text(&message);
+                        // "Thinking…" first, as a deferred answer: its words
+                        // come with an update.
+                        if !text.trim().is_empty() {
+                            return auto_bump::read(&text);
+                        }
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => {
+                        return Outcome::Failed(auto_bump::NOT_CONNECTED.into());
+                    }
+                }
+            }
+        };
+        tokio::time::timeout(auto_bump::ANSWER_WAIT, answered)
+            .await
+            .unwrap_or_else(|_| Outcome::Failed(auto_bump::NO_ANSWER.into()))
     }
 
     /// Submits a bot's form as the person just did, with the contents of

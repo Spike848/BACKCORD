@@ -387,6 +387,12 @@ pub struct Prefs {
     /// its place in the dialog's times (5 minutes unless chosen).
     pub auto_delete: Option<bool>,
     pub auto_delete_after: Option<usize>,
+    /// Auto-bump (off unless turned on): DISBOARD's /bump in the channel
+    /// with this id, and when it last bumped, in Unix ms, so a restart
+    /// waits from it.
+    pub auto_bump: Option<bool>,
+    pub auto_bump_channel: Option<String>,
+    pub auto_bump_last: Option<u64>,
     /// Message Link Previews: a card of each Discord message a message
     /// links to under it (on unless turned off).
     pub message_link_previews: Option<bool>,

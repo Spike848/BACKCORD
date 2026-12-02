@@ -44,6 +44,15 @@ pub fn set_auto_delete(after_ms: u64) {
     backcord_discord::service::set_auto_delete(after_ms);
 }
 
+/// Auto-bump: DISBOARD's `/bump` sent in a channel every two hours and a
+/// few minutes, while connected; none turns it off. See
+/// [`crate::discord_text::auto_bump`].
+#[cfg(feature = "discord")]
+pub use crate::discord_text::auto_bump::{AutoBump, set as set_auto_bump};
+/// The channel id Auto-bump's field holds, if it's one: 17 to 20 digits.
+#[cfg(feature = "discord")]
+pub use backcord_discord::auto_bump::channel_id as auto_bump_channel_id;
+
 /// Anti Group Call: a Discord group DM's call doesn't ring this account
 /// (see [`crate::application::Action::AntiGroupCall`], which sets this).
 static ANTI_GROUP_CALL: AtomicBool = AtomicBool::new(false);

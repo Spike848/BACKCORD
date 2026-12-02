@@ -6286,7 +6286,24 @@ pub enum ForwardFailure {
     Note(String),
 }
 
+/// Auto-bump as it stands, for Settings to show: off, or when it last
+/// bumped and next will, in Unix milliseconds, and why it can't or what
+/// DISBOARD said instead.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutoBumpStatus {
+    pub last_ms: Option<u64>,
+    /// None while it's off or stopped.
+    pub next_ms: Option<u64>,
+    /// Why the last bump failed, or why it can't go to the channel.
+    pub error: Option<String>,
+    /// DISBOARD's answer, as it wrote it, when it was neither done nor too
+    /// early.
+    pub answer: Option<String>,
+}
+
 pub enum Event {
+    /// Auto-bump's status changed; see [`AutoBumpStatus`].
+    AutoBump(AutoBumpStatus),
     /// A bot answered an interaction with a form, as Discord sent it, with
     /// the interaction's `nonce`.
     InteractionModal(serde_json::Value),

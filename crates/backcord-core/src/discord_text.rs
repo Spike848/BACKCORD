@@ -40,6 +40,7 @@ use crate::{
 mod account;
 mod app_commands;
 mod audit_log;
+pub mod auto_bump;
 mod automod;
 mod bookmarks;
 mod channels;
@@ -168,6 +169,8 @@ pub enum Done {
     Typing { room: String },
     /// A channel opened a while ago; its member list should have come by now.
     MembersLate { room: String },
+    /// Auto-bump's status changed.
+    AutoBump(crate::chat::AutoBumpStatus),
 }
 
 /// What woke the Discord side of the chat actor.
@@ -202,6 +205,8 @@ pub(crate) struct Chat {
     /// The voice message playing, or paused, in the open channel or the
     /// thread beside it.
     voice_message: Option<crate::voice_message::Player>,
+    /// Auto-bump, while the account is linked.
+    _auto_bump: auto_bump::Task,
 }
 
 impl Drop for Chat {
@@ -231,6 +236,7 @@ impl Chat {
         };
         let discord = Discord::start(token)?;
         let (done, finished) = tokio::sync::mpsc::unbounded_channel();
+        let auto_bump = auto_bump::Task::start(discord.clone(), done.clone());
         Ok(Some(Self {
             states: Some(discord.snapshots()),
             live: Some(discord.live()),
@@ -249,6 +255,7 @@ impl Chat {
             video: None,
             video_sound: (1.0, false),
             voice_message: None,
+            _auto_bump: auto_bump,
         }))
     }
 
