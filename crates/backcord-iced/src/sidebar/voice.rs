@@ -139,8 +139,16 @@ impl<'a> super::View<'a> {
             theme.dark,
         );
         let styled = look.as_ref().and_then(crate::looks::NameLook::font);
+        let mut shown = shown_name(person.name.as_str(), styled);
+        // A guest's name says so, as Discord's client says it.
+        if self.cx.app.discord_guest(room, &person.id) {
+            shown = std::borrow::Cow::Owned(format!(
+                "{shown} {}",
+                backcord_iced_kit::i18n::tr("(Guest)")
+            ));
+        }
         let mut name = row![
-            elide(shown_name(person.name.as_str(), styled))
+            elide(shown)
                 .size(16)
                 .font(match styled {
                     Some(_) => style_font(styled, 500),

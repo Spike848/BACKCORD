@@ -245,3 +245,25 @@ fn a_moderator_tells_everyone_and_lets_them_ask_to_speak() {
         crate::application::Standing::Member
     );
 }
+
+#[test]
+fn a_guest_on_the_stage_is_a_visitor() {
+    let mut app = on_stage(Some("News"), true, false, false);
+    assert!(!app.discord_guest(HALL, "2"));
+    let mut names = backcord_discord::message::Names::default();
+    names.learn_member(
+        "10",
+        &serde_json::json!({"user": {"id": "2", "username": "bo"}, "roles": [], "flags": 1 << 4}),
+    );
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    snapshot.names = backcord_discord::service::SharedNames::new(std::sync::Arc::new(
+        std::sync::RwLock::new(names),
+    ));
+    app.apply(discord_event(snapshot));
+    assert!(app.discord_guest(HALL, "2"));
+    assert!(!app.discord_guest(HALL, "1"));
+    assert_eq!(
+        app.stage_person(HALL, "2").unwrap().standing,
+        crate::application::Standing::Visitor
+    );
+}

@@ -167,6 +167,7 @@ fn standing(standing: Standing) -> &'static str {
     let tr = backcord_iced_kit::i18n::tr;
     match standing {
         Standing::NewToDiscord => tr("New to Discord"),
+        Standing::Visitor => tr("Visitor (Non-Member)"),
         Standing::NewMember => tr("New Member"),
         Standing::WithRoles => tr("Member with Role(s)"),
         Standing::Member => tr("Member"),
@@ -536,6 +537,9 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
         let mut name = row![text(person.user.as_str()).size(12).color(theme.text)]
             .spacing(4)
             .align_y(Alignment::Center);
+        if app.client.app.discord_guest(&shown.room, &person.id) {
+            name = name.push(text(tr("(Guest)")).size(12).color(theme.muted));
+        }
         if marked.is_some_and(|marked| marked.moderator) {
             name = name.push(moderator_mark(app));
         }

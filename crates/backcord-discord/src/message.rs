@@ -1640,6 +1640,9 @@ pub struct Names {
     /// user id, where Discord's member objects say; none for one who left
     /// and rejoined.
     joins: HashMap<(Id, Id), u64>,
+    /// Guests, by server and user id: members a guest invite let into one
+    /// voice channel, until they leave it (flag `IS_GUEST`).
+    guests: HashSet<(Id, Id)>,
     /// Changes whenever a name, avatar or role of someone known changes, so
     /// what was shown with them can tell it's out of date. Someone new
     /// changes nothing shown, which was rendered after learning them.
@@ -1656,6 +1659,9 @@ pub struct Names {
 /// 100 rows; every message Discord sends from any server teaches it one
 /// more. One person in one server, with two roles, takes about 260 bytes.
 const KEPT_PEOPLE: usize = 20_000;
+
+/// A guild member's flag `IS_GUEST`: a guest invite's member.
+const GUEST: u64 = 1 << 4;
 
 /// Sets `key` to `value`, or removes it for none; whether that changed it.
 fn changed<K: std::hash::Hash + Eq, V: PartialEq>(
@@ -1835,6 +1841,7 @@ impl Names {
         self.timeouts.retain(|(_, user), _| seen.contains_key(user));
         self.boosts.retain(|(_, user), _| seen.contains_key(user));
         self.joins.retain(|(_, user), _| seen.contains_key(user));
+        self.guests.retain(|(_, user)| seen.contains_key(user));
     }
 
     /// Changes whenever what [`Names::name`], [`Names::avatar`],
@@ -1971,6 +1978,14 @@ impl Names {
             let joined = joined.as_str().and_then(iso_ms).filter(|_| !rejoined);
             changed(&mut self.joins, key, joined);
         }
+        // A guest (flag IS_GUEST, 1 << 4), as Discord's client marks them.
+        if let Some(flags) = member["flags"].as_u64() {
+            if flags & GUEST != 0 {
+                self.guests.insert(key);
+            } else {
+                self.guests.remove(&key);
+            }
+        }
         self.members.insert(key);
         self.version += u64::from(known && learned);
     }
@@ -1990,6 +2005,7 @@ impl Names {
         self.timeouts.remove(&key);
         self.boosts.remove(&key);
         self.joins.remove(&key);
+        self.guests.remove(&key);
         self.members.remove(&key);
         self.version += u64::from(learned);
     }
@@ -2010,6 +2026,12 @@ impl Names {
     /// has said.
     pub fn joined_at(&self, guild: &str, user: &str) -> Option<u64> {
         self.joins.get(&member_key(guild, user)?).copied()
+    }
+
+    /// Whether a member is a guest of their server, let into one voice
+    /// channel by a guest invite, as far as BACKCORD knows.
+    pub fn is_guest(&self, guild: &str, user: &str) -> bool {
+        member_key(guild, user).is_some_and(|key| self.guests.contains(&key))
     }
 
     /// The members known to hold `role` in a server, by user id.
@@ -3394,6 +3416,28 @@ mod tests {
         names.learn_member("10", &member("2", 1));
         assert!(names.joined_at("10", "1").is_some());
         assert_eq!(names.joined_at("10", "2"), None, "DID_REJOIN");
+    }
+
+    #[test]
+    fn a_member_flagged_is_guest_is_a_guest_until_a_member_object_says_otherwise() {
+        let mut names = Names::default();
+        let member = |flags: Option<u64>| {
+            let mut member = json!({"user": {"id": "2", "username": "bo"}});
+            if let Some(flags) = flags {
+                member["flags"] = json!(flags);
+            }
+            member
+        };
+        names.learn_member("10", &member(Some(1 << 4 | 1)));
+        assert!(names.is_guest("10", "2") && !names.is_guest("11", "2"));
+        // A member object without flags says nothing.
+        names.learn_member("10", &member(None));
+        assert!(names.is_guest("10", "2"));
+        names.learn_member("10", &member(Some(0)));
+        assert!(!names.is_guest("10", "2"));
+        names.learn_member("10", &member(Some(1 << 4)));
+        names.forget_member("10", "2");
+        assert!(!names.is_guest("10", "2"));
     }
 
     #[test]

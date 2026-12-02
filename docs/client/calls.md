@@ -61,7 +61,8 @@ The call's views and what they do are in `call/`.
   `call::voice_marks`), a phone while Discord's presences say
   they're only on mobile, a gamepad on a console or a VR headset, the
   camera turned off here; then the name, their server nickname, in the
-  font of their display name style when styles show. Beside it, a second
+  font of their display name style when styles show, and (Guest) after a
+  Discord guest's (`Application::discord_guest`). Beside it, a second
   pill says the game they play (`stage::game`: this account's own
   activities, else theirs in the open channel's member list, the friends
   list or a DM), with the game's icon. While the pointer is on someone's
