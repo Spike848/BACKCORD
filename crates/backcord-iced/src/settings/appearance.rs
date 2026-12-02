@@ -13,7 +13,11 @@ use iced::{
     widget::{Space, button, column, container, row, stack, text},
 };
 
-use super::{Drop, Event as SettingsEvent, Page, Settings};
+use super::{
+    Drop, Event as SettingsEvent, Page, Settings,
+    theme_parts::{Area, PARTS, part},
+    theme_preview::{self, Glimpse},
+};
 use crate::{
     app::Message,
     controls::{Kind, action, lights, placed},
@@ -40,13 +44,8 @@ pub(crate) const DESCRIPTION_LINES: f32 = 4.0;
 #[cfg(test)]
 pub(crate) const DESCRIPTION_WIDTH: f32 = TILE - 2.0 * 8.0 - 2.0 * 2.0;
 const TILE_GAP: f32 = 12.0;
-/// The editor's colours: two columns from this width, each row this tall.
-const TWO_COLUMNS: f32 = 520.0;
-const COLOUR_GAP: f32 = 24.0;
 /// The name field.
 const NAME: &str = "theme-name";
-/// The window's height from which the preview stays above Themes' page.
-const PIN_FROM: f32 = 700.0;
 /// The open palette's code field.
 const THEME_HEX: &str = "theme-colour-code";
 
@@ -166,6 +165,9 @@ pub enum Event {
     /// Tab or Shift+Tab: the next or the one before of the page's fields
     /// (the sliders' values, the colours' codes) takes the keys.
     Focus(bool),
+    /// A beat while the preview of what's changed shows: it goes once
+    /// nothing has changed for `theme_preview::LINGER`.
+    Linger,
 }
 
 /// Themes' sections that have a Reset of their own here; the background's
@@ -185,57 +187,27 @@ pub const MORE_COLOURS: u8 = 1;
 pub const MORE_BACKGROUND: u8 = 2;
 pub const MORE_ISLAND: u8 = 4;
 
-/// Themes' colours, each a part of the window anyone can point at: its
-/// colour's name in `Theme::NAMES`, what it's called and what it colours.
-/// The first [`QUICK_SHOWN`] show; the rest are under More options.
+/// Themes' colours, the parts of the window anyone can point at, by their
+/// names in `Theme::NAMES`; what each is called and colours is its
+/// [`part`]'s. The first [`QUICK_SHOWN`] show; the rest are under More
+/// options.
 const QUICK_SHOWN: usize = 6;
-const QUICK: [(&str, &str, &str); 14] = [
-    (
-        "accent",
-        "Main colour",
-        "Main buttons, switches, sliders and what's chosen.",
-    ),
-    ("chat", "Chat background", "Behind the messages."),
-    (
-        "sidebar",
-        "Channels and direct messages",
-        "The list beside the servers.",
-    ),
-    (
-        "rail",
-        "Server list",
-        "The column of server icons on the far left.",
-    ),
-    ("text", "Text", "Names and messages."),
-    ("muted", "Secondary text", "Times, hints and descriptions."),
-    (
-        "panel",
-        "Side panels",
-        "The member list, the profile beside a DM, and Settings.",
-    ),
-    (
-        "raised",
-        "Cards and boxes",
-        "Embeds, cards and what stands over the background.",
-    ),
-    (
-        "field",
-        "Message box and fields",
-        "Where you write, and the search fields.",
-    ),
-    (
-        "hover",
-        "Highlight under the pointer",
-        "A row or button the pointer is over.",
-    ),
-    ("link", "Links", "Web addresses in messages."),
-    (
-        "live",
-        "Online and connected",
-        "The online dot, and voice connected.",
-    ),
-    ("danger", "Danger", "Delete, leave, and errors."),
-    ("line", "Lines", "The lines between the window's parts."),
+const QUICK: [&str; 15] = [
+    "accent",
+    "chat",
+    "sidebar",
+    "rail",
+    "text",
+    "muted",
+    "panel",
+    "raised",
+    "field",
+    "hover",
+    "link",
+    "mention_highlight",
+    "live",
+    "danger",
+    "line",
 ];
 
 /// Where `name` is among a theme's colours.
@@ -340,6 +312,50 @@ impl Settings {
         iced::Task::none()
     }
 
+    /// What a change of Themes' previews, if it's one: the part of the
+    /// window it changes.
+    pub(super) fn glimpse_of(&self, event: &SettingsEvent) -> Option<Glimpse> {
+        use super::pages::Pref;
+        Some(match event {
+            SettingsEvent::Pref(pref) => match pref {
+                Pref::Corners(..) => Glimpse::Corners,
+                Pref::Round(..) => Glimpse::Round,
+                Pref::WindowCorners(..) => Glimpse::WindowCorners,
+                Pref::NeonGlow(..) => Glimpse::Neon,
+                Pref::IslandStyle(_) => Glimpse::Island(0),
+                Pref::IslandOpacity(..) => Glimpse::Island(1),
+                Pref::IslandGlow(..) => Glimpse::Island(2),
+                Pref::IslandSpeed(..) => Glimpse::Island(3),
+                Pref::IslandRadius(..) => Glimpse::Island(4),
+                Pref::IslandBorder(..) => Glimpse::Island(5),
+                Pref::IslandColor(_) => Glimpse::Island(6),
+                Pref::IslandInk(_) => Glimpse::Island(7),
+                _ => return None,
+            },
+            SettingsEvent::Theme(Event::Colour(index, _)) => Glimpse::Colour(*index),
+            SettingsEvent::Theme(Event::Hsv(_)) => Glimpse::Colour(self.editor.as_ref()?.picking?),
+            SettingsEvent::Theme(Event::QuickHsv(_) | Event::QuickCode(_)) => {
+                Glimpse::Colour(self.quick.as_ref()?.0)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The background's and the menus' sliders moved: Themes' preview
+    /// shows what they change.
+    pub fn backdrop_changed(&mut self, event: &crate::backdrop::Event) {
+        use crate::backdrop::Event as Backdrop;
+        let glimpse = match event {
+            Backdrop::MenuOpacity(..) => Glimpse::MenuOpacity,
+            Backdrop::MenuBlur(..) => Glimpse::MenuBlur,
+            Backdrop::ProfileBlur(..) => Glimpse::ProfileBlur,
+            Backdrop::Blur(..) => Glimpse::BackgroundBlur,
+            Backdrop::Opacity(..) => Glimpse::BackgroundOpacity,
+            _ => return,
+        };
+        self.glimpse = Some((glimpse, std::time::Instant::now()));
+    }
+
     /// Adds the themes in an imported file among the person's own, and
     /// chooses the last: one theme as Export writes it, a list of them, or
     /// a whole `layout.json`.
@@ -421,6 +437,14 @@ impl Settings {
             | Event::Export
             | Event::Exported(_)
             | Event::Focus(_) => {}
+            Event::Linger => {
+                if self
+                    .glimpse
+                    .is_some_and(|(_, since)| since.elapsed() >= theme_preview::LINGER)
+                {
+                    self.glimpse = None;
+                }
+            }
             Event::More(bit) => self.more ^= bit,
             Event::Reset(part) => self.reset(part, cx),
             Event::Choose(id) => choose(cx, &id),
@@ -536,7 +560,9 @@ impl Settings {
             }
             Event::Dark(dark) => {
                 if let Some(editor) = self.editor.as_mut() {
-                    editor.theme.dark = dark;
+                    // The colours that follow it, as they were, follow it.
+                    palette::set_dark(&mut editor.theme, dark);
+                    editor.fill();
                 }
                 self.show_edited(cx);
             }
@@ -967,9 +993,6 @@ impl<'a> Page<'a> {
         if settings.section() == super::Section::Appearance {
             let tr = backcord_iced_kit::i18n::tr;
             let mut parts = vec![form::title(theme, tr("Themes"))];
-            if self.pinned_preview().is_none() {
-                parts.push(self.theme_preview());
-            }
             parts.extend([
                 self.section(
                     tr("Theme"),
@@ -986,7 +1009,10 @@ impl<'a> Page<'a> {
                         theme_message(Event::Reset(Part::Shapes)),
                         prefs.corners.is_some() || prefs.round.is_some(),
                     )),
-                    vec![self.corners_slider(), self.round_slider()],
+                    vec![
+                        self.glimpsed(Glimpse::Corners, self.corners_slider()),
+                        self.glimpsed(Glimpse::Round, self.round_slider()),
+                    ],
                     None,
                 ),
                 self.section(
@@ -996,7 +1022,12 @@ impl<'a> Page<'a> {
                         crate::backdrop::reset_menus(),
                         !crate::backdrop::menus_unset(prefs),
                     )),
-                    crate::backdrop::menu_sliders(self.cx),
+                    // Menu opacity and blur, then the profile cards' blur.
+                    crate::backdrop::menu_sliders(self.cx)
+                        .into_iter()
+                        .zip([Glimpse::MenuOpacity, Glimpse::MenuBlur, Glimpse::ProfileBlur])
+                        .map(|(slider, glimpse)| self.glimpsed(glimpse, slider))
+                        .collect(),
                     None,
                 ),
                 self.section(
@@ -1006,7 +1037,16 @@ impl<'a> Page<'a> {
                         crate::backdrop::reset_background(),
                         !crate::backdrop::background_unset(prefs),
                     )),
-                    crate::backdrop::background_settings(self.cx),
+                    // The buttons and the picture, then its two sliders.
+                    crate::backdrop::background_settings(self.cx)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, part)| match at {
+                            2 => self.glimpsed(Glimpse::BackgroundBlur, part),
+                            3 => self.glimpsed(Glimpse::BackgroundOpacity, part),
+                            _ => part,
+                        })
+                        .collect(),
                     Some((
                         MORE_BACKGROUND,
                         vec![crate::backdrop::icon_settings(self.cx)],
@@ -1172,34 +1212,40 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// The live preview, drawn from the theme shown (or as edited) and
-    /// Themes' settings now.
-    fn theme_preview(self) -> Element<'a, Message> {
-        let theme = match &self.s.editor {
-            Some(editor) => editor.theme,
-            None => palette::chosen(self.cx.themes.chosen.as_deref(), &self.cx.themes.custom).1,
-        };
-        let look = self.cx.look.theme;
-        column![
-            form::beside(
-                form::heading(look, backcord_iced_kit::i18n::tr("LIVE PREVIEW")),
-                text(backcord_iced_kit::i18n::tr(
-                    "Changes show here as you make them."
-                ))
-                .size(12)
-                .color(look.muted),
-            ),
-            super::theme_preview::view(self.cx, theme),
-        ]
-        .spacing(8)
+    /// `base`, a row of Themes' that changes `glimpse`, with the preview of
+    /// what it changes over it while it's being changed and for a moment
+    /// after. Always the same widget, open or not, so a slider being
+    /// dragged keeps its drag as the preview opens.
+    pub(super) fn glimpsed(
+        self,
+        glimpse: Glimpse,
+        base: impl Into<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
+        let shown = self
+            .s
+            .glimpse
+            .filter(|(now, since)| *now == glimpse && since.elapsed() < theme_preview::LINGER)
+            .map(|_| {
+                let theme = match &self.s.editor {
+                    Some(editor) => editor.theme,
+                    None => {
+                        palette::chosen(self.cx.themes.chosen.as_deref(), &self.cx.themes.custom).1
+                    }
+                };
+                theme_preview::view(self.cx, &theme, glimpse)
+            });
+        backcord_iced_kit::popover::Popover::new(
+            base,
+            shown,
+            backcord_iced_kit::popover::Side::Above,
+        )
+        .width(backcord_iced_kit::popover::Width::Own(
+            theme_preview::WIDTH + 22.0,
+        ))
+        // It's to look at: what's under it, such as the slider above, can
+        // still be taken.
+        .passive()
         .into()
-    }
-
-    /// The preview held above Themes' page, out of its scrolling, where
-    /// the window is tall enough to leave room for the page under it.
-    pub(super) fn pinned_preview(self) -> Option<Element<'a, Message>> {
-        (self.s.section() == super::Section::Appearance && self.cx.look.window.height >= PIN_FROM)
-            .then(|| self.theme_preview())
     }
 
     /// Glow and motion: Phoenix animations and the neon rings' intensity.
@@ -1216,7 +1262,10 @@ impl<'a> Page<'a> {
                 "The glow around those speaking, and how the window moves.",
             ),
             Some((theme_message(Event::Reset(Part::Glow)), changed)),
-            vec![self.phoenix_switch(), self.neon_glow_slider()],
+            vec![
+                self.phoenix_switch(),
+                self.glimpsed(Glimpse::Neon, self.neon_glow_slider()),
+            ],
             None,
         )
     }
@@ -1236,7 +1285,7 @@ impl<'a> Page<'a> {
             || prefs.island_ink.is_some();
         let mut parts = Vec::new();
         if cfg!(windows) {
-            parts.push(self.window_corners_slider());
+            parts.push(self.glimpsed(Glimpse::WindowCorners, self.window_corners_slider()));
         }
         parts.push(self.island_switch());
         let more = (prefs.island == Some(true)).then(|| (MORE_ISLAND, self.island_look()));
@@ -1398,11 +1447,12 @@ impl<'a> Page<'a> {
             .iter()
             .enumerate()
             .partition(|(at, _)| *at < QUICK_SHOWN);
-        let rows = |quick: Vec<(usize, &(&str, &'static str, &'static str))>| {
+        let rows = |quick: Vec<(usize, &&str)>| {
             quick
                 .into_iter()
-                .filter_map(|(_, (name, label, about))| {
-                    Some(self.quick_colour(&chosen, quick_index(name)?, label, about))
+                .filter_map(|(_, name)| {
+                    let part = part(name)?;
+                    Some(self.quick_colour(&chosen, quick_index(name)?, part.label, part.about))
                 })
                 .collect::<Vec<_>>()
         };
@@ -1461,7 +1511,7 @@ impl<'a> Page<'a> {
         ]
         .spacing(12)
         .align_y(Alignment::Center);
-        match open {
+        let row: Element<'a, Message> = match open {
             Some((_, pad, code)) => column![
                 line,
                 form::colour_card(
@@ -1475,7 +1525,8 @@ impl<'a> Page<'a> {
             .spacing(10)
             .into(),
             None => line.into(),
-        }
+        };
+        self.glimpsed(Glimpse::Colour(index), row)
     }
 
     /// Settings' Performance: the title bar and the profiles' extras.
@@ -1491,9 +1542,6 @@ impl<'a> Page<'a> {
             theme,
             backcord_iced_kit::i18n::tr("Appearance"),
         )];
-        if self.pinned_preview().is_none() {
-            parts.push(self.theme_preview());
-        }
         parts.extend([form::group([
             form::heading(
                 theme,
@@ -1529,6 +1577,26 @@ impl<'a> Page<'a> {
             .align_y(Alignment::Center)
             .into(),
         ])]);
+        // Deleting a saved one stays at hand over its long list of colours.
+        if editor.editing.is_some() {
+            parts.push(form::buttons([action(
+                theme,
+                if editor.confirming {
+                    backcord_iced_kit::i18n::tr("Delete it for good")
+                } else {
+                    backcord_iced_kit::i18n::tr("Delete theme")
+                },
+                Kind::Danger,
+                Some(theme_message(Event::Delete)),
+            )
+            .small()
+            .icon(
+                self.cx
+                    .look
+                    .icon(Icon::Trash, 16, crate::theme::rgb(theme.on_danger)),
+            )
+            .into()]));
+        }
         if editor.editing.is_none() {
             let names: Vec<String> = palette::starts(&self.cx.themes.custom)
                 .map(|start| start.name.to_owned())
@@ -1556,43 +1624,6 @@ impl<'a> Page<'a> {
             ))
             .view(self.cx.look),
         );
-        let colours = iced::widget::responsive(move |size| {
-            let columns = if size.width >= TWO_COLUMNS { 2 } else { 1 };
-            let per = editor.fields.len().div_ceil(columns);
-            let mut line = row![].spacing(COLOUR_GAP);
-            for column_index in 0..columns {
-                let mut cells = column![];
-                for index in column_index * per..((column_index + 1) * per).min(editor.fields.len())
-                {
-                    let (name, hex, wrong) = &editor.fields[index];
-                    let shown = editor.theme.colour(index).map_or(Color::TRANSPARENT, color);
-                    let open = editor.picking == Some(index);
-                    let card = open.then(|| {
-                        form::colour_card(
-                            theme,
-                            ColourPad::new(editor.hsv, |hsv| theme_message(Event::Hsv(hsv))),
-                            form::field(theme, THEME_HEX, "#rrggbb", hex)
-                                .on_input(move |text| theme_message(Event::Colour(index, text)))
-                                .on_submit(theme_message(Event::Pick(None))),
-                        )
-                    });
-                    cells = cells.push(form::colour_row(
-                        theme,
-                        name,
-                        shown,
-                        hex,
-                        *wrong,
-                        move |text| theme_message(Event::Colour(index, text)),
-                        theme_message(Event::Pick((!open).then_some(index))),
-                        card,
-                        theme_message(Event::Pick(None)),
-                    ));
-                }
-                line = line.push(container(cells).width(Length::FillPortion(1)));
-            }
-            line.into()
-        })
-        .height(Length::Shrink);
         parts.push(form::group([
             form::heading(theme, backcord_iced_kit::i18n::tr("COLOURS")),
             form::note(
@@ -1601,26 +1632,47 @@ impl<'a> Page<'a> {
                     "Click a swatch to pick its colour, or type it as #rgb, #rrggbb or #rrggbbaa. The window shows a change as you make it.",
                 ),
             ),
-            colours.into(),
         ]));
-        if editor.editing.is_some() {
-            parts.push(form::buttons([action(
+        // Each part of the window with its colours: what each is called,
+        // where it shows, its swatch and its code.
+        for area in Area::ALL {
+            let mut group = vec![form::heading(
                 theme,
-                if editor.confirming {
-                    backcord_iced_kit::i18n::tr("Delete it for good")
-                } else {
-                    backcord_iced_kit::i18n::tr("Delete theme")
-                },
-                Kind::Danger,
-                Some(theme_message(Event::Delete)),
-            )
-            .small()
-            .icon(
-                self.cx
-                    .look
-                    .icon(Icon::Trash, 16, crate::theme::rgb(theme.on_danger)),
-            )
-            .into()]));
+                backcord_iced_kit::i18n::tr(area.title()),
+            )];
+            for part in PARTS.iter().filter(|part| part.area == area) {
+                let Some(index) = quick_index(part.name) else {
+                    continue;
+                };
+                let Some((_, hex, wrong)) = editor.fields.get(index) else {
+                    continue;
+                };
+                let shown = editor.theme.colour(index).map_or(Color::TRANSPARENT, color);
+                let open = editor.picking == Some(index);
+                let card = open.then(|| {
+                    form::colour_card(
+                        theme,
+                        ColourPad::new(editor.hsv, |hsv| theme_message(Event::Hsv(hsv))),
+                        form::field(theme, THEME_HEX, "#rrggbb", hex)
+                            .on_input(move |text| theme_message(Event::Colour(index, text)))
+                            .on_submit(theme_message(Event::Pick(None))),
+                    )
+                });
+                let row = form::colour_row(
+                    theme,
+                    backcord_iced_kit::i18n::tr(part.label),
+                    backcord_iced_kit::i18n::tr(part.about),
+                    shown,
+                    hex,
+                    *wrong,
+                    move |text| theme_message(Event::Colour(index, text)),
+                    theme_message(Event::Pick((!open).then_some(index))),
+                    card,
+                    theme_message(Event::Pick(None)),
+                );
+                group.push(self.glimpsed(Glimpse::Colour(index), row));
+            }
+            parts.push(form::group(group));
         }
         form::page(parts)
     }
@@ -1982,7 +2034,16 @@ impl<'a> Page<'a> {
                 |colour| pref(Pref::IslandInk(colour)),
             ),
         ]);
+        // Each row with the preview of the island while it changes: the
+        // style, the glass's opacity while it's glass, then the rest.
+        let rows = [0, 1, 2, 3, 4, 5, 6, 7]
+            .into_iter()
+            .filter(|row| *row != 1 || style == 0);
         group
+            .into_iter()
+            .zip(rows)
+            .map(|(part, row)| self.glimpsed(Glimpse::Island(row), part))
+            .collect()
     }
 
     /// Appearance's "Use the system title bar", where BACKCORD can draw its

@@ -882,14 +882,17 @@ impl<'a> crate::ctx::Ctx<'a> {
             return Some(handle.clone());
         }
         let canvas = match mark {
-            // The theme's live green for online and faint for offline; the
-            // marks go when the theme changes.
-            Mark::Dot(presence, ring) => paint::status_dot(
-                presence,
-                ring,
-                crate::theme::rgb(self.look.theme.live),
-                crate::theme::rgb(self.look.theme.faint),
-            )?,
+            // The theme's live green for online, its idle and do not
+            // disturb colours and faint for offline; the marks go when the
+            // theme changes.
+            Mark::Dot(presence, ring) => {
+                let theme = self.look.theme;
+                paint::status_dot(
+                    presence,
+                    ring,
+                    [theme.live, theme.idle, theme.dnd, theme.faint].map(crate::theme::rgb),
+                )?
+            }
         };
         let handle = handle(canvas);
         self.pictures

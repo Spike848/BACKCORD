@@ -75,11 +75,20 @@ outside closes it.
 
 
 New theme opens an editor on a copy of the theme shown; START FROM swaps it
-for a copy of any other. The editor lists every colour by its name
-(`Theme::NAMES`, with `-` for `_`), with a swatch and its hex, which takes
-`#rgb`, `#rrggbb` or
-`#rrggbbaa` and marks anything else. Each change shows at once, so the whole
-window is the preview. Save keeps the theme and chooses it; Cancel, leaving
+for a copy of any other. Its name, Save, Cancel and (for a saved theme)
+Delete theme come first. **Dark** says whether the theme is dark: switching
+it also moves the colours that differ between dark and light (the text in
+red, scrollbars, code in messages) to the other's, unless they were
+changed. The editor then lists the colours grouped by the part of the
+window they paint (main colour, text, server list, channel list, chat,
+messages, code in messages, side panels, menus and popups, fields and
+buttons, calls and status, deleting and warnings, window;
+`settings/theme_parts.rs`), each with a plain label, a line saying where it
+shows, a swatch and its hex, which takes `#rgb`, `#rrggbb` or
+`#rrggbbaa` and marks anything else. `avatar` is kept in files but not
+listed, as nothing draws with it. Each change shows at once in the window,
+and a small preview of just the part it paints shows over its row (see
+below). Save keeps the theme and chooses it; Cancel, leaving
 Appearance or closing settings shows the theme from before. A saved theme's
 card has a pencil that opens it again to rename, change or delete it;
 deleting the chosen one shows BACKDOOR. Closing the window to the
@@ -102,7 +111,17 @@ them after the built-in ones:
 theme takes its base). BACKCORD writes every colour, but a colour that's missing,
 such as one added in a later version, or that isn't a colour, takes the
 base's value, and a name BACKCORD doesn't know is ignored, so themes survive new
-colours. Ids are `custom:` and a number, and no built-in id has a colon, so
+colours. The colours added after the first themes (`mention`, `danger-text`,
+`mention-highlight`, `reply-highlight`, `search-highlight`, `dim`,
+`scrollbar`, `scrollbar-hover`, `idle`, `dnd`, and `code-keyword`,
+`code-string`, `code-comment`, `code-literal`, `code-meta`, `code-added`,
+`code-removed`) are filled, when a theme doesn't name them, with what the
+window drew before they could be set (`palette::added`): mentions in the
+theme's link colour, the gold of a message that mentions you, the
+blurple of the one being replied to, the yellow of a search match, the
+dialogs' black shade, the status dots' yellow and red, and GitHub's dark
+or light code colours as the theme is dark or light; so an old theme looks
+as it did. Ids are `custom:` and a number, and no built-in id has a colon, so
 they can't collide; on reading, BACKCORD gives a fresh one to any custom theme
 whose id isn't of that form or repeats another's. The editor's fields exist
 only while it's open; otherwise a custom theme costs its parsed colours and a
@@ -121,26 +140,27 @@ settings in sections, each a card with a short title, a line on what it's
 for and, but for Theme, a **Reset** that puts that section's settings back
 as they first were (lit only while something differs); the rarer ones sit
 folded under **More options**, open until Settings closes
-(`Settings::more`). Over them, a **live preview** (`settings/theme_preview.rs`):
-a small BACKCORD drawn with plain boxes from the theme shown (or as the
-editor has it) and the page's values, which every change redraws, a
-slider's while it's dragged: the server list with the DMs' face and three
-servers, the channel list with a voice channel and someone speaking, the
-call's tiles, two messages with a link, the composer, the member list, a
-right-click menu and a profile card over the chat, and the Dynamic Island
-while it's on. It decodes nothing: the background and the DMs' face are the
-pictures the window already holds. Where the window is at least 700 px tall
-it stays above the page, out of its scrolling; shorter, it heads the page.
-Tab and Shift+Tab go from one of the page's fields to the next (a slider's
+(`Settings::more`). While a slider is dragged or a colour changed, a small
+**preview** (`settings/theme_preview.rs`) shows over that row: only the
+part of the window that value changes, drawn with plain boxes from the
+theme shown (or as the editor has it) and the page's values, such as the
+channel list for its background, a menu over the chat for Menu opacity,
+the call's tiles for the neon rings or the island for its sliders. It
+stays about 1.5 s after the last change, then goes; nothing is drawn while
+nothing changes. It takes no pointer, so the slider under it can still be
+dragged. It decodes nothing: the background and the DMs' face are the
+pictures the window already holds. Tab and Shift+Tab go from one of the page's fields to the next (a slider's
 value, a colour's code), which is how its sliders are set without a pointer.
 The sections:
 
 - **Theme**: the theme cards, Import, Export and New theme, and the theme
   editor.
-- **Colours** lists the window's parts by plain names (main colour, chat
-  background, channels, server list, text, secondary text; side panels,
-  cards, fields, the pointer's highlight, links, online, danger and lines
-  under More options), each with its palette: a change shows at once and is
+- **Colours** lists the window's parts by the same labels and lines as the
+  editor (main colour, chat background, channel list background, server
+  list background, text, muted text; side panels and Settings, cards,
+  fields, the row under the pointer, links, messages that mention you,
+  online, danger and lines between parts under More options), each with its
+  palette: a change shows at once and is
   kept, a built-in theme copied first as the person's own. Reset chooses
   the built-in theme the copy came from; the copy stays.
 - **Shapes and rounding**: **Corner roundness** (0 square, 100 as BACKCORD
@@ -154,11 +174,11 @@ The sections:
   and **Menu blur** and **Profile card blur** how blurred what's behind them
   shows (frosted glass: as one opens, the window under it is taken once and
   blurred; it shows when they're not fully opaque, with or without a custom
-  background). The preview draws its menu and card that see-through, over a
+  background). The preview draws its menu or card that see-through, over a
   milky haze as thick as the blur.
 - **Background**: the **custom background**, a picture behind the whole
   window, chosen with Choose image, placed by dragging its own preview, with
-  a blur (0 off, made again when let go of; the live preview hazes as far
+  a blur (0 off, made again when let go of; the preview hazes as far
   as the slider is ahead of it meanwhile) and an opacity slider: it's drawn
   under the window, and the grounds of the rail, the lists, the panels, the
   chat and the stage let it through as the opacity says, while text, menus

@@ -485,9 +485,12 @@ mod menu_outside {
 /// The id of every dimmed layer, by which the tests tell what's under one.
 pub const DIMMED: &str = "dimmed";
 
-/// The window dimmed by `dim` under a dialog or a settings card, which a
+/// The window dimmed under a dialog or a settings card, in the theme's
+/// shade as dark as `dim`'s alpha says ([`crate::style::shade`]), which a
 /// click on sends `message`; nothing under it takes one.
 pub fn dimmed<'a, M: Clone + 'a>(message: M, dim: Color) -> Element<'a, M> {
+    // In the theme's shade, as dark as `dim` says.
+    let dim = crate::style::shade(dim.a);
     // The dim fades in as the popup over it opens (`widgets::motion`).
     let layer = container(Space::new())
         .id(Id::new(DIMMED))

@@ -586,8 +586,9 @@ pub fn aside_width(app: &App) -> f32 {
     aside_room(app, app.layout.aside_width.unwrap_or(WIDTH))
 }
 
-/// The dim under the question before leaving.
-const DIM: iced::Color = iced::Color::from_rgba(0.0, 0.0, 0.0, 0xa0 as f32 / 255.0);
+/// How dark the window goes under the question before leaving, in the
+/// theme's shade.
+const DIM: f32 = 0xa0 as f32 / 255.0;
 
 /// A composer of a panel beside the conversation, as the thread and forms
 /// have: a reply's bar over it, the files waiting, the Attach button, the
@@ -1135,7 +1136,7 @@ pub fn leave_question<'a>(
         container(card)
             .padding([0, 16])
             .center(Length::Fill)
-            .style(|_| crate::style::fill(DIM)),
+            .style(|_| crate::style::fill(backcord_iced_kit::style::shade(DIM))),
     )
     .on_press(Message::Nothing)
     .into()

@@ -489,6 +489,7 @@ impl App {
     /// Shows the window in `theme` without keeping it, as the theme
     /// editor shows what's edited.
     pub fn show_theme(&mut self, theme: Theme) {
+        backcord_iced_kit::style::set_shade(theme.dim);
         self.theme_solid = theme.clone();
         self.theme_over = crate::backdrop::menus(self, theme.clone());
         let theme = crate::backdrop::see_through(self, theme);

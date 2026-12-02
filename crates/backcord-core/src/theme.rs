@@ -116,6 +116,23 @@ theme! {
     reply_spine,
     tooltip,
     avatar,
+    mention,
+    danger_text,
+    mention_highlight,
+    reply_highlight,
+    search_highlight,
+    dim,
+    scrollbar,
+    scrollbar_hover,
+    idle,
+    dnd,
+    code_keyword,
+    code_string,
+    code_comment,
+    code_literal,
+    code_meta,
+    code_added,
+    code_removed,
 }
 
 /// BACKCORD's own colours: black grounds with a red accent.
@@ -158,6 +175,8 @@ pub const BACKDOOR: Theme = Theme {
     reply_spine: rgb(0x4e5058),
     tooltip: rgb(0x111214),
     avatar: rgb(0x1f1f1f),
+    mention: rgb(0xff4d4d),
+    ..DARK_ADDED
 };
 
 /// Discord Phoenix's own: the refreshed dark greys Discord's native
@@ -203,6 +222,8 @@ pub const DISCORD: Theme = Theme {
     reply_spine: rgb(0x4e4f56),
     tooltip: rgb(0x202024),
     avatar: rgb(0x2f2f32),
+    mention: rgb(0x4d96ee),
+    ..DARK_ADDED
 };
 
 /// The retired Vencord theme's colours: violet greys with a purple accent
@@ -247,6 +268,8 @@ const VENCORD: Theme = Theme {
     reply_spine: rgb(0x594c65),
     tooltip: rgb(0x110d15),
     avatar: rgb(0x1d1623),
+    mention: rgb(0xff72b6),
+    ..DARK_ADDED
 };
 
 /// The retired Testcord theme's colours: warm browns with an orange
@@ -290,6 +313,8 @@ const TESTCORD: Theme = Theme {
     reply_spine: rgb(0x594d40),
     tooltip: rgb(0x110d09),
     avatar: rgb(0x1d160f),
+    mention: rgb(0xffb454),
+    ..DARK_ADDED
 };
 
 /// Coal black with an infernal red and ember glows.
@@ -332,6 +357,8 @@ pub const INFERNO_RED: Theme = Theme {
     reply_spine: rgb(0x4e5058),
     tooltip: rgb(0x111214),
     avatar: rgb(0x1f1f1f),
+    mention: rgb(0xff4d4d),
+    ..DARK_ADDED
 };
 
 /// Dark graphite with neon violet and electric magenta accents.
@@ -374,6 +401,8 @@ pub const CYBERPUNK_PURPLE: Theme = Theme {
     reply_spine: rgb(0x594d66),
     tooltip: rgb(0x120d1a),
     avatar: rgb(0x21152d),
+    mention: rgb(0xc66bff),
+    ..DARK_ADDED
 };
 
 /// Obsidian black, satin gold and elegant surfaces.
@@ -416,6 +445,8 @@ pub const PREMIUM_GOLD: Theme = Theme {
     reply_spine: rgb(0x5d5649),
     tooltip: rgb(0x14120e),
     avatar: rgb(0x241e13),
+    mention: rgb(0xe0b85a),
+    ..DARK_ADDED
 };
 
 /// Cold black, ice blue and steel surfaces.
@@ -458,7 +489,123 @@ pub const FROST_BLUE: Theme = Theme {
     reply_spine: rgb(0x4e6372),
     tooltip: rgb(0x0b1219),
     avatar: rgb(0x172635),
+    mention: rgb(0x70c8ff),
+    ..DARK_ADDED
 };
+
+/// The colours added since the first themes, as a dark theme has them
+/// (Discord's: the gold of a message that mentions you, the blurple of the
+/// one a reply answers, its status colours, GitHub's code colours), for
+/// every built-in theme to take with `..DARK_ADDED`; a custom theme saved
+/// before one was added takes it as [`added`] works it out. Its first
+/// colours are never shown: each built-in theme names its own, and its
+/// mention colour, its link's.
+const DARK_ADDED: Theme = Theme {
+    dark: true,
+    rail: Colour(0),
+    sidebar: Colour(0),
+    panel: Colour(0),
+    chat: Colour(0),
+    stage: Colour(0),
+    raised: Colour(0),
+    field: Colour(0),
+    sunken: Colour(0),
+    hover: Colour(0),
+    active: Colour(0),
+    row_hover: Colour(0),
+    line: Colour(0),
+    edge: Colour(0),
+    outline: Colour(0),
+    outline_chat: Colour(0),
+    outline_field: Colour(0),
+    text: Colour(0),
+    secondary: Colour(0),
+    muted: Colour(0),
+    faint: Colour(0),
+    accent: Colour(0),
+    accent_hover: Colour(0),
+    on_accent: Colour(0),
+    accent_soft: Colour(0),
+    danger: Colour(0),
+    danger_hover: Colour(0),
+    on_danger: Colour(0),
+    live: Colour(0),
+    loud: Colour(0),
+    link: Colour(0),
+    button_default: Colour(0),
+    button_default_hover: Colour(0),
+    overlay: Colour(0),
+    shimmer: Colour(0),
+    reply_spine: Colour(0),
+    tooltip: Colour(0),
+    avatar: Colour(0),
+    mention: Colour(0),
+    danger_text: rgb(0xfa777c),
+    mention_highlight: rgba(0xea980016),
+    reply_highlight: rgba(0x5865f22b),
+    search_highlight: rgba(0xfaa81a52),
+    dim: rgba(0x000000b3),
+    scrollbar: rgba(0xffffff29),
+    scrollbar_hover: rgba(0xffffff73),
+    idle: rgb(0xf0b232),
+    dnd: rgb(0xf23f43),
+    code_keyword: rgb(0xff7b72),
+    code_string: rgb(0xa5d6ff),
+    code_comment: rgb(0x8b949e),
+    code_literal: rgb(0x79c0ff),
+    code_meta: rgb(0xd2a8ff),
+    code_added: rgb(0x7ee787),
+    code_removed: rgb(0xffa198),
+};
+
+/// Each colour added since the first themes, by its name in [`Theme::NAMES`],
+/// as `theme` would have it had it been there when `theme` was saved: what
+/// the window drew before it could be chosen. The mention colour is the
+/// link's; destructive rows' text is a soft red on a dark theme and the
+/// danger colour on a light one; the scroll bars and code take a light
+/// theme's own. None for a colour of the first themes.
+pub fn added(theme: &Theme, name: &str) -> Option<Colour> {
+    let light = !theme.dark;
+    Some(match name {
+        "mention" => theme.link,
+        "danger_text" if light => theme.danger,
+        "scrollbar" if light => rgba(0x0000004d),
+        "scrollbar_hover" if light => rgba(0x0000008c),
+        "code_keyword" if light => rgb(0xcf222e),
+        "code_string" if light => rgb(0x0a3069),
+        "code_comment" if light => rgb(0x6e7781),
+        "code_literal" if light => rgb(0x0550ae),
+        "code_meta" if light => rgb(0x8250df),
+        "code_added" if light => rgb(0x116329),
+        "code_removed" if light => rgb(0x82071e),
+        name => {
+            let index = Theme::NAMES.iter().position(|known| *known == name)?;
+            if index < FIRST {
+                return None;
+            }
+            DARK_ADDED.colour(index)?
+        }
+    })
+}
+
+/// How many colours the first themes had: those before are never missing
+/// from a theme BACKCORD wrote; those after are [`added`]'s.
+const FIRST: usize = 37;
+
+/// `theme` made dark or light: each added colour still as the other made
+/// it (see [`added`]) becomes as this one makes it, as a colour the
+/// person chose stays.
+pub fn set_dark(theme: &mut Theme, dark: bool) {
+    let before = *theme;
+    theme.dark = dark;
+    for (index, name) in Theme::NAMES.iter().enumerate().skip(FIRST) {
+        if before.colour(index) == added(&before, name)
+            && let (Some(now), Some(slot)) = (added(theme, name), theme.colour_mut(index))
+        {
+            *slot = now;
+        }
+    }
+}
 
 /// How the rest of Themes looks with a built-in theme, set as its card is
 /// chosen: each of Appearance's sliders, `None` for BACKCORD's default.
@@ -670,6 +817,16 @@ impl From<Stored> for Custom {
                 *slot = colour;
             }
         }
+        // A colour added since it was saved is as the window drew it then,
+        // which may follow its own colours rather than its base's.
+        let first = theme;
+        for (index, name) in Theme::NAMES.iter().enumerate().skip(FIRST) {
+            if !stored.colours.contains_key(&token(name))
+                && let (Some(now), Some(slot)) = (added(&first, name), theme.colour_mut(index))
+            {
+                *slot = now;
+            }
+        }
         Self {
             id: stored.id,
             name: stored.name,
@@ -769,23 +926,22 @@ fn imported(item: &serde_json::Map<String, serde_json::Value>, stem: &str) -> Op
         "" => stem.to_owned(),
         name => name.to_owned(),
     };
-    let dark = item.get("dark").and_then(serde_json::Value::as_bool);
-    let chat = colours.get("chat").and_then(|chat| parse(chat));
-    let mut custom = Custom::from(Stored {
+    // One that doesn't say whether it's dark is as dark as its chat.
+    let dark = item
+        .get("dark")
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| {
+            let rgb = parse(colours.get("chat")?)?.rgb_part();
+            let [r, g, b] = [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff].map(f64::from);
+            Some(0.2126 * r + 0.7152 * g + 0.0722 * b < 128.0)
+        });
+    Some(Custom::from(Stored {
         id: String::new(),
         name,
         base: text("base").to_owned(),
         dark,
         colours,
-    });
-    if dark.is_none()
-        && let Some(chat) = chat
-    {
-        let rgb = chat.rgb_part();
-        let [r, g, b] = [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff].map(f64::from);
-        custom.theme.dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 128.0;
-    }
-    Some(custom)
+    }))
 }
 
 /// The number in a custom theme's id, if it's one BACKCORD gives.
@@ -945,7 +1101,7 @@ mod tests {
                 preset["name"].as_str().unwrap()
             );
             let colours = preset["colors"].as_object().unwrap();
-            assert_eq!(colours.len(), Theme::NAMES.len(), "{id} names every colour");
+            assert_eq!(colours.len(), FIRST, "{id} names every colour of its time");
             for (name, value) in colours {
                 let index = token_index(name).unwrap_or_else(|| panic!("{name}"));
                 let want = retinted(id, name).unwrap_or(value.as_str().unwrap());
@@ -963,6 +1119,62 @@ mod tests {
             assert!(settings["dmIconImage"].is_null() && settings["customBackground"].is_null());
             assert_eq!(settings["density"], "balanced");
         }
+    }
+
+    /// A theme saved before the colours added since: each is as the window
+    /// drew it then, the mention its own link's, a light one's scroll bars,
+    /// code and destructive rows a light theme's; one it names stays.
+    #[test]
+    fn a_theme_saved_before_the_added_colours_looks_as_it_did() {
+        let stored = r##"{"id": "custom:1", "name": "Old", "base": "discord",
+            "colours": {"link": "#00ff00", "idle": "#123456"}}"##;
+        let custom: Custom = serde_json::from_str(stored).unwrap();
+        assert_eq!(custom.theme.mention, Colour::rgb(0x00ff00), "its own link");
+        assert_eq!(custom.theme.idle, Colour::rgb(0x123456));
+        assert_eq!(custom.theme.danger_text, Colour::rgb(0xfa777c));
+        assert_eq!(custom.theme.mention_highlight, Colour::rgba(0xea980016));
+        assert_eq!(custom.theme.dim, Colour::rgba(0x000000b3));
+        let light: Custom = serde_json::from_str(
+            r##"{"id": "custom:2", "name": "Day", "base": "backdoor", "dark": false,
+            "colours": {"danger": "#aa0000"}}"##,
+        )
+        .unwrap();
+        assert_eq!(light.theme.danger_text, Colour::rgb(0xaa0000));
+        assert_eq!(light.theme.scrollbar, Colour::rgba(0x0000004d));
+        assert_eq!(light.theme.code_keyword, Colour::rgb(0xcf222e));
+        // Imported without saying, light by its chat.
+        let day = import(r##"{"chat": "#ffffff"}"##, "day.json");
+        assert_eq!(day[0].theme.code_string, Colour::rgb(0x0a3069));
+        // Saved again, it names them all and reads back the same.
+        let again: Custom = serde_json::from_str(&serde_json::to_string(&light).unwrap()).unwrap();
+        assert_eq!(again.theme, light.theme);
+        // Every built-in theme's mention is its link's.
+        for built_in in &BUILT_IN {
+            assert_eq!(
+                built_in.theme.mention, built_in.theme.link,
+                "{}",
+                built_in.id
+            );
+        }
+    }
+
+    /// Made light, the added colours still as a dark theme has them become
+    /// a light theme's; one the person chose stays.
+    #[test]
+    fn making_a_theme_light_changes_the_added_colours_left_as_they_were() {
+        let mut theme = Theme {
+            code_string: Colour::rgb(0x123456),
+            ..BACKDOOR
+        };
+        set_dark(&mut theme, false);
+        assert!(!theme.dark);
+        assert_eq!(theme.danger_text, theme.danger);
+        assert_eq!(theme.code_keyword, Colour::rgb(0xcf222e));
+        assert_eq!(theme.code_string, Colour::rgb(0x123456), "chosen");
+        assert_eq!(theme.idle, BACKDOOR.idle, "the same either way");
+        set_dark(&mut theme, true);
+        assert_eq!(theme.danger_text, BACKDOOR.danger_text);
+        assert_eq!(theme.code_keyword, BACKDOOR.code_keyword);
     }
 
     /// Vencord and Testcord are gone: a layout that chose one shows

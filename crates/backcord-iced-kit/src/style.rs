@@ -123,6 +123,40 @@ pub fn glow() -> u8 {
     GLOW.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The theme's shade over the window under what opens over it (its `dim`,
+/// `#rrggbbaa`), set as a theme shows, for the layers that dim it without
+/// the theme at hand.
+static SHADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x0000_00b3);
+/// The alpha a dim is measured against: a card's, the theme's `dim` as
+/// BACKCORD's themes have it.
+const SHADE_ALPHA: f32 = 0xb3 as f32 / 255.0;
+
+pub fn set_shade(color: Color) {
+    let [r, g, b, a] = color.into_rgba8();
+    SHADE.store(
+        u32::from_be_bytes([r, g, b, a]),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// The shade a layer dims the window with, for a dim measured as `dim`'s
+/// alpha (a card's 0.7, a dialog's 0.6): the theme's colour, as much
+/// lighter or darker than its own as `dim` is than a card's.
+pub fn shade(dim: f32) -> Color {
+    let [r, g, b, a] = SHADE
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .to_be_bytes();
+    shade_of(Color::from_rgba8(r, g, b, f32::from(a) / 255.0), dim)
+}
+
+/// [`shade`] in a theme's `dim` of `shade`, not the one shown.
+pub fn shade_of(shade: Color, dim: f32) -> Color {
+    Color {
+        a: (shade.a * dim / SHADE_ALPHA).min(1.0),
+        ..shade
+    }
+}
+
 /// A soft neon glow of `color` around a speaking ring or tile `size` px
 /// across: a shadow with no offset, wider and brighter as the intensity
 /// goes up, none at 0. It shows outside its shape; what's drawn over the
@@ -210,12 +244,10 @@ pub fn hover_bar_shadow() -> iced::Shadow {
     }
 }
 
-/// A list's scroll bar's inks: faint on a dark theme, darker on a light
-/// one, and plainer under the pointer.
+/// A list's scroll bar's inks, the theme's: at rest and under the pointer.
 pub fn scrollbar(theme: &Theme) -> crate::widgets::Scroller {
-    if theme.dark {
-        crate::widgets::Scroller::DARK
-    } else {
-        crate::widgets::Scroller::LIGHT
+    crate::widgets::Scroller {
+        rest: theme.scrollbar,
+        pointed: theme.scrollbar_hover,
     }
 }

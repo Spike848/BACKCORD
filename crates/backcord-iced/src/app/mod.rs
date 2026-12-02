@@ -263,6 +263,7 @@ impl App {
         let layout = crate::layout::Layout::open(client.root(), &crate::build().version);
         let themes = Themes::read(&layout);
         let theme = themes.shown();
+        backcord_iced_kit::style::set_shade(theme.dim);
         let (fitter, fitted) = crate::pictures::Fitter::new();
         let mut client = client;
         for action in layout.actions() {
@@ -661,7 +662,12 @@ impl App {
             }
             Message::Call(event) => crate::call::update(self, event),
             Message::Island(event) => crate::island::update(self, event),
-            Message::Backdrop(event) => crate::backdrop::update(self, event),
+            Message::Backdrop(event) => {
+                if let Some(settings) = self.win.settings.get_mut() {
+                    settings.backdrop_changed(&event);
+                }
+                crate::backdrop::update(self, event)
+            }
             Message::Settings(event) => self.settings_event(event),
             Message::Updates(event) => crate::updates::update(self, event),
             Message::Keybinds(count, told) => crate::keybinds::keybinds_told(self, count, told),

@@ -71,7 +71,6 @@ macro_rules! from_palette {
         pub fn theme(id: &str, theme: &palette::Theme) -> Theme {
             let mut shown = Theme::new(id, theme.dark);
             $(shown.$name = color(theme.$name);)*
-            shown.mention = color(theme.link);
             shown.worked_out()
         }
     };
@@ -170,13 +169,9 @@ mod tests {
         let [r, g, b, _] = dark.menu.into_rgba8();
         assert!(r > 0x08 && g > 0x08 && b > 0x08);
         assert_eq!(dark.danger_text, crate::style::hex(0xfa777c));
-        let light = theme(
-            "light",
-            &palette::Theme {
-                dark: false,
-                ..palette::BACKDOOR
-            },
-        );
+        let mut light = palette::BACKDOOR;
+        palette::set_dark(&mut light, false);
+        let light = theme("light", &light);
         assert_eq!(light.menu, light.raised);
         assert_eq!(light.danger_text, light.danger);
     }

@@ -3,8 +3,9 @@
 //! drawn in iced's overlay layer, over everything else, placed by the
 //! widget's own bounds on screen (above it or below it, as wide as it or at
 //! its own width, its left or right edge level with the widget's), and kept
-//! inside the window. While it's open it takes the pointer over it; a press
-//! outside both says so, for a popup that closes then, and goes no further.
+//! inside the window. While it's open it takes the pointer over it (but a
+//! passive one, to look at only); a press outside both says so, for a popup
+//! that closes then, and goes no further.
 
 use iced::{
     Element, Length, Point, Rectangle, Size, Theme, Vector,
@@ -47,6 +48,7 @@ pub struct Popover<'a, M> {
     gap: f32,
     right: bool,
     outside: Option<M>,
+    passive: bool,
 }
 
 impl<'a, M: Clone> Popover<'a, M> {
@@ -59,7 +61,15 @@ impl<'a, M: Clone> Popover<'a, M> {
             gap: 8.0,
             right: false,
             outside: None,
+            passive: false,
         }
+    }
+
+    /// A popup to look at only, such as a preview: it takes no event, so
+    /// what's under it can still be pointed at and pressed.
+    pub fn passive(mut self) -> Self {
+        self.passive = true;
+        self
     }
 
     pub fn width(mut self, width: Width) -> Self {
@@ -216,6 +226,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Popover<'_, M> {
                 gap: self.gap,
                 right: self.right,
                 outside: self.outside.clone(),
+                passive: self.passive,
             }))),
             _ => None,
         };
@@ -246,6 +257,7 @@ struct Open<'a, 'b, M> {
     gap: f32,
     right: bool,
     outside: Option<M>,
+    passive: bool,
 }
 
 impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Open<'_, '_, M> {
@@ -313,6 +325,9 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Open<'_, '_, M> {
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, M>,
     ) {
+        if self.passive {
+            return;
+        }
         let bounds = layout.bounds();
         if let iced::Event::Mouse(mouse::Event::ButtonPressed(_)) = event
             && let Some(outside) = &self.outside
@@ -342,6 +357,9 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Open<'_, '_, M> {
         cursor: mouse::Cursor,
         renderer: &Renderer,
     ) -> mouse::Interaction {
+        if self.passive {
+            return mouse::Interaction::None;
+        }
         let bounds = layout.bounds();
         self.popup
             .as_widget()

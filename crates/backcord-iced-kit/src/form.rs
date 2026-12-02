@@ -767,9 +767,9 @@ pub fn colour_card<'a, M: Clone + 'a>(
     )
 }
 
-/// A colour in an editor: a swatch, its name (with "Not a colour" under it
-/// while its text isn't one), and its hex in a field tinted red while it's
-/// wrong. A left click on the swatch sends `pick`'s first message; its
+/// A colour in an editor: a swatch, its name and `about`, a line on what
+/// it colours (none when empty; "Not a colour" in its place while its text
+/// isn't one), and its hex in a field tinted red while it's wrong. A left click on the swatch sends `pick`'s first message; its
 /// card ([`colour_card`]), while it's `Some`, opens under the swatch, and
 /// a click outside it sends the second.
 #[allow(
@@ -779,6 +779,7 @@ pub fn colour_card<'a, M: Clone + 'a>(
 pub fn colour_row<'a, M: Clone + 'a>(
     theme: &Theme,
     name: &'a str,
+    about: &'a str,
     colour: Color,
     hex: &'a str,
     wrong: bool,
@@ -824,6 +825,8 @@ pub fn colour_row<'a, M: Clone + 'a>(
                 .size(12)
                 .color(theme.danger),
         );
+    } else if !about.is_empty() {
+        words = words.push(text(about).size(12).color(theme.muted));
     }
     let ground = if wrong {
         Color {
@@ -841,12 +844,12 @@ pub fn colour_row<'a, M: Clone + 'a>(
         .style(controls::field_style(theme, ground, true));
     row![
         swatch,
-        container(words).width(Length::Fill).clip(true),
+        container(words.spacing(2)).width(Length::Fill).clip(true),
         field
     ]
     .spacing(10)
     .align_y(Alignment::Center)
-    .height(46)
+    .padding([5, 0])
     .into()
 }
 
