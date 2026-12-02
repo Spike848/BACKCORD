@@ -23,6 +23,9 @@ const MOST: usize = 5;
 /// which picture it is; [`crate::service::Discord::download`] asks.
 const ICON: &str = "discord-app-icon:";
 
+/// An activity's flag that others may join its game.
+const JOIN: u64 = 1 << 1;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Playing,
@@ -93,8 +96,12 @@ pub struct Activity {
     pub emoji: Option<Box<str>>,
     /// Its Rich Presence buttons, at most two.
     pub buttons: Box<[Button]>,
-    /// The session showing it, by which Discord tells its buttons' links.
+    /// The session showing it, by which Discord tells its buttons' links
+    /// and its join secret.
     pub session_id: Option<Box<str>>,
+    /// Its `flags` have JOIN: others may join its game, so its card offers
+    /// Ask to Join.
+    pub joinable: bool,
 }
 
 impl Activity {
@@ -334,6 +341,7 @@ fn activity(activity: &Value) -> Option<Activity> {
         emoji,
         buttons: buttons(activity),
         session_id: text("session_id"),
+        joinable: activity["flags"].as_u64().unwrap_or_default() & JOIN != 0,
         application_id,
     })
 }

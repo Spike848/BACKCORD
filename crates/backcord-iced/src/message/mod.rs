@@ -30,6 +30,7 @@ use crate::{
 mod activity;
 pub mod attachments;
 mod embed;
+mod game_invite;
 pub mod hover_bar;
 mod invite;
 pub mod linked;
@@ -37,6 +38,7 @@ mod reaction_chips;
 
 pub use activity::ACTIVITY_CARD;
 pub use attachments::files;
+pub use game_invite::GAME_INVITE_CARD;
 pub use invite::INVITE_CARD;
 pub use linked::LINKED_CARD;
 pub use reaction_chips::{emoji_shortcode, reacts};
@@ -312,6 +314,9 @@ pub fn message_content<'a>(
     }
     if let Some(instance) = &message.activity {
         content = content.push(activity::activity_card(ctx, instance));
+    }
+    if let Some(invite) = &message.game_invite {
+        content = content.push(game_invite::game_invite_card(ctx, invite));
     }
     // A card for each invite the text links to, while Discord can say
     // what they invite to.

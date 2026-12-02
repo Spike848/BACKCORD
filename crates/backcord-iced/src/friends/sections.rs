@@ -370,6 +370,7 @@ mod tests {
                 emoji: None,
                 buttons: Box::new([]),
                 session_id: None,
+                joinable: false,
             }]),
             ..friend(id, name)
         }

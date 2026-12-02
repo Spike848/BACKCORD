@@ -1066,6 +1066,7 @@ mod tests {
                     emoji: None,
                     buttons: Box::default(),
                     session_id: None,
+                    joinable: false,
                 })
                 .collect(),
         }

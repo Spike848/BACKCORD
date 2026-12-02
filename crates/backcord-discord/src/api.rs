@@ -1003,13 +1003,14 @@ impl Api {
         serde_json::from_slice(&body).context("could not understand Discord's answer")
     }
 
-    /// Invites someone to the game this session plays, in a DM, as Discord's
-    /// client sends a Rich Presence invite: an `activity` of type 1 (JOIN)
-    /// naming this gateway session and the game's party.
-    #[cfg(any(target_os = "linux", windows))]
+    /// A Rich Presence invite in a DM, as Discord's client sends one: an
+    /// `activity` of `kind` 1 (JOIN), inviting to the game this session
+    /// plays, or 5 (JOIN_REQUEST), asking to be invited to the party the
+    /// other plays in; it names this gateway session and the party.
     pub(crate) async fn send_activity_invite(
         &self,
         channel: &str,
+        kind: u8,
         application: &str,
         session: &str,
         party: Option<&str>,
@@ -1019,7 +1020,7 @@ impl Api {
             "content": "",
             "tts": false,
             "application_id": application,
-            "activity": {"type": 1, "session_id": session, "party_id": party},
+            "activity": {"type": kind, "session_id": session, "party_id": party},
         });
         self.json(with_json(self.request(Method::POST, &path), &body))
             .await
@@ -1054,6 +1055,34 @@ impl Api {
         );
         let answer = self.json(self.request(Method::GET, &path)).await?;
         Ok(answer["button_urls"][at].as_str().map(str::to_owned))
+    }
+
+    /// The secret that joins `user`'s game, which their session `session`
+    /// plays as `application`, as a Rich Presence invite they sent in
+    /// `channel` as `message` lets: Get Activity Secret with the JOIN
+    /// action type (1).
+    pub(crate) async fn activity_secret(
+        &self,
+        user: &str,
+        session: &str,
+        application: &str,
+        channel: &str,
+        message: &str,
+    ) -> Result<String> {
+        let path = format!(
+            "/users/{}/sessions/{}/activities/{}/1?channel_id={}&message_id={}",
+            encode(user),
+            encode(session),
+            encode(application),
+            encode(channel),
+            encode(message)
+        );
+        let answer = self.json(self.request(Method::GET, &path)).await?;
+        answer["secret"]
+            .as_str()
+            .filter(|secret| !secret.is_empty())
+            .map(str::to_owned)
+            .context("Discord gave no secret")
     }
 
     /// The images an application uploaded, by name, for its Rich Presence.

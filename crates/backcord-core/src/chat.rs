@@ -2895,6 +2895,35 @@ pub struct ChatMessage {
     /// gives, which its card shows while it runs in the conversation
     /// ([`VoiceActivity::named`]).
     pub activity: Option<String>,
+    /// The Discord Rich Presence invite it carries, which its card shows.
+    pub game_invite: Option<Arc<GameInvite>>,
+}
+
+/// How joining a Rich Presence invite's game went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameJoin {
+    /// The game running here has its join secret.
+    Joined,
+    /// Its sender no longer plays it.
+    Ended,
+    /// No game of its application runs here, ready to be joined.
+    NotRunning,
+}
+
+/// A Discord message's Rich Presence invite, as its card shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameInvite {
+    /// Asking to be invited (type 5), rather than inviting (type 1).
+    pub request: bool,
+    /// Who sent it, and where: the Discord user, channel and message.
+    pub user: String,
+    pub channel: String,
+    pub message: String,
+    /// The game's application, and its name.
+    pub application: String,
+    pub name: String,
+    /// This account sent it.
+    pub own: bool,
 }
 
 /// A notice in place of a message, as Discord's client marks it: with an
@@ -3828,6 +3857,16 @@ pub enum DiscordCommand {
         session: String,
         application: String,
         at: usize,
+    },
+    /// Joins the game a Rich Presence invite is for;
+    /// [`Event::GameJoined`] follows.
+    JoinGame(Arc<GameInvite>),
+    /// Asks someone to be invited to their game's party;
+    /// [`Event::AskedToJoin`] follows when it failed.
+    AskToJoin {
+        user: String,
+        application: String,
+        party: Option<String>,
     },
     /// Downloads these pictures for the disk cache alone, decoding none and
     /// holding none in memory: what a start prefetches so that the picker's
@@ -6776,6 +6815,13 @@ pub enum Event {
     ActivityFeedDue,
     /// The link [`DiscordCommand::ActivityButton`] asked for.
     ActivityButton(String),
+    /// How joining an invite's game went, by the invite's message.
+    GameJoined {
+        invite: Arc<GameInvite>,
+        result: Result<GameJoin, String>,
+    },
+    /// Asking to join didn't go.
+    AskedToJoin(String),
     /// The answer to [`DiscordCommand::ActivityPeople`].
     ActivityPeople {
         room: String,

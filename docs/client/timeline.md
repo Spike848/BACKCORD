@@ -373,6 +373,11 @@ of a server out of reach says "Invite-Only Server" and no more. A Discord link t
 account can follow stays in the app, as the core's `discord_route` reads
 it: an invite opens its Join dialog (and shows a card under its message,
 `message/invite.rs`; see [invite cards](../discord/servers.md#invite-cards)),
+a Rich Presence invite shows Discord's card under its message
+(`message/game_invite.rs`): "Game Invitation", the game's icon and name,
+and Join, which says Joined once the game took it, disabled on one's own;
+one asking to be invited says "Ask to Join" and has no button (see [Rich
+Presence invites](../discord/people.md#rich-presence-invites-in-chat)),
 a message link shows the linked message's card under its message
 (`message/linked.rs`, laid out once in `Timeline::linked`; see [message
 link cards](../discord/messages.md#message-link-cards)),

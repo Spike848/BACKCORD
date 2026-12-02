@@ -2302,6 +2302,7 @@ impl OpenChannel {
             voice: chat_voice(message),
             notice: chat_notice(message),
             activity: message.activity_instance.clone(),
+            game_invite: super::render::game_invite(message, own),
         }
     }
 

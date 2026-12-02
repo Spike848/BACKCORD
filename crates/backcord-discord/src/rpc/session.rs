@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, ensure};
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 use super::{
     Assets, Incoming, KEPT_IMAGES, Shared, Transport, WAIT, asset_lookup, external_lookup,
@@ -84,6 +84,9 @@ pub(super) struct Session {
     /// The call as last told, to tell only what changed.
     seen: voice::Seen,
     live: Option<broadcast::Receiver<Live>>,
+    /// The join secrets of invites accepted in the window, while subscribed
+    /// to ACTIVITY_JOIN.
+    joins: Option<mpsc::UnboundedReceiver<String>>,
     /// An authorization waiting for the person, with its command's nonce.
     authorizing: Option<(Value, Answer)>,
 }
@@ -110,6 +113,7 @@ impl Session {
             subscribed: Vec::new(),
             seen: voice::Seen::default(),
             live: None,
+            joins: None,
             authorizing: None,
         }
     }
@@ -155,6 +159,9 @@ impl Session {
                     self.voice_events(&snapshots, &voice)
                 }
                 event = next_live(&mut self.live) => self.join_request(&event).into_iter().collect(),
+                Some(secret) = next_join(&mut self.joins) => vec![
+                    json!({"cmd":"DISPATCH","evt":"ACTIVITY_JOIN","nonce":null,"data":{"secret":secret}}),
+                ],
                 (nonce, answer) = answered(&mut self.authorizing) => {
                     self.authorizing = None;
                     vec![match answer {
@@ -529,6 +536,19 @@ impl Session {
         } else if !wants_requests {
             self.live = None;
         }
+        // A game that wants to be joined gets the secrets of its invites
+        // accepted in the window.
+        let wants_joins = self
+            .subscribed
+            .iter()
+            .any(|(event, _)| event == "ACTIVITY_JOIN");
+        match &self.client {
+            Some(client) if wants_joins && self.joins.is_none() => {
+                self.joins = Some(self.context.bridge.joiner(client));
+            }
+            _ if !wants_joins => self.joins = None,
+            _ => {}
+        }
         Ok(json!({"evt": event}))
     }
 
@@ -626,7 +646,7 @@ impl Session {
         let client = self.client.as_deref().unwrap_or_default();
         tokio::time::timeout(WAIT, async {
             let channel = api.open_dm(user).await?;
-            api.send_activity_invite(&channel, client, &session, self.party.as_deref())
+            api.send_activity_invite(&channel, 1, client, &session, self.party.as_deref())
                 .await
         })
         .await
@@ -663,6 +683,15 @@ async fn next_live(live: &mut Option<broadcast::Receiver<Live>>) -> Live {
             Err(broadcast::error::RecvError::Lagged(_)) => {}
             Err(broadcast::error::RecvError::Closed) => return std::future::pending().await,
         }
+    }
+}
+
+/// The next join secret for the client's game, while it wants them; none
+/// once the bridge is gone.
+async fn next_join(joins: &mut Option<mpsc::UnboundedReceiver<String>>) -> Option<String> {
+    match joins {
+        Some(receiver) => receiver.recv().await,
+        None => std::future::pending().await,
     }
 }
 

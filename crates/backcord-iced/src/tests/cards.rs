@@ -526,3 +526,54 @@ fn a_reply_to_someones_status_quotes_it_in_their_dm() {
         "> Out\n> for a walk\nEnjoy it"
     );
 }
+
+/// Someone's game that others may join offers Ask to Join on its card.
+#[test]
+fn a_joinable_game_offers_ask_to_join() {
+    let (app, _folder) = preview();
+    let playing = |joinable: bool| backcord_core::chat::Activity {
+        kind: backcord_core::chat::ActivityKind::Playing,
+        name: "Factorio".into(),
+        details: None,
+        state: None,
+        party: None,
+        party_id: Some("party".into()),
+        application_id: Some("1400000000000000900".into()),
+        buttons: Default::default(),
+        session_id: Some("session".into()),
+        joinable,
+        start: None,
+        end: None,
+        large_image: None,
+        large_text: None,
+        small_image: None,
+        small_text: None,
+        url: None,
+        link: None,
+        emoji: None,
+    };
+    let ctx = app.ctx();
+    let theme = ctx.look.theme;
+    let inks = crate::profile::look::Inks::new(theme, None, theme.panel);
+    for (joinable, menu) in [
+        (true, Some(false)),
+        (false, Some(false)),
+        (true, Some(true)),
+    ] {
+        let look = crate::profile::look::ActivityLook {
+            user: "2".into(),
+            ..crate::profile::look::activity_look(&playing(joinable))
+        };
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            app.window,
+            crate::profile::activity::activity_card_view(ctx, &look, &inks, menu),
+        );
+        assert!(ui.find("Factorio").is_ok());
+        assert_eq!(
+            ui.find("Ask to Join").is_ok(),
+            joinable && menu == Some(false),
+            "joinable: {joinable}, own: {menu:?}"
+        );
+    }
+}

@@ -1624,6 +1624,10 @@ type Message = {
    *  the interaction, the command's name, type and application, and what a
    *  context-menu command ran on, sent as `interaction_metadata`. */
   interaction?: { id: string; name: string; application: string; type?: number; targetUser?: string; targetMessage?: string };
+  /** A Rich Presence invite: its action type (1 join, 5 asking to join),
+   *  the game's application and its party, sent as `activity` and
+   *  `application`. */
+  activity?: { type: number; application: string; party?: string };
 };
 const messages = new Map<string, Message[]>([
   [GENERAL, []],
@@ -1721,6 +1725,12 @@ function wireMessage(message: Message, origin: string, nested = false): Record<s
     wire.interaction = { id: message.interaction.id, type: 2, name: message.interaction.name, user: wireUser(users.alice) };
   }
   if (message.stickers) wire.sticker_items = message.stickers;
+  if (message.activity) {
+    const { type, application, party } = message.activity;
+    wire.activity = party ? { type, party_id: party } : { type };
+    const known = applications[application] ?? { id: application, name: "Fixture Game", icon: null };
+    wire.application = { id: known.id, name: known.name, icon: known.icon, description: "" };
+  }
   // Soundmoji, `<sound:GUILD:SOUND>` (GUILD 0 for Discord's own): the
   // sounds the text plays, as soundboard_sounds.
   const sounds = [...message.content.matchAll(/<sound:\d+:(\d+)>/g)]
@@ -3621,7 +3631,9 @@ const presences: Record<string, { status: string; activities: unknown[]; client_
   [users.alice.id]: { status: "online", activities: [] },
   [users.bob.id]: {
     status: "dnd",
-    activities: [{ type: 0, name: "Factorio", application_id: FACTORIO, timestamps: { start: fakeStarted - 42 * 60_000 } }],
+    // A game others may join (flags JOIN), from her session bob-session.
+    activities: [{ type: 0, name: "Factorio", application_id: FACTORIO, timestamps: { start: fakeStarted - 42 * 60_000 },
+      session_id: "bob-session", party: { id: "bob-party" }, flags: 1 << 1 }],
   },
   [users.carol.id]: {
     status: "idle",
@@ -7086,6 +7098,17 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       user: wireUser(users.alice),
     });
   }
+  // Factorio, as Bob plays it, talks to RPC too.
+  if (req.method === "GET" && path === `/oauth2/applications/${FACTORIO}/rpc`) {
+    return json({ id: FACTORIO, name: "Factorio", rpc_origins: [] });
+  }
+  // Get Activity Secret: joining Bob's Factorio, for a Rich Presence invite
+  // named in the query.
+  if (req.method === "GET" && path === `/users/${users.bob.id}/sessions/bob-session/activities/${FACTORIO}/1`) {
+    const query = new URL(req.url).searchParams;
+    if (!query.get("channel_id") || !query.get("message_id")) return json({ message: "Unknown Activity", code: 10_000 }, 404);
+    return json({ secret: "bob-join-secret" });
+  }
   if (req.method === "GET" && path === "/oauth2/applications/123456789012345678/assets") {
     return json([{ id: "123456789012345679", name: "game_cover", type: 1 }]);
   }
@@ -8550,6 +8573,17 @@ async function api(req: Request, path: string, origin: string): Promise<Response
           stickers.push(sticker);
         }
       }
+      // A Rich Presence invite (type 1) or ask to join (type 5): the game's
+      // application and party, from this account's gateway session.
+      let activity: Message["activity"];
+      if (body.activity) {
+        const kind = Number(body.activity.type);
+        if (![1, 3, 5].includes(kind) || typeof body.activity.session_id !== "string"
+            || typeof body.application_id !== "string" || body.content) {
+          return json({ message: "Invalid Form Body", code: 50035 }, 400);
+        }
+        activity = { type: kind, application: body.application_id, party: body.activity.party_id ?? undefined };
+      }
       const reply = body.message_reference?.message_id;
       // A voice message, IS_VOICE_MESSAGE: its recording alone, named as
       // Discord's apps name it, with how long it plays and its waveform.
@@ -8571,6 +8605,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         files: attached,
         stickers,
         poll,
+        activity,
         ...(voiceMessage ? { flags: 1 << 13 } : {}),
       });
       // An env's favourite GIF comes with its embed, so a recording doesn't
@@ -11979,6 +12014,12 @@ const server = Bun.serve<SocketData>({
       else timeouts.delete(ALICE);
       changeMembers(() => memberUpdated(users.alice));
       return new Response(seconds > 0 ? `Alice is timed out for ${seconds} s\n` : "Alice's timeout ended\n");
+    }
+    // Bob invites Alice to join his Factorio, in their DM.
+    if (req.method === "POST" && path === "/_control/game-invite") {
+      const invite = post(DM_BOB, users.bob, "", Date.now(), { activity: { type: 1, application: FACTORIO, party: "bob-party" } });
+      dispatch("MESSAGE_CREATE", dispatched(invite, ""));
+      return new Response(`Bob invited Alice to play Factorio: ${invite.id}\n`);
     }
     if (req.method === "POST" && path === "/_control/rename-alice") {
       const nick = (await req.text()).trim();

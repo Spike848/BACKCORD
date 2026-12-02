@@ -40,6 +40,7 @@ mod event_calendar;
 mod explore;
 mod favorites;
 mod forum;
+mod game_invites;
 mod gifs;
 mod gift;
 mod header;
@@ -839,6 +840,9 @@ pub struct AppState {
     /// The link of an activity's button pressed, for the window to follow
     /// and take.
     pub activity_link: Option<String>,
+    /// The Rich Presence invites whose games were joined from here, by
+    /// their messages' ids: their cards say Joined.
+    pub joined_games: Vec<String>,
     /// Anti Group Call is on; see [`Action::AntiGroupCall`].
     pub anti_group_call: bool,
     /// The Discord user Follow follows into voice; see
@@ -3117,6 +3121,15 @@ pub enum Action {
         session: String,
         application: String,
         at: usize,
+    },
+    /// Join on a Rich Presence invite's card: its game, running here, gets
+    /// the invite's join secret.
+    JoinGame(Arc<crate::chat::GameInvite>),
+    /// Ask to Join on someone's joinable game: a request in their DM.
+    AskToJoin {
+        user: String,
+        application: String,
+        party: Option<String>,
     },
     /// Anti Group Call: a Discord group DM's calls don't ring, and a call
     /// going on in one leaves it, and the group with it, silently.
@@ -5691,6 +5704,22 @@ impl Application {
                     at,
                 },
             ))],
+            Action::JoinGame(invite) => {
+                vec![Effect::Backend(Command::Discord(DiscordCommand::JoinGame(
+                    invite,
+                )))]
+            }
+            Action::AskToJoin {
+                user,
+                application,
+                party,
+            } => vec![Effect::Backend(Command::Discord(
+                DiscordCommand::AskToJoin {
+                    user,
+                    application,
+                    party,
+                },
+            ))],
             Action::AutoVoiceStatus(status) => {
                 self.state.auto_voice_status = status.and_then(AutoVoiceStatus::tidy);
                 self.status_sets.clear();
@@ -6073,6 +6102,10 @@ impl Application {
             Event::ActivityFeed(entries) => return self.show_activity_feed(entries),
             Event::ActivityFeedDue => return self.activity_feed_due(),
             Event::ActivityButton(url) => self.state.activity_link = Some(url),
+            Event::GameJoined { invite, result } => self.game_joined(&invite, result),
+            Event::AskedToJoin(error) => {
+                self.state.notice = Some(format!("Couldn't ask to join: {error}"));
+            }
             Event::ActivityPeople { room, people } => self.show_activity_people(room, people),
             Event::KeptProfile { user, profile } => return self.show_kept_profile(user, profile),
             Event::ProfileColours {

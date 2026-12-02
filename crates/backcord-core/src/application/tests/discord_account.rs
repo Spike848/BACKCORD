@@ -680,3 +680,40 @@ fn soundmoji_play_at_their_volume_and_a_calls_sound_becomes_the_entrance_sound()
         }))] if id == "9" && guild == "10"
     ));
 }
+
+/// Join on a Rich Presence invite asks the backend; its card then says
+/// Joined, or a notice says why it couldn't, in Discord's words.
+#[test]
+fn joining_a_game_invite_says_how_it_went() {
+    use crate::chat::{GameInvite, GameJoin};
+    let mut app = connected();
+    let invite = Arc::new(GameInvite {
+        request: false,
+        user: "2".into(),
+        channel: "3".into(),
+        message: "4".into(),
+        application: "9".into(),
+        name: "Factorio".into(),
+        own: false,
+    });
+    assert!(matches!(
+        app.dispatch(Action::JoinGame(invite.clone())).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::JoinGame(asked)))] if *asked == invite
+    ));
+    let mut went = |result| {
+        app.apply(Event::GameJoined {
+            invite: invite.clone(),
+            result,
+        });
+        (app.state.notice.take(), app.state.joined_games.clone())
+    };
+    assert_eq!(
+        went(Ok(GameJoin::NotRunning)),
+        (Some("Factorio is not detected".into()), Vec::new())
+    );
+    assert_eq!(
+        went(Ok(GameJoin::Ended)),
+        (Some("Game has ended.".into()), Vec::new())
+    );
+    assert_eq!(went(Ok(GameJoin::Joined)), (None, vec!["4".to_owned()]));
+}

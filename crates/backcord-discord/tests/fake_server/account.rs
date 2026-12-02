@@ -216,26 +216,22 @@ async fn plays_through_rpc(discord: &Discord, server: &str, directory: &std::pat
                 .is_some_and(|a| a.len() == 1 && a[0]["type"] == 4)
         })
         .await;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-        while directory.join("discord-ipc-0").exists() {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "disabled RPC must release its socket"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let mut byte = [0];
-        assert_eq!(
-            timeout(Duration::from_secs(5), disabled_client.read(&mut byte))
-                .await
-                .unwrap()
-                .unwrap(),
-            0
-        );
+        // RPC stays for links and invites while the game isn't shared; what
+        // a game says waits for sharing.
+        assert!(directory.join("discord-ipc-0").exists());
+        send(&mut disabled_client, 1, json!({"cmd":"SET_ACTIVITY","nonce":"hidden","args":{"pid":44,"activity":{"details":"While hidden"}}})).await;
+        assert!(receive(&mut disabled_client).await["evt"].is_null());
         snapshot_where(discord, |snapshot| {
             !snapshot.show_game && snapshot.playing.is_none()
         })
         .await;
+        assert_eq!(
+            control(server, "GET", "/_control/presence", "")
+                .matches("While hidden")
+                .count(),
+            0
+        );
+        drop(disabled_client);
         discord.set_show_game(true).await.unwrap();
         presence_where(server, |p| {
             p["activities"]
@@ -1392,6 +1388,19 @@ async fn opens_links_and_authorizes_apps_over_websocket_rpc() {
     .await;
     assert_eq!(refused["evt"], "ERROR");
 
+    // With Settings' switch off, discord.com's pages are turned away as any
+    // page without an application is.
+    backcord_discord::own_activity::allow_discord_pages(false);
+    let mut kept_out = open("v=1&encoding=json", "https://discord.com").await;
+    let closed = timeout(Duration::from_secs(20), kept_out.next())
+        .await
+        .unwrap();
+    backcord_discord::own_activity::allow_discord_pages(true);
+    match closed {
+        Some(Ok(Message::Close(Some(frame)))) => assert_eq!(u16::from(frame.code), 4000),
+        other => panic!("expected INVALID_CLIENTID, got {other:?}"),
+    }
+
     // A page the application doesn't name is closed with INVALID_ORIGIN.
     let mut stranger = open("v=1&client_id=123456789012345678", "https://evil.example").await;
     match timeout(Duration::from_secs(20), stranger.next())
@@ -1481,4 +1490,115 @@ async fn opens_links_and_authorizes_apps_over_websocket_rpc() {
     let authorized = receive(&mut app).await.unwrap();
     assert_eq!(authorized["nonce"], "9");
     assert_eq!(authorized["data"]["code"], "the-code");
+}
+
+/// Rich Presence invites both ways: Join on Bob's invite hands its join
+/// secret to Factorio running here, subscribed to ACTIVITY_JOIN, and Ask to
+/// Join on Bob's joinable Factorio asks him in their DM.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn joins_game_invites_and_asks_to_join() {
+    use backcord_discord::{message::ActivityInvite, service::GameJoin};
+    use serde_json::{Value, json};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::UnixStream,
+    };
+    const BOB: &str = "1400000000000000002";
+    const CAROL: &str = "1400000000000000003";
+    const FACTORIO: &str = "1400000000000000900";
+
+    async fn send(stream: &mut UnixStream, opcode: u32, value: Value) {
+        let payload = serde_json::to_vec(&value).unwrap();
+        stream.write_u32_le(opcode).await.unwrap();
+        stream.write_u32_le(payload.len() as u32).await.unwrap();
+        stream.write_all(&payload).await.unwrap();
+    }
+    async fn receive(stream: &mut UnixStream) -> Value {
+        timeout(Duration::from_secs(20), async {
+            assert_eq!(stream.read_u32_le().await.unwrap(), 1);
+            let size = stream.read_u32_le().await.unwrap();
+            let mut payload = vec![0; size as usize];
+            stream.read_exact(&mut payload).await.unwrap();
+            serde_json::from_slice(&payload).unwrap()
+        })
+        .await
+        .unwrap()
+    }
+
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        ..
+    } = Fixture::start_with_games("joins_game_invites_and_asks_to_join").await;
+    let directory = std::path::PathBuf::from(std::env::var_os("BACKCORD_DISCORD_RPC_DIR").unwrap());
+    // Bob's presence says others may join his Factorio, in his party.
+    let factorio = timeout(WAIT, async {
+        loop {
+            let found = backcord_discord::sightings::of(BOB).and_then(|(_, activities)| {
+                activities
+                    .iter()
+                    .find(|activity| activity.joinable)
+                    .cloned()
+            });
+            if let Some(found) = found {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("Bob's game");
+    assert_eq!(factorio.party_id.as_deref(), Some("bob-party"));
+
+    let mut live = discord.live();
+    control(server, "POST", "/_control/game-invite", "");
+    let invite = live_where(&mut live, |event| match event {
+        Live::Created(message) if message.invite.is_some() => Some(message),
+        _ => None,
+    })
+    .await;
+    assert_eq!(invite.invite, Some(ActivityInvite::Join("Factorio".into())));
+    assert_eq!(invite.application_id.as_deref(), Some(FACTORIO));
+    assert_eq!(invite.party_id.as_deref(), Some("bob-party"));
+    let join = |user| discord.join_game(user, &invite.channel_id, &invite.id, FACTORIO);
+    // Nothing here plays Factorio yet.
+    assert_eq!(join(BOB).await.unwrap(), GameJoin::NotRunning);
+
+    let mut game = UnixStream::connect(directory.join("discord-ipc-0"))
+        .await
+        .unwrap();
+    send(&mut game, 0, json!({"v":1,"client_id":FACTORIO})).await;
+    assert_eq!(receive(&mut game).await["evt"], "READY");
+    send(
+        &mut game,
+        1,
+        json!({"cmd":"SUBSCRIBE","evt":"ACTIVITY_JOIN","nonce":"join","args":{}}),
+    )
+    .await;
+    assert_eq!(receive(&mut game).await["data"]["evt"], "ACTIVITY_JOIN");
+    assert_eq!(join(BOB).await.unwrap(), GameJoin::Joined);
+    let joined = receive(&mut game).await;
+    assert_eq!(joined["evt"], "ACTIVITY_JOIN");
+    assert_eq!(joined["data"]["secret"], "bob-join-secret");
+    // Carol plays no Factorio: an invite of hers has ended.
+    assert_eq!(join(CAROL).await.unwrap(), GameJoin::Ended);
+
+    // Ask to Join: a request of type 5 in Bob's DM, for his party.
+    discord
+        .ask_to_join(BOB, FACTORIO, Some("bob-party"))
+        .await
+        .unwrap();
+    let asked = live_where(&mut live, |event| match event {
+        Live::Created(message) if message.activity == Some(5) => Some(message),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        asked.invite,
+        Some(ActivityInvite::JoinRequest("Factorio".into()))
+    );
+    assert_eq!(asked.party_id.as_deref(), Some("bob-party"));
 }

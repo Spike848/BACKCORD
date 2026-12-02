@@ -79,6 +79,16 @@ pub fn valid_proxy(address: &str) -> bool {
     }
 }
 
+/// Lets discord.com's pages open their links here through the local RPC
+/// server, or no longer: Settings' "Allow discord.com to open links in
+/// BACKCORD".
+pub fn allow_discord_pages(on: bool) {
+    #[cfg(feature = "discord")]
+    backcord_discord::own_activity::allow_discord_pages(on);
+    #[cfg(not(feature = "discord"))]
+    let _ = on;
+}
+
 pub fn set_custom_games(games: &[(String, String)]) {
     #[cfg(feature = "discord")]
     backcord_discord::game_detection::custom_games::set(

@@ -242,6 +242,52 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::JoinGame(invite)) = command {
+        if let Ok(discord) = discord {
+            let (discord, events) = (discord.clone(), events.clone());
+            tokio::spawn(async move {
+                let result = discord
+                    .join_game(
+                        &invite.user,
+                        &invite.channel,
+                        &invite.message,
+                        &invite.application,
+                    )
+                    .await
+                    .map(|joined| match joined {
+                        backcord_discord::service::GameJoin::Joined => {
+                            crate::chat::GameJoin::Joined
+                        }
+                        backcord_discord::service::GameJoin::Ended => crate::chat::GameJoin::Ended,
+                        backcord_discord::service::GameJoin::NotRunning => {
+                            crate::chat::GameJoin::NotRunning
+                        }
+                    })
+                    .map_err(|error| error.to_string());
+                let _ = events.send(Event::GameJoined { invite, result });
+            });
+        }
+        return None;
+    }
+    if let Command::Discord(DiscordCommand::AskToJoin {
+        user,
+        application,
+        party,
+    }) = command
+    {
+        if let Ok(discord) = discord {
+            let (discord, events) = (discord.clone(), events.clone());
+            tokio::spawn(async move {
+                if let Err(error) = discord
+                    .ask_to_join(&user, &application, party.as_deref())
+                    .await
+                {
+                    let _ = events.send(Event::AskedToJoin(error.to_string()));
+                }
+            });
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::ActivityPeople { room, users }) = command {
         if let (Ok(discord), Some((guild, channel))) = (discord, discord::parse_room(&room)) {
             let (discord, events) = (discord.clone(), events.clone());

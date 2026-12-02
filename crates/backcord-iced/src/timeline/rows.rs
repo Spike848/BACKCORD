@@ -433,6 +433,9 @@ pub fn row_height(message: &ChatMessage, look: &RowLook, width: f32, edge: f32) 
     if message.activity.is_some() {
         content += crate::message::ACTIVITY_CARD + 7.0;
     }
+    if message.game_invite.is_some() {
+        content += crate::message::GAME_INVITE_CARD + 7.0;
+    }
     content += message
         .cards
         .iter()

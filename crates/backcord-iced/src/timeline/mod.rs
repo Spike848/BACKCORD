@@ -381,6 +381,8 @@ pub enum Event {
     PublishBump(Option<String>),
     /// The button on a message's card for the invite with this code.
     JoinInvite(String),
+    /// Join on a Rich Presence invite's card.
+    JoinGame(Arc<backcord_core::chat::GameInvite>),
     /// Ctrl and a click on a message, by its item: picked with the others,
     /// or let go of.
     PickRow(Arc<str>),
@@ -536,6 +538,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::JoinInvite(code) => {
             app.client.dispatch(Action::JoinFromInviteCard(code));
+            app.sync()
+        }
+        Event::JoinGame(invite) => {
+            app.client.dispatch(Action::JoinGame(invite));
             app.sync()
         }
         Event::OpenPerson(user) => {

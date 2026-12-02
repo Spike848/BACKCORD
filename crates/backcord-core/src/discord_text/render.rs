@@ -80,6 +80,26 @@ pub(super) fn notification(
     }
 }
 
+/// The Rich Presence invite a message carries, for its card: one to join a
+/// game, or asking to be invited to one, with the game it names.
+pub(super) fn game_invite(message: &Message, own: bool) -> Option<Arc<crate::chat::GameInvite>> {
+    use backcord_discord::message::ActivityInvite;
+    let (request, name) = match message.invite.as_ref()? {
+        ActivityInvite::Join(name) => (false, name),
+        ActivityInvite::JoinRequest(name) => (true, name),
+        _ => return None,
+    };
+    Some(Arc::new(crate::chat::GameInvite {
+        request,
+        user: message.author_id.clone(),
+        channel: message.channel_id.clone(),
+        message: message.id.clone(),
+        application: message.application_id.clone()?,
+        name: name.clone(),
+        own,
+    }))
+}
+
 /// An activity invite's notification, in Discord's words for where it
 /// came: a DM, a group DM or a server's channel.
 fn invite_text(
@@ -194,6 +214,10 @@ pub(super) fn found(
         voice: chat_voice(message),
         notice: chat_notice(message),
         activity: message.activity_instance.clone(),
+        game_invite: game_invite(
+            message,
+            discord.snapshots().borrow().user_id.as_deref() == Some(message.author_id.as_str()),
+        ),
         used: used_command(discord, guild, server, message),
         ..Default::default()
     }
@@ -1075,6 +1099,36 @@ pub(super) fn sent_id(item: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Rich Presence invite's card names its game and who sent it where;
+    /// a message without one has none.
+    #[test]
+    fn a_rich_presence_invite_becomes_its_card() {
+        use backcord_discord::message::ActivityInvite;
+        let mut message = Message {
+            id: "4".into(),
+            channel_id: "3".into(),
+            author_id: "2".into(),
+            application_id: Some("9".into()),
+            invite: Some(ActivityInvite::JoinRequest("Factorio".into())),
+            ..Message::default()
+        };
+        let invite = game_invite(&message, false).expect("a card");
+        assert_eq!(
+            *invite,
+            crate::chat::GameInvite {
+                request: true,
+                user: "2".into(),
+                channel: "3".into(),
+                message: "4".into(),
+                application: "9".into(),
+                name: "Factorio".into(),
+                own: false,
+            }
+        );
+        message.invite = Some(ActivityInvite::Listen);
+        assert!(game_invite(&message, false).is_none());
+    }
 
     /// Discord serves an animated emoji as a GIF and a still one as a PNG, so
     /// the address is what gives BACKCORD an animation to draw at all.

@@ -690,6 +690,17 @@ pub struct RpcVoice {
     pub speaking: Vec<String>,
 }
 
+/// How joining a game from a Rich Presence invite went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameJoin {
+    /// The game has its join secret.
+    Joined,
+    /// Its sender no longer plays it.
+    Ended,
+    /// No game of its application runs here, subscribed to ACTIVITY_JOIN.
+    NotRunning,
+}
+
 /// Between the local RPC server and the window: its asks, their answers,
 /// and the call's state.
 pub(crate) struct RpcBridge {
@@ -698,6 +709,9 @@ pub(crate) struct RpcBridge {
     answers: Mutex<HashMap<u64, oneshot::Sender<Result<String, String>>>>,
     next: std::sync::atomic::AtomicU64,
     pub(crate) voice: watch::Sender<RpcVoice>,
+    /// The games subscribed to ACTIVITY_JOIN, by application, latest last:
+    /// where a Rich Presence invite's join secret goes.
+    joiners: Mutex<Vec<(String, mpsc::UnboundedSender<String>)>>,
 }
 
 impl RpcBridge {
@@ -726,6 +740,35 @@ impl RpcBridge {
         }
         self.ask(RpcAsk::Authorize { id, query });
         Some(answer)
+    }
+
+    /// Where the join secrets for `application`'s game come, while the
+    /// receiver is kept.
+    pub(crate) fn joiner(&self, application: &str) -> mpsc::UnboundedReceiver<String> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let mut joiners = self.joiners.lock().unwrap_or_else(|p| p.into_inner());
+        joiners.retain(|(_, sender)| !sender.is_closed());
+        joiners.push((application.to_owned(), sender));
+        receiver
+    }
+
+    /// Whether a game of `application`'s waits for join secrets.
+    pub(crate) fn joinable(&self, application: &str) -> bool {
+        let joiners = self.joiners.lock().unwrap_or_else(|p| p.into_inner());
+        joiners
+            .iter()
+            .any(|(id, sender)| id == application && !sender.is_closed())
+    }
+
+    /// Hands a join secret to the game of `application`'s that subscribed
+    /// last; whether one took it.
+    pub(crate) fn join(&self, application: &str, secret: String) -> bool {
+        let joiners = self.joiners.lock().unwrap_or_else(|p| p.into_inner());
+        joiners
+            .iter()
+            .rev()
+            .filter(|(id, _)| id == application)
+            .any(|(_, sender)| sender.send(secret.clone()).is_ok())
     }
 
     /// Gateway events from now on.
@@ -1544,6 +1587,7 @@ impl Discord {
             answers: Mutex::default(),
             next: std::sync::atomic::AtomicU64::new(1),
             voice: watch::Sender::default(),
+            joiners: Mutex::default(),
         });
         let activity = crate::own_activity::start(api.clone(), watcher.clone(), shown, rpc.clone());
         // Nothing is known of a linked Spotify until READY.
@@ -5822,6 +5866,57 @@ impl Discord {
             .activity_button(user, session, application, at)
             .await?;
         Ok(url.filter(|url| url.starts_with("https://") || url.starts_with("http://")))
+    }
+
+    /// Joins the game `user` invited this account to in `channel`'s
+    /// `message`, as Discord's client does: the session showing their
+    /// game, as their presence says, gives the invite's join secret (Get
+    /// Activity Secret), which goes over RPC to this computer's game,
+    /// subscribed to ACTIVITY_JOIN.
+    pub async fn join_game(
+        &self,
+        user: &str,
+        channel: &str,
+        message: &str,
+        application: &str,
+    ) -> Result<GameJoin> {
+        let session = crate::sightings::of(user).and_then(|(_, activities)| {
+            activities
+                .iter()
+                .find(|activity| activity.application_id.as_deref() == Some(application))
+                .and_then(|activity| activity.session_id.as_deref().map(str::to_owned))
+        });
+        let Some(session) = session else {
+            return Ok(GameJoin::Ended);
+        };
+        if !self.rpc.joinable(application) {
+            return Ok(GameJoin::NotRunning);
+        }
+        let secret = self
+            .api
+            .activity_secret(user, &session, application, channel, message)
+            .await?;
+        Ok(if self.rpc.join(application, secret) {
+            GameJoin::Joined
+        } else {
+            GameJoin::NotRunning
+        })
+    }
+
+    /// Asks `user` to be invited to the party `party` of `application`'s
+    /// game they play, as Discord's Ask to Join does: a Rich Presence invite
+    /// of type 5 (JOIN_REQUEST) in their DM, naming this gateway session.
+    pub async fn ask_to_join(
+        &self,
+        user: &str,
+        application: &str,
+        party: Option<&str>,
+    ) -> Result<()> {
+        let session = self.session().await?;
+        let channel = self.api.open_dm(user).await?;
+        self.api
+            .send_activity_invite(&channel, 5, application, &session, party)
+            .await
     }
 
     pub async fn activity_people(

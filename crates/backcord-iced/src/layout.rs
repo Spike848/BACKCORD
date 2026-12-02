@@ -365,6 +365,9 @@ pub struct Prefs {
     pub gpu_rendering: Option<bool>,
     pub close_to_tray: Option<bool>,
     pub multiple_windows: bool,
+    /// Advanced: discord.com's pages may open their links here, through the
+    /// local RPC server (on unless turned off).
+    pub discord_pages: Option<bool>,
     /// Discord: channels this account can't see listed locked, reading
     /// marked on Discord, idle shown while away.
     pub show_hidden_channels: bool,

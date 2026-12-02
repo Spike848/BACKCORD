@@ -1172,6 +1172,7 @@ fn active_now_is_made_only_while_the_friends_screen_has_room_for_it() {
         application_id: Some("stardew".into()),
         buttons: Default::default(),
         session_id: None,
+        joinable: false,
         start: None,
         end: None,
         large_image: None,

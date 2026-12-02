@@ -1,6 +1,9 @@
 //! The game this account shares: the Custom Activity chosen, else what a
-//! game says over Rich Presence, or else the game detection finds. The account's `show_current_game` setting
-//! turns both on and off; the custom status stays apart from them.
+//! game says over Rich Presence, or else the game detection finds. The
+//! account's `show_current_game` setting turns them on and off; the custom
+//! status stays apart from them. The local RPC server runs either way, for
+//! discord.com's links and games' invites: only what its games say waits
+//! for sharing.
 
 use crate::{api::Api, service::Snapshot};
 use serde_json::Value;
@@ -8,6 +11,22 @@ use std::sync::Arc;
 use tokio::sync::watch;
 
 type Activity = Option<Arc<Value>>;
+
+/// Whether discord.com's pages may open their links here over the local
+/// RPC server's WebSocket, as Settings' "Allow discord.com to open links
+/// in BACKCORD" says: on unless turned off.
+static DISCORD_PAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Lets discord.com's pages open their links here, or no longer; pages
+/// already connected keep their connection.
+pub fn allow_discord_pages(on: bool) {
+    DISCORD_PAGES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether discord.com's pages may open their links here.
+pub fn discord_pages() -> bool {
+    DISCORD_PAGES.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The game the account shows it plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,8 +49,8 @@ impl Playing {
     }
 }
 
-/// Runs detection and Rich Presence while `shown` holds, and gives the
-/// activity they make, until the receiver goes.
+/// Runs the local RPC server, and detection while `shown` holds, and gives
+/// the activity they make while it holds, until the receiver goes.
 pub(crate) fn start(
     api: Arc<Api>,
     snapshots: watch::Receiver<Arc<Snapshot>>,
@@ -42,16 +61,16 @@ pub(crate) fn start(
     let _ = (snapshots, bridge);
     let (activity, receiver) = watch::channel(None);
     tokio::spawn(async move {
+        #[cfg(any(target_os = "linux", windows))]
+        let rpc = crate::rpc::start(api.clone(), snapshots, bridge);
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let (_rpc, rpc) = watch::channel(None);
         loop {
             if *shown.borrow_and_update() {
                 let detected = crate::game_detection::start(api.clone());
                 let custom = crate::custom_activity::start(api.clone());
-                #[cfg(any(target_os = "linux", windows))]
-                let rpc = crate::rpc::start(api.clone(), snapshots.clone(), bridge.clone());
-                #[cfg(not(any(target_os = "linux", windows)))]
-                let rpc = watch::channel(None).1;
                 tokio::select! {
-                    () = combine(custom, rpc, detected, activity.clone()) => return,
+                    () = combine(custom, rpc.clone(), detected, activity.clone()) => return,
                     () = hidden(&mut shown) => {}
                 }
                 activity.send_replace(None);

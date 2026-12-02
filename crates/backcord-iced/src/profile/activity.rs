@@ -214,6 +214,23 @@ pub fn activity_card_view<'a>(
         };
         card = card.push(card_button(ctx, label.as_str(), press));
     }
+    // Someone else's game they let others join: Ask to Join asks them, in
+    // their DM, as Discord's does.
+    if menu == Some(false)
+        && activity.joinable
+        && !activity.user.is_empty()
+        && let Some(application) = &activity.application
+    {
+        card = card.push(card_button(
+            ctx,
+            backcord_iced_kit::i18n::tr("Ask to Join"),
+            Some(Message::Profile(super::Event::AskToJoin {
+                user: activity.user.clone(),
+                application: application.clone(),
+                party: activity.party.clone(),
+            })),
+        ));
+    }
     card.into()
 }
 
