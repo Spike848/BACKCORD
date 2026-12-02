@@ -519,6 +519,10 @@ pub struct Snapshot {
     /// in [`Self::servers`], in the folder's order.
     #[serde(default)]
     pub folders: Vec<settings::Folder>,
+    /// The account's Favorites: channels and DMs from any server, and its
+    /// categories of them.
+    #[serde(default)]
+    pub favorites: Arc<crate::favorites::Favorites>,
     /// DMs and group DMs, the latest conversation first. Each DM, and each
     /// list of people below, is shared between snapshots while it stays the
     /// same.
@@ -985,6 +989,8 @@ enum Request {
     ShowGame(bool),
     /// The server list's order and folders, as this session set them.
     ServerList(Vec<settings::Folder>),
+    /// The Favorites, as this session set them.
+    Favorites(crate::favorites::Favorites),
     /// Nobody has used BACKCORD since then, in Unix milliseconds, or someone
     /// is using it again; and whether it may show idle.
     Inactive(Option<u64>, bool),
@@ -1260,6 +1266,8 @@ pub struct Discord {
     requests: mpsc::UnboundedSender<Request>,
     /// The server list last moved, on its way to the account's settings.
     server_lists: Arc<watch::Sender<Option<Vec<settings::Folder>>>>,
+    /// The Favorites last changed, on their way to the account's settings.
+    favorite_lists: Arc<watch::Sender<Option<crate::favorites::Favorites>>>,
     snapshots: watch::Receiver<Arc<Snapshot>>,
     live: broadcast::Sender<Live>,
     api: Arc<Api>,
@@ -1474,10 +1482,23 @@ impl Discord {
         ));
         let kept_commands = commands::Kept::watching(live.subscribe());
         let (server_lists, lists) = watch::channel(None);
-        tokio::spawn(write_server_lists(api.clone(), lists));
+        tokio::spawn(write_settings(
+            api.clone(),
+            lists,
+            |list: &Vec<settings::Folder>| settings::write_server_list(list),
+            "move a server",
+        ));
+        let (favorite_lists, lists) = watch::channel(None);
+        tokio::spawn(write_settings(
+            api.clone(),
+            lists,
+            crate::favorites::write,
+            "change the Favorites",
+        ));
         Ok(Self {
             requests,
             server_lists: Arc::new(server_lists),
+            favorite_lists: Arc::new(favorite_lists),
             snapshots: watcher,
             live,
             api,
@@ -4108,6 +4129,22 @@ impl Discord {
         std::future::ready(Ok(()))
     }
 
+    /// Sets the Favorites, in order, as Discord's Favorites server arranges
+    /// them: shown at once, then kept in the account's settings, everywhere
+    /// it's signed in, the rest of the Favorites' settings as they came.
+    /// Changes close together go to Discord as one, the last.
+    pub fn set_favorites(&self, items: Vec<crate::favorites::Favorite>) {
+        let favorites = crate::favorites::Favorites {
+            items,
+            rest: self.snapshots.borrow().favorites.rest.clone(),
+        };
+        if *self.snapshots.borrow().favorites == favorites {
+            return;
+        }
+        let _ = self.requests.send(Request::Favorites(favorites.clone()));
+        self.favorite_lists.send_replace(Some(favorites));
+    }
+
     /// Changes the settings' `status` with `change`, then has the session
     /// show `then` of them. As Discord's client does, the change starts from
     /// the settings Discord last sent, not from a request for them, and
@@ -6399,12 +6436,16 @@ fn overwrite_body(overwrite: &ready::Overwrite) -> Value {
     })
 }
 
-/// Each server list moved on the rail, put in the account's settings: the
-/// moves made close together as one, the last, and one Discord asks to wait
-/// for sent again after the wait, as whatever was moved last by then.
-async fn write_server_lists(
+/// Each server list moved on the rail, or the Favorites changed, put in
+/// the account's settings as `encode` writes them: the changes made close
+/// together as one, the last, and one Discord asks to wait for sent again
+/// after the wait, as whatever was changed last by then. `what` says in
+/// the log what didn't go.
+async fn write_settings<T: Clone>(
     api: Arc<Api>,
-    mut lists: watch::Receiver<Option<Vec<settings::Folder>>>,
+    mut lists: watch::Receiver<Option<T>>,
+    encode: fn(&T) -> String,
+    what: &'static str,
 ) {
     while lists.changed().await.is_ok() {
         tokio::time::sleep(std::time::Duration::from_millis(800)).await;
@@ -6413,18 +6454,11 @@ async fn write_server_lists(
             let Some(list) = lists.borrow_and_update().clone() else {
                 break;
             };
-            match api
-                .set_user_settings(&settings::write_server_list(&list))
-                .await
-            {
+            match api.set_user_settings(&encode(&list)).await {
                 Ok(_) => break,
                 Err(error) => {
                     tries += 1;
-                    tracing::warn!(
-                        error = format!("{error:#}"),
-                        tries,
-                        "could not move a server"
-                    );
+                    tracing::warn!(error = format!("{error:#}"), tries, "could not {what}");
                     if tries >= 4 {
                         break;
                     }

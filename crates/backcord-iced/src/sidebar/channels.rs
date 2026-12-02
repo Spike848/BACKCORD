@@ -244,8 +244,11 @@ impl<'a> super::View<'a> {
         // Where someone dragged from a voice channel would drop, or DMs
         // dragged would land: outlined in the drop line's green; a DM picked
         // with Ctrl, in the accent.
+        // DMs on the DM home, and any conversation in the Favorites.
+        let favorites =
+            self.cx.state.navigation == backcord_core::application::Navigation::Favorites;
         let dm_target = match row {
-            SideRow::Room(room) if room.direct => {
+            SideRow::Room(room) if room.direct || favorites => {
                 Some(crate::arrange::DmTarget::Room(room.id.clone()))
             }
             SideRow::DmFolder { id, .. } => Some(crate::arrange::DmTarget::Folder(id.clone())),

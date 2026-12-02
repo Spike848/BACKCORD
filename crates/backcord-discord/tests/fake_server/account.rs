@@ -1159,6 +1159,55 @@ async fn privacy_settings_are_kept_by_discord() {
     assert!(status_settings(server).custom.flatten().is_some());
 }
 
+/// The Favorites go to Alice's settings whole, show at once and come back
+/// with Discord's settings update; her status, in another field, stays as
+/// it was.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn favorites_are_kept_by_discord() {
+    use backcord_discord::favorites::{self, Favorite};
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        ..
+    } = Fixture::start("favorites_are_kept_by_discord").await;
+    snapshot_where(&discord, |snapshot| snapshot.status_settings.is_some()).await;
+    let items = vec![
+        Favorite {
+            id: "900".into(),
+            category: true,
+            nickname: "Games".into(),
+            ..Favorite::default()
+        },
+        Favorite {
+            id: "200".into(),
+            parent: Some("900".into()),
+            ..Favorite::default()
+        },
+        Favorite {
+            id: "201".into(),
+            ..Favorite::default()
+        },
+    ];
+    discord.set_favorites(items.clone());
+    snapshot_where(&discord, |snapshot| snapshot.favorites.items == items).await;
+    // Discord keeps them, after the moment changes close together wait.
+    let kept = || {
+        let answer: serde_json::Value =
+            serde_json::from_str(&control(server, "GET", "/_control/settings", "")).unwrap();
+        favorites::read(answer["settings"].as_str().unwrap()).map(|kept| kept.items)
+    };
+    for _ in 0..100 {
+        if kept().as_ref() == Some(&items) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(kept(), Some(items));
+    assert!(status_settings(server).custom.flatten().is_some());
+}
+
 /// Approve a Login: another device's QR code link gives its fingerprint,
 /// which Discord trades for a handshake token that approves the login
 /// (with a token that doesn't expire) or turns it down; an expired code's

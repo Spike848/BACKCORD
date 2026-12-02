@@ -250,6 +250,12 @@ pub fn side_header(app: &Application) -> SideHeader {
                 server_guide: state.discord_online && app.server_guide(id),
             }),
         Navigation::DirectMessages => SideHeader::default(),
+        // The Favorites' name, which opens their menu as a server's does.
+        Navigation::Favorites => SideHeader {
+            server: Some(backcord_core::application::FAVORITES.to_owned()),
+            name: backcord_iced_kit::i18n::tr("Favorites").to_owned(),
+            ..SideHeader::default()
+        },
     }
 }
 
@@ -358,7 +364,6 @@ pub fn sidebar(
     dark: bool,
     sets_status: Option<&str>,
 ) -> Vec<SideRow> {
-    let cosmetics = state.cosmetics;
     let direct = state.navigation == Navigation::DirectMessages;
     let query = filter.to_lowercase();
     // Who is in a voice channel of a server this account is in, as the DM
@@ -385,6 +390,12 @@ pub fn sidebar(
             *mentions += room.mentions;
         }
     }
+    let made = Made {
+        dark,
+        spots: &spots,
+        posts: &posts,
+        sets_status,
+    };
     let mut rows = Vec::new();
     if direct {
         if state.discord_linked && !state.preview {
@@ -420,7 +431,7 @@ pub fn sidebar(
     let mut in_folder: Option<&str> = None;
     let server = match &state.navigation {
         Navigation::Server(id) => state.servers.iter().find(|server| &server.id == id),
-        Navigation::DirectMessages => None,
+        Navigation::DirectMessages | Navigation::Favorites => None,
     };
     if server.is_some_and(|server| server.community) && state.discord_online {
         rows.push(SideRow::Browse {
@@ -550,127 +561,9 @@ pub fn sidebar(
         {
             continue;
         }
-        let status = if room.direct && room.network == Network::Discord {
-            if room.person.is_none() {
-                Status::words(backcord_iced_kit::i18n::t(format!(
-                    "{} members",
-                    room.members
-                )))
-            } else {
-                Status::of(room.activity.as_deref())
-            }
-        } else {
-            Status::default()
-        };
         rows.push(SideRow::Room(Box::new(Room {
-            id: room.id.clone(),
-            name: channel_name(&room.name),
-            icon: room_icon(room),
-            selected,
-            unread,
-            badge: count_badge(
-                room.mentions
-                    + posts
-                        .get(room.id.as_str())
-                        .filter(|_| room.forum)
-                        .map_or(0, |&(_, mentions)| mentions),
-            ),
-            posts: posts
-                .get(room.id.as_str())
-                .filter(|_| room.forum)
-                .map_or_else(String::new, |&(unread, _)| count_badge(unread)),
-            muted: room.muted && !room.voice,
-            locked: room.locked || room.join_locked,
-            voice: room.voice,
-            direct: room.direct,
-            avatar: room.avatar.clone(),
-            // Discord sends the presence of friends and of those sharing a
-            // server; anyone else in a one-to-one DM shows offline.
-            presence: if room.person.is_some() && room.network == Network::Discord {
-                room.presence.or(Some(Presence::Offline))
-            } else {
-                room.presence
-            },
-            status,
-            decoration: cosmetics
-                .decoration(room.decoration.as_deref())
-                .map(Arc::from),
-            nameplate: room
-                .nameplate
-                .as_ref()
-                .filter(|_| !state.hide_nameplates && room.direct)
-                .map(|plate| {
-                    let palette = plate.colors.map(|colors| colors[usize::from(!dark)]);
-                    (plate.picture.clone(), palette)
-                }),
-            style: room
-                .direct
-                .then(|| {
-                    crate::looks::name_look(
-                        cosmetics.style(room.style.as_deref()),
-                        &room.name,
-                        false,
-                        dark,
-                    )
-                })
-                .flatten(),
-            tag: cosmetics
-                .tag(room.tag.as_ref())
-                .map(|tag| (tag.text.clone(), tag.badge.clone())),
-            official: room.official,
-            wave: (room.direct && room.empty && !room.request)
-                .then(|| room.person.clone())
-                .flatten(),
-            voice_spot: room
-                .person
-                .as_deref()
-                .filter(|_| room.network == Network::Discord)
-                .and_then(|person| spots.get(person))
-                .map(|(room, channel, server)| {
-                    (
-                        (*room).to_owned(),
-                        (*channel).to_owned(),
-                        (*server).to_owned(),
-                    )
-                }),
-            call: room.direct && !room.people.is_empty(),
-            pinned: room.direct && state.pinned.contains(&room.id),
             folder: folder.map(|folder| folder.id.clone()),
-            thread: room.parent.is_some(),
-            thread_continues: false,
-            people: if room.voice && !room.direct {
-                room.people.clone()
-            } else {
-                Vec::new()
-            },
-            voice_limit: if room.voice && !room.direct {
-                room.voice_limit
-            } else {
-                0
-            },
-            voice_status: room
-                .voice_status
-                .clone()
-                .filter(|_| room.voice && !room.direct),
-            voice_status_emoji: if room.voice && !room.direct {
-                room.voice_status_emoji.clone()
-            } else {
-                Vec::new()
-            },
-            sets_status: sets_status == Some(room.id.as_str()),
-            activities: if room.voice && !room.direct {
-                room.voice_activities.clone()
-            } else {
-                Vec::new()
-            },
-            chat: !room.direct && room.voice_chat(),
-            close: (room.direct && room.network == Network::Discord).then_some(
-                if room.person.is_some() {
-                    backcord_iced_kit::i18n::tr("Close DM")
-                } else {
-                    backcord_iced_kit::i18n::tr("Leave Group")
-                },
-            ),
+            ..room_row(state, room, &made)
         })));
     }
     if !direct && query.is_empty() {
@@ -710,6 +603,152 @@ pub fn sidebar(
         rows.push(SideRow::Empty(empty));
     }
     rows
+}
+
+/// What a conversation's row is made with, besides the core's state: the
+/// theme's darkness, where DMs' people are in voice, forums' unread posts
+/// and their mentions, and the voice channel whose status this account
+/// may set from its row.
+pub(super) struct Made<'a> {
+    pub(super) dark: bool,
+    pub(super) spots: &'a HashMap<&'a str, (&'a str, &'a str, &'a str)>,
+    pub(super) posts: &'a HashMap<&'a str, (u64, u64)>,
+    pub(super) sets_status: Option<&'a str>,
+}
+
+/// A conversation's row, in no DM folder, as the lists show it.
+pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Room {
+    let Made {
+        dark,
+        spots,
+        posts,
+        sets_status,
+    } = *made;
+    let cosmetics = state.cosmetics;
+    let selected = state.selected.as_ref() == Some(&room.id);
+    let unread = room.unread > 0;
+    let status = if room.direct && room.network == Network::Discord {
+        if room.person.is_none() {
+            Status::words(backcord_iced_kit::i18n::t(format!(
+                "{} members",
+                room.members
+            )))
+        } else {
+            Status::of(room.activity.as_deref())
+        }
+    } else {
+        Status::default()
+    };
+    Room {
+        id: room.id.clone(),
+        name: channel_name(&room.name),
+        icon: room_icon(room),
+        selected,
+        unread,
+        badge: count_badge(
+            room.mentions
+                + posts
+                    .get(room.id.as_str())
+                    .filter(|_| room.forum)
+                    .map_or(0, |&(_, mentions)| mentions),
+        ),
+        posts: posts
+            .get(room.id.as_str())
+            .filter(|_| room.forum)
+            .map_or_else(String::new, |&(unread, _)| count_badge(unread)),
+        muted: room.muted && !room.voice,
+        locked: room.locked || room.join_locked,
+        voice: room.voice,
+        direct: room.direct,
+        avatar: room.avatar.clone(),
+        // Discord sends the presence of friends and of those sharing a
+        // server; anyone else in a one-to-one DM shows offline.
+        presence: if room.person.is_some() && room.network == Network::Discord {
+            room.presence.or(Some(Presence::Offline))
+        } else {
+            room.presence
+        },
+        status,
+        decoration: cosmetics
+            .decoration(room.decoration.as_deref())
+            .map(Arc::from),
+        nameplate: room
+            .nameplate
+            .as_ref()
+            .filter(|_| !state.hide_nameplates && room.direct)
+            .map(|plate| {
+                let palette = plate.colors.map(|colors| colors[usize::from(!dark)]);
+                (plate.picture.clone(), palette)
+            }),
+        style: room
+            .direct
+            .then(|| {
+                crate::looks::name_look(
+                    cosmetics.style(room.style.as_deref()),
+                    &room.name,
+                    false,
+                    dark,
+                )
+            })
+            .flatten(),
+        tag: cosmetics
+            .tag(room.tag.as_ref())
+            .map(|tag| (tag.text.clone(), tag.badge.clone())),
+        official: room.official,
+        wave: (room.direct && room.empty && !room.request)
+            .then(|| room.person.clone())
+            .flatten(),
+        voice_spot: room
+            .person
+            .as_deref()
+            .filter(|_| room.network == Network::Discord)
+            .and_then(|person| spots.get(person))
+            .map(|(room, channel, server)| {
+                (
+                    (*room).to_owned(),
+                    (*channel).to_owned(),
+                    (*server).to_owned(),
+                )
+            }),
+        call: room.direct && !room.people.is_empty(),
+        pinned: room.direct && state.pinned.contains(&room.id),
+        folder: None,
+        thread: room.parent.is_some(),
+        thread_continues: false,
+        people: if room.voice && !room.direct {
+            room.people.clone()
+        } else {
+            Vec::new()
+        },
+        voice_limit: if room.voice && !room.direct {
+            room.voice_limit
+        } else {
+            0
+        },
+        voice_status: room
+            .voice_status
+            .clone()
+            .filter(|_| room.voice && !room.direct),
+        voice_status_emoji: if room.voice && !room.direct {
+            room.voice_status_emoji.clone()
+        } else {
+            Vec::new()
+        },
+        sets_status: sets_status == Some(room.id.as_str()),
+        activities: if room.voice && !room.direct {
+            room.voice_activities.clone()
+        } else {
+            Vec::new()
+        },
+        chat: !room.direct && room.voice_chat(),
+        close: (room.direct && room.network == Network::Discord).then_some(
+            if room.person.is_some() {
+                backcord_iced_kit::i18n::tr("Close DM")
+            } else {
+                backcord_iced_kit::i18n::tr("Leave Group")
+            },
+        ),
+    }
 }
 
 /// Where a DM goes in the list: pinned first, in the order they were

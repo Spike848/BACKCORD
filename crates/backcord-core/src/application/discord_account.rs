@@ -587,6 +587,27 @@ impl Application {
                 })
                 .collect();
         }
+        let mut favorites_changed = false;
+        if changed(|a, b| Arc::ptr_eq(&a.favorites, &b.favorites)) {
+            let favorites: Vec<chat::Favorite> = snapshot
+                .favorites
+                .items
+                .iter()
+                .map(|item| chat::Favorite {
+                    id: item.id.clone(),
+                    category: item.category,
+                    name: item.nickname.clone(),
+                    parent: item.parent.clone(),
+                    collapsed: item.collapsed,
+                    channel_type: item.channel_type,
+                })
+                .collect();
+            if self.state.favorites != favorites {
+                self.state.favorites = favorites;
+                self.state.list_changes = self.state.list_changes.wrapping_add(1);
+                favorites_changed = true;
+            }
+        }
         if changed(|a, b| Arc::ptr_eq(&a.own_activities, &b.own_activities)) {
             self.state.discord_activities = snapshot.own_activities.clone();
         }
@@ -696,6 +717,11 @@ impl Application {
         let watched = self.watch_relationships(&snapshot);
         self.discord = Some(snapshot);
         let mut effects = self.list_discord();
+        // In the Favorites, a conversation taken out of them elsewhere
+        // gives way to another of them.
+        if favorites_changed {
+            effects.extend(self.leave_unfavorited());
+        }
         effects.extend(requested);
         effects.extend(watched);
         self.refresh_browse();

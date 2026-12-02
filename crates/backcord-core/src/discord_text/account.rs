@@ -770,6 +770,24 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::SetFavorites(items)) = command {
+        if let Ok(discord) = discord {
+            discord.set_favorites(
+                items
+                    .into_iter()
+                    .map(|item| backcord_discord::favorites::Favorite {
+                        id: item.id,
+                        category: item.category,
+                        nickname: item.name,
+                        parent: item.parent,
+                        collapsed: item.collapsed,
+                        channel_type: item.channel_type,
+                    })
+                    .collect(),
+            );
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::Privacy(change)) = command {
         match discord {
             Ok(discord) => {

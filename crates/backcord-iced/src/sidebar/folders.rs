@@ -48,6 +48,13 @@ impl<'a> super::View<'a> {
         };
         let (id, name, count, collapsed, unread) =
             (id.as_str(), name.as_str(), *count, *collapsed, *unread);
+        // A category of the Favorites: no folder, and Discord's words.
+        let favorite = super::favorites::is_category(id);
+        let unnamed = if favorite {
+            backcord_iced_kit::i18n::tr("Category Name")
+        } else {
+            backcord_iced_kit::i18n::tr("Folder name")
+        };
         let theme = self.cx.look.theme;
         let pointed = self.cx.pointed.side.as_deref() == Some(id);
         let ink = if unread {
@@ -61,7 +68,7 @@ impl<'a> super::View<'a> {
             Some((folder, typed)) if folder == id => {
                 let (ground, value, hint, selection) =
                     (theme.field, theme.text, theme.muted, theme.selection);
-                text_input(backcord_iced_kit::i18n::tr("Folder name"), typed)
+                text_input(unnamed, typed)
                     .id(RENAME)
                     .on_input(|typed| Message::Side(Event::FolderName(typed)))
                     .on_submit(Message::Side(Event::FolderRenamed))
@@ -78,30 +85,31 @@ impl<'a> super::View<'a> {
                     .into()
             }
             _ => {
-                let shown = if name.is_empty() {
-                    backcord_iced_kit::i18n::tr("New folder")
-                } else {
-                    name
+                let shown = match name {
+                    "" if favorite => unnamed,
+                    "" => backcord_iced_kit::i18n::tr("New folder"),
+                    _ => name,
                 };
                 elide(shown).size(14).font(SEMIBOLD).color(ink).into()
             }
         };
-        let mut face = row![
-            self.cx.look.glyph(
-                if collapsed {
-                    Icon::ChevronRight
-                } else {
-                    Icon::ChevronDown
-                },
-                12,
-                ink
-            ),
-            self.cx.look.glyph(Icon::Folder, 16, ink),
-            container(label).width(Length::Fill),
-            text(count.to_string()).size(12).color(theme.muted),
-        ]
+        let mut face = row![self.cx.look.glyph(
+            if collapsed {
+                Icon::ChevronRight
+            } else {
+                Icon::ChevronDown
+            },
+            12,
+            ink
+        )]
         .spacing(6)
         .align_y(Alignment::Center);
+        if !favorite {
+            face = face.push(self.cx.look.glyph(Icon::Folder, 16, ink));
+        }
+        face = face
+            .push(container(label).width(Length::Fill))
+            .push(text(count.to_string()).size(12).color(theme.muted));
         if !badge.is_empty() {
             face = face.push(count_pill(theme, badge, ROW_COUNT, None));
         }

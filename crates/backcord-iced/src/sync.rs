@@ -145,19 +145,34 @@ impl App {
         }
         let categories = match &state.navigation {
             Navigation::Server(server) => self.client.app.categories(server),
-            Navigation::DirectMessages => Vec::new(),
+            Navigation::DirectMessages | Navigation::Favorites => Vec::new(),
         };
         let state = self.client.state();
         let head = crate::sidebar::side_header(&self.client.app);
         let mut side = crate::sidebar::lead_rows(&head);
-        side.extend(sidebar(
-            state,
-            &categories,
-            &self.layout.collapsed,
-            &self.sidebar.filter,
-            self.theme.dark,
-            self.client.app.voice_status_offered(),
-        ));
+        if state.navigation == Navigation::Favorites {
+            let new_category = self
+                .sidebar
+                .renaming
+                .as_ref()
+                .is_some_and(|(id, _)| id == crate::sidebar::favorites::NEW_CATEGORY);
+            side.extend(crate::sidebar::favorites::rows(
+                state,
+                &self.sidebar.filter,
+                self.theme.dark,
+                self.client.app.voice_status_offered(),
+                new_category,
+            ));
+        } else {
+            side.extend(sidebar(
+                state,
+                &categories,
+                &self.layout.collapsed,
+                &self.sidebar.filter,
+                self.theme.dark,
+                self.client.app.voice_status_offered(),
+            ));
+        }
         if self.sidebar.rows != side {
             self.sidebar.rows = side;
         }
@@ -166,7 +181,7 @@ impl App {
                 .servers
                 .iter()
                 .any(|known| known.discord && &known.id == server),
-            Navigation::DirectMessages => false,
+            Navigation::DirectMessages | Navigation::Favorites => false,
         };
         let places =
             crate::arrange::places(&self.sidebar.rows, discord, !self.sidebar.filter.is_empty());
@@ -312,7 +327,12 @@ impl App {
             self.make_lists();
         }
         let state = self.client.state();
-        self.server = matches!(state.navigation, Navigation::Server(_));
+        // In the Favorites, a server's channel open is in its server.
+        self.server = match state.navigation {
+            Navigation::Server(_) => true,
+            Navigation::Favorites => state.selected_room().is_some_and(|room| !room.direct),
+            Navigation::DirectMessages => false,
+        };
         self.in_server = looks::in_server(state.selected.as_deref());
         let author = looks::post_author(state);
         if self.post_author.as_deref() != author {

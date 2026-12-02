@@ -23,6 +23,7 @@ use crate::{
 
 mod channels;
 mod dms;
+pub mod favorites;
 pub mod folders;
 mod rows;
 mod top;
@@ -421,6 +422,9 @@ pub fn collapse_all(app: &mut App, category: &str) {
 
 /// What's done in the sidebar.
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    if let Some(task) = favorites::update(app, &event) {
+        return task;
+    }
     if let Some(task) = folders::update(app, &event) {
         return task;
     }

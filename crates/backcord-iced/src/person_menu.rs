@@ -814,6 +814,7 @@ pub(crate) fn danger(choice: MenuChoice) -> bool {
             | MenuChoice::DeleteAll
             | MenuChoice::TransferOwnership
             | MenuChoice::RemoveFromGroup
+            | MenuChoice::DeleteFavoriteCategory
     )
 }
 
