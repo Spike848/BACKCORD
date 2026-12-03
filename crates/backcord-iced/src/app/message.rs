@@ -112,6 +112,8 @@ pub enum Message {
     Fitted(crate::pictures::Fitted),
     /// A poll's card.
     Poll(crate::polls::Event),
+    /// A message's translation, or the draft's (`translate.rs`).
+    Translate(crate::translate::Event),
     /// A voice message's card.
     Voice(crate::playback::Event),
     /// A video's cell asked for something.

@@ -575,6 +575,7 @@ mod shortcuts;
 mod signin;
 mod threads;
 mod timeline;
+mod translate;
 mod widgets;
 mod writing;
 

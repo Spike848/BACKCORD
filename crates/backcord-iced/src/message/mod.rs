@@ -292,6 +292,9 @@ pub fn message_content<'a>(
                 .color(theme.muted),
         );
     }
+    if !editing && let Some(translation) = crate::translate::under(ctx, &message.item) {
+        content = content.push(translation);
+    }
     let gallery = Gallery::of(
         &message.attachments,
         Placement::Message,

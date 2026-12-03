@@ -39,7 +39,7 @@ mod games;
 mod inventory;
 pub(super) use inventory::{BOOST_SEARCH, gift_link, typed_code};
 mod language;
-pub use language::language;
+pub use language::{Translation, language};
 mod overlay;
 pub use overlay::OverlayEvent;
 mod linked;
@@ -128,6 +128,8 @@ pub enum Pref {
     AvatarGlow(bool),
     /// The interface's language, by its place in `i18n::Language::ALL`.
     Language(usize),
+    /// Language's Translate Messages.
+    Translation(Translation),
     /// The neon glow's slider, 0 to 100, and whether it's let go of.
     NeonGlow(u32, bool),
     /// The corners' roundness slider, 0 to 200, and whether let go of.
@@ -535,6 +537,10 @@ impl Settings {
                 cx.request(Request::TitleBar(on));
             }
             Pref::Language(index) => language::choose(index, cx),
+            Pref::Translation(change) => {
+                self.open = None;
+                language::translation(change, cx);
+            }
             Pref::PhoenixAnimations(on) => {
                 prefs.phoenix_animations = Some(on);
                 backcord_iced_kit::widgets::motion::set_phoenix(on);

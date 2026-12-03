@@ -285,6 +285,20 @@ pub struct Prefs {
     /// Language: the interface's, by Discord's locale code ("en-US",
     /// "it"); the system's (`i18n::Language::of_system`) unless chosen.
     pub language: Option<String>,
+    /// Language's Translate Messages: the service (one past its place in
+    /// `translate::SERVICES`; none, and nothing sent anywhere, unless
+    /// chosen), LibreTranslate's address and each service's key, the
+    /// language messages are translated into (the interface's unless
+    /// chosen), and translating what's written before it's sent (off
+    /// unless turned on) into its own language (English unless chosen).
+    pub translator: Option<usize>,
+    pub libretranslate_url: Option<String>,
+    pub libretranslate_key: Option<String>,
+    pub deepl_key: Option<String>,
+    pub google_translate_key: Option<String>,
+    pub translate_to: Option<String>,
+    pub translate_sent: bool,
+    pub translate_sent_to: Option<String>,
     /// Themes' Phoenix animations: the window's animations on the
     /// timings of Discord's Phoenix client (`widgets::motion::Kind`); off
     /// unless set.

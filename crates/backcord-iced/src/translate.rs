@@ -1,0 +1,415 @@
+//! Translating messages, with a service chosen in Settings' Language
+//! (`settings/pages/language.rs`): a message's menu offers Translate, and
+//! the translation shows under the message's text until Revert
+//! Translation; with Translate before sending on, Enter in the composer
+//! shows what was written translated in a bar over it, and Enter again or
+//! Send translation sends that. The requests are
+//! `backcord_discord::translate`'s; nothing goes anywhere until a service
+//! is chosen. See "Translating messages" in docs/client/timeline.md.
+
+use std::collections::HashMap;
+
+use backcord_core::backcord_discord::translate::{self as service, Failure, LANGUAGES, Service};
+use backcord_iced_kit::i18n::{t, tr};
+use iced::{
+    Alignment, Element, Length, Padding, Task,
+    widget::{button, column, container, row, text},
+};
+
+pub use service::Translated;
+
+use crate::{
+    app::{App, Message},
+    controls,
+    ctx::Ctx,
+    fonts::ITALIC,
+    layout::Prefs,
+    pictures::Icon,
+    style::{corners, rounded},
+};
+
+/// The services Settings offers, after None, in order.
+pub const SERVICES: [&str; 3] = ["LibreTranslate", "DeepL", "Google Translate"];
+
+/// The service Settings chose, with what it needs written: none until then.
+pub fn service(prefs: &Prefs) -> Option<Service> {
+    let written = |field: &Option<String>| field.as_deref().unwrap_or_default().trim().to_owned();
+    match prefs.translator? {
+        1 => {
+            let url = written(&prefs.libretranslate_url);
+            (!url.is_empty()).then(|| Service::LibreTranslate {
+                url,
+                key: written(&prefs.libretranslate_key),
+            })
+        }
+        2 => Some(Service::DeepL {
+            key: written(&prefs.deepl_key),
+        }),
+        3 => Some(Service::Google {
+            key: written(&prefs.google_translate_key),
+        }),
+        _ => None,
+    }
+    .filter(|service| !matches!(service, Service::DeepL { key } | Service::Google { key } if key.is_empty()))
+}
+
+/// The language of [`LANGUAGES`] with this code.
+fn known(code: Option<&str>) -> Option<&'static str> {
+    LANGUAGES
+        .iter()
+        .find(|(known, _)| Some(*known) == code)
+        .map(|(known, _)| *known)
+}
+
+/// The interface's language, as a code of [`LANGUAGES`].
+fn interface(prefs: &Prefs) -> &'static str {
+    let code = crate::settings::language(prefs).code();
+    LANGUAGES
+        .iter()
+        .find(|(known, _)| code.starts_with(known))
+        .map_or("en", |(known, _)| *known)
+}
+
+/// The language messages are translated into: the one chosen, else the
+/// interface's.
+pub fn target(prefs: &Prefs) -> &'static str {
+    known(prefs.translate_to.as_deref()).unwrap_or_else(|| interface(prefs))
+}
+
+/// The language what's written goes in, with Translate before sending:
+/// English unless chosen.
+pub fn sent_target(prefs: &Prefs) -> &'static str {
+    known(prefs.translate_sent_to.as_deref()).unwrap_or("en")
+}
+
+/// A language's name in itself, or its code for one not listed.
+pub fn language_name(code: &str) -> String {
+    LANGUAGES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map_or_else(|| code.to_uppercase(), |(_, name)| (*name).to_owned())
+}
+
+/// What a failure says, in the window's language.
+pub fn failure_text(failure: &Failure) -> String {
+    match failure {
+        Failure::Address => {
+            tr("LibreTranslate's address must start with http:// or https://.").to_owned()
+        }
+        Failure::Unreachable => tr("Couldn't reach the translation service.").to_owned(),
+        Failure::TimedOut => tr("The translation service didn't answer in time.").to_owned(),
+        Failure::Key => {
+            tr("The translation service refused the API key. Check it in Settings, Language.")
+                .to_owned()
+        }
+        Failure::Quota => tr("The translation service's quota is used up.").to_owned(),
+        Failure::Busy => tr("Too many translations at once. Try again in a moment.").to_owned(),
+        Failure::Refused(status, said) if said.is_empty() => t(format!(
+            "The translation service answered with error {status}."
+        )),
+        Failure::Refused(_, said) => t(format!("The translation service answered: {said}")),
+        Failure::Unreadable => tr("The translation service's answer couldn't be read.").to_owned(),
+    }
+}
+
+/// A translation asked for, as it shows.
+#[derive(Clone, Debug)]
+pub enum Shown {
+    Translating,
+    Done(Translated),
+    Failed(Failure),
+}
+
+/// The messages translated, by item, while BACKCORD runs.
+#[derive(Default)]
+pub struct Translations {
+    shown: HashMap<String, Shown>,
+}
+
+impl Translations {
+    pub fn get(&self, item: &str) -> Option<&Shown> {
+        self.shown.get(item)
+    }
+}
+
+/// The composer's draft being translated before it's sent: its room, the
+/// text it was of, how it is, and whether Send original was chosen.
+pub struct Outgoing {
+    pub room: String,
+    pub original: String,
+    pub shown: Shown,
+    as_written: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// A message's menu's Translate, or Revert Translation.
+    Toggle(String),
+    /// Revert Translation, or a failure dismissed, under a message.
+    Revert(String),
+    Translated(String, Result<Translated, Failure>),
+    /// The draft's translation came: its room and the text it was of.
+    Draft(String, String, Result<Translated, Failure>),
+    /// The bar over the composer: send the translation, send what was
+    /// written, or neither.
+    Send,
+    SendOriginal,
+    Cancel,
+}
+
+pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    match event {
+        Event::Toggle(item) => {
+            let translations = &mut app.timeline.translations.shown;
+            if translations.remove(&item).is_some() {
+                return Task::none();
+            }
+            let Some(service) = service(&app.layout.prefs) else {
+                return Task::none();
+            };
+            let Some(body) = app
+                .client
+                .state()
+                .message(&item)
+                .map(|message| message.body.clone())
+                .filter(|body| !body.trim().is_empty())
+            else {
+                return Task::none();
+            };
+            translations.insert(item.clone(), Shown::Translating);
+            let target = target(&app.layout.prefs);
+            Task::perform(
+                async move { service::translate(&service, &body, target).await },
+                move |result| Message::Translate(Event::Translated(item, result)),
+            )
+        }
+        Event::Revert(item) => {
+            app.timeline.translations.shown.remove(&item);
+            Task::none()
+        }
+        Event::Translated(item, result) => {
+            if let Some(shown) = app.timeline.translations.shown.get_mut(&item)
+                && matches!(shown, Shown::Translating)
+            {
+                *shown = match result {
+                    Ok(translated) => Shown::Done(translated),
+                    Err(failure) => Shown::Failed(failure),
+                };
+            }
+            Task::none()
+        }
+        Event::Draft(room, original, result) => {
+            if let Some(outgoing) = &mut app.composer.translation
+                && outgoing.room == room
+                && outgoing.original == original
+                && matches!(outgoing.shown, Shown::Translating)
+            {
+                outgoing.shown = match result {
+                    Ok(translated) => Shown::Done(translated),
+                    Err(failure) => Shown::Failed(failure),
+                };
+            }
+            Task::none()
+        }
+        Event::Send => crate::composer::send(app),
+        Event::SendOriginal => {
+            if let Some(outgoing) = &mut app.composer.translation {
+                outgoing.as_written = true;
+            }
+            crate::composer::send(app)
+        }
+        Event::Cancel => {
+            app.composer.translation = None;
+            crate::composer::refocus(app)
+        }
+    }
+}
+
+/// Enter in the composer on `text`, with Translate before sending on:
+/// the first Enter translates it and shows the translation over the
+/// composer, returning what waits for it; the next, the translation shown
+/// for the same text, puts it in `text` to send. None lets it go.
+pub fn held(app: &mut App, text: &mut String) -> Option<Task<Message>> {
+    let prefs = &app.layout.prefs;
+    let service = prefs
+        .translate_sent
+        .then(|| service(prefs))
+        .flatten()
+        .filter(|_| !text.trim().is_empty());
+    let room = app.client.state().selected.clone();
+    let (Some(service), Some(room)) = (service, room) else {
+        app.composer.translation = None;
+        return None;
+    };
+    if let Some(outgoing) = app
+        .composer
+        .translation
+        .take_if(|outgoing| outgoing.room == room && outgoing.original == *text)
+    {
+        match outgoing.shown {
+            _ if outgoing.as_written => return None,
+            Shown::Done(translated) => {
+                *text = translated.text;
+                return None;
+            }
+            Shown::Translating => {
+                app.composer.translation = Some(outgoing);
+                return Some(Task::none());
+            }
+            // Asked again after it failed.
+            Shown::Failed(_) => {}
+        }
+    }
+    let target = sent_target(&app.layout.prefs);
+    let original = text.clone();
+    app.composer.translation = Some(Outgoing {
+        room: room.clone(),
+        original: original.clone(),
+        shown: Shown::Translating,
+        as_written: false,
+    });
+    Some(Task::perform(
+        {
+            let original = original.clone();
+            async move { service::translate(&service, &original, target).await }
+        },
+        move |result| Message::Translate(Event::Draft(room, original, result)),
+    ))
+}
+
+/// A small button of words in the link's colour.
+fn word_button<'a>(ctx: Ctx<'a>, label: &'a str, size: f32, event: Event) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    button(text(label).size(size))
+        .padding(0)
+        .on_press(Message::Translate(event))
+        .style(controls::ink_style(theme.link, theme.text))
+        .into()
+}
+
+/// What shows under a message's text for its translation, if one was asked
+/// for.
+pub fn under<'a>(ctx: Ctx<'a>, item: &str) -> Option<Element<'a, Message>> {
+    let shown = ctx.lanes.timeline.translations.get(item)?;
+    let theme = ctx.look.theme;
+    let size = crate::message::text_size(ctx);
+    let item = item.to_owned();
+    let element: Element<'a, Message> = match shown {
+        Shown::Translating => text(tr("Translating..."))
+            .size(14)
+            .font(ITALIC)
+            .color(theme.muted)
+            .into(),
+        Shown::Done(translated) => {
+            let from = match &translated.from {
+                Some(from) => t(format!("Translated from {}", language_name(from))),
+                None => tr("Translated").to_owned(),
+            };
+            column![
+                text(translated.text.clone())
+                    .size(size)
+                    .color(theme.text)
+                    .width(Length::Fill),
+                row![
+                    ctx.look.glyph(Icon::Globe, 12, theme.muted),
+                    text(from).size(12).color(theme.muted),
+                    word_button(ctx, tr("Revert Translation"), 12.0, Event::Revert(item)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(2)
+            .into()
+        }
+        Shown::Failed(failure) => row![
+            text(failure_text(failure))
+                .size(14)
+                .color(theme.danger_text),
+            word_button(ctx, tr("Dismiss"), 14.0, Event::Revert(item)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into(),
+    };
+    Some(container(element).padding(Padding::ZERO.top(4)).into())
+}
+
+/// The bar over the composer while its draft is translated before it's
+/// sent: its translation, or why it didn't come, with what may be done.
+pub fn bar<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
+    let outgoing = ctx.composer.translation.as_ref()?;
+    if ctx.state.selected.as_deref() != Some(outgoing.room.as_str())
+        || ctx.state.draft() != outgoing.original
+    {
+        return None;
+    }
+    let theme = ctx.look.theme;
+    let ground = theme.sidebar;
+    let target = language_name(sent_target(&ctx.layout.prefs));
+    let mut body = column![].spacing(2).width(Length::Fill);
+    let mut buttons = row![].spacing(12).align_y(Alignment::Center);
+    match &outgoing.shown {
+        Shown::Translating => {
+            body = body.push(
+                text(tr("Translating..."))
+                    .size(14)
+                    .font(ITALIC)
+                    .color(theme.muted),
+            );
+        }
+        Shown::Done(translated) => {
+            body = body
+                .push(
+                    text(t(format!(
+                        "Translated into {target}. Enter sends the translation."
+                    )))
+                    .size(12)
+                    .color(theme.muted),
+                )
+                .push(text(translated.text.clone()).size(14).color(theme.text));
+            buttons = buttons.push(word_button(ctx, tr("Send translation"), 14.0, Event::Send));
+            buttons = buttons.push(word_button(
+                ctx,
+                tr("Send original"),
+                14.0,
+                Event::SendOriginal,
+            ));
+        }
+        Shown::Failed(failure) => {
+            body = body.push(
+                text(failure_text(failure))
+                    .size(14)
+                    .color(theme.danger_text),
+            );
+            buttons = buttons.push(word_button(
+                ctx,
+                tr("Send original"),
+                14.0,
+                Event::SendOriginal,
+            ));
+        }
+    }
+    let close = ctx
+        .look
+        .icon_button(
+            Icon::X,
+            tr("Cancel translation"),
+            Message::Translate(Event::Cancel),
+        )
+        .size(28.0, 16);
+    Some(
+        container(
+            row![
+                ctx.look.glyph(Icon::Globe, 16, theme.muted),
+                body,
+                buttons,
+                close
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding(Padding::ZERO.left(14).right(4).top(6).bottom(6))
+        .style(move |_| rounded(ground, corners([10.0, 10.0, 0.0, 0.0])))
+        .into(),
+    )
+}

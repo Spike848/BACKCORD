@@ -193,6 +193,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Reply
         | MenuAct::Edit
         | MenuAct::CopyText
+        | MenuAct::Translate
         | MenuAct::Forward
         | MenuAct::ForwardSelection
         | MenuAct::CopySelection

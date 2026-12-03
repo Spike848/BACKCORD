@@ -154,7 +154,11 @@ recording. Each change is kept at once in
   member list are made again (`sync::lists_key` holds the language). It's
   BACKCORD's own: Discord's account keeps its own locale, which this
   doesn't change. The tray's menu reads in it as it's next made, after a
-  restart at the latest.
+  restart at the latest. Under it, Translate Messages: the translation
+  service (None until chosen, LibreTranslate, DeepL, Google Translate),
+  its address and API key, the language messages are translated into and
+  Translate before sending, with what's written's own language (see
+  [Translating messages](timeline.md#translating-messages)).
 - Messages: a message as the clock and text size show it; Discord's Chat
   Message Display, Default or Compact (`compact` in `layout.json`:
   no avatars, the first message of a group with its time in the gutter

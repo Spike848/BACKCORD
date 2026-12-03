@@ -84,6 +84,7 @@ pub mod stream_connection;
 pub mod timing;
 pub mod token;
 pub mod traffic;
+pub mod translate;
 pub mod unread;
 pub mod upload_progress;
 pub mod voice;

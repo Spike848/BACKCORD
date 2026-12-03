@@ -144,6 +144,7 @@ mod tag_card;
 use backcord_iced_kit::theme;
 mod themes;
 mod thread;
+mod translate;
 use backcord_iced_kit::tile;
 mod icon_viewer;
 mod stream_proof;

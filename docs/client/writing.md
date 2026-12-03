@@ -303,6 +303,13 @@ name typed is the app's. What each sends, and when each is offered:
 docs/discord/messages.md, "Built-in commands". The start-up screen's tips
 include Discord's two about them.
 
+### Translate before sending
+
+With a translation service chosen in Settings' Language and Translate
+before sending on, Enter shows the draft translated in a bar over the
+composer first, and Enter again sends the translation; see [Translating
+messages](timeline.md#translating-messages).
+
 ### Long messages
 
 Discord takes 2,000 characters in a message, 4,000 with Nitro (not Nitro

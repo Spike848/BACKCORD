@@ -179,6 +179,8 @@ pub struct Timeline {
     pub clocks: Clocks,
     /// The Discord messages the rows link to, laid out for their cards.
     pub linked: crate::message::linked::Linked,
+    /// The messages translated, here and in the thread beside.
+    pub translations: crate::translate::Translations,
     /// The super reactions' bursts playing, here and in the thread beside.
     pub bursts: crate::message::burst::Bursts,
 }
@@ -243,6 +245,7 @@ impl Timeline {
             boxing: None,
             clocks: Clocks::default(),
             linked: Default::default(),
+            translations: Default::default(),
             bursts: Default::default(),
         }
     }

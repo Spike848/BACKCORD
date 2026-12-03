@@ -612,6 +612,7 @@ impl App {
                 Task::none()
             }
             Message::Poll(event) => crate::polls::update(self, event),
+            Message::Translate(event) => crate::translate::update(self, event),
             Message::Voice(event) => crate::playback::voice_event(self, event),
             Message::Clip(clip) => crate::playback::clip_event(self, clip),
             Message::WebVideo(event) => crate::web_video::update(self, event),

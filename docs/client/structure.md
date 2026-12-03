@@ -142,6 +142,7 @@ Each part of the window has its module:
   `header`, `banners`, `age_gate`, `timeline` (with `view`, `keys`, `selection`), `message`, `media`,
   `polls`, `components`, `found`, `header_popovers`, `search`, `thread`, `forum`,
   `composer`, `edit`, `suggest`, `commands`, `typing`, `uploads`,
+  `translate` (a message's translation, and the draft's before it goes),
   `playback`, `links` (where a link goes);
 - people: `people`, `person_menu`, `profile` (with `editor`), `friends`,
   `active_now`, `reactions`, `info_cards`, `tag_card`, `looks` (what
