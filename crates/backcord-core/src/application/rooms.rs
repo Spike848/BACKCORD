@@ -654,9 +654,11 @@ impl Application {
             &[],
         );
         // It ranks places by how much they're used, which Discord's
-        // settings count.
+        // settings count, and lists those with a draft.
         if self.state.discord_linked {
-            return self.ask_places_used();
+            let mut effects = self.ask_places_used();
+            effects.extend(self.ask_drafts());
+            return effects;
         }
         vec![]
     }
@@ -671,13 +673,20 @@ impl Application {
     }
 
     /// Goes where the quick switcher found: to a server's channel shown
-    /// last, or to a conversation.
+    /// last, to a conversation, or where a Discord link pasted in it goes.
     pub(super) fn switch_to(&mut self, id: String) -> Vec<Effect> {
+        // A Discord link pasted: where it goes.
+        let link = (id == super::place_search::SWITCHER_LINK)
+            .then(|| self.state.switcher_link())
+            .flatten();
         self.state.switcher = None;
         self.state.switcher_people.clear();
         // Someone found on Discord: their DM, opened if it isn't. Found in
         // a server in common, they can be written to as from their profile
         // there.
+        if let Some(link) = link {
+            return self.follow_switcher_link(link);
+        }
         if let Some(user) = id.strip_prefix(super::place_search::SWITCHER_PERSON) {
             if let Some(room) = self.state.dm_with(user) {
                 let room = room.id.clone();

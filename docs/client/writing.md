@@ -17,7 +17,8 @@ also tells the room this account is typing, and which is kept across
 restarts: Matrix's in the session store, Discord's in
 `discord-drafts.json` beside the account, encrypted for the login as
 its cached messages are, written a second after typing rests and
-cleared once the message is sent; its outline lightens while
+cleared once the message is sent (the quick switcher reads them all
+the first time it opens, for its Drafts); its outline lightens while
 it has the keys. Enter sends, Shift+Enter breaks the line, Up in an
 empty composer edits the last message of one's own, Ctrl+E opens the
 emoji picker, Ctrl+G the GIFs, Ctrl+Shift+V pastes the clipboard's text

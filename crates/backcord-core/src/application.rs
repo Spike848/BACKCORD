@@ -143,7 +143,7 @@ pub use oauth::OAuthDialog;
 pub use permissions_viewer::{
     PermissionRow, PermissionSource, PermissionsGroup, PermissionsOf, PermissionsView,
 };
-pub use place_search::{Place, SWITCHER_PERSON};
+pub use place_search::{Place, SWITCHER_LINK, SWITCHER_PERSON, SwitcherLink, SwitcherSection};
 pub use places::{
     ARCHIVE_AFTER, ChannelAsk, ChannelDialog, DEFAULT_ARCHIVE_AFTER, GroupChoice,
     GroupMemberDialog, INVITE_AGES, INVITE_USES, InviteDialog, InvitePerson, LeaveDialog,
@@ -1088,12 +1088,15 @@ pub struct AppState {
     /// What the quick switcher searches for, while it's open.
     pub switcher: Option<String>,
     /// The people Discord found for the quick switcher's search, in every
-    /// server in common too; and how many times they came, so a list made
-    /// of them knows when it's out of date.
+    /// server in common too; and how many times they or a draft came, so a
+    /// list made of them knows when it's out of date.
     pub switcher_people: Vec<crate::chat::SwitcherPerson>,
     pub switcher_found: u64,
     /// The search, without what narrows it, the people were found for.
     pub switcher_people_for: String,
+    /// Discord's drafts kept on disk were asked for, for the quick
+    /// switcher's Drafts.
+    switcher_drafts: bool,
     pub new_dm: Option<NewDm>,
     /// The selected DM's pinned messages, a search of it, and adding friends
     /// to it, each while it's open.
@@ -6972,6 +6975,10 @@ impl Application {
                     && !self.state.compose.contains_key(&room)
                 {
                     self.state.drafts.insert(room, body);
+                    // The quick switcher lists it under Drafts.
+                    if self.state.switcher.is_some() {
+                        self.state.switcher_found += 1;
+                    }
                 }
             }
             Event::Saved { room, name, result } => {

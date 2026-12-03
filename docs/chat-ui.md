@@ -40,9 +40,21 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   Discord, wherever the focus is, but not over the settings or a dialog;
   Ctrl+K again, Escape or a click outside closes it, and the composer has
   the focus again. A keyboard layout without Latin letters uses the key in
-  K's place. Before a search it lists the last eight conversations opened
-  this session, of either network, then the Discord places this account
-  uses most, fifteen at most and not the one open. A search lists up to 50
+  K's place. Before a search it lists, under PREVIOUS CHANNELS, the last
+  eight conversations opened this session, of either network, then the
+  Discord places this account uses most, fifteen at most; then, as
+  Discord's, DRAFTS (those with a draft written and not sent, Discord's
+  read from `discord-drafts.json` the first time it opens), MENTIONS
+  (those with unread mentions) and UNREAD CHANNELS (the rest with unread
+  messages, unless muted), ten at most each in the sidebar's order; none
+  lists the one open. Pasting one of Discord's links (discord.com, its
+  `ptb.` and `canary.`, discordapp.com, discord.gg, with or without
+  `https://`) lists only where it goes, as Discord's does: Go to message
+  (with its channel and server), which opens the channel on the message;
+  Open invite, which shows the invite as one clicked does; Go to link for a
+  channel or a server; or "You don't have access to this link", which goes
+  nowhere, for a place this account can't open. An invite while Discord
+  is offline isn't one, and a link isn't searched for. A search lists up to 50
   conversations and servers, ranked as Forward To ranks them
   ([Forwarding](discord/messages.md#forwarding)), and those as good by name;
   `@` finds people, `#` text channels, `!` voice channels and `*` servers.

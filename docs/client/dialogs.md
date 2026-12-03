@@ -27,9 +27,13 @@ scrolls them when the window is shorter than they are.
 - The quick switcher (`switcher.rs`), from Ctrl+K wherever the keys are
   (the key in K's place where the layout has no Latin letters, as every
   shortcut's letter the window takes):
-  the core's `switcher_places` for what's typed (PREVIOUS CHANNELS while
-  nothing is), each with its picture or channel icon, where it is and its
-  mentions; Up, Down and Tab move to the place Enter goes to.
+  the core's `switcher_places` for what's typed, or while nothing is its
+  `switcher_sections`, each section under its heading (PREVIOUS CHANNELS,
+  DRAFTS, MENTIONS, UNREAD CHANNELS), each place with its picture or
+  channel icon, where it is and its mentions; a Discord link pasted shows
+  first the row `switcher_link` makes of it, with the link icon; Up, Down
+  and Tab move to the place Enter goes to, keeping a section's heading in
+  view with its first place.
 - New message, from the DM list's pencil: the people the core finds for
   what's typed, each with Message, and what the search came to.
 - Create a Poll, from the composer's + menu: the question with its count,

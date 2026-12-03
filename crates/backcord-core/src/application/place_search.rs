@@ -26,6 +26,13 @@ const FOUND: usize = 50;
 /// What a person's id starts with among the quick switcher's places, as
 /// [`Action::SwitchTo`](super::Action::SwitchTo) is given it.
 pub const SWITCHER_PERSON: &str = "discord-person:";
+/// What [`Action::SwitchTo`](super::Action::SwitchTo) is given for the
+/// Discord link pasted in the quick switcher: where
+/// [`AppState::switcher_link`] goes.
+pub const SWITCHER_LINK: &str = "discord-link";
+/// The most places each of the quick switcher's sections lists before a
+/// search, besides Previous Channels.
+const SECTION: usize = 10;
 /// The fewest letters a search for people looks across servers for: from
 /// the first, as Discord's quick switcher.
 const PEOPLE_FROM: usize = 1;
@@ -242,6 +249,48 @@ impl Place<'_> {
             Place::Person(person) => &person.name,
         }
     }
+}
+
+/// A section of the quick switcher's list before a search, as Discord's
+/// names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwitcherSection {
+    /// The conversations opened lately, then those used most.
+    Previous,
+    /// Those with a draft written and not sent.
+    Drafts,
+    /// Those whose unread messages mention this account.
+    Mentions,
+    /// The rest of those with unread messages, unless muted.
+    Unread,
+}
+
+impl SwitcherSection {
+    /// Its heading, as Discord's quick switcher shows it.
+    pub fn heading(self) -> &'static str {
+        match self {
+            SwitcherSection::Previous => "PREVIOUS CHANNELS",
+            SwitcherSection::Drafts => "DRAFTS",
+            SwitcherSection::Mentions => "MENTIONS",
+            SwitcherSection::Unread => "UNREAD CHANNELS",
+        }
+    }
+}
+
+/// One of Discord's links pasted in the quick switcher, and where it goes,
+/// as Discord's quick switcher offers it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SwitcherLink {
+    /// Go to message: its room, and its timeline item.
+    Message { room: String, item: String },
+    /// Open invite, by its code.
+    Invite(String),
+    /// Go to link: a channel, by its room id.
+    Channel(String),
+    /// Go to link: a server, by its id.
+    Server(String),
+    /// A message, channel or server this account can't open here.
+    NoAccess,
 }
 
 /// What a search looks for, by the character it starts with.
@@ -470,6 +519,10 @@ impl Application {
             return vec![];
         };
         *switcher = query;
+        // A link pasted goes where it names, not to a search for people.
+        if self.state.switcher_link().is_some() {
+            return vec![];
+        }
         let (only, name) = self.state.switcher_search();
         let people =
             matches!(only, Only::Everything | Only::People) && name.chars().count() >= PEOPLE_FROM;
@@ -496,6 +549,28 @@ impl Application {
         self.state.switcher_found += 1;
     }
 
+    /// Goes where the link pasted in the quick switcher names.
+    pub(super) fn follow_switcher_link(&mut self, link: SwitcherLink) -> Vec<Effect> {
+        match link {
+            SwitcherLink::Message { room, item } => self.jump_in_room(room, item),
+            SwitcherLink::Invite(code) => self.dispatch(super::Action::OpenInviteLink(code)),
+            SwitcherLink::Channel(room) => self.dispatch(super::Action::Open(room)),
+            SwitcherLink::Server(server) => self.navigate(super::Navigation::Server(server)),
+            SwitcherLink::NoAccess => vec![],
+        }
+    }
+
+    /// Asks for the drafts Discord's rooms keep on disk, for the quick
+    /// switcher's Drafts: once, as those written later are the core's
+    /// already.
+    pub(super) fn ask_drafts(&mut self) -> Vec<Effect> {
+        if self.state.preview || !self.state.discord_linked || self.state.switcher_drafts {
+            return vec![];
+        }
+        self.state.switcher_drafts = true;
+        vec![Effect::Backend(Command::Discord(DiscordCommand::Drafts))]
+    }
+
     /// Asks for Discord's counts of the places this account uses, the first
     /// time they rank places.
     pub(super) fn ask_places_used(&mut self) -> Vec<Effect> {
@@ -520,6 +595,105 @@ impl AppState {
             .to_lowercase();
         let (only, name) = Only::of(&lower, true);
         (only, name.to_owned())
+    }
+
+    /// The Discord link the quick switcher's search is, when it's one of a
+    /// message, an invite, a channel or a server: with or without its
+    /// `https://`, from discord.com, its PTB and Canary, discordapp.com or
+    /// discord.gg. One to a place this account can't open says so; an
+    /// invite while Discord is offline isn't one.
+    #[cfg(feature = "discord")]
+    pub fn switcher_link(&self) -> Option<SwitcherLink> {
+        use discord::DiscordRoute;
+        let query = self.switcher.as_deref()?.trim();
+        if query.is_empty() || query.contains(char::is_whitespace) {
+            return None;
+        }
+        let route = discord::discord_route(query).or_else(|| {
+            if query.contains("://") {
+                return None;
+            }
+            discord::discord_route(&format!("https://{query}"))
+        })?;
+        let opens = self.opens_discord_route(&route);
+        Some(match route {
+            DiscordRoute::Invite { code } if opens => SwitcherLink::Invite(code),
+            DiscordRoute::Message { .. }
+            | DiscordRoute::Channel { .. }
+            | DiscordRoute::Server { .. }
+                if !opens =>
+            {
+                SwitcherLink::NoAccess
+            }
+            DiscordRoute::Message {
+                guild,
+                channel,
+                message,
+            } => SwitcherLink::Message {
+                room: discord::room_id(&guild, &channel),
+                item: format!("d:{message}"),
+            },
+            DiscordRoute::Channel { guild, channel } => {
+                SwitcherLink::Channel(discord::room_id(&guild, &channel))
+            }
+            DiscordRoute::Server { guild } => SwitcherLink::Server(discord::server_id(&guild)),
+            _ => return None,
+        })
+    }
+
+    /// Without Discord, no link is one.
+    #[cfg(not(feature = "discord"))]
+    pub fn switcher_link(&self) -> Option<SwitcherLink> {
+        None
+    }
+
+    /// The quick switcher's list before a search, by section: Previous
+    /// Channels, the conversations opened lately but the one open, then
+    /// those used most; then those with a draft, those that mention this
+    /// account and those unread, as Discord's lists them, but the one open.
+    /// Conversations this account may not read stay out, and so do message
+    /// requests, as the DM list leaves them out.
+    pub fn switcher_sections(&self) -> Vec<(SwitcherSection, Place<'_>)> {
+        if self.switcher.is_none() {
+            return vec![];
+        }
+        let open = self.selected.as_deref();
+        let places = || {
+            self.rooms.iter().map(Arc::as_ref).filter(move |room| {
+                !room.locked
+                    && room.category != discord::REQUESTS
+                    && room.category != discord::SPAM
+                    && Some(room.id.as_str()) != open
+            })
+        };
+        let mut listed: Vec<(SwitcherSection, Place<'_>)> = Ranking::new(self)
+            .unsearched(places(), &[])
+            .into_iter()
+            .map(|room| (SwitcherSection::Previous, Place::Room(room)))
+            .collect();
+        for section in [
+            SwitcherSection::Drafts,
+            SwitcherSection::Mentions,
+            SwitcherSection::Unread,
+        ] {
+            listed.extend(
+                places()
+                    .filter(|room| match section {
+                        SwitcherSection::Previous => false,
+                        SwitcherSection::Drafts => self
+                            .drafts
+                            .get(&room.id)
+                            .is_some_and(|draft| !draft.trim().is_empty()),
+                        SwitcherSection::Mentions => room.mentions > 0,
+                        SwitcherSection::Unread => {
+                            room.mentions == 0 && room.unread > 0 && !room.muted
+                        }
+                    })
+                    .take(SECTION)
+                    .map(|room| (section, Place::Room(room))),
+            );
+        }
+        listed
     }
 
     /// Where the message being forwarded may go, in the order its dialog
@@ -558,11 +732,11 @@ impl AppState {
     }
 
     /// Where the quick switcher goes, in the order it lists them: with
-    /// nothing searched for, the conversations opened lately but the one
-    /// open, then those used most; otherwise the conversations and servers
-    /// that match, the best first, up to [`FOUND`]. Conversations this
-    /// account may not read stay out, and so do message requests, as the DM
-    /// list leaves them out.
+    /// nothing searched for, its [sections](Self::switcher_sections);
+    /// otherwise the conversations and servers that match, the best first,
+    /// up to [`FOUND`], and none for a [link](Self::switcher_link).
+    /// Conversations this account may not read stay out, and so do message
+    /// requests, as the DM list leaves them out.
     pub fn switcher_places(&self) -> Vec<Place<'_>> {
         let Some(query) = &self.switcher else {
             return vec![];
@@ -570,17 +744,18 @@ impl AppState {
         let places = self.rooms.iter().map(Arc::as_ref).filter(|room| {
             !room.locked && room.category != discord::REQUESTS && room.category != discord::SPAM
         });
-        let ranking = Ranking::new(self);
         let query = fold(query.trim());
         if query.is_empty() {
-            let open = self.selected.as_deref();
-            let places = places.filter(|room| Some(room.id.as_str()) != open);
-            return ranking
-                .unsearched(places, &[])
+            return self
+                .switcher_sections()
                 .into_iter()
-                .map(Place::Room)
+                .map(|(_, place)| place)
                 .collect();
         }
+        if self.switcher_link().is_some() {
+            return vec![];
+        }
+        let ranking = Ranking::new(self);
         let (only, query) = Only::of(&query, true);
         let rooms = places.map(|room| (ranking.room(room, only, query), Place::Room(room)));
         let servers = self

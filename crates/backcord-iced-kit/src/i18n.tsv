@@ -758,6 +758,9 @@ PLAY GIFS, EMOJI AND STICKERS	RIPRODUCI GIF, EMOJI E STICKER
 POST TITLE	TITOLO DEL POST
 PREVIEW	ANTEPRIMA
 PREVIOUS CHANNELS	CANALI PRECEDENTI
+DRAFTS	BOZZE
+MENTIONS	MENZIONI
+UNREAD CHANNELS	CANALI NON LETTI
 PROFILES	PROFILI
 PUSH TO TALK KEYBIND	SCORCIATOIA PUSH TO TALK
 PUSH TO TALK RELEASE DELAY	RITARDO DI RILASCIO PUSH TO TALK
@@ -1396,6 +1399,10 @@ When the message was sent	Quando è stato inviato il messaggio
 When you're kicked or banned from a server, or it's deleted.	Quando vieni espulso o bannato da un server, o il server viene eliminato.
 When you're removed from a group DM.	Quando vieni rimosso da un gruppo.
 Where would you like to go?	Dove vuoi andare?
+Go to message	Vai al messaggio
+Open invite	Apri invito
+Go to link	Vai al link
+You don't have access to this link	Non hai accesso a questo link
 While BACKCORD is focused	In primo piano
 While offline	Mentre eri offline
 Wishlist	Lista dei desideri

@@ -1255,3 +1255,82 @@ fn explore_servers_finds_sorts_and_joins_by_the_public_invite() {
         ExploreJoin::Failed(error) if error.ends_with("full.")
     ));
 }
+
+#[test]
+#[cfg(feature = "discord")]
+fn the_quick_switcher_goes_where_a_pasted_discord_link_does() {
+    use crate::application::{SWITCHER_LINK, SwitcherLink};
+    let mut app = discord_server();
+    app.dispatch(Action::ToggleSwitcher);
+    let link = |app: &mut Application, written: &str| {
+        let effects = app.dispatch(Action::SearchSwitcher(written.into()));
+        let link = app.state.switcher_link();
+        let searched = effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Backend(Command::Discord(DiscordCommand::SwitcherPeople { .. }))
+            )
+        });
+        assert!(
+            link.is_none() || !searched,
+            "no one is searched for by a link"
+        );
+        link
+    };
+    let message = Some(SwitcherLink::Message {
+        room: "discord:10:11".into(),
+        item: "d:99".into(),
+    });
+    for written in [
+        "https://discord.com/channels/10/11/99",
+        "ptb.discord.com/channels/10/11/99",
+        " https://canary.discord.com/channels/10/11/99 ",
+        "https://discordapp.com/channels/10/11/99",
+    ] {
+        assert_eq!(link(&mut app, written), message, "{written}");
+        assert!(app.state.switcher_places().is_empty(), "{written}");
+    }
+    for written in ["discord.gg/abc", "https://discord.com/invite/abc"] {
+        assert_eq!(
+            link(&mut app, written),
+            Some(SwitcherLink::Invite("abc".into())),
+            "{written}"
+        );
+    }
+    assert_eq!(
+        link(&mut app, "https://discord.com/channels/10/11"),
+        Some(SwitcherLink::Channel("discord:10:11".into()))
+    );
+    assert_eq!(
+        link(&mut app, "https://discord.com/channels/50/51/52"),
+        Some(SwitcherLink::NoAccess),
+        "a server the account isn't in"
+    );
+    assert_eq!(link(&mut app, "general"), None);
+    assert_eq!(
+        link(&mut app, "https://example.com/channels/10/11/99"),
+        None
+    );
+
+    // Enter goes there and closes it: a message opens on it.
+    link(&mut app, "https://discord.com/channels/10/11/99");
+    let effects = app.dispatch(Action::SwitchTo(SWITCHER_LINK.into()));
+    assert!(app.state.switcher.is_none());
+    assert_eq!(app.state.selected.as_deref(), Some("discord:10:11"));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Around { room, item }) if room == "discord:10:11" && item == "d:99"
+    )));
+    // An invite opens as one clicked does.
+    app.dispatch(Action::ToggleSwitcher);
+    link(&mut app, "discord.gg/abc");
+    let effects = app.dispatch(Action::SwitchTo(SWITCHER_LINK.into()));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::ResolveInvite { .. }))
+    )));
+    // Offline, an invite can't be looked up, so it's no link.
+    app.state.discord_online = false;
+    app.dispatch(Action::ToggleSwitcher);
+    assert_eq!(link(&mut app, "discord.gg/abc"), None);
+}
