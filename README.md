@@ -96,6 +96,7 @@ cifrata.
 - **Messaggi di sistema che mancavano**: boost e livelli del server, chiamate perse con la durata, aggiunte, uscite e cambi del gruppo, avvisi di AutoMod, Stage, azioni di sicurezza, canali seguiti e altri, con le frasi di Discord.
 - **Registro messaggi completo**: tiene i messaggi cancellati e modificati di tutti i canali anche dopo il riavvio (cifrati), salva su disco le immagini cancellate, ha una finestra per cercarli e sfogliarli, esclusioni per bot, utenti, canali e server, e avvisa dei ghost ping.
 - **Traduci messaggi**: "Traduci" nel menu del messaggio con il servizio che scegli tu (LibreTranslate, DeepL o Google con la tua chiave); a scelta traduce anche quello che scrivi prima dell'invio. Finché non scegli un servizio non viene mandato niente a nessuno.
+- **Pulsanti fiammeggianti**: i pulsanti della chiamata e del tuo account in basso a sinistra ardono di fiamme animate in pixel art, più alte sotto il puntatore; microfono silenziato, cuffie disattivate e camera accesa restano riconoscibili dal colore. Si spengono in Temi → Bagliore e movimento e restano ferme con animazioni ridotte, Modalità gioco o finestra non in primo piano.
 
 ## Novità della 1.7.6
 
