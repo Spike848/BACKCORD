@@ -865,6 +865,9 @@ pub enum Live {
         animated: bool,
         me: bool,
         added: bool,
+        /// A super reaction, with the colours it glows in; none for a plain
+        /// one.
+        burst: Option<Vec<String>>,
     },
     /// Someone voted for an answer of a poll, or took their vote back.
     Vote {
@@ -3856,6 +3859,12 @@ impl Discord {
     /// Adds or removes this account's reaction; `emoji` is in the API's form.
     pub async fn react(&self, channel: &str, id: &str, emoji: &str, add: bool) -> Result<()> {
         self.api.react(channel, id, emoji, add).await
+    }
+
+    /// Adds or removes this account's super reaction, as [`Self::react`] does
+    /// a plain one.
+    pub async fn super_react(&self, channel: &str, id: &str, emoji: &str, add: bool) -> Result<()> {
+        self.api.super_react(channel, id, emoji, add).await
     }
 
     /// Shows others that this account is typing in `channel`, for about ten seconds.

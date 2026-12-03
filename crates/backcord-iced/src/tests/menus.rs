@@ -1354,6 +1354,7 @@ fn a_messages_menu_folds_its_rarer_rows_and_its_pictures() {
                 key: "👍".into(),
                 count: 1,
                 mine: false,
+                ..Default::default()
             }],
             attachments: vec![Attachment {
                 name: "a.png".into(),

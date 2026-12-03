@@ -1793,6 +1793,32 @@ impl Api {
         self.empty(self.request(method, &path)).await
     }
 
+    /// Adds or removes this account's super reaction (type 1, as Discord's
+    /// client sends it); `emoji` is as [`Self::react`] takes it. It takes
+    /// Nitro.
+    pub async fn super_react(
+        &self,
+        channel: &str,
+        message: &str,
+        emoji: &str,
+        add: bool,
+    ) -> Result<()> {
+        let base = format!(
+            "/channels/{channel}/messages/{message}/reactions/{}",
+            encode(emoji)
+        );
+        if add {
+            self.empty(self.request(Method::PUT, &format!("{base}/@me?location=Message&type=1")))
+                .await
+        } else {
+            self.empty(self.request(
+                Method::DELETE,
+                &format!("{base}/1/@me?location=Message&burst=true"),
+            ))
+            .await
+        }
+    }
+
     /// Removes `user`'s reaction to a message, which takes Manage Messages
     /// for anyone else's; `emoji` is as [`Self::react`] takes it.
     pub async fn remove_reaction(

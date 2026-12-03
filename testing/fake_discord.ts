@@ -153,7 +153,10 @@
 // RECENT_MENTION_DELETE. GET /_control/recent-mentions gives each GET's query
 // string, oldest first, in `queries`, and the ids taken off in `deleted`.
 // POST /_control/react makes Carol add or take back a reaction on the newest
-// message in #general.
+// message in #general, a super reaction with ?burst. Alice's super reactions
+// (PUT .../reactions/{emoji}/@me?type=1, DELETE .../{emoji}/1/@me) need
+// Nitro (`--nitro`), carry burst_colors and count_details, and are listed by
+// GET /_control/burst-reactions.
 // A moderator's DELETE of a message's reactions, all or one emoji's, sends
 // MESSAGE_REACTION_REMOVE_ALL or _EMOJI; GET /_control/reaction-clears lists
 // each, as "message emoji" ("all" for every one). A PATCH of a message's
@@ -1575,7 +1578,15 @@ function contentType(filename: string): string {
 
 // --- Messages ---------------------------------------------------------------
 
-type Reaction = { name: string; id: string | null; users: Set<string> };
+type Reaction = {
+  name: string;
+  id: string | null;
+  users: Set<string>;
+  /** Who gave it as a super reaction (type 1), counted apart from `users`. */
+  burst?: Set<string>;
+};
+/** The colours the fake gives every super reaction to glow in. */
+const BURST_COLORS = ["#f0ca59", "#e07f45"];
 type Poll = {
   question: string;
   answers: { id: number; text: string; emoji?: { id: string | null; name: string } }[];
@@ -1748,13 +1759,13 @@ function wireMessage(message: Message, origin: string, nested = false): Record<s
   if (message.reactions.length) {
     wire.reactions = message.reactions.map((reaction) => ({
       emoji: { id: reaction.id, name: reaction.name },
-      count: reaction.users.size,
-      count_details: { burst: 0, normal: reaction.users.size },
-      burst_colors: [],
-      me_burst: false,
-      burst_me: false,
+      count: reaction.users.size + (reaction.burst?.size ?? 0),
+      count_details: { burst: reaction.burst?.size ?? 0, normal: reaction.users.size },
+      burst_colors: reaction.burst?.size ? BURST_COLORS : [],
+      me_burst: reaction.burst?.has(ALICE) ?? false,
+      burst_me: reaction.burst?.has(ALICE) ?? false,
       me: reaction.users.has(ALICE),
-      burst_count: 0,
+      burst_count: reaction.burst?.size ?? 0,
     }));
   }
   if (message.poll) wire.poll = wirePoll(message.poll);
@@ -2335,6 +2346,10 @@ const polls: unknown[] = [];
 /** Each reaction a moderator removed, as GET /_control/reactor-removals lists
  *  them: the message, the emoji and the user. */
 const reactorRemovals: string[] = [];
+/** Each super reaction Alice adds or takes back, as GET
+ *  /_control/burst-reactions lists them: "add" or "remove", the message and
+ *  the emoji. */
+const burstReactions: string[] = [];
 /** Each clearing of a message's reactions, as GET /_control/reaction-clears
  *  lists them: the message and the emoji, or "all". */
 const reactionClears: string[] = [];
@@ -9003,6 +9018,37 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     return json(page.map(wireUser));
   }
 
+  // Alice's super reaction (Nitro): PUT .../@me?type=1, taken back by
+  // DELETE .../{emoji}/1/@me. Each is listed by GET /_control/burst-reactions.
+  if ((m = path.match(/^\/channels\/(\d+)\/messages\/(\d+)\/reactions\/([^/]+)(?:\/1)?\/@me$/)) &&
+      (url.searchParams.get("type") === "1" || path.endsWith("/1/@me"))) {
+    const message = byId.get(m[2]!);
+    if (!message || message.channel !== m[1]) return notFound("Unknown Message", 10008);
+    const [name, id = null] = decodeURIComponent(m[3]!).split(":");
+    let reaction = message.reactions.find((r) => r.name === name && r.id === id);
+    const add = method === "PUT";
+    if (!add && method !== "DELETE") return notFound();
+    if (!nitro) return json({ message: "Super Reactions need Nitro", code: 50035 }, 400);
+    if (add && !reaction) message.reactions.push((reaction = { name: name!, id, users: new Set() }));
+    const burst = (reaction.burst ??= new Set());
+    if (!reaction || burst.has(ALICE) === add) return empty();
+    if (add) burst.add(ALICE);
+    else burst.delete(ALICE);
+    if (reaction.users.size === 0 && burst.size === 0) message.reactions.splice(message.reactions.indexOf(reaction), 1);
+    burstReactions.push(`${add ? "add" : "remove"} ${message.id} ${decodeURIComponent(m[3]!)}`);
+    dispatch(add ? "MESSAGE_REACTION_ADD" : "MESSAGE_REACTION_REMOVE", {
+      user_id: ALICE,
+      channel_id: message.channel,
+      message_id: message.id,
+      ...guildOf(message.channel),
+      emoji: { id, name },
+      burst: true,
+      type: 1,
+      ...(add ? { burst_colors: BURST_COLORS, message_author_id: message.author.id } : {}),
+    });
+    return empty();
+  }
+
   if ((m = path.match(/^\/channels\/(\d+)\/messages\/(\d+)\/reactions\/([^/]+)\/@me$/))) {
     const message = byId.get(m[2]!);
     if (!message || message.channel !== m[1]) return notFound("Unknown Message", 10008);
@@ -11278,7 +11324,7 @@ const GENERIC_CONTROLS = new Set([
   "voice-identifies", "voice-changes", "call-audio", "call-video", "voice-link", "voice-drop", "voice-move", "voice-kick",
   "stream-move", "stream-drop", "sessions", "other-session", "cookies", "list-requests", "audit-log", "slow", "gateway-reconnect", "qr-scan",
   "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
-  "reactor-removals", "reaction-clears", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
+  "reactor-removals", "reaction-clears", "burst-reactions", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds", "voice-effects",
   "devices", "account-changes", "account-state", "totp-code", "linked-state", "boost-state", "gift-state", "remote-logins", "data-state",
 ]);
@@ -12515,6 +12561,9 @@ const server = Bun.serve<SocketData>({
     if (req.method === "GET" && path === "/_control/reactor-removals") {
       return Response.json(reactorRemovals);
     }
+    if (req.method === "GET" && path === "/_control/burst-reactions") {
+      return Response.json(burstReactions);
+    }
     if (req.method === "GET" && path === "/_control/reaction-clears") {
       return Response.json(reactionClears);
     }
@@ -12625,18 +12674,22 @@ const server = Bun.serve<SocketData>({
       const message = messages.get(GENERAL)!.at(-1)!;
       let reaction = message.reactions.find((r) => r.name === "🎉" && r.id === null);
       if (!reaction) message.reactions.push((reaction = { name: "🎉", id: null, users: new Set() }));
-      const add = !reaction.users.has(users.carol.id);
-      if (add) reaction.users.add(users.carol.id);
-      else reaction.users.delete(users.carol.id);
-      if (reaction.users.size === 0) message.reactions.splice(message.reactions.indexOf(reaction), 1);
+      // With ?burst it's a super reaction, which counts apart.
+      const burst = url.searchParams.has("burst");
+      const who = burst ? (reaction.burst ??= new Set()) : reaction.users;
+      const add = !who.has(users.carol.id);
+      if (add) who.add(users.carol.id);
+      else who.delete(users.carol.id);
+      if (reaction.users.size === 0 && !reaction.burst?.size) message.reactions.splice(message.reactions.indexOf(reaction), 1);
       dispatch(add ? "MESSAGE_REACTION_ADD" : "MESSAGE_REACTION_REMOVE", {
         user_id: users.carol.id,
         channel_id: GENERAL,
         message_id: message.id,
         guild_id: GUILD,
         emoji: { id: null, name: "🎉" },
-        burst: false,
-        type: 0,
+        burst,
+        type: burst ? 1 : 0,
+        ...(burst && add ? { burst_colors: BURST_COLORS } : {}),
         ...(add ? { member: member(users.carol), message_author_id: message.author.id } : {}),
       });
       return new Response(add ? "Carol reacted\n" : "Carol took her reaction back\n");

@@ -2125,6 +2125,7 @@ async fn publish_timeline(
                 key: key.clone(),
                 count: senders.len(),
                 mine: own.as_ref().is_some_and(|own| senders.contains_key(own)),
+                ..Default::default()
             })
             .collect();
         message.delivery = match event.send_state() {
@@ -3110,6 +3111,7 @@ mod tests {
                                 key: "👍".into(),
                                 count: 1,
                                 mine: true,
+                                ..Default::default()
                             }]
                 })
             })

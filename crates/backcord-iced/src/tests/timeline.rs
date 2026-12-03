@@ -823,6 +823,7 @@ fn a_click_on_a_reaction_adds_to_it_and_another_takes_it_back() {
         key: "wave".into(),
         count,
         mine,
+        ..Default::default()
     };
     react_to(&mut app, text, vec![reaction(1, false)]);
     let reactions = |app: &crate::app::App| {
@@ -853,6 +854,7 @@ fn reacting_follows_what_the_channel_allows() {
             key: "wave".into(),
             count: 5,
             mine: false,
+            ..Default::default()
         }],
     );
     // A Discord channel, which says what reacting its permissions leave.
@@ -908,6 +910,7 @@ fn many_reactions_go_onto_more_lines() {
                 key: format!("reaction{index}"),
                 count: 1,
                 mine: false,
+                ..Default::default()
             })
             .collect::<Vec<_>>()
     };
@@ -1704,11 +1707,13 @@ fn an_animated_custom_emoji_plays_in_text_and_its_reaction_with_one_player_for_i
                 key: ":party:".into(),
                 count: 2,
                 mine: false,
+                ..Default::default()
             },
             Reaction {
                 key: ":calm:".into(),
                 count: 1,
                 mine: false,
+                ..Default::default()
             },
         ],
         ..Default::default()

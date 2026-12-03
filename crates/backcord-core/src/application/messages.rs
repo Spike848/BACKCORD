@@ -54,6 +54,7 @@ impl Application {
                         key,
                         count: 1,
                         mine: true,
+                        ..Reaction::default()
                     });
                 }
             });
@@ -61,6 +62,42 @@ impl Application {
         } else {
             vec![Effect::Backend(Command::React { room, item, key })]
         }
+    }
+
+    /// A super reaction, as Discord's picker toggle sends it: this account's
+    /// own, added or taken back, where it may react at all and has Nitro.
+    pub(super) fn super_react(&mut self, item: String, key: String) -> Vec<Effect> {
+        if self.state.preview || !self.discord_nitro() {
+            return vec![];
+        }
+        let Some(room) = self.state.room_of(&item).cloned() else {
+            return vec![];
+        };
+        let Some(message) = self
+            .state
+            .message(&item)
+            .filter(|message| message.can_react)
+        else {
+            return vec![];
+        };
+        let there = message
+            .reactions
+            .iter()
+            .find(|reaction| reaction.key == key);
+        // Taking a super reaction back, or adding to one there, needs no
+        // leave to start a reaction.
+        let allowed = match self.state.reacts_in(&room) {
+            Reacts::Any => true,
+            Reacts::Existing => there.is_some(),
+            Reacts::None => false,
+        };
+        if !allowed {
+            return vec![];
+        }
+        if !there.is_some_and(|reaction| reaction.burst_mine) {
+            *self.reaction_uses.entry(key.clone()).or_default() += 1;
+        }
+        vec![Effect::Backend(Command::SuperReact { room, item, key })]
     }
 
     pub(super) fn request_delete(&mut self, item: String) -> Vec<Effect> {

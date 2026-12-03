@@ -164,6 +164,8 @@ pub enum Request {
     PlaceEmoji {
         target: crate::picker::Target,
         key: String,
+        /// A reaction goes as a super reaction.
+        burst: bool,
     },
     /// Someone's menu, where the pointer was pressed, as the place the
     /// core's analytics name (`person_menu::CONTEXT_MENU`).

@@ -329,6 +329,7 @@ fn general_with_reactions(app: &mut Application) {
             key: "🎉".into(),
             count: 2,
             mine: false,
+            ..Default::default()
         }],
         embeds: vec![crate::chat::Embed::default()],
         ..message(item, own)

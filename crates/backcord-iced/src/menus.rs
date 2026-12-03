@@ -392,6 +392,8 @@ pub enum Event {
     Act(MenuAct, String, Point),
     /// One of the menu's quick reactions.
     React(String, String),
+    /// A super reaction's chip pressed, by message and emoji.
+    SuperReact(String, String),
 }
 
 /// What each of the menu's events does.
@@ -432,6 +434,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.win.menu = None;
             app.client.dispatch(Action::React { item, key });
             Task::batch([app.sync(), crate::composer::refocus(app)])
+        }
+        Event::SuperReact(item, key) => {
+            app.client.dispatch(Action::SuperReact { item, key });
+            app.sync()
         }
     }
 }

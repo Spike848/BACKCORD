@@ -242,8 +242,8 @@ impl App {
                         crate::exit_for(crate::Exit::Restart);
                         tasks.push(self.quit());
                     }
-                    Request::PlaceEmoji { target, key } => {
-                        tasks.push(crate::picker::place_emoji(self, target, key));
+                    Request::PlaceEmoji { target, key, burst } => {
+                        tasks.push(crate::picker::place_emoji(self, target, key, burst));
                     }
                     Request::PersonMenu { user, location } => {
                         let at = self.pressed.get();

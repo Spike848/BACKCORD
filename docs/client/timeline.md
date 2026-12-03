@@ -307,7 +307,10 @@ again, which hides it from then on (`layout.json`'s
   tall and wrap onto as
   many lines as its width asks; after the last one, Discord's add
   button (34 by 30 px, a smiling face with a plus, its edge lit under the
-  pointer) opens the reaction picker where a new reaction may be added. A click on one adds this account's
+  pointer) opens the reaction picker where a new reaction may be added.
+  A super reaction (Nitro) is a chip beside its emoji's plain one, glowing
+  in Discord's burst colours; see "Super reactions" in
+  [Discord messages](../discord/messages.md). A click on one adds this account's
   reaction or takes it back. What the channel allows comes from the core
   (`reacts_in`): where it allows none, as while timed out, a chip takes
   no click; where it allows only reactions already there, as without Add

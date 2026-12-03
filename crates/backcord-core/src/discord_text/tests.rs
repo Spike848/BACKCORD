@@ -112,6 +112,7 @@ fn live_events_echoes_and_failed_sends() {
         animated: false,
         me: true,
         added: true,
+        burst: None,
     }));
     let edited = Message {
         content: "changed".into(),
@@ -351,6 +352,7 @@ fn changes_render_again_only_the_messages_they_change() {
         animated: false,
         me: false,
         added: true,
+        burst: None,
     });
     assert_eq!(kept(&open), [3, 7, 9]);
     show(&mut open);
