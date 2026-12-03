@@ -236,7 +236,7 @@ The call's views and what they do are in `call/`.
   tile of its own, the connection's state in green over the channel and
   its server (`Lounge / Friends`, underlined under the pointer), which
   shows the call, its tooltip how the call is secured and the call's
-  time; with Flaming buttons, the fire spirit (`call/spirit.rs`, see
+  time; with Flaming buttons, Backy, the mascot (`call/backy.rs`, see
   [themes](../themes.md#flaming-buttons)); noise suppression's toggle, which turns back on the kind last
   used, and leave; while sharing, its state with a stop; then a row of
   equal buttons, a step lighter than the card and lighter again while on

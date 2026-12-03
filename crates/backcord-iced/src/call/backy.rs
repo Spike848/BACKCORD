@@ -1,15 +1,15 @@
-//! The fire spirit beside noise suppression's toggle in the call's dock,
-//! while Themes' Flaming buttons is on: the user's own pixel-art sprite (a
-//! little spirit with a trident, wrapped in flames) burning in a loop. Its
-//! five frames are the first of the sprite's eleven, those where it burns;
-//! the rest are a burst that ends in fire alone, which would make the loop
-//! jump. They were cropped to one box for all five, so it doesn't jump
-//! either, and halved (an average of each 2x2 pixels) once, offline, into
-//! `assets/fire-spirit.png`, built into the executable: 56x66 pixels each,
-//! drawn without smoothing into 28x33, so a pixel each on a screen at
-//! twice the scale. It steps on the window's redraws, ten frames a second,
-//! with no message and no rebuild of the view, and holds its frame while
-//! the flames hold still (`pictures::flames_move`). It takes no pointer.
+//! Backy, BACKCORD's mascot, beside noise suppression's toggle in the
+//! call's dock while Themes' Flaming buttons is on: the user's own
+//! pixel-art sprite (a little devil with a trident, wrapped in flames)
+//! burning in a loop, then bursting into fire and burning again. All its
+//! eleven frames play, cropped to one box that holds every one (the burst
+//! is wider than Backy), so it doesn't jump; they were shrunk to a third
+//! (an average of each 3x3 pixels) once, offline, into `assets/backy.png`,
+//! built into the executable: 57x44 pixels each, drawn a pixel to a pixel
+//! without smoothing, so whole pixels at any whole scale. It steps on the
+//! window's redraws (`SCHEDULE`), with no message and no rebuild of the
+//! view, and holds its frame while the flames hold still
+//! (`pictures::flames_move`). It takes no pointer.
 
 use std::{
     cell::Cell,
@@ -28,20 +28,39 @@ use iced::{
 type Renderer = iced::Renderer;
 
 /// The sprite's frames, side by side, and how many there are.
-const STRIP: &[u8] = include_bytes!("../../assets/fire-spirit.png");
-const FRAMES: usize = 5;
-/// Its box, in the window's units: half its pixels, about the dock's
-/// buttons' height.
-pub const WIDE: f32 = 28.0;
-pub const HIGH: f32 = 33.0;
-/// How long each frame shows.
-const FRAME: Duration = Duration::from_millis(100);
+const STRIP: &[u8] = include_bytes!("../../assets/backy.png");
+const FRAMES: usize = 11;
+/// Its box, in the window's units.
+pub const WIDE: f32 = 57.0;
+pub const HIGH: f32 = 44.0;
+
+/// The cycle, as frames and how long each shows: Backy burns (the first
+/// five frames, twice, at 110 ms) for most of it, so he's seen, then
+/// bursts (the other six, faster, at 90 ms), as a burst goes: 1.64 s.
+const SCHEDULE: [(usize, u64); 16] = [
+    (0, 110),
+    (1, 110),
+    (2, 110),
+    (3, 110),
+    (4, 110),
+    (0, 110),
+    (1, 110),
+    (2, 110),
+    (3, 110),
+    (4, 110),
+    (5, 90),
+    (6, 90),
+    (7, 90),
+    (8, 90),
+    (9, 90),
+    (10, 90),
+];
 
 /// The frames, in the renderer's format, made once.
 fn frames() -> &'static [image::Handle] {
     use std::sync::OnceLock;
-    static FRAMES_MADE: OnceLock<Vec<image::Handle>> = OnceLock::new();
-    FRAMES_MADE.get_or_init(|| {
+    static MADE: OnceLock<Vec<image::Handle>> = OnceLock::new();
+    MADE.get_or_init(|| {
         let Ok(strip) = ::image::load_from_memory(STRIP) else {
             return Vec::new();
         };
@@ -60,8 +79,8 @@ fn frames() -> &'static [image::Handle] {
     })
 }
 
-/// The spirit, burning while `moving`.
-pub struct Spirit {
+/// Backy, moving while `moving`.
+pub struct Backy {
     moving: bool,
 }
 
@@ -69,22 +88,30 @@ pub struct Spirit {
 #[derive(Default)]
 struct Shown(Cell<usize>);
 
-/// One clock for every spirit, so each steps with the others and a new
-/// one (the dock built again) carries on.
+/// One clock for every Backy, so a new one (the dock built again) carries
+/// on where the last was.
 fn clock() -> Instant {
     use std::sync::OnceLock;
     static START: OnceLock<Instant> = OnceLock::new();
     *START.get_or_init(Instant::now)
 }
 
-/// The frame `elapsed` on the clock shows, and how long after its start
-/// the next begins.
+/// The frame `elapsed` on the clock shows, and how long after the clock's
+/// start the next begins.
 fn frame_at(elapsed: Duration) -> (usize, Duration) {
-    let step = (elapsed.as_millis() / FRAME.as_millis()) as u32;
-    (step as usize % FRAMES, FRAME * (step + 1))
+    let cycle: u64 = SCHEDULE.iter().map(|(_, ms)| ms).sum();
+    let ms = elapsed.as_millis() as u64;
+    let mut at = ms - ms % cycle;
+    for (frame, long) in SCHEDULE {
+        at += long;
+        if ms < at {
+            return (frame, Duration::from_millis(at));
+        }
+    }
+    (0, Duration::from_millis(at))
 }
 
-impl<M> Widget<M, Theme, Renderer> for Spirit {
+impl<M> Widget<M, Theme, Renderer> for Backy {
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fixed(WIDE), Length::Fixed(HIGH))
     }
@@ -140,7 +167,6 @@ impl<M> Widget<M, Theme, Renderer> for Spirit {
         let Some(handle) = frames().get(shown.get()) else {
             return;
         };
-        let bounds = layout.bounds();
         renderer.draw_image(
             image::Image {
                 handle: handle.clone(),
@@ -150,15 +176,15 @@ impl<M> Widget<M, Theme, Renderer> for Spirit {
                 opacity: 1.0,
                 snap: true,
             },
-            bounds,
+            layout.bounds(),
             *viewport,
         );
     }
 }
 
-/// The fire spirit, burning while `moving`, else still on its frame.
-pub fn spirit<'a, M: 'a>(moving: bool) -> Element<'a, M> {
-    Element::new(Spirit { moving })
+/// Backy, moving while `moving`, else still on his frame.
+pub fn backy<'a, M: 'a>(moving: bool) -> Element<'a, M> {
+    Element::new(Backy { moving })
 }
 
 #[cfg(test)]
@@ -166,20 +192,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_strip_holds_five_frames_of_the_box_and_they_loop_ten_a_second() {
-        let frames = frames();
-        assert_eq!(frames.len(), FRAMES);
+    fn backys_strip_holds_eleven_frames_and_his_cycle_plays_them_all() {
+        assert_eq!(frames().len(), FRAMES);
         let strip = ::image::load_from_memory(STRIP).unwrap();
         assert_eq!(
             (strip.width(), strip.height()),
-            (2 * WIDE as u32 * FRAMES as u32, 2 * HIGH as u32),
-            "a pixel each at twice the scale"
+            (WIDE as u32 * FRAMES as u32, HIGH as u32),
+            "a pixel to a pixel"
         );
-        assert_eq!(frame_at(Duration::ZERO), (0, FRAME));
-        assert_eq!(frame_at(Duration::from_millis(250)), (2, FRAME * 3));
+        for frame in 0..FRAMES {
+            assert!(SCHEDULE.iter().any(|&(shown, _)| shown == frame), "{frame}");
+        }
+        let ms = Duration::from_millis;
+        assert_eq!(frame_at(Duration::ZERO), (0, ms(110)));
+        assert_eq!(frame_at(ms(560)), (0, ms(660)), "burning twice");
+        assert_eq!(frame_at(ms(1100)), (5, ms(1190)), "then the burst");
+        assert_eq!(frame_at(ms(1639)), (10, ms(1640)));
         assert_eq!(
-            frame_at(Duration::from_millis(520)),
-            (0, FRAME * 6),
+            frame_at(ms(1640 + 230)),
+            (2, ms(1640 + 330)),
             "and round again"
         );
     }

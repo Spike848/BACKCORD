@@ -22,6 +22,7 @@
 //! The tiles are the kit's [`crate::tile`]; a frame is drawn by
 //! [`crate::video`].
 
+pub mod backy;
 pub mod corner;
 pub mod details;
 pub mod dm;
@@ -30,7 +31,6 @@ pub mod lights;
 pub mod new_device;
 pub mod popout;
 pub(crate) mod popups;
-pub mod spirit;
 pub mod stage;
 pub mod stage_channel;
 

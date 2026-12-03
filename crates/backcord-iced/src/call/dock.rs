@@ -112,12 +112,11 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         });
     // Whole-pixel lines, so the dock, and the card's top edge over it,
     // fall on whole pixels, crisp as its foot.
-    let head = text(status)
+    let head = crate::elide::elide(status)
         .size(14)
-        .line_height(text::LineHeight::Absolute(18.0.into()))
+        .line_height(18.0)
         .font(SEMIBOLD)
-        .color(tone)
-        .wrapping(text::Wrapping::None);
+        .color(tone);
     // The status, as the signal, opens the connection's details.
     let mut words = column![crate::call::details::link_touch(ctx, head, false)];
     if active {
@@ -137,9 +136,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     });
     if active && discord {
         let on = ctx.layout.voice.noise_suppression != backcord_core::noise::Suppressor::Off;
-        // With Flaming buttons, the fire spirit burns beside it.
+        // With Flaming buttons, Backy, BACKCORD's mascot, burns before it,
+        // the words giving him the room.
         if let Some(moving) = ctx.flames {
-            ends = ends.push(super::spirit::spirit(moving));
+            top = top.push(super::backy::backy(moving));
         }
         // Off shows red, so it isn't forgotten.
         ends = ends.push(dock_icon(
@@ -400,10 +400,10 @@ fn detail_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let (rest, lit) = (theme.secondary, theme.text);
     let line = button(
         container(
-            text(place)
+            // Cut short with "…", lit with the line.
+            crate::elide::elide(place)
                 .size(12)
-                .wrapping(text::Wrapping::None)
-                .shaping(text::Shaping::Advanced),
+                .color(if ctx.call.detail_lit { lit } else { rest }),
         )
         .center_y(Length::Fill),
     )

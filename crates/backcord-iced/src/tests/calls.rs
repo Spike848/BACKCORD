@@ -3629,12 +3629,12 @@ fn a_headset_plugged_in_is_offered_and_switched_to() {
     assert!(!shows(&app, "Switch Input + Output"), "not suggested again");
 }
 
-/// With Flaming buttons, the fire spirit burns beside noise suppression's
-/// toggle in the dock, red as it's drawn (not blue), moving only while the
-/// flames do; it takes no click, and the toggle beside it still turns
-/// noise suppression off. Without, it's gone.
+/// With Flaming buttons, Backy, BACKCORD's mascot, burns before noise
+/// suppression's toggle in the dock, red as he's drawn (not blue), moving
+/// only while the flames do; he takes no click, and the toggle beside
+/// him still turns noise suppression off. Without, he's gone.
 #[test]
-fn the_fire_spirit_burns_beside_noise_suppression_and_takes_no_click() {
+fn backy_burns_beside_noise_suppression_and_takes_no_click() {
     use crate::app::Message;
     const WIDTH: f32 = 300.0;
     const ROOM: f32 = 320.0;
@@ -3654,7 +3654,7 @@ fn the_fire_spirit_burns_beside_noise_suppression_and_takes_no_click() {
     }
     // The dock's top row, as the card's own test finds it: the phone 12 px
     // in from the card's end, the toggle a button and a gap before it,
-    // the spirit before that.
+    // Backy 8 px before that, as tall as the row.
     let (wide, high, rgba) = super::drawn(&mut card(&app));
     let scale = wide as f32 / WIDTH;
     let pixel = |rgba: &[u8], x: f32, y: f32| {
@@ -3665,17 +3665,17 @@ fn the_fire_spirit_burns_beside_noise_suppression_and_takes_no_click() {
         .map(|y| y as f32 / scale)
         .find(|&y| pixel(&rgba, 150.0, y) != pixel(&rgba, 150.0, 0.0))
         .expect("the card");
-    let dock = top + 1.0 + 12.0 + 16.0;
+    let dock = top + 1.0 + 12.0 + crate::call::backy::HIGH / 2.0;
     let toggle = WIDTH - 8.0 - 12.0 - 16.0 - 32.0 - 4.0;
-    let spirit = toggle - 16.0 - 4.0 - crate::call::spirit::WIDE / 2.0;
+    let backy = toggle - 16.0 - 8.0 - crate::call::backy::WIDE / 2.0;
     let (half_wide, half_high) = (
-        crate::call::spirit::WIDE / 2.0,
-        crate::call::spirit::HIGH / 2.0,
+        crate::call::backy::WIDE / 2.0,
+        crate::call::backy::HIGH / 2.0,
     );
     let area = |rgba: &[u8]| -> Vec<u8> {
         let rows = ((dock - half_high) * scale) as usize..((dock + half_high) * scale) as usize;
         let columns =
-            ((spirit - half_wide) * scale) as usize..((spirit + half_wide) * scale) as usize;
+            ((backy - half_wide) * scale) as usize..((backy + half_wide) * scale) as usize;
         rows.flat_map(|y| columns.clone().map(move |x| (y * wide as usize + x) * 4))
             .flat_map(|at| rgba[at..at + 4].to_vec())
             .collect()
@@ -3688,7 +3688,7 @@ fn the_fire_spirit_burns_beside_noise_suppression_and_takes_no_click() {
             .count()
     };
     let burning = fire(&rgba);
-    assert!(burning > 100, "the spirit burns, red: {burning}");
+    assert!(burning > 100, "Backy burns, red: {burning}");
     std::thread::sleep(std::time::Duration::from_millis(150));
     assert_ne!(
         area(&super::drawn(&mut card(&app)).2),
@@ -3711,8 +3711,8 @@ fn the_fire_spirit_burns_beside_noise_suppression_and_takes_no_click() {
         ui.into_messages().collect()
     };
     assert!(
-        click(&app, Point::new(spirit, dock)).is_empty(),
-        "it takes no click"
+        click(&app, Point::new(backy, dock)).is_empty(),
+        "he takes no click"
     );
     let on = app.layout.voice.noise_suppression;
     for message in click(&app, Point::new(toggle, dock)) {
