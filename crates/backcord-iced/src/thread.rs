@@ -382,6 +382,18 @@ pub fn thread_sync(app: &mut App) -> Task<Message> {
         let old = std::mem::replace(&mut aside.messages, messages);
         app.seen_aside = seen;
         measure_aside(app, &old, edge_changed);
+        // A super reaction added to a message in view bursts.
+        let plays = crate::pictures::plays(app);
+        if let Some(aside) = &app.aside {
+            let (first, last) = aside.in_view(0.0);
+            crate::message::burst::follow(
+                &mut app.timeline.bursts,
+                plays,
+                &old,
+                &aside.messages,
+                first..last,
+            );
+        }
     }
     Task::batch([aside_earlier(app), new_thread_sync(app)])
 }

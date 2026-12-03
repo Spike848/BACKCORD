@@ -296,7 +296,9 @@ BACKCORD is back, rather than showing an error.
   Nitro makes Super Reactions unlimited, and no endpoint of the user API
   (docs.discord.food) gives credits, so BACKCORD has no "no Super
   Reactions left" message. Who gave a super reaction (`type=1` in the
-  reactors list) isn't asked for yet, nor is the chip animated.
+  reactors list) isn't asked for yet. A super reaction that arrives, or
+  this account's own, plays its burst over the message, as described
+  under reactions in [the timeline](../client/timeline.md).
 - A moderator (Manage Messages) clears a message's reactions as Discord's
   menu does, each asked first in Discord's words: Remove Reactions, a
   submenu of its reactions, sends `DELETE …/reactions/{emoji}`, and Remove

@@ -311,7 +311,18 @@ again, which hides it from then on (`layout.json`'s
   A super reaction (Nitro) is a chip beside its emoji's plain one, glowing
   in Discord's burst colours; see "Super reactions" in
   [Discord messages](../discord/messages.md). A click on one adds this account's
-  reaction or takes it back. What the channel allows comes from the core
+  reaction or takes it back. As in Discord, its burst plays over the
+  message (`message/burst.rs`): when a super reaction is added to a message
+  in view (this account's or someone else's, from the gateway: a super
+  count that grew from the same message before, never history loading or
+  another channel opening), and again as the pointer comes onto its chip.
+  The chip's emoji pops, and a flash, a ring, particles and four-pointed
+  sparkles in the reaction's burst colours fly out for 1.2 s, drawn over
+  the rows from quads only (no picture made), asking for frames only
+  while one plays. Bursts play only while moving pictures do
+  (`pictures::plays`: Messages' Animate, the window's focus, Game Mode,
+  away), at most four at once; more added meanwhile don't play. Discord
+  has no setting of its own for them (no field in its settings proto). What the channel allows comes from the core
   (`reacts_in`): where it allows none, as while timed out, a chip takes
   no click; where it allows only reactions already there, as without Add
   Reactions, the hover bar, the menu and the `+` key offer no new one.

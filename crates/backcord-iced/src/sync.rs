@@ -463,6 +463,16 @@ impl App {
             let messages = self.client.state().messages.clone();
             let old = std::mem::replace(&mut self.timeline.messages, messages);
             self.measure(&old, edge_changed);
+            // A super reaction added to a message in view bursts.
+            let (first, last) = self.timeline.in_view(0.0);
+            let plays = crate::pictures::plays(self);
+            crate::message::burst::follow(
+                &mut self.timeline.bursts,
+                plays,
+                &old,
+                &self.timeline.messages,
+                first..last,
+            );
             tasks.push(crate::timeline::scroll::keep_reading(self, reading));
             // Sent from a window of older messages, or Jump to present: the
             // newest show at the end once they've replaced the window.

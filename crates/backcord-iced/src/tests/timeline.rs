@@ -939,6 +939,102 @@ fn many_reactions_go_onto_more_lines() {
     );
 }
 
+/// A super reaction of `key`, given `count` times, in two colours.
+fn super_reaction(key: &str, count: usize) -> backcord_core::chat::Reaction {
+    backcord_core::chat::Reaction {
+        key: key.into(),
+        burst: count,
+        burst_colors: vec![0xFF_40_80, 0x40_C0_FF],
+        ..Default::default()
+    }
+}
+
+/// The window drawn as it is now, in RGBA.
+fn drawn_now(app: &crate::app::App) -> Vec<u8> {
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    drawn(&mut ui).2
+}
+
+#[test]
+fn a_super_reaction_added_bursts_over_its_chip_and_then_stops() {
+    let (mut app, _folder) = preview();
+    let text = "Yep. I should be free after dinner.";
+    let now = std::time::Instant::now;
+    react_to(&mut app, text, vec![super_reaction("wave", 1)]);
+    assert_eq!(app.timeline.bursts.playing(now()), 1, "it bursts");
+    // Partway through, the burst is drawn over the chip; over, it isn't.
+    app.timeline
+        .bursts
+        .rewind(crate::message::burst::LENGTH / 3);
+    let during = drawn_now(&app);
+    app.timeline.bursts.rewind(crate::message::burst::LENGTH);
+    assert_eq!(app.timeline.bursts.playing(now()), 0, "it stopped");
+    let after = drawn_now(&app);
+    assert_ne!(during, after, "the burst showed");
+    assert_eq!(after, drawn_now(&app), "nothing moves once it's over");
+    // The same count again, as the core makes messages anew, or fewer,
+    // bursts nothing; another one added does.
+    react_to(&mut app, text, vec![super_reaction("wave", 1)]);
+    react_to(&mut app, text, vec![]);
+    assert_eq!(app.timeline.bursts.playing(now()), 0);
+    react_to(&mut app, text, vec![super_reaction("wave", 2)]);
+    assert_eq!(app.timeline.bursts.playing(now()), 1);
+}
+
+#[test]
+fn super_reactions_burst_only_while_animations_play_and_a_few_at_once() {
+    let (mut app, _folder) = preview();
+    let text = "Yep. I should be free after dinner.";
+    let now = std::time::Instant::now;
+    // Messages' Animate set to Never: none bursts.
+    app.layout.prefs.animate = crate::layout::Animate::Never;
+    react_to(&mut app, text, vec![super_reaction("wave", 1)]);
+    assert_eq!(app.timeline.bursts.playing(now()), 0);
+    // Nor while the window is behind others, as Animate's While focused says.
+    app.layout.prefs.animate = crate::layout::Animate::Focused;
+    app.shell.focused = false;
+    react_to(&mut app, text, vec![super_reaction("wave", 2)]);
+    assert_eq!(app.timeline.bursts.playing(now()), 0);
+    // Many at once: only the first few play.
+    app.shell.focused = true;
+    let many = (0..8)
+        .map(|index| super_reaction(&format!("emoji{index}"), 1))
+        .collect();
+    react_to(&mut app, text, many);
+    assert_eq!(
+        app.timeline.bursts.playing(now()),
+        crate::message::burst::MOST
+    );
+}
+
+#[test]
+fn pointing_at_a_super_reaction_plays_its_burst_again() {
+    let (mut app, _folder) = preview();
+    let text = "Yep. I should be free after dinner.";
+    let now = std::time::Instant::now;
+    react_to(&mut app, text, vec![super_reaction("wave", 1)]);
+    app.timeline.bursts.rewind(crate::message::burst::LENGTH);
+    assert_eq!(app.timeline.bursts.playing(now()), 0);
+    let point = |app: &mut crate::app::App| {
+        interact(app, |ui| {
+            let chip = ui.find("wave").expect("the chip");
+            let at = chip.visible_bounds().expect("in view").center();
+            ui.point_at(at);
+            ui.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+                position: at,
+            })]);
+        });
+    };
+    point(&mut app);
+    assert_eq!(app.timeline.bursts.playing(now()), 1, "it plays again");
+    // Not with Animate set to Never.
+    app.timeline.bursts.rewind(crate::message::burst::LENGTH);
+    app.layout.prefs.animate = crate::layout::Animate::Never;
+    point(&mut app);
+    assert_eq!(app.timeline.bursts.playing(now()), 0);
+}
+
 #[test]
 fn the_typing_dots_hold_still_while_animations_dont_play() {
     let (mut app, _folder) = preview();
