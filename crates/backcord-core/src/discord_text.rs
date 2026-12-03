@@ -46,6 +46,7 @@ mod bookmarks;
 mod channels;
 mod commands;
 mod community;
+mod data_privacy;
 mod delete_all;
 mod drafts;
 mod events;

@@ -4799,6 +4799,9 @@ pub enum DiscordCommand {
     AccountInfo,
     /// Read the account's standing; [`Event::Standing`] follows.
     Standing,
+    /// Something on Privacy & Safety's data section or the email
+    /// settings; [`Event::Data`] follows.
+    Data(DataAsk),
     /// Something on Connections or Authorized Apps; [`Event::Linked`]
     /// follows.
     Linked(LinkedAsk),
@@ -5508,6 +5511,130 @@ pub enum InventoryAnswer {
         code: String,
         result: Result<(), String>,
     },
+}
+
+/// What Privacy & Safety's data section or the email settings ask of
+/// Discord.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DataAsk {
+    /// The account's latest data request.
+    Harvest,
+    Consents,
+    EmailSettings,
+    /// Asks for a copy of the account's data: the kinds of
+    /// `backcord_discord::data_privacy::BACKENDS` chosen.
+    RequestHarvest(Vec<String>),
+    SetConsent(Consent, bool),
+    SetEmail(String, bool),
+}
+
+/// What Discord answered a [`DataAsk`] with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DataAnswer {
+    /// The latest data request; none if the account made none.
+    Harvest(Result<Option<Harvest>, String>),
+    Consents(Result<Consents, String>),
+    EmailSettings(Result<EmailSettings, String>),
+    Requested(Result<Harvest, String>),
+    ConsentSet {
+        consent: Consent,
+        on: bool,
+        result: Result<Consents, String>,
+    },
+    EmailSet {
+        category: String,
+        on: bool,
+        result: Result<EmailSettings, String>,
+    },
+}
+
+/// A copy of the account's data that Discord prepares and emails.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Harvest {
+    /// Discord is still preparing it.
+    pub pending: bool,
+    /// Discord emailed it.
+    pub delivered: bool,
+    /// The address Discord sends it to.
+    pub email: String,
+    /// When a new request is taken again, in Unix milliseconds, while this
+    /// one holds it off.
+    pub again_at: Option<u64>,
+    /// A Discord employee's account, which can't ask.
+    pub staff: bool,
+}
+
+/// What Discord may use the account's data for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Consent {
+    /// To personalize Discord.
+    Personalization,
+    /// To improve Discord.
+    UsageStatistics,
+}
+
+impl Consent {
+    /// What Discord calls it.
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::Personalization => "personalization",
+            Self::UsageStatistics => "usage_statistics",
+        }
+    }
+}
+
+/// The consents to use the account's data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Consents {
+    pub personalization: bool,
+    pub usage_statistics: bool,
+}
+
+impl Consents {
+    pub fn of(self, consent: Consent) -> bool {
+        match consent {
+            Consent::Personalization => self.personalization,
+            Consent::UsageStatistics => self.usage_statistics,
+        }
+    }
+
+    pub fn set(&mut self, consent: Consent, on: bool) {
+        match consent {
+            Consent::Personalization => self.personalization = on,
+            Consent::UsageStatistics => self.usage_statistics = on,
+        }
+    }
+}
+
+/// The kinds of email Discord sends the account, each on or off.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EmailSettings {
+    pub categories: Vec<(String, bool)>,
+}
+
+impl EmailSettings {
+    /// Whether the category is on; off when Discord didn't say.
+    pub fn on(&self, category: &str) -> bool {
+        self.categories
+            .iter()
+            .any(|(name, on)| name == category && *on)
+    }
+
+    /// Whether Discord listed the category.
+    pub fn has(&self, category: &str) -> bool {
+        self.categories.iter().any(|(name, _)| name == category)
+    }
+
+    pub fn set(&mut self, category: &str, on: bool) {
+        match self
+            .categories
+            .iter_mut()
+            .find(|(name, _)| name == category)
+        {
+            Some((_, was)) => *was = on,
+            None => self.categories.push((category.to_owned(), on)),
+        }
+    }
 }
 
 /// The Discord account's standing, as Account Status shows it.
@@ -7222,6 +7349,8 @@ pub enum Event {
     AccountInfo(Result<AccountInfo, String>),
     /// The account's standing, as [`DiscordCommand::Standing`] read it.
     Standing(Result<Standing, String>),
+    /// What Discord answered a [`DiscordCommand::Data`] with.
+    Data(DataAnswer),
     /// What Discord answered a [`DiscordCommand::Linked`] with.
     Linked(LinkedAnswer),
     /// What Discord answered a [`DiscordCommand::Inventory`] with.

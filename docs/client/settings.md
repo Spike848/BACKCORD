@@ -176,7 +176,11 @@ recording. Each change is kept at once in
   and Focus Mode, see [the window](window.md); with Discord linked,
   Phoenix's Friend Gaming Activity (`friend_games`, off unless turned on: a
   friend starting a game notifies) and Discord's "Someone reacts to my
-  messages": All Messages, Only Direct Messages or Never; then the sounds: Discord's "Disable All Notification
+  messages": All Messages, Only Direct Messages or Never, and the Email
+  Notifications (`pages/data_privacy.rs`): the kinds of email Discord
+  lists (Communication, Social, Tip, Recommendations, Announcements and
+  Update Emails, each with what it sends), a switch each that shows at
+  once and goes back if Discord refuses; then the sounds: Discord's "Disable All Notification
   Sounds" (`disable_all_sounds`, off unless turned on; the tray's menu has it
   too), which stops every BACKCORD sound, joining and leaving, mute and
   deafen, streams, messages and mentions, the settings' own Play, and a
@@ -243,6 +247,17 @@ recording. Each change is kept at once in
   DMs from friends, DMs from others and server channels; and who sees the
   full profile. A change shows at once and goes back if Discord refuses
   it. See [privacy and safety](../discord/people.md#privacy-and-safety).
+  Last, How Discord Uses My Data (`pages/data_privacy.rs`): the switches
+  Use data to improve Discord (turning it off asks first, in a card under
+  it, as Discord's client does) and Use data to personalize my Discord
+  experience, each with Learn more; and Request all of my data, whose
+  Request My Data opens a card (Submit Data Request) with the kinds to
+  include (Messages, Servers, Activities, Your Activity, Support Tickets)
+  and I've changed my mind or Request My Data, then Request received. What
+  Discord says of the last request shows under it: it's being prepared and
+  goes to the account's email, or why a new one can't be asked for now
+  (the email isn't verified, a staff account, or the date it can be
+  asked again). See [data and email](../discord/README.md#data-and-email).
 - Game Activity: sharing the game played (Discord keeps it), and the games
   named by hand, added, edited and removed, which detection takes at once.
 - Activity Privacy (`pages/privacy.rs`): which servers joined later see

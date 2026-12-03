@@ -2328,6 +2328,161 @@ fn privacy_and_safety_asks_whether_dms_go_for_the_servers_joined_already() {
     }
 }
 
+/// Privacy & Safety's "How Discord Uses My Data": the consents as Discord
+/// says them, switching improvement off asking first, and the data request
+/// with its choice of kinds, then holding off the next one.
+#[test]
+fn privacy_and_safety_asks_for_the_data_and_changes_the_consents() {
+    use crate::settings::DataEvent;
+    use backcord_core::application::DataInput;
+    use backcord_core::chat::{
+        Command, Consent, Consents, DataAnswer, DataAsk, DiscordCommand, Event as Core, Harvest,
+    };
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    let data = |input| Message::Settings(Event::Data(DataEvent::Do(input)));
+    let sent = |app: &mut App| -> Vec<DataAsk> {
+        std::mem::take(&mut app.client.sent)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Discord(DiscordCommand::Data(ask)) => Some(ask),
+                _ => None,
+            })
+            .collect()
+    };
+    // The page is long: the window is made tall enough to show it whole.
+    app.shell.frame.height = 6000.0;
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(Message::Settings(Event::Open(Section::Privacy)));
+    assert_eq!(sent(&mut app), [DataAsk::Harvest, DataAsk::Consents]);
+    app.client.apply(Core::Data(DataAnswer::Harvest(Ok(None))));
+    app.client
+        .apply(Core::Data(DataAnswer::Consents(Ok(Consents {
+            personalization: false,
+            usage_statistics: true,
+        }))));
+    for shown in [
+        "HOW DISCORD USES MY DATA",
+        "Use data to improve Discord",
+        "Use data to personalize my Discord experience",
+        "Request all of my data",
+        "Request My Data",
+    ] {
+        assert!(super::shows(&app, shown), "{shown}");
+    }
+    let _ = app.update(data(DataInput::Consent(Consent::Personalization, true)));
+    assert_eq!(
+        sent(&mut app),
+        [DataAsk::SetConsent(Consent::Personalization, true)]
+    );
+    let _ = app.update(data(DataInput::Consent(Consent::UsageStatistics, false)));
+    assert!(super::shows(&app, "Are you sure?"));
+    assert!(super::shows(&app, "Yes, I'm sure"));
+    assert!(sent(&mut app).is_empty(), "asked first");
+    let _ = app.update(data(DataInput::AnswerStatistics(true)));
+    assert_eq!(
+        sent(&mut app),
+        [DataAsk::SetConsent(Consent::UsageStatistics, false)]
+    );
+
+    let _ = app.update(data(DataInput::Request(true)));
+    assert!(super::shows(&app, "Submit Data Request"));
+    assert!(super::shows(&app, "Support Tickets"));
+    assert!(super::shows(&app, "I've changed my mind"));
+    let _ = app.update(data(DataInput::Kind(4)));
+    let _ = app.update(data(DataInput::SubmitRequest));
+    assert_eq!(
+        sent(&mut app),
+        [DataAsk::RequestHarvest(vec![
+            "messages".into(),
+            "guilds".into(),
+            "activities".into(),
+            "analytics".into()
+        ])]
+    );
+    let again = backcord_core::clock::now_ms() + 20 * 24 * 3600 * 1000;
+    app.client
+        .apply(Core::Data(DataAnswer::Requested(Ok(Harvest {
+            pending: true,
+            delivered: false,
+            email: "alice@example.org".into(),
+            again_at: Some(again),
+            staff: false,
+        }))));
+    assert!(super::shows(&app, "Request received"));
+    let _ = app.update(data(DataInput::Request(false)));
+    assert!(!super::present(&app, "Submit Data Request"));
+    assert!(super::shows(
+        &app,
+        "We're preparing your data. We'll email it to alice@example.org when it's ready."
+    ));
+    assert!(super::shows(
+        &app,
+        &format!(
+            "You recently requested a copy of your data. You can request again on {}.",
+            backcord_core::clock::profile_day(again / 1000)
+        )
+    ));
+}
+
+/// Notifications lists the kinds of email Discord sends, each switched on
+/// or off at once and sent to Discord.
+#[test]
+fn notifications_lists_the_email_settings_of_the_discord_account() {
+    use crate::settings::DataEvent;
+    use backcord_core::application::DataInput;
+    use backcord_core::chat::{
+        Command, DataAnswer, DataAsk, DiscordCommand, EmailSettings, Event as Core,
+    };
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    open(&mut app, Section::Notifications);
+    assert!(app.client.sent.iter().any(|command| matches!(
+        command,
+        Command::Discord(DiscordCommand::Data(DataAsk::EmailSettings))
+    )));
+    assert!(super::shows(&app, "Loading..."));
+    app.client
+        .apply(Core::Data(DataAnswer::EmailSettings(Ok(EmailSettings {
+            categories: vec![
+                ("communication".into(), true),
+                ("tips".into(), true),
+                ("recommendations_and_events".into(), false),
+            ],
+        }))));
+    for shown in [
+        "EMAIL NOTIFICATIONS",
+        "Communication Emails",
+        "Tip Emails",
+        "Recommendations Emails",
+        "Receive emails with helpful advice on how to use Discord and information on lesser known features.",
+    ] {
+        assert!(super::shows(&app, shown), "{shown}");
+    }
+    assert!(
+        !super::present(&app, "Social Emails"),
+        "Discord didn't list it"
+    );
+    app.client.sent.clear();
+    let _ = app.update(Message::Settings(Event::Data(DataEvent::Do(
+        DataInput::Email("tips".into(), false),
+    ))));
+    assert!(app.client.sent.iter().any(|command| matches!(
+        command,
+        Command::Discord(DiscordCommand::Data(DataAsk::SetEmail(category, false)))
+            if category == "tips"
+    )));
+    let on = |app: &App| {
+        app.client
+            .state()
+            .data_privacy
+            .email
+            .value
+            .as_ref()
+            .unwrap()
+            .on("tips")
+    };
+    assert!(!on(&app), "off at once");
+}
+
 /// Language lists English and Italian in their own words; one chosen is
 /// kept in `layout.json` by Discord's locale code, and a search for it
 /// finds the page.

@@ -144,6 +144,9 @@ pub fn command(
     let Some(command) = super::ownership::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::data_privacy::command(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::security::command(command, discord, events) else {
         return;
     };

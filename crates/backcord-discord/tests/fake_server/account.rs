@@ -1804,3 +1804,84 @@ async fn invites_to_listen_along_and_listens_along() {
         Some(format!("spotify:{me}").as_str())
     );
 }
+
+/// The data requests and email preferences: no data request at first, then
+/// one asked for kinds of data (and all when every kind is chosen) whose
+/// second ask the fake refuses within its cooldown; the consent to
+/// personalize Discord granted and revoked, and the one to improve it, which
+/// Discord's own consent says is on; and the email categories, one turned
+/// off and another on.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn requests_the_data_and_changes_consents_and_email_settings() {
+    use backcord_discord::data_privacy::{BACKENDS, Consents};
+    let fixture = Fixture::start("requests_the_data_and_changes_consents_and_email_settings").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    assert_eq!(discord.harvest().await.unwrap(), None, "204 until asked");
+    let harvest = discord
+        .request_harvest(&["messages", "guilds"])
+        .await
+        .unwrap();
+    assert!(harvest.pending());
+    assert_eq!(harvest.email, "alice@example.org");
+    assert!(harvest.again_at().is_some());
+    assert!(
+        discord.request_harvest(&["messages"]).await.is_err(),
+        "cooldown"
+    );
+    assert_eq!(discord.harvest().await.unwrap(), Some(harvest));
+    let state: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/data-state", "")).unwrap();
+    assert_eq!(
+        state["requests"],
+        serde_json::json!([{"backends": ["users", "messages", "guilds"]}])
+    );
+
+    assert_eq!(
+        discord.consents().await.unwrap(),
+        Consents {
+            personalization: false,
+            usage_statistics: true
+        }
+    );
+    let granted = discord.set_consent("personalization", true).await.unwrap();
+    assert!(granted.personalization && granted.usage_statistics);
+    let revoked = discord
+        .set_consent("usage_statistics", false)
+        .await
+        .unwrap();
+    assert!(revoked.personalization && !revoked.usage_statistics);
+    assert!(discord.set_consent("ads", true).await.is_err());
+    let state: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/data-state", "")).unwrap();
+    assert_eq!(
+        state["consents"],
+        serde_json::json!([
+            {"grant": ["personalization"], "revoke": []},
+            {"grant": [], "revoke": ["usage_statistics"]},
+        ])
+    );
+
+    let email = discord.email_settings().await.unwrap();
+    assert!(email.initialized && email.on("tips") && !email.on("recommendations_and_events"));
+    let email = discord.set_email_category("tips", false).await.unwrap();
+    assert!(!email.on("tips") && email.on("social"));
+    let email = discord
+        .set_email_category("recommendations_and_events", true)
+        .await
+        .unwrap();
+    assert!(email.on("recommendations_and_events"));
+    assert!(discord.set_email_category("spam", true).await.is_err());
+    let state: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/data-state", "")).unwrap();
+    assert_eq!(
+        state["emails"],
+        serde_json::json!([{"tips": false}, {"recommendations_and_events": true}])
+    );
+    // Every kind chosen asks for all of Discord's.
+    let all: Vec<&str> = BACKENDS.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(
+        backcord_discord::data_privacy::harvest_body(&all),
+        serde_json::json!({})
+    );
+}
