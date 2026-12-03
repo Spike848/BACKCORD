@@ -86,6 +86,8 @@ cifrata.
 - **DM con una persona bloccata**: una barra "hai bloccato questa persona" sopra la scrittura.
 - **Anteprima del canale vocale**: guardi chi c'è e cosa succede in un canale vocale senza entrare.
 - **Suggerimenti sulla schermata di caricamento**: mentre BACKCORD si avvia compare un suggerimento utile.
+- **Animazione delle super reazioni**: quando arriva una super reazione (o ci passi sopra) l'emoji esplode con scintille nei colori della reazione; segue l'impostazione delle animazioni e non rallenta la chat.
+- **Password dimenticata con la verifica in due passaggi**: il reset ora chiede il codice dell'app di autenticazione, via SMS o di backup e poi ti fa entrare; i link di reset di Discord si aprono direttamente in BACKCORD.
 
 ## Novità della 1.7.6
 
