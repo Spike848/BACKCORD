@@ -193,7 +193,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         );
         // With Flaming buttons, each in its fire, its icon light on the
         // dark ground; golden while on, crimson while it stops a stream.
-        let flame = |tone| ctx.flames.map(|moving| Flame::new(tone, moving));
+        let flame = |tone, key| ctx.flames.map(|moving| Flame::new(tone, moving).seed(key));
         let tone = |on: bool| if on { Tone::On } else { Tone::Rest };
         let face = |icon, on: bool| {
             let ink = match ctx.flames {
@@ -222,7 +222,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 on,
                 theme,
                 when(Message::Call(Event::Open(Popup::Camera))).filter(|_| on || !video_full),
-                flame(tone(on)),
+                flame(tone(on), 1),
             )));
         }
         // While this account streams it's red, as Discord's, and a press
@@ -240,7 +240,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 backcord_iced_kit::i18n::tr("Stop streaming"),
                 theme,
                 ready.then_some(Message::Call(Event::StopSharing)),
-                flame(Tone::Danger),
+                flame(Tone::Danger, 2),
             )));
         } else if can_share {
             buttons = buttons.push(ctx.spot(controls::dock_button(
@@ -253,7 +253,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 false,
                 theme,
                 when(Message::Call(Event::Open(Popup::Share))).filter(|_| !video_full),
-                flame(Tone::Rest),
+                flame(Tone::Rest, 2),
             )));
         }
         // The limit on the cameras and streams received, lit while one is
@@ -266,7 +266,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 limited,
                 theme,
                 Some(Message::Call(Event::Open(Popup::Limit))),
-                flame(tone(limited)),
+                flame(tone(limited), 3),
             )));
         }
         if voice.soundboard.is_some() {
@@ -276,7 +276,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 false,
                 theme,
                 when(Message::Call(Event::Open(Popup::QuickSounds))),
-                flame(Tone::Rest),
+                flame(Tone::Rest, 4),
             )));
         }
         // Save Clip, while clipping is on and a stream is shared or
@@ -294,7 +294,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 false,
                 theme,
                 when(Message::Clips(crate::clips::Event::Save)),
-                flame(Tone::Rest),
+                flame(Tone::Rest, 5),
             )));
             // Save Screenshot beside it, as Discord's Clips has one.
             let label = match crate::clips::screenshot_keybind(ctx) {
@@ -310,7 +310,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 false,
                 theme,
                 when(Message::Clips(crate::clips::Event::Screenshot)),
-                flame(Tone::Rest),
+                flame(Tone::Rest, 6),
             )));
         }
         // Room over the row for its fire's tongues and sparks, clear of the

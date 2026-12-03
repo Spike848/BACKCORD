@@ -588,7 +588,10 @@ fn device_pair<'a>(
     .spacing(1)
     .align_y(Alignment::Center);
     match ctx.flames {
-        Some(moving) => flames::flames(pair, Flame::new(tone, moving).radius(RADIUS)),
+        Some(moving) => flames::flames(
+            pair,
+            Flame::new(tone, moving).radius(RADIUS).seed(key(menu)),
+        ),
         None => pair.into(),
     }
 }
@@ -729,9 +732,18 @@ fn tinted_button<'a>(
         pressed,
         Flame::new(Tone::Rest, moving)
             .radius(RADIUS)
+            .seed(key(label))
             .enabled(enabled),
     );
     tooltip(burning, controls::tip(theme, label), tooltip::Position::Top)
         .gap(6)
         .into()
+}
+
+/// A button's own key for its fire's cracks, from words of its that
+/// don't change with its state.
+fn key(words: &str) -> u32 {
+    words.bytes().fold(17u32, |key, byte| {
+        key.wrapping_mul(31).wrapping_add(u32::from(byte))
+    })
 }

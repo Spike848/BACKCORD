@@ -286,28 +286,47 @@ shape stays as they start and stop.
 in pixel-art fire: the call dock's row (camera, Go Live, the received
 quality limit, the soundboard, Save Clip and Save Screenshot) and the
 account's microphone and headphones (each with its caret, burning as one)
-and Settings, with Reconnect while offline. Each button turns dark, with a
-faint red reflection inside its edge and its icon light; round it a rim of
-fire and tongues licking up and out in 2 px cells, yellow at the heart,
-then orange, red and embers, with a dim red glow in cells past them and a
-few sparks rising off the top. At rest the flames are low; under the
-pointer they burn taller, with more sparks. The states keep their meaning:
-a button whose device is off (muted, deafened) or that stops a stream
-burns crimson on a red ground with its icon red, as today's red wash; one
-that's on (the camera, a received quality limit) burns golden on an amber
-ground with its icon white. A button that can't be pressed burns at half
-strength.
+and Settings, with Reconnect while offline.
+
+Each button turns dark and looks cracked and worn by time: two or three
+thin branching cracks from its edge inwards with embers glowing red in
+them, a shadow beside each, chips out of its rim, a worn edge, a few faint
+stains and a red reflection inside the rim, in 2 px cells, kept off the
+middle where its icon is. Each button has its own, from a key of its own
+(its label, or its place in the dock), the same wherever it is and every
+frame; they're drawn once into a picture the button keeps. Its icon is
+light.
+
+Round it burns a "Doom fire", as the 1993 game's: a grid of heat a cell
+per 2 px round the button, the fire born on its rim (hotter along
+stretches that drift, so tongues rise there, and not on its chips), each
+cell taking the heat of the one under it, or a neighbour of that as the
+wind takes it, less a random cooling, so it rises up from the top, licks
+up along the sides and stays a rim at the foot. Its heat is drawn in the
+reference's ramp (embers half see-through as a glow, then dark red, red,
+orange, gold and yellow) as one picture scaled up without smoothing, so
+its pixels stay big and crisp, and sparks break off the top and drift
+up. Each button burns from its own seed. At rest the flames reach about
+10 px; under the pointer they burn hotter and half as tall again, with
+more sparks. The states keep their meaning: a button whose device is off
+(muted, deafened) or that stops a stream burns crimson on a red ground
+with its icon red, as today's red wash; one that's on (the camera, a
+received quality limit) burns golden on an amber ground with its icon
+white. A button that can't be pressed burns at half strength.
 
 The fire is `widgets::flames` in the kit, a wrapper round the button
 (`controls::dock_button` and `dock_stop_button` take it as their last
-argument; `account.rs` wraps its own). It draws on the window's redraws,
-ten frames a second shared by every button (one timer, no message, no
-rebuild of the view), and only while it shows. It holds one still frame,
-and asks for none, while moving pictures don't play (Messages' Animate set
-to never, nobody using BACKCORD for 15 s, Game Mode) or the window isn't in
-front. The dock's row stands 4 px lower and the account's name 2 px
-further from its buttons while it's on, so the fire reaches no text; it
-reaches at most 10 px past a button (`flames::REACH`).
+argument; `account.rs` wraps its own). It steps 60 times a second, as
+many steps as the time since its last frame holds, on the window's
+redraws: no message and no rebuild of the view, and only while it shows.
+iced has no way to redraw one widget alone: each redraw draws the
+window's whole widget tree (the view itself isn't built again), and the
+software renderer then repaints only the areas that changed. It holds its
+last frame, and asks for none, while moving pictures don't play
+(Messages' Animate set to never, nobody using BACKCORD for 15 s, Game
+Mode) or the window isn't in front, as when it's minimized. The dock's row
+stands 4 px lower and the account's name 2 px further from its buttons
+while it's on, so the fire reaches no text at rest (`flames::REACH`).
 
 ## Discord Phoenix's icons and text
 
