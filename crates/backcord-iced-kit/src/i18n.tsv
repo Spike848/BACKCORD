@@ -4851,6 +4851,18 @@ Game has ended.	La partita è terminata.
 {} is not detected	{} non è stato rilevato
 Couldn't join the game: {}	Impossibile unirsi alla partita: {}
 Couldn't ask to join: {}	Impossibile chiedere di unirsi: {}
+Listen Along	Ascolta insieme
+Invite to Listen Along	Invita ad ascoltare insieme
+Invite to Listen Along on Spotify	Invito ad ascoltare insieme su Spotify
+You're already along for this ride.	Stai già ascoltando insieme.
+Listen along with someone else, not yourself.	Ascolta insieme a qualcun altro, non a te stesso.
+Sorry pal, looks like you aren't a Spotify Premium member! Premium members are able to listen along with other Spotify listeners.	Spiacenti, sembra che tu non sia un membro Spotify Premium! I membri Premium possono ascoltare insieme agli altri ascoltatori Spotify.
+Open Spotify on a device first, then try to listen along again.	Apri prima Spotify su un dispositivo, poi riprova ad ascoltare insieme.
+Connect a Spotify account to listen along. Spotify did not answer.	Collega un account Spotify per ascoltare insieme. Spotify non ha risposto.
+Spotify wouldn't play it.	Spotify non l'ha riprodotto.
+They aren't listening to Spotify any more.	Non stanno più ascoltando Spotify.
+Couldn't listen along: {}	Impossibile ascoltare insieme: {}
+Couldn't invite to listen along: {}	Impossibile invitare ad ascoltare insieme: {}
 Resolving invite	Ricerca dell'invito
 Try sending a new invite!	Prova a inviare un nuovo invito!
 You received an invite, but...	Hai ricevuto un invito, ma...

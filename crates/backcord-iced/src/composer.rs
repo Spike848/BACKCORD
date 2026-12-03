@@ -785,6 +785,19 @@ fn plus(app: &mut App) -> Task<Message> {
             )
         });
     }
+    // While this account's Spotify plays, as Discord's menu offers it.
+    if app.client.app.can_invite_to_listen_along() {
+        rows.push(MenuRow {
+            disabled: false,
+            subtitle: None,
+            check: crate::controls::Check::None,
+            ..MenuRow::new(
+                MenuAct::InviteListenAlong,
+                backcord_iced_kit::i18n::tr("Invite to Listen Along"),
+                Icon::Headphones,
+            )
+        });
+    }
     let at = iced::Point::new(
         crate::conversation::chat_left(app) + GUTTER + 10.0,
         composer_top(app) - 8.0,
@@ -1085,7 +1098,9 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         request,
         attach: state.can_attach() && !disabled.attachments,
         disabled,
-        plus: ctx.app.can_start_threads() || ctx.app.can_create_polls(),
+        plus: ctx.app.can_start_threads()
+            || ctx.app.can_create_polls()
+            || ctx.app.can_invite_to_listen_along(),
         count,
     }
 }

@@ -9,7 +9,7 @@
 //! linked Spotify costs nothing.
 
 use std::{
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -18,7 +18,7 @@ use reqwest::{Client, Method, Response, StatusCode, header};
 use serde_json::{Value, json};
 use tokio::{
     net::TcpStream,
-    sync::{broadcast, mpsc, watch},
+    sync::{broadcast, mpsc, oneshot, watch},
     task::JoinSet,
     time::{Instant, MissedTickBehavior, timeout},
 };
@@ -137,11 +137,68 @@ pub enum SpotifyControl {
     Like(bool),
 }
 
+/// Listen Along: play what someone else listens to, where they are in it,
+/// as Discord's client does with the linked Spotify's token. The first
+/// link that hears it answers.
+pub(crate) struct Along {
+    /// The song or episode, as `spotify:track:ID`.
+    uri: String,
+    /// When it started on the host's player, in Unix milliseconds.
+    started: u64,
+    reply: Mutex<Option<oneshot::Sender<ListenAlong>>>,
+}
+
+/// How a Listen Along went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListenAlong {
+    /// Spotify plays it, at the host's place.
+    Playing,
+    /// It already plays here.
+    Already,
+    /// Only a Premium account can be played from elsewhere.
+    Premium,
+    /// None of the account's Spotify players is open.
+    NoDevice,
+    /// Spotify refused for another reason.
+    Refused,
+    /// No linked Spotify answered.
+    NoSpotify,
+    /// Decided before Spotify is asked: the person isn't seen listening, or
+    /// their song is over.
+    Ended,
+    /// The person is this account.
+    Yourself,
+}
+
+impl Along {
+    /// Asks every followed link; none being followed is [`ListenAlong::NoSpotify`].
+    pub(crate) async fn ask(
+        along: &broadcast::Sender<Arc<Along>>,
+        uri: String,
+        started: u64,
+    ) -> ListenAlong {
+        let (reply, answer) = oneshot::channel();
+        let asked = Arc::new(Along {
+            uri,
+            started,
+            reply: Mutex::new(Some(reply)),
+        });
+        if along.send(asked).is_err() {
+            return ListenAlong::NoSpotify;
+        }
+        match timeout(REQUEST_TIMEOUT * 2, answer).await {
+            Ok(Ok(synced)) => synced,
+            _ => ListenAlong::NoSpotify,
+        }
+    }
+}
+
 /// Where what plays goes, and what's asked of the player comes from.
 #[derive(Clone)]
 pub(crate) struct Music {
     pub(crate) now: watch::Sender<Option<Arc<NowPlaying>>>,
     pub(crate) controls: broadcast::Sender<SpotifyControl>,
+    pub(crate) along: broadcast::Sender<Arc<Along>>,
 }
 
 impl Default for Music {
@@ -149,6 +206,7 @@ impl Default for Music {
         Self {
             now: watch::channel(None).0,
             controls: broadcast::channel(8).0,
+            along: broadcast::channel(2).0,
         }
     }
 }
@@ -275,6 +333,8 @@ async fn run(
                                 found: found.clone(),
                                 now: music.now.clone(),
                                 controls: music.controls.subscribe(),
+                                along: music.along.subscribe(),
+                                refusal: None,
                                 liked_due: false,
                             }
                             .run(),
@@ -352,6 +412,9 @@ struct Watch {
     /// What plays, paused or not, and what's asked of the player.
     now: watch::Sender<Option<Arc<NowPlaying>>>,
     controls: broadcast::Receiver<SpotifyControl>,
+    along: broadcast::Receiver<Arc<Along>>,
+    /// The `reason` of Spotify's last refusal, such as PREMIUM_REQUIRED.
+    refusal: Option<String>,
     /// A new song came, whose place among the liked songs isn't known.
     liked_due: bool,
 }
@@ -452,6 +515,42 @@ impl Watch {
         }
     }
 
+    /// Plays the song of a Listen Along at the host's place, as Discord's
+    /// client does: `PUT /me/player/play` with the song and `position_ms`.
+    async fn listen_along(&mut self, along: &Along) -> Result<(), Failed> {
+        let Some(reply) = along.reply.lock().ok().and_then(|mut reply| reply.take()) else {
+            return Ok(());
+        };
+        let id = along.uri.rsplit(':').next().unwrap_or_default();
+        let here = self.now.borrow().clone();
+        if here
+            .as_deref()
+            .is_some_and(|now| now.playing && now.track.as_deref() == Some(id))
+        {
+            let _ = reply.send(ListenAlong::Already);
+            return Ok(());
+        }
+        let url = format!("{}/me/player/play", self.endpoints.api);
+        let body = json!({
+            "uris": [along.uri],
+            "position_ms": now_ms().saturating_sub(along.started),
+        });
+        let synced = match self.ask_with(Method::PUT, &url, Some(&body)).await {
+            Ok(_) => ListenAlong::Playing,
+            Err(Failed::Spotify) => match self.refusal.take().as_deref() {
+                Some("PREMIUM_REQUIRED") => ListenAlong::Premium,
+                Some("NO_ACTIVE_DEVICE") => ListenAlong::NoDevice,
+                _ => ListenAlong::Refused,
+            },
+            Err(failed) => {
+                let _ = reply.send(ListenAlong::NoSpotify);
+                return Err(failed);
+            }
+        };
+        let _ = reply.send(synced);
+        Ok(())
+    }
+
     /// Asks whether the song playing is among the liked songs.
     async fn check_liked(&mut self) -> Result<(), Failed> {
         let Some(track) = self.now.borrow().as_ref().and_then(|now| now.track.clone()) else {
@@ -507,6 +606,11 @@ impl Watch {
                 self.check_liked().await?;
             }
             tokio::select! {
+                along = self.along.recv() => {
+                    if let Ok(along) = along {
+                        self.listen_along(&along).await?;
+                    }
+                }
                 control = self.controls.recv() => {
                     // Asked while lagging behind: the latest still come.
                     if let Ok(control) = control {
@@ -615,6 +719,18 @@ impl Watch {
 
     /// As [`Self::get`], with any method; one that sends isn't given a body.
     async fn ask(&mut self, method: Method, url: &str) -> Result<Response, Failed> {
+        self.ask_with(method, url, None).await
+    }
+
+    /// As [`Self::ask`], sending `body` as JSON when there is one. A refusal's
+    /// reason is kept in `refusal`.
+    async fn ask_with(
+        &mut self,
+        method: Method,
+        url: &str,
+        body: Option<&Value>,
+    ) -> Result<Response, Failed> {
+        self.refusal = None;
         if self.token.is_none() {
             self.new_token().await?;
         }
@@ -622,7 +738,11 @@ impl Watch {
         loop {
             let token = self.token.as_deref().ok_or(Failed::NoToken)?;
             let mut request = self.http.request(method.clone(), url).bearer_auth(token);
-            if method != Method::GET {
+            if let Some(body) = body {
+                request = request
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(body.to_string());
+            } else if method != Method::GET {
                 request = request.header(header::CONTENT_LENGTH, "0");
             }
             let response = request.send().await.map_err(|error| {
@@ -636,6 +756,11 @@ impl Watch {
             }
             if renewed || status != StatusCode::UNAUTHORIZED {
                 tracing::warn!(%status, "Spotify refused a request");
+                if body.is_some() {
+                    self.refusal = self::body(response).await["error"]["reason"]
+                        .as_str()
+                        .map(str::to_owned);
+                }
                 return Err(Failed::Spotify);
             }
             self.new_token().await?;
@@ -1146,7 +1271,27 @@ mod tests {
                         })
                         .unwrap_or_default();
                     let (status, body) = answer(&line, &authorization);
-                    keep.lock().unwrap().push((line, authorization));
+                    // A request's JSON body follows its line, as kept.
+                    let wanted = head
+                        .to_ascii_lowercase()
+                        .split("content-length: ")
+                        .nth(1)
+                        .and_then(|rest| rest.split("\r\n").next()?.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    let mut sent = read.len() - head.len() - 4;
+                    while sent < wanted {
+                        let mut chunk = [0; 4096];
+                        let got = socket.read(&mut chunk).await.unwrap();
+                        read.extend_from_slice(&chunk[..got]);
+                        sent += got;
+                    }
+                    let sent = String::from_utf8_lossy(&read[head.len() + 4..]).into_owned();
+                    let line_kept = if sent.is_empty() {
+                        line
+                    } else {
+                        format!("{line}\n{sent}")
+                    };
+                    keep.lock().unwrap().push((line_kept, authorization));
                     let response = format!(
                         "HTTP/1.1 {status} X\r\ncontent-length: {}\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{body}",
                         body.len()
@@ -1188,6 +1333,7 @@ mod tests {
         accounts: watch::Sender<Accounts>,
         shown: watch::Receiver<Activity>,
         task: tokio::task::JoinHandle<()>,
+        along: broadcast::Sender<Arc<Along>>,
     }
 
     fn follow(
@@ -1209,17 +1355,14 @@ mod tests {
         kept.keep("7", &connections);
         let (accounts, receiver) = watch::channel(kept);
         let (sender, shown) = watch::channel(None);
-        let task = tokio::spawn(run(
-            Arc::new(api),
-            endpoints,
-            receiver,
-            sender,
-            Music::default(),
-        ));
+        let music = Music::default();
+        let along = music.along.clone();
+        let task = tokio::spawn(run(Arc::new(api), endpoints, receiver, sender, music));
         Started {
             accounts,
             shown,
             task,
+            along,
         }
     }
 
@@ -1404,5 +1547,61 @@ mod tests {
         tokio::time::sleep(BACKOFF_MIN * 3).await;
         assert_eq!(seen.lock().unwrap().len(), 1, "asked once");
         assert!(started.shown.borrow().is_none());
+    }
+
+    /// Listen Along plays the host's song where the host is, as Spotify's
+    /// Premium-only play does, and tells why it couldn't.
+    #[tokio::test]
+    async fn listening_along_plays_the_hosts_song_at_the_hosts_place() {
+        let refusal = Arc::new(Mutex::new(None));
+        let said = refusal.clone();
+        let (http, seen) = fake_http(move |line, _| {
+            if line.starts_with(TOKEN) {
+                return (200, json!({"access_token": "t"}).to_string());
+            }
+            if line.starts_with("PUT /v1/me/player/play ")
+                && let Some(reason) = said.lock().unwrap().as_deref()
+            {
+                let error = json!({"error": {"status": 403, "reason": reason}});
+                return (403, error.to_string());
+            }
+            (200, String::new())
+        })
+        .await;
+        let dealer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let started = follow(
+            &http,
+            &dealer,
+            json!([{"type": "spotify", "id": "x", "show_activity": true}]),
+            |_| {},
+        );
+        let (mut socket, _) = dealer_connects(&dealer).await;
+        let hello = json!({"type": "message", "uri": "hm://pusher/v1/connections/abc"});
+        socket.send(Message::text(hello.to_string())).await.unwrap();
+        until_seen(&seen, |line| line.starts_with("PUT /v1/me/notifications/")).await;
+
+        let uri = "spotify:track:6kkwzB6hXLIONkEk9JciA6";
+        let started_at = now_ms() - 42_000;
+        let synced = Along::ask(&started.along, uri.into(), started_at).await;
+        assert_eq!(synced, ListenAlong::Playing);
+        let sent = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(line, _)| line.starts_with("PUT /v1/me/player/play "))
+            .map(|(line, _)| line.clone())
+            .unwrap();
+        let sent: Value = serde_json::from_str(sent.split_once('\n').unwrap().1).unwrap();
+        assert_eq!(sent["uris"], json!([uri]));
+        let place = sent["position_ms"].as_u64().unwrap();
+        assert!((42_000..47_000).contains(&place), "{place}");
+
+        *refusal.lock().unwrap() = Some("PREMIUM_REQUIRED".to_owned());
+        let synced = Along::ask(&started.along, uri.into(), started_at).await;
+        assert_eq!(synced, ListenAlong::Premium);
+        *refusal.lock().unwrap() = Some("NO_ACTIVE_DEVICE".to_owned());
+        let synced = Along::ask(&started.along, uri.into(), started_at).await;
+        assert_eq!(synced, ListenAlong::NoDevice);
+        started.task.abort();
     }
 }

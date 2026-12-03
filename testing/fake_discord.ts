@@ -1624,10 +1624,10 @@ type Message = {
    *  the interaction, the command's name, type and application, and what a
    *  context-menu command ran on, sent as `interaction_metadata`. */
   interaction?: { id: string; name: string; application: string; type?: number; targetUser?: string; targetMessage?: string };
-  /** A Rich Presence invite: its action type (1 join, 5 asking to join),
-   *  the game's application and its party, sent as `activity` and
-   *  `application`. */
-  activity?: { type: number; application: string; party?: string };
+  /** A Rich Presence invite: its action type (1 join, 3 listen along on
+   *  Spotify, 5 asking to join), the game's application (none for Spotify)
+   *  and its party, sent as `activity` and `application`. */
+  activity?: { type: number; application?: string; party?: string };
 };
 const messages = new Map<string, Message[]>([
   [GENERAL, []],
@@ -1728,8 +1728,10 @@ function wireMessage(message: Message, origin: string, nested = false): Record<s
   if (message.activity) {
     const { type, application, party } = message.activity;
     wire.activity = party ? { type, party_id: party } : { type };
-    const known = applications[application] ?? { id: application, name: "Fixture Game", icon: null };
-    wire.application = { id: known.id, name: known.name, icon: known.icon, description: "" };
+    if (application) {
+      const known = applications[application] ?? { id: application, name: "Fixture Game", icon: null };
+      wire.application = { id: known.id, name: known.name, icon: known.icon, description: "" };
+    }
   }
   // Soundmoji, `<sound:GUILD:SOUND>` (GUILD 0 for Discord's own): the
   // sounds the text plays, as soundboard_sounds.
@@ -8902,8 +8904,12 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       let activity: Message["activity"];
       if (body.activity) {
         const kind = Number(body.activity.type);
+        // A listen along invite (type 3) names no application, only the
+        // party of the sender's Spotify, `spotify:USER`.
+        const listen = kind === 3;
         if (![1, 3, 5].includes(kind) || typeof body.activity.session_id !== "string"
-            || typeof body.application_id !== "string" || body.content) {
+            || (listen ? body.application_id !== undefined || body.activity.party_id !== `spotify:${users.alice.id}`
+              : typeof body.application_id !== "string") || body.content) {
           return json({ message: "Invalid Form Body", code: 50035 }, 400);
         }
         activity = { type: kind, application: body.application_id, party: body.activity.party_id ?? undefined };
@@ -12347,6 +12353,12 @@ const server = Bun.serve<SocketData>({
       const invite = post(DM_BOB, users.bob, "", Date.now(), { activity: { type: 1, application: FACTORIO, party: "bob-party" } });
       dispatch("MESSAGE_CREATE", dispatched(invite, ""));
       return new Response(`Bob invited Alice to play Factorio: ${invite.id}\n`);
+    }
+    // Bob invites Alice to listen along with his Spotify, in their DM.
+    if (req.method === "POST" && path === "/_control/listen-invite") {
+      const invite = post(DM_BOB, users.bob, "", Date.now(), { activity: { type: 3, party: `spotify:${users.bob.id}` } });
+      dispatch("MESSAGE_CREATE", dispatched(invite, ""));
+      return new Response(`Bob invited Alice to listen along: ${invite.id}\n`);
     }
     if (req.method === "POST" && path === "/_control/rename-alice") {
       const nick = (await req.text()).trim();

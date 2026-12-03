@@ -159,6 +159,9 @@ pub struct ActivityLook {
     /// Others may join its game, in its party: Ask to Join asks.
     pub joinable: bool,
     pub party: Option<String>,
+    /// Spotify's song, which others may listen along with: Listen Along
+    /// plays it on their Spotify.
+    pub listen_along: bool,
 }
 
 impl Look {
@@ -422,6 +425,7 @@ pub(crate) fn activity_look(activity: &Activity) -> ActivityLook {
         application: text(&activity.application_id),
         joinable: activity.joinable,
         party: text(&activity.party_id),
+        listen_along: activity.spotify() && activity.spotify_uri().is_some(),
     }
 }
 

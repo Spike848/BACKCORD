@@ -269,6 +269,43 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::ListenAlong { user, message }) = command {
+        if let Ok(discord) = discord {
+            let (discord, events) = (discord.clone(), events.clone());
+            tokio::spawn(async move {
+                use crate::chat::ListenAlong;
+                use backcord_discord::ListenAlong as Along;
+                let result = discord
+                    .listen_along(&user)
+                    .await
+                    .map(|along| match along {
+                        Along::Playing => ListenAlong::Playing,
+                        Along::Already => ListenAlong::Already,
+                        Along::Premium => ListenAlong::Premium,
+                        Along::NoDevice => ListenAlong::NoDevice,
+                        Along::Refused => ListenAlong::Refused,
+                        Along::NoSpotify => ListenAlong::NoSpotify,
+                        Along::Ended => ListenAlong::Ended,
+                        Along::Yourself => ListenAlong::Yourself,
+                    })
+                    .map_err(|error| error.to_string());
+                let _ = events.send(Event::ListenedAlong { message, result });
+            });
+        }
+        return None;
+    }
+    if let Command::Discord(DiscordCommand::InviteToListenAlong { room }) = command {
+        if let (Ok(discord), Some((_, channel))) = (discord, discord::parse_room(&room)) {
+            let (discord, events) = (discord.clone(), events.clone());
+            let channel = channel.to_owned();
+            tokio::spawn(async move {
+                if let Err(error) = discord.invite_to_listen_along(&channel).await {
+                    let _ = events.send(Event::ListenInviteFailed(error.to_string()));
+                }
+            });
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::AskToJoin {
         user,
         application,

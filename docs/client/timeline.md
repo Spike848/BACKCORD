@@ -377,7 +377,10 @@ a Rich Presence invite shows Discord's card under its message
 (`message/game_invite.rs`): "Game Invitation", the game's icon and name,
 and Join, which says Joined once the game took it, disabled on one's own;
 one asking to be invited says "Ask to Join" and has no button (see [Rich
-Presence invites](../discord/people.md#rich-presence-invites-in-chat)),
+Presence invites](../discord/people.md#rich-presence-invites-in-chat)); an
+invite to listen along says "Invite to Listen Along on Spotify" with
+Listen Along in Join's place (see [Listen
+Along](../discord/people.md#listen-along)),
 a message link shows the linked message's card under its message
 (`message/linked.rs`, laid out once in `Timeline::linked`; see [message
 link cards](../discord/messages.md#message-link-cards)),

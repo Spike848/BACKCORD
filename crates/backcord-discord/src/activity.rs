@@ -127,6 +127,17 @@ impl Activity {
         self.kind == Kind::Listening && &*self.name == "Spotify" && self.application_id.is_none()
     }
 
+    /// The song or episode as Spotify names it, `spotify:track:ID`, which
+    /// Listen Along plays.
+    pub fn spotify_uri(&self) -> Option<String> {
+        let rest = self
+            .link
+            .as_deref()?
+            .strip_prefix("https://open.spotify.com/")?;
+        let (kind, id) = rest.split_once('/')?;
+        Some(format!("spotify:{kind}:{id}"))
+    }
+
     /// What Discord heads its card with, such as "Listening to Spotify".
     pub fn heading(&self) -> String {
         match self.kind {
@@ -754,6 +765,15 @@ mod tests {
                 None,
             ]
         );
+        assert_eq!(
+            parsed[0].spotify_uri().as_deref(),
+            Some("spotify:track:6kkwzB6hXLIONkEk9JciA6")
+        );
+        assert_eq!(
+            parsed[1].spotify_uri().as_deref(),
+            Some("spotify:episode:4rOoJ6Egrf8K2IrywzwOMk")
+        );
+        assert_eq!(parsed[2].spotify_uri(), None);
     }
 
     #[test]

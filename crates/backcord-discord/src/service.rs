@@ -1464,6 +1464,8 @@ pub struct Discord {
     status_writes: Arc<StatusWrites>,
     /// What's asked of the linked Spotify's player; see [`Self::spotify`].
     spotify_controls: tokio::sync::broadcast::Sender<crate::SpotifyControl>,
+    /// Listen Along asks, see [`Self::listen_along`].
+    spotify_along: tokio::sync::broadcast::Sender<Arc<crate::spotify::Along>>,
     /// The game detection finds running, while sharing the game is on; see
     /// [`Self::detected_game`].
     detected: watch::Receiver<Option<Arc<Value>>>,
@@ -1606,6 +1608,7 @@ impl Discord {
         let (spotify, accounts) = watch::channel(crate::spotify::Accounts::default());
         let player = crate::spotify::Music::default();
         let spotify_controls = player.controls.clone();
+        let spotify_along = player.along.clone();
         tokio::spawn(follow_spotify(
             snapshots.clone(),
             player.now.subscribe(),
@@ -1684,6 +1687,7 @@ impl Discord {
             autocompletes: interactions::Autocompletes::default(),
             status_writes: Arc::default(),
             spotify_controls,
+            spotify_along,
             detected,
         })
     }
@@ -6038,7 +6042,49 @@ impl Discord {
         let session = self.session().await?;
         let channel = self.api.open_dm(user).await?;
         self.api
-            .send_activity_invite(&channel, 5, application, &session, party)
+            .send_activity_invite(&channel, 5, Some(application), &session, party)
+            .await
+    }
+
+    /// Listens along with `user`, as Discord's client does: the linked
+    /// Spotify plays the song their Spotify activity says, from where their
+    /// player is. They must be seen listening, and not be this account.
+    pub async fn listen_along(&self, user: &str) -> Result<crate::ListenAlong> {
+        if self.snapshots.borrow().user_id.as_deref() == Some(user) {
+            return Ok(crate::ListenAlong::Yourself);
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as u64);
+        let song = crate::sightings::of(user).and_then(|(_, activities)| {
+            activities
+                .iter()
+                .find(|activity| activity.spotify())
+                .and_then(|activity| {
+                    let over = activity.end.is_some_and(|end| end < now);
+                    (!over).then_some((activity.spotify_uri()?, activity.start?))
+                })
+        });
+        let Some((uri, started)) = song else {
+            return Ok(crate::ListenAlong::Ended);
+        };
+        Ok(crate::spotify::Along::ask(&self.spotify_along, uri, started).await)
+    }
+
+    /// Invites the people of `channel` to listen along with this account's
+    /// Spotify, as Discord's "Invite to Listen Along" does: a message with an
+    /// `activity` of type 3 (LISTEN) naming this gateway session and the
+    /// party `spotify:{user id}` its Spotify activity has.
+    pub async fn invite_to_listen_along(&self, channel: &str) -> Result<()> {
+        let me = self
+            .snapshots
+            .borrow()
+            .user_id
+            .clone()
+            .context("Discord isn't connected yet. Try again in a moment.")?;
+        let session = self.session().await?;
+        self.api
+            .send_activity_invite(channel, 3, None, &session, Some(&format!("spotify:{me}")))
             .await
     }
 

@@ -214,6 +214,17 @@ pub fn activity_card_view<'a>(
         };
         card = card.push(card_button(ctx, label.as_str(), press));
     }
+    // Someone else's Spotify song: Listen Along plays it on this account's
+    // Spotify, which needs Premium, as Discord's does.
+    if menu == Some(false) && activity.listen_along && !activity.user.is_empty() {
+        card = card.push(card_button(
+            ctx,
+            backcord_iced_kit::i18n::tr("Listen Along"),
+            Some(Message::Profile(super::Event::ListenAlong(
+                activity.user.clone(),
+            ))),
+        ));
+    }
     // Someone else's game they let others join: Ask to Join asks them, in
     // their DM, as Discord's does.
     if menu == Some(false)

@@ -227,6 +227,8 @@ pub enum MenuAct {
     NewThread,
     ViewThread,
     NewPoll,
+    /// Invite to Listen Along, from the composer's +.
+    InviteListenAlong,
     Place(backcord_core::application::MenuChoice),
     /// A row of someone's menu (`person_menu.rs`).
     Person(backcord_core::application::MenuChoice),
@@ -1180,6 +1182,11 @@ pub fn act(
             app.profile_event(crate::profile::Event::ActivityPrivacy),
         ]),
         MenuAct::NewPoll => app.switcher_event(crate::switcher::Event::OpenPoll),
+        MenuAct::InviteListenAlong => {
+            app.client
+                .dispatch(backcord_core::application::Action::InviteToListenAlong);
+            app.sync()
+        }
         MenuAct::Place(choice) => {
             let place = place.unwrap_or_default();
             let chose = crate::place_menus::choose_place(app, place, choice);

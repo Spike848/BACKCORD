@@ -2926,6 +2926,30 @@ pub struct GameInvite {
     pub name: String,
     /// This account sent it.
     pub own: bool,
+    /// Inviting to listen along on Spotify (type 3), which names no game:
+    /// `application` is empty and `name` is "Spotify".
+    pub listen: bool,
+}
+
+/// How a Listen Along went, as the linked Spotify answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListenAlong {
+    /// Spotify plays their song, at their place.
+    Playing,
+    /// It already plays here.
+    Already,
+    /// Only a Premium account can be played from elsewhere.
+    Premium,
+    /// None of the account's Spotify players is open.
+    NoDevice,
+    /// Spotify refused.
+    Refused,
+    /// No Spotify is linked, or it didn't answer.
+    NoSpotify,
+    /// They aren't listening any more.
+    Ended,
+    /// They're this account.
+    Yourself,
 }
 
 /// A notice in place of a message, as Discord's client marks it: with an
@@ -3863,6 +3887,17 @@ pub enum DiscordCommand {
     /// Joins the game a Rich Presence invite is for;
     /// [`Event::GameJoined`] follows.
     JoinGame(Arc<GameInvite>),
+    /// Listen Along with someone, from their Spotify activity or an invite's
+    /// card (its message): [`Event::ListenedAlong`] follows.
+    ListenAlong {
+        user: String,
+        message: Option<String>,
+    },
+    /// Invites the open conversation to listen along with this account's
+    /// Spotify; [`Event::ListenInviteFailed`] follows when it failed.
+    InviteToListenAlong {
+        room: String,
+    },
     /// Asks someone to be invited to their game's party;
     /// [`Event::AskedToJoin`] follows when it failed.
     AskToJoin {
@@ -6828,6 +6863,14 @@ pub enum Event {
     },
     /// Asking to join didn't go.
     AskedToJoin(String),
+    /// How a Listen Along went, by the invite's message when it came from
+    /// a card.
+    ListenedAlong {
+        message: Option<String>,
+        result: Result<ListenAlong, String>,
+    },
+    /// Inviting to listen along didn't go.
+    ListenInviteFailed(String),
     /// The answer to [`DiscordCommand::ActivityPeople`].
     ActivityPeople {
         room: String,

@@ -1103,7 +1103,7 @@ fn an_activitys_message_shows_its_card_until_it_ends() {
 #[test]
 fn a_game_invite_shows_its_card() {
     let (mut app, _folder) = preview();
-    let invite = |request: bool, joined: bool| {
+    let invite = |request: bool, joined: bool, listen: bool| {
         move |state: &mut backcord_core::application::AppState| {
             let mut message = (**state.messages.last().expect("a message")).clone();
             message.id = "invite".into();
@@ -1114,9 +1114,14 @@ fn a_game_invite_shows_its_card() {
                 user: "2".into(),
                 channel: "3".into(),
                 message: "4".into(),
-                application: "1400000000000000900".into(),
-                name: "Factorio".into(),
+                application: if listen {
+                    String::new()
+                } else {
+                    "1400000000000000900".into()
+                },
+                name: if listen { "Spotify" } else { "Factorio" }.into(),
                 own: false,
+                listen,
             }));
             let mut messages = (*state.messages).clone();
             messages.retain(|known| known.item != "invite");
@@ -1125,16 +1130,23 @@ fn a_game_invite_shows_its_card() {
             state.joined_games = if joined { vec!["4".into()] } else { Vec::new() };
         }
     };
-    change(&mut app, invite(false, false));
+    change(&mut app, invite(false, false, false));
     for words in ["GAME INVITATION", "Factorio"] {
         assert!(shows(&app, words), "{words:?} shows");
     }
     assert!(!shows(&app, "Joined"));
-    change(&mut app, invite(false, true));
+    change(&mut app, invite(false, true, false));
     assert!(shows(&app, "Joined"));
-    change(&mut app, invite(true, false));
+    change(&mut app, invite(true, false, false));
     assert!(shows(&app, "ASK TO JOIN"));
     assert!(!shows(&app, "GAME INVITATION"));
+    // An invite to listen along says so, and its button is Listen Along.
+    change(&mut app, invite(false, false, true));
+    assert!(shows(&app, "INVITE TO LISTEN ALONG ON SPOTIFY"));
+    assert!(shows(&app, "Listen Along"));
+    assert!(!shows(&app, "GAME INVITATION"));
+    change(&mut app, invite(false, true, true));
+    assert!(shows(&app, "Joined"));
 }
 
 /// Changes the message reading `body` with `alter`.

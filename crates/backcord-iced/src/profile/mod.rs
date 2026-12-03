@@ -129,6 +129,8 @@ pub enum Event {
         application: String,
         at: usize,
     },
+    /// Listen Along on someone's Spotify song.
+    ListenAlong(String),
     /// Ask to Join on someone's joinable game.
     AskToJoin {
         user: String,
@@ -496,6 +498,10 @@ impl Profiles {
                 session,
                 application,
                 at,
+            }),
+            Event::ListenAlong(user) => cx.dispatch(Action::ListenAlong {
+                user,
+                message: None,
             }),
             Event::AskToJoin {
                 user,

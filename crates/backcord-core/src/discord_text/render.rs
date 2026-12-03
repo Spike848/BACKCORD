@@ -81,22 +81,30 @@ pub(super) fn notification(
 }
 
 /// The Rich Presence invite a message carries, for its card: one to join a
-/// game, or asking to be invited to one, with the game it names.
+/// game, or asking to be invited to one, with the game it names, or one to
+/// listen along on Spotify.
 pub(super) fn game_invite(message: &Message, own: bool) -> Option<Arc<crate::chat::GameInvite>> {
     use backcord_discord::message::ActivityInvite;
-    let (request, name) = match message.invite.as_ref()? {
-        ActivityInvite::Join(name) => (false, name),
-        ActivityInvite::JoinRequest(name) => (true, name),
-        _ => return None,
+    let (request, listen, name) = match message.invite.as_ref()? {
+        ActivityInvite::Join(name) => (false, false, name.clone()),
+        ActivityInvite::JoinRequest(name) => (true, false, name.clone()),
+        ActivityInvite::Listen => (false, true, "Spotify".to_owned()),
+        ActivityInvite::Started => return None,
     };
     Some(Arc::new(crate::chat::GameInvite {
         request,
         user: message.author_id.clone(),
         channel: message.channel_id.clone(),
         message: message.id.clone(),
-        application: message.application_id.clone()?,
-        name: name.clone(),
+        // An invite to listen names no application.
+        application: if listen {
+            String::new()
+        } else {
+            message.application_id.clone()?
+        },
+        name,
         own,
+        listen,
     }))
 }
 
@@ -1124,9 +1132,16 @@ mod tests {
                 application: "9".into(),
                 name: "Factorio".into(),
                 own: false,
+                listen: false,
             }
         );
+        // An invite to listen along names no game.
         message.invite = Some(ActivityInvite::Listen);
+        message.application_id = None;
+        let listen = game_invite(&message, true).expect("a card");
+        assert!(listen.listen && listen.own && listen.application.is_empty());
+        assert_eq!(listen.name, "Spotify");
+        message.invite = Some(ActivityInvite::Started);
         assert!(game_invite(&message, false).is_none());
     }
 

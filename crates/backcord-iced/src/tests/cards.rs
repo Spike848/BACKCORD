@@ -577,3 +577,63 @@ fn a_joinable_game_offers_ask_to_join() {
         );
     }
 }
+
+/// Someone else's Spotify song offers Listen Along on its card, and one's
+/// own, or a song with no id to play, doesn't.
+#[test]
+fn a_spotify_song_offers_listen_along() {
+    let (app, _folder) = preview();
+    let song = |link: Option<&str>| backcord_core::chat::Activity {
+        kind: backcord_core::chat::ActivityKind::Listening,
+        name: "Spotify".into(),
+        details: Some("Weightless".into()),
+        state: Some("Marconi Union".into()),
+        party: None,
+        party_id: None,
+        application_id: None,
+        buttons: Default::default(),
+        session_id: None,
+        joinable: false,
+        start: None,
+        end: None,
+        large_image: None,
+        large_text: None,
+        small_image: None,
+        small_text: None,
+        url: None,
+        link: link.map(Into::into),
+        emoji: None,
+    };
+    let ctx = app.ctx();
+    let theme = ctx.look.theme;
+    let inks = crate::profile::look::Inks::new(theme, None, theme.panel);
+    for (link, menu, offered) in [
+        (
+            Some("https://open.spotify.com/track/6kkwzB6hXLIONkEk9JciA6"),
+            Some(false),
+            true,
+        ),
+        (
+            Some("https://open.spotify.com/track/6kkwzB6hXLIONkEk9JciA6"),
+            Some(true),
+            false,
+        ),
+        (None, Some(false), false),
+    ] {
+        let look = crate::profile::look::ActivityLook {
+            user: "2".into(),
+            ..crate::profile::look::activity_look(&song(link))
+        };
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            app.window,
+            crate::profile::activity::activity_card_view(ctx, &look, &inks, menu),
+        );
+        assert!(ui.find("Weightless").is_ok());
+        assert_eq!(
+            ui.find("Listen Along").is_ok(),
+            offered,
+            "{link:?} {menu:?}"
+        );
+    }
+}

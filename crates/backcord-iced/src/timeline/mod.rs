@@ -541,7 +541,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
         Event::JoinGame(invite) => {
-            app.client.dispatch(Action::JoinGame(invite));
+            app.client.dispatch(if invite.listen {
+                Action::ListenAlong {
+                    user: invite.user.clone(),
+                    message: Some(invite.message.clone()),
+                }
+            } else {
+                Action::JoinGame(invite)
+            });
             app.sync()
         }
         Event::OpenPerson(user) => {

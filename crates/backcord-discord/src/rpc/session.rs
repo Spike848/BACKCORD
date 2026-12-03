@@ -646,7 +646,7 @@ impl Session {
         let client = self.client.as_deref().unwrap_or_default();
         tokio::time::timeout(WAIT, async {
             let channel = api.open_dm(user).await?;
-            api.send_activity_invite(&channel, 1, client, &session, self.party.as_deref())
+            api.send_activity_invite(&channel, 1, Some(client), &session, self.party.as_deref())
                 .await
         })
         .await
