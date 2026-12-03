@@ -185,7 +185,10 @@ recording. Each change is kept at once in
   Focus Mode, see [the window](window.md); with Discord linked,
   Phoenix's Friend Gaming Activity (`friend_games`, off unless turned on: a
   friend starting a game notifies) and Discord's "Someone reacts to my
-  messages": All Messages, Only Direct Messages or Never, and the Email
+  messages": All Messages, Only Direct Messages or Never, New Servers
+  (`new_servers`: the notification switches set in each server joined
+  from then on, see [New Server Settings](../discord/messages.md#new-server-settings)),
+  and the Email
   Notifications (`pages/data_privacy.rs`): the kinds of email Discord
   lists (Communication, Social, Tip, Recommendations, Announcements and
   Update Emails, each with what it sends), a switch each that shows at

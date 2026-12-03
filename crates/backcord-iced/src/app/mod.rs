@@ -313,6 +313,7 @@ impl App {
         crate::settings::relationship_notifier(&layout.prefs);
         crate::settings::fake_nitro(&layout.prefs);
         backcord_core::extras::set_keep_nickname(layout.prefs.keep_nickname.unwrap_or(false));
+        backcord_core::extras::set_new_server_settings(layout.prefs.new_servers);
         backcord_core::room::set_on(layout.prefs.room_mode.unwrap_or(false));
         crate::settings::auto_delete(&layout.prefs);
         crate::settings::auto_bump(&layout.prefs);

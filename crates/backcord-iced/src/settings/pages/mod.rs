@@ -80,6 +80,8 @@ pub enum Pref {
     Notifications(bool),
     /// Friend Gaming Activity.
     FriendGames(bool),
+    /// New Server Settings, as chosen now.
+    NewServers(backcord_core::extras::NewServerSettings),
     /// In-app notifications, Focus Mode and Game Mode.
     InAppNotifications(bool),
     /// The taskbar's unread badge and its flashing.
@@ -372,6 +374,11 @@ impl Settings {
             Pref::FriendGames(on) => {
                 prefs.friend_games = on;
                 cx.keep("friend_games", on);
+            }
+            Pref::NewServers(chosen) => {
+                prefs.new_servers = chosen;
+                backcord_core::extras::set_new_server_settings(chosen);
+                cx.keep("new_servers", chosen);
             }
             Pref::InAppNotifications(on) => {
                 prefs.in_app_notifications = Some(on);
