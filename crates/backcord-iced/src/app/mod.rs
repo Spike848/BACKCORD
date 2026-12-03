@@ -202,6 +202,8 @@ pub struct App {
     pub icon: Option<crate::icon_viewer::Shown>,
     /// Folder colour's dialog, while a rail folder's is open.
     pub folder_colour: Option<crate::folder_colour::Shown>,
+    /// Message Logger's log, while its window is open.
+    pub message_log: Option<crate::message_log::Shown>,
     /// Keyboard Combos, Discord's list of the shortcuts, while it's open.
     pub combos: bool,
     /// The server left last, which Ctrl+Alt+Right goes back to from the
@@ -307,6 +309,7 @@ impl App {
         backcord_core::extras::set_message_logger(layout.prefs.message_logger.unwrap_or(true));
         backcord_core::extras::set_split_long(layout.prefs.split_long_messages.unwrap_or(true));
         backcord_core::extras::set_log_own(layout.prefs.message_logger_own.unwrap_or(true));
+        crate::message_log::apply(&layout.prefs);
         crate::settings::relationship_notifier(&layout.prefs);
         crate::settings::fake_nitro(&layout.prefs);
         backcord_core::extras::set_keep_nickname(layout.prefs.keep_nickname.unwrap_or(false));
@@ -403,6 +406,7 @@ impl App {
             viewer: Default::default(),
             icon: None,
             folder_colour: None,
+            message_log: None,
             combos: false,
             last_server: None,
             modify_attachment: None,
@@ -618,6 +622,7 @@ impl App {
             Message::Image(event) => self.image_event(event),
             Message::Icon(event) => self.icon_event(event),
             Message::FolderColour(event) => self.folder_colour_event(event),
+            Message::Logger(event) => crate::message_log::update(self, event),
             Message::Combos(open) => {
                 self.combos = open;
                 Task::none()

@@ -1803,7 +1803,29 @@ Hide other users' typing indicators from above the chat bar.	Nasconde l'indicato
 No Push To Talk	Niente push to talk obbligatorio
 Bypasses the push-to-talk requirement for voice activity in channels that enforce it.	Puoi parlare con l'attivazione vocale anche nei canali che impongono il push to talk.
 Message Logger	Registro messaggi
-Temporarily logs deleted and edited messages.	Tiene in chat i messaggi eliminati e le versioni prima delle modifiche, finché il canale resta aperto.
+Logs deleted and edited messages, wherever they were, in a log you can search.	Registra i messaggi eliminati e modificati, ovunque fossero, in un registro in cui puoi cercare.
+Message Log	Registro messaggi
+{} messages logged	{} messaggi registrati
+Search the log	Cerca nel registro
+Deleted	Eliminato
+Edited	Modificato
+Ghost pings	Ghost ping
+Nothing logged yet: messages deleted or edited show here.	Ancora niente nel registro: qui compaiono i messaggi eliminati o modificati.
+No logged messages match.	Nessun messaggio registrato corrisponde.
+Showing the newest {}: search to find older ones.	Sono mostrati i {} più recenti: cerca per trovare quelli più vecchi.
+The file kept could not be read.	Non è stato possibile leggere il file salvato.
+Clear the whole log? The files it kept are deleted too.	Svuotare tutto il registro? Anche i file salvati verranno eliminati.
+Clear log	Svuota registro
+Ghost ping	Ghost ping
+Before: {}	Prima: {}
+After: {}	Dopo: {}
+Not saved	Non salvato
+Jump to message	Vai al messaggio
+Ignore user	Ignora utente
+Ignore channel	Ignora canale
+Ignore server	Ignora server
+Open Message Log	Apri registro messaggi
+Ghost ping: {}	Ghost ping: {}
 (deleted)	(eliminato)
 Clickable Roles	Ruoli cliccabili
 Click on roles in user profiles to see which members have them.	Clicca un ruolo nel profilo di qualcuno per vedere quali membri lo hanno.
@@ -1887,6 +1909,19 @@ This file is not a BACKCORD theme.	Questo file non contiene un tema BACKCORD.
 Imported theme	Tema importato
 Log my own messages	Registra anche i miei messaggi
 Your deleted messages stay, marked deleted, and your edited ones keep what they said before, as others' do.	I tuoi messaggi cancellati restano, segnati come cancellati, e quelli modificati tengono il testo di prima, come quelli degli altri.
+Keep the log after restarting	Conserva il registro dopo il riavvio
+The log stays on this computer, encrypted as the messages BACKCORD keeps are; off, it's gone when BACKCORD closes.	Il registro resta su questo computer, cifrato come i messaggi che BACKCORD conserva; se disattivato, sparisce alla chiusura di BACKCORD.
+Save deleted files	Salva i file eliminati
+The pictures and files of deleted messages are downloaded and kept, encrypted, while Discord still has them; the oldest go past the space below.	Le immagini e i file dei messaggi eliminati vengono scaricati e conservati, cifrati, finché Discord li ha ancora; i più vecchi se ne vanno oltre lo spazio qui sotto.
+SPACE FOR FILES	SPAZIO PER I FILE
+Ghost ping warning	Avviso di ghost ping
+Tells you when a message that mentioned you, @everyone or @here is deleted, and marks it in the log.	Ti avvisa quando viene eliminato un messaggio che menzionava te, @everyone o @here, e lo segna nel registro.
+Ignore bots	Ignora i bot
+Messages from bots and webhooks aren't logged.	I messaggi di bot e webhook non vengono registrati.
+IGNORED USERS	UTENTI IGNORATI
+IGNORED CHANNELS	CANALI IGNORATI
+IGNORED SERVERS	SERVER IGNORATI
+IDs, separated by commas	ID, separati da virgole
 ECHO REDUCTION	RIDUZIONE DELL'ECO
 Normal	Normale
 Strong	Forte

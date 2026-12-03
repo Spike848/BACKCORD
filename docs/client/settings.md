@@ -423,7 +423,30 @@ Local Blur and Auto Stream Proof on:
   account's Go Live.
 - Message Logger (`message_logger`, the core's `extras.rs`): a deleted
   message stays in a loaded channel, red, with "(deleted)", and an edited
-  one shows what it said before each edit above its text.
+  one shows what it said before each edit above its text. Each deleted or
+  edited message it catches, in any channel, goes in its log (the core's
+  `message_log.rs`, filled by `discord_text/logger.rs`): those of the
+  loaded channels and the newest 1,000 that came live, up to 5,000
+  entries. Its settings (`message_log_*`, `ghost_ping_alert`):
+  - Keep the log after restarting (on): kept encrypted for the login, as
+    the message cache is (`discord-message-log.json`); off, it lives in
+    memory and the file goes.
+  - Save deleted files (on), in 100 MB to 2 GB (250 MB): a deleted
+    message's own files, up to 50 MB each, are downloaded from Discord's
+    CDN as it's deleted (while the CDN still serves them) and kept
+    encrypted in `discord-message-log/`; the oldest go past the space, and
+    those no entry names go at the start and when entries go.
+  - Ghost ping warning (on): a deleted message that mentioned this
+    account, @everyone or @here (not a role) notifies as a mention does,
+    "Ghost ping: …", and is marked "Ghost ping" in the log.
+  - Ignore bots, and IGNORED USERS, CHANNELS and SERVERS (ids, any
+    separator): their messages are neither logged nor kept in the chat.
+  - Open Message Log (`message_log.rs`, over Settings): the entries, the
+    newest 100 that match first, searched by words, names, places and
+    ids and filtered to All, Deleted, Edited or Ghost pings; each with Save
+    for its kept files, Jump to message (closes Settings and opens it in
+    its channel), Ignore user, channel or server (added to the fields
+    above), and Remove. Clear log asks, then empties it, files and all.
 - Silent Typing: this account's typing is Messages' `share_typing`; Hide
   others typing (`hide_others_typing`) drops the typing line and the
   channel list's typing dots.

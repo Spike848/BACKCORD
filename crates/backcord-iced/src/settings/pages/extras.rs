@@ -37,6 +37,9 @@ pub enum Extra {
     CustomActivity,
 }
 
+/// Message Logger's space for files, as `message_log::FILE_BUDGETS_MB`.
+const LOG_SPACES: [&str; 5] = ["100 MB", "250 MB", "500 MB", "1 GB", "2 GB"];
+
 /// Hands Discord's side the Custom Activity: none while it's off.
 pub fn custom_activity(prefs: &crate::layout::Prefs) {
     let on = prefs.custom_activity.unwrap_or(false);
@@ -560,7 +563,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Message Logger"),
-                tr("Temporarily logs deleted and edited messages."),
+                tr("Logs deleted and edited messages, wherever they were, in a log you can search."),
                 logger,
                 Pref::MessageLogger(!logger),
                 Some(Extra::MessageLogger),
@@ -740,19 +743,103 @@ impl<'a> Page<'a> {
                 )
             }
             Extra::MessageLogger => {
+                use crate::message_log::Setting;
+                use backcord_core::message_log::{DEFAULT_FILE_BUDGET_MB, FILE_BUDGETS_MB};
                 let own = prefs.message_logger_own.unwrap_or(true);
+                let keep = prefs.message_log_keep.unwrap_or(true);
+                let files = prefs.message_log_files.unwrap_or(true);
+                let ghosts = prefs.ghost_ping_alert.unwrap_or(true);
+                let bots = prefs.message_log_ignore_bots.unwrap_or(false);
+                let log = |setting| pref(Pref::MessageLog(setting));
+                let mut options = vec![
+                    switch(
+                        tr("Log my own messages"),
+                        own,
+                        Some(pref(Pref::MessageLoggerOwn(!own))),
+                    )
+                    .description(tr("Your deleted messages stay, marked deleted, and your edited ones keep what they said before, as others' do."))
+                    .view(look),
+                    switch(tr("Keep the log after restarting"), keep, Some(log(Setting::Keep(!keep))))
+                        .description(tr("The log stays on this computer, encrypted as the messages BACKCORD keeps are; off, it's gone when BACKCORD closes."))
+                        .view(look),
+                    switch(tr("Save deleted files"), files, Some(log(Setting::Files(!files))))
+                        .description(tr("The pictures and files of deleted messages are downloaded and kept, encrypted, while Discord still has them; the oldest go past the space below."))
+                        .view(look),
+                ];
+                if files {
+                    let space = prefs.message_log_space.unwrap_or(DEFAULT_FILE_BUDGET_MB);
+                    let at = FILE_BUDGETS_MB
+                        .iter()
+                        .position(|each| *each == space)
+                        .unwrap_or(usize::MAX);
+                    options.push(form::heading(theme, tr("SPACE FOR FILES")));
+                    options.push(choices(theme, &LOG_SPACES, at, move |index| {
+                        log(Setting::Space(index))
+                    }));
+                }
+                options.push(
+                    switch(tr("Ghost ping warning"), ghosts, Some(log(Setting::GhostPings(!ghosts))))
+                        .description(tr("Tells you when a message that mentioned you, @everyone or @here is deleted, and marks it in the log."))
+                        .view(look),
+                );
+                options.push(
+                    switch(
+                        tr("Ignore bots"),
+                        bots,
+                        Some(log(Setting::IgnoreBots(!bots))),
+                    )
+                    .description(tr("Messages from bots and webhooks aren't logged."))
+                    .view(look),
+                );
+                let lists = [
+                    (
+                        "message-log-users",
+                        "IGNORED USERS",
+                        &prefs.message_log_users,
+                        Setting::Users as fn(String) -> Setting,
+                    ),
+                    (
+                        "message-log-channels",
+                        "IGNORED CHANNELS",
+                        &prefs.message_log_channels,
+                        Setting::Channels,
+                    ),
+                    (
+                        "message-log-servers",
+                        "IGNORED SERVERS",
+                        &prefs.message_log_servers,
+                        Setting::Servers,
+                    ),
+                ];
+                for (id, heading, written, make) in lists {
+                    options.push(form::heading(theme, tr(heading)));
+                    options.push(
+                        form::field(
+                            theme,
+                            id,
+                            tr("IDs, separated by commas"),
+                            written.as_deref().unwrap_or_default(),
+                        )
+                        .padding([8.0, 10.0])
+                        .on_input(move |typed| log(make(typed)))
+                        .into(),
+                    );
+                }
+                options.push(
+                    crate::controls::action(
+                        theme,
+                        tr("Open Message Log"),
+                        crate::controls::Kind::Primary,
+                        Some(Message::Logger(crate::message_log::Event::Open)),
+                    )
+                    .into(),
+                );
                 (
                     tr("Message Logger"),
-                    tr("Temporarily logs deleted and edited messages."),
-                    vec![
-                        switch(
-                            tr("Log my own messages"),
-                            own,
-                            Some(pref(Pref::MessageLoggerOwn(!own))),
-                        )
-                        .description(tr("Your deleted messages stay, marked deleted, and your edited ones keep what they said before, as others' do."))
-                        .view(look),
-                    ],
+                    tr(
+                        "Logs deleted and edited messages, wherever they were, in a log you can search.",
+                    ),
+                    options,
                 )
             }
             Extra::SilentTyping => {

@@ -25,6 +25,9 @@
 //! - `discord-auto-delete.json`: the messages Auto Delete has yet to
 //!   delete, by channel and message id, with when each goes; see
 //!   `service/auto_delete.rs`.
+//! - `discord-message-log.json` and `discord-message-log/`: Message
+//!   Logger's log of deleted and edited messages, and the files of deleted
+//!   ones, when Settings keep them; see `backcord_core::message_log`.
 //! - `discord-favorite-gifs.json`: the favourite GIFs, as Discord's settings
 //!   last gave them, so the picker shows them before Discord answers.
 //! - `discord-gifs/`: a thumbnail of each favourite GIF, by its picture's
@@ -49,7 +52,7 @@
 //! The files name the login they belong to by a hash of the token, so another
 //! account linked meanwhile starts empty, and unlinking deletes them all.
 //! They're readable only by the user. The account, messages, profiles,
-//! favourite GIFs and previews are encrypted, with a key kept beside the
+//! favourite GIFs, message log and previews are encrypted, with a key kept beside the
 //! token in the OS credential store (see [`sealed`]), so a backup or a disk
 //! read without it shows none of them. The pictures, public on Discord's
 //! CDN, aren't, nor the video playing, gone once it stops.
@@ -380,6 +383,121 @@ pub fn keep_drafts(drafts: &std::collections::HashMap<String, String>) {
     }
     if let Err(error) = write_sealed(&file, drafts) {
         tracing::warn!(%error, "could not keep the drafts");
+    }
+}
+
+fn message_log_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-message-log.json"))
+}
+
+fn message_log_folder() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-message-log"))
+}
+
+/// Whether a linked login's files are read and kept now: its folder is
+/// known and its key read.
+pub fn keeps_files() -> bool {
+    file().is_some() && current_key().is_some() && current_login().is_some()
+}
+
+/// Message Logger's log for this login, as [`keep_message_log`] kept it.
+/// It reads the disk, so the async side calls it off its threads.
+pub fn message_log<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&message_log_file()?, "the message log")
+}
+
+/// Keeps Message Logger's log for this login, encrypted; none deletes it.
+pub fn keep_message_log(log: Option<&impl Serialize>) {
+    let Some(file) = message_log_file() else {
+        return;
+    };
+    let Some(log) = log else {
+        let _ = std::fs::remove_file(&file);
+        return;
+    };
+    if let Err(error) = write_sealed(&file, log) {
+        tracing::warn!(%error, "could not keep the message log");
+    }
+}
+
+/// Keeps a file of a message Message Logger logged, encrypted, as `name`
+/// (digits and `-` alone) in its folder; whether it was kept.
+pub fn keep_logged_file(name: &str, data: &[u8]) -> bool {
+    let Some(folder) = message_log_folder().filter(|_| logged_name(name)) else {
+        return false;
+    };
+    let kept = write_sealed_with(&folder.join(name), |sealing| {
+        sealing.write_all(data)?;
+        Ok(())
+    });
+    match kept {
+        Ok(()) => keeps_files(),
+        Err(error) => {
+            tracing::warn!(%error, "could not keep a logged message's file");
+            false
+        }
+    }
+}
+
+/// A file [`keep_logged_file`] kept, as it was.
+pub fn logged_file(name: &str) -> Option<Vec<u8>> {
+    let folder = message_log_folder().filter(|_| logged_name(name))?;
+    let mut data = Vec::new();
+    open_sealed(&folder.join(name))
+        .ok()?
+        .read_to_end(&mut data)
+        .ok()?;
+    Some(data)
+}
+
+/// A name [`keep_logged_file`] gives: no path in it.
+fn logged_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'-')
+}
+
+/// Deletes the logged files not named in `kept`, then the oldest until
+/// those left take at most `size` bytes; the names of those left.
+pub fn retain_logged_files(kept: &std::collections::HashSet<String>, size: u64) -> Vec<String> {
+    let Some(folder) = message_log_folder() else {
+        return vec![];
+    };
+    let Ok(entries) = std::fs::read_dir(&folder) else {
+        return vec![];
+    };
+    let mut left: Vec<_> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().to_str()?.to_owned();
+            let path = entry.path();
+            if !kept.contains(&name) {
+                let _ = std::fs::remove_file(&path);
+                return None;
+            }
+            let metadata = entry.metadata().ok()?;
+            Some((metadata.modified().ok()?, metadata.len(), name, path))
+        })
+        .collect();
+    let mut total: u64 = left.iter().map(|(_, length, ..)| length).sum();
+    left.sort();
+    let mut at = 0;
+    while total > size && at < left.len() {
+        if std::fs::remove_file(&left[at].3).is_ok() {
+            total -= left[at].1;
+        }
+        at += 1;
+    }
+    left.drain(..at);
+    left.into_iter().map(|(_, _, name, _)| name).collect()
+}
+
+/// Deletes Message Logger's log and its files.
+pub fn forget_message_log() {
+    keep_message_log(None::<&()>);
+    if let Some(folder) = message_log_folder() {
+        let _ = std::fs::remove_dir_all(folder);
     }
 }
 
@@ -899,18 +1017,23 @@ pub(crate) fn relogin(token: &str) {
             media.sealed_folders()
         })
         .unwrap_or_default();
-    let kept = [messages_directory(), profiles_directory()]
-        .into_iter()
-        .flatten()
-        .chain(previews)
-        .filter_map(|directory| std::fs::read_dir(directory).ok())
-        .flatten()
-        .filter_map(|entry| Some(entry.ok()?.path()));
+    let kept = [
+        messages_directory(),
+        profiles_directory(),
+        message_log_folder(),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(previews)
+    .filter_map(|directory| std::fs::read_dir(directory).ok())
+    .flatten()
+    .filter_map(|entry| Some(entry.ok()?.path()));
     for file in [
         file(),
         favorite_gifs_file(),
         auto_delete_file(),
         drafts_file(),
+        message_log_file(),
     ]
     .into_iter()
     .flatten()
@@ -1375,6 +1498,7 @@ pub fn forget() {
         favorite_gifs_file(),
         auto_delete_file(),
         drafts_file(),
+        message_log_file(),
         gif_home_answer_file(),
         sticker_packs_file(),
         profile_frames_file(),
@@ -1399,6 +1523,7 @@ pub fn forget() {
         gif_home(),
         messages_directory(),
         profiles_directory(),
+        message_log_folder(),
         videos(),
     ]
     .into_iter()
@@ -1645,6 +1770,23 @@ mod tests {
         assert!(!sealed.windows(6).any(|window| window == b"Secret"));
         keep_drafts(&std::collections::HashMap::new());
         assert!(!drafts_file().unwrap().exists());
+
+        // Message Logger's log and a deleted message's files, encrypted;
+        // those no entry names go, then the oldest past the space.
+        assert_eq!(message_log::<Vec<String>>(), None);
+        keep_message_log(Some(&vec!["entry".to_owned()]));
+        assert_eq!(message_log::<Vec<String>>(), Some(vec!["entry".to_owned()]));
+        assert!(!keep_logged_file("../x", b"no"));
+        assert!(keep_logged_file("5-0", b"picture"));
+        assert!(keep_logged_file("6-0", b"another"));
+        let folder = message_log_folder().unwrap();
+        assert_ne!(std::fs::read(folder.join("5-0")).unwrap(), b"picture");
+        assert_eq!(logged_file("5-0").as_deref(), Some(&b"picture"[..]));
+        let named = std::collections::HashSet::from(["5-0".to_owned()]);
+        assert_eq!(retain_logged_files(&named, u64::MAX), ["5-0"]);
+        assert_eq!(logged_file("6-0"), None);
+        assert!(retain_logged_files(&named, 0).is_empty());
+        assert!(keep_logged_file("7-0", b"kept"));
         // Their thumbnails, made from a download or written.
         let (gif, video) = (
             "https://media.tenor.com/a.gif",
@@ -1710,6 +1852,8 @@ mod tests {
         assert_eq!(messages("40").len(), CHANNEL_MESSAGES);
         assert_eq!(profile("10", "2"), Some(bob("Bobby")));
         assert!(favorite_gifs().is_some());
+        assert!(message_log::<Vec<String>>().is_some());
+        assert_eq!(logged_file("7-0").as_deref(), Some(&b"kept"[..]));
         assert!(load("token", Some(KEY)).snapshot.servers.is_empty());
 
         // Another login sees none of it.
@@ -1726,6 +1870,8 @@ mod tests {
         assert!(load("token", Some(KEY)).snapshot.servers.is_empty());
         assert!(messages("40").is_empty());
         assert_eq!(favorite_gifs(), None);
+        assert_eq!(message_log::<Vec<String>>(), None);
+        assert!(!message_log_folder().unwrap().exists());
         assert!(!pictures().unwrap().exists() && !previews().unwrap().exists());
         assert_eq!(media_usage(), MediaUsage::default());
         assert!(!directory.join("discord-media").join("small").exists());

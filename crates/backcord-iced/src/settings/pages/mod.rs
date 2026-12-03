@@ -149,6 +149,8 @@ pub enum Pref {
     MessageLogger(bool),
     SplitLongMessages(bool),
     MessageLoggerOwn(bool),
+    /// One of Message Logger's log's settings.
+    MessageLog(crate::message_log::Setting),
     PlatformIndicators(bool),
     EmulatedPlatform(usize),
     EmulationDepth(usize),
@@ -683,6 +685,7 @@ impl Settings {
                 backcord_core::extras::set_log_own(on);
                 cx.keep("message_logger_own", on);
             }
+            Pref::MessageLog(setting) => crate::message_log::set(setting, cx),
             Pref::PlatformIndicators(on) => {
                 prefs.platform_indicators = Some(on);
                 cx.keep("platform_indicators", on);

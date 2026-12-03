@@ -1597,6 +1597,26 @@ The service's `Discord::delete_own_messages` does the work;
 `discord_text/delete_all.rs` runs it and keeps each run's stop, and the
 core's `application/delete_all.rs` the dialog and the counts.
 
+## Message Logger and ghost pings
+
+Message Logger asks Discord for nothing: it reads the gateway's
+`MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE` and
+`MESSAGE_DELETE_BULK` before the channels take them in
+(`discord_text/logger.rs`). A delete carries only the ids, so what the
+message said comes from a loaded channel or from the newest 1,000 messages
+that came live, whatever their channel; an update with other `content`
+logs what it said before. A deleted message's own files (its first
+`attachments`, as many as `attachment_ids`) are fetched from their CDN
+`url` with `Discord::download_now` as it's deleted: Discord stops serving
+a deleted message's files after a while, so one deleted long after it came
+may log none. One whose `mentions` hold this account, or with
+`mention_everyone`, not its own, deleted, is a ghost ping: a notification
+(`Event::Notify`, "Ghost ping: …") and a mark in the log. Role mentions
+aren't counted. The fake's `/_control/ghost-ping` makes Bob post a
+mention with a picture and delete it at once
+(`message_logger_logs_a_ghost_ping_and_tells_of_it`). The log's settings
+and window: [Extra Features](../client/settings.md#extra-features).
+
 ## Auto Delete
 
 Auto Delete, an Extra Feature, off by default, deletes this account's

@@ -66,6 +66,8 @@ impl App {
         if self.bar_drag.armed.is_some() {
             subscriptions.push(crate::window_bar::drag_subscription());
         }
+        // Message Logger's log, read again as it changes while it shows.
+        subscriptions.extend(crate::message_log::subscription(self));
         // A server held on the rail follows the pointer anywhere.
         if self.rail.drag.is_some() {
             subscriptions.push(crate::rail::drag_subscription());

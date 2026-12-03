@@ -1,0 +1,532 @@
+//! Message Logger's log: each message deleted or edited that it caught,
+//! in any channel, with what it said, its files and whether it mentioned
+//! this account (a ghost ping). It lives in memory, up to [`MOST`]
+//! entries, and while Settings keep it, on disk encrypted for the login
+//! (`backcord_discord::cache::message_log`), with the deleted messages'
+//! files beside it in the space Settings give them. The Discord side adds
+//! to it (`discord_text/logger.rs`); the window's Message Log reads it
+//! through [`entries`] and [`version`].
+
+use std::{
+    collections::HashSet,
+    sync::{
+        Mutex, PoisonError, RwLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use backcord_discord::cache;
+use serde::{Deserialize, Serialize};
+
+/// The most entries kept: the oldest go first.
+pub const MOST: usize = 5000;
+/// The space the deleted messages' files may take, in MB, as Settings
+/// offer it, and how much unless chosen.
+pub const FILE_BUDGETS_MB: [u64; 5] = [100, 250, 500, 1000, 2000];
+pub const DEFAULT_FILE_BUDGET_MB: u64 = 250;
+/// The largest file kept, whatever the space.
+pub const LARGEST_FILE: u64 = 50 * 1024 * 1024;
+/// How long changes rest before the log is written: one write for a burst.
+const SAVE_AFTER: Duration = Duration::from_secs(2);
+
+/// What became of a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    Deleted,
+    Edited,
+}
+
+/// A message deleted or edited, as it was.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub kind: Kind,
+    /// When it was deleted or edited, in Unix milliseconds.
+    pub at: u64,
+    pub id: String,
+    pub channel: String,
+    /// Its server, none in a DM.
+    pub guild: Option<String>,
+    /// Where it was, as BACKCORD named it then: `#channel` or the DM.
+    pub place: String,
+    /// Its server's name.
+    pub server: Option<String>,
+    pub author_id: String,
+    pub author: String,
+    pub bot: bool,
+    /// What it said: before the edit, for an edit.
+    pub content: String,
+    /// What an edited one says now.
+    #[serde(default)]
+    pub edited: Option<String>,
+    #[serde(default)]
+    pub files: Vec<LoggedFile>,
+    /// Deleted after it mentioned this account.
+    #[serde(default)]
+    pub ghost_ping: bool,
+}
+
+/// A deleted message's file: on Discord, and kept on disk once saved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoggedFile {
+    pub name: String,
+    pub size: Option<u64>,
+    pub image: bool,
+    pub url: String,
+    /// Its name in the log's folder, once kept there.
+    #[serde(default)]
+    pub saved: Option<String>,
+}
+
+impl Entry {
+    /// The room it was in, as the core names Discord's.
+    pub fn room(&self) -> String {
+        crate::discord::room_id(
+            self.guild
+                .as_deref()
+                .unwrap_or(backcord_discord::ready::PRIVATE),
+            &self.channel,
+        )
+    }
+
+    /// Its timeline item, which a jump to it names.
+    pub fn item(&self) -> String {
+        format!("d:{}", self.id)
+    }
+
+    /// Whether `words`, in lower case, are in what it said, its files'
+    /// names, who wrote it or where.
+    pub fn matches(&self, words: &str) -> bool {
+        let has = |text: &str| text.to_lowercase().contains(words);
+        words.is_empty()
+            || has(&self.content)
+            || self.edited.as_deref().is_some_and(has)
+            || has(&self.author)
+            || has(&self.place)
+            || self.server.as_deref().is_some_and(has)
+            || self.files.iter().any(|file| has(&file.name))
+            || [&self.author_id, &self.channel, &self.id]
+                .iter()
+                .any(|id| id.as_str() == words)
+            || self.guild.as_deref() == Some(words)
+    }
+}
+
+/// What Settings say of the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// Kept on disk, so it's there after a restart.
+    pub keep: bool,
+    /// Deleted messages' files are kept on disk.
+    pub files: bool,
+    /// The space they may take, in bytes.
+    pub file_budget: u64,
+    pub ignore_bots: bool,
+    /// Those whose messages aren't logged, and where, by id.
+    pub users: Vec<String>,
+    pub channels: Vec<String>,
+    pub servers: Vec<String>,
+    /// A deleted message that mentioned this account notifies.
+    pub ghost_pings: bool,
+}
+
+impl Settings {
+    /// As they start, before the window says.
+    pub const START: Self = Self {
+        keep: true,
+        files: true,
+        file_budget: DEFAULT_FILE_BUDGET_MB * 1024 * 1024,
+        ignore_bots: false,
+        users: Vec::new(),
+        channels: Vec::new(),
+        servers: Vec::new(),
+        ghost_pings: true,
+    };
+
+    /// Whether a message by `author` in `channel` of `guild` is left out.
+    pub fn ignores(&self, guild: Option<&str>, channel: &str, author: &str, bot: bool) -> bool {
+        let listed = |ids: &[String], id: &str| ids.iter().any(|each| each == id);
+        (bot && self.ignore_bots)
+            || listed(&self.users, author)
+            || listed(&self.channels, channel)
+            || guild.is_some_and(|guild| listed(&self.servers, guild))
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self::START
+    }
+}
+
+/// The ids written in an exclusion's field: its runs of digits.
+pub fn ids(text: &str) -> Vec<String> {
+    text.split(|letter: char| !letter.is_ascii_digit())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The entries, oldest first, and what's done to them.
+#[derive(Debug, Default)]
+pub struct Log {
+    pub entries: Vec<Entry>,
+}
+
+impl Log {
+    /// Adds an entry; the oldest past [`MOST`] go.
+    pub fn add(&mut self, entry: Entry) {
+        self.entries.push(entry);
+        let over = self.entries.len().saturating_sub(MOST);
+        self.entries.drain(..over);
+    }
+
+    /// Notes that the file at `index` of the entry for message `id` at
+    /// `at` was kept as `name`.
+    pub fn saved(&mut self, id: &str, at: u64, index: usize, name: String) -> bool {
+        let file = self
+            .entries
+            .iter_mut()
+            .rev()
+            .find(|entry| entry.id == id && entry.at == at)
+            .and_then(|entry| entry.files.get_mut(index));
+        file.map(|file| file.saved = Some(name)).is_some()
+    }
+
+    /// Takes out the entry for message `id` at `at`.
+    pub fn remove(&mut self, id: &str, at: u64) -> bool {
+        let before = self.entries.len();
+        self.entries
+            .retain(|entry| !(entry.id == id && entry.at == at));
+        self.entries.len() != before
+    }
+
+    /// The names of the files kept on disk.
+    pub fn file_names(&self) -> HashSet<String> {
+        self.saved_files().cloned().collect()
+    }
+
+    fn saved_files(&self) -> impl Iterator<Item = &String> {
+        self.entries
+            .iter()
+            .flat_map(|entry| &entry.files)
+            .filter_map(|file| file.saved.as_ref())
+    }
+
+    /// Forgets the files kept but for those `left`; whether any went.
+    pub fn retain_files(&mut self, left: &HashSet<String>) -> bool {
+        let mut gone = false;
+        for file in self.entries.iter_mut().flat_map(|entry| &mut entry.files) {
+            if file.saved.as_ref().is_some_and(|name| !left.contains(name)) {
+                file.saved = None;
+                gone = true;
+            }
+        }
+        gone
+    }
+}
+
+/// The log, and whose it is: the account it was read from disk for.
+struct Store {
+    log: Log,
+    owner: Option<String>,
+}
+
+static STORE: Mutex<Store> = Mutex::new(Store {
+    log: Log {
+        entries: Vec::new(),
+    },
+    owner: None,
+});
+/// Counts the log's changes, so the window reads it again only then.
+static VERSION: AtomicU64 = AtomicU64::new(0);
+/// A write is waiting.
+static SAVING: AtomicBool = AtomicBool::new(false);
+static SETTINGS: RwLock<Settings> = RwLock::new(Settings::START);
+
+#[cfg(test)]
+thread_local! {
+    /// A test's own settings, so it doesn't change the others'.
+    static TEST_SETTINGS: std::cell::RefCell<Settings> = const { std::cell::RefCell::new(Settings::START) };
+}
+
+fn store() -> std::sync::MutexGuard<'static, Store> {
+    STORE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Reads what Settings say of the log.
+pub fn with_settings<T>(read: impl FnOnce(&Settings) -> T) -> T {
+    #[cfg(test)]
+    return TEST_SETTINGS.with(|settings| read(&settings.borrow()));
+    #[cfg(not(test))]
+    read(&SETTINGS.read().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Settings for this test's thread alone.
+#[cfg(test)]
+pub(crate) fn test_settings(settings: Settings) {
+    TEST_SETTINGS.with(|kept| *kept.borrow_mut() = settings);
+}
+
+/// What Settings say now: kept on disk or not, the files and their
+/// space, who and where is left out, and ghost pings.
+pub fn set_settings(settings: Settings) {
+    let earlier = std::mem::replace(
+        &mut *SETTINGS.write().unwrap_or_else(PoisonError::into_inner),
+        settings.clone(),
+    );
+    if !cache::keeps_files() || earlier == settings {
+        return;
+    }
+    std::thread::spawn(move || {
+        if earlier.keep && !settings.keep {
+            cache::keep_message_log(None::<&()>);
+        } else if settings.keep && !earlier.keep {
+            write();
+        }
+        if (earlier.files, earlier.file_budget) != (settings.files, settings.file_budget) {
+            tidy_files();
+        }
+    });
+}
+
+/// Whether a ghost ping notifies.
+pub fn ghost_pings() -> bool {
+    with_settings(|settings| settings.ghost_pings)
+}
+
+/// Whether Message Logger keeps a message by `author` in a loaded
+/// channel of `guild` (`@me` for DMs), marked: it logs that author's, and
+/// Settings leave out none of it.
+pub fn keeps_in_chat(guild: &str, channel: &str, author: &str, bot: bool) -> bool {
+    let guild = Some(guild).filter(|guild| *guild != backcord_discord::ready::PRIVATE);
+    crate::extras::logs(author)
+        && !with_settings(|settings| settings.ignores(guild, channel, author, bot))
+}
+
+/// Counts the log's changes.
+pub fn version() -> u64 {
+    VERSION.load(Ordering::Relaxed)
+}
+
+/// The entries, oldest first.
+pub fn entries() -> Vec<Entry> {
+    store().log.entries.clone()
+}
+
+/// Whether the log was read for the account `me`.
+pub fn read_for(me: &str) -> bool {
+    store().owner.as_deref() == Some(me)
+}
+
+/// Reads the log kept for the account `me`, unless it was; those caught
+/// meanwhile go after it. Another account's go. It reads the disk, so the
+/// async side calls it off its threads.
+pub fn load(me: &str) {
+    if read_for(me) || !cache::keeps_files() {
+        return;
+    }
+    let kept: Vec<Entry> = if with_settings(|settings| settings.keep) {
+        cache::message_log().unwrap_or_default()
+    } else {
+        cache::keep_message_log(None::<&()>);
+        vec![]
+    };
+    {
+        let mut store = store();
+        if store.owner.as_deref() == Some(me) {
+            return;
+        }
+        let caught = std::mem::take(&mut store.log.entries);
+        if store.owner.is_none() {
+            store.log.entries = kept;
+            for entry in caught {
+                store.log.add(entry);
+            }
+        } else {
+            store.log.entries = kept;
+        }
+        store.owner = Some(me.to_owned());
+    }
+    VERSION.fetch_add(1, Ordering::Relaxed);
+    tidy_files();
+}
+
+/// Adds an entry.
+pub fn record(entry: Entry) {
+    store().log.add(entry);
+    changed();
+}
+
+/// Notes a deleted message's file kept on disk.
+pub fn saved(id: &str, at: u64, index: usize, name: String) {
+    if store().log.saved(id, at, index, name) {
+        changed();
+    }
+}
+
+/// Takes an entry out, and its files.
+pub fn remove(id: &str, at: u64) {
+    if store().log.remove(id, at) {
+        changed();
+        if cache::keeps_files() {
+            std::thread::spawn(tidy_files);
+        }
+    }
+}
+
+/// Empties the log, on disk too, with its files.
+pub fn clear() {
+    store().log.entries.clear();
+    VERSION.fetch_add(1, Ordering::Relaxed);
+    if cache::keeps_files() {
+        std::thread::spawn(|| {
+            cache::keep_message_log(None::<&()>);
+            cache::retain_logged_files(&HashSet::new(), 0);
+        });
+    }
+}
+
+/// A deleted message's file as it was kept, by its name in the folder.
+pub fn file_data(name: &str) -> Option<Vec<u8>> {
+    cache::logged_file(name)
+}
+
+/// Deletes the files no entry names, then the oldest past the space
+/// Settings give them, all of them while they aren't kept; the entries
+/// forget those that went.
+pub fn tidy_files() {
+    let names = store().log.file_names();
+    let budget = with_settings(|settings| {
+        if settings.files {
+            settings.file_budget
+        } else {
+            0
+        }
+    });
+    let left: HashSet<String> = cache::retain_logged_files(&names, budget)
+        .into_iter()
+        .collect();
+    if store().log.retain_files(&left) {
+        changed();
+    }
+}
+
+fn changed() {
+    VERSION.fetch_add(1, Ordering::Relaxed);
+    if !with_settings(|settings| settings.keep) || !cache::keeps_files() {
+        return;
+    }
+    if !SAVING.swap(true, Ordering::AcqRel) {
+        std::thread::spawn(|| {
+            std::thread::sleep(SAVE_AFTER);
+            SAVING.store(false, Ordering::Release);
+            write();
+        });
+    }
+}
+
+/// Writes the log, unless it isn't kept or wasn't read yet.
+fn write() {
+    let entries = {
+        let store = store();
+        if store.owner.is_none() {
+            return;
+        }
+        store.log.entries.clone()
+    };
+    if with_settings(|settings| settings.keep) {
+        cache::keep_message_log(Some(&entries));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, at: u64) -> Entry {
+        Entry {
+            kind: Kind::Deleted,
+            at,
+            id: id.into(),
+            channel: "11".into(),
+            guild: Some("10".into()),
+            place: "#general".into(),
+            server: Some("Fake Server".into()),
+            author_id: "20".into(),
+            author: "Bob".into(),
+            bot: false,
+            content: "Hello there".into(),
+            edited: None,
+            files: vec![LoggedFile {
+                name: "cat.png".into(),
+                size: Some(10),
+                image: true,
+                url: "https://cdn.discordapp.com/attachments/11/1/cat.png".into(),
+                saved: None,
+            }],
+            ghost_ping: false,
+        }
+    }
+
+    #[test]
+    fn keeps_the_newest_entries_and_their_saved_files() {
+        let mut log = Log::default();
+        for at in 0..(MOST as u64 + 3) {
+            log.add(entry(&at.to_string(), at));
+        }
+        assert_eq!(log.entries.len(), MOST);
+        assert_eq!(log.entries[0].id, "3", "the oldest went first");
+        assert!(log.saved("4", 4, 0, "4-0".into()));
+        assert!(
+            !log.saved("4", 5, 0, "4-0".into()),
+            "another time is another entry"
+        );
+        assert!(!log.saved("4", 4, 1, "4-1".into()), "it has one file");
+        assert_eq!(log.file_names(), HashSet::from(["4-0".to_owned()]));
+        // The file pruned for space is forgotten.
+        assert!(log.retain_files(&HashSet::new()));
+        assert!(log.file_names().is_empty());
+        assert!(log.remove("4", 4));
+        assert!(!log.remove("4", 4));
+    }
+
+    #[test]
+    fn finds_entries_by_words_people_and_places() {
+        let found = entry("1", 1);
+        for words in [
+            "hello",
+            "bob",
+            "#gen",
+            "fake server",
+            "cat.png",
+            "20",
+            "11",
+            "10",
+            "",
+        ] {
+            assert!(found.matches(words), "{words}");
+        }
+        assert!(!found.matches("goodbye"));
+        assert_eq!(found.room(), "discord:10:11");
+        assert_eq!(found.item(), "d:1");
+    }
+
+    #[test]
+    fn leaves_out_bots_people_channels_and_servers_as_set() {
+        let settings = Settings {
+            ignore_bots: true,
+            users: ids("30, 31"),
+            channels: ids("12"),
+            servers: ids("13"),
+            ..Settings::START
+        };
+        assert_eq!(settings.users, ["30", "31"]);
+        assert!(!settings.ignores(Some("10"), "11", "20", false));
+        assert!(settings.ignores(Some("10"), "11", "20", true));
+        assert!(settings.ignores(Some("10"), "11", "31", false));
+        assert!(settings.ignores(Some("10"), "12", "20", false));
+        assert!(settings.ignores(Some("13"), "11", "20", false));
+        assert!(!settings.ignores(None, "11", "20", false));
+    }
+}

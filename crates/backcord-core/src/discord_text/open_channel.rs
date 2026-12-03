@@ -677,7 +677,8 @@ impl OpenChannel {
             {
                 self.insert_latest(message.clone());
             } else if let Some(latest) = &mut self.latest {
-                self.dirty |= change(&mut latest.messages, &self.channel, event).is_some();
+                self.dirty |=
+                    change(&mut latest.messages, &self.guild, &self.channel, event).is_some();
             }
             if let Some(latest) = &mut self.latest {
                 latest.keep_newest(KEPT_MESSAGES);
@@ -708,7 +709,7 @@ impl OpenChannel {
             }
             // Rendered with what Names has, which publishing checks.
             Live::Names => true,
-            _ => match change(&mut self.shown.messages, &self.channel, event) {
+            _ => match change(&mut self.shown.messages, &self.guild, &self.channel, event) {
                 Some(order) => {
                     self.rendered.remove(&order);
                     true
@@ -2471,9 +2472,14 @@ pub(super) fn upload_name(name: &str, spoiler: bool) -> String {
 
 const SPOILER: &str = "SPOILER_";
 
-/// Applies an edit, a deletion or a reaction in `channel` to the messages
-/// it changes; the snowflake of the one it changed, if any.
-fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) -> Option<u64> {
+/// Applies an edit, a deletion or a reaction in `channel` of `guild` to
+/// the messages it changes; the snowflake of the one it changed, if any.
+fn change(
+    messages: &mut BTreeMap<u64, Message>,
+    guild: &str,
+    channel: &str,
+    event: &Live,
+) -> Option<u64> {
     match event {
         Live::Updated(message) if message.channel_id == channel => {
             let known = messages.get_mut(&message.order())?;
@@ -2491,7 +2497,7 @@ fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) ->
             };
             // Message Logger keeps what it said before the edit.
             let mut history = std::mem::take(&mut known.history);
-            if crate::extras::logs(&known.author_id)
+            if crate::message_log::keeps_in_chat(guild, channel, &known.author_id, known.bot)
                 && !known.content.is_empty()
                 && known.content != message.content
             {
@@ -2525,10 +2531,9 @@ fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) ->
             let order = message.parse().unwrap_or_default();
             // Message Logger leaves it shown, marked deleted, with nothing
             // left to do on it.
-            if messages
-                .get(&order)
-                .is_some_and(|known| crate::extras::logs(&known.author_id))
-            {
+            if messages.get(&order).is_some_and(|known| {
+                crate::message_log::keeps_in_chat(guild, channel, &known.author_id, known.bot)
+            }) {
                 let known = messages.get_mut(&order)?;
                 known.deleted = true;
                 known.editable = false;

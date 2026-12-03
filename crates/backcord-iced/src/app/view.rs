@@ -338,6 +338,9 @@ impl App {
         if let Some(dialog) = crate::folder_colour::view(self.folder_colour.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::FolderColour), dialog));
         }
+        if let Some(dialog) = crate::message_log::view(self.message_log.as_ref(), self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::MessageLog), dialog));
+        }
         if let Some(dialog) = crate::shortcuts::view(self.ctx(), self.combos) {
             layers = layers.push(self.popup(L(Layer::Combos), dialog));
         }

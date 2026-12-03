@@ -71,6 +71,7 @@ mod forum;
 mod forward;
 mod found;
 mod frame;
+mod message_log;
 mod mod_view;
 mod modify_attachment;
 use backcord_iced_kit::frames;

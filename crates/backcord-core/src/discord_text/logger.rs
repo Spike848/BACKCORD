@@ -1,0 +1,343 @@
+//! Message Logger beyond the loaded channels, and ghost pings. The
+//! messages that come live are remembered, the newest [`SEEN`], so one
+//! deleted or edited anywhere is logged (`crate::message_log`) with what it
+//! said, as are those of the channels loaded; a deleted message's files are
+//! downloaded and kept, while Discord's CDN still has them. One deleted
+//! after it mentioned this account is a ghost ping: it notifies, as
+//! Settings say, and is marked so in the log.
+
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, PoisonError},
+};
+
+use backcord_discord::{
+    cache,
+    message::Message,
+    service::{Discord, Live, Snapshot},
+};
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::channels::Channels;
+use crate::{
+    chat::{Event, Notification},
+    message_log::{self, Entry, Kind, LoggedFile},
+};
+
+/// How many messages that came live are remembered.
+const SEEN: usize = 1000;
+
+/// A message as the log keeps it.
+#[derive(Clone, Debug)]
+struct Seen {
+    id: String,
+    channel: String,
+    author_id: String,
+    author: String,
+    bot: bool,
+    content: String,
+    files: Vec<LoggedFile>,
+    /// It mentions this account, or @everyone or @here, and isn't its own.
+    pinged: bool,
+}
+
+/// The messages that came live, the newest last.
+static SEEN_MESSAGES: Mutex<VecDeque<Seen>> = Mutex::new(VecDeque::new());
+/// The account whose log was asked to be read.
+static ASKED: Mutex<Option<String>> = Mutex::new(None);
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Seen {
+    fn of(message: &Message, me: Option<&str>) -> Self {
+        let mine = me.is_some_and(|me| me == message.author_id);
+        let mentioned = me.is_some_and(|me| message.mentions.iter().any(|id| id == me));
+        Self {
+            id: message.id.clone(),
+            channel: message.channel_id.clone(),
+            author_id: message.author_id.clone(),
+            author: message.author.clone(),
+            bot: message.bot,
+            content: message.content.clone(),
+            // Its own files, which come before its embeds' pictures.
+            files: message
+                .attachments
+                .iter()
+                .take(message.attachment_ids.len())
+                .map(|file| LoggedFile {
+                    name: file.name.clone(),
+                    size: file.size,
+                    image: file.image,
+                    url: file.url.to_string(),
+                    saved: None,
+                })
+                .collect(),
+            pinged: !mine && (message.mention_everyone || mentioned),
+        }
+    }
+}
+
+/// Logs what a gateway event did to a message, before the channels take
+/// it in, and tells of a ghost ping.
+pub(super) fn observe(
+    event: &Live,
+    discord: &Discord,
+    channels: &Channels,
+    events: &UnboundedSender<Event>,
+) {
+    if !matches!(
+        event,
+        Live::Created(_) | Live::Updated(_) | Live::Deleted { .. }
+    ) || !(crate::extras::message_logger() || message_log::ghost_pings())
+    {
+        return;
+    }
+    let snapshot = discord.snapshots().borrow().clone();
+    let me = snapshot.user_id.as_deref();
+    if let Some(me) = me {
+        read(me);
+    }
+    match event {
+        Live::Created(message) if !message.ephemeral => {
+            let mut seen = lock(&SEEN_MESSAGES);
+            seen.push_back(Seen::of(message, me));
+            if seen.len() > SEEN {
+                seen.pop_front();
+            }
+        }
+        Live::Updated(message) => edited(message, discord, &snapshot, channels),
+        Live::Deleted { channel, id } => {
+            deleted(channel, id, discord, &snapshot, channels, events);
+        }
+        _ => {}
+    }
+}
+
+/// Reads the log kept for `me` once, off the async threads.
+fn read(me: &str) {
+    let mut asked = lock(&ASKED);
+    if asked.as_deref() == Some(me) || !cache::keeps_files() {
+        return;
+    }
+    *asked = Some(me.to_owned());
+    let me = me.to_owned();
+    tokio::task::spawn_blocking(move || message_log::load(&me));
+}
+
+/// The message `id` of `channel` as a loaded channel has it, else as it
+/// came live; `take` forgets the one that came live.
+fn find(
+    channels: &Channels,
+    channel: &str,
+    id: &str,
+    me: Option<&str>,
+    take: bool,
+) -> Option<Seen> {
+    let mut seen = lock(&SEEN_MESSAGES);
+    let at = seen
+        .iter()
+        .rposition(|seen| seen.id == id && seen.channel == channel);
+    let came = match at {
+        Some(at) if take => seen.remove(at),
+        Some(at) => seen.get(at).cloned(),
+        None => None,
+    };
+    let order = id.parse().ok()?;
+    channels
+        .open
+        .iter()
+        .chain(&channels.aside)
+        .chain(&channels.recent)
+        .filter(|open| open.channel == channel)
+        .find_map(|open| open.message(order))
+        .map(|message| Seen::of(message, me))
+        .or(came)
+}
+
+/// Where a channel is: its server's id and name, and its name.
+fn whereabouts(snapshot: &Snapshot, channel: &str) -> (Option<String>, Option<String>, String) {
+    for marked in &snapshot.servers {
+        let server = &marked.server;
+        let found = server
+            .text_channels
+            .iter()
+            .chain(&server.voice_channels)
+            .chain(&server.threads)
+            .find(|known| known.id == channel);
+        if let Some(found) = found {
+            return (
+                Some(server.id.clone()),
+                Some(server.name.clone()),
+                format!("#{}", found.name),
+            );
+        }
+    }
+    let dm = snapshot
+        .conversations
+        .iter()
+        .find(|dm| dm.id == channel)
+        .map(|dm| dm.name.clone());
+    (None, None, dm.unwrap_or_default())
+}
+
+/// An entry for `gone`, as it was where it was.
+fn entry(kind: Kind, gone: Seen, snapshot: &Snapshot, discord: &Discord) -> Entry {
+    let (guild, server, place) = whereabouts(snapshot, &gone.channel);
+    let author = discord
+        .name(
+            guild.as_deref().unwrap_or(backcord_discord::ready::PRIVATE),
+            &gone.author_id,
+        )
+        .unwrap_or(gone.author);
+    Entry {
+        kind,
+        at: crate::clock::now_ms(),
+        id: gone.id,
+        channel: gone.channel,
+        guild,
+        place,
+        server,
+        author_id: gone.author_id,
+        author,
+        bot: gone.bot,
+        content: gone.content,
+        edited: None,
+        files: gone.files,
+        ghost_ping: false,
+    }
+}
+
+fn ignored(entry: &Entry) -> bool {
+    message_log::with_settings(|settings| {
+        settings.ignores(
+            entry.guild.as_deref(),
+            &entry.channel,
+            &entry.author_id,
+            entry.bot,
+        )
+    })
+}
+
+fn edited(message: &Message, discord: &Discord, snapshot: &Snapshot, channels: &Channels) {
+    let me = snapshot.user_id.as_deref();
+    let before = find(channels, &message.channel_id, &message.id, me, false);
+    if let Some(seen) = lock(&SEEN_MESSAGES)
+        .iter_mut()
+        .rfind(|seen| seen.id == message.id)
+    {
+        message.content.clone_into(&mut seen.content);
+    }
+    let Some(before) = before.filter(|before| {
+        !before.content.is_empty()
+            && before.content != message.content
+            && crate::extras::logs(&before.author_id)
+    }) else {
+        return;
+    };
+    let mut entry = entry(Kind::Edited, before, snapshot, discord);
+    if ignored(&entry) {
+        return;
+    }
+    entry.edited = Some(message.content.clone());
+    entry.files.clear();
+    message_log::record(entry);
+}
+
+fn deleted(
+    channel: &str,
+    id: &str,
+    discord: &Discord,
+    snapshot: &Snapshot,
+    channels: &Channels,
+    events: &UnboundedSender<Event>,
+) {
+    let me = snapshot.user_id.as_deref();
+    let Some(gone) = find(channels, channel, id, me, true) else {
+        return;
+    };
+    let pinged = gone.pinged;
+    let logged = crate::extras::logs(&gone.author_id);
+    let mut entry = entry(Kind::Deleted, gone, snapshot, discord);
+    if ignored(&entry) {
+        return;
+    }
+    entry.ghost_ping = pinged;
+    if pinged && message_log::ghost_pings() {
+        ghost_ping(&entry, discord, snapshot, events);
+    }
+    if !logged {
+        return;
+    }
+    let saving = message_log::with_settings(|settings| settings.files) && !entry.files.is_empty();
+    let files = saving.then(|| (entry.id.clone(), entry.at, entry.files.clone()));
+    message_log::record(entry);
+    if let Some((id, at, files)) = files {
+        save_files(discord, id, at, files);
+    }
+}
+
+/// Tells of a ghost ping, as a message mentioning this account does.
+fn ghost_ping(
+    entry: &Entry,
+    discord: &Discord,
+    snapshot: &Snapshot,
+    events: &UnboundedSender<Event>,
+) {
+    let server = entry.guild.as_deref().and_then(|guild| {
+        snapshot
+            .servers
+            .iter()
+            .find(|server| server.server.id == guild)
+    });
+    let text = crate::chat::notification_text(&crate::spoiler::hide(
+        &discord.render(server.map(|server| &*server.server), &entry.content),
+    ));
+    let text = if text.is_empty() {
+        "Sent a message".to_owned()
+    } else {
+        text
+    };
+    let _ = events.send(Event::Notify(Notification {
+        room: entry.room(),
+        author: entry.author.clone(),
+        body: format!("Ghost ping: {text}"),
+        avatar: Some(discord.avatar(entry.guild.as_deref(), &entry.author_id)),
+        mention: true,
+        english_body: true,
+    }));
+}
+
+/// Downloads a deleted message's files and keeps them, encrypted, as far
+/// as Settings give them space.
+fn save_files(discord: &Discord, id: String, at: u64, files: Vec<LoggedFile>) {
+    let discord = discord.clone();
+    let limit =
+        message_log::with_settings(|settings| settings.file_budget).min(message_log::LARGEST_FILE);
+    tokio::spawn(async move {
+        for (index, file) in files.into_iter().enumerate() {
+            if file.size.is_some_and(|size| size > limit) {
+                continue;
+            }
+            let data = match discord.download_now(&file.url, limit as usize).await {
+                Ok(data) => data,
+                Err(error) => {
+                    tracing::debug!(%error, "could not save a deleted message's file");
+                    continue;
+                }
+            };
+            let name = format!("{id}-{index}");
+            let kept = tokio::task::spawn_blocking({
+                let name = name.clone();
+                move || cache::keep_logged_file(&name, &data)
+            })
+            .await
+            .unwrap_or(false);
+            if kept {
+                message_log::saved(&id, at, index, name);
+            }
+        }
+        let _ = tokio::task::spawn_blocking(message_log::tidy_files).await;
+    });
+}
