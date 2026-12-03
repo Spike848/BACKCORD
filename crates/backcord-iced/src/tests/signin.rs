@@ -471,3 +471,100 @@ fn the_recovery_screens_show_what_discord_asks_for() {
     let _ = app.update(Message::SignIn(signin::Event::ReviewSend));
     assert!(app.sign_in.review.is_none() && app.sign_in.note.is_empty());
 }
+
+/// A password reset for an account with two-factor authentication: the
+/// code of the method in use, the list "Verify with something else" opens,
+/// a texted code and where it went, and a passkey, which takes Discord's
+/// app. A link from Discord's email handed to BACKCORD opens the recovery.
+#[test]
+#[cfg(not(feature = "matrix"))]
+fn a_two_factor_reset_asks_for_the_code() {
+    use backcord_core::{
+        application::{DiscordLink, Recover, ResetMfa, Secret},
+        chat::MfaMethod,
+        discord_link::Progress,
+    };
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    app.client.app.state.discord_link = Some(DiscordLink::Checking);
+    let asked = ResetMfa::new(
+        Secret::new("reset-token"),
+        Secret::new("a new password"),
+        Secret::new("reset-ticket"),
+        vec![
+            MfaMethod::Passkey,
+            MfaMethod::App,
+            MfaMethod::Sms,
+            MfaMethod::Backup,
+        ],
+    );
+    let _ = app.update(Message::Linking(Progress::Recover(Recover::Mfa(
+        asked.clone(),
+    ))));
+    assert!(shows(&app, "Multi-Factor Authentication"));
+    assert!(shows(
+        &app,
+        "Enter the 6-digit code from your authenticator app."
+    ));
+    assert!(shows(&app, "Back"));
+    interact(&mut app, |ui| {
+        ui.click(Id::new(signin::recover::TEXT))
+            .expect("the code's field");
+        ui.typewrite("123456");
+    });
+    assert_eq!(app.sign_in.recover, "123456");
+    let _ = app.update(Message::SignIn(signin::Event::RecoverStep));
+    assert!(matches!(
+        app.client.state().discord_link,
+        Some(DiscordLink::Checking)
+    ));
+    assert!(app.sign_in.recover.is_empty(), "the code goes once sent");
+
+    // Refused, it says why; another method is a click away.
+    let _ = app.update(Message::Linking(Progress::Recover(Recover::Mfa(
+        ResetMfa {
+            error: Some("Invalid two-factor code".into()),
+            ..asked
+        },
+    ))));
+    assert!(shows(&app, "Invalid two-factor code"));
+    interact(&mut app, |ui| {
+        ui.click("Verify with something else").expect("its link");
+    });
+    assert!(shows(&app, "Use your authenticator app"));
+    assert!(shows(&app, "Use a passkey or security key"));
+    interact(&mut app, |ui| {
+        ui.click("Use a code sent to your phone")
+            .expect("the texted code");
+    });
+    assert!(shows(&app, "Discord is sending a code to your phone."));
+    let _ = app.update(Message::Linking(Progress::ResetTexted(Ok(
+        "+*******4567".into()
+    ))));
+    assert!(shows(
+        &app,
+        "Enter the 6-digit code Discord sent to +*******4567."
+    ));
+    assert!(shows(&app, "Didn't get a code? Resend Code"));
+    // A passkey needs Discord's app.
+    let _ = app.update(Message::SignIn(signin::Event::ResetMethods));
+    let _ = app.update(Message::SignIn(signin::Event::ResetMethod(
+        MfaMethod::Passkey,
+    )));
+    assert!(shows(
+        &app,
+        "BACKCORD can't use a passkey or security key. Use another method, or reset your password in Discord's app."
+    ));
+    // No secret shows in the screen's log lines.
+    assert!(!format!("{:?}", app.client.state().discord_link).contains("reset-ticket"));
+
+    // A reset link from Discord's email, handed to BACKCORD.
+    let _ = app.update(Message::SignIn(signin::Event::Back));
+    let event = signin::Event::EmailLink("https://discord.com/reset#token=t".into());
+    assert!(!format!("{event:?}").contains("token=t"));
+    let _ = app.update(Message::SignIn(event));
+    assert!(matches!(
+        app.client.state().discord_link,
+        Some(DiscordLink::Checking)
+    ));
+}

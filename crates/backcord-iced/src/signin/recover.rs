@@ -5,13 +5,16 @@
 //! whose email was changed, a report's review link, and a suspended account's
 //! violations with the way to ask a review. Discord's links open its own
 //! pages, which BACKCORD has no window for: the person copies the link
-//! from the email and pastes it here. They are phases of
+//! from the email and pastes it here (or BACKCORD is handed it, as the
+//! `discord://` handler). A password reset for an account with two-factor
+//! authentication asks for its code, as Discord's "Multi-Factor
+//! Authentication" step does. They are phases of
 //! [`DiscordLink`](backcord_core::application::DiscordLink).
 
 use backcord_core::application::{
-    DiscordLink, Done, LinkIntent, PasswordKind, Recover, Suspension,
+    DiscordLink, Done, LinkIntent, PasswordKind, Recover, ResetMfa, Suspension,
 };
-use backcord_core::chat::{Appeal, Standing, StandingState};
+use backcord_core::chat::{Appeal, MfaMethod, Standing, StandingState};
 
 use iced::{
     Alignment, Element, Length,
@@ -197,6 +200,7 @@ pub(super) fn panel<'a>(cx: Ctx<'a>) -> Option<Element<'a, Message>> {
                 }
                 card
             }
+            Recover::Mfa(mfa) => reset_mfa(cx, mfa),
             Recover::Done(done) => {
                 let theme = cx.look.theme;
                 let tr = backcord_iced_kit::i18n::tr;
@@ -322,6 +326,115 @@ fn entry<'a>(cx: Ctx<'a>, entry: Entry<'a>) -> Element<'a, Message> {
             theme,
             tr("Didn't get a code? Resend Code"),
             Some(Message::SignIn(Event::Resend)),
+        ));
+    }
+    panel.into()
+}
+
+/// A password reset's two-factor step, as Discord's "Multi-Factor
+/// Authentication" asks it: the code of the method in use (an
+/// authenticator's, a texted one, a backup code), or the list of methods
+/// to choose from. A passkey or security key needs Discord's app.
+fn reset_mfa<'a>(cx: Ctx<'a>, mfa: &'a ResetMfa) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    let form = cx.sign_in;
+    let tr = backcord_iced_kit::i18n::tr;
+    let note = |words: String| {
+        text(words)
+            .size(14)
+            .color(theme.secondary)
+            .width(Length::Fill)
+    };
+    let mut panel = column![
+        text(tr("Multi-Factor Authentication"))
+            .size(18)
+            .font(BOLD)
+            .color(theme.text),
+        note(tr("This extra step shows it's really you.").to_owned()),
+    ]
+    .spacing(8)
+    .width(Length::Fill);
+    let asks = match mfa.method {
+        None => {
+            for method in &mfa.methods {
+                let label = match method {
+                    MfaMethod::App => "Use your authenticator app",
+                    MfaMethod::Sms => "Use a code sent to your phone",
+                    MfaMethod::Backup => "Use a backup code",
+                    MfaMethod::Passkey => "Use a passkey or security key",
+                    MfaMethod::Password => "Use your password",
+                };
+                panel = panel.push(
+                    action(
+                        theme,
+                        tr(label),
+                        Kind::Plain,
+                        Some(Message::SignIn(Event::ResetMethod(*method))),
+                    )
+                    .wide(36.0),
+                );
+            }
+            None
+        }
+        Some(MfaMethod::App) => Some((
+            tr("Enter the 6-digit code from your authenticator app.").to_owned(),
+            tr("6-digit code"),
+        )),
+        Some(MfaMethod::Sms) => Some((
+            match &mfa.phone {
+                Some(phone) => backcord_iced_kit::i18n::t(format!(
+                    "Enter the 6-digit code Discord sent to {phone}."
+                )),
+                None => tr("Discord is sending a code to your phone.").to_owned(),
+            },
+            tr("6-digit code"),
+        )),
+        Some(MfaMethod::Backup) => Some((
+            tr("Enter one of your 8-digit backup codes. Each works only once.").to_owned(),
+            tr("Backup code"),
+        )),
+        Some(MfaMethod::Passkey | MfaMethod::Password) => {
+            panel = panel.push(note(
+                tr("BACKCORD can't use a passkey or security key. Use another method, or reset your password in Discord's app.")
+                    .to_owned(),
+            ));
+            None
+        }
+    };
+    if let Some((words, placeholder)) = &asks {
+        panel = panel.push(note(words.clone())).push(
+            field(theme, TEXT, placeholder, &form.recover, false, true)
+                .on_input(|text| Message::SignIn(Event::RecoverText(text)))
+                .on_submit(Message::SignIn(Event::RecoverStep)),
+        );
+    }
+    if let Some(error) = &mfa.error {
+        panel = panel
+            .push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)).width(Length::Fill));
+    }
+    if asks.is_some() {
+        panel = panel.push(
+            action(
+                theme,
+                tr("Confirm"),
+                Kind::Primary,
+                (!form.recover.trim().is_empty()).then_some(Message::SignIn(Event::RecoverStep)),
+            )
+            .wide(40.0),
+        );
+    }
+    if mfa.method == Some(MfaMethod::Sms) && mfa.phone.is_some() {
+        panel = panel.push(link(
+            theme,
+            tr("Didn't get a code? Resend Code"),
+            Some(Message::SignIn(Event::Resend)),
+        ));
+    }
+    if mfa.method.is_some() && mfa.methods.len() > 1 {
+        panel = panel.push(link(
+            theme,
+            tr("Verify with something else"),
+            Some(Message::SignIn(Event::ResetMethods)),
         ));
     }
     panel.into()

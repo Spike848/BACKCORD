@@ -5850,6 +5850,8 @@ Invalidate existing recovery URLs for email changes to your account made after t
 Account Recovery	Recupero dell'account
 Change Your Password	Cambia la password
 Choose a new password, 8 to 72 characters long.	Scegli una nuova password, lunga da 8 a 72 caratteri.
+This extra step shows it's really you.	Questo passaggio in più dimostra che sei davvero tu.
+BACKCORD can't use a passkey or security key. Use another method, or reset your password in Discord's app.	BACKCORD non può usare una passkey o una chiave di sicurezza. Usa un altro metodo, oppure reimposta la password nell'app di Discord.
 Start recovery process	Avvia il recupero
 NEW PASSWORD	NUOVA PASSWORD
 View Password	Mostra password

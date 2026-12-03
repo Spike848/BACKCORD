@@ -2,14 +2,16 @@
 //! a new location, confirmed by the link emailed or the code texted; a
 //! forgotten password, and the one-time login link it can send instead; an
 //! account whose email was changed, taken back with its recovery link; a
-//! report's review link; and a suspended account's appeal. They are
+//! report's review link; and a suspended account's appeal. A password
+//! reset for an account with two-factor authentication asks for its code
+//! ([`ResetMfa`]) before it finishes. They are
 //! phases of [`DiscordLink`], which the sign-in screen shows, and each phase
 //! the person answers is one [`Action::DiscordStep`]. The pasted links,
 //! codes and passwords live here only while their phase is open and never
 //! show in logs. See "Sign-in and account recovery" in docs/discord/README.md.
 
 use super::*;
-use crate::chat::Standing;
+use crate::chat::{MfaMethod, Standing};
 
 /// Text that must never show in logs: its `Debug` is blank.
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -84,7 +86,72 @@ pub enum Recover {
         token: Secret,
         error: Option<String>,
     },
+    /// The password reset waits for the account's two-factor code.
+    Mfa(ResetMfa),
     Done(Done),
+}
+
+/// A password reset Discord holds back for the account's two-factor
+/// authentication, as `POST /auth/reset` answers it: the reset goes again
+/// with the ticket, the method and its code. The token and new password
+/// wait here for that, in memory only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResetMfa {
+    pub token: Secret,
+    pub password: Secret,
+    pub ticket: Secret,
+    /// The methods Discord offers, in its order.
+    pub methods: Vec<MfaMethod>,
+    /// The method being used; none while choosing another, as Discord's
+    /// "Verify with something else" lists them.
+    pub method: Option<MfaMethod>,
+    /// Where Discord texted a code, once it did.
+    pub phone: Option<String>,
+    pub error: Option<String>,
+}
+
+impl ResetMfa {
+    /// The reset's confirmation, on the first method BACKCORD can use, or
+    /// on the list when there's none (only a passkey).
+    pub fn new(token: Secret, password: Secret, ticket: Secret, methods: Vec<MfaMethod>) -> Self {
+        let mut mfa = Self {
+            token,
+            password,
+            ticket,
+            methods,
+            method: None,
+            phone: None,
+            error: None,
+        };
+        let first = mfa.usable().next();
+        mfa.method = first;
+        mfa
+    }
+
+    /// The methods BACKCORD can confirm with: all but a passkey, which
+    /// needs Discord's app or a browser.
+    pub fn usable(&self) -> impl Iterator<Item = MfaMethod> + '_ {
+        self.methods
+            .iter()
+            .copied()
+            .filter(|method| *method != MfaMethod::Passkey)
+    }
+
+    /// The code as Discord takes it for the method in use: six digits
+    /// without spaces, a backup code without its dashes. None for no
+    /// method, or a passkey.
+    pub fn answer(&self, code: &str) -> Option<String> {
+        let code: String = code
+            .chars()
+            .filter(|c| {
+                !c.is_whitespace() && !(self.method == Some(MfaMethod::Backup) && *c == '-')
+            })
+            .collect();
+        match self.method? {
+            MfaMethod::App | MfaMethod::Sms | MfaMethod::Backup if !code.is_empty() => Some(code),
+            _ => None,
+        }
+    }
 }
 
 /// A suspended account, as Discord's sign-in refuses it: its standing and
@@ -127,6 +194,15 @@ pub enum LinkStep {
         kind: PasswordKind,
         token: Secret,
         password: Secret,
+    },
+    /// The password reset again, with the two-factor code.
+    ResetMfa {
+        mfa: ResetMfa,
+        code: Secret,
+    },
+    /// Text the code for the reset's ticket, again or the first time.
+    ResetSms {
+        ticket: Secret,
     },
     Review {
         token: Secret,
@@ -200,6 +276,13 @@ impl Application {
                     password: Secret::new(password),
                 }
             }
+            Some(DiscordLink::Recover(Recover::Mfa(mfa))) => match mfa.answer(&text) {
+                Some(code) => LinkStep::ResetMfa {
+                    mfa: mfa.clone(),
+                    code: Secret::new(code),
+                },
+                None => return vec![],
+            },
             _ => return vec![],
         };
         self.state.discord_link = Some(DiscordLink::Checking);
@@ -208,6 +291,16 @@ impl Application {
 
     /// Texts the code again, on a phase that waits for one.
     pub(super) fn discord_resend(&mut self) -> Vec<Effect> {
+        if let Some(DiscordLink::Recover(Recover::Mfa(mfa))) = &mut self.state.discord_link {
+            if mfa.method != Some(MfaMethod::Sms) {
+                return vec![];
+            }
+            mfa.error = None;
+            mfa.phone = None;
+            return vec![Effect::LinkDiscordStep(LinkStep::ResetSms {
+                ticket: mfa.ticket.clone(),
+            })];
+        }
         let phone = match &mut self.state.discord_link {
             Some(DiscordLink::Location {
                 phone: Some(phone),
@@ -228,6 +321,53 @@ impl Application {
             _ => return vec![],
         };
         vec![Effect::LinkDiscordStep(LinkStep::ResendCode { phone })]
+    }
+
+    /// Uses another of the reset's two-factor methods, or with none lists
+    /// them; a texted code is asked for as it's chosen, unless one went.
+    pub(super) fn reset_method(&mut self, method: Option<MfaMethod>) -> Vec<Effect> {
+        let Some(DiscordLink::Recover(Recover::Mfa(mfa))) = &mut self.state.discord_link else {
+            return vec![];
+        };
+        if method.is_some_and(|method| !mfa.methods.contains(&method)) {
+            return vec![];
+        }
+        mfa.method = method;
+        mfa.error = None;
+        if method == Some(MfaMethod::Sms) && mfa.phone.is_none() {
+            return vec![Effect::LinkDiscordStep(LinkStep::ResetSms {
+                ticket: mfa.ticket.clone(),
+            })];
+        }
+        vec![]
+    }
+
+    /// Where the reset's code was texted, or what went wrong asking.
+    pub(super) fn reset_texted(&mut self, texted: Result<String, String>) {
+        if let Some(DiscordLink::Recover(Recover::Mfa(mfa))) = &mut self.state.discord_link
+            && mfa.method == Some(MfaMethod::Sms)
+        {
+            match texted {
+                Ok(phone) => mfa.phone = Some(phone),
+                Err(error) => mfa.error = Some(error),
+            }
+        }
+    }
+
+    /// Opens a link from one of Discord's emails handed to BACKCORD (a
+    /// `discord://` link, or `https://discord.com/reset#token=...`) on the
+    /// recovery screens, as if pasted there: a reset link asks for the new
+    /// password. Nothing while an account is linked.
+    pub(super) fn open_email_link(&mut self, link: String) -> Vec<Effect> {
+        if self.state.preview || self.state.discord_linked || !cfg!(feature = "discord") {
+            return vec![];
+        }
+        self.state.discord_link = Some(DiscordLink::Checking);
+        vec![Effect::LinkDiscordStep(LinkStep::Link {
+            intent: LinkIntent::Any,
+            phone: None,
+            text: Secret::new(link),
+        })]
     }
 
     /// Asks Discord to review a violation of the suspended account.

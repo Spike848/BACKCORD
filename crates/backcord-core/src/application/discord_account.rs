@@ -238,6 +238,7 @@ impl Application {
             Progress::Recover(recover) => *link = DiscordLink::Recover(recover),
             Progress::Suspended(suspension) => *link = DiscordLink::Suspended(suspension),
             Progress::Resent(failed) => self.code_resent(failed),
+            Progress::ResetTexted(texted) => self.reset_texted(texted),
             // The browser shows the captcha; the dialog says so and can
             // open it again.
             Progress::Captcha(page) => {

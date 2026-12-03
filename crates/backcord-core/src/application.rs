@@ -157,7 +157,9 @@ pub use profile_editor::{
     parse_colour,
 };
 pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};
-pub use recovery::{Done, LinkIntent, LinkStep, PasswordKind, Recover, Secret, Suspension};
+pub use recovery::{
+    Done, LinkIntent, LinkStep, PasswordKind, Recover, ResetMfa, Secret, Suspension,
+};
 pub use reporting::{
     Button as ReportButton, Choice as ReportChoice, Element as ReportElement,
     ElementKind as ReportElementKind, FreeText as ReportFreeText, Menu as ReportMenu,
@@ -3082,6 +3084,14 @@ pub enum Action {
     },
     /// Text the login location's, or password reset's, code again.
     DiscordResend,
+    /// Use another of a password reset's two-factor methods.
+    ResetMfaMethod(chat::MfaMethod),
+    /// List a password reset's two-factor methods, as "Verify with
+    /// something else" does.
+    ResetMfaMethods,
+    /// Open a link from one of Discord's emails handed to BACKCORD, such as
+    /// a password reset's, on the recovery screens.
+    OpenDiscordEmailLink(String),
     /// Ask Discord to review a violation of the suspended account: the
     /// appeal signal (0 to 3) and a note.
     DiscordReview {
@@ -5526,6 +5536,9 @@ impl Application {
             Action::OpenDiscordRecover(forgot) => self.open_recover(forgot),
             Action::DiscordStep { text, password } => self.discord_step(text, password),
             Action::DiscordResend => self.discord_resend(),
+            Action::ResetMfaMethod(method) => self.reset_method(Some(method)),
+            Action::ResetMfaMethods => self.reset_method(None),
+            Action::OpenDiscordEmailLink(link) => self.open_email_link(link),
             Action::DiscordReview {
                 violation,
                 signal,

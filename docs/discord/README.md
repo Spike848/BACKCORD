@@ -3,7 +3,7 @@
 | Area | Works on Linux | Open |
 | --- | --- | --- |
 | [Linking](#account-linking) | QR code from Settings, or the sign-in of a build without Matrix; unlinking; Discord's captcha, in the browser | Verify the reported two-captcha ticket rejection against real Discord |
-| [Sign-in and account recovery](#sign-in-and-account-recovery) | A login from a new location confirmed with the email's link or the phone's code; Forgot your password and the one-time login link; taking back an account whose email was changed; a report's review link; a suspended account's violations and review request | A check against real Discord; a password reset for an account with two-factor authentication |
+| [Sign-in and account recovery](#sign-in-and-account-recovery) | A login from a new location confirmed with the email's link or the phone's code; Forgot your password and the one-time login link; taking back an account whose email was changed; a report's review link; a suspended account's violations and review request; a password reset for an account with two-factor authentication (authenticator, texted or backup code); email links handed to BACKCORD | A check against real Discord; a passkey or security key for the reset's two-factor step |
 | [Voice](voice.md) | Server voice channels, [a card of who is in one](voice.md#who-is-in-a-voice-channel), [how long each one's call has gone on](voice.md#how-long-a-channels-call-has-gone-on), [its status, and setting it](voice.md#a-voice-channels-status), mute, deafen, per-person volume, [moving people to another channel](servers.md#someones-menu-in-a-voice-channel) from their menu or [by dragging them](servers.md#dragging-someone-to-another-voice-channel), voice gate with its sensitivity, [push-to-talk](voice.md#push-to-talk) and [keybinds](../keybinds.md) for mute, deafen and the input mode, [DeepFilterNet noise suppression](voice.md#microphone) and its strength, [camera video](voice.md#camera-video), [the soundboard](voice.md#soundboard), [stages](voice.md#stages) with their topic, audience, raised hands and speakers | A check of Windows audio, cameras and keybinds on real Windows, and of keybinds on real Wayland desktops |
 | [DM calls](voice.md#dm-calls) | Starting, ringing, answering and declining DM and group DM calls, with cameras | A check by hand through real Discord |
 | [Go Live](go-live.md) | Sharing a screen with its sound, watching streams | A check on real Windows |
@@ -388,14 +388,36 @@ answer is a phase of `DiscordLink`; the person answers with
   account that can use the emailed login link (`POST /auth/one-time-login`
   with its `ticket` gives the login), or otherwise sends a reset link (a
   phone number, code 70007, a texted code): `POST /auth/reset` with the token
-  and the new password (8 to 72 characters) gives the login. An account with
-  two-factor authentication isn't finished here: the screen says to finish on
-  discord.com. Discord's captcha shows as in the sign-in.
+  and the new password (8 to 72 characters) gives the login, and BACKCORD
+  signs in with it, as Discord's client does. Discord's captcha shows as in
+  the sign-in, for the reset too.
+- **Reset with two-factor authentication.** For such an account
+  `POST /auth/reset` answers `{"mfa": true, "ticket": ...}` with the
+  methods it offers (`totp`, `sms`, `backup`, and `webauthn`'s options;
+  `Reset::Mfa`, `mfa::Required::from_login`). The screen asks, as
+  Discord's "Multi-Factor Authentication" does, for the first method
+  BACKCORD can use, with "Verify with something else" listing the others
+  (`Recover::Mfa`, `ResetMfa`): the authenticator's six digits, a backup
+  code (its dashes dropped), or a texted code, which
+  `POST /auth/mfa/sms/send` with the ticket asks for as the method is
+  chosen (and again with Resend Code; it answers the partly hidden number).
+  The same `POST /auth/reset` then goes again with `ticket`, `method` and
+  `code`, and its login signs in. A passkey or security key needs Discord's
+  app: the screen says to use another method. A code Discord refuses (60008)
+  or a wait it asks for (429) stays on the step with its words; a form error
+  (code 50035: an expired token, a password Discord's rules refuse, a ticket
+  it no longer takes) goes back to the new password, whose next try asks for
+  a new ticket. The token, new password and ticket stay in memory only and
+  never show in logs.
 - **Any link from an email.** The screen "I have a link from Discord's email"
   reads the path of what is pasted: `/authorize-ip`, `/one-time`, `/reset`,
   `/revert` (`POST /auth/revert` with the token and a new password gives the
   email back, and drops the logins, phone numbers and two-factor methods), and
   `/report-review` (`POST /reporting/review`, a report's second look).
+  The same links handed to BACKCORD (`https://discord.com/reset#token=...`,
+  or a `discord://` app link with such a path; `recovery::handed`) open
+  there without an account linked, as if pasted (`Action::OpenDiscordEmailLink`);
+  with one linked, Discord's page opens in the browser.
 - **Suspended account.** `POST /auth/login` (or the two-factor step) refused
   with 403 and a `suspended_user_token` (`Suspended`, never printed): the token
   goes in the body of `POST /safety-hub/suspended/@me` for the standing and
@@ -405,7 +427,11 @@ answer is a phase of `DiscordLink`; the person answers with
   offered.
 
 The fake Discord answers all of them for fixed logins and tokens (see its
-header); `signs_in_and_recovers_accounts_without_a_login` runs them.
+header); `signs_in_and_recovers_accounts_without_a_login` runs them, and
+`resets_a_password_with_two_factor_authentication` the reset with each
+method, a wrong code, a wrong ticket and the rate limit. The core's
+`discord_link::tests` drive the same reset through the sign-in's steps
+against the fake.
 
 HTTPS requests and WebSockets alike trust the certificates the system trusts,
 through `rustls-platform-verifier`, so a reverse proxy whose CA is in the

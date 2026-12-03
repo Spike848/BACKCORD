@@ -5,8 +5,11 @@
 
 use anyhow::Context as _;
 use backcord_discord::{
-    api::{Api, Forgot, LoginVerification, PasswordLogin, Refused, Suspended},
-    captcha,
+    api::{
+        Api, DiscordError, Forgot, LoginVerification, PasswordLogin, Refused, Reset,
+        ResetMfa as Answer, Suspended,
+    },
+    captcha, mfa,
     recovery::{self, Kind},
     remote_auth::{self, Step, Stopped},
     token,
@@ -14,8 +17,10 @@ use backcord_discord::{
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 use crate::{
-    application::{Done, LinkIntent, LinkStep, PasswordKind, Recover, Secret, Suspension},
-    chat::Standing,
+    application::{
+        Done, LinkIntent, LinkStep, PasswordKind, Recover, ResetMfa, Secret, Suspension,
+    },
+    chat::{MfaMethod, Standing},
     runtime::{BackgroundRuntime, BackgroundTask},
 };
 
@@ -49,6 +54,9 @@ pub enum Progress {
     Suspended(Suspension),
     /// A code texted again: what went wrong, if anything did.
     Resent(Option<String>),
+    /// A password reset's two-factor code was texted: where to, partly
+    /// hidden, or what went wrong.
+    ResetTexted(Result<String, String>),
     /// The account is linked and its login saved.
     Linked,
     /// The code expired before anyone confirmed it.
@@ -350,18 +358,7 @@ async fn with_step(step: LinkStep, progress: impl Fn(Progress)) {
                 })
             };
             match kind {
-                PasswordKind::Reset => match api
-                    .reset_password(token.expose(), password.expose())
-                    .await
-                {
-                    Ok(PasswordLogin::Token(login)) => with_token(login, &progress).await,
-                    // Retrying the reset with the code is not done here.
-                    Ok(PasswordLogin::Mfa { .. }) => progress(again(Some(
-                        "This account uses two-factor authentication. Finish resetting the password on discord.com."
-                            .to_owned(),
-                    ))),
-                    Err(error) => progress(again(Some(words(&error)))),
-                },
+                PasswordKind::Reset => with_reset(&api, token, password, None, progress).await,
                 PasswordKind::Revert => match api
                     .revert_account(token.expose(), password.expose())
                     .await
@@ -371,6 +368,15 @@ async fn with_step(step: LinkStep, progress: impl Fn(Progress)) {
                 },
             }
         }
+        LinkStep::ResetMfa { mfa, code } => {
+            let (token, password) = (mfa.token.clone(), mfa.password.clone());
+            with_reset(&api, token, password, Some((mfa, code)), progress).await;
+        }
+        LinkStep::ResetSms { ticket } => progress(Progress::ResetTexted(
+            api.send_mfa_sms(ticket.expose())
+                .await
+                .map_err(|error| words(&error)),
+        )),
         LinkStep::Review {
             token,
             violation,
@@ -387,6 +393,109 @@ async fn with_step(step: LinkStep, progress: impl Fn(Progress)) {
             show_suspension(&api, token.expose(), notice, error, &progress).await;
         }
     }
+}
+
+/// Sets the new password (`POST /auth/reset`), with the two-factor code
+/// when `answer` has one, showing Discord's captcha when it asks for one,
+/// then signs in with the login it gives, as Discord's client does. An
+/// account with two-factor authentication asks for its code first; a
+/// texted code goes out at once when it's the only way. A code Discord
+/// refuses, or a wait it asks for, stays on the code; a token or password
+/// it refuses goes back to the new password, which asks for a new ticket.
+async fn with_reset(
+    api: &Api,
+    token: Secret,
+    password: Secret,
+    answer: Option<(ResetMfa, Secret)>,
+    progress: impl Fn(Progress),
+) {
+    let (token_ref, password_ref, answer_ref) = (&token, &password, &answer);
+    let sent = captcha::solving(
+        |solved| async move {
+            let mfa = answer_ref.as_ref().and_then(|(mfa, code)| {
+                Some(Answer {
+                    ticket: mfa.ticket.expose(),
+                    method: discord_method(mfa.method?),
+                    code: code.expose(),
+                })
+            });
+            api.reset_password(
+                token_ref.expose(),
+                password_ref.expose(),
+                mfa,
+                solved
+                    .as_ref()
+                    .map(|(captcha, solution)| (captcha, solution.as_str())),
+            )
+            .await
+        },
+        |page| progress(Progress::Captcha(page.to_owned())),
+    )
+    .await;
+    match sent {
+        Ok(Reset::Token(login)) => with_token(login, &progress).await,
+        Ok(Reset::Mfa(required)) => {
+            let methods = required.methods.iter().filter_map(|m| method(*m)).collect();
+            let mut mfa = ResetMfa::new(token, password, Secret::new(required.ticket), methods);
+            if mfa.method == Some(MfaMethod::Sms) {
+                match api.send_mfa_sms(mfa.ticket.expose()).await {
+                    Ok(phone) => mfa.phone = Some(phone),
+                    Err(error) => mfa.error = Some(words(&error)),
+                }
+            }
+            progress(Progress::Recover(Recover::Mfa(mfa)));
+        }
+        Err(error) if error.downcast_ref::<Suspended>().is_some() => {
+            suspended(&error, &progress).await;
+        }
+        Err(error) => {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "Discord didn't take the new password"
+            );
+            let form = error
+                .downcast_ref::<DiscordError>()
+                .is_some_and(|refused| refused.code == INVALID_FORM_BODY);
+            progress(Progress::Recover(match answer {
+                Some((mut mfa, _)) if !form => {
+                    mfa.error = Some(words(&error));
+                    Recover::Mfa(mfa)
+                }
+                _ => Recover::NewPassword {
+                    kind: PasswordKind::Reset,
+                    token,
+                    error: Some(words(&error)),
+                },
+            }));
+        }
+    }
+}
+
+/// Discord's code for a form it refused, field by field: a reset's token,
+/// password or ticket.
+const INVALID_FORM_BODY: u64 = 50035;
+
+/// A two-factor method as Discord's endpoints name it.
+fn discord_method(method: MfaMethod) -> mfa::Method {
+    match method {
+        MfaMethod::Passkey => mfa::Method::Webauthn,
+        MfaMethod::App => mfa::Method::Totp,
+        MfaMethod::Sms => mfa::Method::Sms,
+        MfaMethod::Password => mfa::Method::Password,
+        MfaMethod::Backup => mfa::Method::Backup,
+    }
+}
+
+/// A method Discord offers a reset, as BACKCORD names it; a password is no
+/// reset's.
+fn method(method: mfa::Method) -> Option<MfaMethod> {
+    Some(match method {
+        mfa::Method::Webauthn => MfaMethod::Passkey,
+        mfa::Method::Totp => MfaMethod::App,
+        mfa::Method::Sms => MfaMethod::Sms,
+        mfa::Method::Backup => MfaMethod::Backup,
+        mfa::Method::Password => return None,
+    })
 }
 
 /// Asks Discord for help with a forgotten password, showing its captcha
@@ -558,4 +667,114 @@ async fn run(progress: impl Fn(Progress)) {
             }
         },
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs one sign-in step against the fake, collecting its progress.
+    async fn run(step: LinkStep) -> Vec<Progress> {
+        let seen = std::sync::Mutex::new(Vec::new());
+        with_step(step, |progress| seen.lock().unwrap().push(progress)).await;
+        seen.into_inner().unwrap()
+    }
+
+    fn reset(token: &str) -> LinkStep {
+        LinkStep::NewPassword {
+            kind: PasswordKind::Reset,
+            token: Secret::new(token),
+            password: Secret::new("a new password"),
+        }
+    }
+
+    fn two_factor(progress: &[Progress]) -> ResetMfa {
+        match progress {
+            [Progress::Recover(Recover::Mfa(mfa))] => mfa.clone(),
+            other => panic!("not the two-factor step: {other:?}"),
+        }
+    }
+
+    /// A forgotten password's reset end to end against the fake, as the
+    /// sign-in's screens drive it: an account without two-factor
+    /// authentication signs in at once; one with it asks for a code, which
+    /// an authenticator's, a texted or a backup code gives, a wrong one
+    /// staying on the step and an old ticket going back to the password.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+    async fn a_password_reset_signs_in_through_its_two_factor_step() {
+        assert!(matches!(
+            run(reset("reset-token")).await.as_slice(),
+            [Progress::Linked]
+        ));
+        // An expired token stays on the new password, saying so.
+        assert!(matches!(
+            run(reset("expired-token")).await.as_slice(),
+            [Progress::Recover(Recover::NewPassword {
+                error: Some(_),
+                ..
+            })]
+        ));
+
+        let asked = two_factor(&run(reset("mfa-reset-token")).await);
+        assert_eq!(
+            asked.methods,
+            [
+                MfaMethod::Passkey,
+                MfaMethod::App,
+                MfaMethod::Sms,
+                MfaMethod::Backup
+            ]
+        );
+        assert_eq!(asked.method, Some(MfaMethod::App));
+        let answer = |mfa: &ResetMfa, code: &str| LinkStep::ResetMfa {
+            mfa: mfa.clone(),
+            code: Secret::new(code),
+        };
+        // A wrong code stays on the step with Discord's error.
+        let wrong = two_factor(&run(answer(&asked, "000000")).await);
+        assert!(wrong.error.is_some());
+        assert_eq!(wrong.ticket, asked.ticket);
+        assert!(matches!(
+            run(answer(&asked, "123456")).await.as_slice(),
+            [Progress::Linked]
+        ));
+        // A texted code, once Discord texted it.
+        let texted = run(LinkStep::ResetSms {
+            ticket: asked.ticket.clone(),
+        })
+        .await;
+        assert!(matches!(
+            texted.as_slice(),
+            [Progress::ResetTexted(Ok(phone))] if phone == "+*******4567"
+        ));
+        let sms = ResetMfa {
+            method: Some(MfaMethod::Sms),
+            ..asked.clone()
+        };
+        assert!(matches!(
+            run(answer(&sms, "135790")).await.as_slice(),
+            [Progress::Linked]
+        ));
+        let backup = ResetMfa {
+            method: Some(MfaMethod::Backup),
+            ..asked.clone()
+        };
+        assert!(matches!(
+            run(answer(&backup, "12345678")).await.as_slice(),
+            [Progress::Linked]
+        ));
+        // A ticket Discord no longer takes goes back to the new password.
+        let old = ResetMfa {
+            ticket: Secret::new("old-ticket"),
+            ..asked
+        };
+        assert!(matches!(
+            run(answer(&old, "123456")).await.as_slice(),
+            [Progress::Recover(Recover::NewPassword {
+                error: Some(_),
+                ..
+            })]
+        ));
+    }
 }

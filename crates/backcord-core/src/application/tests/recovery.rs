@@ -4,8 +4,10 @@
 
 use super::*;
 use crate::{
-    application::{Done, LinkIntent, LinkStep, PasswordKind, Recover, Secret, Suspension},
-    chat::{Appeal, Standing, StandingState, Violation},
+    application::{
+        Done, LinkIntent, LinkStep, PasswordKind, Recover, ResetMfa, Secret, Suspension,
+    },
+    chat::{Appeal, MfaMethod, Standing, StandingState, Violation},
     discord_link::Progress,
 };
 
@@ -191,6 +193,180 @@ fn a_forgotten_password_goes_from_the_email_to_the_new_password() {
         unreachable!()
     };
     assert!(!format!("{step:?}").contains("a new password"));
+}
+
+#[test]
+fn a_reset_with_two_factor_authentication_asks_for_each_methods_code() {
+    let mut app = linking();
+    let asked = ResetMfa::new(
+        Secret::new("reset-token"),
+        Secret::new("a new password"),
+        Secret::new("reset-ticket"),
+        vec![
+            MfaMethod::Passkey,
+            MfaMethod::App,
+            MfaMethod::Sms,
+            MfaMethod::Backup,
+        ],
+    );
+    assert_eq!(
+        asked.method,
+        Some(MfaMethod::App),
+        "the first BACKCORD can use"
+    );
+    let show = |app: &mut Application, mfa: &ResetMfa| {
+        app.linking(Progress::Recover(Recover::Mfa(mfa.clone())));
+    };
+    let mfa = |app: &Application| match &app.state.discord_link {
+        Some(DiscordLink::Recover(Recover::Mfa(mfa))) => mfa.clone(),
+        other => panic!("not the two-factor step: {other:?}"),
+    };
+    let step = |app: &mut Application, text: &str| {
+        app.dispatch(Action::DiscordStep {
+            text: text.into(),
+            password: String::new(),
+        })
+    };
+    show(&mut app, &asked);
+    // Nothing typed, nothing sent.
+    assert!(step(&mut app, "  ").is_empty());
+    // The authenticator's code goes with the token, password and ticket.
+    let effects = step(&mut app, " 123 456 ");
+    let [Effect::LinkDiscordStep(LinkStep::ResetMfa { mfa: sent, code })] = effects.as_slice()
+    else {
+        panic!("not the reset's code")
+    };
+    assert_eq!(code.expose(), "123456");
+    assert_eq!(
+        (
+            sent.token.expose(),
+            sent.password.expose(),
+            sent.ticket.expose()
+        ),
+        ("reset-token", "a new password", "reset-ticket")
+    );
+    assert_eq!(sent.method, Some(MfaMethod::App));
+    assert_eq!(app.state.discord_link, Some(DiscordLink::Checking));
+    // No secret reaches a log through the step or the state.
+    let shown = format!("{sent:?} {code:?} {asked:?}");
+    for secret in ["reset-token", "a new password", "reset-ticket", "123456"] {
+        assert!(!shown.contains(secret), "{secret} shows");
+    }
+    // A code Discord refused shows again with its error.
+    show(
+        &mut app,
+        &ResetMfa {
+            error: Some("Invalid two-factor code".into()),
+            ..asked.clone()
+        },
+    );
+    assert_eq!(mfa(&app).error.as_deref(), Some("Invalid two-factor code"));
+
+    // A texted code is asked for as it's chosen, and can be asked again.
+    let effects = app.dispatch(Action::ResetMfaMethod(MfaMethod::Sms));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::LinkDiscordStep(LinkStep::ResetSms { ticket })] if ticket.expose() == "reset-ticket"
+    ));
+    assert_eq!(mfa(&app).error, None, "the old error goes");
+    app.linking(Progress::ResetTexted(Ok("+*******4567".into())));
+    assert_eq!(mfa(&app).phone.as_deref(), Some("+*******4567"));
+    assert!(matches!(
+        app.dispatch(Action::DiscordResend).as_slice(),
+        [Effect::LinkDiscordStep(LinkStep::ResetSms { .. })]
+    ));
+    assert_eq!(mfa(&app).phone, None, "a new code is on its way");
+    app.linking(Progress::ResetTexted(Err(
+        "Discord asks BACKCORD to slow down.".into(),
+    )));
+    assert!(mfa(&app).error.is_some());
+    app.linking(Progress::ResetTexted(Ok("+*******4567".into())));
+    let effects = step(&mut app, "135790");
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::LinkDiscordStep(LinkStep::ResetMfa { mfa, code })]
+            if mfa.method == Some(MfaMethod::Sms) && code.expose() == "135790"
+    ));
+
+    // A backup code, without its dashes; none is texted for it.
+    show(&mut app, &asked);
+    assert!(
+        app.dispatch(Action::ResetMfaMethod(MfaMethod::Backup))
+            .is_empty()
+    );
+    assert!(app.dispatch(Action::DiscordResend).is_empty(), "no text");
+    let effects = step(&mut app, "1234-5678");
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::LinkDiscordStep(LinkStep::ResetMfa { mfa, code })]
+            if mfa.method == Some(MfaMethod::Backup) && code.expose() == "12345678"
+    ));
+
+    // "Verify with something else" lists them; a passkey sends nothing, and
+    // a method Discord didn't offer isn't taken.
+    show(&mut app, &asked);
+    app.dispatch(Action::ResetMfaMethods);
+    assert_eq!(mfa(&app).method, None);
+    assert!(step(&mut app, "123456").is_empty());
+    app.dispatch(Action::ResetMfaMethod(MfaMethod::Passkey));
+    assert_eq!(mfa(&app).method, Some(MfaMethod::Passkey));
+    assert!(step(&mut app, "123456").is_empty());
+    app.dispatch(Action::ResetMfaMethod(MfaMethod::Password));
+    assert_eq!(mfa(&app).method, Some(MfaMethod::Passkey));
+    // Only a passkey: the list shows, with nothing to type.
+    let only = ResetMfa::new(
+        Secret::new("t"),
+        Secret::new("p"),
+        Secret::new("k"),
+        vec![MfaMethod::Passkey],
+    );
+    assert_eq!(only.method, None);
+    // Signed in, the login goes on as any other.
+    show(&mut app, &asked);
+    assert!(matches!(
+        app.linking(Progress::Linked).as_slice(),
+        [Effect::Start(chat::Start::Restore)]
+    ));
+}
+
+#[test]
+fn a_handed_reset_link_opens_on_the_recovery_screens() {
+    let link = "https://discord.com/reset#token=t";
+    assert!(crate::discord::discord_email_link(link));
+    assert_eq!(crate::discord::discord_link(link).as_deref(), Some(link));
+    assert!(!crate::discord::discord_email_link(
+        "https://example.com/reset#token=t"
+    ));
+    let mut app = Application::default();
+    let effects = app.dispatch(Action::OpenDiscordEmailLink(link.into()));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::LinkDiscordStep(LinkStep::Link {
+            intent: LinkIntent::Any,
+            phone: None,
+            text,
+        })] if text.expose() == link
+    ));
+    assert_eq!(app.state.discord_link, Some(DiscordLink::Checking));
+    // Its token comes back as the new password's screen.
+    app.linking(Progress::Recover(Recover::NewPassword {
+        kind: PasswordKind::Reset,
+        token: Secret::new("t"),
+        error: None,
+    }));
+    assert!(matches!(
+        app.state.discord_link,
+        Some(DiscordLink::Recover(Recover::NewPassword { .. }))
+    ));
+    // Not while an account is linked.
+    let mut linked = Application::default();
+    linked.state.discord_linked = true;
+    assert!(
+        linked
+            .dispatch(Action::OpenDiscordEmailLink(link.into()))
+            .is_empty()
+    );
+    assert_eq!(linked.state.discord_link, None);
 }
 
 #[test]

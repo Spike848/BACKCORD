@@ -174,7 +174,10 @@ own, which a stream hands to the event loop as messages; nothing polls.
   running one and ends: the window comes forward with that start's token,
   and a Discord link it brought (a `LINK` on its command line, or a
   `discord://` link the desktop opened) opens once Discord is online and
-  nothing is open over the window, as a link clicked in a message does.
+  nothing is open over the window, as a link clicked in a message does. A
+  link from one of Discord's sign-in or recovery emails, such as a password
+  reset's, opens at once on the sign-in's recovery screens while no account
+  is linked, and in the browser otherwise.
   Each start installs the desktop entry and keeps the link handler and
   autostart entry pointing at this executable, outside the preview.
 - The title bar (`window_bar.rs`): where the desktop doesn't frame windows

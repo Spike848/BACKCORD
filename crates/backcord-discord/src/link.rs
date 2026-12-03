@@ -129,7 +129,7 @@ pub fn on_discord(link: &str) -> bool {
 
 /// Whether a web link's host is one of [`WEB_HOSTS`], with or without
 /// `www.`.
-fn web_host(url: &Url) -> bool {
+pub(crate) fn web_host(url: &Url) -> bool {
     url.host_str()
         .is_some_and(|host| WEB_HOSTS.contains(&host.strip_prefix("www.").unwrap_or(host)))
 }

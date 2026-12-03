@@ -262,6 +262,24 @@ impl std::fmt::Display for Suspended {
 
 impl std::error::Error for Suspended {}
 
+/// What `POST /auth/reset` answered: the login, or the two-factor
+/// confirmation an account with it asks for first, whose ticket and code
+/// go with the reset again (see [`Api::reset_password`]).
+#[derive(Debug, Clone)]
+pub enum Reset {
+    Token(String),
+    Mfa(mfa::Required),
+}
+
+/// The two-factor answer a password reset goes again with: the ticket
+/// Discord gave, the method and its code (an authenticator's or a texted
+/// six digits, or a backup code).
+pub struct ResetMfa<'a> {
+    pub ticket: &'a str,
+    pub method: mfa::Method,
+    pub code: &'a str,
+}
+
 /// What `POST /auth/forgot` answered: how the account gets back in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Forgot {
@@ -679,22 +697,42 @@ impl Api {
     }
 
     /// Sets a new password with the token of the email's link, or of the
-    /// phone's code: `POST /auth/reset`. The login comes back, or a
-    /// ticket when the account has two-factor authentication.
-    pub async fn reset_password(&self, token: &str, password: &str) -> Result<PasswordLogin> {
-        let body = json!({"token": token, "password": password});
-        let answer = self
-            .json(with_json(self.request(Method::POST, "/auth/reset"), &body))
-            .await?;
+    /// phone's code: `POST /auth/reset`. The login comes back, or for an
+    /// account with two-factor authentication its ticket and methods: the
+    /// same request goes again with `ticket`, `method` and `code` (`mfa`),
+    /// after `POST /auth/mfa/sms/send` for a texted code. Discord may ask
+    /// for a [`Captcha`] first, whose solution goes with the next try.
+    pub async fn reset_password(
+        &self,
+        token: &str,
+        password: &str,
+        mfa: Option<ResetMfa<'_>>,
+        solved: Option<(&Captcha, &str)>,
+    ) -> Result<Reset> {
+        let mut body = json!({"token": token, "password": password});
+        if let Some(ResetMfa {
+            ticket,
+            method,
+            code,
+        }) = mfa
+        {
+            body["ticket"] = json!(ticket);
+            body["method"] = json!(method.name());
+            body["code"] = json!(code);
+        }
+        let mut request = self.request(Method::POST, "/auth/reset");
+        if let Some((captcha, solution)) = solved {
+            for (name, value) in captcha.headers(solution) {
+                request = request.header(name, value);
+            }
+        }
+        let answer = self.json(with_json(request, &body)).await?;
         if let Some(token) = answer["token"].as_str().filter(|token| !token.is_empty()) {
-            return Ok(PasswordLogin::Token(token.to_owned()));
+            return Ok(Reset::Token(token.to_owned()));
         }
-        match (answer["mfa"].as_bool(), answer["ticket"].as_str()) {
-            (Some(true), Some(ticket)) => Ok(PasswordLogin::Mfa {
-                ticket: ticket.to_owned(),
-            }),
-            _ => bail!("Discord didn't hand over the login."),
-        }
+        mfa::Required::from_login(&answer)
+            .map(Reset::Mfa)
+            .context("Discord didn't hand over the login.")
     }
 
     /// Signs in with the token of a one-time login link, which needs no
@@ -2800,8 +2838,9 @@ impl Api {
             .context("Discord gave no token for the confirmation")
     }
 
-    /// Has Discord text a code for a ticket; it answers with the phone
-    /// number it went to, partly hidden.
+    /// Has Discord text a code for a ticket, a request's or a sign-in's or
+    /// password reset's (`POST /auth/mfa/sms/send`, which takes no login);
+    /// it answers with the phone number it went to, partly hidden.
     pub async fn send_mfa_sms(&self, ticket: &str) -> Result<String> {
         let body = json!({"ticket": ticket});
         let answer = self
