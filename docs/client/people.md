@@ -287,8 +287,9 @@ corner), BACKCORD's logo and name in the top left corner, the local
 preview, the note that BACKCORD isn't Discord's and the version under the
 card. The card's left side has "Welcome back!", the email or phone number
 and the password (both marked as needed, the password with its eye),
-"Forgot your password?" and Register (Discord's pages, in the browser),
-Log In and, under an "or" line, "Log in with token". Its right side, in a
+"Forgot your password?" (its own screens, see the Discord item below),
+"I have a link from Discord's email", Register (Discord's page, in the
+browser), Log In and, under an "or" line, "Log in with token". Its right side, in a
 window at least 830 px wide (`QR_FROM`; narrower, the card is 480 px and
 the side goes, as Discord's does), is "Log in with QR Code": its square
 holds "Show the code" until asked, then the code. The card's fields are
@@ -315,6 +316,21 @@ name, read from the credential store once each time the screen comes
 Discord checks as a pasted token (`Action::UseSavedAccount`), so Add an
 Account and a switch whose account can't connect lead back to the others.
 
+- Discord's other sign-in screens (`signin/recover.rs`), phases of
+  `DiscordLink` that take the card over, with Back, and that the person
+  answers with `Action::DiscordStep` (the core works out which step the open
+  phase takes): a login from a new location asks for the link of Discord's
+  email, pasted (or for a phone number the texted code, with "Resend Code"),
+  then signs in again; "Forgot your password?" asks for the email or phone
+  number, then for the link or code Discord sent and a new password, or for
+  the login link that needs no password; "I have a link from Discord's
+  email" takes any such link and works out from its path whether it logs in,
+  sets a password, takes an account back after its email changed (with
+  Discord's Account Recovery wording), confirms a login location or asks a
+  report's second look; a suspended account's sign-in shows its violations
+  with Request a review, as Account Status does. The pasted links, codes
+  and new passwords are overwritten as they go. See "Sign-in and account
+  recovery" in [Discord](../discord/README.md#sign-in-and-account-recovery).
 - Discord, in a build without Matrix: Log In sends the email or phone
   number and password (`Action::LinkDiscordPassword`); the check, Discord's
   captcha (its notice with "Open it again") and the two-factor code take

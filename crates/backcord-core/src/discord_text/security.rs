@@ -265,7 +265,7 @@ fn account_info(info: security::AccountInfo, keys: Vec<security::SecurityKey>) -
     }
 }
 
-fn standing(hub: backcord_discord::safety_hub::SafetyHub) -> Standing {
+pub(crate) fn standing(hub: backcord_discord::safety_hub::SafetyHub) -> Standing {
     use backcord_discord::safety_hub::Appeal as Found;
     Standing {
         state: match hub.state {

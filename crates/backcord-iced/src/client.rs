@@ -208,6 +208,12 @@ impl Client {
                     self.linking = Some(task);
                     self.link_progress = Some(progress);
                 }
+                Effect::LinkDiscordStep(step) => {
+                    let (task, progress) =
+                        backcord_core::discord_link::start_step(&self.runtime, step);
+                    self.linking = Some(task);
+                    self.link_progress = Some(progress);
+                }
                 Effect::LinkDiscordSaved(id) => {
                     let (task, progress) =
                         backcord_core::discord_link::start_saved(&self.runtime, id);

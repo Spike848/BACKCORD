@@ -220,6 +220,24 @@ impl Application {
             Progress::Code(address) => *link = DiscordLink::Code(address),
             Progress::Scanned(name) => *link = DiscordLink::Scanned(name),
             Progress::Mfa { ticket, error } => *link = DiscordLink::Mfa { ticket, error },
+            Progress::Location {
+                login,
+                password,
+                phone,
+                error,
+                sent,
+            } => {
+                *link = DiscordLink::Location {
+                    login,
+                    password,
+                    phone,
+                    error,
+                    sent,
+                }
+            }
+            Progress::Recover(recover) => *link = DiscordLink::Recover(recover),
+            Progress::Suspended(suspension) => *link = DiscordLink::Suspended(suspension),
+            Progress::Resent(failed) => self.code_resent(failed),
             // The browser shows the captcha; the dialog says so and can
             // open it again.
             Progress::Captcha(page) => {

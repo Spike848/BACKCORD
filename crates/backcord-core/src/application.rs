@@ -74,6 +74,7 @@ mod preview;
 mod profile_editor;
 mod profiles;
 mod reactions;
+mod recovery;
 mod relationships;
 mod rooms;
 mod scheduled_event;
@@ -155,6 +156,7 @@ pub use profile_editor::{
     parse_colour,
 };
 pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};
+pub use recovery::{Done, LinkIntent, LinkStep, PasswordKind, Recover, Secret, Suspension};
 pub use rooms::{MUTE_TIMES, MenuChoice, network_id, network_link};
 pub use scheduled_event::EventDialog;
 pub use security::{
@@ -264,6 +266,22 @@ pub enum DiscordLink {
     /// They confirmed, and Discord wants a captcha solved first, on the page
     /// at this address, open in the browser.
     Captcha(String),
+    /// Discord doesn't know the place the password sign-in came from: the
+    /// email's link, or for a phone number the code texted to it
+    /// (`phone`), confirms it. The sign-in goes again with the same login.
+    Location {
+        login: String,
+        password: Secret,
+        phone: Option<String>,
+        error: Option<String>,
+        /// A new code was texted.
+        sent: bool,
+    },
+    /// Forgotten password and account recovery: the screens that take an
+    /// email's link.
+    Recover(Recover),
+    /// Discord suspended the account: its violations, to ask a review of.
+    Suspended(Suspension),
     Failed(String),
 }
 
@@ -3007,6 +3025,26 @@ pub enum Action {
         password: String,
     },
     LinkDiscordMfa(String),
+    /// Open the forgotten-password screen (true), or the one that takes a
+    /// link from one of Discord's emails: a login link, an account recovery
+    /// link, a report's review link.
+    OpenDiscordRecover(bool),
+    /// Send what the open sign-in phase asks for: the email or phone
+    /// number, the link or code Discord sent, and a new password where it
+    /// takes one.
+    DiscordStep {
+        text: String,
+        password: String,
+    },
+    /// Text the login location's, or password reset's, code again.
+    DiscordResend,
+    /// Ask Discord to review a violation of the suspended account: the
+    /// appeal signal (0 to 3) and a note.
+    DiscordReview {
+        violation: String,
+        signal: u8,
+        note: String,
+    },
     OpenDiscordCaptcha,
     CancelDiscordLink,
     UnlinkDiscord,
@@ -3306,6 +3344,9 @@ pub enum Effect {
         ticket: String,
         code: String,
     },
+    /// Send a step of the sign-in phases that ask for a link, code or new
+    /// password; its progress arrives as the others'.
+    LinkDiscordStep(LinkStep),
     /// Link the saved account with this id again, with its kept login.
     LinkDiscordSaved(String),
     /// List the saved accounts, with no account linked, for the sign-in
@@ -5433,6 +5474,14 @@ impl Application {
                 self.state.discord_link = Some(DiscordLink::Checking);
                 vec![Effect::LinkDiscordMfa { ticket, code }]
             }
+            Action::OpenDiscordRecover(forgot) => self.open_recover(forgot),
+            Action::DiscordStep { text, password } => self.discord_step(text, password),
+            Action::DiscordResend => self.discord_resend(),
+            Action::DiscordReview {
+                violation,
+                signal,
+                note,
+            } => self.suspended_review(violation, signal, note),
             Action::OpenDiscordCaptcha => match &self.state.discord_link {
                 Some(DiscordLink::Captcha(page)) => vec![Effect::OpenPage(page.clone())],
                 _ => vec![],

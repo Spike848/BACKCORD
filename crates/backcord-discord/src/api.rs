@@ -223,6 +223,54 @@ pub enum PasswordLogin {
     Mfa { ticket: String },
 }
 
+/// Discord wants a login from a new location confirmed first, by the link
+/// it emailed, or by the code it texted to a phone number: see
+/// [`Api::authorize_ip`].
+#[derive(Debug)]
+pub struct LoginVerification {
+    /// The login was a phone number, which got a texted code (code 70007);
+    /// otherwise an email with a link went out.
+    pub phone: bool,
+}
+
+impl std::fmt::Display for LoginVerification {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Discord wants this login location confirmed")
+    }
+}
+
+impl std::error::Error for LoginVerification {}
+
+/// Discord suspended the account (a 403 with its `suspended_user_token`),
+/// whose token only the Safety Hub's suspended routes take.
+pub struct Suspended {
+    pub token: String,
+}
+
+impl std::fmt::Debug for Suspended {
+    /// The token never shows in logs.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Suspended(..)")
+    }
+}
+
+impl std::fmt::Display for Suspended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("This account is suspended")
+    }
+}
+
+impl std::error::Error for Suspended {}
+
+/// What `POST /auth/forgot` answered: how the account gets back in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Forgot {
+    /// A link to set a new password was sent (an email's, or a texted code).
+    PasswordReset,
+    /// A link that signs in without a password was sent.
+    OneTimeLogin,
+}
+
 /// Discord answered a download with this error status.
 #[derive(Debug)]
 pub struct Refused(pub StatusCode);
@@ -583,6 +631,138 @@ impl Api {
             .filter(|token| !token.is_empty())
             .map(str::to_owned)
             .context("Discord didn't hand over the login.")
+    }
+
+    /// Confirms the login location the email's link, or the phone code's
+    /// token, stands for, so the sign-in that wanted it works when sent again:
+    /// `POST /auth/authorize-ip`.
+    pub async fn authorize_ip(&self, token: &str) -> Result<()> {
+        let body = json!({"token": token});
+        self.empty(with_json(
+            self.request(Method::POST, "/auth/authorize-ip"),
+            &body,
+        ))
+        .await
+    }
+
+    /// Texts a new code to `phone`: `POST /phone-verifications/resend`.
+    pub async fn resend_phone_code(&self, phone: &str) -> Result<()> {
+        let body = json!({"phone": phone});
+        self.empty(with_json(
+            self.request(Method::POST, "/phone-verifications/resend"),
+            &body,
+        ))
+        .await
+    }
+
+    /// Asks Discord to help an account that forgot its password, as the
+    /// login page's link does: `POST /auth/forgot`. Discord may ask for a
+    /// [`Captcha`] first, whose solution goes with the next try.
+    pub async fn forgot_password(
+        &self,
+        login: &str,
+        solved: Option<(&Captcha, &str)>,
+    ) -> Result<Forgot> {
+        let mut request = self.request(Method::POST, "/auth/forgot");
+        if let Some((captcha, solution)) = solved {
+            for (name, value) in captcha.headers(solution) {
+                request = request.header(name, value);
+            }
+        }
+        let answer = self
+            .json_or_null(with_json(request, &json!({"login": login})))
+            .await?;
+        Ok(match answer["method"].as_str() {
+            Some("one_time_login") => Forgot::OneTimeLogin,
+            _ => Forgot::PasswordReset,
+        })
+    }
+
+    /// Sets a new password with the token of the email's link, or of the
+    /// phone's code: `POST /auth/reset`. The login comes back, or a
+    /// ticket when the account has two-factor authentication.
+    pub async fn reset_password(&self, token: &str, password: &str) -> Result<PasswordLogin> {
+        let body = json!({"token": token, "password": password});
+        let answer = self
+            .json(with_json(self.request(Method::POST, "/auth/reset"), &body))
+            .await?;
+        if let Some(token) = answer["token"].as_str().filter(|token| !token.is_empty()) {
+            return Ok(PasswordLogin::Token(token.to_owned()));
+        }
+        match (answer["mfa"].as_bool(), answer["ticket"].as_str()) {
+            (Some(true), Some(ticket)) => Ok(PasswordLogin::Mfa {
+                ticket: ticket.to_owned(),
+            }),
+            _ => bail!("Discord didn't hand over the login."),
+        }
+    }
+
+    /// Signs in with the token of a one-time login link, which needs no
+    /// password: `POST /auth/one-time-login`. The login comes back.
+    pub async fn one_time_login(&self, token: &str) -> Result<String> {
+        let body = json!({"ticket": token});
+        let answer = self
+            .json(with_json(
+                self.request(Method::POST, "/auth/one-time-login"),
+                &body,
+            ))
+            .await?;
+        answer["token"]
+            .as_str()
+            .filter(|token| !token.is_empty())
+            .map(str::to_owned)
+            .context("Discord didn't hand over the login.")
+    }
+
+    /// Takes back an account whose email was changed, with the token of the
+    /// recovery link and a new password: `POST /auth/revert`. The email it
+    /// has again comes back; its other logins, phone numbers and
+    /// two-factor methods are gone.
+    pub async fn revert_account(&self, token: &str, password: &str) -> Result<String> {
+        let body = json!({"token": token, "password": password});
+        let answer = self
+            .json(with_json(self.request(Method::POST, "/auth/revert"), &body))
+            .await?;
+        Ok(answer["email"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// Asks for a second look at what a report did to the account, with the
+    /// token of the email's review link: `POST /reporting/review`.
+    pub async fn report_review(&self, token: &str) -> Result<()> {
+        let body = json!({"token": token});
+        self.json_or_null(with_json(
+            self.request(Method::POST, "/reporting/review"),
+            &body,
+        ))
+        .await
+        .map(drop)
+    }
+
+    /// A suspended account's Safety Hub, with the token its sign-in was
+    /// refused with: `POST /safety-hub/suspended/@me`.
+    pub async fn suspended_safety_hub(&self, token: &str) -> Result<Value> {
+        let body = json!({"token": token});
+        self.json(with_json(
+            self.request(Method::POST, "/safety-hub/suspended/@me"),
+            &body,
+        ))
+        .await
+    }
+
+    /// [`Self::request_review`] for a suspended account:
+    /// `PUT /safety-hub/suspended/request-review/{id}`.
+    pub async fn suspended_request_review(
+        &self,
+        token: &str,
+        violation: &str,
+        signal: u8,
+        note: &str,
+    ) -> Result<()> {
+        let path = format!("/safety-hub/suspended/request-review/{}", encode(violation));
+        let body = json!({"token": token, "signal": signal, "user_input": note});
+        self.json_or_null(with_json(self.request(Method::PUT, &path), &body))
+            .await
+            .map(drop)
     }
 
     /// Ends this login's session on Discord, as signing out of the web client
@@ -4240,6 +4420,26 @@ fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
         }),
         _ => detail,
     };
+    // A suspended account's sign-in answers with the token for its appeal.
+    if status == StatusCode::FORBIDDEN
+        && let Some(token) = body["suspended_user_token"].as_str()
+    {
+        return detail.context(Suspended {
+            token: token.to_owned(),
+        });
+    }
+    // A login from a new location: by email, a form error on the login;
+    // by phone, code 70007.
+    let by_email = body["errors"]["login"]["_errors"]
+        .as_array()
+        .is_some_and(|errors| {
+            errors
+                .iter()
+                .any(|error| error["code"] == "ACCOUNT_LOGIN_VERIFICATION_EMAIL")
+        });
+    if by_email || body["code"] == PHONE_VERIFICATION {
+        return detail.context(LoginVerification { phone: !by_email });
+    }
     // A request held back for two-factor authentication carries its ticket.
     if status == StatusCode::UNAUTHORIZED
         && body["code"] == mfa::MFA_REQUIRED
@@ -4372,6 +4572,8 @@ fn form_errors(body: &Value) -> Option<String> {
 /// Discord's error codes that BACKCORD words itself.
 const REQUESTS_CLOSED: u64 = 80000;
 const UNKNOWN_USERNAME: u64 = 80004;
+/// A phone number's login, or reset, that wants the texted code first.
+const PHONE_VERIFICATION: u64 = 70007;
 const ALREADY_FRIENDS: u64 = 80007;
 const UNKNOWN_APPLICATION: u64 = 10002;
 const UNKNOWN_INVITE: u64 = 10006;

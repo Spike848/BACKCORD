@@ -5772,6 +5772,48 @@ Welcome back!	Bentornato!
 We're so excited to see you again!	Siamo felici di rivederti!
 Email or phone number	Email o numero di telefono
 Forgot your password?	Hai dimenticato la password?
+I have a link from Discord's email	Ho un link dall'email di Discord
+I already have a link from Discord's email	Ho già un link dall'email di Discord
+A link from Discord's email	Un link dall'email di Discord
+Paste the link from an email Discord sent you: a login link, the link to recover an account whose email was changed, a password reset link or a report review link.	Incolla il link di un'email che Discord ti ha inviato: un link di accesso, il link per recuperare un account di cui è stata cambiata l'email, un link per reimpostare la password o un link per la revisione di una segnalazione.
+Verify Login Location	Verifica la posizione di accesso
+It looks like you're logging in from a new location. We sent you an email with a link to verify it: copy the link from the email and paste it here.	Sembra che tu stia accedendo da una nuova posizione. Ti abbiamo inviato un'email con un link per verificarla: copia il link dall'email e incollalo qui.
+We don't recognize this location. We sent a confirmation code to the phone number connected to this account. Enter the 6 digit code we sent to your phone.	Non riconosciamo questa posizione. Abbiamo inviato un codice di conferma al numero di telefono collegato a questo account. Inserisci il codice a 6 cifre che abbiamo inviato al tuo telefono.
+Login link	Link di accesso
+Verify	Verifica
+Code	Codice
+We sent you a new code.	Ti abbiamo inviato un nuovo codice.
+Didn't get a code? Resend Code	Non hai ricevuto un codice? Invia di nuovo il codice
+Enter the email or phone number of your account. Discord sends you what you need to get back in.	Inserisci l'email o il numero di telefono del tuo account. Discord ti invia quello che serve per rientrare.
+Email or Phone Number	Email o numero di telefono
+Enter your confirmation code to reset your password	Inserisci il codice di conferma per reimpostare la password
+An SMS was sent to the phone number connected to this account.	È stato inviato un SMS al numero di telefono collegato a questo account.
+Check your email for a login link	Controlla la tua email per il link di accesso
+Copy the link from the email and paste it here to log in, no password needed.	Copia il link dall'email e incollalo qui per accedere, senza bisogno della password.
+Check your email	Controlla la tua email
+We sent you a link to change your password: copy it from the email and paste it here.	Ti abbiamo inviato un link per cambiare la password: copialo dall'email e incollalo qui.
+If the email on your Discord account has been changed either maliciously or in error, you've come to the right place! With this process, you can:	Se l'email del tuo account Discord è stata cambiata per errore o con cattive intenzioni, sei nel posto giusto! Con questa procedura puoi:
+Change your account back to the previous email address	Riportare l'account all'indirizzo email precedente
+Remove any Multi-Factor Authentication methods on the account	Rimuovere tutti i metodi di autenticazione a più fattori dall'account
+Remove any phone number on the account	Rimuovere ogni numero di telefono dall'account
+Invalidate existing recovery URLs for email changes to your account made after this one	Invalidare gli URL di recupero esistenti per i cambi di email dell'account fatti dopo questo
+Account Recovery	Recupero dell'account
+Change Your Password	Cambia la password
+Choose a new password, 8 to 72 characters long.	Scegli una nuova password, lunga da 8 a 72 caratteri.
+Start recovery process	Avvia il recupero
+NEW PASSWORD	NUOVA PASSWORD
+View Password	Mostra password
+Hide Password	Nascondi password
+Login location verified	Posizione di accesso verificata
+You can log in now.	Ora puoi accedere.
+We have received your request.	Abbiamo ricevuto la tua richiesta.
+Discord will take a second look at the report.	Discord darà un'altra occhiata alla segnalazione.
+Account recovery successful!	Recupero dell'account riuscito!
+Your account is now associated with {} and your password change is complete. Any phone number, MFA devices, and active sessions have been deleted.	Il tuo account ora è associato a {} e il cambio di password è completo. Ogni numero di telefono, dispositivo MFA e sessione attiva è stato eliminato.
+Discord's list of violations didn't load.	L'elenco delle violazioni di Discord non si è caricato.
+Your account doesn't have any active violations.	Il tuo account non ha violazioni attive.
+That isn't the link from Discord's email.	Questo non è il link dell'email di Discord.
+This account uses two-factor authentication. Finish resetting the password on discord.com.	Questo account usa l'autenticazione a due fattori. Finisci di reimpostare la password su discord.com.
 Log In	Accedi
 Need an account?	Ti serve un account?
 Register	Registrati

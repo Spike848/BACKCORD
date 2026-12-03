@@ -57,6 +57,7 @@ pub mod privacy;
 pub mod profile;
 pub mod profile_effect;
 pub mod ready;
+pub mod recovery;
 pub mod remote_auth;
 #[cfg(any(target_os = "linux", windows))]
 mod rpc;
