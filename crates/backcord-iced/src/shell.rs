@@ -562,7 +562,9 @@ impl App {
             Heard::Launched { token, link } => {
                 tracing::info!("BACKCORD started again; showing the window");
                 if let Some(link) = link {
-                    if backcord_core::discord::discord_route(&link).is_some() {
+                    if backcord_core::discord::discord_route(&link).is_some()
+                        || backcord_core::discord::discord_email_link(&link)
+                    {
                         self.shell.pending_link = Some(link);
                     } else {
                         tracing::warn!("a later start handed BACKCORD a link it can't open");
@@ -1035,6 +1037,21 @@ impl App {
     /// Opens a Discord link a start handed over, once Discord is online and
     /// nothing is open over the window that would hide where it goes.
     fn open_pending_link(&mut self) -> Task<Message> {
+        // A link from one of Discord's emails, such as a password reset's,
+        // opens on the sign-in's recovery screens; with an account linked,
+        // on Discord's page in the browser.
+        if self.shell.window.is_some()
+            && let Some(link) = self
+                .shell
+                .pending_link
+                .take_if(|link| backcord_core::discord::discord_email_link(link))
+        {
+            if self.client.state().discord_linked {
+                crate::browser::open(&link);
+                return Task::none();
+            }
+            return Task::done(Message::SignIn(crate::signin::Event::EmailLink(link)));
+        }
         let state = self.client.state();
         if !state.discord_online || state.dialog_open() || self.shell.window.is_none() {
             return Task::none();

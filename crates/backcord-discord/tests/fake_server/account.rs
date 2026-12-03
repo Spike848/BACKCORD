@@ -1894,7 +1894,7 @@ async fn requests_the_data_and_changes_consents_and_email_settings() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn signs_in_and_recovers_accounts_without_a_login() {
-    use backcord_discord::api::{Api, Forgot, LoginVerification, PasswordLogin, Suspended};
+    use backcord_discord::api::{Api, Forgot, LoginVerification, PasswordLogin, Reset, Suspended};
     use serde_json::{Value, json};
     let fixture = Fixture::start("signs_in_and_recovers_accounts_without_a_login").await;
     let server = fixture.server;
@@ -2010,11 +2010,20 @@ async fn signs_in_and_recovers_accounts_without_a_login() {
             .downcast_ref::<LoginVerification>()
             .is_some_and(|needed| needed.phone)
     );
-    assert!(api.reset_password("reset-token", "short").await.is_err());
-    assert!(api.reset_password("wrong", "a new password").await.is_err());
+    assert!(
+        api.reset_password("reset-token", "short", None, None)
+            .await
+            .is_err()
+    );
+    assert!(
+        api.reset_password("wrong", "a new password", None, None)
+            .await
+            .is_err()
+    );
     assert!(matches!(
-        api.reset_password("reset-token", "a new password").await,
-        Ok(PasswordLogin::Token(_))
+        api.reset_password("reset-token", "a new password", None, None)
+            .await,
+        Ok(Reset::Token(_))
     ));
     assert_eq!(
         api.one_time_login("once-token").await.unwrap(),
@@ -2056,6 +2065,143 @@ async fn signs_in_and_recovers_accounts_without_a_login() {
         .find(|sent| sent["path"] == "/safety-hub/suspended/request-review")
         .unwrap();
     assert_eq!(review["body"]["signal"], json!(2));
+}
+
+/// A password reset for an account with two-factor authentication, as
+/// Discord's client does it: `POST /auth/reset` answers with the ticket and
+/// the methods, and goes again with the ticket, the method and its code;
+/// an authenticator's code, a texted one (after `POST /auth/mfa/sms/send`)
+/// and a backup code each finish it with the login, while a passkey, a wrong
+/// code, a wrong ticket, an expired token or a short password don't, and
+/// wrong codes in a row are rate limited. An account without it gets the
+/// login at once.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn resets_a_password_with_two_factor_authentication() {
+    use backcord_discord::{
+        api::{Api, Reset, ResetMfa},
+        mfa::Method,
+    };
+    use serde_json::Value;
+    let fixture = Fixture::start("resets_a_password_with_two_factor_authentication").await;
+    let server = fixture.server;
+    let api = Api::anonymous().unwrap();
+    let reset = |mfa: Option<ResetMfa<'static>>| {
+        let api = &api;
+        async move {
+            api.reset_password("mfa-reset-token", "a new password", mfa, None)
+                .await
+        }
+    };
+    let answer = |method, code| {
+        Some(ResetMfa {
+            ticket: "reset-ticket",
+            method,
+            code,
+        })
+    };
+
+    // Without two-factor authentication, the login comes at once.
+    assert!(matches!(
+        api.reset_password("reset-token", "a new password", None, None)
+            .await,
+        Ok(Reset::Token(_))
+    ));
+    // An expired token, or a password Discord's rules refuse, fails first.
+    let expired = api
+        .reset_password("expired-token", "a new password", None, None)
+        .await
+        .unwrap_err();
+    assert!(
+        expired.to_string().contains("Invalid or expired token."),
+        "{expired}"
+    );
+    let short = api
+        .reset_password("mfa-reset-token", "short", None, None)
+        .await
+        .unwrap_err();
+    assert!(
+        short.to_string().contains("Must be between 8 and 72"),
+        "{short}"
+    );
+
+    // With it: the ticket and the methods, in Discord's order.
+    let Ok(Reset::Mfa(required)) = reset(None).await else {
+        panic!("no two-factor step")
+    };
+    assert_eq!(required.ticket, "reset-ticket");
+    assert_eq!(
+        required.methods,
+        [Method::Webauthn, Method::Totp, Method::Sms, Method::Backup]
+    );
+
+    // The authenticator's code.
+    assert!(reset(answer(Method::Totp, "000000")).await.is_err());
+    assert!(matches!(
+        reset(answer(Method::Totp, "123456")).await,
+        Ok(Reset::Token(token)) if token == client::TEST_TOKEN
+    ));
+    // A texted code, once Discord texted it.
+    assert!(reset(answer(Method::Sms, "135790")).await.is_err());
+    assert!(api.send_mfa_sms("wrong").await.is_err());
+    assert_eq!(
+        api.send_mfa_sms("reset-ticket").await.unwrap(),
+        "+*******4567"
+    );
+    assert!(matches!(
+        reset(answer(Method::Sms, "135790")).await,
+        Ok(Reset::Token(_))
+    ));
+    // A backup code.
+    assert!(matches!(
+        reset(answer(Method::Backup, "12345678")).await,
+        Ok(Reset::Token(_))
+    ));
+    // A passkey can't be answered here, and a wrong ticket is a form error.
+    assert!(reset(answer(Method::Webauthn, "{}")).await.is_err());
+    let ticket = reset(Some(ResetMfa {
+        ticket: "old-ticket",
+        method: Method::Totp,
+        code: "123456",
+    }))
+    .await
+    .unwrap_err();
+    assert!(
+        ticket
+            .downcast_ref::<backcord_discord::api::DiscordError>()
+            .is_some_and(|refused| refused.code == 50035)
+    );
+    // A wrong code is Discord's own error; three in a row ask for a wait.
+    let wrong = reset(answer(Method::Totp, "111111")).await.unwrap_err();
+    assert!(
+        wrong
+            .downcast_ref::<backcord_discord::api::DiscordError>()
+            .is_some_and(|refused| refused.code == backcord_discord::mfa::INVALID_MFA)
+    );
+    assert!(reset(answer(Method::Totp, "222222")).await.is_err());
+    let limited = Api::anonymous()
+        .unwrap()
+        .reset_password(
+            "mfa-reset-token",
+            "a new password",
+            answer(Method::Totp, "123456"),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(limited.to_string().contains("slow down"), "{limited}");
+
+    // What went: the retries carried the ticket, the method and the code.
+    let sent: Vec<Value> =
+        serde_json::from_str(&control(server, "GET", "/_control/sign-ins", "")).unwrap();
+    assert!(sent.iter().any(|sent| sent["path"] == "/auth/mfa/sms/send"));
+    let retried = sent
+        .iter()
+        .find(|sent| sent["path"] == "/auth/reset" && sent["body"]["method"] == "backup")
+        .expect("the backup code's retry");
+    assert_eq!(retried["body"]["ticket"], "reset-ticket");
+    assert_eq!(retried["body"]["code"], "12345678");
+    assert_eq!(retried["body"]["password"], "a new password");
 }
 
 /// Reports: the fake's message and user menus, a report walked through the

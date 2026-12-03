@@ -362,10 +362,22 @@ fn linked<T: PartialEq>(
 }
 
 /// A link BACKCORD can open itself, written as one word, as
-/// [`backcord_discord::link::parse_written`] writes it.
+/// [`backcord_discord::link::parse_written`] writes it: a place in
+/// Discord, or a link from one of Discord's emails
+/// ([`discord_email_link`]).
 #[cfg(feature = "discord")]
 pub fn discord_link(link: &str) -> Option<String> {
-    backcord_discord::link::parse_written(link).map(|(_, link)| link)
+    backcord_discord::link::parse_written(link)
+        .map(|(_, link)| link)
+        .or_else(|| backcord_discord::recovery::handed(link))
+}
+
+/// Whether a link is one from Discord's emails about signing in or
+/// account recovery, such as `https://discord.com/reset#token=...`, which
+/// the sign-in's recovery screens open (`Action::OpenDiscordEmailLink`).
+#[cfg(feature = "discord")]
+pub fn discord_email_link(link: &str) -> bool {
+    backcord_discord::recovery::handed(link).is_some()
 }
 
 /// The Discord server a server id names, as [`server_id`] makes it.

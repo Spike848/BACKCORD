@@ -436,7 +436,14 @@
 // once@example.com, 70007 for the phone number and 204 otherwise; POST
 // /auth/one-time-login takes the ticket "once-token", POST /auth/reset
 // "reset-token" (or the phone's verification token) with a password of 8 to
-// 72 characters, POST /auth/revert "revert-token" with a password and
+// 72 characters (an account without two-factor authentication), or
+// "mfa-reset-token", Alice's with it: the first try answers {"mfa": true}
+// with the ticket "reset-ticket" and totp, sms, backup and webauthn, and
+// the reset goes again with the ticket, a `method` and its `code`: totp
+// 123456, backup 12345678, or sms 135790 once POST /auth/mfa/sms/send
+// texted it for the ticket (webauthn never works here); a wrong code is
+// 60008, and three in a row are rate limited (429) until a right one.
+// POST /auth/revert "revert-token" with a password and
 // answers with alice@example.com, and POST /reporting/review
 // "review-token". GET /_control/sign-ins lists what came to each of them.
 // Alice's devices, username, email, phone, password and two-factor
@@ -7534,6 +7541,12 @@ const SUSPENDED_TOKEN = "suspended-token";
 const SUSPENDED_VIOLATION = "1400000000000000000";
 const LOGIN_PHONE = "+393331234567";
 const signIns: { path: string; body: Record<string, unknown> }[] = [];
+// The two-factor password reset's ticket, its texted code, whether the
+// code went out, and the wrong codes in a row.
+const RESET_TICKET = "reset-ticket";
+const RESET_SMS_CODE = "135790";
+let resetTexted = false;
+let resetMisses = 0;
 const authorizedLogins = new Set<string>();
 
 function suspendedHub() {
@@ -7624,9 +7637,30 @@ async function signInRoutes(req: Request, method: string, path: string): Promise
   }
   if (method === "POST" && path === "/auth/reset") {
     note();
-    if (body.token !== "reset-token" && !phoneTokens.has(String(body.token))) return invalid("token", "Invalid or expired token.");
+    const twoFactor = body.token === "mfa-reset-token";
+    if (body.token !== "reset-token" && !twoFactor && !phoneTokens.has(String(body.token))) return invalid("token", "Invalid or expired token.");
     if (!password(body.password)) return invalid("password", "Must be between 8 and 72 in length.");
+    if (!twoFactor) return json({ token: TOKEN, user_id: ALICE });
+    if (body.ticket === undefined) {
+      const webauthn = JSON.stringify({ publicKey: { challenge: "ZmFrZQ", timeout: 60000, rpId: "discord.com", allowCredentials: [] } });
+      return json({ user_id: ALICE, mfa: true, ticket: RESET_TICKET, totp: true, sms: true, backup: true, webauthn });
+    }
+    if (body.ticket !== RESET_TICKET) return invalid("ticket", "Invalid two-factor auth ticket");
+    if (resetMisses >= 3) return json({ message: "You are being rate limited.", retry_after: 120, global: false }, 429);
+    const code = String(body.code);
+    const right = body.method === "totp" ? code === "123456" : body.method === "backup" ? code === "12345678" : body.method === "sms" ? resetTexted && code === RESET_SMS_CODE : false;
+    if (!right) {
+      resetMisses++;
+      return json({ message: "Invalid two-factor code", code: 60008 }, 400);
+    }
+    resetMisses = 0;
     return json({ token: TOKEN, user_id: ALICE });
+  }
+  if (method === "POST" && path === "/auth/mfa/sms/send") {
+    note();
+    if (body.ticket !== RESET_TICKET) return invalid("ticket", "Invalid two-factor auth ticket");
+    resetTexted = true;
+    return json({ phone: "+*******4567" });
   }
   if (method === "POST" && path === "/auth/one-time-login") {
     note();

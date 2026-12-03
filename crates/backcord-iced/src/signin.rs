@@ -170,6 +170,12 @@ pub enum Event {
     RecoverPassword(String),
     RecoverStep,
     Resend,
+    /// A link from one of Discord's emails handed to BACKCORD, which opens
+    /// on the recovery screens.
+    EmailLink(String),
+    /// A password reset's two-factor step: use a method, or list them.
+    ResetMethod(backcord_core::chat::MfaMethod),
+    ResetMethods,
     /// The suspended account's review: open a violation's form, choose why,
     /// write the note, send it. A page of Discord's, in the browser.
     ReviewOpen(String),
@@ -211,6 +217,9 @@ impl std::fmt::Debug for Event {
             Event::RecoverPassword(_) => "RecoverPassword(..)",
             Event::RecoverStep => "RecoverStep",
             Event::Resend => "Resend",
+            Event::ResetMethod(_) => "ResetMethod(..)",
+            Event::ResetMethods => "ResetMethods",
+            Event::EmailLink(_) => "EmailLink(..)",
             Event::ReviewOpen(_) => "ReviewOpen(..)",
             Event::ReviewSignal(_) => "ReviewSignal(..)",
             Event::ReviewNote(_) => "ReviewNote(..)",
@@ -345,6 +354,21 @@ impl SignIn {
             }
             Event::Resend => {
                 cx.dispatch(Action::DiscordResend);
+                return Task::none();
+            }
+            Event::ResetMethod(method) => {
+                forget(&mut self.recover);
+                cx.dispatch(Action::ResetMfaMethod(method));
+                return operation::focus(recover::TEXT);
+            }
+            Event::EmailLink(link) => {
+                self.forget_recovery();
+                cx.dispatch(Action::OpenDiscordEmailLink(link));
+                return Task::none();
+            }
+            Event::ResetMethods => {
+                forget(&mut self.recover);
+                cx.dispatch(Action::ResetMfaMethods);
                 return Task::none();
             }
             Event::ReviewOpen(id) => {

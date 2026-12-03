@@ -84,6 +84,32 @@ impl Required {
             .collect();
         Some(Self { ticket, methods })
     }
+
+    /// The ticket of a sign-in or password reset Discord answered with
+    /// `{"mfa": true, "ticket": ...}`, and the methods its flags offer:
+    /// `webauthn` (the request's options, when there's a key), `totp`,
+    /// `sms` and `backup`, in the order Discord's client lists them.
+    pub(crate) fn from_login(body: &Value) -> Option<Self> {
+        if body["mfa"].as_bool() != Some(true) {
+            return None;
+        }
+        let ticket = body["ticket"].as_str()?.to_owned();
+        let methods = [
+            (
+                body["webauthn"]
+                    .as_str()
+                    .is_some_and(|options| !options.is_empty()),
+                Method::Webauthn,
+            ),
+            (body["totp"].as_bool() == Some(true), Method::Totp),
+            (body["sms"].as_bool() == Some(true), Method::Sms),
+            (body["backup"].as_bool() == Some(true), Method::Backup),
+        ]
+        .into_iter()
+        .filter_map(|(offered, method)| offered.then_some(method))
+        .collect();
+        Some(Self { ticket, methods })
+    }
 }
 
 impl std::fmt::Display for Required {
