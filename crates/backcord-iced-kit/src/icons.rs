@@ -107,6 +107,8 @@ pub enum Icon {
     /// Discord's bookmark, outlined and filled.
     Bookmark,
     BookmarkFilled,
+    /// Discord's Flag, its Report Message and Report User rows.
+    Flag,
     /// Discord's Filter, the inbox Mentions' filters.
     Filter,
     /// Discord's Camera, Save Screenshot's button.
@@ -449,6 +451,7 @@ impl Icon {
             Icon::Pin => icon!("pin.svg"),
             Icon::Bookmark => include_str!("../icons/discord/bookmark.svg"),
             Icon::BookmarkFilled => include_str!("../icons/discord/bookmark-filled.svg"),
+            Icon::Flag => include_str!("../icons/discord/flag.svg"),
             Icon::Filter => include_str!("../icons/discord/filter.svg"),
             Icon::Camera => include_str!("../icons/discord/camera.svg"),
             Icon::Users => icon!("users.svg"),
@@ -866,6 +869,7 @@ mod tests {
             Icon::EyeOff,
             Icon::Settings,
             Icon::Chat,
+            Icon::Flag,
         ] {
             let drawing = icon.discord().expect("Discord's");
             assert_eq!(icon.drawing(), drawing, "{icon:?}");

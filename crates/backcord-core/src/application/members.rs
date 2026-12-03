@@ -149,7 +149,19 @@ impl Application {
             self.offer_group(user, &mut choices);
             return choices;
         }
-        self.group_owner_choices(room, user)
+        // A DM's or group's call: what its owner may do, and a report of
+        // the person, as a member's menu has it.
+        let mut choices = self.group_owner_choices(room, user);
+        if self.state.may_report_user(user)
+            && self.state.rooms.iter().any(|known| {
+                known.id == room
+                    && known.direct
+                    && known.people.iter().any(|person| person.id == user)
+            })
+        {
+            choices.push(MenuChoice::ReportUser);
+        }
+        choices
     }
 
     /// Where someone's menu is a Discord server member's: the server whose

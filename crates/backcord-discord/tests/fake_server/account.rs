@@ -2057,3 +2057,98 @@ async fn signs_in_and_recovers_accounts_without_a_login() {
         .unwrap();
     assert_eq!(review["body"]["signal"], json!(2));
 }
+
+/// Reports: the fake's message and user menus, a report walked through the
+/// message menu's abuse branch and one through the user menu's spam branch,
+/// each taken once as sent and listed by the control; a report the menu
+/// wouldn't allow (a node it doesn't lead to, a message that isn't there, a menu of a
+/// type BACKCORD doesn't report, a postback that isn't the report endpoint)
+/// is refused, and none of those reached the list.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn reports_a_message_and_a_user_through_the_menus() {
+    use serde_json::json;
+    let fixture = Fixture::start("reports_a_message_and_a_user_through_the_menus").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let page = discord
+        .history(&fixture.guild, &fixture.general, Span::Latest)
+        .await
+        .unwrap();
+    let bobs = page
+        .messages
+        .iter()
+        .find(|message| message.author_id == fixture.bob)
+        .expect("Bob posted");
+
+    let menu = discord.report_menu("message").await.unwrap();
+    assert_eq!(menu["name"], "message");
+    assert_eq!(menu["postback_url"], "/api/reporting/message");
+    assert_eq!(
+        menu["nodes"][menu["root_node_id"].to_string()]["children"][0][1],
+        2
+    );
+    assert_eq!(discord.report_menu("user").await.unwrap()["name"], "user");
+    assert!(
+        discord.report_menu("guild").await.is_err(),
+        "not a menu BACKCORD reports"
+    );
+
+    let message_body = |message: &str, path: Vec<u32>, elements: serde_json::Value| {
+        json!({
+            "version": menu["version"], "variant": menu["variant"], "name": "message", "language": "en",
+            "breadcrumbs": path, "elements": elements,
+            "channel_id": fixture.general, "message_id": message,
+        })
+    };
+    let postback = menu["postback_url"].as_str().unwrap();
+    let abuse = json!({"abuse_kinds": ["harassment"], "details": ["he was rude"]});
+    // A path the menu doesn't take, a missing answer and a message that isn't there.
+    for refused in [
+        message_body(&bobs.id, vec![1, 3, 5], abuse.clone()),
+        message_body(&bobs.id, vec![1, 2, 5], json!({"details": ["no choice"]})),
+        message_body("1", vec![1, 2, 5], abuse.clone()),
+    ] {
+        assert!(
+            discord
+                .submit_report(postback, "message", &refused)
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        discord
+            .submit_report(
+                "/api/reporting/user",
+                "message",
+                &message_body(&bobs.id, vec![1, 3], json!({}))
+            )
+            .await
+            .is_err(),
+        "a postback of another type"
+    );
+    let answer = discord
+        .submit_report(
+            postback,
+            "message",
+            &message_body(&bobs.id, vec![1, 2, 5], abuse.clone()),
+        )
+        .await
+        .unwrap();
+    assert!(answer["report_id"].is_string());
+
+    let user_menu = discord.report_menu("user").await.unwrap();
+    let spam = json!({
+        "version": user_menu["version"], "variant": user_menu["variant"], "name": "user", "language": "en",
+        "breadcrumbs": [1, 3], "elements": {}, "reported_user_id": fixture.bob,
+    });
+    discord
+        .submit_report(user_menu["postback_url"].as_str().unwrap(), "user", &spam)
+        .await
+        .unwrap();
+    let taken: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/reports", "")).unwrap();
+    assert_eq!(taken.as_array().unwrap().len(), 2);
+    assert_eq!(taken[0]["breadcrumbs"], json!([1, 2, 5]));
+    assert_eq!(taken[0]["message_id"], bobs.id);
+    assert_eq!(taken[1]["reported_user_id"], fixture.bob);
+}

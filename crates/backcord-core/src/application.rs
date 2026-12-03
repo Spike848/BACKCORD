@@ -76,6 +76,7 @@ mod profiles;
 mod reactions;
 mod recovery;
 mod relationships;
+mod reporting;
 mod rooms;
 mod scheduled_event;
 mod security;
@@ -157,6 +158,13 @@ pub use profile_editor::{
 };
 pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};
 pub use recovery::{Done, LinkIntent, LinkStep, PasswordKind, Recover, Secret, Suspension};
+pub use reporting::{
+    Button as ReportButton, Choice as ReportChoice, Element as ReportElement,
+    ElementKind as ReportElementKind, FreeText as ReportFreeText, Menu as ReportMenu,
+    Node as ReportNode, Offer as ReportOffer, Preview as ReportPreview, Remedy as ReportRemedy,
+    ReportDialog, ReportInput, ReportProblem, ReportStage, ReportTarget, Step as ReportStep,
+    Walk as ReportWalk,
+};
 pub use rooms::{MUTE_TIMES, MenuChoice, network_id, network_link};
 pub use scheduled_event::EventDialog;
 pub use security::{
@@ -774,6 +782,9 @@ pub struct AppState {
     /// The Discord account's data request, consents and email settings,
     /// from Settings.
     pub data_privacy: DataPrivacy,
+    /// Report Message, Report User or Report User Profile's dialog, while
+    /// it's open.
+    pub report: Option<ReportDialog>,
     /// Connections and Authorized Apps, from Settings.
     pub linked: Linked,
     /// Server Boost and Gift Inventory, from Settings.
@@ -1351,6 +1362,7 @@ impl AppState {
             || self.delete_all.is_some()
             || self.clean_up.is_some()
             || self.chat_export.is_some()
+            || self.report.is_some()
             || self.move_sync.is_some()
             || self.reorder_ask.is_some()
             || self.notification_settings.is_some()
@@ -2952,6 +2964,16 @@ pub enum Action {
     /// Something done on Privacy & Safety's data section or the email
     /// settings.
     Data(DataInput),
+    /// Report a Discord message to Discord, by its item; opens the dialog.
+    AskReportMessage(String),
+    /// Report a Discord user, from their menu (`profile` false) or their
+    /// profile; opens the dialog.
+    AskReportUser {
+        user: String,
+        profile: bool,
+    },
+    /// Something done in the report dialog.
+    Report(ReportInput),
     /// Something done on Connections or Authorized Apps.
     Linked(LinkedInput),
     /// Something done on Server Boost or Gift Inventory.
@@ -5406,6 +5428,9 @@ impl Application {
             Action::CancelMfa => self.cancel_mfa(),
             Action::Security(input) => self.security_input(input),
             Action::Data(input) => self.data_input(input),
+            Action::AskReportMessage(item) => self.ask_report_message(item),
+            Action::AskReportUser { user, profile } => self.ask_report_user(user, profile),
+            Action::Report(input) => self.report_input(input),
             Action::Linked(input) => self.linked_input(input),
             Action::Inventory(input) => self.inventory_input(input),
             Action::Shop(input) => self.shop_input(input),
@@ -6499,6 +6524,7 @@ impl Application {
             Event::AccountInfo(result) => self.account_read(result),
             Event::Standing(result) => self.standing_read(result),
             Event::Data(answer) => self.data_answered(answer),
+            Event::Report(answer) => self.report_answered(answer),
             Event::Linked(answer) => return self.linked_answered(answer),
             Event::Inventory(answer) => return self.inventory_answered(answer),
             Event::Shop(answer) => return self.shop_answered(answer),

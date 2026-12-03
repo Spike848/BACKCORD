@@ -27,6 +27,7 @@ fn a_member_below_gets_every_choice_in_discords_order() {
             Unfriend,
             Ignore,
             Block,
+            ReportUser,
             Roles,
             ModView,
             // Out of voice: waiting for them to join.
@@ -54,6 +55,7 @@ fn nobody_acts_on_those_above_them_or_the_owner() {
         AddFriend,
         Ignore,
         Block,
+        ReportUser,
         Roles,
         ModView,
         ServerMute,
@@ -67,7 +69,7 @@ fn nobody_acts_on_those_above_them_or_the_owner() {
     assert_eq!(
         app.person_choices("3"),
         [
-            Profile, Mention, Message, Call, AddNote, AddFriend, Ignore, Block, CopyId
+            Profile, Mention, Message, Call, AddNote, AddFriend, Ignore, Block, ReportUser, CopyId
         ],
         "Leads may do nothing, to another Lead"
     );
@@ -133,6 +135,7 @@ fn without_permissions_only_personal_choices_show() {
             Unfriend,
             Ignore,
             Block,
+            ReportUser,
             CopyId
         ]
     );
@@ -486,6 +489,7 @@ fn invite_to_server_lists_where_one_may_invite_but_the_server_theyre_shown_in() 
             Unfriend,
             Ignore,
             Block,
+            ReportUser,
             Roles,
             ModView,
             ServerMute,
@@ -511,7 +515,7 @@ fn invite_to_server_lists_where_one_may_invite_but_the_server_theyre_shown_in() 
     assert_eq!(names(app.invite_servers("4")), ["Test", "Club"]);
     assert_eq!(
         app.person_choices("4"),
-        [Message, InviteToServer, Block, CopyId],
+        [Message, InviteToServer, Block, ReportUser, CopyId],
         "a friend's"
     );
 }
@@ -612,6 +616,7 @@ fn in_a_voice_channel_the_menu_adds_what_the_call_offers_in_discords_order() {
             Unfriend,
             Ignore,
             Block,
+            ReportUser,
             Roles,
             ModView,
             MoveTo,

@@ -888,7 +888,8 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::Ignore
         | MenuChoice::Unignore
         | MenuChoice::Block
-        | MenuChoice::Unblock => 1,
+        | MenuChoice::Unblock
+        | MenuChoice::ReportUser => 1,
         MenuChoice::Mute
         | MenuChoice::Unmute
         | MenuChoice::ChannelMute
@@ -1005,6 +1006,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         }
         C::ShowAllChannels | C::AddToChannelList => Icon::Eye,
         C::Block | C::Unblock => Icon::Ban,
+        C::ReportUser => Icon::Flag,
         C::Mute | C::ChannelMute | C::MuteServer => Icon::BellOff,
         C::Unmute | C::ChannelNotifications | C::UnmuteServer | C::ServerNotifications => {
             Icon::Bell
@@ -1085,6 +1087,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::Unignore => backcord_iced_kit::i18n::tr("Stop ignoring"),
         MenuChoice::Block => backcord_iced_kit::i18n::tr("Block"),
         MenuChoice::Unblock => backcord_iced_kit::i18n::tr("Unblock"),
+        MenuChoice::ReportUser => backcord_iced_kit::i18n::tr("Report User"),
         MenuChoice::Mute => backcord_iced_kit::i18n::tr("Mute"),
         MenuChoice::Unmute => backcord_iced_kit::i18n::tr("Unmute"),
         MenuChoice::CopyLink => backcord_iced_kit::i18n::tr("Copy link"),

@@ -2461,6 +2461,23 @@ Kick {}?	Espellere {}?
 {} can join again with a new invite. The reason goes in the server's audit log.	{} potrà rientrare con un nuovo invito. Il motivo finisce nel registro attività del server.
 Ban {}?	Bannare {}?
 {} can't join again until unbanned. The reason goes in the server's audit log.	{} non potrà rientrare finché non verrà sbannato. Il motivo finisce nel registro attività del server.
+Report Message	Segnala messaggio
+Report User	Segnala utente
+Report User Profile	Segnala profilo utente
+Couldn't open the report form.	Impossibile aprire il modulo di segnalazione.
+Choose an option to continue.	Scegli un'opzione per continuare.
+Choose at least one option.	Scegli almeno un'opzione.
+This report can't be sent from here.	Questa segnalazione non può essere inviata da qui.
+There was an error trying to submit this report. Please try again!	Si è verificato un errore durante l'invio della segnalazione. Riprova!
+By submitting this report you confirm that it is truthful and made in good faith. Please follow our Community Guidelines and do not submit false or duplicate reports.	Inviando questa segnalazione confermi che è veritiera e fatta in buona fede. Rispetta le Linee guida della community e non inviare segnalazioni false o duplicate.
+Submit Report	Invia segnalazione
+Sending…	Invio…
+REPORT CATEGORY	CATEGORIA DELLA SEGNALAZIONE
+MORE YOU CAN DO	ALTRO CHE PUOI FARE
+Block {}	Blocca {}
+Ignore {}	Ignora {}
+Blocked	Bloccato
+Ignored	Ignorato
 DELETE THEIR MESSAGES FROM	ELIMINA I SUOI MESSAGGI DI
 The last {} hours	Le ultime {} ore
 The last {} days	Gli ultimi {} giorni

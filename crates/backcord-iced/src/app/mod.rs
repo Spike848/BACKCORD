@@ -685,6 +685,10 @@ impl App {
                 let mut cx = crate::ctx::cx!(self);
                 crate::chat_export::update(event, &mut cx)
             }
+            Message::ReportDialog(event) => {
+                let mut cx = crate::ctx::cx!(self);
+                crate::report::update(event, &mut cx)
+            }
             Message::Shop(event) => {
                 let mut cx = crate::ctx::cx!(self);
                 crate::shop::update(event, &mut cx)

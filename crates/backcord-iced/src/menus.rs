@@ -208,6 +208,8 @@ pub enum MenuAct {
     CopyLink,
     CopyId,
     Delete,
+    /// Report Message: Discord's report dialog for the message.
+    ReportMessage,
     /// Delete without asking, as Shift and the hover bar's Delete do.
     DeleteNow,
     /// Message Logger: a deleted message kept in the chat goes from it.
@@ -696,6 +698,18 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             )
         });
     }
+    // After Delete Message, as in Discord's menu.
+    if state.may_report_message(&message.item) {
+        rows.push(MenuRow {
+            danger: true,
+            separated: !moderates && !(message.can_delete && writes),
+            ..row(
+                MenuAct::ReportMessage,
+                backcord_iced_kit::i18n::tr("Report Message"),
+                Icon::Flag,
+            )
+        });
+    }
     // Last, as Discord's client puts it.
     if link.is_some() {
         rows.push(MenuRow {
@@ -1099,6 +1113,10 @@ pub fn act(
         MenuAct::Delete => {
             app.client.dispatch(Action::RequestDelete(item));
             app.confirm_focus = true;
+            Task::batch([app.sync(), operation::focus(NOBODY)])
+        }
+        MenuAct::ReportMessage => {
+            app.client.dispatch(Action::AskReportMessage(item));
             Task::batch([app.sync(), operation::focus(NOBODY)])
         }
         MenuAct::DeleteNow => {

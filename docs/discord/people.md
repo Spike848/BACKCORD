@@ -208,6 +208,42 @@ of a top-level field.
 
 The window shows a change at once and puts it back if Discord refuses it.
 
+## Reports
+
+A message's menu (Report Message, in red, on other people's messages), a
+person's menu (Report User, in the member list, a DM, a call, a mention) and
+a profile's More menu (Report User Profile) open one dialog (`report.rs`, the
+layer `Report`, state in `application/reporting.rs`). It asks only what
+Discord's own menu says: `GET /reporting/menu/message` or `/user` (Reports
+V3) gives `root_node_id`, `success_node_id`, `fail_node_id` and `nodes`;
+each node's header, subheader and info, its children (the choices), its
+elements (checkboxes, a dropdown, a free text with its limit, a text, a link,
+a preview of the message or the user) and its button (next, submit, done,
+cancel). Nothing about the categories is written in BACKCORD.
+
+The submit is a `POST` to the menu's `postback_url`, only to
+`/reporting/message` or `/reporting/user` (the discord crate refuses any
+other path). Its body is `version`, `variant`, `name`, `language`,
+`breadcrumbs` (the node ids walked, the first included), `elements` (each
+answered element's name to an array of strings) and `channel_id` with
+`message_id`, or `reported_user_id`. Every field is from the menu response or
+from docs.discord.food and Discord's own client strings, which agree.
+
+After Discord takes it, the dialog shows the success node, and its
+block_users, ignore_users and delete_message elements as buttons: Block and
+Ignore (the same actions as the person's menu) and Delete Message (on one's
+own message only). A refusal shows the fail text and lets one try again.
+
+Not done, and why: mute_users, leave_guild, deauthorize_app and
+share_with_parents are not offered; free_text's `rows`, `pattern`,
+`require_all_options` and `default_selected` are ignored; a menu with a node
+or an element kind BACKCORD doesn't know shows what it can, and a report that
+needs one it can't answer says so instead of sending. No real Discord was
+asked: the dropdown and free text answers as one-element arrays, the
+breadcrumbs, and the `postback_url` form are read from the docs, and the
+fake (`testing/fake_discord.ts`, `GET /reporting/menu/…`, `/_control/reports`)
+only checks the body against what its own menu names.
+
 ## A DM's menu
 
 Right-clicking a DM offers, besides Profile and copying, these:
