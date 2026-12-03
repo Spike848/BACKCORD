@@ -18,6 +18,7 @@
 //! do.
 
 pub(crate) mod appearance;
+pub mod backup;
 pub mod keybinds;
 mod pages;
 mod theme_parts;
@@ -348,6 +349,9 @@ pub struct Settings {
     pub quick: Option<(usize, crate::widgets::Hsv, String)>,
     /// How the last theme import or export went, under the themes.
     pub theme_note: Option<String>,
+    /// Advanced's Settings Backup: how the last export or import went, and
+    /// a backup read, waiting for Apply.
+    pub backup: backup::State,
     /// Themes' sections whose More options are open, a bit each
     /// (`appearance::MORE_*`).
     pub more: u8,
@@ -500,6 +504,8 @@ pub enum Event {
     Restart,
     /// Advanced's Folders: one opened in the file manager.
     OpenFolder(Folder),
+    /// Advanced's Settings Backup.
+    Backup(backup::Event),
     /// Extra Features: a feature's settings' dialog opens, or closes.
     Extra(Option<pages::Extra>),
     /// Auto Voice Status's field: what's typed in it, an emoji's `:name:`
@@ -888,6 +894,7 @@ impl Settings {
             Event::Data(event) => self.data_event(event, cx),
             Event::Voice(event) => self.voice_event(event, cx),
             Event::Theme(event) => return self.theme_event(event, cx),
+            Event::Backup(event) => return self.backup_event(event, cx),
             Event::Record(target, on) => self.record(target, on),
             Event::Heard(heard) => self.heard(heard, cx),
             Event::Keybind(event) => self.keybind_event(event, cx),

@@ -1,6 +1,6 @@
 //! Advanced: starting at sign-in, the tray, more windows,
-//! the GPU for drawing and for streams, Developer Mode, and the pictures
-//! kept on disk.
+//! the GPU for drawing and for streams, Developer Mode, the pictures
+//! kept on disk, the folders and the settings' backup.
 
 use iced::{Element, widget::text};
 
@@ -80,6 +80,7 @@ impl<'a> Page<'a> {
             ),
             self.media_cache(),
             self.folders(),
+            crate::settings::backup::view(theme, &self.s.backup),
             text(backcord_iced_kit::i18n::tr("Icons from Solar by 480 Design (CC BY 4.0), many of them adapted, and from Lucide (ISC)."))
                 .size(12)
                 .color(theme.faint)

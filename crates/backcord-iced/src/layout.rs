@@ -1021,6 +1021,23 @@ pub fn store(root: &Path, key: &str, value: impl serde::Serialize) {
     writer().send(()).ok();
 }
 
+/// Takes `key` out of `layout.json`, so it reads as its default: written
+/// a second after the changes stop, as [`store`]'s.
+pub fn forget(root: &Path, key: &str) {
+    if let Some(keys) = pending()
+        .entry(root.to_owned())
+        .or_insert_with(|| Waiting {
+            layout: on_disk(root),
+            folder: root.is_dir(),
+        })
+        .layout
+        .as_object_mut()
+    {
+        keys.remove(key);
+    }
+    writer().send(()).ok();
+}
+
 /// The file as it is: nothing for a missing one, and one that isn't a
 /// layout set aside.
 fn on_disk(root: &Path) -> serde_json::Value {
