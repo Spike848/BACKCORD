@@ -324,7 +324,7 @@ impl<'a> View<'a> {
         let shown = match page.tab {
             IntegrationsTab::Webhooks => self.hooks(page, channels).view(),
             IntegrationsTab::Followed => self.followed(page, &channels),
-            IntegrationsTab::Apps => self.apps(page),
+            IntegrationsTab::Apps => self.apps(&core.server, page),
         };
         column![tabs, shown]
             .spacing(form::GAP)
@@ -408,7 +408,7 @@ impl<'a> View<'a> {
 
     /// Bots and Apps: each app added, with who added it and when, opening
     /// to its bot's permissions, its scopes and Remove App.
-    fn apps(self, page: &'a WebhooksPage) -> Element<'a, Message> {
+    fn apps(self, server: &str, page: &'a WebhooksPage) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let mut parts = column![form::title(
             theme,
@@ -425,7 +425,7 @@ impl<'a> View<'a> {
         };
         let mut list = column![].spacing(8);
         for app in apps {
-            list = list.push(self.app_card(page, app));
+            list = list.push(self.app_card(server, page, app));
         }
         parts
             .push(scroll_view(list).height(Length::Fill))
@@ -435,7 +435,12 @@ impl<'a> View<'a> {
 
     /// An app's card: its icon, name, and who added it when, opening on a
     /// press.
-    fn app_card(self, page: &'a WebhooksPage, app: &'a ServerApp) -> Element<'a, Message> {
+    fn app_card(
+        self,
+        server: &str,
+        page: &'a WebhooksPage,
+        app: &'a ServerApp,
+    ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let added = clock::date(app.added_ms / 1000)
             .map(|day| day.format("%b %-d, %Y").to_string())
@@ -502,6 +507,13 @@ impl<'a> View<'a> {
                     .push(form::heading(theme, backcord_iced_kit::i18n::tr("Scopes")))
                     .push(form::note(theme, app.scopes.join(", ")));
             }
+            if let Some(commands) = page
+                .commands
+                .as_deref()
+                .filter(|commands| commands.app == app.application)
+            {
+                body = body.push(self.command_section(server, commands));
+            }
             body = body.push(row![
                 Space::new().width(Length::Fill),
                 action(
@@ -525,12 +537,19 @@ impl<'a> View<'a> {
             .into()
     }
 
-    /// Delete Webhook's, Unfollow's or Remove App's question.
-    pub(super) fn webhook_dialog(self, page: &'a WebhooksPage) -> Option<Element<'a, Message>> {
+    /// Delete Webhook's, Unfollow's or Remove App's question, or Command
+    /// Permissions' dialogs.
+    pub(super) fn webhook_dialogs(
+        self,
+        core: &'a ServerSettings,
+        page: &'a WebhooksPage,
+    ) -> Vec<Element<'a, Message>> {
         if page.removing {
-            return self.remove_app_dialog(page);
+            return self.remove_app_dialog(page).into_iter().collect();
         }
-        self.hooks(page, vec![]).delete_dialog()
+        let mut dialogs = self.command_dialogs(&core.server, page);
+        dialogs.extend(self.hooks(page, vec![]).delete_dialog());
+        dialogs
     }
 
     /// Remove App's question, in Discord's words.

@@ -457,18 +457,41 @@ impl CommandIndex {
         if channel == Some(false) || (channel.is_none() && app_channel == Some(false)) {
             return false;
         }
-        if let Some(allowed) = own.and_then(|own| member_rule(own, guild, place)) {
-            return allowed;
-        }
-        if app.and_then(|app| member_rule(app, guild, place)) == Some(false) {
-            return false;
-        }
-        match &command.default_member_permissions {
-            None => true,
-            Some(needed) => needed
-                .parse::<u64>()
-                .is_ok_and(|needed| needed != 0 && place.permissions & needed == needed),
-        }
+        member_may_use(
+            own,
+            app,
+            command.default_member_permissions.as_deref(),
+            guild,
+            place.roles,
+            place.permissions,
+        )
+    }
+}
+
+/// Whether a member may use a command in a server, channels aside: the
+/// command's own override for them, its app's, which can only refuse,
+/// then `default_member_permissions` against what they hold. Command
+/// Permissions uses it to tell whether a change would lock this account
+/// out.
+pub fn member_may_use(
+    own: Option<&Permissions>,
+    app: Option<&Permissions>,
+    default_member_permissions: Option<&str>,
+    guild: &str,
+    roles: &[String],
+    held: u64,
+) -> bool {
+    if let Some(allowed) = own.and_then(|own| member_rule(own, guild, roles)) {
+        return allowed;
+    }
+    if app.and_then(|app| member_rule(app, guild, roles)) == Some(false) {
+        return false;
+    }
+    match default_member_permissions {
+        None => true,
+        Some(needed) => needed
+            .parse::<u64>()
+            .is_ok_and(|needed| needed != 0 && held & needed == needed),
     }
 }
 
@@ -485,12 +508,11 @@ fn channel_rule(permissions: &Permissions, guild: &str, place: &Place<'_>) -> Op
 /// What a command's or app's permissions say of this account: its own
 /// override, else any of its roles allowed, else any denied, else
 /// @everyone's.
-fn member_rule(permissions: &Permissions, guild: &str, place: &Place<'_>) -> Option<bool> {
+fn member_rule(permissions: &Permissions, guild: &str, roles: &[String]) -> Option<bool> {
     if let Some(user) = permissions.user {
         return Some(user);
     }
-    let mut roles = place
-        .roles
+    let mut roles = roles
         .iter()
         .filter_map(|role| permissions.roles.get(role).copied())
         .peekable();

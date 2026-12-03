@@ -118,8 +118,15 @@ dialog over the page, then the settings.
   announcement channel, its server and name over "Posting to #channel",
   with Unfollow, which asks first. Bots and Apps: a card for each app with
   its icon (asked for while the tab shows), name and who added it when,
-  opening to its granted permissions, scopes and Remove App, whose
-  question opens over the settings; Escape closes a question first.
+  opening to its granted permissions, scopes, Command Permissions (with
+  Manage Roles: the app's own row and a row per command, "Has Overrides"
+  on those with any, a search, a locked one dimmed with Discord's words why)
+  and Remove App, whose question opens over the settings. A row opens Modify
+  Command Permissions over the settings (Required Permissions, Role &
+  Member Overrides and Channel Overrides with Allow, Deny, Remove and the
+  Add pickers, Cancel and Save), the picker and Discord's refusal of a
+  save that would lock this account out over it; Escape closes the
+  topmost first (`webhooks.rs`, `command_permissions.rs`).
 - Member Applications (`applications.rs`): Pending, Approved and
   Rejected as buttons, each application a card with who applied and when,
   opening to the answers, Approve and Reject on a pending one, and

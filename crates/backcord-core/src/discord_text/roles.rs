@@ -373,7 +373,7 @@ fn role_body(role: &RoleChange) -> Value {
 }
 
 /// A member as Manage Members and Add Members list them.
-fn member(discord: &Discord, guild: &str, user: String) -> RoleMember {
+pub(super) fn member(discord: &Discord, guild: &str, user: String) -> RoleMember {
     RoleMember {
         name: discord.name(guild, &user).unwrap_or_else(|| user.clone()),
         username: discord.username(&user),

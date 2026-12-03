@@ -20,6 +20,7 @@ mod audit_log;
 mod automod;
 mod bans;
 mod boost;
+mod command_permissions;
 mod community;
 mod engagement;
 mod expressions;
@@ -47,6 +48,11 @@ pub use automod::{
 };
 pub use bans::{BANS_BATCH, BANS_PER_PAGE, BanInput, BansPage};
 pub use boost::BoostPage;
+pub use command_permissions::{
+    COMMAND_OVERRIDE_LIMIT, CommandContext, CommandEdit, CommandInput, CommandLock, CommandPerms,
+    DenyLock, OVERWRITE_CHANNEL, OVERWRITE_ROLE, OVERWRITE_USER, Picker, PickerRow, SelfDeny,
+    all_channels,
+};
 pub use community::{
     CommunityInput, CommunityPage, EnableForm, EnableTick, LOCALES, NEW_CHANNEL, OnboardingPage,
     PromptFlag, TEMPLATE_DESCRIPTION_LIMIT, TEMPLATE_NAME_LIMIT, TemplatePage, WelcomePage,

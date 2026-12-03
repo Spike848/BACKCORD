@@ -188,6 +188,11 @@ pub use server_settings::{
     WebhookDraft, WebhookInput, WebhooksPage, elevated_permissions, emoji_name, list_entries,
 };
 pub use server_settings::{
+    COMMAND_OVERRIDE_LIMIT, CommandContext, CommandEdit, CommandInput, CommandLock, CommandPerms,
+    DenyLock, OVERWRITE_CHANNEL, OVERWRITE_ROLE, OVERWRITE_USER, Picker, PickerRow, SelfDeny,
+    all_channels,
+};
+pub use server_settings::{
     CommunityInput, CommunityPage, EnableForm, EnableTick, LOCALES, NEW_CHANNEL, OnboardingPage,
     PromptFlag, TEMPLATE_DESCRIPTION_LIMIT, TEMPLATE_NAME_LIMIT, TemplatePage, WelcomePage,
 };
@@ -6506,6 +6511,11 @@ impl Application {
             Event::InvitesLoaded { server, result } => self.invites_loaded(server, result),
             Event::WebhooksLoaded { server, result } => self.webhooks_loaded(server, result),
             Event::ServerAppsLoaded { server, result } => self.server_apps_loaded(server, result),
+            Event::AppCommandsLoaded {
+                server,
+                app,
+                result,
+            } => self.app_commands_loaded(server, app, result),
             Event::ChannelInvitesLoaded { room, result } => {
                 self.channel_invites_loaded(&room, result);
             }
@@ -6563,7 +6573,9 @@ impl Application {
                 query,
                 members,
             } => {
-                if !self.overwrite_candidates(&server, &query, &members) {
+                if !self.overwrite_candidates(&server, &query, &members)
+                    && !self.command_candidates(&server, &query, &members)
+                {
                     self.role_candidates(server, query, members);
                 }
             }

@@ -601,6 +601,8 @@ pub fn parse_roles(roles: &Value) -> Vec<Role> {
 pub struct ServerApp {
     /// The integration's id, which Remove App deletes.
     pub id: String,
+    /// The application's id, which its commands' permissions are under.
+    pub application: String,
     pub name: String,
     /// Its icon's address.
     pub icon: Option<String>,
@@ -642,6 +644,7 @@ pub fn parse_apps(integrations: &Value, guild: &Value) -> Vec<ServerApp> {
                     .unwrap_or_default()
             });
             Some(ServerApp {
+                application: app.to_owned(),
                 added_ms: id
                     .parse::<u64>()
                     .map(|id| (id >> 22) + 1_420_070_400_000)
@@ -672,6 +675,116 @@ pub fn parse_apps(integrations: &Value, guild: &Value) -> Vec<ServerApp> {
         .collect();
     apps.sort_by_key(|app| app.id.parse::<u64>().unwrap_or_default());
     apps
+}
+
+/// One permission an app's command, or all of its app's, gives a role, a
+/// member or a channel in a server: Discord's application command
+/// permission. See Command Permissions in docs/discord/server-settings.md.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommandOverwrite {
+    /// The role, user or channel; the server's id for @everyone, and its
+    /// id less one for all channels.
+    pub id: String,
+    /// 1 for a role, 2 for a user, 3 for a channel.
+    pub kind: u8,
+    pub allowed: bool,
+}
+
+/// A command an app has in a server, as Command Permissions lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppCommand {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// 1 for a slash command, 2 for a user's, 3 for a message's.
+    pub kind: u8,
+    /// What members need to hold to use it unless overridden.
+    pub required: Option<u64>,
+}
+
+/// What Command Permissions shows of one app: its commands, who may use
+/// them where (by command id; the app's id is all of its commands'), and
+/// the server's roles to pick from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppCommands {
+    pub commands: Vec<AppCommand>,
+    pub overwrites: Vec<(String, Vec<CommandOverwrite>)>,
+    /// The server's roles, highest first, with their ids, names and
+    /// positions.
+    pub roles: Vec<(String, String, i64)>,
+}
+
+/// `GET /applications/{app}/guilds/{guild}/commands/permissions`'s
+/// entries, each `{id, permissions: [{id, type, permission}]}`.
+pub fn parse_command_permissions(list: &Value) -> Vec<(String, Vec<CommandOverwrite>)> {
+    list.as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|entry| {
+            let id = entry["id"].as_str()?.to_owned();
+            let overwrites = entry["permissions"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|overwrite| {
+                    Some(CommandOverwrite {
+                        id: overwrite["id"].as_str()?.to_owned(),
+                        kind: u8::try_from(overwrite["type"].as_u64()?).ok()?,
+                        allowed: overwrite["permission"].as_bool()?,
+                    })
+                })
+                .collect();
+            Some((id, overwrites))
+        })
+        .collect()
+}
+
+/// `app`'s commands in a server's index, in its order; a subcommand isn't
+/// a command of its own.
+pub fn parse_app_commands(
+    commands: &[std::sync::Arc<crate::commands::Command>],
+    app: &str,
+) -> Vec<AppCommand> {
+    commands
+        .iter()
+        .filter(|command| command.application_id == app)
+        .map(|command| AppCommand {
+            id: command.id.clone(),
+            name: command.name.clone(),
+            description: command.description.clone(),
+            kind: command.kind,
+            required: command
+                .default_member_permissions
+                .as_deref()
+                .and_then(|bits| bits.parse().ok()),
+        })
+        .collect()
+}
+
+/// A guild's roles for Command Permissions' picker: highest first,
+/// @everyone and the roles Discord manages for bots left out.
+pub fn parse_pickable_roles(guild: &Value) -> Vec<(String, String, i64)> {
+    let mut roles: Vec<(i64, String, String)> = guild["roles"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|role| role["id"] != guild["id"])
+        .filter_map(|role| {
+            Some((
+                role["position"].as_i64().unwrap_or_default(),
+                role["id"].as_str()?.to_owned(),
+                role["name"].as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+    roles.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    roles
+        .into_iter()
+        .map(|(position, id, name)| (id, name, position))
+        .collect()
 }
 
 #[cfg(test)]
@@ -840,5 +953,55 @@ mod tests {
         assert!(settings.progress_bar && settings.has("BANNER"));
         let update = parse_guild(&json!({"id": "1", "premium_tier": 1, "afk_timeout": 60}));
         assert_eq!((update.premium_tier, update.afk_timeout), (1, 60));
+    }
+    #[test]
+    fn command_permissions_are_read_as_discord_sends_them() {
+        let list = parse_command_permissions(&json!([
+            {"id": "7", "application_id": "7", "guild_id": "1", "permissions": [
+                {"id": "1", "type": 1, "permission": false},
+                {"id": "9", "type": 2, "permission": true},
+                {"id": "0", "type": 3, "permission": false},
+                {"id": "x", "type": 3},
+            ]},
+            {"permissions": []},
+        ]));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].0, "7");
+        assert_eq!(
+            list[0].1,
+            vec![
+                CommandOverwrite {
+                    id: "1".into(),
+                    kind: 1,
+                    allowed: false
+                },
+                CommandOverwrite {
+                    id: "9".into(),
+                    kind: 2,
+                    allowed: true
+                },
+                CommandOverwrite {
+                    id: "0".into(),
+                    kind: 3,
+                    allowed: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn roles_to_pick_leave_out_everyone_highest_first() {
+        let roles = parse_pickable_roles(&json!({"id": "1", "roles": [
+            {"id": "1", "name": "@everyone", "position": 0},
+            {"id": "5", "name": "Mods", "position": 2},
+            {"id": "6", "name": "Members", "position": 1},
+        ]}));
+        assert_eq!(
+            roles,
+            vec![
+                ("5".into(), "Mods".into(), 2),
+                ("6".into(), "Members".into(), 1)
+            ]
+        );
     }
 }

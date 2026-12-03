@@ -1,5 +1,7 @@
 //! Servers: channels, notifications, settings, roles, moderation and members.
 
+use backcord_discord::server_settings::CommandOverwrite;
+
 use super::*;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1556,6 +1558,74 @@ async fn lists_members_and_invites_as_discords_client_does() {
     );
     assert_eq!(apps[0].scopes, ["bot", "applications.commands"]);
     assert_eq!(apps[0].permissions, Some(0), "a bot without a role");
+    // Command Permissions: Status Bot's commands, none restricted yet, then
+    // /ping denied to @everyone and allowed to a role, and cleared again.
+    let app = apps[0].application.clone();
+    assert_eq!(app, "1400000000000000007");
+    let commands = discord.app_commands(guild, &app).await.unwrap();
+    let ping = commands
+        .commands
+        .iter()
+        .find(|command| command.name == "ping")
+        .expect("Status Bot's /ping")
+        .id
+        .clone();
+    assert!(commands.overwrites.is_empty());
+    assert!(
+        commands.roles.iter().all(|(id, ..)| id != guild),
+        "no @everyone"
+    );
+    let admin = commands
+        .commands
+        .iter()
+        .find(|command| command.name == "admin");
+    assert_eq!(admin.and_then(|command| command.required), Some(8));
+    let rules = vec![
+        CommandOverwrite {
+            id: guild.to_owned(),
+            kind: 1,
+            allowed: false,
+        },
+        CommandOverwrite {
+            id: fixture.general.clone(),
+            kind: 3,
+            allowed: false,
+        },
+    ];
+    discord
+        .set_command_permissions(guild, &app, &ping, &rules)
+        .await
+        .unwrap();
+    let set = discord.app_commands(guild, &app).await.unwrap();
+    assert_eq!(set.overwrites, [(ping.clone(), rules)]);
+    let bad = [CommandOverwrite {
+        id: "everyone".into(),
+        kind: 1,
+        allowed: true,
+    }];
+    assert!(
+        discord
+            .set_command_permissions(guild, &app, &ping, &bad)
+            .await
+            .is_err()
+    );
+    // The app's own entry holds all its commands'.
+    discord
+        .set_command_permissions(guild, &app, &app, &[])
+        .await
+        .unwrap();
+    discord
+        .set_command_permissions(guild, &app, &ping, &[])
+        .await
+        .unwrap();
+    assert!(
+        discord
+            .app_commands(guild, &app)
+            .await
+            .unwrap()
+            .overwrites
+            .is_empty()
+    );
     discord
         .remove_integration(guild, &apps[0].id)
         .await
