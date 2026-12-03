@@ -1977,8 +1977,24 @@ fn the_profile_shows_the_voice_channel_they_are_in_with_join_or_open() {
         )),
         "joins the Lounge"
     );
+    // Its chat and who is in it show without joining.
+    let messages: Vec<Message> = {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        ui.click("Preview voice channel without joining")
+            .expect("the preview link");
+        ui.into_messages().collect()
+    };
+    assert!(
+        messages.iter().any(|message| matches!(
+            message,
+            Message::Side(crate::sidebar::Event::OpenChat(room)) if room == lounge
+        )),
+        "opens the Lounge's chat"
+    );
     // Inside the call already, it opens it.
     change(&mut app, |state| state.voice.room = Some(lounge.into()));
+    assert!(!shows(&app, "Preview voice channel without joining"));
     assert!(shows(&app, "Open Voice"));
     assert!(!shows(&app, "Join Voice"));
 }
