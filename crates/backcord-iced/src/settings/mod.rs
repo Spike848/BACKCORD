@@ -30,13 +30,12 @@ pub mod updates;
 pub use pages::ClipsEvent;
 #[cfg(test)]
 pub use pages::DataEvent;
+#[cfg(test)]
 pub use pages::Extra;
 #[cfg(test)]
 pub(crate) use pages::Pref;
 #[cfg(test)]
 pub use pages::PrivacyEvent;
-#[cfg(test)]
-pub use pages::QuestifyChange;
 #[cfg(test)]
 pub use pages::SecurityEvent;
 pub use pages::message_size;

@@ -63,7 +63,6 @@ mod overwrites;
 mod own_profile;
 mod ownership;
 mod people;
-mod quests;
 mod reaction_notices;
 mod render;
 mod roles;
@@ -218,8 +217,6 @@ pub(crate) struct Chat {
     voice_message: Option<crate::voice_message::Player>,
     /// Auto-bump, while the account is linked.
     _auto_bump: auto_bump::Task,
-    /// The quests' heartbeats, once Discord connected.
-    quests: quests::Quests,
 }
 
 impl Drop for Chat {
@@ -269,7 +266,6 @@ impl Chat {
             video_sound: (1.0, false),
             voice_message: None,
             _auto_bump: auto_bump,
-            quests: quests::Quests::default(),
         }))
     }
 
@@ -300,21 +296,6 @@ impl Chat {
                 speakers,
             } => {
                 self.play_video(room, item, index, (width, height), speakers, events);
-                return;
-            }
-            Command::Discord(DiscordCommand::Quests(crate::quests::QuestAsk::PlayVideo {
-                quest,
-                url,
-                width,
-                height,
-                speakers,
-            })) => {
-                let video = self.new_video(crate::quests::VIDEO_ROOM.to_owned(), quest, 0);
-                self.start_video(video, url, None, (width, height), speakers, events);
-                return;
-            }
-            Command::Discord(DiscordCommand::Quests(ask)) => {
-                self.quests.command(ask, &self.discord, events);
                 return;
             }
             Command::Video(VideoCommand::Stop) => {
@@ -493,25 +474,8 @@ impl Chat {
         speakers: Option<String>,
         events: &UnboundedSender<Event>,
     ) {
-        let mut video = self.new_video(room, item, index);
-        let found = self
-            .channels
-            .shown_mut(&video.room)
-            .and_then(|channel| channel.attachment(&video.item, index))
-            .and_then(|attachment| Some((attachment.video_url.clone()?, attachment.size)));
-        let Some((url, size)) = found else {
-            video.loading = false;
-            video.error = Some("This video is no longer available.".into());
-            let _ = events.send(Event::Video(Some(video)));
-            return;
-        };
-        self.start_video(video, url, size, frame, speakers, events);
-    }
-
-    /// A video about to play, at the last one's volume.
-    fn new_video(&mut self, room: String, item: String, index: usize) -> Video {
         self.video = None;
-        Video {
+        let mut video = Video {
             room,
             item,
             index,
@@ -526,19 +490,18 @@ impl Chat {
             volume: self.video_sound.0,
             speed: 1.0,
             error: None,
-        }
-    }
-
-    /// Downloads the video at `url` (`size` bytes, when known) as it plays.
-    fn start_video(
-        &mut self,
-        mut video: Video,
-        url: String,
-        size: Option<u64>,
-        frame: (u32, u32),
-        speakers: Option<String>,
-        events: &UnboundedSender<Event>,
-    ) {
+        };
+        let found = self
+            .channels
+            .shown_mut(&video.room)
+            .and_then(|channel| channel.attachment(&video.item, index))
+            .and_then(|attachment| Some((attachment.video_url.clone()?, attachment.size)));
+        let Some((url, size)) = found else {
+            video.loading = false;
+            video.error = Some("This video is no longer available.".into());
+            let _ = events.send(Event::Video(Some(video)));
+            return;
+        };
         let directory = backcord_discord::cache::videos()
             .unwrap_or_else(|| std::env::temp_dir().join("backcord-videos"));
         let discord = self.discord.clone();
@@ -597,9 +560,6 @@ impl Chat {
                     && let Some(channel) = &mut self.channels.open
                 {
                     channel.refresh(&self.discord, &self.done);
-                }
-                if online && !self.online {
-                    self.quests.start(&self.discord, events);
                 }
                 self.online = online;
                 // A thread a message leads to shows its new count on the link.

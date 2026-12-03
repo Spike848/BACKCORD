@@ -87,7 +87,6 @@ pub use backcord_discord::platforms;
 pub mod pitch;
 pub mod playback;
 pub mod push_to_talk;
-pub mod quests;
 #[cfg(feature = "discord")]
 pub mod recorder;
 pub mod relationship_alerts;

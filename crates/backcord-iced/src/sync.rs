@@ -133,8 +133,7 @@ impl App {
     /// again, keeping each that comes out the same.
     pub(crate) fn make_lists(&mut self) {
         let state = self.client.state();
-        let mut rail = rail(state, &self.layout.open_folders);
-        crate::questify::rail_tile(&mut rail, state, &self.layout.prefs);
+        let rail = rail(state, &self.layout.open_folders);
         if self.rail.items != rail {
             self.rail.items = rail;
         }
@@ -329,8 +328,7 @@ impl App {
         }
         // The lists and the header change with the rooms and servers, not
         // with each message or presence: they're made again only then.
-        let key =
-            lists_key(state, &self.theme.id) ^ crate::questify::rail_key(state, &self.layout.prefs);
+        let key = lists_key(state, &self.theme.id);
         if self.lists_shown != Some(key) {
             self.lists_shown = Some(key);
             self.make_lists();

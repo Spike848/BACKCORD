@@ -308,7 +308,6 @@ impl App {
         backcord_core::extras::set_split_long(layout.prefs.split_long_messages.unwrap_or(true));
         backcord_core::extras::set_log_own(layout.prefs.message_logger_own.unwrap_or(true));
         crate::settings::relationship_notifier(&layout.prefs);
-        crate::questify::start(&mut client, &layout.prefs);
         crate::settings::fake_nitro(&layout.prefs);
         backcord_core::extras::set_keep_nickname(layout.prefs.keep_nickname.unwrap_or(false));
         backcord_core::room::set_on(layout.prefs.room_mode.unwrap_or(false));
@@ -528,7 +527,6 @@ impl App {
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),
             Message::Members(event) => crate::members::update(self, event),
             Message::Rail(event) => crate::rail::update(self, event),
-            Message::Questify(event) => crate::questify::update(self, event),
             Message::Side(event) => crate::sidebar::update(self, event),
             Message::Arrange(event) => crate::arrange::update(self, event),
             Message::Account(event) => crate::account::update(self, event),
@@ -688,7 +686,10 @@ impl App {
                 let mut cx = crate::ctx::cx!(self);
                 crate::shop::update(event, &mut cx)
             }
-            Message::Frames(clip_time) => crate::call::stage::frames_found(self, clip_time),
+            Message::Frames(clip_time) => {
+                crate::call::stage::frames_found(self, clip_time);
+                Task::none()
+            }
             Message::Call(event) => crate::call::update(self, event),
             Message::Clips(event) => crate::clips::update(self, event),
             Message::Overlay(event) => crate::overlay::update(self, event),

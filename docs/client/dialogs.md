@@ -107,15 +107,6 @@ Escape closes it.
   dropdown worded by the core, Upload Image for the cover; and questions
   before deleting, cancelling, ending one somewhere else and saving a
   whole series. Escape closes it.
-- The Quests page, from the rail's Quests (`server_dialogs/quests.rs`;
-  see [Quests](../discord/quests.md)): All Quests and Claimed Quests, the
-  sort and filters as buttons, a card per quest with its art, tile,
-  reward, what to do, the end date and the progress bar, Accept Quest,
-  Watch video (the video on the card, at 640 by 360, with Play or Pause,
-  Resume where you left off and Stop, and no skipping or speed), Claim
-  Reward, Open the captcha, Details, Hide This; "Quest Accepted" and "Your
-  Reward Code!" with Copy over the list. Escape closes it, and stops and
-  reports the video.
 - Join a Server, from Create Your Server or a clicked invite link: the
   field (Join's alone; Enter finds the invite), the server once found
   with its icon and who is online, how joining goes (looking up, joining,

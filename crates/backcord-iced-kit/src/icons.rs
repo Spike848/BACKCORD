@@ -111,9 +111,6 @@ pub enum Icon {
     Filter,
     /// Discord's Camera, Save Screenshot's button.
     Camera,
-    /// Discord's Quests, the rail's Quests, and its Orbs, a reward's.
-    Quests,
-    Orbs,
     Users,
     X,
     Scissors,
@@ -454,8 +451,6 @@ impl Icon {
             Icon::BookmarkFilled => include_str!("../icons/discord/bookmark-filled.svg"),
             Icon::Filter => include_str!("../icons/discord/filter.svg"),
             Icon::Camera => include_str!("../icons/discord/camera.svg"),
-            Icon::Quests => include_str!("../icons/discord/quests.svg"),
-            Icon::Orbs => include_str!("../icons/discord/orbs.svg"),
             Icon::Users => icon!("users.svg"),
             Icon::X => icon!("x.svg"),
             Icon::Scissors | Icon::Clips => icon!("scissors.svg"),
