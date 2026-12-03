@@ -97,6 +97,7 @@ cifrata.
 - **Registro messaggi completo**: tiene i messaggi cancellati e modificati di tutti i canali anche dopo il riavvio (cifrati), salva su disco le immagini cancellate, ha una finestra per cercarli e sfogliarli, esclusioni per bot, utenti, canali e server, e avvisa dei ghost ping.
 - **Traduci messaggi**: "Traduci" nel menu del messaggio con il servizio che scegli tu (LibreTranslate, DeepL o Google con la tua chiave); a scelta traduce anche quello che scrivi prima dell'invio. Finché non scegli un servizio non viene mandato niente a nessuno.
 - **Pulsanti fiammeggianti**: i pulsanti della chiamata e del tuo account in basso a sinistra sono crepati e consumati e ardono di un fuoco in pixel art animato a 60 fotogrammi al secondo, più alto sotto il puntatore; microfono silenziato, cuffie disattivate e camera accesa restano riconoscibili dal colore. Si spengono in Temi → Bagliore e movimento e restano ferme con animazioni ridotte, Modalità gioco o finestra non in primo piano; con la finestra in primo piano ardono di continuo, e in chiamata accanto al pulsante della riduzione rumore brucia in loop Backy, la nostra mascotte, col suo ciclo d'animazione completo.
+- **Icone e testi al neon**: in basso a sinistra la scritta "Vocale connessa" con la sua icona e tutte le icone del pannello, e nella vista della chiamata le icone della barra dei controlli e il pulsante rosso per riagganciare, hanno un bagliore neon morbido e fermo del loro stesso colore. Si regola in Temi → Bagliore e movimento, con l'intensità.
 
 ## Novità della 1.7.6
 
