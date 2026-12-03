@@ -275,6 +275,13 @@ impl Quest {
         })
     }
 
+    /// A quest from its config alone, as `GET /quests/{id}` answers: an
+    /// excluded quest, which has no user status.
+    pub fn from_config(config: &Value) -> Option<Self> {
+        let id = config["id"].as_str()?;
+        Self::parse(&serde_json::json!({"id": id, "config": config}))
+    }
+
     pub fn accepted(&self) -> bool {
         self.status
             .as_ref()
@@ -403,6 +410,9 @@ pub struct QuestList {
     /// Whether Discord takes this client's heartbeats for a game played or
     /// streamed: only its desktop app's.
     pub heartbeats: bool,
+    /// The quests this account can't take part in (`excluded_quests`), by
+    /// their ids.
+    pub excluded: Vec<String>,
 }
 
 impl QuestList {
@@ -417,6 +427,12 @@ impl QuestList {
                 .collect(),
             blocked_until_ms: iso(&answer["quest_enrollment_blocked_until"]),
             heartbeats: false,
+            excluded: answer["excluded_quests"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|quest| quest["id"].as_str().map(str::to_owned))
+                .collect(),
         }
     }
 }
@@ -557,6 +573,9 @@ pub enum QuestAsk {
     Code(String),
     /// Hide This: off the Quest bar.
     Hide(String),
+    /// The configs of excluded quests, by their ids (`GET /quests/{id}`),
+    /// for Questify's new excluded quests.
+    Excluded(Vec<String>),
     /// How far a video quest's video was watched, in whole seconds.
     VideoProgress { quest: String, timestamp: u64 },
     /// Play a video quest's video, drawn this large.
@@ -617,6 +636,8 @@ pub enum QuestAnswer {
     },
     /// Until when this account can't accept quests.
     Blocked(Option<u64>),
+    /// The excluded quests whose configs Discord gave.
+    Excluded(Vec<Quest>),
 }
 
 /// How a video quest's video counts as watched: only what really played,

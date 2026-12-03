@@ -63,6 +63,7 @@ mod oauth;
 mod permissions_viewer;
 mod picks;
 mod place_search;
+mod questify;
 mod quests;
 mod shop;
 mod view_as;
@@ -150,6 +151,10 @@ pub use polls::{
 pub use profile_editor::{
     BIO_LIMIT, NAME_LIMIT, NotAColour, PRONOUNS_LIMIT, PictureEdit, ProfileEditor, ProfileText,
     parse_colour,
+};
+pub use questify::{
+    QuestGroup, Questify, REWARD_KINDS, Subsort, TASK_KINDS, TOLD_COMPLETED, TOLD_EXCLUDED,
+    TOLD_NEW,
 };
 pub use quests::{QuestBeat, QuestBusy, QuestFilter, QuestInput, QuestSort, QuestTab, QuestsPage};
 pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};

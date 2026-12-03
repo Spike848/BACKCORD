@@ -214,3 +214,290 @@ fn a_video_quest_tells_only_what_played() {
     assert!(asked(&effects).is_empty());
     assert!(app.state.quests.video.is_none());
 }
+
+/// A quest for Questify's tests: its id, when it ends, and its status.
+fn questify_quest(
+    id: &str,
+    starts: &str,
+    ends: &str,
+    status: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "config": {
+            "starts_at": starts, "expires_at": ends,
+            "messages": {"quest_name": format!("Game {id} Quest"), "game_title": "Game"},
+            "task_config_v2": {"join_operator": "or", "tasks": {
+                "WATCH_VIDEO": {"type": "WATCH_VIDEO", "target": 30}
+            }},
+            "rewards_config": {"rewards": [{"type": 4, "orb_quantity": 700, "messages": {"name": "Orbs"}}], "platforms": [0]}
+        },
+        "user_status": status
+    })
+}
+
+fn questify_list(quests: Vec<serde_json::Value>, excluded: &[&str]) -> QuestList {
+    let excluded: Vec<serde_json::Value> = excluded
+        .iter()
+        .map(|id| serde_json::json!({"id": id, "replacement_id": null}))
+        .collect();
+    QuestList::parse(&serde_json::json!({"quests": quests, "excluded_quests": excluded}))
+}
+
+fn notices(effects: &[Effect]) -> Vec<(chat::OwnNotice, String)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Notify(alert) => alert.notice.map(|notice| (notice, alert.body.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn with_questify(app: &mut Application, questify: crate::application::Questify) -> Vec<Effect> {
+    input(app, QuestInput::Questify(Some(Box::new(questify))))
+}
+
+const LONG_AGO: &str = "2026-01-01T00:00:00+00:00";
+const LATER: &str = "2999-01-01T00:00:00+00:00";
+const SOONER: &str = "2998-01-01T00:00:00+00:00";
+const ENDED: &str = "2026-02-01T00:00:00+00:00";
+
+#[test]
+fn questify_sorts_by_status_groups_hides_and_counts() {
+    use crate::application::{QuestGroup, Questify};
+    let mut app = discord_server();
+    with_questify(&mut app, Questify::default());
+    input(&mut app, QuestInput::Open);
+    let done =
+        serde_json::json!({"quest_id": "done", "enrolled_at": LONG_AGO, "completed_at": LONG_AGO});
+    let claimed = serde_json::json!({"quest_id": "claimed", "enrolled_at": LONG_AGO,
+        "completed_at": LONG_AGO, "claimed_at": "2026-03-01T00:00:00+00:00"});
+    app.apply(Event::Quests(QuestAnswer::List(Ok(questify_list(
+        vec![
+            questify_quest("claimed", LONG_AGO, LATER, claimed),
+            questify_quest("expired", LONG_AGO, ENDED, serde_json::Value::Null),
+            questify_quest("done", LONG_AGO, LATER, done),
+            questify_quest(
+                "late",
+                "2026-01-05T00:00:00+00:00",
+                LATER,
+                serde_json::Value::Null,
+            ),
+            questify_quest(
+                "soon",
+                "2026-01-04T00:00:00+00:00",
+                SOONER,
+                serde_json::Value::Null,
+            ),
+            questify_quest("ignored", LONG_AGO, LATER, serde_json::Value::Null),
+        ],
+        &[],
+    )))));
+    let now = crate::clock::now_ms();
+    let ids = |app: &Application| {
+        app.state
+            .quests
+            .shown(now)
+            .iter()
+            .map(|quest| quest.id.clone())
+            .collect::<Vec<_>>()
+    };
+    // Discord's order without Questify's sort; then by group, those still to
+    // do before the completed, each group by its subsort.
+    assert_eq!(ids(&app), ["done", "late", "soon", "ignored"]);
+    input(&mut app, QuestInput::Sort(QuestSort::Questify));
+    assert_eq!(
+        ids(&app),
+        ["soon", "late", "ignored", "done", "claimed", "expired"]
+    );
+    assert_eq!(app.state.quests.unclaimed(now), 4);
+
+    // Ignored on this device, a group of its own; hidden groups go.
+    let questify = Questify {
+        ignored: vec!["ignored".into(), "expired".into()],
+        order: [
+            QuestGroup::Ignored,
+            QuestGroup::Unclaimed,
+            QuestGroup::Expired,
+            QuestGroup::Claimed,
+        ],
+        hidden: vec![QuestGroup::Claimed],
+        ..Questify::default()
+    };
+    with_questify(&mut app, questify.clone());
+    assert_eq!(ids(&app), ["ignored", "soon", "late", "done", "expired"]);
+    assert_eq!(
+        app.state.quests.unclaimed(now),
+        3,
+        "the ignored don't count"
+    );
+    input(&mut app, QuestInput::Sort(QuestSort::Suggested));
+    assert_eq!(ids(&app), ["done", "late", "soon", "ignored"]);
+
+    // Orbs left out of what counts.
+    with_questify(
+        &mut app,
+        Questify {
+            skipped_rewards: 1,
+            ..questify
+        },
+    );
+    assert_eq!(app.state.quests.unclaimed(now), 0);
+
+    // Opened again without remembering: Questify's sort.
+    with_questify(
+        &mut app,
+        Questify {
+            remember_sort: false,
+            ..Questify::default()
+        },
+    );
+    input(&mut app, QuestInput::Close);
+    input(&mut app, QuestInput::Open);
+    assert_eq!(app.state.quests.sort, QuestSort::Questify);
+
+    // Off: no count, and Questify's sort goes.
+    input(&mut app, QuestInput::Questify(None));
+    assert_eq!(app.state.quests.unclaimed(now), 0);
+    assert_eq!(app.state.quests.sort, QuestSort::Suggested);
+}
+
+#[test]
+fn questify_tells_of_new_quests_and_a_quest_completed() {
+    use crate::application::{Questify, TOLD_EXCLUDED};
+    let mut app = discord_server();
+    let mut questify = Questify::default();
+    questify.told[TOLD_EXCLUDED] = true;
+    with_questify(&mut app, questify);
+    let first = || {
+        questify_quest(
+            "1",
+            LONG_AGO,
+            LATER,
+            serde_json::json!({"quest_id": "1", "enrolled_at": LONG_AGO}),
+        )
+    };
+    let effects = app.apply(Event::Quests(QuestAnswer::List(Ok(questify_list(
+        vec![first()],
+        &["9"],
+    )))));
+    assert!(
+        notices(&effects).is_empty(),
+        "nothing is new at the first reading"
+    );
+
+    // Read again (Questify's fetch interval): a new quest, and a new
+    // excluded one, whose config is read first.
+    assert_eq!(
+        asked(&input(&mut app, QuestInput::Refresh)),
+        [&QuestAsk::Load]
+    );
+    let effects = app.apply(Event::Quests(QuestAnswer::List(Ok(questify_list(
+        vec![
+            first(),
+            questify_quest("2", LONG_AGO, LATER, serde_json::Value::Null),
+        ],
+        &["9", "8"],
+    )))));
+    assert_eq!(
+        notices(&effects),
+        [(
+            chat::OwnNotice::NewQuests,
+            "The GAME 2 Quest is now available.".to_owned()
+        )]
+    );
+    assert_eq!(asked(&effects), [&QuestAsk::Excluded(vec!["8".into()])]);
+    let excluded = crate::quests::Quest::from_config(
+        &questify_quest("8", LONG_AGO, LATER, serde_json::Value::Null)["config"]
+            .as_object()
+            .map(|config| {
+                let mut config = config.clone();
+                config.insert("id".into(), "8".into());
+                serde_json::Value::Object(config)
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    let effects = app.apply(Event::Quests(QuestAnswer::Excluded(vec![excluded])));
+    assert_eq!(
+        notices(&effects),
+        [(
+            chat::OwnNotice::NewExcludedQuests,
+            "The excluded GAME 8 Quest was detected. ID: 8".to_owned()
+        )]
+    );
+
+    // Completed: told once.
+    let completed = || QuestStatus {
+        enrolled_ms: Some(1),
+        completed_ms: Some(2),
+        ..QuestStatus::default()
+    };
+    let effects = app.apply(Event::Quests(QuestAnswer::Status {
+        quest: "1".into(),
+        status: completed(),
+    }));
+    assert_eq!(
+        notices(&effects),
+        [(
+            chat::OwnNotice::QuestCompleted,
+            "The GAME 1 Quest has completed.".to_owned()
+        )]
+    );
+    let effects = app.apply(Event::Quests(QuestAnswer::Status {
+        quest: "1".into(),
+        status: completed(),
+    }));
+    assert!(notices(&effects).is_empty());
+}
+
+#[test]
+fn questify_auto_enrolls_one_quest_at_a_time_until_refused() {
+    use crate::application::Questify;
+    let mut app = discord_server();
+    let list = || {
+        questify_list(
+            vec![
+                questify_quest("1", LONG_AGO, LATER, serde_json::Value::Null),
+                questify_quest("2", LONG_AGO, LATER, serde_json::Value::Null),
+                questify_quest("3", LONG_AGO, LATER, serde_json::Value::Null),
+                questify_quest("ended", LONG_AGO, ENDED, serde_json::Value::Null),
+            ],
+            &[],
+        )
+    };
+    // Off unless turned on.
+    with_questify(&mut app, Questify::default());
+    let effects = app.apply(Event::Quests(QuestAnswer::List(Ok(list()))));
+    assert!(asked(&effects).is_empty());
+
+    let effects = with_questify(
+        &mut app,
+        Questify {
+            auto_enroll: true,
+            ignored: vec!["2".into()],
+            ..Questify::default()
+        },
+    );
+    assert_eq!(asked(&effects), [&QuestAsk::Enroll("1".into())]);
+    let effects = app.apply(Event::Quests(QuestAnswer::Enrolled {
+        quest: "1".into(),
+        result: Ok(QuestStatus {
+            enrolled_ms: Some(1),
+            ..QuestStatus::default()
+        }),
+    }));
+    assert_eq!(app.state.quests.accepted, None, "no Quest Accepted for it");
+    assert_eq!(
+        asked(&effects),
+        [&QuestAsk::Enroll("3".into())],
+        "the ignored is left"
+    );
+    let effects = app.apply(Event::Quests(QuestAnswer::Enrolled {
+        quest: "3".into(),
+        result: Err("Too many".into()),
+    }));
+    assert!(asked(&effects).is_empty());
+    assert!(app.state.quests.auto_enroll.stopped);
+}

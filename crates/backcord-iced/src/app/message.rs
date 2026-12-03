@@ -58,6 +58,8 @@ pub enum Message {
     Members(crate::members::Event),
     /// The server rail, the sidebar, the account's card.
     Rail(crate::rail::Event),
+    /// Questify's Quests button and its menus (`questify.rs`).
+    Questify(crate::questify::Event),
     Side(crate::sidebar::Event),
     /// A channel or category dragged in the sidebar.
     Arrange(crate::arrange::Event),

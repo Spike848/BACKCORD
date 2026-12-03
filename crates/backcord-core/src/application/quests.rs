@@ -32,6 +32,9 @@ pub enum QuestSort {
     MostRecent,
     /// Those that end soonest first.
     ExpiringSoon,
+    /// Questify's: by status group, each group by its subsort
+    /// ([`super::Questify`]).
+    Questify,
 }
 
 /// A filter of Phoenix's: by Quest Type or by Reward.
@@ -45,7 +48,7 @@ pub enum QuestFilter {
 }
 
 impl QuestFilter {
-    fn keeps(self, quest: &crate::quests::Quest) -> bool {
+    pub(super) fn keeps(self, quest: &crate::quests::Quest) -> bool {
         let task =
             |wanted: fn(&TaskKind) -> bool| quest.tasks.iter().any(|task| wanted(&task.kind));
         let reward = |wanted: &[RewardKind]| {
@@ -108,11 +111,23 @@ pub struct QuestsPage {
     pub video: Option<(String, VideoWatch)>,
     /// The last heartbeat, by quest, while its game runs here.
     pub beats: HashMap<String, QuestBeat>,
+    /// Questify's settings, while it's on (`application/questify.rs`).
+    pub questify: Option<super::Questify>,
+    /// The quests whose completion Questify told of.
+    pub told_completed: std::collections::HashSet<String>,
+    /// Questify's auto-enroll.
+    pub auto_enroll: super::questify::AutoEnroll,
 }
 
 impl QuestsPage {
     /// The quests the open tab lists, filtered and sorted.
     pub fn shown(&self, now: u64) -> Vec<&crate::quests::Quest> {
+        let questify = self.questify();
+        if let Some(questify) = questify
+            && self.sort == QuestSort::Questify
+        {
+            return self.questify_shown(questify, now);
+        }
         let Some(list) = &self.list.value else {
             return Vec::new();
         };
@@ -129,12 +144,14 @@ impl QuestsPage {
                         .is_some_and(crate::quests::QuestStatus::hidden)
             })
             .filter(|quest| !quest.expired(now) || quest.completed())
+            // Questify's hidden groups go whatever the sort.
+            .filter(|quest| questify.is_none_or(|questify| !questify.hides(quest, now)))
             .filter(|quest| {
                 self.filters.is_empty() || self.filters.iter().any(|filter| filter.keeps(quest))
             })
             .collect();
         match self.sort {
-            QuestSort::Suggested => {}
+            QuestSort::Suggested | QuestSort::Questify => {}
             QuestSort::MostRecent => {
                 shown.sort_by_key(|quest| std::cmp::Reverse(quest.starts_ms.unwrap_or(0)));
             }
@@ -204,6 +221,11 @@ impl QuestsPage {
 pub enum QuestInput {
     /// The rail's Quests: the page opens, and the quests are read again.
     Open,
+    /// Questify's settings, or none while it's off.
+    Questify(Option<Box<super::Questify>>),
+    /// Questify's fetch interval: the quests read again, the page open or
+    /// not.
+    Refresh,
     Close,
     Tab(QuestTab),
     Sort(QuestSort),
@@ -252,11 +274,30 @@ impl Application {
             QuestInput::Open => {
                 page.open = true;
                 page.details = None;
+                if let Some((sort, filters)) = page
+                    .questify()
+                    .map(|questify| (questify.remember_sort, questify.remember_filters))
+                {
+                    if !sort {
+                        page.sort = QuestSort::Questify;
+                    }
+                    if !filters {
+                        page.filters.clear();
+                    }
+                }
                 if preview {
                     page.list.value.get_or_insert_with(QuestList::default);
                     return vec![];
                 }
                 if page.list.start() {
+                    return ask(QuestAsk::Load);
+                }
+            }
+            QuestInput::Questify(questify) => {
+                return self.questify_set(questify.map(|questify| *questify));
+            }
+            QuestInput::Refresh => {
+                if !preview && page.questify().is_some() && page.list.start() {
                     return ask(QuestAsk::Load);
                 }
             }
@@ -489,6 +530,17 @@ impl Application {
         let page = &mut self.state.quests;
         match answer {
             QuestAnswer::List(result) => {
+                // What Questify compares the new reading with.
+                let before = page.list.value.as_ref().map(|list| {
+                    (
+                        list.quests
+                            .iter()
+                            .map(|quest| (quest.id.clone(), quest.completed()))
+                            .collect(),
+                        list.excluded.clone(),
+                    )
+                });
+                let read = result.is_ok();
                 // The heartbeats' own reading, as Discord connects, fills
                 // the page too.
                 page.list.finish(result);
@@ -498,26 +550,45 @@ impl Application {
                             || list.quests.iter().all(|found| found.id != *quest)
                     });
                 }
+                if read {
+                    return self.questify_listed(before);
+                }
             }
             QuestAnswer::Claimed(result) => page.claimed.finish(result),
             QuestAnswer::Status { quest, status } => {
+                let mut was_completed = true;
                 if let Some(found) = page.quest_mut(&quest) {
+                    was_completed = found.completed();
                     found.status = Some(status);
                 }
+                return self.questify_status(&quest, was_completed);
             }
             QuestAnswer::Enrolled { quest, result } => {
                 page.busy.remove(&quest);
+                // Questify's auto-enroll accepts it without "Quest Accepted",
+                // and stops at a refusal.
+                let auto = page.auto_enroll.current.as_deref() == Some(quest.as_str());
+                if auto {
+                    page.auto_enroll.current = None;
+                }
                 match result {
                     Ok(status) => {
                         if let Some(found) = page.quest_mut(&quest) {
                             found.status = Some(status);
                         }
-                        page.accepted = Some(quest);
+                        if !auto {
+                            page.accepted = Some(quest);
+                        }
                     }
                     Err(error) => {
+                        if auto {
+                            tracing::warn!(quest, error, "Questify's auto-enroll stopped");
+                            page.auto_enroll.stopped = true;
+                        }
                         page.errors.insert(quest, error);
                     }
                 }
+                return self.questify_enroll();
             }
             QuestAnswer::Captcha { quest, url } => {
                 page.busy.insert(quest, QuestBusy::Captcha(url.clone()));
@@ -596,6 +667,7 @@ impl Application {
                     list.blocked_until_ms = until;
                 }
             }
+            QuestAnswer::Excluded(quests) => return self.questify_excluded(quests),
         }
         vec![]
     }

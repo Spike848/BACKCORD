@@ -90,12 +90,62 @@ driver); `application/quests.rs` (the page's state); the window's
   WATCH_VIDEO_ON_MOBILE, achievements) says to do it in Discord: BACKCORD
   has no Activity runner, and console quests' `/console/start` is left out.
 
+## Questify
+
+Equicord's Questify (by Etorix, GPL-3.0-or-later), ported as an entry of
+Extra Features, on by default; its texts are Questify's, adapted. Code:
+`application/questify.rs` (groups, counts, sorting, notifications and
+auto-enroll), the window's `questify.rs` and `settings/pages/questify.rs`.
+
+- **Quest button.** The rail's Quests tile, shown Always, while there are
+  Unclaimed quests, or Never; Pill (the unread marker), Badge (the count, in
+  its own colour), Both or None. A quest counts while it's unclaimed, not
+  ignored, not expired unless completed, and of a task and reward kind
+  Quest Relevancy keeps. Left, middle and right click each open the page,
+  open the menu (Mark All Ignored, Reset Ignored List, Fetch Quests), open
+  Questify's settings, or do nothing.
+- **Notifications.** A quest completed, new quests and new excluded quests,
+  each a notification and a sound (one of BACKCORD's, at its own volume;
+  Discord's Phoenix sounds aren't BACKCORD's). New quests are those the
+  list didn't have the last time it was read, never at the first reading.
+  Excluded quests (`excluded_quests` in `GET /quests/@me`) are read one by
+  one with `GET /quests/{quest.id}`, a second apart, and told of when they
+  count; their ids go to the log rather than to a console. The fetch
+  interval reads `GET /quests/@me` again every 30 minutes to 12 hours (45
+  by default) while Discord is connected.
+- **The page.** A Questify sort: by groups (Unclaimed, Claimed, Ignored,
+  Expired) in a chosen order, each with its subsort, completed unclaimed
+  quests after the others; hidden groups are left out with any sort. Each
+  group's tile colour tints its cards, with a gradient over the art
+  (Intense, Default, Subtle Black or none). A card's right click: Enroll in
+  Quest and Mark or Unmark as Ignored, the ignored kept in `layout.json` on
+  this device. The last sort and filters are remembered, unless turned off.
+- **Disable all Quest features** hides the button and page, and Discord's
+  quests aren't read. **Hide the Quest badge** removes `quest_completed` and
+  `orb_profile_badge` from profiles. Questify's account-panel and friends
+  promos and members-list quest icon have nothing to hide: BACKCORD doesn't
+  show them.
+- **Video focus.** With Questify on, a quest's video pauses when the window
+  loses its focus, as Discord's does; Prevent Video Quests from pausing
+  keeps it playing. Only what really plays counts either way.
+- **Auto-enroll** (off by default): `POST /quests/{quest.id}/enroll` for
+  each quest that counts, isn't accepted, ignored or expired, one at a time,
+  stopping at the first error or while enrollment is blocked.
+
+Left out on purpose: Questify's auto-complete and everything that serves
+it, that is the background completion of quests, made-up video progress and
+heartbeats, the stack-trace patches that pass for Discord's client, mobile
+video quests played as desktop ones, the progress leeway and elapsed
+enrollment time, resuming auto-completes, and hiding quests it can't
+auto-complete. They report progress that wasn't made, which Discord's terms
+forbid and which risks the account; BACKCORD counts only honest progress.
+
 ## Not done
 
 - The Quest bar over the DM list, the Orb balance and the Orbs shop.
 - Console quests' start and stop.
 - The profile's quest badge comes with Discord's badges already ("Completed
-  a Quest"), so nothing is added for it.
+  a Quest"), so nothing is added for it (Questify can hide it).
 - A stream started before Discord connected is heard of at its next
   STREAM_UPDATE.
 
@@ -103,9 +153,12 @@ driver); `application/quests.rs` (the page's state); the window's
 
 `backcord-core`'s `quests` tests read the docs' example quest and check
 `VideoWatch`; `discord_text::quests` checks which quests a heartbeat would go
-for; `application::tests::quests` the page's asks; the window's
-`the_quests_page_lists_quests_and_accepts_one`. The fake Discord
-(`testing/fake_discord.ts`, "Quests") serves three quests and every route,
+for; `application::tests::quests` the page's asks and Questify's sorting,
+notifications and auto-enroll; the window's
+`the_quests_page_lists_quests_and_accepts_one` and
+`questify_counts_unclaimed_quests_and_ignores_one`. The fake Discord
+(`testing/fake_discord.ts`, "Quests") serves three quests, one excluded
+quest with its config at `GET /quests/{id}`, and every route,
 refuses heartbeats without an Electron User-Agent, and
 `GET /_control/quest-state` says what it received;
 `fake_server/quests.rs` runs the API against it.

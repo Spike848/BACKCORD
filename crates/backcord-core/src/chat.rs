@@ -8240,6 +8240,12 @@ pub enum OwnNotice {
     /// A friend started playing a game, which notifies only while the
     /// window's Friend Gaming Activity is on; its body is English too.
     Game,
+    /// Questify's: a quest completed, new quests, new excluded quests. The
+    /// window plays the sound chosen for each and notifies as chosen; the
+    /// body is English, translated with its `{}`.
+    QuestCompleted,
+    NewQuests,
+    NewExcludedQuests,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

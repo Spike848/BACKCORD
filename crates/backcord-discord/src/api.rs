@@ -2344,6 +2344,13 @@ impl Api {
         self.json(self.request(Method::GET, "/quests/@me")).await
     }
 
+    /// A quest's config alone (`GET /quests/{id}`), as for one of
+    /// `excluded_quests`; the quest must be active.
+    pub(crate) async fn quest_config(&self, quest: &str) -> Result<Value> {
+        let path = format!("/quests/{}", encode(quest));
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// The quests whose rewards this account claimed.
     pub(crate) async fn claimed_quests(&self) -> Result<Value> {
         self.json(self.request(Method::GET, "/quests/@me/claimed"))

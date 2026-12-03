@@ -52,6 +52,27 @@ fn platform(platform: u8) -> &'static str {
     }
 }
 
+/// Questify's gradient over a card's art, in its tile colour: none
+/// without one, or for No Gradient.
+fn hero_shade(prefs: &crate::layout::Prefs, tint: Option<Color>) -> Option<iced::Background> {
+    use crate::questify::Gradient;
+    let bottom = match (prefs.questify_settings.gradient, tint) {
+        (Gradient::Hide, _) | (Gradient::Intense | Gradient::Default, None) => return None,
+        (Gradient::Black, _) => Color {
+            a: 0.6,
+            ..Color::BLACK
+        },
+        (Gradient::Intense, Some(tint)) => Color { a: 0.95, ..tint },
+        (Gradient::Default, Some(tint)) => Color { a: 0.55, ..tint },
+    };
+    Some(iced::Background::Gradient(
+        iced::gradient::Linear::new(iced::Degrees(180.0))
+            .add_stop(0.3, Color::TRANSPARENT)
+            .add_stop(1.0, bottom)
+            .into(),
+    ))
+}
+
 /// A day, from Unix milliseconds.
 fn day(ms: u64) -> String {
     backcord_core::clock::day(ms / 1000)
@@ -211,17 +232,19 @@ impl<'a> View<'a> {
                 Some(quest(QuestInput::Sort(which))),
             ))
         };
-        body.push(
-            row![
-                text(tr("Sort")).size(14).color(theme.muted),
-                sort("Suggested", QuestSort::Suggested),
-                sort("Most Recent", QuestSort::MostRecent),
-                sort("Expiring Soon", QuestSort::ExpiringSoon),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .into(),
-        );
+        let mut sorts = row![
+            text(tr("Sort")).size(14).color(theme.muted),
+            sort("Suggested", QuestSort::Suggested),
+            sort("Most Recent", QuestSort::MostRecent),
+            sort("Expiring Soon", QuestSort::ExpiringSoon),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        // Questify's: by status group.
+        if page.questify().is_some() {
+            sorts = sorts.push(sort("Questify", QuestSort::Questify));
+        }
+        body.push(sorts.wrap().into());
         let filter = |label: &'static str, which: QuestFilter| {
             Element::from(action(
                 theme,
@@ -366,18 +389,35 @@ impl<'a> View<'a> {
     fn quest_card(self, page: &'a QuestsPage, found: &'a Quest) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let now = backcord_core::clock::now_ms();
+        // Questify's tile colour, by the quest's group.
+        let prefs = &self.cx.layout.prefs;
+        let tint = page
+            .questify()
+            .map(|questify| questify.group(found, now))
+            .and_then(|group| crate::questify::tile_color(prefs, group));
         let mut card = column![].spacing(8);
         if let Some(handle) = found
             .hero
             .as_deref()
             .and_then(|hero| self.cx.picture(hero, HERO_PIXELS.0, HERO_PIXELS.1, true))
         {
-            card = card.push(
-                image(handle)
-                    .width(Length::Fill)
-                    .height(HERO)
-                    .content_fit(iced::ContentFit::Cover),
-            );
+            let art = image(handle)
+                .width(Length::Fill)
+                .height(HERO)
+                .content_fit(iced::ContentFit::Cover);
+            card = card.push(match hero_shade(prefs, tint) {
+                Some(shade) => Element::from(iced::widget::stack![
+                    art,
+                    container(Space::new())
+                        .width(Length::Fill)
+                        .height(HERO)
+                        .style(move |_| iced::widget::container::Style {
+                            background: Some(shade),
+                            ..Default::default()
+                        }),
+                ]),
+                None => art.into(),
+            });
         }
         let tile: Element<'a, Message> = match found
             .tile
@@ -456,11 +496,27 @@ impl<'a> View<'a> {
             card = card.push(form::note_in(t(error), theme.danger));
         }
         card = card.push(self.quest_buttons(page, found, now));
-        container(card)
+        let card = container(card)
             .padding(12)
             .width(Length::Fill)
-            .style(move |_| rounded(theme.sunken, 8.0))
-            .into()
+            .style(move |_| match tint {
+                Some(tint) => rounded(backcord_iced_kit::theme::mix(tint, theme.sunken, 0.3), 8.0)
+                    .border(iced::Border {
+                        color: tint,
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    }),
+                None => rounded(theme.sunken, 8.0),
+            });
+        // Questify's menu: Enroll in Quest, Mark as Ignored.
+        if page.questify().is_some() {
+            let id = found.id.clone();
+            return crate::widgets::RightPress::new(card, move |_| {
+                Message::Questify(crate::questify::Event::CardMenu(id.clone()))
+            })
+            .into();
+        }
+        card.into()
     }
 
     fn reward_line(self, reward: &'a QuestReward) -> Element<'a, Message> {

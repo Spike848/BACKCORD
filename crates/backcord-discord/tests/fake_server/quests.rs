@@ -8,6 +8,7 @@ const VIDEO: &str = "1610000000000000001";
 const PLAY: &str = "1610000000000000002";
 const DONE: &str = "1610000000000000003";
 const GAME: &str = "1600000000000000077";
+const EXCLUDED: &str = "1610000000000000004";
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
@@ -17,6 +18,12 @@ async fn accepts_watches_and_claims_quests() {
     let listed = discord.quests().await.unwrap();
     assert_eq!(listed["quests"].as_array().unwrap().len(), 3);
     assert!(listed["quests"][0]["user_status"].is_null(), "not accepted");
+    // An excluded quest's config alone, as Questify reads it.
+    assert_eq!(listed["excluded_quests"][0]["id"], EXCLUDED);
+    let config = discord.quest_config(EXCLUDED).await.unwrap();
+    assert_eq!(config["id"], EXCLUDED);
+    assert_eq!(config["messages"]["quest_name"], "Space Game on Xbox");
+    assert!(discord.quest_config("1").await.is_err(), "an unknown quest");
 
     let mut live = discord.live();
     let status = discord.enroll_quest(PLAY).await.unwrap();

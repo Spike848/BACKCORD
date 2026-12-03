@@ -494,6 +494,16 @@ impl Dialogs {
             Event::ExploreMore => Action::ExploreMore,
             Event::ExploreAgain => Action::ExploreAgain,
             Event::CloseExplore => Action::CloseExplore,
+            // Questify remembers the page's sort and filters.
+            Event::Quest(
+                input @ (backcord_core::application::QuestInput::Sort(_)
+                | backcord_core::application::QuestInput::Filter(_)
+                | backcord_core::application::QuestInput::ClearFilters),
+            ) => {
+                cx.dispatch(Action::Quests(input));
+                crate::questify::remember_page(cx);
+                return Task::none();
+            }
             Event::Quest(input) => Action::Quests(input),
             Event::QuestWatch(quest) => {
                 let pixels = |side: f32| ((side * cx.scale).round() as u32).max(1);

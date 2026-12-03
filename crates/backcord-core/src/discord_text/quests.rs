@@ -54,7 +54,10 @@ impl Quests {
         let (lists, heard) = mpsc::unbounded_channel();
         let task = tokio::spawn(beat(discord.clone(), events.clone(), heard));
         self.driver = Some((task, lists));
-        self.command(QuestAsk::Load, discord, events);
+        // Questify's "Disable all Quest features" reads none.
+        if !crate::extras::quests_off() {
+            self.command(QuestAsk::Load, discord, events);
+        }
     }
 
     /// Carries out what the Quests page asks.
@@ -175,6 +178,23 @@ impl Quests {
                         }
                     }
                 }
+                // One at a time, a second apart, as Questify reads them.
+                QuestAsk::Excluded(ids) => {
+                    let mut found = Vec::new();
+                    for (index, id) in ids.iter().enumerate() {
+                        if index > 0 {
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                        }
+                        match discord.quest_config(id).await {
+                            Ok(config) => found.extend(Quest::from_config(&config)),
+                            Err(error) => tracing::warn!(
+                                error = format!("{error:#}"),
+                                "an excluded quest's config wasn't read"
+                            ),
+                        }
+                    }
+                    say(QuestAnswer::Excluded(found));
+                }
                 // The chat plays it, as it plays a message's.
                 QuestAsk::PlayVideo { .. } => {}
             }
@@ -214,6 +234,7 @@ pub(super) fn refused(
         QuestAsk::VideoProgress { quest, .. } | QuestAsk::PlayVideo { quest, .. } => {
             QuestAnswer::VideoFailed { quest, error: why }
         }
+        QuestAsk::Excluded(_) => QuestAnswer::Excluded(Vec::new()),
     };
     let _ = events.send(Event::Quests(answer));
     None

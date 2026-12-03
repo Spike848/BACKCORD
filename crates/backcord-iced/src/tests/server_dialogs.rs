@@ -833,3 +833,103 @@ fn the_quests_page_lists_quests_and_accepts_one() {
     press(&mut app, key::Named::Escape);
     assert!(!app.client.state().quests.open);
 }
+
+/// Questify, on unless turned off: the rail's Quests button counts the
+/// unclaimed quests, a card's menu ignores one (kept on this device, and no
+/// longer counted), the Questify sort groups the quests, and its Display
+/// hides the button.
+#[test]
+fn questify_counts_unclaimed_quests_and_ignores_one() {
+    use crate::settings::{Event as Settings, Pref, QuestifyChange};
+    use backcord_core::{
+        application::QuestSort,
+        quests::{QuestAnswer, QuestList},
+    };
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    assert!(
+        app.client.state().quests.questify.is_some(),
+        "on by default"
+    );
+    let quest = |id: &str| {
+        serde_json::json!({
+            "id": id,
+            "config": {
+                "starts_at": "2026-01-01T00:00:00+00:00",
+                "expires_at": "2999-01-01T00:00:00+00:00",
+                "messages": {"quest_name": format!("Quest {id}"), "game_title": "Space Game"},
+                "task_config_v2": {"join_operator": "or", "tasks": {
+                    "WATCH_VIDEO": {"type": "WATCH_VIDEO", "target": 30}
+                }},
+                "rewards_config": {"rewards": [{"type": 4, "orb_quantity": 700,
+                    "messages": {"name": "700 Orbs"}}], "platforms": [0]}
+            },
+            "user_status": null
+        })
+    };
+    let list = QuestList::parse(&serde_json::json!({"quests": [quest("1"), quest("2")]}));
+    app.client.apply(Event::Quests(QuestAnswer::List(Ok(list))));
+    let _ = app.sync();
+    let button = |app: &App| {
+        app.rail
+            .items
+            .iter()
+            .find(|item| item.kind == crate::rail::Kind::Quests)
+            .map(|item| (item.badge.clone(), item.unread))
+    };
+    assert_eq!(button(&app), Some(("2".to_owned(), true)));
+
+    // The page opens with Questify's sort, which it offers.
+    let _ = app.update(Message::Questify(crate::questify::Event::Click(0)));
+    assert!(app.client.state().quests.open);
+    assert_eq!(app.client.state().quests.sort, QuestSort::Questify);
+    assert!(shows(&app, "Questify"));
+
+    // A card's menu: Mark as Ignored.
+    let _ = app.update(Message::Questify(crate::questify::Event::CardMenu(
+        "1".into(),
+    )));
+    let rows: Vec<String> = app
+        .win
+        .menu
+        .as_ref()
+        .map(|menu| menu.rows.iter().map(|row| row.label.to_string()).collect())
+        .unwrap_or_default();
+    assert_eq!(rows, ["Enroll in Quest", "Mark as Ignored"]);
+    let _ = crate::questify::menu_act(&mut app, "ignore:1");
+    assert_eq!(app.layout.prefs.questify_settings.ignored, ["1"]);
+    assert_eq!(button(&app), Some(("1".to_owned(), true)));
+    let shown: Vec<String> = app
+        .client
+        .state()
+        .quests
+        .shown(backcord_core::clock::now_ms())
+        .iter()
+        .map(|quest| quest.id.clone())
+        .collect();
+    assert_eq!(shown, ["2", "1"], "the ignored after the unclaimed");
+
+    // Display: Never, in Extra Features' Questify.
+    let _ = app.update(Message::ServerDialog(crate::server_dialogs::Event::Quest(
+        backcord_core::application::QuestInput::Close,
+    )));
+    let _ = app.update(Message::Settings(Settings::Open(
+        crate::settings::Section::Extras,
+    )));
+    let _ = app.update(Message::Settings(Settings::Extra(Some(
+        crate::settings::Extra::Questify,
+    ))));
+    assert!(shows(
+        &app,
+        "Prevent Video Quests from pausing when losing focus"
+    ));
+    let _ = app.update(Message::Settings(Settings::Pref(Pref::QuestifySet(
+        QuestifyChange::Display(2),
+    ))));
+    let _ = app.sync();
+    assert_eq!(button(&app), None);
+    // Questify off: BACKCORD's own button, without a count.
+    let _ = app.update(Message::Settings(Settings::Pref(Pref::Questify(false))));
+    let _ = app.sync();
+    assert_eq!(button(&app), Some((String::new(), false)));
+    assert!(app.client.state().quests.questify.is_none());
+}

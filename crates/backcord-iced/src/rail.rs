@@ -992,6 +992,37 @@ struct Marks<'a> {
     open_folder: bool,
     /// A right click on it opens its menu.
     menu: bool,
+    /// What a middle click does, and the badge's own colour (Questify's).
+    middle: Option<Message>,
+    badge_ground: Option<Color>,
+}
+
+/// Questify's count on the Quests button, in its own colour: as the
+/// mention count, on the rail's ring, its digits black or white as read.
+fn tinted_pill<'a>(
+    theme: &crate::theme::Theme,
+    count: &str,
+    ground: Color,
+) -> Element<'a, Message> {
+    let ink = crate::questify::ink_on(ground);
+    let number = text(count.to_owned())
+        .size(RAIL_COUNT.size)
+        .font(BOLD)
+        .color(ink)
+        .wrapping(iced::widget::text::Wrapping::None);
+    let mut pill = container(number)
+        .padding([0.0, RAIL_COUNT.pad])
+        .height(RAIL_COUNT.height)
+        .align_y(Alignment::Center)
+        .align_x(Alignment::Center);
+    if count.chars().count() < 2 {
+        pill = pill.width(RAIL_COUNT.height);
+    }
+    let rail = theme.rail;
+    container(pill.style(move |_| rounded(ground, RAIL_COUNT.height / 2.0)))
+        .padding(3)
+        .style(move |_| rounded(rail, RAIL_COUNT.height / 2.0 + 3.0))
+        .into()
 }
 
 /// What's done on the rail.
@@ -1005,6 +1036,7 @@ pub fn close_all_folders(app: &mut App) -> Task<Message> {
     app.layout.open_folders.clear();
     crate::layout::store(app.client.root(), "open_folders", &app.layout.open_folders);
     app.rail.items = rail(app.client.state(), &app.layout.open_folders);
+    crate::questify::rail_tile(&mut app.rail.items, app.client.state(), &app.layout.prefs);
     app.ask()
 }
 
@@ -1039,6 +1071,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             crate::layout::store(app.client.root(), "open_folders", &app.layout.open_folders);
             app.rail.items = rail(app.client.state(), &app.layout.open_folders);
+            crate::questify::rail_tile(&mut app.rail.items, app.client.state(), &app.layout.prefs);
             return app.ask();
         }
         Event::Dm(id) => app.client.dispatch(Action::Open(id)),
@@ -1049,6 +1082,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Quests => app
             .client
             .dispatch(Action::Quests(backcord_core::application::QuestInput::Open)),
+        // Questify's Quests button: what its right click does.
+        Event::Menu(id, _) if id == QUESTS => {
+            return crate::questify::update(app, crate::questify::Event::Click(2));
+        }
         Event::Menu(id, at) => {
             // On one of several picked servers, the menu of them all.
             if app.rail.picked.len() > 1 && app.rail.picked.contains(&id) {
@@ -1491,6 +1528,8 @@ impl<'a> View<'a> {
             };
         }
         let lit = item.selected || pointed;
+        // Questify's Quests button: its clicks and its menu.
+        let questify = crate::questify::active(&self.cx.layout.prefs);
         let (face, side, message) = match &item.kind {
             Kind::Folder {
                 open,
@@ -1516,7 +1555,11 @@ impl<'a> View<'a> {
             Kind::Quests => (
                 self.glyph_face(Icon::Quests, pointed || item.selected),
                 TILE,
-                Message::Rail(Event::Quests),
+                if questify {
+                    Message::Questify(crate::questify::Event::Click(0))
+                } else {
+                    Message::Rail(Event::Quests)
+                },
             ),
             Kind::Favorites => (
                 self.favorites_face(lit),
@@ -1540,7 +1583,13 @@ impl<'a> View<'a> {
                 .map(|media| (media, item.call)),
             pointed,
             open_folder,
-            menu: !matches!(item.kind, Kind::Add | Kind::Quests | Kind::Explore),
+            menu: !matches!(item.kind, Kind::Add | Kind::Quests | Kind::Explore)
+                || (questify && item.kind == Kind::Quests),
+            middle: (questify && item.kind == Kind::Quests)
+                .then(|| Message::Questify(crate::questify::Event::Click(1))),
+            badge_ground: (item.kind == Kind::Quests)
+                .then(|| crate::questify::badge_color(&self.cx.layout.prefs))
+                .flatten(),
         };
         // A server out of reach in a Discord outage says so, besides
         // fading.
@@ -1659,11 +1708,14 @@ impl<'a> View<'a> {
                 above + (side - pill) / 2.0,
             ));
         }
-        let tile = mouse_area(face)
+        let mut tile = mouse_area(face)
             .interaction(iced::mouse::Interaction::Pointer)
             .on_enter(Message::Rail(Event::Point(id.clone(), true)))
             .on_exit(Message::Rail(Event::Point(id.clone(), false)))
             .on_press(message);
+        if let Some(middle) = marks.middle {
+            tile = tile.on_middle_press(middle);
+        }
         // Where in the window it was pressed: the rail scrolls.
         let tile: Element<'a, Message> = if marks.menu {
             let spot = self.cx.pressed;
@@ -1686,9 +1738,13 @@ impl<'a> View<'a> {
             ));
         }
         if !marks.badge.is_empty() {
+            let pill = match marks.badge_ground {
+                Some(ground) => tinted_pill(theme, marks.badge, ground),
+                None => count_pill(theme, marks.badge, RAIL_COUNT, Some(theme.rail)),
+            };
             // Its right and bottom edges 4 px past the tile's.
             layers = layers.push(
-                container(count_pill(theme, marks.badge, RAIL_COUNT, Some(theme.rail)))
+                container(pill)
                     .width(left + side + BELOW)
                     .height(above + side + BELOW)
                     .align_x(Alignment::End)
