@@ -60,6 +60,9 @@ pub struct SignIn {
     /// ("Connecting to Discord..."), not the card, whose text at its own
     /// sizes would stay in the renderer's glyph cache for nothing.
     pub starting: bool,
+    /// Which of Discord's loading tips the start-up screen shows
+    /// (`loading_tips`), chosen as the window opens.
+    pub tip: u64,
     /// The core's reset last taken in (`AppState::reset_version`).
     reset: u64,
     /// The reset after which the saved accounts were last asked for, so
@@ -82,6 +85,7 @@ impl Default for SignIn {
             restore_available: false,
             code: None,
             starting: false,
+            tip: 0,
             reset: 0,
             accounts_for: None,
         }
@@ -337,12 +341,22 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     let state = cx.state;
     let rail = theme.rail;
     if cx.sign_in.starting {
+        // Discord's loading tip under the notice, as its loading screen's.
         return container(
-            text(backcord_iced_kit::i18n::t(
-                state.notice.clone().unwrap_or_default(),
-            ))
-            .size(14)
-            .color(theme.muted),
+            column![
+                text(backcord_iced_kit::i18n::t(
+                    state.notice.clone().unwrap_or_default(),
+                ))
+                .size(14)
+                .color(theme.muted),
+                text(crate::loading_tips::tip(cx.sign_in.tip))
+                    .size(14)
+                    .color(theme.muted)
+                    .align_x(Alignment::Center),
+            ]
+            .spacing(12)
+            .max_width(420)
+            .align_x(Alignment::Center),
         )
         .center(Length::Fill)
         .style(move |_| fill(rail))

@@ -87,6 +87,7 @@ mod island;
 mod layout;
 mod link_dialogs;
 mod links;
+mod loading_tips;
 use backcord_iced_kit::look;
 mod bot_modal;
 mod looks;
