@@ -169,17 +169,14 @@ pub(super) fn reactions<'a>(
 }
 
 /// Discord's default glow for a super reaction that names no colours.
-const BURST_DEFAULT: u32 = 0xF0CA59;
-
-/// A colour as `0xRRGGBB`.
-fn rgb(color: u32) -> Color {
-    Color::from_rgb8((color >> 16) as u8, (color >> 8) as u8, color as u8)
-}
+use super::burst::DEFAULT as BURST_DEFAULT;
 
 /// A super reaction's chip: Discord's burst colours as its edge and a soft
 /// glow round it, its count in the first colour. A click adds this
 /// account's super reaction (Nitro) or takes it back; the glow is a
-/// shadow, so it costs nothing as it's drawn.
+/// shadow, so it costs nothing as it's drawn. Its burst plays over it as
+/// a super reaction is added and as the pointer comes onto it
+/// (`burst.rs`).
 fn super_chip<'a>(
     ctx: crate::ctx::Ctx<'a>,
     message: &'a ChatMessage,
@@ -188,11 +185,13 @@ fn super_chip<'a>(
     clicks: bool,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let first = rgb(reaction
-        .burst_colors
-        .first()
-        .copied()
-        .unwrap_or(BURST_DEFAULT));
+    let first = super::burst::rgb(
+        reaction
+            .burst_colors
+            .first()
+            .copied()
+            .unwrap_or(BURST_DEFAULT),
+    );
     let (ground, edge) = (
         Color {
             a: if reaction.burst_mine { 0.28 } else { 0.14 },
@@ -221,8 +220,37 @@ fn super_chip<'a>(
             },
         )
     });
+    // Its burst, while one plays and moving pictures do.
+    let now = std::time::Instant::now();
+    let chip: Element<'a, Message> = match ctx
+        .lanes
+        .timeline
+        .bursts
+        .began(&message.item, &reaction.key, now)
+        .filter(|_| ctx.plays)
+    {
+        Some(began) => {
+            let colors: &[u32] = if reaction.burst_colors.is_empty() {
+                &[BURST_DEFAULT]
+            } else {
+                &reaction.burst_colors
+            };
+            let seed = format!("{}{}", message.item, reaction.key);
+            super::burst::play(
+                chip.into(),
+                began,
+                colors,
+                8.0 + REACTION_EMOJI as f32 / 2.0,
+                &seed,
+            )
+        }
+        None => chip.into(),
+    };
     let nitro = ctx.app.discord_nitro();
-    let mut chip = mouse_area(chip);
+    let mut chip = mouse_area(chip).on_enter(Message::Timeline(crate::timeline::Event::Burst(
+        message.item.clone(),
+        reaction.key.clone(),
+    )));
     if clicks && (nitro || reaction.burst_mine) {
         chip = chip
             .on_press(Message::Menu(crate::menus::Event::SuperReact(
