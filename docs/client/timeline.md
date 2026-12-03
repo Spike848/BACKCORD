@@ -222,14 +222,20 @@ again, which hides it from then on (`layout.json`'s
   not at all), and the last button shows it full screen in the viewer
   (`viewer::Viewer`), its name, Save and Exit full screen above it and the
   same bar below, its frames made at the viewer's size. Full screen it
-  takes the keys (`playback::clip_key`): Space plays or pauses, Left and
-  Right move five seconds, Escape brings it back; a right click on it
-  opens the video's rows of the menu alone. The window minimized (asked
+  takes the keys, and in its cell those no field took while the pointer
+  is on it (`playback::clip_key`): Space or K plays or pauses, Left and
+  Right move five seconds, Up and Down turn the volume 5 %, M mutes or
+  unmutes, F goes full screen or back, and Escape brings it back; a right
+  click on it opens the video's rows of the menu alone. The window minimized (asked
   after it moves or resizes, `playback::placed`) or closed to the tray
   pauses it, and "Video paused because the window is not visible" shows
   over it until it plays again. A video that can't play shows why in a
   box over its poster (`playback::problem`, also full screen): Discord's
-  title, and under it the reason when known.
+  title, and under it the reason when known; in its cell, Download (the
+  Save dialog) and Open in Browser under it, unless the video is gone. A
+  video with no poster to come (Discord gave the file no size, or a link's
+  embed no picture) shows black at its size and plays as one with a
+  poster.
 - Stickers show at 160 px, playing if they move (Lottie ones as the core
   renders them).
 - Custom emoji are pictures in the text's line, larger when the message is

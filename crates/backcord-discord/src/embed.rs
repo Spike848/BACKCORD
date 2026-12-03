@@ -100,6 +100,74 @@ fn picture(value: &Value, shown: Shown, thumbnail: bool) -> Option<Attachment> {
     })
 }
 
+/// The address a video embed's file plays from: the media proxy's copy, or
+/// a file on Discord's own CDN, which it may name without one. Never the
+/// linked site itself.
+fn playable(video: &Value) -> Option<&str> {
+    video["proxy_url"].as_str().or_else(|| {
+        video["url"].as_str().filter(|url| {
+            [
+                "https://cdn.discordapp.com/",
+                "https://media.discordapp.net/",
+            ]
+            .iter()
+            .any(|host| url.starts_with(host))
+        })
+    })
+}
+
+/// A video embed's file, to play in BACKCORD's player at most `size`: its
+/// poster the embed's thumbnail, else the proxy's first frame of the video
+/// itself (`format=webp`), else none, when it plays on black.
+fn linked_video(embed: &Value, shown: Shown, (width, height): (u64, u64)) -> Option<Attachment> {
+    let video = &embed["video"];
+    let url = playable(video)?;
+    let source = video["url"].as_str().unwrap_or(url);
+    let side = |value: &Value, name: &str| u32::try_from(value[name].as_u64()?).ok();
+    let sides = |value: &Value| side(value, "width").zip(side(value, "height"));
+    let thumbnail = &embed["thumbnail"];
+    let preview_url = scaled_url(thumbnail, width, height, false).or_else(|| {
+        // The proxy's copy, or the CDN's file through the media proxy.
+        let mut proxied = video.clone();
+        proxied["proxy_url"] = url
+            .replacen(
+                "https://cdn.discordapp.com/",
+                "https://media.discordapp.net/",
+                1,
+            )
+            .into();
+        scaled_url(&proxied, width, height, false)
+    });
+    Some(Attachment {
+        name: file_name(source).unwrap_or("video").to_owned(),
+        size: None,
+        url: url.into(),
+        image: false,
+        dimensions: sides(video).or_else(|| sides(thumbnail)),
+        preview_url,
+        view_url: None,
+        still_url: None,
+        video_url: Some(url.to_owned()),
+        link_url: embed["url"]
+            .as_str()
+            .or(video["url"].as_str())
+            .map(Into::into),
+        animated: false,
+        shown,
+        spoiler: false,
+        description: None,
+    })
+}
+
+/// Whether an embed is only its file, with nothing for a card to say.
+fn bare(embed: &Value) -> bool {
+    text(&embed["title"]).is_none()
+        && text(&embed["description"]).is_none()
+        && text(&embed["provider"]["name"]).is_none()
+        && text(&embed["author"]["name"]).is_none()
+        && embed["fields"].as_array().is_none_or(Vec::is_empty)
+}
+
 /// A GIF link's picture, which plays from the GIF's video. Tenor, Giphy
 /// and others send GIFs as MP4s, which BACKCORD shows as GIFs, as Discord does:
 /// the media proxy serves them whole. The picture, a still, stands in when
@@ -190,8 +258,11 @@ pub fn parse(embeds: &Value) -> Parsed {
             "image" | "gifv" => {
                 let source = if embed["thumbnail"].is_object() {
                     &embed["thumbnail"]
-                } else {
+                } else if embed["image"].is_object() || kind == "image" {
                     &embed["image"]
+                } else {
+                    // A GIF's video alone, its first frame its still.
+                    &embed["video"]
                 };
                 if let Some(mut picture) = picture(source, Shown::Message, false) {
                     if kind == "gifv" {
@@ -217,6 +288,24 @@ pub fn parse(embeds: &Value) -> Parsed {
                 }
                 continue;
             }
+            // A link to a video file alone, a message's own on Discord's
+            // CDN or another site's: its player shows without a card, as
+            // an attached video's, and the link goes from the text as an
+            // image's does.
+            "video" if bare(embed) => {
+                if let Some(clip) = linked_video(
+                    embed,
+                    Shown::Message,
+                    (
+                        crate::message::PREVIEW_WIDTH,
+                        crate::message::PREVIEW_HEIGHT,
+                    ),
+                ) {
+                    parsed.pictures.push(clip);
+                    parsed.hides.extend(url);
+                    continue;
+                }
+            }
             "rich" | "article" | "link" | "video" => {}
             // Automod notices, poll results and the like.
             _ => continue,
@@ -240,7 +329,7 @@ pub fn parse(embeds: &Value) -> Parsed {
         // A video file the media proxy has plays in BACKCORD, whatever the
         // embed's kind: vxtwitter's posts come as rich cards with one. Other
         // videos, such as YouTube's, open in the browser.
-        let playable = embed["video"]["proxy_url"].as_str();
+        let playable = playable(&embed["video"]);
         let video = embed["video"].is_object() && (kind == "video" || playable.is_some());
         // Articles and videos show their thumbnail large, as Discord does.
         let large_thumbnail = video || kind == "article";
@@ -256,6 +345,9 @@ pub fn parse(embeds: &Value) -> Parsed {
             if let Some(poster) = poster.as_mut() {
                 poster.video_url = playable.map(str::to_owned);
             }
+            // Without a picture, a video that plays here still does.
+            let poster = poster
+                .or_else(|| linked_video(embed, Shown::Poster(index), (EMBED_WIDTH, EMBED_HEIGHT)));
             parsed.pictures.extend(poster);
         } else if image {
             parsed
@@ -487,6 +579,60 @@ mod tests {
         );
         // A video the proxy hasn't leaves the card as it was.
         assert_eq!(parsed.pictures[1].shown, Shown::Thumbnail(1));
+    }
+
+    #[test]
+    fn a_link_to_a_video_file_plays_without_a_card() {
+        let cdn = "https://cdn.discordapp.com/attachments/1/2/clip.mp4?ex=1&is=2&hm=3";
+        let parsed = parse(&json!([
+            // Another site's MP4, through the media proxy, its poster the
+            // thumbnail.
+            {"type": "video", "url": "https://example.com/clip.mp4",
+             "thumbnail": proxied("clip.mp4", 1280, 720),
+             "video": proxied("clip.mp4", 1280, 720)},
+            // A file on Discord's CDN, with no proxy's copy or thumbnail:
+            // the media proxy makes its poster, as an attachment's.
+            {"type": "video", "url": cdn, "video": {"url": cdn, "width": 640, "height": 360}},
+            // Another site's file the proxy hasn't: never asked for.
+            {"type": "video", "url": "https://example.com/x.webm",
+             "video": {"url": "https://example.com/x.webm"}},
+        ]));
+        let clip = &parsed.pictures[0];
+        assert_eq!(
+            (clip.name.as_str(), clip.shown, clip.image),
+            ("clip.mp4", Shown::Message, false)
+        );
+        assert_eq!(
+            clip.video_url.as_deref(),
+            Some("https://images-ext-1.discordapp.net/external/x/https/example.com/clip.mp4")
+        );
+        assert!(clip.preview_url.as_deref().unwrap().contains("format=webp"));
+        assert_eq!(
+            clip.link_url.as_deref(),
+            Some("https://example.com/clip.mp4")
+        );
+        let file = &parsed.pictures[1];
+        assert_eq!(file.video_url.as_deref(), Some(cdn));
+        assert_eq!(
+            file.preview_url.as_deref(),
+            Some(
+                "https://media.discordapp.net/attachments/1/2/clip.mp4?ex=1&is=2&hm=3&format=webp&width=550&height=309"
+            )
+        );
+        assert_eq!(parsed.pictures.len(), 2);
+        assert_eq!(parsed.hides, ["https://example.com/clip.mp4", cdn]);
+        // A card with a video and no picture still plays it, on black
+        // until its poster comes; a GIF's video alone still plays.
+        let parsed = parse(&json!([
+            {"type": "rich", "url": "https://x.com/a/status/1", "description": "Look",
+             "video": proxied("v.mp4", 1280, 720)},
+            {"type": "gifv", "url": "https://imgur.com/a.gifv", "video": proxied("a.mp4", 400, 300)},
+        ]));
+        assert_eq!(parsed.pictures[0].shown, Shown::Poster(0));
+        assert!(parsed.pictures[0].video_url.is_some());
+        let gif = &parsed.pictures[1];
+        assert_eq!((gif.name.as_str(), gif.animated), ("a.mp4", true));
+        assert!(gif.url.ends_with("a.mp4"));
     }
 
     #[test]

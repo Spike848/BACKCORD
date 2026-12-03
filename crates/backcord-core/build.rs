@@ -65,28 +65,9 @@ fn main() {
         return;
     }
     // FFmpeg's hardware encoders and HEVC decoder, where ffmpeg-src builds
-    // them: hwenc.c and hevc.c see only their headers, with FFmpeg's names
-    // prefixed as in the library.
-    if std::env::var("DEP_FFMPEG_ENCODERS").as_deref() == Ok("1") {
-        let mut ffmpeg = cc::Build::new();
-        use_clang_cl(&mut ffmpeg);
-        ffmpeg
-            .file("native/hwenc.c")
-            .file("native/hevc.c")
-            .warnings(true);
-        let folders = std::env::var_os("DEP_FFMPEG_INCLUDE").expect("ffmpeg-src's headers");
-        ffmpeg.includes(std::env::split_paths(&folders));
-        let rename = std::env::var("DEP_FFMPEG_RENAME").expect("ffmpeg-src's renames");
-        // clang-cl, for Windows, spells the flags as MSVC does.
-        if ffmpeg.get_compiler().is_like_msvc() {
-            ffmpeg.flag("/std:c17").flag(format!("/FI{rename}"));
-        } else {
-            ffmpeg.flag("-std=c17").flag("-include").flag(&rename);
-        }
-        ffmpeg.compile("backcord_hwenc");
-        println!("cargo:rustc-cfg=hwenc");
-        println!("cargo:rustc-cfg=hevcdec");
-    }
+    // them (`hevc`), after the codecs: video.c calls hevc.c for a file's
+    // HEVC.
+    let hevc = std::env::var("DEP_FFMPEG_ENCODERS").as_deref() == Ok("1");
     let os = match target_os.as_str() {
         "windows" => "win",
         "macos" => "mac",
@@ -113,8 +94,33 @@ fn main() {
         // FFmpeg's configuration for the Chrome build libwebrtc uses.
         .include(third_party.join(format!("ffmpeg/chromium/config/Chrome/{os}/{arch}")))
         .warnings(true);
+    if hevc {
+        codecs.define("BACKCORD_HEVC", None);
+    }
     use_clang_cl(&mut codecs);
     codecs.compile("backcord_codecs");
+    // hwenc.c and hevc.c see only ffmpeg-src's headers, with FFmpeg's names
+    // prefixed as in the library.
+    if hevc {
+        let mut ffmpeg = cc::Build::new();
+        use_clang_cl(&mut ffmpeg);
+        ffmpeg
+            .file("native/hwenc.c")
+            .file("native/hevc.c")
+            .warnings(true);
+        let folders = std::env::var_os("DEP_FFMPEG_INCLUDE").expect("ffmpeg-src's headers");
+        ffmpeg.includes(std::env::split_paths(&folders));
+        let rename = std::env::var("DEP_FFMPEG_RENAME").expect("ffmpeg-src's renames");
+        // clang-cl, for Windows, spells the flags as MSVC does.
+        if ffmpeg.get_compiler().is_like_msvc() {
+            ffmpeg.flag("/std:c17").flag(format!("/FI{rename}"));
+        } else {
+            ffmpeg.flag("-std=c17").flag("-include").flag(&rename);
+        }
+        ffmpeg.compile("backcord_hwenc");
+        println!("cargo:rustc-cfg=hwenc");
+        println!("cargo:rustc-cfg=hevcdec");
+    }
 }
 
 // camera.cc uses Clang-only warning flags, which cl.exe rejects. Switch only

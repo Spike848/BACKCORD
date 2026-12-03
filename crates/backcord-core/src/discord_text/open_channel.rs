@@ -2111,7 +2111,9 @@ impl OpenChannel {
                     size: attachment.size,
                     image: attachment.image && attachment.preview_url.is_some(),
                     dimensions: attachment.dimensions,
-                    preview_failed: matches!(preview, Some(None)),
+                    // A video with no poster to come plays on black.
+                    preview_failed: matches!(preview, Some(None))
+                        || (attachment.video_url.is_some() && attachment.preview_url.is_none()),
                     preview: preview.flatten(),
                     placement: match attachment.shown {
                         Shown::Message => Placement::Message,

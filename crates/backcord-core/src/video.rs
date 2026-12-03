@@ -1,5 +1,6 @@
-//! Video files, through native/video.c: MP4, MOV and WebM, with H264, VP8,
-//! VP9 or AV1 pictures and AAC, Opus, MP3, Vorbis or FLAC sound. Tenor and
+//! Video files, through native/video.c: MP4, MOV, WebM and Matroska, with
+//! H264, VP8, VP9 or AV1 pictures, and HEVC where vendor/ffmpeg-src builds
+//! its decoder, and AAC, Opus, MP3, Vorbis or FLAC sound. Tenor and
 //! Giphy GIFs reach Discord as MP4s, which BACKCORD decodes into an animation as
 //! it does a GIF's frames; [`crate::video_player`] plays the rest.
 
@@ -60,8 +61,8 @@ impl Info {
 pub enum Unplayable {
     /// Its headers can't be read.
     Damaged,
-    /// No decoder here takes its pictures' codec (FFmpeg's name), as an
-    /// iPhone's HEVC.
+    /// No decoder here takes its pictures' codec (FFmpeg's name), as
+    /// ProRes, or an iPhone's HEVC on a build without FFmpeg's decoder.
     NoDecoder(String),
     /// Its pictures are in a form BACKCORD can't show.
     Unsupported,
@@ -629,7 +630,7 @@ mod tests {
         // first file named with it, within the difference named. Made 4:2:2
         // or 4:4:4, its colours spread a little, so it's checked against the
         // H264 of its layout, which is checked loosely against the original.
-        for (name, like, within) in [
+        let mut files = vec![
             ("gif-av1-10bit.mp4", "gif-h264.mp4", 3.0),
             ("gif-av1-12bit.mp4", "gif-h264.mp4", 3.0),
             ("gif-vp9-10bit.webm", "gif-h264.mp4", 3.0),
@@ -640,7 +641,14 @@ mod tests {
             ("gif-av1-422-10bit.mp4", "gif-h264-422.mp4", 3.0),
             ("gif-vp9-444-10bit.webm", "gif-h264-444.mp4", 3.0),
             ("gif-av1-444.mp4", "gif-h264-444.mp4", 3.0),
-        ] {
+        ];
+        // An iPhone's HEVC, at 8 or 10 bits, its B-frames shown in order,
+        // where ffmpeg-src builds the decoder.
+        if cfg!(hevcdec) {
+            files.push(("gif-hevc.mp4", "gif-h264.mp4", 3.0));
+            files.push(("gif-hevc-10bit.mov", "gif-h264.mp4", 3.0));
+        }
+        for (name, like, within) in files {
             let (pictures, expected) = (frames(name), frames(like));
             assert_eq!(pictures.len(), expected.len(), "{name}");
             for (picture, expected) in pictures.iter().zip(&expected) {
@@ -678,8 +686,15 @@ mod tests {
 
     #[test]
     fn plays_pictures_and_sound_and_moves_back() {
-        for (name, rate, channels) in [("video-aac.mp4", 44_100, 2), ("video-opus.webm", 48_000, 1)]
-        {
+        let mut files = vec![
+            ("video-aac.mp4", 44_100, 2),
+            ("video-opus.webm", 48_000, 1),
+            ("video-h264.mkv", 44_100, 2),
+        ];
+        if cfg!(hevcdec) {
+            files.push(("video-hevc.mov", 44_100, 2));
+        }
+        for (name, rate, channels) in files {
             let data = fixture(name);
             let mut video = Video::open(std::io::Cursor::new(&data[..]), true).unwrap();
             assert_eq!((video.width, video.height), (160, 90), "{name}");
@@ -702,10 +717,16 @@ mod tests {
                 (1.9..2.2).contains(&seconds),
                 "{name}: {seconds} s of sound"
             );
-            // Back to a second in, from its keyframe, the first.
+            // Back to a second in, from its keyframe, the first: before the
+            // second picture (a Matroska file's B-frames may give it a
+            // guessed time a few milliseconds in).
             video.seek(1000).unwrap();
             let (again, _, _) = timeline(&mut video);
-            assert_eq!(again.first(), Some(&0), "{name}: from the keyframe before");
+            assert!(
+                again.first().is_some_and(|first| *first < 40),
+                "{name}: from the keyframe before, not {:?}",
+                again.first()
+            );
             assert_eq!(again.last(), pictures.last(), "{name}");
         }
         // Without sound asked for, there's none.

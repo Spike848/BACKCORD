@@ -544,7 +544,8 @@ impl App {
 
     /// Keys no field took: the first open layer that takes every key has
     /// them; else Discord's shortcuts (`shortcuts.rs`), a voice message's
-    /// volume open has its own, then the keyboard's steps through messages, Ctrl+C for the
+    /// volume open has its own, as has the video under the pointer
+    /// playing, then the keyboard's steps through messages, Ctrl+C for the
     /// timeline's selection, Escape for the first thing it closes, and
     /// typing and Ctrl+V for the composer.
     pub fn key(&mut self, key: keyboard::Key, modifiers: keyboard::Modifiers) -> Task<Message> {
@@ -569,6 +570,12 @@ impl App {
             return task;
         }
         if let Some(task) = crate::playback::voice_key(self, named) {
+            return task;
+        }
+        if !modifiers.command()
+            && !modifiers.alt()
+            && let Some(task) = crate::playback::clip_key(self, &key, false)
+        {
             return task;
         }
         if self.keyed.is_some()
@@ -636,7 +643,9 @@ impl App {
             {
                 self.shut(layer)
             }
-            (Layer::ClipFull, _) => crate::playback::clip_key(self, named),
+            (Layer::ClipFull, _) => {
+                crate::playback::clip_key(self, pressed, true).unwrap_or_else(Task::none)
+            }
             (Layer::SwitchVoice, Some(key::Named::Enter)) => {
                 crate::call::update(self, crate::call::Event::Switch(true))
             }

@@ -87,6 +87,31 @@ const IS_ANIMATED: u64 = 1 << 5;
 
 /// Whether an attachment or an embed's picture moves: Discord marks it
 /// animated, or it's a GIF.
+/// Whether a file plays in BACKCORD's player, as Discord's own plays it:
+/// one Discord types as an MP4, QuickTime, WebM or Matroska video, or, typed
+/// as nothing or only as bytes, one named so (`.mp4`, `.m4v`, `.mov`,
+/// `.webm`, `.mkv`, in any case). Other videos, such as an AVI, are files.
+pub(crate) fn plays_as_video(content_type: Option<&str>, name: &str) -> bool {
+    let kind = content_type
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    match kind.as_str() {
+        "video/mp4" | "video/quicktime" | "video/webm" | "video/x-matroska" | "video/matroska"
+        | "video/x-m4v" => true,
+        "" | "application/octet-stream" | "binary/octet-stream" => name
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .is_some_and(|extension| {
+                matches!(extension.as_str(), "mp4" | "m4v" | "mov" | "webm" | "mkv")
+            }),
+        _ => false,
+    }
+}
+
 pub(crate) fn animated(media: &Value) -> bool {
     media["flags"].as_u64().unwrap_or_default() & IS_ANIMATED != 0
         || media["content_type"].as_str() == Some("image/gif")
@@ -915,10 +940,11 @@ pub fn parse(value: &Value) -> Option<Message> {
         .filter_map(|attachment| {
             let kind = attachment["content_type"].as_str().unwrap_or_default();
             let image = kind.starts_with("image/");
-            // The media proxy makes a video's poster from its first frame.
-            let video = kind.starts_with("video/");
             let url: Arc<str> = attachment["url"].as_str()?.into();
             let name = attachment["filename"].as_str()?;
+            // The media proxy makes a video's poster from its first frame;
+            // one it has no size for plays without.
+            let video = plays_as_video(Some(kind), name);
             Some(Attachment {
                 name: name.into(),
                 size: attachment["size"].as_u64(),
@@ -2963,6 +2989,34 @@ mod tests {
         .unwrap();
         assert_eq!(message.attachments.len(), 1);
         assert_eq!(message.components[0].rows.len(), 1);
+    }
+
+    #[test]
+    fn knows_a_video_by_its_type_or_else_its_name() {
+        assert!(plays_as_video(Some("video/quicktime"), "IMG_0001.MOV"));
+        assert!(plays_as_video(Some("video/mp4; codecs=avc1"), "clip"));
+        assert!(plays_as_video(Some("video/x-matroska"), "clip.mkv"));
+        assert!(plays_as_video(None, "clip.MKV"));
+        assert!(plays_as_video(Some(""), "clip.webm"));
+        assert!(plays_as_video(Some("application/octet-stream"), "clip.m4v"));
+        // Discord's player has no AVI; nor is text a video by its name.
+        assert!(!plays_as_video(Some("video/x-msvideo"), "clip.avi"));
+        assert!(!plays_as_video(Some("text/plain"), "notes.mp4"));
+        assert!(!plays_as_video(None, "clip"));
+        // A file Discord gave no type, nor a size, plays without a poster.
+        let message = parse(&json!({
+            "id": "1300000000000000000",
+            "channel_id": "11",
+            "type": 0,
+            "content": "",
+            "author": {"id": "1", "username": "me"},
+            "attachments": [{"filename": "clip.mov", "size": 99, "url": "https://cdn/clip.mov",
+                "proxy_url": "https://media/clip.mov"}],
+        }))
+        .unwrap();
+        let video = &message.attachments[0];
+        assert_eq!(video.video_url.as_deref(), Some("https://cdn/clip.mov"));
+        assert_eq!((video.image, video.preview_url.as_deref()), (false, None));
     }
 
     #[test]

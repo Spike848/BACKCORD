@@ -1,5 +1,6 @@
 /* Video files: demuxed by FFmpeg's libavformat; pictures decoded by
- * libavcodec (H264), libvpx (VP8, VP9) or dav1d (AV1), and scaled and
+ * libavcodec (H264), libvpx (VP8, VP9), dav1d (AV1) or, with BACKCORD_HEVC,
+ * the HEVC decoder of vendor/ffmpeg-src (hevc.c), and scaled and
  * converted to RGBA by libyuv; sound decoded by libavcodec (AAC, Opus, MP3,
  * Vorbis, FLAC, PCM). All of it is inside BACKCORD's libwebrtc archive. The
  * caller supplies the file through two functions, so it can arrive while it
@@ -21,7 +22,31 @@
 #include "vpx/vp8dx.h"
 #include "vpx/vpx_decoder.h"
 
-enum { DECODER_AVCODEC, DECODER_VPX, DECODER_DAV1D };
+enum { DECODER_AVCODEC, DECODER_VPX, DECODER_DAV1D, DECODER_HEVC };
+
+#ifdef BACKCORD_HEVC
+/* hevc.c's, built against the other FFmpeg: only plain C types cross. */
+struct backcord_hevc;
+struct backcord_hevc_planes {
+  int width;
+  int height;
+  int depth;
+  int x_shift;
+  int y_shift;
+  const unsigned char *data[3];
+  int stride[3];
+  int bt709;
+  int full_range;
+  int64_t pts;
+};
+struct backcord_hevc *backcord_hevc_open(const unsigned char *extradata, int size,
+                                         unsigned threads);
+int backcord_hevc_send(struct backcord_hevc *decoder, const unsigned char *data, size_t size,
+                       int64_t pts);
+int backcord_hevc_receive(struct backcord_hevc *decoder, struct backcord_hevc_planes *planes);
+void backcord_hevc_flush(struct backcord_hevc *decoder);
+void backcord_hevc_free(struct backcord_hevc *decoder);
+#endif
 
 /* The widest or tallest picture BACKCORD decodes. A file can claim any size,
  * and each picture would take that much memory. */
@@ -115,6 +140,9 @@ struct backcord_video {
   Dav1dData dav1d_pending;
   Dav1dPicture dav1d_picture;
   int dav1d_holds;
+#ifdef BACKCORD_HEVC
+  struct backcord_hevc *hevc;
+#endif
   /* The picture backcord_video_next gave last. */
   struct planes planes;
   int sound_stream;
@@ -183,6 +211,9 @@ void backcord_video_free(struct backcord_video *video) {
     dav1d_data_unref(&video->dav1d_pending);
     dav1d_close(&video->dav1d);
   }
+#ifdef BACKCORD_HEVC
+  backcord_hevc_free(video->hevc);
+#endif
   avcodec_free_context(&video->sound_context);
   av_frame_free(&video->sound_frame);
   free(video->samples);
@@ -224,6 +255,13 @@ static int open_decoder(struct backcord_video *video, const AVCodecParameters *p
       video->decoder = DECODER_DAV1D;
       return dav1d_open(&video->dav1d, &settings) < 0 ? FAILED : 0;
     }
+#ifdef BACKCORD_HEVC
+    case AV_CODEC_ID_HEVC:
+      video->decoder = DECODER_HEVC;
+      video->hevc =
+          backcord_hevc_open(parameters->extradata, parameters->extradata_size, threads);
+      return video->hevc ? 0 : FAILED;
+#endif
     default:
       return UNSUPPORTED;
   }
@@ -453,6 +491,28 @@ static int receive_picture(struct backcord_video *video, int64_t *time_ms) {
       *time_ms = milliseconds(video, video->stream, video->vpx_pts);
       return 1;
     }
+#ifdef BACKCORD_HEVC
+    case DECODER_HEVC: {
+      struct backcord_hevc_planes hevc;
+      int received = backcord_hevc_receive(video->hevc, &hevc);
+      if (received == 0) return 0;
+      if (received < 0) return received == -2 ? UNSUPPORTED : FAILED;
+      *planes = (struct planes){
+          .width = hevc.width,
+          .height = hevc.height,
+          .depth = hevc.depth,
+          .layout = layout((unsigned)hevc.x_shift, (unsigned)hevc.y_shift),
+          .bt709 = bt709(hevc.bt709, hevc.height),
+          .full_range = hevc.full_range,
+      };
+      for (int plane = 0; plane < 3; plane++) {
+        planes->data[plane] = hevc.data[plane];
+        planes->stride[plane] = hevc.stride[plane];
+      }
+      *time_ms = milliseconds(video, video->stream, hevc.pts);
+      return 1;
+    }
+#endif
     default: {
       if (video->dav1d_holds) {
         dav1d_picture_unref(&video->dav1d_picture);
@@ -602,6 +662,9 @@ static int feed(struct backcord_video *video) {
   } else if (video->read_all) {
     video->sent_all = 1;
     if (video->decoder == DECODER_AVCODEC) avcodec_send_packet(video->context, NULL);
+#ifdef BACKCORD_HEVC
+    if (video->decoder == DECODER_HEVC) backcord_hevc_send(video->hevc, NULL, 0, 0);
+#endif
     return 0;
   } else {
     int read = demux(video, packet);
@@ -621,6 +684,14 @@ static int feed(struct backcord_video *video) {
       vpx_codec_decode(&video->vpx, packet->data, (unsigned)packet->size, NULL, 0);
       feed_alpha(video, packet);
       break;
+#ifdef BACKCORD_HEVC
+    case DECODER_HEVC:
+      if (packet->size > 0 &&
+          backcord_hevc_send(video->hevc, packet->data, (size_t)packet->size, packet->pts) < 0) {
+        result = FAILED;
+      }
+      break;
+#endif
     default: {
       /* dav1d takes no empty data. */
       if (packet->size <= 0) break;
@@ -809,6 +880,9 @@ int backcord_video_seek(struct backcord_video *video, int64_t time_ms) {
   if (video->context) avcodec_flush_buffers(video->context);
   if (video->sound_context) avcodec_flush_buffers(video->sound_context);
   video->vpx_iter = NULL;
+#ifdef BACKCORD_HEVC
+  if (video->hevc) backcord_hevc_flush(video->hevc);
+#endif
   if (video->dav1d) {
     dav1d_data_unref(&video->dav1d_pending);
     if (video->dav1d_holds) {
