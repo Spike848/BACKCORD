@@ -165,6 +165,46 @@ fn the_quick_switcher_finds_a_place_and_goes_there() {
 }
 
 #[test]
+fn the_quick_switcher_heads_its_sections_and_opens_a_pasted_invite() {
+    let (mut app, _folder) = preview();
+    // Two conversations opened, so one is listed before a search.
+    let rooms: Vec<String> = app
+        .client
+        .state()
+        .rooms
+        .iter()
+        .filter(|room| !room.locked && !room.voice)
+        .take(2)
+        .map(|room| room.id.clone())
+        .collect();
+    for room in rooms {
+        app.client
+            .dispatch(backcord_core::application::Action::Open(room));
+        let _ = app.sync();
+    }
+    let _ = app.update(Message::Switcher(SwitcherEvent::Toggle));
+    assert!(shows(&app, "PREVIOUS CHANNELS"));
+    let headed = app
+        .quick
+        .places
+        .iter()
+        .filter(|found| found.heading.is_some());
+    assert!(headed.count() >= 1);
+    assert_eq!(
+        app.quick.places.first().and_then(|found| found.heading),
+        Some("PREVIOUS CHANNELS")
+    );
+    // A Discord invite pasted is the one place, and Enter opens it.
+    let _ = app.update(Message::Switcher(SwitcherEvent::Search(
+        "discord.gg/backcord".into(),
+    )));
+    assert!(shows(&app, "Open invite"));
+    assert_eq!(app.quick.places.len(), 1);
+    press(&mut app, key::Named::Enter);
+    assert!(app.client.state().switcher.is_none(), "it closes");
+}
+
+#[test]
 fn the_account_popover_shows_the_accounts_own_card_while_open() {
     use backcord_core::chat::{Playing, Profile, ServerTag};
     use std::sync::Arc;

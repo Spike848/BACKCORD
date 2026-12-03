@@ -3986,6 +3986,9 @@ pub enum DiscordCommand {
     /// Fetch which servers and channels the account used, and when, as
     /// Discord's clients count them; [`Event::PlacesUsed`] follows.
     PlacesUsed,
+    /// Read every room's draft kept on disk, for the quick switcher's
+    /// Drafts; an [`Event::Draft`] follows for each.
+    Drafts,
     /// Fetch which app commands the account used, and when, as Discord's
     /// clients count them; [`Event::CommandsUsed`] follows.
     CommandsUsed,

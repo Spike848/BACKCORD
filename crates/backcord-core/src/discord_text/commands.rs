@@ -34,6 +34,10 @@ pub fn command(
         }
         return;
     }
+    if let Command::Discord(DiscordCommand::Drafts) = command {
+        channels.drafts.load_all(events);
+        return;
+    }
     if let Command::SendPoll { room, poll } = command {
         send_poll(discord, room, poll, events);
         return;

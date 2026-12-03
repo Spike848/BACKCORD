@@ -61,6 +61,23 @@ impl Drafts {
         });
     }
 
+    /// Says every kept draft, each as [`Event::Draft`], for the quick
+    /// switcher's Drafts; one changed since it was last written is the
+    /// core's already.
+    pub(super) fn load_all(&self, events: &UnboundedSender<Event>) {
+        let (pending, events) = (self.pending.clone(), events.clone());
+        tokio::task::spawn_blocking(move || {
+            let _writing = lock(&WRITING);
+            let kept = backcord_discord::cache::drafts();
+            let pending = lock(&pending);
+            for (room, body) in kept {
+                if !pending.contains_key(&room) {
+                    let _ = events.send(Event::Draft { room, body });
+                }
+            }
+        });
+    }
+
     /// Says `room`'s kept draft, if it has one, as [`Event::Draft`]; one
     /// changed since it was last written is the core's already.
     pub(super) fn load(&self, room: &str, events: &UnboundedSender<Event>) {

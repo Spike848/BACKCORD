@@ -580,3 +580,77 @@ fn back_and_forward_return_to_browse_channels() {
     assert_eq!(app.state.selected.as_deref(), Some("discord:10:11"));
     assert!(!app.state.can_go_back());
 }
+
+#[test]
+fn the_quick_switcher_lists_drafts_mentions_and_unreads_before_a_search() {
+    use crate::application::SwitcherSection::{self, *};
+    let mut app = connected();
+    app.state.discord_linked = true;
+    let set = |app: &mut Application, id: &str, change: fn(&mut ChatRoom)| {
+        let room = app.state.rooms.iter_mut().find(|room| room.id == id);
+        change(Arc::make_mut(room.unwrap()));
+    };
+    for id in ["dm", "general", "games", "lounge", "party-voice"] {
+        set(&mut app, id, |room| {
+            room.unread = 0;
+            room.mentions = 0;
+        });
+    }
+    set(&mut app, "lounge", |room| room.unread = 4);
+    set(&mut app, "party-voice", |room| {
+        room.unread = 1;
+        room.muted = true;
+    });
+    set(&mut app, "dm", |room| {
+        room.unread = 2;
+        room.mentions = 1;
+    });
+    app.dispatch(Action::Open("general".into()));
+    app.dispatch(Action::Open("games".into()));
+    let listed = |app: &Application| -> Vec<(SwitcherSection, String)> {
+        app.state
+            .switcher_sections()
+            .iter()
+            .map(|(section, place)| (*section, place.name().to_owned()))
+            .collect()
+    };
+    let effects = app.dispatch(Action::ToggleSwitcher);
+    // Discord's drafts on disk are asked for, once.
+    let asks = |effects: &[Effect]| {
+        effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Backend(Command::Discord(crate::chat::DiscordCommand::Drafts))
+            )
+        })
+    };
+    assert!(asks(&effects));
+    let found = app.state.switcher_found;
+    app.apply(Event::Draft {
+        room: "lounge".into(),
+        body: "see you there".into(),
+    });
+    assert!(app.state.switcher_found > found, "the list is made again");
+    // Not the one open, games; a muted one isn't unread; one with mentions
+    // isn't listed again as unread.
+    assert_eq!(
+        listed(&app),
+        [
+            (Previous, "general".to_owned()),
+            (Previous, "DM".to_owned()),
+            (Drafts, "Lounge".to_owned()),
+            (Mentions, "DM".to_owned()),
+            (Unread, "Lounge".to_owned()),
+        ]
+    );
+    assert_eq!(
+        app.state
+            .switcher_places()
+            .iter()
+            .map(|place| place.name())
+            .collect::<Vec<_>>(),
+        ["general", "DM", "Lounge", "DM", "Lounge"]
+    );
+    app.dispatch(Action::ToggleSwitcher);
+    assert!(!asks(&app.dispatch(Action::ToggleSwitcher)), "once");
+}

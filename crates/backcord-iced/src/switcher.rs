@@ -5,7 +5,10 @@
 
 use crate::widgets::scroll_view;
 use backcord_core::{
-    application::{Action, AppState, POLL_HOURS, Place, PollEdit, QUESTION_LIMIT},
+    application::{
+        Action, AppState, POLL_HOURS, Place, PollEdit, QUESTION_LIMIT, SwitcherLink,
+        SwitcherSection,
+    },
     chat::Contact,
 };
 use iced::{
@@ -29,9 +32,10 @@ use crate::{
 pub const SWITCHER: &str = "switcher-search";
 pub const NEW_DM: &str = "new-dm-search";
 pub const QUESTION: &str = "poll-question";
-/// A switcher row's height, and its list's id, for keeping the row the
-/// keys light in view.
+/// A switcher row's height, a section's heading's, and its list's id, for
+/// keeping the row the keys light in view.
 const PITCH: f32 = 40.0;
+const HEADING: f32 = 28.0;
 const LIST: &str = "switcher-list";
 /// What a poll may last, as the dialog offers it.
 const DURATIONS: [&str; 7] = [
@@ -99,6 +103,8 @@ pub struct Found {
     pub detail: String,
     /// The server tag a person wears, and its badge's address.
     pub tag: Option<(String, Option<String>)>,
+    /// The heading of the section it starts, before a search.
+    pub heading: Option<&'static str>,
 }
 
 /// What a found place shows before its name.
@@ -151,6 +157,10 @@ impl Quick {
                 let Some(place) = places.get(self.chosen.min(places.len().max(1) - 1)) else {
                     return Task::none();
                 };
+                // A link this account can't open goes nowhere.
+                if place.id.is_empty() {
+                    return Task::none();
+                }
                 let id = place.id.clone();
                 return self.update(Event::GoTo(id), cx);
             }
@@ -231,10 +241,31 @@ impl Quick {
                     .map(|channel| (channel.as_str(), server.name.as_str()))
             })
             .collect();
-        self.places = state
-            .switcher_places()
-            .iter()
-            .map(|place| match place {
+        // Before a search, by section, each headed; a Discord link pasted
+        // first.
+        let listed: Vec<(Option<SwitcherSection>, Place<'_>)> = if query.trim().is_empty() {
+            state
+                .switcher_sections()
+                .into_iter()
+                .map(|(section, place)| (Some(section), place))
+                .collect()
+        } else {
+            state
+                .switcher_places()
+                .into_iter()
+                .map(|place| (None, place))
+                .collect()
+        };
+        let mut last = None;
+        let rows = listed.iter().map(|(section, place)| {
+            let heading = (*section != last)
+                .then(|| section.map(SwitcherSection::heading))
+                .flatten();
+            last = *section;
+            (heading, place)
+        });
+        self.places = rows
+            .map(|(heading, place)| match place {
                 Place::Room(room) => Found {
                     id: room.id.clone(),
                     name: room.name.clone(),
@@ -274,6 +305,7 @@ impl Quick {
                         Face::Icon(crate::sidebar::room_icon(room))
                     },
                     tag: None,
+                    heading,
                 },
                 Place::Server(server) => Found {
                     id: server.id.clone(),
@@ -284,6 +316,7 @@ impl Quick {
                     mentions: 0,
                     face: Face::Avatar(server.icon.clone()),
                     tag: None,
+                    heading,
                 },
                 // Someone without a DM listed: where they were found.
                 Place::Person(person) => Found {
@@ -308,18 +341,36 @@ impl Quick {
                             tag.badge.as_deref().map(str::to_owned),
                         )
                     }),
+                    heading,
                 },
             })
             .collect();
+        if let Some(link) = state.switcher_link() {
+            self.places.insert(0, link_found(state, link));
+        }
         self.made_for = Some(made_for);
     }
 
     /// The list scrolled so the row the keys light shows.
     fn keep_chosen_in_view(&mut self, window: f32) -> Task<Message> {
         let height = list_height(window);
-        let top = self.chosen as f32 * PITCH;
+        let headed = |found: &Found| {
+            if found.heading.is_some() {
+                HEADING
+            } else {
+                0.0
+            }
+        };
+        let chosen = self.chosen.min(self.places.len().saturating_sub(1));
+        let above: f32 = self.places[..chosen]
+            .iter()
+            .map(|found| PITCH + headed(found))
+            .sum();
+        // The section's heading shows with its first row.
+        let top = above + self.places.get(chosen).map_or(0.0, headed);
+        let heading_top = above;
         let offset = if top < self.offset {
-            top
+            heading_top
         } else if top + PITCH > self.offset + height {
             top + PITCH - height
         } else {
@@ -336,14 +387,70 @@ impl Quick {
     }
 }
 
+/// The row for a Discord link pasted in the switcher, as Discord's: Go to
+/// message, with its conversation and server; Open invite; Go to link; or
+/// that this account can't open it, which goes nowhere.
+fn link_found(state: &AppState, link: SwitcherLink) -> Found {
+    // A room's name and where it is.
+    let room = |id: &str| {
+        let name = state
+            .rooms
+            .iter()
+            .find(|room| room.id == id)
+            .map(|room| room.name.clone())
+            .unwrap_or_default();
+        let server = state
+            .servers
+            .iter()
+            .find(|server| server.channels.iter().any(|channel| channel == id))
+            .map(|server| server.name.clone())
+            .unwrap_or_default();
+        (name, server)
+    };
+    let (label, (detail, place)) = match &link {
+        SwitcherLink::Message { room: id, .. } => ("Go to message", room(id)),
+        SwitcherLink::Channel(id) => ("Go to link", room(id)),
+        SwitcherLink::Invite(code) => ("Open invite", (code.clone(), String::new())),
+        SwitcherLink::Server(id) => (
+            "Go to link",
+            (
+                state
+                    .servers
+                    .iter()
+                    .find(|server| server.id == *id)
+                    .map(|server| server.name.clone())
+                    .unwrap_or_default(),
+                backcord_iced_kit::i18n::tr("Server").to_owned(),
+            ),
+        ),
+        SwitcherLink::NoAccess => ("You don't have access to this link", Default::default()),
+    };
+    Found {
+        id: if link == SwitcherLink::NoAccess {
+            String::new()
+        } else {
+            backcord_core::application::SWITCHER_LINK.to_owned()
+        },
+        name: backcord_iced_kit::i18n::tr(label).to_owned(),
+        place,
+        unread: false,
+        mentions: 0,
+        face: Face::Icon(Icon::Link),
+        detail,
+        tag: None,
+        heading: None,
+    }
+}
+
 /// The list's height in a window `window` tall: the dialog at most
 /// 440 px, less its padding, the search and the hint under the list.
 fn list_height(window: f32) -> f32 {
     ((window - 48.0).min(440.0) - 2.0 * 16.0 - 52.0 - 60.0).max(PITCH)
 }
 
-/// The quick switcher: a large search, PREVIOUS CHANNELS while it's
-/// empty, the places found, and how a search can be narrowed.
+/// The quick switcher: a large search, its sections while it's empty,
+/// the places found or where a Discord link pasted goes, and how a search
+/// can be narrowed.
 pub fn switcher_view<'a>(quick: &'a Quick, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
     View { s: quick, cx }.switcher()
 }
@@ -368,8 +475,10 @@ struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    /// The quick switcher: a large search, PREVIOUS CHANNELS while it's
-    /// empty, the places found, and how a search can be narrowed.
+    /// The quick switcher: a large search, its sections while it's empty
+    /// (Previous Channels, Drafts, Mentions, Unread Channels), the places
+    /// found or where a Discord link pasted goes, and how a search can be
+    /// narrowed.
     fn switcher(self) -> Option<Element<'a, Message>> {
         let state = self.cx.state;
         let query = state.switcher.as_ref()?;
@@ -387,16 +496,25 @@ impl<'a> View<'a> {
         .on_input(|query| message(Event::Search(query)))
         .on_submit(message(Event::Go));
         let mut body = column![field].spacing(12).padding(16);
-        if query.is_empty() && !places.is_empty() {
-            body = body.push(
-                text(backcord_iced_kit::i18n::tr("PREVIOUS CHANNELS"))
-                    .size(12)
-                    .font(BOLD)
-                    .color(theme.muted),
-            );
-        }
         let mut list = column![];
         for (index, place) in places.iter().enumerate() {
+            if let Some(heading) = place.heading {
+                list = list.push(
+                    container(
+                        text(backcord_iced_kit::i18n::tr(heading))
+                            .size(12)
+                            .font(BOLD)
+                            .color(theme.muted),
+                    )
+                    .height(HEADING)
+                    .align_y(Alignment::End)
+                    .padding(Padding {
+                        bottom: 6.0,
+                        left: 8.0,
+                        ..Padding::ZERO
+                    }),
+                );
+            }
             list = list.push(self.switcher_row(place, index == current));
         }
         if places.is_empty() && !query.is_empty() {
@@ -502,7 +620,7 @@ impl<'a> View<'a> {
             .padding([0, 8])
             .height(PITCH)
             .width(Length::Fill)
-            .on_press(message(Event::GoTo(found.id.clone())))
+            .on_press_maybe((!found.id.is_empty()).then(|| message(Event::GoTo(found.id.clone()))))
             .style(move |_, status| button::Style {
                 background: if current {
                     Some(active.into())
