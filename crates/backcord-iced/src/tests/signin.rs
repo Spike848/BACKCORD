@@ -298,6 +298,8 @@ fn a_saved_account_restoring_at_start_shows_only_the_notice_until_it_fails() {
     app.sign_in.starting = true;
     let _ = app.sync();
     assert!(shows(&app, "Connecting to Discord..."));
+    // Under it, one of Discord's loading tips.
+    assert!(shows(&app, crate::loading_tips::tip(app.sign_in.tip)));
     assert!(!shows(&app, "Welcome back!"));
     let state = &mut app.client.app.state;
     state.busy = false;

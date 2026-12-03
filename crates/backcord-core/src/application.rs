@@ -1271,7 +1271,7 @@ impl AppState {
         if !room.has_text() {
             false
         } else if room.network == Network::Discord {
-            self.discord_online && !room.locked && !room.read_only
+            self.discord_online && !room.locked && !room.read_only && !self.recipient_blocked(room)
         } else {
             self.preview || (self.trusted && room.encrypted)
         }
@@ -1800,6 +1800,17 @@ impl AppState {
         self.discord_blocked
             .iter()
             .any(|blocked| blocked.id == user)
+    }
+
+    /// Whether `room` is a one-to-one Discord DM with someone this account
+    /// has blocked, where Discord lets nothing be sent.
+    pub fn recipient_blocked(&self, room: &ChatRoom) -> bool {
+        room.direct
+            && room.network == Network::Discord
+            && room
+                .person
+                .as_deref()
+                .is_some_and(|person| self.is_blocked(person))
     }
 
     /// The selected conversation, when it's a DM or group DM whose network

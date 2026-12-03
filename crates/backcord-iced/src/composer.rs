@@ -153,6 +153,9 @@ pub struct Look {
     /// Discord's one bar in place of the composer, where this account may
     /// not write.
     pub locked: bool,
+    /// The person this one-to-one DM is with, blocked by this account:
+    /// Discord's bar in place of the composer, with Unblock.
+    pub blocked: Option<String>,
     /// The line under it: why it can't send, or nothing; with Matrix,
     /// whether the room is end-to-end encrypted, under a lock if it is.
     pub hint: String,
@@ -1025,10 +1028,14 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
             backcord_iced_kit::i18n::t(format!("{} wants to message you", room.name))
         }
     });
+    let blocked = room
+        .filter(|room| discord && !room.request && state.recipient_blocked(room))
+        .and_then(|room| room.person.clone());
     let locked = timed_out.is_none()
         && !state.preview
         && discord
-        && room.is_some_and(|room| !room.request && (room.read_only || room.locked));
+        && (blocked.is_some()
+            || room.is_some_and(|room| !room.request && (room.read_only || room.locked)));
     let disabled = room
         .filter(|_| discord && enabled && !locked)
         .map(|room| ctx.app.disabled_in(&room.id))
@@ -1093,6 +1100,7 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         slow,
         enabled,
         locked,
+        blocked,
         encrypted: room.is_some_and(|room| room.encrypted),
         hint,
         request,
@@ -1155,7 +1163,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         {
             compose = compose.push(notice);
         }
-        compose = compose.push(if look.locked {
+        compose = compose.push(if let Some(person) = &look.blocked {
+            blocked_bar(ctx, person)
+        } else if look.locked {
             locked_bar(ctx)
         } else {
             composer_box(ctx, &look)
@@ -1654,6 +1664,43 @@ fn locked_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .align_y(Alignment::Center)
         .style(move |_| crate::style::outlined(ground, edge, 10.0))
         .into()
+}
+
+/// Discord's bar in place of a one-to-one DM's composer with someone this
+/// account has blocked: why nothing sends, and Unblock.
+fn blocked_bar<'a>(ctx: crate::ctx::Ctx<'a>, person: &str) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let (ground, edge) = (theme.field, theme.outline_field);
+    let unblock = controls::action(
+        theme,
+        backcord_iced_kit::i18n::tr("Unblock"),
+        controls::Kind::Primary,
+        Some(Message::Profile(crate::profile::Event::Relate(
+            person.to_owned(),
+            crate::profile::Relate::Unblock,
+        ))),
+    )
+    .small();
+    container(
+        row![
+            text(backcord_iced_kit::i18n::tr(
+                "You cannot send messages to a user you have blocked."
+            ))
+            .size(16)
+            .color(theme.muted)
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fill),
+            unblock
+        ]
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::ZERO.left(16).right(16))
+    .width(Length::Fill)
+    .height(HEIGHT)
+    .clip(true)
+    .align_y(Alignment::Center)
+    .style(move |_| crate::style::outlined(ground, edge, 10.0))
+    .into()
 }
 
 /// What Discord says of a locked thread or forum post, by its room id: closed

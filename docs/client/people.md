@@ -97,7 +97,10 @@ member list, the DMs, and the lists still to come build on it.
   call Phoenix's card of it (`body::voice_card`, also on the full profile's
   side): "In voice", "In a call" or "In a stage", where it is with the first
   three there, and Join Voice, Join Call or Join Stage, or inside it Open
-  Voice, Open Call or Open Stage, which goes there; the activities with their times (on the
+  Voice, Open Call or Open Stage, which goes there; under Join Voice (not
+  in a DM's call or a channel whose chat this account can't read), Discord's
+  "Preview voice channel without joining", which opens the channel's chat
+  without joining (who is in it shows in the channel list); the activities with their times (on the
   floating card each with Discord's more menu: View All Activity opens the
   full profile on Activity, and one's own game's Manage Privacy opens Game
   Activity's settings; someone else's game whose presence lets others join
@@ -301,7 +304,9 @@ build with Matrix shows on the left the network's sign-in, on the right
 It starts on a saved account when the core can restore one (a Discord
 login without Matrix, Matrix's `active.json` with it), so no notice shows
 for one it can't. While that account is restored the window shows only
-the core's notice ("Connecting to Discord..."), not the card: the card
+the core's notice ("Connecting to Discord...") with one of Discord's loading
+tips under it (`loading_tips.rs`, chosen at random at each start, Italian
+through `i18n::tr`; tips about what BACKCORD lacks are left out), not the card: the card
 would show for a moment at each start, and its
 text, at sizes the workspace doesn't use, would stay in the renderer's
 glyph cache. The card shows if the restore fails.

@@ -586,11 +586,23 @@ fn voice_card<'a>(
     };
     let theme = ctx.look.theme;
     let button = action(theme, label, Kind::Plain, press).wide(32.0);
-    Some(call_box(
-        column![head, place, button].spacing(8),
-        inks,
-        theme.raised,
-    ))
+    let mut card = column![head, place, button].spacing(8);
+    // Discord's link under Join: the channel and its chat shown without
+    // joining, for a channel whose chat this account may read.
+    if !inside && !room.direct && room.voice_chat() {
+        card = card.push(
+            action(
+                theme,
+                tr("Preview voice channel without joining"),
+                Kind::Ghost,
+                Some(Message::Side(crate::sidebar::Event::OpenChat(
+                    room.id.clone(),
+                ))),
+            )
+            .wide(32.0),
+        );
+    }
+    Some(call_box(card, inks, theme.raised))
 }
 
 /// The bar above a private profile's banner, in the profile's colour

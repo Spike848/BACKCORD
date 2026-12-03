@@ -437,6 +437,9 @@ impl App {
         }
         // Started on a saved account: see `SignIn::starting`.
         app.sign_in.starting = !crate::signin::workspace(&app) && app.client.state().busy;
+        if app.sign_in.starting {
+            app.sign_in.tip = crate::loading_tips::seed();
+        }
         let frames = Task::batch([
             video::follow(app.video.clone(), Message::Frames),
             Task::run(fitted, Message::Fitted),
