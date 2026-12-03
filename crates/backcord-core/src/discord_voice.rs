@@ -32,12 +32,45 @@ const SENDING_STALE: Duration = Duration::from_secs(3);
 /// The clips asked for in this run, which number each one's note.
 static CLIPS_ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Asks the stream watched last, else this account's own, to save a clip
+/// (or a screenshot, at a `.png` path) at `path`, and notes it.
+fn ask_clip(
+    state: &mut State,
+    watches: &mut [Watch],
+    share: &mut Option<Share>,
+    path: std::path::PathBuf,
+) {
+    let number = CLIPS_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let watched = watches
+        .iter_mut()
+        .rev()
+        .find_map(|watch| watch.worker.as_mut().map(|(worker, _)| worker));
+    let worker = match watched {
+        Some(worker) => Some(worker),
+        None => share.as_mut().map(|going| &mut going.worker),
+    };
+    state.clip = Some(if crate::clips::length() == 0 {
+        ClipNote::Failed(number, "Clipping is disabled".into(), path)
+    } else {
+        match worker.map(|worker| worker.clip(path.clone())) {
+            Some(Ok(())) => ClipNote::Saving(number, path),
+            Some(Err(error)) => ClipNote::Failed(number, format!("{error:#}"), path),
+            None => ClipNote::Failed(number, "Stream to Start Clipping".into(), path),
+        }
+    });
+}
+
 /// A stream worker saved the clip asked for last, or couldn't.
 fn clipped(state: &mut State, path: Option<std::path::PathBuf>, error: Option<String>) {
     let number = state.clip.as_ref().map_or(0, ClipNote::number);
+    let asked = state
+        .clip
+        .as_ref()
+        .map(|note| note.path().to_path_buf())
+        .unwrap_or_default();
     state.clip = Some(match path {
         Some(path) => ClipNote::Saved(number, path),
-        None => ClipNote::Failed(number, error.unwrap_or_default()),
+        None => ClipNote::Failed(number, error.unwrap_or_default(), asked),
     });
 }
 
@@ -644,6 +677,7 @@ pub(crate) async fn call(
         }
         let mut ticks = tokio::time::interval(Duration::from_millis(150));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut lively = crate::clips::Lively::default();
         let mut volumes = crate::volume::changes();
         // The voice connection dropped, and the call ends when `lost` comes
         // unless Discord says it moved the call meanwhile.
@@ -686,13 +720,29 @@ pub(crate) async fn call(
                 }
             }
             was_silenced = silent;
+            // The account's say on its voice in clips, from its settings.
+            crate::clips::set_voice(discord_states.borrow().clips_voice_allowed);
             let talking = capture.as_ref().is_some_and(Capture::talking);
+            let speaking = hearing.speaking();
+            // Auto Clips: a lively moment of the call, while a stream is up.
+            if let Some(folder) = crate::clips::auto_folder()
+                && lively.voices(
+                    std::time::Instant::now(),
+                    speaking.len() + usize::from(talking),
+                    crate::clips::length(),
+                )
+                && (share.is_some() || watches.iter().any(|watch| watch.worker.is_some()))
+            {
+                let path = folder.join(crate::clips::auto_name(chrono::Local::now()));
+                ask_clip(state, &mut watches, &mut share, path);
+                snapshots.send_replace(state.clone());
+            }
             let participants = discord_participants(
                 &discord_states.borrow(),
                 &channel,
                 &me,
                 state,
-                &hearing.speaking(),
+                &speaking,
                 talking,
                 filming.as_ref().map(|filming| &filming.feed),
                 &cameras,
@@ -1049,23 +1099,7 @@ pub(crate) async fn call(
                             continue;
                         }
                         // The stream watched last, else this account's own.
-                        Some(Command::Clip(path)) => {
-                            let number = CLIPS_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                            let watched = watches.iter_mut().rev().find_map(|watch| watch.worker.as_mut().map(|(worker, _)| worker));
-                            let worker = match watched {
-                                Some(worker) => Some(worker),
-                                None => share.as_mut().map(|going| &mut going.worker),
-                            };
-                            state.clip = Some(if crate::clips::length() == 0 {
-                                ClipNote::Failed(number, "Clipping is disabled".into())
-                            } else {
-                                match worker.map(|worker| worker.clip(path)) {
-                                    Some(Ok(())) => ClipNote::Saving(number),
-                                    Some(Err(error)) => ClipNote::Failed(number, format!("{error:#}")),
-                                    None => ClipNote::Failed(number, "Stream to Start Clipping".into()),
-                                }
-                            });
-                        }
+                        Some(Command::Clip(path)) => ask_clip(state, &mut watches, &mut share, path),
                     }
                     discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
                     snapshots.send_replace(state.clone());

@@ -217,6 +217,8 @@ pub(super) struct Tracker {
     join_sounds: Arc<[crate::soundboard::JoinSound]>,
     /// Whether this account's streams send no preview, from the settings.
     stream_previews_hidden: bool,
+    /// Whether this account's voice may be in Clips, from the settings.
+    clips_voice_allowed: bool,
     /// Friend requests by user id: whether each came to this account, whether
     /// Discord took it for spam, and when it was sent.
     requests: HashMap<String, (bool, bool, String)>,
@@ -420,6 +422,7 @@ impl Tracker {
             soundmoji_volume: None,
             join_sounds: Arc::from([]),
             stream_previews_hidden: false,
+            clips_voice_allowed: true,
             requests: HashMap::new(),
             previews: HashMap::new(),
             previews_asked: HashSet::new(),
@@ -1814,6 +1817,9 @@ impl Tracker {
         if let Some(join_sounds) = soundboard.join_sounds {
             self.join_sounds = join_sounds.into();
         }
+        if let Some(allowed) = settings::clips_voice_allowed(encoded) {
+            self.clips_voice_allowed = allowed;
+        }
         if let Some(hidden) = settings::stream_previews_hidden(encoded) {
             self.stream_previews_hidden = hidden;
         }
@@ -2549,6 +2555,7 @@ impl Tracker {
             soundmoji_volume: self.soundmoji_volume,
             join_sounds: self.join_sounds.clone(),
             stream_previews_hidden: self.stream_previews_hidden,
+            clips_voice_allowed: self.clips_voice_allowed,
             playing: self.playing.clone(),
             // The service's Spotify follower keeps these; see
             // `Snapshot::keep_spotify`.

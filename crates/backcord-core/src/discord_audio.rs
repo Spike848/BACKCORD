@@ -1408,6 +1408,7 @@ impl CaptureRequest {
                 };
             }
             for samples in sent {
+                crate::clips::push_voice(samples);
                 self.out.push(samples);
             }
             let [(first_read, first), (second_read, second)] = times;

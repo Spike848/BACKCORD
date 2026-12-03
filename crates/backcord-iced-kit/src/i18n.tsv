@@ -1936,7 +1936,6 @@ Bottom Left	In basso a sinistra
 Bottom Right	In basso a destra
 Only While Speaking	Solo mentre parla
 Storage Location	Percorso di salvataggio
-Enable Clipping	Attiva le clip
 Enables you to capture clips while you're streaming or watching a stream by using the clipping keybind. BACKCORD keeps the stream's last seconds in memory while it's on.	Ti permette di catturare clip mentre trasmetti o guardi una diretta usando la scorciatoia delle clip. BACKCORD tiene in memoria gli ultimi secondi della diretta finché è attivo.
 Clip Length	Durata clip
 30 Seconds	30 secondi
@@ -1950,7 +1949,6 @@ This is the maximum FPS your Clips will be captured at.	Questo è il numero mass
 Clip Quality	Qualità clip
 Higher quality results in larger file sizes. 75% is recommended.	Una qualità maggiore produce file più grandi. Si consiglia il 75%.
 Higher Clip quality may result in larger Clip files. A Clip is never sharper or smoother than the stream it's taken from: at Source and 100%, it keeps the stream's own frames.	Una qualità delle clip maggiore può produrre file più grandi. Una clip non è mai più nitida o fluida della diretta da cui viene presa: con Sorgente e 100% mantiene i fotogrammi della diretta così come sono.
-Clips hold the stream's picture and its sound only, never the voices in the call.	Le clip contengono solo l'immagine e l'audio della diretta, mai le voci della chiamata.
 Edit Location	Cambia percorso
 Open folder	Apri cartella
 Reset to default	Ripristina predefinito
@@ -1959,6 +1957,56 @@ Press this keybind anytime to capture a Clip.	Premi questa scorciatoia in qualsi
 Enable Reminders	Attiva promemoria
 After a clip is captured, show a reminder for new clips	Dopo aver catturato una clip, mostra un promemoria per le nuove clip
 No clips yet.	Ancora nessuna clip.
+Clips Off	Clip disattivate
+Manual	Manuale
+Auto & Manual	Auto e manuale
+Clipping	Clip
+Capture Settings	Impostazioni di cattura
+Press {keybind} to save a Clip. Keybind can be customized anytime.	Premi {keybind} per salvare una clip. La scorciatoia si può cambiare in qualsiasi momento.
+Set a keybind to save a Clip. Keybind can be customized anytime.	Imposta una scorciatoia per salvare una clip. La scorciatoia si può cambiare in qualsiasi momento.
+Saves your best moments using voice activity: when several people in the call speak at once. You can also use your keybind. Unlike Discord's, BACKCORD doesn't watch the game for events.	Salva i tuoi momenti migliori in base all'attività vocale: quando più persone nella chiamata parlano insieme. Puoi usare anche la scorciatoia. A differenza di quelle di Discord, le clip automatiche di BACKCORD non osservano gli eventi del gioco.
+Allow my voice to be recorded in Clips	Consenti la registrazione della mia voce nelle clip
+Allows your voice to be included when someone in the same voice channel uses Clips. BACKCORD adds yours, from your microphone, to the clips you save as a Speaker track, and never records anyone else's voice.	Consente di includere la tua voce quando qualcuno nello stesso canale vocale usa le clip. BACKCORD aggiunge la tua, dal microfono, alle clip che salvi come traccia Voce, e non registra mai la voce di nessun altro.
+Clips hold the stream's picture and sound, and your own voice if allowed: never the other voices in the call.	Le clip contengono l'immagine e l'audio della diretta, e la tua voce se lo consenti: mai le altre voci della chiamata.
+Screenshot Keybind	Scorciatoia per lo screenshot
+Captures a screenshot of the current stream.	Cattura uno screenshot della diretta attuale.
+Save Screenshot	Salva screenshot
+Saving screenshot	Salvataggio screenshot
+Screenshot saved	Screenshot salvato
+Share Screenshot	Condividi screenshot
+Unable to save screenshot	Impossibile salvare lo screenshot
+Edit Clip	Modifica clip
+Crop Start	Inizio ritaglio
+Crop End	Fine ritaglio
+Stream Audio	Audio della diretta
+Speaker	Voce
+Customize	Personalizza
+Original	Originale
+Change crop	Cambia ritaglio
+Add text	Aggiungi testo
+Text settings	Impostazioni del testo
+Color	Colore
+Stroke width	Spessore contorno
+Stroke color	Colore contorno
+White	Bianco
+Black	Nero
+Yellow	Giallo
+Green	Verde
+Blue	Blu
+Horizontal position	Posizione orizzontale
+Vertical position	Posizione verticale
+Remove Text	Rimuovi testo
+Add image	Aggiungi immagine
+Image settings	Impostazioni dell'immagine
+Replace image	Sostituisci immagine
+Remove Image	Rimuovi immagine
+With a crop, text or image, every picture is encoded again as H264 at the clip's bitrate, which takes a moment.	Con un ritaglio, un testo o un'immagine, ogni fotogramma viene codificato di nuovo in H264 con il bitrate della clip: ci vuole un attimo.
+Without a crop, text or image, the clip is cut without being encoded again, so it starts at the keyframe at or before Crop Start.	Senza ritaglio, testo o immagine la clip viene tagliata senza essere codificata di nuovo, quindi parte dal fotogramma chiave all'inizio del ritaglio o subito prima.
+BACKCORD can't draw on an AV1 clip, only cut it and choose its audio.	BACKCORD non può disegnare su una clip AV1: può solo tagliarla e scegliere il suo audio.
+That image file is too large.	Quel file immagine è troppo grande.
+That file isn't a supported image. Try a PNG, JPEG, or WebP.	Quel file non è un'immagine supportata. Prova con un PNG, JPEG o WebP.
+Couldn't read that image.	Impossibile leggere quell'immagine.
+Couldn't add that image. Please try again.	Impossibile aggiungere quell'immagine. Riprova.
 Enable Overlay	Attiva overlay
 Shows who's in your call and who's speaking, and your notifications, over your games while you're in a call. It's a window over the others, so it shows over games in windowed or borderless mode, not in exclusive full screen; the pointer goes through it until you unlock it.	Mostra chi è nella chiamata e chi sta parlando, e le tue notifiche, sopra i giochi mentre sei in chiamata. È una finestra sopra le altre, quindi appare sui giochi in finestra o a schermo intero senza bordi, non a schermo intero esclusivo; il puntatore la attraversa finché non la sblocchi.
 You must run this game in borderless windowed mode to use the Overlay.	Per usare l'overlay devi eseguire questo gioco in modalità finestra senza bordi.

@@ -28,6 +28,8 @@ pub use extras::{
     AUTO_STATUS_FIELD, Extra, auto_bump, auto_delete, auto_voice_status, custom_activity,
     emulate_platform, fake_nitro, relationship_notifier,
 };
+mod clip_editor;
+pub use clip_editor::{ClipEditor, EditorEvent};
 mod clips;
 pub use clips::ClipsEvent;
 pub(super) use clips::list as clips_list;

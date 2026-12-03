@@ -23,6 +23,8 @@ use super::Taken;
 
 /// The pictures' clock, RTP's, and the sound's.
 const VIDEO_SCALE: u32 = 90_000;
+/// The pictures' clock, for the editor.
+pub(super) const VIDEO_CLOCK: u32 = VIDEO_SCALE;
 const SOUND_SCALE: u32 = 48_000;
 /// An Opus frame's samples: 20 ms.
 const SOUND_FRAME: u32 = 960;
@@ -30,14 +32,19 @@ const SOUND_FRAME: u32 = 960;
 const MOVIE_SCALE: u32 = 1000;
 /// 20 ms of stereo silence in Opus (CELT, a frame of no energy).
 const SILENCE: [u8; 3] = [0xfc, 0xff, 0xfe];
+/// The same, for the editor.
+pub(super) const SILENCE_PACKET: &[u8] = &SILENCE;
 /// What Opus encoders put before the sound, as Discord's and libopus's.
 const PRE_SKIP: u16 = 312;
 
 /// A picture's place in the file.
-struct Sample {
-    size: u32,
-    duration: u32,
-    keyframe: bool,
+#[derive(Debug)]
+pub(super) struct Sample {
+    /// Where its bytes start in the source it was read from.
+    pub at: usize,
+    pub size: u32,
+    pub duration: u32,
+    pub keyframe: bool,
 }
 
 /// How a picture of the codec is written: its units' lengths instead of
@@ -121,6 +128,129 @@ fn units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
         .map(move |(start, end)| &data[start..end])
 }
 
+/// The pictures' codec and size.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Shape {
+    pub codec: Codec,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What a file is laid out from: the pictures' samples and the audio
+/// tracks' sizes, one per 20 ms slot.
+struct Layout<'a> {
+    shape: Shape,
+    config: &'a [u8],
+    samples: &'a [Sample],
+    sounds: Vec<(&'a str, Vec<u32>)>,
+}
+
+/// The pictures' length on the video clock.
+fn ticks(samples: &[Sample]) -> u64 {
+    samples
+        .iter()
+        .map(|sample| u64::from(sample.duration))
+        .sum()
+}
+
+/// How many 20 ms slots of sound a picture track of `ticks` has.
+fn slots_in(ticks: u64) -> usize {
+    (ticks * u64::from(SOUND_SCALE) / u64::from(VIDEO_SCALE) / u64::from(SOUND_FRAME)) as usize
+}
+
+/// Writes the file for `layout`: its index, then what `video` writes
+/// (the pictures' samples, in order) and what `sound` writes for each
+/// audio track (its slots, in order).
+fn assemble<W: Write>(
+    out: &mut W,
+    layout: &Layout<'_>,
+    video: impl FnOnce(&mut W) -> Result<()>,
+    sound: impl Fn(usize, &mut W) -> Result<()>,
+) -> Result<()> {
+    let Layout {
+        shape,
+        config,
+        samples,
+        sounds,
+    } = layout;
+    let video_ticks = ticks(samples);
+    let video_bytes: u64 = samples.iter().map(|sample| u64::from(sample.size)).sum();
+    let sound_bytes: Vec<u64> = sounds
+        .iter()
+        .map(|(_, sizes)| sizes.iter().map(|&size| u64::from(size)).sum())
+        .collect();
+    let mdat_size = 16 + video_bytes + sound_bytes.iter().sum::<u64>();
+    let ftyp = boxed(b"ftyp", |b| {
+        b.extend_from_slice(b"isom");
+        b.extend_from_slice(&512u32.to_be_bytes());
+        for brand in [b"isom", b"iso2", b"iso6", b"mp41"] {
+            b.extend_from_slice(brand);
+        }
+    });
+    // The index is the same size whatever the chunks' offsets, so it's
+    // made once to measure and again with them.
+    let movie = |video_at: u64, sound_ats: &[u64]| {
+        moov(
+            *shape,
+            config,
+            samples,
+            video_ticks,
+            sounds,
+            (video_at, sound_ats),
+        )
+    };
+    let measured = movie(0, &vec![0; sounds.len()]).len() as u64;
+    let video_at = ftyp.len() as u64 + measured + 16;
+    let mut at = video_at + video_bytes;
+    let sound_ats: Vec<u64> = sound_bytes
+        .iter()
+        .map(|bytes| {
+            let here = at;
+            at += bytes;
+            here
+        })
+        .collect();
+    let moov = movie(video_at, &sound_ats);
+    out.write_all(&ftyp)?;
+    out.write_all(&moov)?;
+    // A 64-bit size, so a long clip at a high bitrate fits.
+    out.write_all(&1u32.to_be_bytes())?;
+    out.write_all(b"mdat")?;
+    out.write_all(&mdat_size.to_be_bytes())?;
+    video(out)?;
+    for index in 0..sounds.len() {
+        sound(index, out)?;
+    }
+    Ok(())
+}
+
+/// A sound track's 20 ms slots, each with its Opus frame or none.
+type Slots<'a> = Vec<Option<&'a Arc<[u8]>>>;
+
+/// The sound track slots of `frames`, from `first`: 20 ms each, over
+/// `slots` of them; a frame that came early or late takes the next slot
+/// free. None where nothing came at all.
+fn sound_slots(
+    frames: &[(std::time::Instant, Arc<[u8]>)],
+    first: std::time::Instant,
+    slots: usize,
+) -> Option<Slots<'_>> {
+    let mut sound: Vec<Option<&Arc<[u8]>>> = vec![None; slots];
+    let mut next_free = 0;
+    for (heard, opus) in frames {
+        let Some(since) = heard.checked_duration_since(first) else {
+            continue;
+        };
+        let slot = ((since.as_millis() / 20) as usize).max(next_free);
+        if slot >= slots {
+            break;
+        }
+        sound[slot] = Some(opus);
+        next_free = slot + 1;
+    }
+    sound.iter().any(Option::is_some).then_some(sound)
+}
+
 /// Writes `taken` as an MP4 file.
 pub(super) fn write(taken: &Taken, out: &mut impl Write) -> Result<()> {
     let Some(first) = taken.frames.first() else {
@@ -148,83 +278,63 @@ pub(super) fn write(taken: &Taken, out: &mut impl Write) -> Result<()> {
                 .map_or(VIDEO_SCALE / 30, |last| last.duration),
         };
         samples.push(Sample {
+            at: 0,
             size: scratch.len() as u32,
             duration,
             keyframe: frame.keyframe,
         });
     }
-    let video_ticks: u64 = samples
+    // The sound, in 20 ms slots from the first picture, a track for each
+    // kind that came; what the stream left silent is filled with silence.
+    let slots = slots_in(ticks(&samples));
+    let laid: Vec<(&str, Slots<'_>)> = taken
+        .audio
         .iter()
-        .map(|sample| u64::from(sample.duration))
-        .sum();
-    // The sound, in 20 ms slots from the first picture; a frame that came
-    // early or late takes the next slot free.
-    let slots = (video_ticks * u64::from(SOUND_SCALE)
-        / u64::from(VIDEO_SCALE)
-        / u64::from(SOUND_FRAME)) as usize;
-    let mut sound: Vec<Option<&Arc<[u8]>>> = vec![None; slots];
-    let mut next_free = 0;
-    for (heard, opus) in &taken.sound {
-        let since = heard.saturating_duration_since(first.at);
-        let slot = (since.as_millis() / 20) as usize;
-        let slot = slot.max(next_free);
-        if slot >= slots {
-            break;
-        }
-        sound[slot] = Some(opus);
-        next_free = slot + 1;
-    }
-    let has_sound = sound.iter().any(Option::is_some);
-    let sound_sizes: Vec<u32> = if has_sound {
-        sound
+        .filter_map(|audio| {
+            Some((
+                audio.name.as_str(),
+                sound_slots(&audio.frames, first.at, slots)?,
+            ))
+        })
+        .collect();
+    let layout = Layout {
+        shape: Shape {
+            codec: taken.codec,
+            width: taken.width,
+            height: taken.height,
+        },
+        config: &config,
+        samples: &samples,
+        sounds: laid
             .iter()
-            .map(|opus| opus.map_or(SILENCE.len(), |opus| opus.len()) as u32)
-            .collect()
-    } else {
-        vec![]
+            .map(|(name, sound)| {
+                (
+                    *name,
+                    sound
+                        .iter()
+                        .map(|opus| opus.map_or(SILENCE.len(), |opus| opus.len()) as u32)
+                        .collect(),
+                )
+            })
+            .collect(),
     };
-    let video_bytes: u64 = samples.iter().map(|sample| u64::from(sample.size)).sum();
-    let sound_bytes: u64 = sound_sizes.iter().map(|&size| u64::from(size)).sum();
-    let mdat_size = 16 + video_bytes + sound_bytes;
-
-    let ftyp = boxed(b"ftyp", |b| {
-        b.extend_from_slice(b"isom");
-        b.extend_from_slice(&512u32.to_be_bytes());
-        for brand in [b"isom", b"iso2", b"iso6", b"mp41"] {
-            b.extend_from_slice(brand);
-        }
-    });
-    // The index is the same size whatever the chunks' offsets, so it's
-    // made once to measure and again with them.
-    let movie = |video_at: u64, sound_at: u64| {
-        moov(
-            taken,
-            &config,
-            &samples,
-            video_ticks,
-            &sound_sizes,
-            (video_at, sound_at),
-        )
-    };
-    let measured = movie(0, 0).len() as u64;
-    let video_at = ftyp.len() as u64 + measured + 16;
-    let moov = movie(video_at, video_at + video_bytes);
-    out.write_all(&ftyp)?;
-    out.write_all(&moov)?;
-    // A 64-bit size, so a long clip at a high bitrate fits.
-    out.write_all(&1u32.to_be_bytes())?;
-    out.write_all(b"mdat")?;
-    out.write_all(&mdat_size.to_be_bytes())?;
-    for frame in &taken.frames {
-        sample_bytes(taken.codec, &frame.data, &mut scratch);
-        out.write_all(&scratch)?;
-    }
-    if has_sound {
-        for opus in &sound {
-            out.write_all(opus.map_or(&SILENCE[..], |opus| opus))?;
-        }
-    }
-    Ok(())
+    assemble(
+        out,
+        &layout,
+        |out| {
+            for frame in &taken.frames {
+                sample_bytes(taken.codec, &frame.data, &mut scratch);
+                out.write_all(&scratch)?;
+            }
+            Ok(())
+        },
+        |index, out| {
+            for opus in &laid[index].1 {
+                out.write_all(opus.map_or(&SILENCE[..], |opus| opus))?;
+            }
+            Ok(())
+        },
+    )
 }
 
 /// A box: its size, its type, then what `fill` writes.
@@ -261,17 +371,19 @@ fn matrix(b: &mut Vec<u8>) {
 }
 
 fn moov(
-    taken: &Taken,
+    shape: Shape,
     config: &[u8],
     samples: &[Sample],
     video_ticks: u64,
-    sound_sizes: &[u32],
-    (video_at, sound_at): (u64, u64),
+    sounds: &[(&str, Vec<u32>)],
+    (video_at, sound_ats): (u64, &[u64]),
 ) -> Vec<u8> {
     let in_movie =
         |ticks: u64, scale: u32| (ticks * u64::from(MOVIE_SCALE) / u64::from(scale)) as u32;
     let video_ms = in_movie(video_ticks, VIDEO_SCALE);
-    let sound_ticks = sound_sizes.len() as u64 * u64::from(SOUND_FRAME);
+    let sound_ticks = sounds
+        .first()
+        .map_or(0, |(_, sizes)| sizes.len() as u64 * u64::from(SOUND_FRAME));
     let sound_ms = in_movie(sound_ticks, SOUND_SCALE);
     boxed(b"moov", |b| {
         b.extend(full(b"mvhd", 0, 0, |b| {
@@ -284,24 +396,26 @@ fn moov(
             b.extend_from_slice(&[0; 10]);
             matrix(b);
             b.extend_from_slice(&[0; 24]);
-            u32_be(b, if sound_sizes.is_empty() { 2 } else { 3 });
+            u32_be(b, sounds.len() as u32 + 2);
         }));
         b.extend(track(
             1,
             video_ms,
-            Some((taken.width, taken.height)),
+            Some((shape.width, shape.height)),
             VIDEO_SCALE,
             video_ticks,
-            &video_table(taken, config, samples, video_at),
+            "BACKCORD clip",
+            &video_table(shape, config, samples, video_at),
         ));
-        if !sound_sizes.is_empty() {
+        for (index, ((name, sizes), at)) in sounds.iter().zip(sound_ats).enumerate() {
             b.extend(track(
-                2,
+                index as u32 + 2,
                 sound_ms,
                 None,
                 SOUND_SCALE,
                 sound_ticks,
-                &sound_table(sound_sizes, sound_at),
+                name,
+                &sound_table(sizes, *at),
             ));
         }
     })
@@ -315,6 +429,7 @@ fn track(
     size: Option<(u32, u32)>,
     scale: u32,
     ticks: u64,
+    name: &str,
     stbl: &[u8],
 ) -> Vec<u8> {
     boxed(b"trak", |b| {
@@ -344,16 +459,13 @@ fn track(
                 u16_be(b, 0x55c4);
                 u16_be(b, 0);
             }));
-            let (handler, name): (&[u8; 4], &[u8]) = if size.is_some() {
-                (b"vide", b"BACKCORD clip\0")
-            } else {
-                (b"soun", b"BACKCORD clip sound\0")
-            };
+            let handler: &[u8; 4] = if size.is_some() { b"vide" } else { b"soun" };
             b.extend(full(b"hdlr", 0, 0, |b| {
                 u32_be(b, 0);
                 b.extend_from_slice(handler);
                 b.extend_from_slice(&[0; 12]);
-                b.extend_from_slice(name);
+                b.extend_from_slice(name.as_bytes());
+                b.push(0);
             }));
             b.extend(boxed(b"minf", |b| {
                 if size.is_some() {
@@ -414,8 +526,8 @@ fn chunk(sizes: impl ExactSizeIterator<Item = u32>, at: u64) -> Vec<u8> {
     b
 }
 
-fn video_table(taken: &Taken, config: &[u8], samples: &[Sample], at: u64) -> Vec<u8> {
-    let fourcc: &[u8; 4] = match taken.codec {
+fn video_table(shape: Shape, config: &[u8], samples: &[Sample], at: u64) -> Vec<u8> {
+    let fourcc: &[u8; 4] = match shape.codec {
         Codec::H264 => b"avc3",
         Codec::H265 => b"hev1",
         Codec::Av1 => b"av01",
@@ -428,8 +540,8 @@ fn video_table(taken: &Taken, config: &[u8], samples: &[Sample], at: u64) -> Vec
                 b.extend_from_slice(&[0; 6]);
                 u16_be(b, 1);
                 b.extend_from_slice(&[0; 16]);
-                u16_be(b, taken.width as u16);
-                u16_be(b, taken.height as u16);
+                u16_be(b, shape.width as u16);
+                u16_be(b, shape.height as u16);
                 u32_be(b, 0x0048_0000);
                 u32_be(b, 0x0048_0000);
                 u32_be(b, 0);
@@ -757,6 +869,317 @@ fn av1_fields(payload: &[u8]) -> Option<[u8; 4]> {
             | position as u8,
         0,
     ])
+}
+
+/// Where each sample of a track lies in the file, and how big it is.
+type Placed = Vec<(usize, u32)>;
+
+/// An audio track read back: its name, and where each 20 ms Opus frame is.
+#[derive(Debug)]
+pub(super) struct Track {
+    pub name: String,
+    pub slots: Vec<(usize, u32)>,
+}
+
+/// A clip read back from a file BACKCORD wrote: the whole file, and where
+/// each picture and each frame of sound lies in it.
+#[derive(Debug)]
+pub(super) struct Movie {
+    pub shape: Shape,
+    /// The picture track's configuration box (`avcC` and the like).
+    pub config: Vec<u8>,
+    pub bytes: Vec<u8>,
+    pub samples: Vec<Sample>,
+    pub audio: Vec<Track>,
+}
+
+/// The boxes in `data`, by type.
+fn children(mut data: &[u8]) -> Vec<([u8; 4], &[u8])> {
+    let mut found = vec![];
+    while data.len() >= 8 {
+        let size = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
+        let kind = [data[4], data[5], data[6], data[7]];
+        let (head, size) = match size {
+            1 if data.len() >= 16 => {
+                let big = u64::from_be_bytes(data[8..16].try_into().expect("8 bytes"));
+                (16, usize::try_from(big).unwrap_or(usize::MAX))
+            }
+            0 => (8, data.len()),
+            size => (8, size),
+        };
+        if size < head || size > data.len() {
+            break;
+        }
+        found.push((kind, &data[head..size]));
+        data = &data[size..];
+    }
+    found
+}
+
+fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    children(data)
+        .into_iter()
+        .find_map(|(found, payload)| (found == *kind).then_some(payload))
+}
+
+fn be32(data: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// A track's samples: where each starts, how big it is, how long it lasts.
+fn sample_table(stbl: &[u8]) -> Option<(Placed, Vec<u32>)> {
+    let stsz = child(stbl, b"stsz")?;
+    let (constant, count) = (be32(stsz, 4)?, be32(stsz, 8)? as usize);
+    let sizes: Vec<u32> = (0..count)
+        .map(|index| {
+            if constant != 0 {
+                Some(constant)
+            } else {
+                be32(stsz, 12 + index * 4)
+            }
+        })
+        .collect::<Option<_>>()?;
+    let stsc = child(stbl, b"stsc")?;
+    let runs: Vec<(u32, u32)> = (0..be32(stsc, 4)? as usize)
+        .map(|run| Some((be32(stsc, 8 + run * 12)?, be32(stsc, 12 + run * 12)?)))
+        .collect::<Option<_>>()?;
+    let offsets: Vec<u64> = if let Some(stco) = child(stbl, b"stco") {
+        (0..be32(stco, 4)? as usize)
+            .map(|chunk| be32(stco, 8 + chunk * 4).map(u64::from))
+            .collect::<Option<_>>()?
+    } else {
+        let co64 = child(stbl, b"co64")?;
+        (0..be32(co64, 4)? as usize)
+            .map(|chunk| {
+                let at = 8 + chunk * 8;
+                Some(u64::from_be_bytes(co64.get(at..at + 8)?.try_into().ok()?))
+            })
+            .collect::<Option<_>>()?
+    };
+    let mut placed = Vec::with_capacity(sizes.len());
+    let mut next = 0;
+    for (chunk, &start) in offsets.iter().enumerate() {
+        let per_chunk = runs
+            .iter()
+            .rev()
+            .find(|(first, _)| *first as usize <= chunk + 1)
+            .map_or(0, |(_, per)| *per);
+        let mut at = start;
+        for _ in 0..per_chunk {
+            let Some(&size) = sizes.get(next) else { break };
+            placed.push((usize::try_from(at).ok()?, size));
+            at += u64::from(size);
+            next += 1;
+        }
+    }
+    if placed.len() != sizes.len() {
+        return None;
+    }
+    let stts = child(stbl, b"stts")?;
+    let mut durations = Vec::with_capacity(sizes.len());
+    for run in 0..be32(stts, 4)? as usize {
+        let (many, each) = (be32(stts, 8 + run * 8)?, be32(stts, 12 + run * 8)?);
+        durations.extend(std::iter::repeat_n(each, many as usize));
+    }
+    durations.resize(sizes.len(), durations.last().copied().unwrap_or(0));
+    Some((placed, durations))
+}
+
+/// Reads a clip from `bytes`, an MP4 BACKCORD wrote: one picture track in
+/// H264, H265, AV1 or VP8, and Opus tracks of 20 ms frames.
+pub(super) fn read(bytes: Vec<u8>) -> Result<Movie> {
+    let unreadable = || anyhow::anyhow!("That isn't a clip BACKCORD can edit");
+    let tracks: Vec<Vec<u8>> = {
+        let moov = child(&bytes, b"moov").ok_or_else(unreadable)?;
+        children(moov)
+            .into_iter()
+            .filter(|(kind, _)| kind == b"trak")
+            .map(|(_, payload)| payload.to_vec())
+            .collect()
+    };
+    let mut picture: Option<(Shape, Vec<u8>, Vec<Sample>)> = None;
+    let mut audio = vec![];
+    for trak in &tracks {
+        let mdia = child(trak, b"mdia").ok_or_else(unreadable)?;
+        let hdlr = child(mdia, b"hdlr").ok_or_else(unreadable)?;
+        let stbl =
+            child(child(mdia, b"minf").ok_or_else(unreadable)?, b"stbl").ok_or_else(unreadable)?;
+        let stsd = child(stbl, b"stsd").ok_or_else(unreadable)?;
+        let entry = stsd.get(8..).ok_or_else(unreadable)?;
+        let Some((entry_kind, entry_body)) = children(entry).into_iter().next() else {
+            return Err(unreadable());
+        };
+        let Some((placed, durations)) = sample_table(stbl) else {
+            return Err(unreadable());
+        };
+        if placed
+            .iter()
+            .any(|&(at, size)| at + size as usize > bytes.len())
+        {
+            return Err(unreadable());
+        }
+        match hdlr.get(8..12) {
+            Some(b"vide") if picture.is_none() => {
+                let codec = match &entry_kind {
+                    b"avc1" | b"avc3" => Codec::H264,
+                    b"hvc1" | b"hev1" => Codec::H265,
+                    b"av01" => Codec::Av1,
+                    b"vp08" => Codec::Vp8,
+                    _ => return Err(unreadable()),
+                };
+                let size = |at: usize| {
+                    entry_body
+                        .get(at..at + 2)
+                        .map(|pair| u32::from(u16::from_be_bytes([pair[0], pair[1]])))
+                };
+                let (width, height) = (
+                    size(24).ok_or_else(unreadable)?,
+                    size(26).ok_or_else(unreadable)?,
+                );
+                // The configuration box follows the visual sample entry's 78 bytes.
+                let config_box = entry_body.get(78..).ok_or_else(unreadable)?;
+                let (config_kind, config_body) = children(config_box)
+                    .into_iter()
+                    .next()
+                    .ok_or_else(unreadable)?;
+                let config = boxed(&config_kind, |b| b.extend_from_slice(config_body));
+                let keyframes: Option<Vec<u32>> = child(stbl, b"stss").map(|stss| {
+                    (0..be32(stss, 4).unwrap_or(0) as usize)
+                        .filter_map(|at| be32(stss, 8 + at * 4))
+                        .collect()
+                });
+                let samples = placed
+                    .iter()
+                    .zip(&durations)
+                    .enumerate()
+                    .map(|(index, (&(at, size), &duration))| Sample {
+                        at,
+                        size,
+                        duration,
+                        keyframe: keyframes
+                            .as_ref()
+                            .is_none_or(|keys| keys.contains(&(index as u32 + 1))),
+                    })
+                    .collect();
+                picture = Some((
+                    Shape {
+                        codec,
+                        width,
+                        height,
+                    },
+                    config,
+                    samples,
+                ));
+            }
+            Some(b"soun") if &entry_kind == b"Opus" => {
+                if durations.iter().any(|&each| each != SOUND_FRAME) {
+                    return Err(unreadable());
+                }
+                let name = hdlr
+                    .get(24..)
+                    .map(|name| name.split(|&byte| byte == 0).next().unwrap_or_default())
+                    .map(|name| String::from_utf8_lossy(name).into_owned())
+                    .unwrap_or_default();
+                audio.push(Track {
+                    name,
+                    slots: placed,
+                });
+            }
+            _ => {}
+        }
+    }
+    let (shape, config, samples) = picture.ok_or_else(unreadable)?;
+    if samples.first().is_none_or(|sample| !sample.keyframe) {
+        return Err(unreadable());
+    }
+    Ok(Movie {
+        shape,
+        config,
+        bytes,
+        samples,
+        audio,
+    })
+}
+
+impl Movie {
+    /// How long the pictures run from the start to picture `index`, in
+    /// milliseconds.
+    pub fn ms_at(&self, index: usize) -> u64 {
+        ticks(&self.samples[..index.min(self.samples.len())]) * 1000 / u64::from(VIDEO_SCALE)
+    }
+
+    /// The whole clip's length in milliseconds.
+    pub fn length_ms(&self) -> u64 {
+        self.ms_at(self.samples.len())
+    }
+
+    /// Writes pictures `cut`, which start on a keyframe, and the audio
+    /// tracks in `keep`, those of them with any sound in the part.
+    pub fn write_cut(
+        &self,
+        cut: std::ops::Range<usize>,
+        keep: &[usize],
+        out: &mut impl Write,
+    ) -> Result<()> {
+        let Some(part) = self
+            .samples
+            .get(cut.clone())
+            .filter(|part| part.first().is_some_and(|first| first.keyframe))
+        else {
+            bail!("The part to keep doesn't start on a keyframe");
+        };
+        let from = slots_in(ticks(&self.samples[..cut.start]));
+        let slots = slots_in(ticks(part));
+        let sounds: Vec<(&str, Vec<(usize, u32)>)> = keep
+            .iter()
+            .filter_map(|&index| {
+                let track = self.audio.get(index)?;
+                let end = (from + slots).min(track.slots.len());
+                let mut part: Vec<(usize, u32)> = track
+                    .slots
+                    .get(from.min(end)..end)
+                    .unwrap_or_default()
+                    .to_vec();
+                part.resize(slots, (usize::MAX, SILENCE.len() as u32));
+                let silent = part
+                    .iter()
+                    .all(|&(at, size)| self.sound_bytes(at, size) == SILENCE);
+                (!silent).then_some((track.name.as_str(), part))
+            })
+            .collect();
+        let layout = Layout {
+            shape: self.shape,
+            config: &self.config,
+            samples: part,
+            sounds: sounds
+                .iter()
+                .map(|(name, slots)| (*name, slots.iter().map(|&(_, size)| size).collect()))
+                .collect(),
+        };
+        assemble(
+            out,
+            &layout,
+            |out| {
+                for sample in part {
+                    out.write_all(&self.bytes[sample.at..sample.at + sample.size as usize])?;
+                }
+                Ok(())
+            },
+            |index, out| {
+                for &(at, size) in &sounds[index].1 {
+                    out.write_all(self.sound_bytes(at, size))?;
+                }
+                Ok(())
+            },
+        )
+    }
+
+    /// A frame of sound at `at`, or silence for a slot with none.
+    fn sound_bytes(&self, at: usize, size: u32) -> &[u8] {
+        self.bytes
+            .get(at..at.saturating_add(size as usize))
+            .unwrap_or(&SILENCE)
+    }
 }
 
 #[cfg(test)]

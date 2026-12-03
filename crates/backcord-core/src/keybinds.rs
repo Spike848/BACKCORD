@@ -188,6 +188,9 @@ pub enum Action {
     SoundboardHold,
     /// Saves a clip of the stream shared or watched; see [`crate::clips`].
     SaveClip,
+    /// Saves a still of the stream shared or watched, a PNG in the clips'
+    /// folder; see [`crate::clips`].
+    SaveScreenshot,
     /// The in-game overlay shown or hidden.
     ToggleOverlay,
     /// The in-game overlay takes the pointer, or lets it through to the
@@ -202,7 +205,7 @@ pub enum Action {
 
 impl Action {
     /// The actions settings offer, in Discord's order.
-    pub const OFFERED: [Action; 18] = [
+    pub const OFFERED: [Action; 19] = [
         Action::Unassigned,
         Action::PushToTalk,
         Action::PushToTalkPriority,
@@ -219,6 +222,7 @@ impl Action {
         Action::Soundboard,
         Action::SoundboardHold,
         Action::SaveClip,
+        Action::SaveScreenshot,
         Action::ToggleOverlay,
         Action::ToggleOverlayLock,
     ];
@@ -242,6 +246,7 @@ impl Action {
             Action::Soundboard => "Open Soundboard",
             Action::SoundboardHold => "Open Soundboard (Hold)",
             Action::SaveClip => "Save Clip",
+            Action::SaveScreenshot => "Save Screenshot",
             Action::ToggleOverlay => "Toggle Overlay",
             Action::ToggleOverlayLock => "Toggle Overlay Lock",
         }
@@ -286,6 +291,7 @@ impl Action {
             Action::SaveClip => {
                 "Clips the last 30 seconds to 2 minutes of your stream, depending on your settings."
             }
+            Action::SaveScreenshot => "Captures a screenshot of the current stream.",
             Action::ToggleOverlay => "Show or hide the in-game overlay.",
             Action::ToggleOverlayLock => "Toggle overlay interactivity lock.",
         }
@@ -616,6 +622,7 @@ mod tests {
             (Action::Soundboard, "soundboard"),
             (Action::SoundboardHold, "soundboard_hold"),
             (Action::SaveClip, "save_clip"),
+            (Action::SaveScreenshot, "save_screenshot"),
             (Action::ToggleOverlay, "toggle_overlay"),
             (Action::ToggleOverlayLock, "toggle_overlay_lock"),
         ] {

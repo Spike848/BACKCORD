@@ -26,6 +26,8 @@ mod theme_preview;
 pub(crate) use pages::copy_sound;
 pub mod updates;
 
+#[cfg(test)]
+pub use pages::ClipsEvent;
 pub use pages::Extra;
 #[cfg(test)]
 pub(crate) use pages::Pref;
@@ -358,6 +360,10 @@ pub struct Settings {
     pub game: pages::GameDraft,
     /// The Clips Gallery's clips, as last read from their folder.
     pub clip_list: Vec<backcord_core::clips::Saved>,
+    /// The clip being edited, in place of the Clips page's list.
+    pub clip_editor: Option<pages::ClipEditor>,
+    /// Why the last clip chosen to edit couldn't be opened.
+    pub clip_note: Option<String>,
     /// Why the last file chosen for a sound wasn't taken.
     pub sound_note: Option<String>,
     /// The keybind being recorded, and the keys pressed so far.

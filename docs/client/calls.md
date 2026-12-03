@@ -344,16 +344,23 @@ is made once; a source no longer upscaled lets its picture go.
 Clips, as Discord's, keep the last seconds of a stream and save them on
 the computer (`clips.rs`; recording is the core's, see [Go
 Live](../discord/go-live.md#clips)). Settings → Clips (`settings/pages/clips.rs`)
-has Enable Clipping, off unless turned on as keeping the stream takes
-memory; Clip Length (30 Seconds, 1 Minute or 2 Minutes); Discord's Clip
+has the capture mode, as Discord's redesigned page: Clips Off (the
+default, as keeping the stream takes memory), Manual (the keybind) and
+Auto & Manual (`ClipsPrefs::auto`, which also saves the call's lively
+moments, below); under Capture Settings, Clip Length (30 Seconds, 1 Minute or 2 Minutes); Discord's Clip
 Resolution (Source, 480p, 720p, 1080p, 1440p), Clip Frame Rate (Source, 15,
 30 or 60 FPS) and Clip Quality (a slider from 25% to 100% of the stream's
 bitrate), all the stream's own (Source, 100%) unless chosen, with a note
 that a clip is never sharper or smoother than its stream; the Storage Location
 (`BACKCORD Clips` in the videos folder unless Edit Location picks another);
-the Clipping Keybind; Enable Reminders; and the Clips Gallery, the MP4 files
-in the folder, newest first, each with Share Clip, Show in folder and
-Delete. Kept in `layout.json` under `clips`.
+Allow my voice to be recorded in Clips, which is Discord's own setting
+(`clips.allow_voice_recording` of the account's settings, kept by Discord and
+read back into `State::clips_voice_allowed`; `Action::ClipsVoice`); the
+Clipping Keybind and the Screenshot Keybind (an action of Keybinds, with no
+keys until set); Enable Reminders; and the Clips Gallery, the MP4 files and
+PNG screenshots in the folder, newest first, each with Share Clip (or Share
+Screenshot), Edit Clip, Show in folder and Delete. Kept in `layout.json`
+under `clips`.
 
 While clipping is on and a stream is shared or watched, the dock has Save
 Clip, its keybind in its tooltip; it and the keybind save the stream
@@ -362,7 +369,30 @@ watched last, else this account's own, named for the time
 shows, then the clip saved with Share Clip, which stages the file in the
 open channel's composer as Discord's Share Clip attaches it, or Unable to
 save clip and why (Stream to Start Clipping with no stream). A clip holds
-the stream's picture and its own sound only, never the call's voices.
+the stream's picture and sound, and, when Allow my voice is on, this
+account's own voice as a second audio track (Speaker); never the other
+voices in the call.
+
+Save Screenshot, beside Save Clip in the dock (its keybind in its tooltip),
+does the same for one picture: a PNG named `Screenshot ....png` in the clips'
+folder, with the same notes (Saving screenshot, Screenshot saved with Share
+Screenshot, Unable to save screenshot). It goes the clip's way
+(`voice::Command::Clip` with a `.png` path), so it needs clipping on, and
+takes the stream's newest picture, decoded from the frames kept since the
+last keyframe.
+
+Edit Clip (`settings/pages/clip_editor.rs`) opens a clip of the gallery
+in place of the page's list, as Discord's editor does, with a picture of
+the clip at its start as the edit makes it. Crop Start and Crop End (the
+trim) are sliders in tenths of a second; Audio has a switch for each audio
+track the file holds (Stream Audio, Speaker); Customize has the crop
+(Original, 16:9, 9:16, around the middle), Add text (its text, Color, Size,
+Stroke width, Stroke color, and where it lies) and Add image (a PNG, JPEG
+or WebP of at most 10 MB, with its size and place). Export saves a new file
+beside the clip, named `... (edited).mp4`, on a thread of its own, and then
+offers Share Clip. What the editor can't do, and why, is in [Go
+Live](../discord/go-live.md#clips): no drag on the picture or timeline, no
+image shadow, no soundboard track, and overlays last the whole clip.
 
 ## Game overlay
 

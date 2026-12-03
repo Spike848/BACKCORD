@@ -918,7 +918,8 @@ pub enum Command {
     /// as fake mute or fake deafen changed; ignored outside a Discord call.
     Announce,
     /// Save the last seconds of the stream watched last, or else of this
-    /// account's own, as a clip at this path; see [`crate::clips`].
+    /// account's own, as a clip, an MP4 file at this path, or at a `.png`
+    /// path a screenshot of the stream; see [`crate::clips`].
     Clip(std::path::PathBuf),
     /// Keep this many seconds of streams for clips from now on, 0 for
     /// none.
@@ -929,18 +930,36 @@ pub enum Command {
 /// the clips asked for in this run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClipNote {
-    Saving(u64),
+    /// Saving the file at the path.
+    Saving(u64, std::path::PathBuf),
     Saved(u64, std::path::PathBuf),
-    Failed(u64, String),
+    /// Why the file at the path wasn't saved.
+    Failed(u64, String, std::path::PathBuf),
 }
 
 impl ClipNote {
     pub fn number(&self) -> u64 {
         match self {
-            ClipNote::Saving(number) | ClipNote::Saved(number, _) | ClipNote::Failed(number, _) => {
-                *number
+            ClipNote::Saving(number, _)
+            | ClipNote::Saved(number, _)
+            | ClipNote::Failed(number, ..) => *number,
+        }
+    }
+
+    /// The file it is about.
+    pub fn path(&self) -> &std::path::Path {
+        match self {
+            ClipNote::Saving(_, path) | ClipNote::Saved(_, path) | ClipNote::Failed(.., path) => {
+                path
             }
         }
+    }
+
+    /// It is about a screenshot, a PNG, not a clip.
+    pub fn is_screenshot(&self) -> bool {
+        self.path()
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
     }
 }
 

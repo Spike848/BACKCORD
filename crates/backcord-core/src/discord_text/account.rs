@@ -673,6 +673,30 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::ClipsVoice(allowed)) = command {
+        match discord {
+            Ok(discord) => {
+                let (discord, events) = (discord.clone(), events.clone());
+                tokio::spawn(async move {
+                    let result = discord
+                        .set_clips_voice_allowed(allowed)
+                        .await
+                        .map_err(|error| {
+                            tracing::warn!(
+                                error = format!("{error:#}"),
+                                "could not change whether the voice may be in clips"
+                            );
+                            error.to_string()
+                        });
+                    let _ = events.send(Event::ClipsVoiceSet(result));
+                });
+            }
+            Err(why) => {
+                let _ = events.send(Event::ClipsVoiceSet(Err(why.into())));
+            }
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::HideStreamPreviews(hidden)) = command {
         match discord {
             Ok(discord) => {

@@ -810,6 +810,31 @@ fn reaction_notifications_go_to_discord_once_changed() {
 
 #[test]
 #[cfg(feature = "discord")]
+fn allowing_the_voice_in_clips_goes_to_discord_once_changed() {
+    let mut app = connected();
+    assert!(
+        app.dispatch(Action::ClipsVoice(true)).is_empty(),
+        "not signed in to Discord"
+    );
+    app.state.discord_user = Some("1".into());
+    assert!(!app.state.clips_voice_allowed);
+    assert!(matches!(
+        app.dispatch(Action::ClipsVoice(true)).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::ClipsVoice(true)
+        ))]
+    ));
+    assert!(app.state.clips_voice_allowed);
+    assert!(
+        app.dispatch(Action::ClipsVoice(true)).is_empty(),
+        "no change"
+    );
+    app.apply(Event::ClipsVoiceSet(Err("no".into())));
+    assert!(app.state.notice.is_some(), "a failure says so");
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn hiding_stream_previews_goes_to_discord_once_changed() {
     let mut app = connected();
     app.state.discord_user = Some("1".into());

@@ -1,10 +1,12 @@
-//! Clips, as Discord's Clips settings: Enable Clipping, Clip Length, Clip
-//! Resolution, Clip Frame Rate, Clip Quality and its note, where clips are
-//! saved, the Clipping Keybind, Enable
-//! Reminders, and the Clips Gallery, each clip with Share Clip (attached to
-//! a message in the open channel), Show in folder and Delete.
+//! Clips, as Discord's Clips settings: the capture mode (Clips Off, Manual,
+//! Auto & Manual), Clip Length, Clip Resolution, Clip Frame Rate, Clip
+//! Quality and its note, Allow my voice to be recorded in Clips, where clips
+//! are saved, the Clipping and Screenshot Keybinds, Enable Reminders, and
+//! the Clips Gallery, each clip with Share Clip (attached to a message in
+//! the open channel), Edit Clip (`clip_editor.rs`), Show in folder and
+//! Delete.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use backcord_core::{
     application::Action,
@@ -26,7 +28,22 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub enum ClipsEvent {
-    Enabled(bool),
+    /// The capture mode, by its place: Clips Off, Manual, Auto & Manual.
+    Mode(usize),
+    /// Allow my voice to be recorded in Clips.
+    Voice(bool),
+    /// Set up the screenshot keybind on the Keybinds page.
+    EditScreenshotKeybind,
+    /// Edit Clip: opens the clip in the editor.
+    Edit(PathBuf),
+    /// The clip to edit was read, or couldn't be.
+    Opened(
+        PathBuf,
+        Result<Arc<backcord_core::clips::edit::Clip>, String>,
+    ),
+    /// Back from the editor to the list.
+    CloseEditor,
+    Editor(super::EditorEvent),
     /// Clip Length, by its place in [`backcord_core::clips::LENGTHS`].
     Length(usize),
     /// Clip Resolution, by its place in [`backcord_core::clips::RESOLUTIONS`].
@@ -53,21 +70,19 @@ fn clips_message(event: ClipsEvent) -> Message {
     Message::Settings(Event::Clips(event))
 }
 
-/// The Save Clip keybind, adding Discord's Alt + C as clipping turns on
-/// with none set.
-fn ensure_keybind(cx: &mut Cx<'_>) {
+/// A keybind for `wanted`, with `keys` where there is none yet: Discord's
+/// Alt + C for the Save Clip keybind as clipping turns on, and no keys for
+/// Save Screenshot's, which the Keybinds page then shows to set.
+fn ensure_keybind(cx: &mut Cx<'_>, wanted: keybinds::Action, keys: Option<keybinds::Shortcut>) {
     let bindings = &mut cx.layout.keybinds;
-    if bindings
-        .iter()
-        .any(|binding| binding.action == keybinds::Action::SaveClip)
-    {
+    if bindings.iter().any(|binding| binding.action == wanted) {
         return;
     }
     let id = bindings.iter().map(|binding| binding.id).max().unwrap_or(0) + 1;
     bindings.push(Binding {
         id,
-        action: keybinds::Action::SaveClip,
-        keys: keybinds::clip_default(),
+        action: wanted,
+        keys,
         disabled: false,
     });
     cx.keep("keybinds", &cx.layout.keybinds);
@@ -82,12 +97,45 @@ impl Settings {
     ) -> Task<Message> {
         let prefs = &mut cx.layout.clips;
         match event {
-            ClipsEvent::Enabled(on) => {
-                prefs.enabled = on;
-                if on {
-                    ensure_keybind(cx);
+            ClipsEvent::Mode(mode) => {
+                prefs.enabled = mode > 0;
+                prefs.auto = mode > 1;
+                if prefs.enabled {
+                    ensure_keybind(cx, keybinds::Action::SaveClip, keybinds::clip_default());
                 }
             }
+            ClipsEvent::Voice(allowed) => {
+                cx.dispatch(Action::ClipsVoice(allowed));
+                return Task::none();
+            }
+            ClipsEvent::EditScreenshotKeybind => {
+                ensure_keybind(cx, keybinds::Action::SaveScreenshot, None);
+                return self.show(Section::Keybinds, cx);
+            }
+            ClipsEvent::Edit(path) => {
+                // Only a clip the gallery lists.
+                self.clip_note = None;
+                if self.clip_list.iter().any(|clip| clip.path == path) {
+                    return Self::edit_clip(path);
+                }
+                return Task::none();
+            }
+            ClipsEvent::Opened(path, result) => {
+                match result {
+                    Ok(clip) => self.clip_editor = Some(super::ClipEditor::open(path, clip)),
+                    Err(why) => self.clip_note = Some(why),
+                }
+                return match self.clip_editor.as_mut() {
+                    Some(editor) => editor.refresh(),
+                    None => Task::none(),
+                };
+            }
+            ClipsEvent::CloseEditor => {
+                self.clip_editor = None;
+                self.clip_list = list(cx);
+                return Task::none();
+            }
+            ClipsEvent::Editor(event) => return self.editor_event(event),
             ClipsEvent::Length(index) => {
                 if let Some(&length) = backcord_core::clips::LENGTHS.get(index) {
                     prefs.length = length;
@@ -139,7 +187,7 @@ impl Settings {
                 return Task::none();
             }
             ClipsEvent::EditKeybind => {
-                ensure_keybind(cx);
+                ensure_keybind(cx, keybinds::Action::SaveClip, keybinds::clip_default());
                 return self.show(Section::Keybinds, cx);
             }
             ClipsEvent::Share(path) => {
@@ -187,6 +235,10 @@ fn size(bytes: u64) -> String {
 
 impl<'a> Page<'a> {
     pub(in crate::settings) fn clips_page(self) -> Element<'a, Message> {
+        let settings = self.s;
+        if let Some(editor) = &settings.clip_editor {
+            return self.clip_editor_page(editor);
+        }
         let theme = self.cx.look.theme;
         let tr = backcord_iced_kit::i18n::tr;
         let prefs = &self.cx.layout.clips;
@@ -242,15 +294,33 @@ impl<'a> Page<'a> {
             .find(|binding| binding.action == keybinds::Action::SaveClip)
             .and_then(|binding| binding.keys.as_ref())
             .map(|keys| keys.name());
+        let shot_keys = self
+            .cx
+            .layout
+            .keybinds
+            .iter()
+            .find(|binding| binding.action == keybinds::Action::SaveScreenshot)
+            .and_then(|binding| binding.keys.as_ref())
+            .map(|keys| keys.name());
+        let mode = usize::from(prefs.enabled) + usize::from(prefs.enabled && prefs.auto);
+        let modes = [tr("Clips Off"), tr("Manual"), tr("Auto & Manual")];
+        let mode_help = match (mode, &keys) {
+            (0, _) => tr("Enables you to capture clips while you're streaming or watching a stream by using the clipping keybind. BACKCORD keeps the stream's last seconds in memory while it's on.").to_owned(),
+            (1, Some(keys)) => tr("Press {keybind} to save a Clip. Keybind can be customized anytime.")
+                .replace("{keybind}", keys),
+            (1, None) => tr("Set a keybind to save a Clip. Keybind can be customized anytime.").to_owned(),
+            _ => tr("Saves your best moments using voice activity: when several people in the call speak at once. You can also use your keybind. Unlike Discord's, BACKCORD doesn't watch the game for events.").to_owned(),
+        };
         let mut parts = vec![
             form::title(theme, tr("Clips")),
-            switch(
-                tr("Enable Clipping"),
-                prefs.enabled,
-                Some(clips_message(ClipsEvent::Enabled(!prefs.enabled))),
-            )
-            .description(tr("Enables you to capture clips while you're streaming or watching a stream by using the clipping keybind. BACKCORD keeps the stream's last seconds in memory while it's on."))
-            .view(self.cx.look),
+            form::group([
+                form::heading(theme, tr("Clipping")),
+                choices(theme, &modes, mode, |index| {
+                    clips_message(ClipsEvent::Mode(index))
+                }),
+                form::note(theme, mode_help),
+            ]),
+            form::heading(theme, tr("Capture Settings")),
             form::group([
                 form::heading(theme, tr("Clip Length")),
                 choices(theme, &lengths, length, |index| {
@@ -294,9 +364,16 @@ impl<'a> Page<'a> {
                 tr("Higher Clip quality may result in larger Clip files. A Clip is never sharper or smoother than the stream it's taken from: at Source and 100%, it keeps the stream's own frames."),
                 theme.accent,
             ),
+            switch(
+                tr("Allow my voice to be recorded in Clips"),
+                self.cx.state.clips_voice_allowed,
+                Some(clips_message(ClipsEvent::Voice(!self.cx.state.clips_voice_allowed))),
+            )
+            .description(tr("Allows your voice to be included when someone in the same voice channel uses Clips. BACKCORD adds yours, from your microphone, to the clips you save as a Speaker track, and never records anyone else's voice."))
+            .view(self.cx.look),
             form::note(
                 theme,
-                tr("Clips hold the stream's picture and its sound only, never the voices in the call."),
+                tr("Clips hold the stream's picture and sound, and your own voice if allowed: never the other voices in the call."),
             ),
             form::group([
                 form::heading(theme, tr("Storage Location")),
@@ -343,6 +420,21 @@ impl<'a> Page<'a> {
                     ),
                 ),
             ]),
+            form::group([
+                form::heading(theme, tr("Screenshot Keybind")),
+                form::note(theme, tr("Captures a screenshot of the current stream.")),
+                form::beside(
+                    text(shot_keys.unwrap_or_else(|| tr("No keybind set").to_owned()))
+                        .size(14)
+                        .color(theme.text),
+                    action(
+                        theme,
+                        tr("Edit keybind"),
+                        Kind::Plain,
+                        Some(clips_message(ClipsEvent::EditScreenshotKeybind)),
+                    ),
+                ),
+            ]),
             switch(
                 tr("Enable Reminders"),
                 prefs.reminders,
@@ -363,6 +455,9 @@ impl<'a> Page<'a> {
         )]
         .spacing(8)
         .width(Length::Fill);
+        if let Some(why) = &self.s.clip_note {
+            gallery = gallery.push(form::error(theme, why.clone()));
+        }
         if self.s.clip_list.is_empty() {
             gallery = gallery.push(form::note(theme, tr("No clips yet.")));
         }
@@ -372,6 +467,10 @@ impl<'a> Page<'a> {
                 .file_stem()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            let still = clip
+                .path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
             gallery = gallery.push(
                 row![
                     column![
@@ -381,9 +480,20 @@ impl<'a> Page<'a> {
                     .width(Length::Fill),
                     action(
                         theme,
-                        tr("Share Clip"),
+                        if still {
+                            tr("Share Screenshot")
+                        } else {
+                            tr("Share Clip")
+                        },
                         Kind::Plain,
                         Some(clips_message(ClipsEvent::Share(clip.path.clone()))),
+                    )
+                    .small(),
+                    action(
+                        theme,
+                        tr("Edit Clip"),
+                        Kind::Plain,
+                        (!still).then(|| clips_message(ClipsEvent::Edit(clip.path.clone()))),
                     )
                     .small(),
                     action(

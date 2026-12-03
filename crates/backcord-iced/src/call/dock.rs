@@ -274,6 +274,21 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 theme,
                 when(Message::Clips(crate::clips::Event::Save)),
             )));
+            // Save Screenshot beside it, as Discord's Clips has one.
+            let label = match crate::clips::screenshot_keybind(ctx) {
+                Some(keys) => format!(
+                    "{} ({keys})",
+                    backcord_iced_kit::i18n::tr("Save Screenshot")
+                ),
+                None => backcord_iced_kit::i18n::tr("Save Screenshot").to_owned(),
+            };
+            buttons = buttons.push(ctx.spot(controls::dock_button(
+                face(Icon::Camera, false),
+                label,
+                false,
+                theme,
+                when(Message::Clips(crate::clips::Event::Screenshot)),
+            )));
         }
         dock = dock.push(buttons);
     }

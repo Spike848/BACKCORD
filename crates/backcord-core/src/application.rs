@@ -800,6 +800,9 @@ pub struct AppState {
     /// The Discord account's streams send no preview (Show Stream Previews
     /// off, or Go Live's "Hide stream preview"), as its settings keep it.
     pub stream_previews_hidden: bool,
+    /// The Discord account's voice may be in Clips (Allow my voice to be
+    /// recorded in Clips), as its settings keep it.
+    pub clips_voice_allowed: bool,
     /// The Discord account's join sounds: each one's server, none for
     /// every server without its own, then its sound's id and its sound's
     /// own server.
@@ -3057,6 +3060,10 @@ pub enum Action {
     },
     /// Hide the Discord account's stream previews, or show them again.
     HideStreamPreviews(bool),
+    /// Allow the account's voice in Clips, or not (Discord's Allow my voice
+    /// to be recorded in Clips): kept in its settings, and used by this
+    /// device's own clips too.
+    ClipsVoice(bool),
     /// Set which reactions to this account's messages notify it: 0 for
     /// all, 1 for those in DMs, 2 for none, as Discord's settings keep it.
     ReactionNotifications(u8),
@@ -5569,6 +5576,18 @@ impl Application {
                     DiscordCommand::HideStreamPreviews(hidden),
                 ))]
             }
+            Action::ClipsVoice(allowed) => {
+                if self.state.preview
+                    || self.state.discord_user.is_none()
+                    || self.state.clips_voice_allowed == allowed
+                {
+                    return vec![];
+                }
+                self.state.clips_voice_allowed = allowed;
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::ClipsVoice(allowed),
+                ))]
+            }
             Action::LoadSoundCatalog => {
                 if self.state.preview || self.state.discord_user.is_none() {
                     return vec![];
@@ -6599,7 +6618,13 @@ impl Application {
                     "Couldn't change whether your stream previews show: {error}"
                 ));
             }
+            Event::ClipsVoiceSet(Err(error)) => {
+                self.state.notice = Some(format!(
+                    "Couldn't change whether your voice can be in Clips: {error}"
+                ));
+            }
             Event::SoundboardVolumeSet(Ok(()))
+            | Event::ClipsVoiceSet(Ok(()))
             | Event::SoundmojiVolumeSet(Ok(()))
             | Event::JoinSoundSet(Ok(()))
             | Event::StreamPreviewsSet(Ok(())) => {}

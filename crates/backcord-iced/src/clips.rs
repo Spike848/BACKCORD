@@ -32,6 +32,9 @@ pub struct ClipsPrefs {
     /// Enable Clipping: off unless turned on, as keeping the stream's last
     /// seconds takes memory.
     pub enabled: bool,
+    /// Auto & Manual: with clipping on, the call's lively moments are saved
+    /// as well as what the keybind asks.
+    pub auto: bool,
     /// Clip Length in seconds: one of [`backcord_core::clips::LENGTHS`].
     pub length: u32,
     /// Storage Location; none for [`backcord_core::clips::default_folder`].
@@ -52,6 +55,7 @@ impl Default for ClipsPrefs {
     fn default() -> Self {
         Self {
             enabled: false,
+            auto: false,
             length: backcord_core::clips::LENGTHS[0],
             folder: None,
             reminders: true,
@@ -68,6 +72,11 @@ impl ClipsPrefs {
     pub fn apply(&self) {
         backcord_core::clips::set_length(self.seconds());
         backcord_core::clips::set_quality(self.quality());
+        backcord_core::clips::set_auto(if self.enabled && self.auto {
+            self.folder()
+        } else {
+            None
+        });
     }
 
     /// The quality clips are saved at, what isn't offered taken as the
@@ -111,6 +120,8 @@ pub const QUALITY_LEAST: u32 = 25;
 pub enum Event {
     /// Save Clip, from the call's button.
     Save,
+    /// Save Screenshot, from the call's button.
+    Screenshot,
     /// Share Clip: attaches the clip to a message in the open channel.
     Share(PathBuf),
     /// Shows the folder the clips are saved in.
@@ -129,6 +140,7 @@ fn dismiss(number: u64) {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Save => save(app),
+        Event::Screenshot => screenshot(app),
         Event::Share(path) => {
             if let Some(note) = &app.client.state().voice.clip {
                 dismiss(note.number());
@@ -160,12 +172,32 @@ pub fn save(app: &mut App) -> Task<Message> {
     app.sync()
 }
 
+/// Save Screenshot: the newest picture of the stream watched last, or of
+/// this account's own, as a PNG in the clips' folder, named for now.
+pub fn screenshot(app: &mut App) -> Task<Message> {
+    let Some(folder) = app.layout.clips.folder() else {
+        return Task::none();
+    };
+    let path = folder.join(backcord_core::clips::screenshot_name(chrono::Local::now()));
+    app.client.dispatch(Action::Voice(Command::Clip(path)));
+    app.sync()
+}
+
 /// The Save Clip keybind's keys, as Settings name them, if one is set.
 pub fn keybind(ctx: Ctx<'_>) -> Option<String> {
+    keys(ctx, backcord_core::keybinds::Action::SaveClip)
+}
+
+/// The Save Screenshot keybind's keys, if one is set.
+pub fn screenshot_keybind(ctx: Ctx<'_>) -> Option<String> {
+    keys(ctx, backcord_core::keybinds::Action::SaveScreenshot)
+}
+
+fn keys(ctx: Ctx<'_>, wanted: backcord_core::keybinds::Action) -> Option<String> {
     ctx.layout
         .keybinds
         .iter()
-        .filter(|binding| binding.action == backcord_core::keybinds::Action::SaveClip)
+        .filter(|binding| binding.action == wanted)
         .filter(|binding| !binding.disabled)
         .find_map(|binding| binding.keys.as_ref())
         .map(|keys| keys.name())
@@ -196,7 +228,14 @@ pub fn note_view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
     )
     .small();
     let body: Element<'a, Message> = match note {
-        ClipNote::Saving(_) => text(tr("Saving clip")).size(14).color(theme.text).into(),
+        ClipNote::Saving(..) => text(if note.is_screenshot() {
+            tr("Saving screenshot")
+        } else {
+            tr("Saving clip")
+        })
+        .size(14)
+        .color(theme.text)
+        .into(),
         ClipNote::Saved(number, path) => {
             if !ctx.layout.clips.reminders {
                 return None;
@@ -206,12 +245,22 @@ pub fn note_view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
             column![
-                text(tr("Clip saved")).size(14).color(theme.text),
+                text(if note.is_screenshot() {
+                    tr("Screenshot saved")
+                } else {
+                    tr("Clip saved")
+                })
+                .size(14)
+                .color(theme.text),
                 text(name).size(12).color(theme.secondary),
                 row![
                     controls::action(
                         theme,
-                        tr("Share Clip"),
+                        if note.is_screenshot() {
+                            tr("Share Screenshot")
+                        } else {
+                            tr("Share Clip")
+                        },
                         Kind::Plain,
                         Some(Message::Clips(Event::Share(path.clone()))),
                     )
@@ -237,8 +286,14 @@ pub fn note_view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
             .spacing(4)
             .into()
         }
-        ClipNote::Failed(_, why) => column![
-            text(tr("Unable to save clip")).size(14).color(theme.danger),
+        ClipNote::Failed(_, why, _) => column![
+            text(if note.is_screenshot() {
+                tr("Unable to save screenshot")
+            } else {
+                tr("Unable to save clip")
+            })
+            .size(14)
+            .color(theme.danger),
             text(backcord_iced_kit::i18n::t(why))
                 .size(12)
                 .color(theme.secondary),
