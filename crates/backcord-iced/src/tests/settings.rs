@@ -484,28 +484,6 @@ fn the_soundboard_volume_moves_with_its_drag() {
 }
 
 #[test]
-fn the_soundmoji_volume_moves_with_its_drag() {
-    let (mut app, _folder) = preview();
-    change(&mut app, |state| state.discord_linked = true);
-    open(&mut app, Section::Voice);
-    assert!(shows(&app, "Soundmoji Volume"));
-    assert!(shows(
-        &app,
-        "Control how loud Soundmoji sounds are for you personally."
-    ));
-    let voice = |event| Message::Settings(Event::Voice(event));
-    let _ = app.update(voice(VoiceEvent::SoundmojiVolume(37, false)));
-    assert!(shows(&app, "37%"), "the slider follows the drag");
-    let _ = app.update(voice(VoiceEvent::SoundmojiVolume(80, true)));
-    assert!(
-        app.win
-            .settings
-            .get()
-            .is_some_and(|settings| settings.voice.soundmoji.is_none())
-    );
-}
-
-#[test]
 fn a_recorded_push_to_talk_key_is_named_and_kept() {
     use crate::settings::keybinds::recorded;
     use iced::keyboard::key::{Code, Physical};

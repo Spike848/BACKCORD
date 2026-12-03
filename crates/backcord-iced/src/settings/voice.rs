@@ -257,8 +257,6 @@ pub struct Voice {
     pub tries: u32,
     /// The soundboard's volume while its slider is dragged.
     pub soundboard: Option<u32>,
-    /// Soundmoji's volume slider while it's dragged.
-    pub soundmoji: Option<u32>,
     /// Entrance sounds: the server chosen ("All servers" first), and the
     /// sounds to choose from while that list is open.
     pub entrance_server: usize,
@@ -319,7 +317,6 @@ pub enum Event {
     VoiceGate(u32, bool),
     TalkDelay(u32, bool),
     SoundboardVolume(u32, bool),
-    SoundmojiVolume(u32, bool),
     EntranceServer(usize),
     Entrance(Option<String>),
 }
@@ -654,14 +651,6 @@ impl Settings {
                 // the slider's curve.
                 let value = self.voice.soundboard.take().unwrap_or(value).min(100);
                 cx.dispatch(Action::SoundboardVolume(value as f32));
-            }
-            Event::SoundmojiVolume(value, done) => {
-                if !done {
-                    self.voice.soundmoji = Some(value.min(100));
-                    return;
-                }
-                let value = self.voice.soundmoji.take().unwrap_or(value).min(100);
-                cx.dispatch(Action::SoundmojiVolume(value as f32));
             }
             Event::EntranceServer(index) => {
                 self.voice.entrance_server = index;
@@ -1120,11 +1109,6 @@ impl<'a> Page<'a> {
                 .round()
                 .clamp(0.0, 100.0) as u32
         });
-        let moji = settings.voice.soundmoji.unwrap_or_else(|| {
-            backcord_core::volume::to_slider(state.soundmoji_volume / 100.0)
-                .round()
-                .clamp(0.0, 100.0) as u32
-        });
         form::group([
             form::heading(theme, backcord_iced_kit::i18n::tr("SOUNDBOARD VOLUME")),
             slider(
@@ -1140,22 +1124,6 @@ impl<'a> Page<'a> {
                 theme,
                 backcord_iced_kit::i18n::tr(
                     "How loud soundboard sounds play in Discord calls, yours and everyone else's. Discord keeps it for all your devices.",
-                ),
-            ),
-            form::heading(theme, backcord_iced_kit::i18n::tr("SOUNDMOJI VOLUME")),
-            slider(
-                backcord_iced_kit::i18n::tr("Soundmoji Volume"),
-                moji,
-                100,
-                |value| voice_message(Event::SoundmojiVolume(value, false)),
-            )
-            .mark(false)
-            .on_release(voice_message(Event::SoundmojiVolume(moji, true)))
-            .view(theme),
-            form::note(
-                theme,
-                backcord_iced_kit::i18n::tr(
-                    "Control how loud Soundmoji sounds are for you personally.",
                 ),
             ),
         ])

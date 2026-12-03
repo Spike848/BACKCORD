@@ -54,9 +54,6 @@ pub enum Target {
     Role(String),
     Channel(String),
     Everyone,
-    /// A soundboard sound, by id, in a message's text as Soundmoji: a click
-    /// plays it.
-    Sound(String),
     /// A Discord timestamp, `<t:SECONDS:STYLE>`: written again each time
     /// its message is laid out, on a grey pill with its full date over it.
     Time {
@@ -70,7 +67,6 @@ pub enum Target {
 
 const TIME_LINK: &str = "backcord:time/";
 const COMMAND_LINK: &str = "backcord:command/";
-const SOUND_LINK: &str = "backcord:sound/";
 const USER_LINK: &str = "backcord:user/";
 const ROLE_LINK: &str = "backcord:role/";
 const CHANNEL_LINK: &str = "backcord:channel/";
@@ -85,7 +81,6 @@ pub fn link(target: &Target) -> String {
         Target::Role(id) => format!("{ROLE_LINK}{id}"),
         Target::Channel(room) => format!("{CHANNEL_LINK}{room}"),
         Target::Everyone => EVERYONE_LINK.to_owned(),
-        Target::Sound(id) => format!("{SOUND_LINK}{id}"),
         Target::Time { seconds, style } => format!("{TIME_LINK}{seconds}/{style}"),
         Target::Command(name) => format!("{COMMAND_LINK}{}", name.replace(' ', "%20")),
     }
@@ -104,9 +99,6 @@ pub fn target(link: &str) -> Option<Target> {
     }
     if link == EVERYONE_LINK {
         return Some(Target::Everyone);
-    }
-    if let Some(id) = link.strip_prefix(SOUND_LINK) {
-        return Some(Target::Sound(id.to_owned()));
     }
     if let Some(time) = link.strip_prefix(TIME_LINK) {
         let (seconds, style) = time.split_once('/')?;

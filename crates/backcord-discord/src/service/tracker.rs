@@ -213,7 +213,6 @@ pub(super) struct Tracker {
     own_activities: crate::activity::Activities,
     /// The soundboard's volume and join sounds, from the settings.
     soundboard_volume: Option<f32>,
-    soundmoji_volume: Option<f32>,
     join_sounds: Arc<[crate::soundboard::JoinSound]>,
     /// Whether this account's streams send no preview, from the settings.
     stream_previews_hidden: bool,
@@ -419,7 +418,6 @@ impl Tracker {
             elsewhere: Vec::new(),
             own_activities: Default::default(),
             soundboard_volume: None,
-            soundmoji_volume: None,
             join_sounds: Arc::from([]),
             stream_previews_hidden: false,
             clips_voice_allowed: true,
@@ -1811,9 +1809,6 @@ impl Tracker {
         if let Some(volume) = soundboard.volume {
             self.soundboard_volume = Some(volume);
         }
-        if let Some(volume) = soundboard.soundmoji_volume {
-            self.soundmoji_volume = Some(volume);
-        }
         if let Some(join_sounds) = soundboard.join_sounds {
             self.join_sounds = join_sounds.into();
         }
@@ -2552,7 +2547,6 @@ impl Tracker {
             status_until: self.status_until,
             privacy: self.privacy.clone(),
             soundboard_volume: self.soundboard_volume,
-            soundmoji_volume: self.soundmoji_volume,
             join_sounds: self.join_sounds.clone(),
             stream_previews_hidden: self.stream_previews_hidden,
             clips_voice_allowed: self.clips_voice_allowed,

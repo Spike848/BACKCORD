@@ -4637,16 +4637,6 @@ pub enum DiscordCommand {
     /// Set how loud the soundboard plays, as Discord keeps it, from 0 to
     /// 100; [`Event::SoundboardVolumeSet`] follows.
     SoundboardVolume(f32),
-    /// Set how loud Soundmoji play, as the soundboard's volume;
-    /// [`Event::SoundmojiVolumeSet`] follows.
-    SoundmojiVolume(f32),
-    /// Play the soundboard sound `id` here, as a message's Soundmoji, at
-    /// `volume` on `speaker` (none for the default).
-    PlaySoundmoji {
-        id: String,
-        volume: f32,
-        speaker: Option<String>,
-    },
     /// Download the soundboard sound `id` to `path`;
     /// [`Event::SoundSaved`] follows, with `name`.
     SaveSound {
@@ -7356,8 +7346,6 @@ pub enum Event {
     PrivacySet(Result<(), String>),
     /// Whether [`DiscordCommand::SoundboardVolume`] changed it, or why not.
     SoundboardVolumeSet(Result<(), String>),
-    /// Whether [`DiscordCommand::SoundmojiVolume`] changed it, or why not.
-    SoundmojiVolumeSet(Result<(), String>),
     /// Whether [`DiscordCommand::SaveSound`] saved the sound, by its name.
     SoundSaved {
         name: String,

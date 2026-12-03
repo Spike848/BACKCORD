@@ -1751,37 +1751,3 @@ async fn next_reaction(
     }
     (added, notified)
 }
-
-/// A message's Soundmoji, as Discord writes it, comes back with the sound
-/// it plays, by its name and emoji.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
-async fn a_soundmoji_comes_back_with_its_sound() {
-    let Fixture {
-        _fake,
-        discord,
-        guild,
-        general,
-        ..
-    } = Fixture::start("a_soundmoji_comes_back_with_its_sound").await;
-    let nonce = backcord_discord::message::nonce();
-    let tag = backcord_discord::message::soundmoji_tag(None, "1");
-    let sent = discord
-        .send(
-            &guild,
-            &general,
-            &format!("hear {tag}"),
-            sending(&nonce, None),
-            vec![],
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        sent.sounds,
-        [backcord_discord::message::SoundTag {
-            id: "1".into(),
-            name: "quack".into(),
-            emoji: Some("🦆".into()),
-        }]
-    );
-}

@@ -104,8 +104,8 @@ recording. Each change is kept at once in
   mode too; under the mic test either the gate's sensitivity
   over the microphone's level as the gate hears it (read as it's drawn,
   twenty times a second, only while it shows) or push to talk's keybind and release delay;
-  then in Discord calls the soundboard's volume and Soundmoji Volume (Discord
-  keeps both; each slider follows a drag and what it's left at is sent); after the
+  then in Discord calls the soundboard's volume (Discord
+  keeps it; the slider follows a drag and what it's left at is sent); after the
   camera, joining unmuted, the entrance sound for every server or one (Choose, with
   Nitro, opens the sounds Discord has as the call's soundboard does,
   `soundboard::sound_board`, a click choosing one) and, on Windows,

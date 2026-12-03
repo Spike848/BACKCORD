@@ -652,38 +652,6 @@ pub(super) fn command(
         }
         return None;
     }
-    if let Command::Discord(DiscordCommand::SoundmojiVolume(volume)) = command {
-        match discord {
-            Ok(discord) => {
-                let (discord, events) = (discord.clone(), events.clone());
-                tokio::spawn(async move {
-                    let result = discord.set_soundmoji_volume(volume).await.map_err(|error| {
-                        tracing::warn!(
-                            error = format!("{error:#}"),
-                            "could not change the Soundmoji volume"
-                        );
-                        error.to_string()
-                    });
-                    let _ = events.send(Event::SoundmojiVolumeSet(result));
-                });
-            }
-            Err(why) => {
-                let _ = events.send(Event::SoundmojiVolumeSet(Err(why.into())));
-            }
-        }
-        return None;
-    }
-    if let Command::Discord(DiscordCommand::PlaySoundmoji {
-        id,
-        volume,
-        speaker,
-    }) = command
-    {
-        if let Ok(discord) = discord {
-            crate::soundboard::play_here(discord, &id, volume, speaker);
-        }
-        return None;
-    }
     if let Command::Discord(DiscordCommand::SaveSound { id, name, path }) = command {
         match discord {
             Ok(discord) => {

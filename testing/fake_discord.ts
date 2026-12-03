@@ -226,10 +226,8 @@
 // and POST /_control/soundboard-add?name=Bell adds a sound to "Server", with
 // GUILD_SOUNDBOARD_SOUND_CREATE. Alice's favourite sounds, the applause and
 // the airhorn, and the sounds she played (the quack most), are in
-// /users/@me/settings-proto/2; her soundboard and Soundmoji volumes and
-// join sounds in GET /users/@me/settings-proto/1, none set to start with. A
-// message's Soundmoji, `<sound:GUILD:SOUND>`, come with it as its
-// soundboard_sounds. POST
+// /users/@me/settings-proto/2; her soundboard volume and join sounds in GET
+// /users/@me/settings-proto/1, none set to start with. POST
 // /channels/{id}/custom-call-sounds, as she joins a call with Nitro, plays
 // the join sound her settings give for its server, or for every server, to
 // the others there; GET /_control/custom-call-sounds lists those she asked
@@ -1791,12 +1789,6 @@ function wireMessage(message: Message, origin: string, nested = false): Record<s
       wire.application = { id: known.id, name: known.name, icon: known.icon, description: "" };
     }
   }
-  // Soundmoji, `<sound:GUILD:SOUND>` (GUILD 0 for Discord's own): the
-  // sounds the text plays, as soundboard_sounds.
-  const sounds = [...message.content.matchAll(/<sound:\d+:(\d+)>/g)]
-    .map((found) => [...DEFAULT_SOUNDS, ...serverSounds].find((sound) => sound.sound_id === found[1]))
-    .filter((sound, i, all) => sound && all.indexOf(sound) === i);
-  if (sounds.length) wire.soundboard_sounds = sounds;
   if (message.call) {
     wire.call = {
       participants: [...message.call.participants],

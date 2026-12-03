@@ -271,10 +271,6 @@ pub struct Message {
     /// Message Logger: what it said before each edit, oldest first.
     #[serde(default)]
     pub history: Vec<String>,
-    /// The soundboard sounds its text plays as Soundmoji, as its
-    /// `soundboard_sounds` name them.
-    #[serde(default)]
-    pub sounds: Vec<SoundTag>,
     /// The Activity it tells of, by the id its `activity_instance` gives:
     /// one started in the channel, which its card shows while it runs.
     #[serde(default)]
@@ -316,46 +312,6 @@ impl ActivityInvite {
             _ => None,
         }
     }
-}
-
-/// A soundboard sound in a message's text, as Soundmoji: `<sound:GUILD:SOUND>`,
-/// GUILD 0 for Discord's own, as the message's `soundboard_sounds` give it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct SoundTag {
-    pub id: String,
-    pub name: String,
-    /// Its Unicode emoji, if it has one.
-    pub emoji: Option<String>,
-}
-
-/// The sound a Soundmoji tag's inside (`sound:GUILD:SOUND`, or `sound:SOUND`
-/// as an older client wrote it) plays, by id.
-pub fn soundmoji(tag: &str) -> Option<&str> {
-    let ids = tag.strip_prefix("sound:")?;
-    let digits = |id: &str| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
-    let sound = match ids.split_once(':') {
-        Some((guild, sound)) => digits(guild).then_some(sound)?,
-        None => ids,
-    };
-    digits(sound).then_some(sound)
-}
-
-/// The Soundmoji tag a message writes for the sound `id` of the server
-/// `guild`, none for Discord's own.
-pub fn soundmoji_tag(guild: Option<&str>, id: &str) -> String {
-    format!("<sound:{}:{id}>", guild.unwrap_or("0"))
-}
-
-/// The sounds of a message's `soundboard_sounds`.
-fn sound_tags(sounds: &Value) -> Vec<SoundTag> {
-    crate::soundboard::parse_all(sounds)
-        .into_iter()
-        .map(|sound| SoundTag {
-            emoji: sound.emoji_name.filter(|_| sound.emoji_id.is_none()),
-            id: sound.id,
-            name: sound.name,
-        })
-        .collect()
 }
 
 /// The interaction an app's message answers, from its
@@ -1519,7 +1475,6 @@ pub fn parse(value: &Value) -> Option<Message> {
         voice: VoiceMessage::of(shown),
         deleted: false,
         history: Vec::new(),
-        sounds: sound_tags(&shown["soundboard_sounds"]),
         activity_instance: value["activity_instance"]["id"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -2711,7 +2666,7 @@ impl Names {
     /// Discord Markdown for BACKCORD: mentions, custom emoji and timestamps
     /// become text.
     pub fn render(&self, server: Option<&Server>, content: &str) -> String {
-        self.render_tags(server, content, &[], |_, _, _| {})
+        self.render_tags(server, content, |_, _, _| {})
     }
 
     /// [`Names::render`], with the users and roles the message mentions:
@@ -2723,19 +2678,8 @@ impl Names {
         server: Option<&Server>,
         content: &str,
     ) -> (String, Vec<Mention>) {
-        self.render_mentions_with(server, content, &[])
-    }
-
-    /// [`Names::render_mentions`] of a message whose Soundmoji `sounds`
-    /// name: each shows as its emoji and name, a mention of the sound.
-    pub fn render_mentions_with(
-        &self,
-        server: Option<&Server>,
-        content: &str,
-        sounds: &[SoundTag],
-    ) -> (String, Vec<Mention>) {
         let mut mentions: Vec<Mention> = Vec::new();
-        let rendered = self.render_tags(server, content, sounds, |tag, at, text| {
+        let rendered = self.render_tags(server, content, |tag, at, text| {
             let target = if tag == "@everyone" || tag == "@here" {
                 MentionTarget::Everyone
             } else if let Some(id) = tag.strip_prefix("@&") {
@@ -2753,8 +2697,6 @@ impl Names {
                     return;
                 };
                 MentionTarget::Command(name.trim().to_owned())
-            } else if let Some(sound) = soundmoji(tag) {
-                MentionTarget::Sound(sound.to_owned())
             } else if let Some(id) = tag.strip_prefix('#') {
                 // One the server doesn't list shows as `#channel`, and opens nothing.
                 if server.is_none_or(|server| server.channel_name(id).is_none()) {
@@ -2787,7 +2729,6 @@ impl Names {
         &self,
         server: Option<&Server>,
         content: &str,
-        sounds: &[SoundTag],
         mut rendered_tag: impl FnMut(&str, usize, &str),
     ) -> String {
         let guild = server.map_or("", |server| server.id.as_str());
@@ -2800,7 +2741,7 @@ impl Names {
                 break;
             };
             let tag = &rest[1..end];
-            match self.tag(server, guild, tag, sounds) {
+            match self.tag(server, guild, tag) {
                 Some(text) => {
                     rendered_tag(tag, rendered.len(), &text);
                     rendered.push_str(&text);
@@ -2816,13 +2757,7 @@ impl Names {
         rendered
     }
 
-    fn tag(
-        &self,
-        server: Option<&Server>,
-        guild: &str,
-        tag: &str,
-        sounds: &[SoundTag],
-    ) -> Option<String> {
+    fn tag(&self, server: Option<&Server>, guild: &str, tag: &str) -> Option<String> {
         let digits = |id: &str| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
         if let Some(id) = tag.strip_prefix("@&") {
             digits(id).then(|| {
@@ -2852,9 +2787,13 @@ impl Names {
             // `</name sub:id>`: written as it's typed to run it.
             let (name, id) = command.rsplit_once(':')?;
             (digits(id) && !name.trim().is_empty()).then(|| format!("/{}", name.trim()))
-        } else if let Some(page) = tag.strip_prefix("id:") {
+        } else {
             // The server's own pages, as Discord's client names them.
-            let page = page.split(':').next().unwrap_or_default();
+            let page = tag
+                .strip_prefix("id:")?
+                .split(':')
+                .next()
+                .unwrap_or_default();
             match page {
                 "customize" => Some("Channels & Roles"),
                 "browse" => Some("Browse Channels"),
@@ -2863,14 +2802,6 @@ impl Names {
                 _ => None,
             }
             .map(str::to_owned)
-        } else {
-            // A sound: its emoji, or a speaker, and its name.
-            soundmoji(tag).map(|id| {
-                sounds.iter().find(|sound| sound.id == id).map_or_else(
-                    || "🔊 sound".to_owned(),
-                    |sound| format!("{} {}", sound.emoji.as_deref().unwrap_or("🔊"), sound.name),
-                )
-            })
         }
     }
 }
@@ -2921,8 +2852,6 @@ pub enum MentionTarget {
     Channel(String),
     /// `@everyone` or `@here`.
     Everyone,
-    /// A soundboard sound, by id, as Soundmoji.
-    Sound(String),
     /// A `<t:SECONDS:STYLE>` timestamp, its style `f` when it names none.
     Time { seconds: i64, style: char },
     /// An app's slash command, `</name:id>`, by its name with any
@@ -3513,36 +3442,6 @@ mod tests {
             ]
         );
         assert_eq!(message.content, "look ||https://example.com/cat.gif||");
-    }
-
-    #[test]
-    fn reads_the_sounds_a_message_plays_as_soundmoji() {
-        let message = parse(&json!({
-            "id": "1300000000000000000",
-            "type": 0,
-            "content": "<sound:0:1> <sound:10:9>",
-            "author": {"id": "1", "username": "me"},
-            "soundboard_sounds": [
-                {"sound_id": "1", "name": "quack", "volume": 1.0, "emoji_id": null, "emoji_name": "🦆", "guild_id": "0"},
-                {"sound_id": "9", "name": "Airhorn", "volume": 0.5, "emoji_id": "77", "emoji_name": "horn", "guild_id": "10"},
-            ],
-        }))
-        .unwrap();
-        assert_eq!(
-            message.sounds,
-            [
-                SoundTag {
-                    id: "1".into(),
-                    name: "quack".into(),
-                    emoji: Some("🦆".into()),
-                },
-                SoundTag {
-                    id: "9".into(),
-                    name: "Airhorn".into(),
-                    emoji: None,
-                },
-            ]
-        );
     }
 
     #[test]
@@ -4278,26 +4177,11 @@ mod tests {
             ]
         );
         assert!(names.knows_member("10", "2") && !names.knows_member("10", "1"));
-        // Soundmoji: a sound the message names shows its emoji and name,
-        // one it doesn't a speaker; either is a mention of the sound.
-        let sounds = [SoundTag {
-            id: "77".into(),
-            name: "quack".into(),
-            emoji: Some("🦆".into()),
-        }];
-        let (text, mentions) =
-            names.render_mentions_with(None, "hi <sound:0:77> <sound:5:78> <sound:x:1>", &sounds);
-        assert_eq!(text, "hi 🦆 quack 🔊 sound <sound:x:1>");
+        // A sound's tag, `<sound:GUILD:SOUND>`, shows as the text it is.
         assert_eq!(
-            mentions.iter().map(|m| &m.target).collect::<Vec<_>>(),
-            [
-                &MentionTarget::Sound("77".into()),
-                &MentionTarget::Sound("78".into())
-            ]
+            names.render_mentions(None, "hi <sound:0:77>"),
+            ("hi <sound:0:77>".to_owned(), vec![])
         );
-        assert_eq!(soundmoji("sound:12"), Some("12"));
-        assert_eq!(soundmoji_tag(None, "3"), "<sound:0:3>");
-        assert_eq!(soundmoji_tag(Some("9"), "3"), "<sound:9:3>");
         let mention = |text: &str, target, at: &[usize]| Mention {
             text: text.into(),
             target,

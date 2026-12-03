@@ -435,32 +435,6 @@ pub(crate) fn ranked(played: &[(String, Uses)], now_ms: u64) -> Vec<String> {
     scored.into_iter().map(|(id, _)| id.to_owned()).collect()
 }
 
-/// Plays the sound `id` here, outside any call, as Soundmoji do: at
-/// `volume`, on `speaker`, downloading it first.
-pub fn play_here(discord: &Discord, id: &str, volume: f32, speaker: Option<String>) {
-    if volume <= 0.0 {
-        return;
-    }
-    let (discord, id) = (discord.clone(), id.to_owned());
-    tokio::spawn(async move {
-        let played = async {
-            let data = discord.sound_file(&id).await?;
-            tokio::task::spawn_blocking(move || {
-                let samples = decode(&data)?;
-                crate::sounds::play_samples(&samples, volume, speaker.as_deref())
-            })
-            .await?
-        };
-        if let Err(error) = played.await {
-            tracing::warn!(
-                error = format!("{error:#}"),
-                sound = id,
-                "could not play a Soundmoji"
-            );
-        }
-    });
-}
-
 /// The gain the account's soundboard volume plays sounds at, on top of
 /// their own; Discord keeps it already on its slider's curve.
 pub(crate) fn gain(snapshot: &Snapshot) -> f32 {
