@@ -24,6 +24,8 @@ enum Drawn {
     Frame(Icon, u32, u32, u8),
     /// In its own colours, such as the verified badge's green and white.
     Own(Icon, u32),
+    /// Its neon halo, in one colour, at a level from 1 to 10 ([`halo`]).
+    Halo(Icon, u32, u32, u8),
 }
 
 impl Icons {
@@ -35,6 +37,17 @@ impl Icons {
     /// `icon` at `size` in its own colours, drawn once.
     pub fn own(&self, icon: Icon, size: u32) -> Handle {
         self.get(Drawn::Own(icon, size))
+    }
+
+    /// The soft neon halo of `icon` at `size` in `rgb`, at `level` from 1
+    /// to 10, drawn once, and how far it reaches out past the icon each
+    /// side ([`halo_pad`]).
+    pub fn halo(&self, icon: Icon, size: u32, rgb: u32, level: u8) -> (Handle, f32) {
+        let level = level.clamp(1, 10);
+        (
+            self.get(Drawn::Halo(icon, size, rgb, level)),
+            halo_pad(size) as f32,
+        )
     }
 
     /// The frames of `icon`'s hover play at `size` in `rgb`, each drawn
@@ -64,6 +77,7 @@ impl Icons {
                 canvas::svg_icon(&svg, size, rgb)
             }
             Drawn::Own(icon, size) => canvas::svg_drawn(icon.drawing(), size),
+            Drawn::Halo(icon, size, rgb, level) => halo(icon.drawing(), size, rgb, level),
         };
         let handle = handle(canvas);
         self.drawn.borrow_mut().insert(drawn, handle.clone());
@@ -779,6 +793,66 @@ impl Brand {
     }
 }
 
+/// How far a neon halo reaches out past an icon `size` across, each side.
+pub fn halo_pad(size: u32) -> u32 {
+    (size * 3 / 10).clamp(3, 8)
+}
+
+/// A neon halo for the icon `svg` at `size` in `rgb`: its shape, blurred
+/// soft (three box blurs, near a Gaussian's), in its own colour, stronger
+/// with `level` (1 to 10), on a square [`halo_pad`] wider each side.
+fn halo(svg: &str, size: u32, rgb: u32, level: u8) -> canvas::Canvas {
+    let pad = halo_pad(size);
+    let side = size + 2 * pad;
+    let icon = canvas::svg_icon(svg, size, rgb);
+    let (wide, inner) = (side as usize, size as usize);
+    let mut alpha = vec![0.0f32; wide * wide];
+    for y in 0..inner {
+        for x in 0..inner {
+            alpha[(y + pad as usize) * wide + x + pad as usize] =
+                f32::from(icon.pixels[(y * inner + x) * 4 + 3]) / 255.0;
+        }
+    }
+    let radius = (pad as usize / 2).max(1);
+    for _ in 0..3 {
+        blur(&mut alpha, wide, radius);
+    }
+    let gain = 0.6 + 0.12 * f32::from(level);
+    let [r, g, b] = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
+    let mut canvas = canvas::Canvas::new(side, side);
+    for (pixel, &a) in canvas.pixels.chunks_exact_mut(4).zip(&alpha) {
+        let a = (a * gain).min(0.85);
+        let scale = |c: u8| (f32::from(c) * a).round() as u8;
+        pixel.copy_from_slice(&[scale(b), scale(g), scale(r), (a * 255.0).round() as u8]);
+    }
+    canvas
+}
+
+/// One box blur of `radius` across and down a square `side` wide.
+fn blur(values: &mut [f32], side: usize, radius: usize) {
+    let mut line = vec![0.0f32; side];
+    let window = (2 * radius + 1) as f32;
+    for across in [true, false] {
+        for row in 0..side {
+            let at = |i: usize| {
+                if across {
+                    row * side + i
+                } else {
+                    i * side + row
+                }
+            };
+            for (i, slot) in line.iter_mut().enumerate() {
+                let from = i.saturating_sub(radius);
+                let to = (i + radius).min(side - 1);
+                *slot = (from..=to).map(|j| values[at(j)]).sum::<f32>() / window;
+            }
+            for (i, &value) in line.iter().enumerate() {
+                values[at(i)] = value;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -903,5 +977,47 @@ mod tests {
         assert_eq!(frames.len(), usize::from(FRAMES));
         assert_eq!(length, Play::Wiggle.length());
         assert!(icons.frames(Icon::Mic, 20, 0xffffff).is_none());
+    }
+}
+
+#[cfg(test)]
+mod halo_tests {
+    use super::*;
+
+    #[test]
+    fn a_halo_glows_round_its_icon_in_its_colour_and_fades_out() {
+        let (size, rgb) = (20, 0xff_40_20);
+        let halo = halo(Icon::Mic.drawing(), size, rgb, 6);
+        let pad = halo_pad(size);
+        assert_eq!(halo.width, size + 2 * pad);
+        let at = |x: u32, y: u32| {
+            let i = ((y * halo.width + x) * 4) as usize;
+            [
+                halo.pixels[i],
+                halo.pixels[i + 1],
+                halo.pixels[i + 2],
+                halo.pixels[i + 3],
+            ]
+        };
+        // The corners are clear; round the middle it glows, red over blue
+        // (premultiplied BGRA), never fully.
+        assert_eq!(at(0, 0)[3], 0);
+        let lit = (0..halo.width)
+            .flat_map(|x| (0..halo.width).map(move |y| (x, y)))
+            .map(|(x, y)| at(x, y))
+            .filter(|pixel| pixel[3] > 40)
+            .collect::<Vec<_>>();
+        assert!(!lit.is_empty(), "it glows");
+        assert!(
+            lit.iter()
+                .all(|pixel| pixel[2] > pixel[0] && pixel[3] <= 217)
+        );
+        // Stronger with its level.
+        let sum =
+            |canvas: &canvas::Canvas| canvas.pixels.iter().map(|&c| u32::from(c)).sum::<u32>();
+        assert!(
+            sum(&super::halo(Icon::Mic.drawing(), size, rgb, 10))
+                > sum(&super::halo(Icon::Mic.drawing(), size, rgb, 1))
+        );
     }
 }

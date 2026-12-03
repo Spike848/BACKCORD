@@ -607,6 +607,8 @@ impl Settings {
                 prefs.phoenix_animations = None;
                 prefs.avatar_glow = None;
                 prefs.flaming_buttons = None;
+                prefs.neon_icons = None;
+                prefs.neon_icons_glow = None;
                 backcord_iced_kit::style::set_glow(
                     look.neon_glow
                         .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW),
@@ -616,6 +618,8 @@ impl Settings {
                 cx.keep("phoenix_animations", serde_json::Value::Null);
                 cx.keep("avatar_glow", serde_json::Value::Null);
                 cx.keep("flaming_buttons", serde_json::Value::Null);
+                cx.keep("neon_icons", serde_json::Value::Null);
+                cx.keep("neon_icons_glow", serde_json::Value::Null);
             }
             Part::Window => reset_window(cx),
         }
@@ -1263,7 +1267,9 @@ impl<'a> Page<'a> {
         let changed = prefs.neon_glow != look.neon_glow
             || prefs.phoenix_animations.is_some()
             || prefs.avatar_glow.is_some()
-            || prefs.flaming_buttons.is_some();
+            || prefs.flaming_buttons.is_some()
+            || prefs.neon_icons.is_some()
+            || prefs.neon_icons_glow.is_some();
         self.section(
             backcord_iced_kit::i18n::tr("Glow and motion"),
             backcord_iced_kit::i18n::tr(
@@ -1275,6 +1281,7 @@ impl<'a> Page<'a> {
                 self.glimpsed(Glimpse::Neon, self.neon_glow_slider()),
                 self.avatar_glow_switch(),
                 self.flaming_switch(),
+                self.neon_icons_switch(),
             ],
             None,
         )
@@ -2102,6 +2109,47 @@ impl<'a> Page<'a> {
         )
         .description(backcord_iced_kit::i18n::tr("The buttons of the call and of your account, at the bottom left, burn in pixel-art flames, taller under the pointer, and Backy, our mascot, burns beside the call's noise suppression. They hold still while animations don't play or BACKCORD isn't in front."))
         .view(self.cx.look)
+    }
+
+    /// Themes' "Neon icons and text", after Flaming buttons: the account
+    /// card's and the call bar's icons and the call's status in a soft,
+    /// still neon glow of their own colours, its strength under it while
+    /// it's on.
+    fn neon_icons_switch(self) -> Element<'a, Message> {
+        let prefs = &self.cx.layout.prefs;
+        let on = prefs.neon_icons.unwrap_or(true);
+        let toggle = switch(
+            backcord_iced_kit::i18n::tr("Neon icons and text"),
+            on,
+            Some(Message::Settings(SettingsEvent::Pref(
+                super::pages::Pref::NeonIcons(!on),
+            ))),
+        )
+        .description(backcord_iced_kit::i18n::tr("The icons of the call and of your account at the bottom left, the call's status and the call's buttons glow softly in their own colours, like neon. The glow is still."))
+        .view(self.cx.look);
+        if !on {
+            return toggle;
+        }
+        let value = u32::from(prefs.neon_icons_glow.unwrap_or(crate::pictures::NEON_ICONS));
+        let pref = |value, done| {
+            Message::Settings(SettingsEvent::Pref(super::pages::Pref::NeonIconsGlow(
+                value, done,
+            )))
+        };
+        column![
+            toggle,
+            crate::controls::slider(
+                backcord_iced_kit::i18n::tr("Neon icon intensity"),
+                value,
+                100,
+                move |value| pref(value, false),
+            )
+            .on_release(pref(value, true))
+            .typed(move |value| pref(value, true))
+            .view(self.cx.look.theme),
+        ]
+        .spacing(12)
+        .into()
     }
 
     pub(super) fn title_bar_switch(self) -> Element<'a, Message> {

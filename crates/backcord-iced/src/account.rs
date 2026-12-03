@@ -23,7 +23,7 @@ use crate::{
     pictures::{Face, Icon},
     style::{corners, faded, rounded},
     theme::rgb,
-    widgets::{Pic, PlateRow},
+    widgets::PlateRow,
 };
 use backcord_iced_kit::widgets::flames::{self, Flame, Tone};
 
@@ -251,6 +251,8 @@ pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
 /// audio device just plugged in at its top while there's one, the call's
 /// dock while there's a call, then the account's row.
 pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    // Its icons in Neon icons and text's glow, the dock's too.
+    let ctx = crate::pictures::lit(ctx);
     let theme = ctx.look.theme;
     let ground = theme.raised;
     let edge = seam(theme);
@@ -703,7 +705,7 @@ fn tinted_button<'a>(
     message: Option<Message>,
 ) -> Element<'a, Message> {
     let Some(moving) = ctx.flames else {
-        let face = Pic::square(ctx.look.icon(icon, glyph, rgb(ink)), glyph as f32);
+        let face = ctx.look.glyph(icon, glyph, ink);
         return ctx
             .look
             .face_button(face, SIDE, label, message)

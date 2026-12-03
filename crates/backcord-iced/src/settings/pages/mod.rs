@@ -126,6 +126,9 @@ pub enum Pref {
     SystemTitleBar(bool),
     PhoenixAnimations(bool),
     FlamingButtons(bool),
+    NeonIcons(bool),
+    /// Neon icons and text's strength, and whether the slider was let go.
+    NeonIconsGlow(u32, bool),
     AvatarGlow(bool),
     /// The interface's language, by its place in `i18n::Language::ALL`.
     Language(usize),
@@ -552,6 +555,17 @@ impl Settings {
             Pref::FlamingButtons(on) => {
                 prefs.flaming_buttons = Some(on);
                 cx.keep("flaming_buttons", on);
+            }
+            Pref::NeonIcons(on) => {
+                prefs.neon_icons = Some(on);
+                cx.keep("neon_icons", on);
+            }
+            Pref::NeonIconsGlow(value, done) => {
+                let percent = value.clamp(1, 100) as u8;
+                prefs.neon_icons_glow = Some(percent);
+                if done {
+                    cx.keep("neon_icons_glow", percent);
+                }
             }
             Pref::AvatarGlow(on) => {
                 prefs.avatar_glow = Some(on);

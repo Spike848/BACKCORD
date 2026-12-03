@@ -144,7 +144,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   with a taller or deeper box (a decorated name's ꧁ or ⊹) would move the
   whole line; `Elide` draws it back by the difference from a plain line's.
   `shade` draws a dark copy a pixel down and right under it, as the call
-  tiles' names have.
+  tiles' names have; `glow` faint copies round it in its colour, as the
+  call's status has with Themes' Neon icons and text.
 - `controls::tip` and `tip_style`: the tooltip.
 - `info_cards::frame`: a card over the window at what was clicked (the
   role's, a mutual server's), on its ground with the edge and the raised
@@ -167,6 +168,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
   kept in `icons::Icons` until the window goes or the theme changes;
   `Pic::boxed`
   centres it (or any picture) in a square, for a button's face or a badge;
+  with `Look::neon` set (Themes' Neon icons and text) it comes in a soft
+  halo of its colour, `Icons::halo`, drawn once and laid under it out of
+  the layout (`Pic::halo`);
   `Look::icon_button` is the icon button.
 - `Ctx::avatar` and `Ctx::face`: an avatar, with its decoration and
   presence dot (`paint::status_dot`, offline's and invisible's a faint

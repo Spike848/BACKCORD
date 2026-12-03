@@ -1539,6 +1539,22 @@ fn call_controls(app: &App) -> Element<'_, Message> {
 fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element<'a, Message> {
     let theme = &app.theme;
     let voice = &app.client.state().voice;
+    // Its icons in Neon icons and text's glow, the red buttons in a red one.
+    let neon = crate::pictures::neon(&app.layout.prefs);
+    let look = app.look().neon(neon);
+    let red_glow = move |style: iced::widget::button::Style| iced::widget::button::Style {
+        shadow: if neon > 0 {
+            let strength = f32::from(neon) / 100.0;
+            iced::Shadow {
+                color: faded(theme.danger, 0.25 + 0.45 * strength),
+                offset: iced::Vector::ZERO,
+                blur_radius: 6.0 + 8.0 * strength,
+            }
+        } else {
+            style.shadow
+        },
+        ..style
+    };
     // How tight the bar must go to fit the stage's width beside the
     // full-screen button at its right: 0 as it is; 1 the blur's glyph
     // alone and closer buttons; 2 the red buttons as narrow as the round
@@ -1579,7 +1595,7 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
     let ready = voice_ready(voice);
     let when = |message: Message| ready.then_some(message);
     let alert = faded(theme.danger, 0.18);
-    let face = |icon| app.look().lively(icon, ROUND_GLYPH, theme.text);
+    let face = |icon| look.lively(icon, ROUND_GLYPH, theme.text);
     let mut controls = row![
         controls::round_button(
             face(if voice.muted { Icon::MicOff } else { Icon::Mic }),
@@ -1716,15 +1732,16 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
     let opacity = if leaving { 0.5 } else { 1.0 };
     if watching {
         let stop = button(
-            app.look()
-                .glyph(Icon::ScreenShareOff, ROUND_GLYPH, theme.on_danger)
+            look.glyph(Icon::ScreenShareOff, ROUND_GLYPH, theme.on_danger)
                 .boxed(Length::Fill),
         )
         .width(wide)
         .height(ROUND)
         .padding(0)
         .on_press(Message::Call(Event::StopWatching(None)))
-        .style(controls::lit_style(Some(danger), danger_hover, ROUND / 2.0));
+        .style(move |t, s| {
+            red_glow(controls::lit_style(Some(danger), danger_hover, ROUND / 2.0)(t, s))
+        });
         controls = controls.push(
             iced::widget::tooltip(
                 stop,
@@ -1735,21 +1752,19 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
         );
     }
     let leave = button(
-        container(
-            app.look()
-                .lively(Icon::PhoneOff, ROUND_GLYPH, theme.on_danger),
-        )
-        .center(Length::Fill),
+        container(look.lively(Icon::PhoneOff, ROUND_GLYPH, theme.on_danger)).center(Length::Fill),
     )
     .width(wide)
     .height(ROUND)
     .padding(0)
     .on_press_maybe((!leaving).then_some(Message::Call(Event::Leave)))
-    .style(controls::lit_style(
-        Some(faded(danger, opacity)),
-        faded(danger_hover, opacity),
-        ROUND / 2.0,
-    ));
+    .style(move |t, s| {
+        red_glow(controls::lit_style(
+            Some(faded(danger, opacity)),
+            faded(danger_hover, opacity),
+            ROUND / 2.0,
+        )(t, s))
+    });
     let leave = iced::widget::tooltip(
         leave,
         controls::tip(theme, backcord_iced_kit::i18n::tr("Leave voice")),

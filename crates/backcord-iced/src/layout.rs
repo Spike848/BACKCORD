@@ -306,6 +306,13 @@ pub struct Prefs {
     /// Themes' Flaming buttons: the call dock's and the account's buttons
     /// in pixel-art fire (`widgets::flames`); on unless set.
     pub flaming_buttons: Option<bool>,
+    /// Themes' Neon icons and text: the account card's and the call bar's
+    /// icons, and the call's status, in a soft static neon glow of their
+    /// own colours (`pictures::neon`); on unless set.
+    pub neon_icons: Option<bool>,
+    /// How strong that glow is, 1 to 100; [`crate::pictures::NEON_ICONS`]
+    /// unless set.
+    pub neon_icons_glow: Option<u8>,
     /// Appearance's neon glow around speaking rings and tiles, 0 to 100;
     /// [`backcord_iced_kit::style::DEFAULT_GLOW`] unless set.
     pub neon_glow: Option<u8>,

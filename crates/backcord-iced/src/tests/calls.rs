@@ -3729,3 +3729,67 @@ fn backy_burns_beside_noise_suppression_and_takes_no_click() {
         "switched off, gone"
     );
 }
+
+/// Themes' Neon icons and text (on as BACKCORD starts, off in the other
+/// tests): the account card's icons and the call's status glow softly
+/// round them, brighter there and nowhere darker, with flames on and off;
+/// the card's layout doesn't move, so its buttons still press.
+#[test]
+fn neon_icons_glow_round_the_cards_icons_and_leave_its_layout_be() {
+    use crate::app::Message;
+    const WIDTH: f32 = 300.0;
+    const ROOM: f32 = 320.0;
+    let (mut app, _folder, _) = in_call();
+    app.layout.prefs.neon_icons = None;
+    assert_eq!(
+        crate::pictures::neon(&app.layout.prefs),
+        crate::pictures::NEON_ICONS
+    );
+    fn card(app: &App) -> iced_test::Simulator<'_, Message> {
+        iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            Size::new(WIDTH, ROOM),
+            iced::widget::container(crate::account::view(app.ctx()))
+                .height(iced::Length::Fill)
+                .align_y(iced::Alignment::End),
+        )
+    }
+    let light = |pixel: &[u8]| u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2]);
+    for flames in [Some(false), None] {
+        app.layout.prefs.flaming_buttons = flames;
+        app.shell.focused = false;
+        app.layout.prefs.neon_icons = Some(false);
+        let plain = super::drawn(&mut card(&app)).2;
+        app.layout.prefs.neon_icons = Some(true);
+        let lit = super::drawn(&mut card(&app)).2;
+        let (mut brighter, mut darker) = (0, 0);
+        for (lit, plain) in lit.chunks_exact(4).zip(plain.chunks_exact(4)) {
+            let (lit, plain) = (light(lit), light(plain));
+            if lit > plain + 12 {
+                brighter += 1;
+            } else if plain > lit + 12 {
+                darker += 1;
+            }
+        }
+        assert!(brighter > 300, "it glows ({flames:?}): {brighter}");
+        assert!(
+            darker * 20 < brighter,
+            "and darkens little ({flames:?}): {darker}"
+        );
+    }
+    // The microphone still mutes, where it was.
+    app.layout.prefs.flaming_buttons = Some(false);
+    let row = ROOM - crate::account::INSET - 1.0 - crate::account::ROW / 2.0;
+    let muted = app.client.state().voice.muted;
+    let click = |app: &App, at: Point| -> Vec<Message> {
+        let mut ui = card(app);
+        ui.point_at(at);
+        ui.simulate(iced_test::simulator::click());
+        ui.into_messages().collect()
+    };
+    for message in click(&app, Point::new(148.0, row)) {
+        let _ = app.update(message);
+    }
+    let _ = app.sync();
+    assert_eq!(app.client.state().voice.muted, !muted);
+}

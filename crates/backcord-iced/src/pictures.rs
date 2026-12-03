@@ -470,6 +470,28 @@ pub fn plays(app: &App) -> bool {
     }
 }
 
+/// Themes' Neon icons and text at its default strength.
+pub const NEON_ICONS: u8 = 60;
+
+/// How strong the neon glow of the account card's and the call bar's
+/// icons and text is, 0 while Themes' Neon icons and text is off.
+pub fn neon(prefs: &crate::layout::Prefs) -> u8 {
+    if prefs.neon_icons.unwrap_or(true) {
+        prefs.neon_icons_glow.unwrap_or(NEON_ICONS).min(100)
+    } else {
+        0
+    }
+}
+
+/// `ctx` with its icons in their neon glow, as the account's card and the
+/// call bar draw them.
+pub fn lit(ctx: crate::ctx::Ctx<'_>) -> crate::ctx::Ctx<'_> {
+    crate::ctx::Ctx {
+        look: ctx.look.neon(neon(&ctx.layout.prefs)),
+        ..ctx
+    }
+}
+
 /// Whether the flaming buttons' fire moves: in a loop for as long as the
 /// window is in front, even with nobody using it, unless Animate is Never
 /// (or Game Mode, which only holds a window that isn't in front).

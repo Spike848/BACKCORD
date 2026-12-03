@@ -2800,3 +2800,34 @@ fn the_game_overlay_is_off_by_default_and_its_options_are_kept() {
     assert_eq!(layout["overlay"]["enabled"], true);
     assert_eq!(layout["overlay"]["names"], "only_while_speaking");
 }
+
+/// Themes' Neon icons and text, after Flaming buttons in Glow and motion:
+/// on unless turned off, its strength's slider under it while it's on,
+/// both kept; Reset puts it back; a search finds it.
+#[test]
+fn neon_icons_switch_and_its_intensity_in_glow_and_motion() {
+    let (mut app, folder) = preview();
+    app.layout.prefs.neon_icons = None;
+    open(&mut app, Section::Appearance);
+    assert!(present(&app, "Neon icons and text"));
+    assert!(present(&app, "Neon icon intensity"), "its slider while on");
+    let _ = app.update(Message::Settings(Event::Pref(
+        crate::settings::Pref::NeonIconsGlow(80, true),
+    )));
+    assert_eq!(crate::pictures::neon(&app.layout.prefs), 80);
+    assert_eq!(stored(&folder)["neon_icons_glow"], 80);
+    let _ = app.update(Message::Settings(Event::Pref(
+        crate::settings::Pref::NeonIcons(false),
+    )));
+    assert_eq!(app.layout.prefs.neon_icons, Some(false));
+    assert_eq!(stored(&folder)["neon_icons"], false);
+    assert_eq!(crate::pictures::neon(&app.layout.prefs), 0);
+    assert!(!present(&app, "Neon icon intensity"), "no slider while off");
+    let _ = app.update(Message::Settings(Event::Theme(
+        crate::settings::appearance::Event::Reset(crate::settings::appearance::Part::Glow),
+    )));
+    assert_eq!(app.layout.prefs.neon_icons, None, "Reset puts it back on");
+    assert_eq!(app.layout.prefs.neon_icons_glow, None);
+    let _ = app.update(Message::Settings(Event::Search("neon icons".into())));
+    assert!(present(&app, "Themes"), "a search finds it");
+}

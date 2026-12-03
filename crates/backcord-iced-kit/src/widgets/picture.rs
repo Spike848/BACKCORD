@@ -18,6 +18,8 @@ pub struct Pic {
     at: Rectangle,
     radius: [f32; 4],
     opacity: f32,
+    /// A glow drawn under it, and how far it reaches out past it each side.
+    halo: Option<(Handle, f32)>,
 }
 
 impl Pic {
@@ -28,6 +30,7 @@ impl Pic {
             at: Rectangle::with_size(size),
             radius: [0.0; 4],
             opacity: 1.0,
+            halo: None,
         }
     }
 
@@ -54,6 +57,13 @@ impl Pic {
 
     pub fn radius_each(mut self, radius: [f32; 4]) -> Self {
         self.radius = radius;
+        self
+    }
+
+    /// `halo` drawn under it, `pad` wider each side, out of the layout:
+    /// it takes no more room.
+    pub fn halo(mut self, halo: Handle, pad: f32) -> Self {
+        self.halo = Some((halo, pad));
         self
     }
 
@@ -91,6 +101,9 @@ impl<M> Widget<M, Theme, Renderer> for Pic {
         _viewport: &Rectangle,
     ) {
         let bounds = self.at + Vector::new(layout.bounds().x, layout.bounds().y);
+        if let Some((halo, pad)) = &self.halo {
+            draw_picture(renderer, halo, bounds.expand(*pad), [0.0; 4], self.opacity);
+        }
         draw_picture(renderer, &self.handle, bounds, self.radius, self.opacity);
     }
 }

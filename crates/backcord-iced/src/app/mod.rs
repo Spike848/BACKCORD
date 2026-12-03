@@ -261,6 +261,7 @@ impl App {
             },
             icons: &self.win.icons,
             window: self.window,
+            neon: 0,
         }
     }
 

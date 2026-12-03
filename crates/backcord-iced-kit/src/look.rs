@@ -17,6 +17,10 @@ pub struct Look<'a> {
     pub icons: &'a Icons,
     /// The room under the window's own title bar (`App::window`).
     pub window: Size,
+    /// How strong the neon halo round its icons is, 0 for none to 100
+    /// (Themes' "Neon icons and text"); views that glow set it
+    /// ([`neon`](Self::neon)).
+    pub neon: u8,
 }
 
 impl<'a> Look<'a> {
@@ -25,9 +29,28 @@ impl<'a> Look<'a> {
         self.icons.coloured(icon, size, color)
     }
 
-    /// One of the kit's icons as a picture, `size` square, in `color`.
+    /// This look with its icons in a neon halo of `percent` (0 for none).
+    pub fn neon(self, percent: u8) -> Self {
+        Self {
+            neon: percent.min(100),
+            ..self
+        }
+    }
+
+    /// How strong a halo is, from 1 to 10, while its icons glow.
+    pub fn neon_level(self) -> Option<u8> {
+        (self.neon > 0).then(|| (self.neon.div_ceil(10)).clamp(1, 10))
+    }
+
+    /// One of the kit's icons as a picture, `size` square, in `color`;
+    /// in its neon halo while the look has one.
     pub fn glyph(self, icon: Icon, size: u32, color: Color) -> Pic {
-        let glyph = Pic::square(self.icon(icon, size, crate::theme::rgb(color)), size as f32);
+        let rgb = crate::theme::rgb(color);
+        let mut glyph = Pic::square(self.icon(icon, size, rgb), size as f32);
+        if let Some(level) = self.neon_level() {
+            let (halo, pad) = self.icons.halo(icon, size, rgb, level);
+            glyph = glyph.halo(halo, pad);
+        }
         // Drawn once in the colour's own; its alpha fades the picture.
         if color.a < 1.0 {
             glyph.opacity(color.a)

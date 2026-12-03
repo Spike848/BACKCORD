@@ -194,9 +194,9 @@ The sections:
   can't show timings, so its line says what it does) and the neon rings'
   intensity, which the preview's speaking ring and tile glow with, then
   **Speaking lights in profile colours** (described below), then **Flaming
-  buttons** (described below). Reset puts the theme's own neon back,
-  Phoenix animations on, Speaking lights in profile colours off and
-  Flaming buttons on.
+  buttons** and **Neon icons and text** (described below). Reset puts
+  the theme's own neon back, Phoenix animations on, Speaking lights in
+  profile colours off, and Flaming buttons and Neon icons and text on.
 - **Window**: on Windows, **Window corner roundness** (the preview's own
   frame takes it), a radius of 0 to 16 px. While BACKCORD draws its own
   title bar the window's corners are cut to it by a window region
@@ -348,6 +348,37 @@ renderer). He's drawn a pixel to a pixel without smoothing, so his pixels
 stay whole at any whole scale. He steps on one clock on the window's
 redraws, asking for one only when his frame changes, holds his frame as
 the flames do, and takes no pointer.
+
+### Neon icons and text
+
+**Neon icons and text** (on unless turned off, in every theme, kept as
+`neon_icons` in `layout.json`, with **Neon icon intensity** under it
+while it's on, 1 to 100, 60 unless set, kept as `neon_icons_glow`) lights
+the bottom left's card and the call's control bar like neon, with a soft
+glow that's always on and never moves: in the card, the call's status
+("Voice Connected") and its signal's icon beside it, and every icon of
+the dock and the account's row (noise suppression, leave, the dock's
+buttons, the microphone, the headphones and their menus' arrows,
+Settings), inside the flaming buttons or not; in the call's bar, every
+button's icon, and the red hang-up (and Stop Watching) buttons in a red
+glow round them. Each glow takes the colour of what glows: white gives
+a faint white halo, red a red one, green a green one.
+
+An icon's glow is its own shape blurred soft (three box blurs, near a
+Gaussian's) in its colour, a little stronger with the intensity, on a
+picture a few px wider each side than the icon (`icons::halo_pad`: 30%
+of its size, 3 to 8 px). It's drawn once per icon, size, colour and
+intensity step (ten steps) and kept with the icons
+(`Icons::halo`), then drawn under the icon (`Pic::halo`) outside its
+layout, so it takes no room, moves nothing and covers nothing but a few
+px of the ground round it. The status's glow is faint copies of its
+text a px and two round it, in its colour (`Elide::glow`); the red
+buttons' is a shadow of their ground's red. Nothing of it asks for a
+frame: it's drawn with what it glows round, as still as it is. The
+card's views take it from `pictures::lit`, which sets the look's
+`neon` (`Look::neon`, with which `Look::glyph` and `lively` draw
+the halo), and the bar from `pictures::neon`; the rest of the window's
+icons have none.
 
 ## Discord Phoenix's icons and text
 

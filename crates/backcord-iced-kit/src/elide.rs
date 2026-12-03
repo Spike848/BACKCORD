@@ -45,6 +45,8 @@ pub struct Elide<'a> {
     /// Room left for what follows it in a row as wide as its content,
     /// which lays it out first.
     reserve: f32,
+    /// A neon glow round its letters in its colour, 0 for none to 1.
+    glow: f32,
 }
 
 /// One line of `content`, cut to its room: its line breaks show as spaces.
@@ -59,6 +61,7 @@ pub fn elide<'a>(content: impl Into<Cow<'a, str>>) -> Elide<'a> {
         centred: false,
         shade: None,
         reserve: 0.0,
+        glow: 0.0,
     }
 }
 
@@ -103,6 +106,14 @@ impl<'a> Elide<'a> {
     /// As wide as its text, never cut: a row's other parts give way.
     pub fn shrink(mut self) -> Self {
         self.width = Length::Shrink;
+        self
+    }
+
+    /// A soft neon glow round its letters in its own colour, `strength`
+    /// from 0 (none) to 1: faint copies of it a pixel and two round it,
+    /// drawn with it, so it costs nothing while nothing changes.
+    pub fn glow(mut self, strength: f32) -> Self {
+        self.glow = strength.clamp(0.0, 1.0);
         self
     }
 
@@ -301,6 +312,24 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
         };
         let clip = across.intersection(viewport).unwrap_or(bounds);
         let y = bounds.y + state.lift;
+        if self.glow > 0.0 {
+            let clip = Rectangle {
+                x: clip.x - 3.0,
+                width: clip.width + 6.0,
+                ..clip
+            };
+            for (reach, alpha) in [(2.0, 0.06), (1.0, 0.13)] {
+                let color = Color {
+                    a: self.color.a * alpha * (0.4 + 0.6 * self.glow),
+                    ..self.color
+                };
+                for step in 0..8 {
+                    let turn = step as f32 * std::f32::consts::FRAC_PI_4;
+                    let at = iced::Point::new(x + reach * turn.cos(), y + reach * turn.sin());
+                    renderer.fill_paragraph(&state.shown, at, color, clip);
+                }
+            }
+        }
         if let Some(shade) = self.shade {
             let clip = Rectangle {
                 width: clip.width + 1.0,
