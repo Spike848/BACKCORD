@@ -954,6 +954,21 @@ impl Api {
         .await
     }
 
+    /// The report menu of a kind (`message` or `user`): Discord's tree of
+    /// questions for a report.
+    pub async fn report_menu(&self, kind: &str) -> Result<Value> {
+        self.json(self.request(Method::GET, &format!("/reporting/menu/{kind}")))
+            .await
+    }
+
+    /// Posts a finished report to `path`, the menu's postback (see
+    /// [`crate::reporting::postback_path`]); Discord answers with the report's
+    /// id.
+    pub async fn submit_report(&self, path: &str, body: &Value) -> Result<Value> {
+        self.json_or_null(with_json(self.request(Method::POST, path), body))
+            .await
+    }
+
     /// The account's standing and violations.
     pub async fn safety_hub(&self) -> Result<Value> {
         self.json(self.request(Method::GET, "/safety-hub/@me"))

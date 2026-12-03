@@ -3911,6 +3911,9 @@ function memberUpdated(user: User) {
 // categories (all on but recommendations_and_events), which PATCH
 // /users/@me/email-settings changes with {settings: {categories}}. GET
 // /_control/data-state lists the requests and changes the fake took.
+// Reports: GET /reporting/menu/{message|user} gives the report menu and POST
+// /reporting/{message|user} takes a report; see "Reports" below. GET
+// /_control/reports lists the reports taken.
 const FAKE_PASSWORD = "password";
 const CURRENT_SESSION = "fake";
 const startingDevices = () => [
@@ -4251,6 +4254,141 @@ async function accountSecurity(req: Request, method: string, path: string): Prom
   if (method === "POST" && path === "/age-verification/verify") {
     return json({ verification_request_id: "00000000-0000-4000-8000-000000000000", verification_vendor_name: "K_ID", verification_webview_url: "https://example.org/age-check" });
   }
+  let menu: RegExpMatchArray | null;
+  if (method === "GET" && (menu = path.match(/^\/reporting\/menu\/(\w+)$/))) {
+    const found = reportMenu(menu[1]!);
+    return found ? json(found) : json({ message: "Unknown report menu", code: 10000 }, 404);
+  }
+  let report: RegExpMatchArray | null;
+  if (method === "POST" && (report = path.match(/^\/reporting\/(\w+)$/))) {
+    const kind = report[1]!;
+    if (!reportMenu(kind)) return json({ message: "Unknown report menu", code: 10000 }, 404);
+    const wrong = reportRefused(kind, await body());
+    if (wrong) return fieldError("report", "BASE_TYPE_INVALID", wrong);
+    return json({ report_id: String(reportsTaken.length) });
+  }
+  return null;
+}
+
+// --- Reports -------------------------------------------------------------------
+// GET /reporting/menu/message and /reporting/menu/user answer with a report
+// menu in the shape of docs.discord.food's Report Menu: nodes with children
+// (name, target) and a next or submit button, elements (checkbox, dropdown,
+// free_text, previews, breadcrumbs), a success node whose elements offer to
+// block, ignore or (a message) delete, and a fail node. Anything else is 404.
+// POST /reporting/{message|user}, the menu's postback_url (`/api/reporting/...`),
+// takes the way through the menu (`breadcrumbs`, from the root to a node with a
+// report_type), `elements` (name to a list of strings, only the submitting
+// elements of the nodes passed, as the menu allows), the menu's `name`,
+// `version`, `variant` and `language`, and the reported thing: `channel_id` and
+// `message_id` of a message not Alice's, or `reported_user_id` of someone else.
+// A body with any other field, or one the menu wouldn't allow, is 400. It
+// answers {report_id}. GET /_control/reports lists the reports taken.
+const reportsTaken: Record<string, unknown>[] = [];
+const REPORT_ROOT = 1;
+const REPORT_SUCCESS = 90;
+const REPORT_FAIL = 91;
+type ReportNode = {
+  id: number; key: string; header: string; subheader: string | null; info: string | null;
+  children: [string, number][]; elements: ReportElement[]; button: { type: string; target: number | null } | null;
+  report_type: string | null; is_multi_select_required: boolean; is_auto_submit: boolean;
+};
+type ReportElement = { name: string; type: string; data: unknown; should_submit_data: boolean; skip_if_unlocalized: boolean; is_localized: boolean };
+const reportElement = (name: string, type: string, data: unknown = null, submit = false): ReportElement =>
+  ({ name, type, data, should_submit_data: submit, skip_if_unlocalized: false, is_localized: true });
+const reportNode = (id: number, key: string, header: string, rest: Partial<ReportNode> = {}): ReportNode => ({
+  id, key, header, subheader: null, info: null, children: [], elements: [], button: null, report_type: null,
+  is_multi_select_required: false, is_auto_submit: false, ...rest,
+});
+function reportMenu(kind: string) {
+  if (kind !== "message" && kind !== "user") return null;
+  const preview = reportElement(`${kind}_preview`, `${kind}_preview`);
+  const crumbs = reportElement("breadcrumbs", "breadcrumbs");
+  const submit = { type: "submit", target: null };
+  const nodes: ReportNode[] = [
+    reportNode(REPORT_ROOT, `${kind.toUpperCase()}_ROOT`, "What's going on?", {
+      subheader: kind === "message" ? "Tell us what is wrong with this message." : "Tell us what is wrong with this profile.",
+      children: [["It's abusive or harmful", 2], ["It's spam", 3], ["Something else", 4]],
+      elements: [preview, crumbs],
+    }),
+    reportNode(2, "ABUSE_KINDS", "How is it abusive?", {
+      subheader: "Select all that apply.",
+      elements: [reportElement("abuse_kinds", "checkbox", [["harassment", "Harassment", "Insults, bullying or threats"], ["hate", "Hate speech"]], true), crumbs],
+      button: { type: "next", target: 5 }, is_multi_select_required: true,
+    }),
+    reportNode(3, "SPAM_SUBMIT", "Report Summary", { subheader: "Review your report before submitting.", elements: [crumbs], button: submit, report_type: `${kind}_spam` }),
+    reportNode(4, "OTHER_TOPIC", "What is it about?", {
+      elements: [reportElement("topic", "dropdown", { title: "Topic", options: [{ value: "scam", label: "A scam" }, { value: "other", label: "Something else" }] }, true), crumbs],
+      button: { type: "next", target: 5 },
+    }),
+    reportNode(5, "DETAILS_SUBMIT", "Tell us more", {
+      info: "You can leave this empty.",
+      elements: [reportElement("details", "free_text", { title: "Anything else we should know?", subtitle: null, placeholder: "Type here", rows: 4, character_limit: 200, pattern: null }, true), crumbs],
+      button: submit, report_type: `${kind}_report`,
+    }),
+    reportNode(REPORT_SUCCESS, "SUCCESS", "Thanks for reporting", {
+      subheader: "Our Safety team reviews every report.",
+      elements: [
+        reportElement("success", "success"), reportElement("block_users", "block_users"), reportElement("ignore_users", "ignore_users"),
+        ...(kind === "message" ? [reportElement("delete_message", "delete_message")] : []), reportElement("mute_users", "mute_users"),
+      ],
+      button: { type: "done", target: null },
+    }),
+    reportNode(REPORT_FAIL, "FAIL", "Something went wrong", { elements: [reportElement("fail", "fail")], button: { type: "cancel", target: null } }),
+  ];
+  return {
+    name: kind, variant: "3", version: "1.0", language: "en", postback_url: `/api/reporting/${kind}`,
+    root_node_id: REPORT_ROOT, success_node_id: REPORT_SUCCESS, fail_node_id: REPORT_FAIL,
+    nodes: Object.fromEntries(nodes.map((node) => [String(node.id), node])),
+  };
+}
+/** Why a report's body isn't one the menu allows, or null once it's taken. */
+function reportRefused(kind: string, sent: Record<string, any>): string | null {
+  const menu = reportMenu(kind)!;
+  const nodes = menu.nodes as Record<string, ReportNode>;
+  const known = new Set(["version", "variant", "name", "language", "breadcrumbs", "elements", ...(kind === "message" ? ["channel_id", "message_id"] : ["reported_user_id"])]);
+  for (const field of Object.keys(sent)) if (!known.has(field)) return `Unknown field ${field}.`;
+  if (sent.name !== kind || sent.version !== menu.version || sent.variant !== menu.variant || typeof sent.language !== "string") return "The menu's name, version, variant and language must come back.";
+  const path = sent.breadcrumbs;
+  if (!Array.isArray(path) || !path.length || path.some((id) => !Number.isInteger(id) || !nodes[String(id)])) return "breadcrumbs must be node ids.";
+  if (path[0] !== menu.root_node_id) return "breadcrumbs start at the root.";
+  for (let at = 1; at < path.length; at++) {
+    const from = nodes[String(path[at - 1])]!;
+    if (!from.children.some(([, target]) => target === path[at]) && !(from.button?.type === "next" && from.button.target === path[at])) return "breadcrumbs go where the menu doesn't.";
+  }
+  const last = nodes[String(path[path.length - 1])]!;
+  if (!last.report_type || last.button?.type !== "submit") return "breadcrumbs end where the menu doesn't submit.";
+  const answers = sent.elements ?? {};
+  if (typeof answers !== "object" || Array.isArray(answers)) return "elements is a map.";
+  const allowed = new Map<string, ReportElement>();
+  for (const id of path) for (const element of nodes[String(id)]!.elements) if (element.should_submit_data) allowed.set(element.name, element);
+  for (const [name, value] of Object.entries<any>(answers)) {
+    const element = allowed.get(name);
+    if (!element) return `elements has ${name}, which the menu doesn't take.`;
+    if (!Array.isArray(value) || value.some((one) => typeof one !== "string")) return `${name} is a list of strings.`;
+    const data = element.data as any;
+    if (element.type === "checkbox" && value.some((one) => !data.some((choice: string[]) => choice[0] === one))) return `${name} has an unknown choice.`;
+    if (element.type === "dropdown" && (value.length !== 1 || !data.options.some((option: any) => option.value === value[0]))) return `${name} is one of its options.`;
+    if (element.type === "free_text" && (value.length !== 1 || value[0]!.length > data.character_limit)) return `${name} is one text within its limit.`;
+  }
+  for (const id of path) {
+    const node = nodes[String(id)]!;
+    for (const element of node.elements) {
+      if (element.type === "dropdown" && !answers[element.name]) return `${element.name} is needed.`;
+      if (element.type === "checkbox" && node.is_multi_select_required && !answers[element.name]?.length) return `${element.name} needs a choice.`;
+    }
+  }
+  const snowflake = (value: unknown) => typeof value === "string" && /^\d+$/.test(value);
+  if (kind === "message") {
+    if (!snowflake(sent.channel_id) || !snowflake(sent.message_id)) return "channel_id and message_id are snowflakes.";
+    const found = messages.get(sent.channel_id)?.find((one) => one.id === sent.message_id);
+    if (!found) return "Unknown message.";
+    if (found.author.id === ALICE) return "You can't report your own message.";
+  } else {
+    if (!snowflake(sent.reported_user_id) || !Object.values(users).some((one) => one.id === sent.reported_user_id)) return "Unknown user.";
+    if (sent.reported_user_id === ALICE) return "You can't report yourself.";
+  }
+  reportsTaken.push({ ...sent });
   return null;
 }
 
@@ -11280,7 +11418,7 @@ const GENERIC_CONTROLS = new Set([
   "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds", "voice-effects",
-  "devices", "account-changes", "account-state", "totp-code", "linked-state", "boost-state", "gift-state", "remote-logins", "data-state",
+  "devices", "account-changes", "account-state", "totp-code", "linked-state", "boost-state", "gift-state", "remote-logins", "data-state", "reports",
 ]);
 
 /** A status's emoji as the env gives it, Unicode or `<:name:id>`, as Discord sends it. */
@@ -11990,6 +12128,7 @@ const server = Bun.serve<SocketData>({
     if (path === "/_control/gift-state") return Response.json(giftCodes.map((one) => one.code));
     if (path === "/_control/shop-purchases") return Response.json(shopPurchases);
     if (path === "/_control/shop-previews") return Response.json(shopPreviews);
+    if (path === "/_control/reports") return Response.json(reportsTaken);
     if (path === "/_control/data-state") return Response.json({ ...dataState, consented: consents, categories: emailCategories });
     if (path === "/_control/account-state") return Response.json({ ...accountState, keys: securityKeys.map((found) => found.id) });
     if (path === "/_control/totp-code") return new Response(totpCode(url.searchParams.get("secret") ?? "") ?? "");

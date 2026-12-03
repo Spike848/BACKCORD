@@ -4305,6 +4305,29 @@ impl Discord {
         Ok(crate::data_privacy::email_settings(&answer))
     }
 
+    /// The report menu of a kind (see [`crate::reporting::KINDS`]), as Discord
+    /// sent it.
+    pub async fn report_menu(&self, kind: &str) -> Result<Value> {
+        anyhow::ensure!(
+            crate::reporting::KINDS.contains(&kind),
+            "no report menu for {kind}"
+        );
+        self.api.report_menu(kind).await
+    }
+
+    /// Posts a report to the menu's `postback_url`, if it names the report
+    /// endpoint of the menu's type; Discord's answer has the report's id.
+    pub async fn submit_report(
+        &self,
+        postback_url: &str,
+        kind: &str,
+        body: &Value,
+    ) -> Result<Value> {
+        let path = crate::reporting::postback_path(postback_url, kind)
+            .context("the report menu's postback isn't Discord's report endpoint")?;
+        self.api.submit_report(&path, body).await
+    }
+
     /// The account's standing and violations.
     pub async fn safety_hub(&self) -> Result<crate::safety_hub::SafetyHub> {
         Ok(crate::safety_hub::safety_hub(&self.api.safety_hub().await?))
