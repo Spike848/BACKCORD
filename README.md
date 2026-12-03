@@ -73,6 +73,11 @@ cifrata.
 - **Questify** (in Funzioni aggiuntive, acceso di base): numero delle missioni da riscattare sul pulsante, notifiche per missioni completate e nuove con suono, colori e ordinamento delle missioni per stato, "Ignora" dal menu di una missione, opzioni per nascondere le missioni e iscrizione automatica (spenta di base). Il completamento automatico del plugin originale non c'è: segnalerebbe a Discord progressi mai fatti.
 - **Video in chat nel lettore integrato**: ora partono anche i video dell'iPhone (HEVC), gli mp4/mov/webm/mkv senza tipo, i video senza anteprima, i messaggi che sono solo un link a un .mp4 e le gifv di Imgur. Tasti: spazio, frecce, M per il muto, F per lo schermo intero; se un video proprio non si può riprodurre, ci sono Scarica e Apri nel browser.
 - **Negozio più fluido**: le immagini si caricano subito e restano anche cambiando filtro, senza sfarfallii; la pagina d'acquisto tiene tutti i testi dentro i bordi anche con la finestra stretta.
+- **Clip, seconda parte**: la modalità Manuale oppure Auto & Manuale con le regole vere: 3 voci per 1,5 s, la traccia della tua voce se la attivi e gli screenshot con "Salva screenshot". L'editor delle clip permette di tagliare, ritagliare, aggiungere testo e immagini e scegliere le tracce audio.
+- **Spotify "Ascolta insieme"**: dal profilo di un amico ascolti con lui (serve Premium) e parte dal punto in cui è lui; dal menu + c'è "Invita ad ascoltare".
+- **Richiedi tutti i miei dati**: in Privacy scegli cosa includere e chiedi i tuoi dati a Discord; BACKCORD mostra l'attesa e il link per scaricarli entro 30 giorni.
+- **Consensi sull'uso dei dati**: personalizzazione di Discord e miglioramento del servizio si danno e si tolgono dalle impostazioni.
+- **Preferenze email**: nella pagina Notifiche scegli quali email ricevere da Discord.
 
 ## Novità della 1.7.6
 
