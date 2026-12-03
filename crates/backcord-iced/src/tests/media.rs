@@ -697,6 +697,119 @@ fn a_video_full_screen_plays_pauses_and_moves_five_seconds_from_the_keys() {
 }
 
 #[test]
+fn a_video_under_the_pointer_takes_discords_keys() {
+    use backcord_core::chat::VideoCommand;
+    let (mut app, _folder) = preview();
+    a_video_full_screen(&mut app);
+    let _ = crate::playback::clip_event(&mut app, crate::playback::Clip::Full(false));
+    app.client.sent.clear();
+    let press = |app: &mut crate::app::App, key: keyboard::Key| {
+        let _ = app.update(crate::app::Message::Key(
+            key,
+            keyboard::Modifiers::default(),
+        ));
+    };
+    let letter = |letter: &str| keyboard::Key::Character(letter.into());
+    // Away from it, the keys are the window's.
+    press(&mut app, keyboard::Key::Named(key::Named::Space));
+    assert!(video_commands(&mut app).is_empty(), "not pointed at");
+    app.pointed.clip = Some("i0/0".into());
+    press(&mut app, keyboard::Key::Named(key::Named::Space));
+    assert_eq!(video_commands(&mut app), [VideoCommand::Pause]);
+    press(&mut app, letter("k"));
+    assert_eq!(video_commands(&mut app), [VideoCommand::Pause]);
+    press(&mut app, letter("m"));
+    assert_eq!(video_commands(&mut app), [VideoCommand::Mute(true)]);
+    press(&mut app, keyboard::Key::Named(key::Named::ArrowUp));
+    assert!(matches!(
+        video_commands(&mut app).as_slice(),
+        [VideoCommand::Volume(volume)] if (volume - 0.55).abs() < 0.001
+    ));
+    app.playback.clip_time = Some(10_000);
+    press(&mut app, keyboard::Key::Named(key::Named::ArrowLeft));
+    assert_eq!(video_commands(&mut app), [VideoCommand::Seek(5_000)]);
+    press(&mut app, letter("f"));
+    assert!(app.playback.clip_full, "F: full screen");
+    press(&mut app, letter("F"));
+    assert!(!app.playback.clip_full, "and back");
+}
+
+#[test]
+fn a_video_that_cant_play_offers_download_and_the_browser() {
+    use crate::{app::Message, image_viewer::Event};
+    let (mut app, _folder) = preview();
+    a_video_full_screen(&mut app);
+    let _ = crate::playback::clip_event(&mut app, crate::playback::Clip::Full(false));
+    // Its poster failed too: the cell shows on black.
+    let mut clip = picture_at("clip.mp4", 200, Placement::Message, false);
+    (clip.image, clip.video, clip.preview_failed) = (false, true, true);
+    only(
+        &mut app,
+        ChatMessage {
+            body: "Look".into(),
+            attachments: vec![clip],
+            ..Default::default()
+        },
+    );
+    change(&mut app, |state| {
+        let video = state.video.as_mut().unwrap();
+        video.error = Some(
+            "This video can't play on this device\nThis device has no decoder for ProRes video."
+                .into(),
+        );
+    });
+    assert!(shows(&app, "This video can't play on this device"));
+    let url = app.client.state().message("i0").unwrap().attachments[0]
+        .url
+        .clone()
+        .unwrap();
+    let opened = clicked(
+        &app,
+        bounds_of(&app, "Open in Browser").center(),
+        iced::mouse::Button::Left,
+    );
+    assert!(
+        opened
+            .iter()
+            .any(|message| matches!(message, Message::Link(link, _) if link.as_str() == &*url)),
+        "its file in the browser"
+    );
+    let saved = clicked(
+        &app,
+        bounds_of(&app, "Download").center(),
+        iced::mouse::Button::Left,
+    );
+    assert!(
+        saved
+            .iter()
+            .any(|message| matches!(message, Message::Image(Event::Save(item, 0)) if item == "i0")),
+        "saved"
+    );
+    // One that's gone offers neither.
+    change(&mut app, |state| {
+        state.video.as_mut().unwrap().error = Some("This video is no longer available.".into());
+    });
+    assert!(!shows(&app, "Open in Browser"));
+}
+
+#[test]
+fn a_video_with_no_poster_plays_on_black() {
+    use crate::{app::Message, playback::Clip};
+    let (mut app, _folder) = preview();
+    let mut clip = picture_at("clip.mkv", 200, Placement::Message, false);
+    (clip.image, clip.video, clip.preview, clip.preview_failed) = (false, true, None, true);
+    let corner = a_sent_picture(&mut app, clip);
+    let middle = iced::Point::new(corner.x + 100.0, corner.y + 100.0);
+    let pressed = clicked(&app, middle, iced::mouse::Button::Left);
+    assert!(
+        pressed.iter().any(
+            |message| matches!(message, Message::Clip(Clip::Play(item, 0, _)) if item == "i0")
+        ),
+        "it plays"
+    );
+}
+
+#[test]
 fn a_videos_buttons_move_ten_seconds_and_change_its_speed() {
     use crate::playback::{Clip, clip_event};
     use backcord_core::chat::VideoCommand;

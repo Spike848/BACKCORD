@@ -321,10 +321,18 @@ BACKCORD is back, rather than showing an error.
   padding is 10px above, 16px below, 12px at the left and 16px at the right,
   the site 1px and the title 2px above what follows, the description, fields
   and footer in the text colour, a large picture 5px under a title (8px with
-  none), and 3px under the card as measured against the next message. A video the media proxy has (`video.proxy_url`)
+  none), and 3px under the card as measured against the next message. A video the media proxy has (`video.proxy_url`),
+  or a file on Discord's own CDN (`video.url` on `cdn.discordapp.com` or
+  `media.discordapp.net`),
   plays in place, as an attached one does, under the card's thumbnail as its
   poster, whatever the card's type: vxtwitter's posts come as `rich` cards
-  with one. Others, such as YouTube's, show a play mark on the poster and
+  with one. A card with no thumbnail or image takes the proxy's first frame
+  of the video (`format=webp`) as its poster, and plays on black while it
+  has none. A link to a video file alone, a `video` embed with no title,
+  description, site, author or fields (another site's MP4, a message's
+  attachment linked), shows as an attached video does, without a card, its
+  link left out of the text when it's all the message says, as an image's
+  is. Others, such as YouTube's, show a play mark on the poster and
   open in the browser. Other pictures, the thumbnail beside the text too,
   open in the image viewer, where a right click on the picture
   offers Copy Image, Save Image, Copy Link and Open Link, as the message's
@@ -379,12 +387,14 @@ BACKCORD is back, rather than showing an error.
   away, it lets its decoder go. Decoded whole, a few seconds of a GIF take tens
   of megabytes. Frames shorter than 20 ms play at 100 ms, as browsers do. Tenor
   and Giphy links arrive as MP4 "gifv" embeds, which play the same way, silent
-  and looping, from the proxy's copy of the MP4 (`video.proxy_url`): up to a
+  and looping, from the proxy's copy of the MP4 (`video.proxy_url`), as do
+  Imgur's `.gifv` links, a GIF's video with no still its own first frame: up to a
   minute of it, decoded by the FFmpeg, libvpx and dav1d inside libwebrtc
   (`native/video.c`). One that can't be decoded shows its still picture. It's
   named and saved as its video, not its picture.
 - Attached videos show their poster, which the media proxy makes from the
-  first frame (`proxy_url?format=webp`), with a play button; they play in
+  first frame (`proxy_url?format=webp`), with a play button, or black when
+  Discord gave the file no size; they play in
   place, with sound, under a bar to pause, go back or ahead 10 seconds
   (Discord's Rewind 10 seconds and Skip ahead 10 seconds), move through
   them, change the speed (Playback speed: 1x, 1.25x, 1.5x, 2x, 0.5x,
@@ -396,14 +406,25 @@ BACKCORD is back, rather than showing an error.
   then the time. The window minimized or closed to the tray pauses the
   video playing, and "Video paused because the window is not visible"
   shows over it until it plays again. Full screen, as the image viewer shows a picture, the
-  video is enlarged to fit the window with its bar under it; Space plays or
-  pauses it, the arrow keys move five seconds, and Escape brings it back to
-  its cell. A right click on it offers Save Video, Copy Link and Open Link. The worker draws its pictures at the size they show: playing,
+  video is enlarged to fit the window with its bar under it. Its keys are
+  Discord's player's, full screen and in its cell while the pointer is on it
+  (and no field has the keys): Space or K plays or pauses it, Left and Right
+  move five seconds, Up and Down turn the volume 5%, M mutes or unmutes it,
+  F shows it full screen or brings it back, as Escape does. A right click on it offers Save Video, Copy Link and Open Link. The worker draws its pictures at the size they show: playing,
   the next ones come at a new size; paused, the one showing is redrawn,
-  which moving back to it would hold up while playing. MP4, MOV and WebM
-  play, with H264, VP8, VP9 or AV1 pictures in 4:2:0, 4:2:2 or 4:4:4 at
+  which moving back to it would hold up while playing. MP4, MOV, M4V, WebM
+  and MKV play, with H264, VP8, VP9 or AV1 pictures in 4:2:0, 4:2:2 or 4:4:4 at
   8 or 10 bits, or 4:2:0 at 12, and AAC, Opus, MP3, Vorbis or FLAC sound;
-  HEVC, which iPhones record, doesn't, as libwebrtc's FFmpeg lacks it.
+  HEVC (H.265), which iPhones record, plays at 8 or 10 bits where BACKCORD
+  builds FFmpeg's HEVC decoder for Go Live (`vendor/ffmpeg-src`, Linux and
+  Windows on x86-64): libwebrtc's FFmpeg reads the file and `native/hevc.c`
+  decodes its pictures, with the file's `hvcC`. Elsewhere it says there's
+  no decoder. A file is a video by its `content_type` (`video/mp4`,
+  `video/quicktime`, `video/webm`, `video/x-matroska`, `video/x-m4v`),
+  or, typed as nothing or `application/octet-stream`, by its name's
+  `.mp4`, `.m4v`, `.mov`, `.webm` or `.mkv`
+  (`message::plays_as_video`); others, such as an AVI, show as files, as in
+  Discord's app.
   One that can't play says why over its poster, in Discord's player's
   words (`video::Unplayable`, from what `native/video.c` found opening
   it): "This video file looks damaged" when its headers can't be read;
@@ -411,7 +432,9 @@ BACKCORD is back, rather than showing an error.
   for HEVC (H.265) video." (or another codec's name), or for pictures
   larger or in a form BACKCORD can't show; "This video couldn't be played"
   with "The H.264 decoder failed on it. Try again, or download it." when
-  the decoder fails before a first picture. A click tries again. A
+  the decoder fails before a first picture. Under it Download saves the
+  file and Open in Browser opens its link, as Discord's player offers when
+  it can't play one; a click elsewhere on it tries again. A
   download that fails says nothing of the file.
   A WebM's transparency shows, at 8 bits: it's a second video, in each block's
   BlockAdditional, whose brightness is the picture's alpha, which

@@ -445,19 +445,36 @@ pub fn hide(app: &mut App) {
     }
 }
 
-/// A key while a message's video is full screen: Escape brings it back
-/// to its cell, Space plays or pauses it, Left and Right move it five
-/// seconds.
-pub fn clip_key(app: &mut App, named: Option<iced::keyboard::key::Named>) -> Task<Message> {
-    use iced::keyboard::key::Named;
-    let clip = match named {
-        Some(Named::Escape) => Clip::Full(false),
-        Some(Named::Space) => Clip::Toggle,
-        Some(Named::ArrowLeft) => Clip::Skip(-SKIP_MS),
-        Some(Named::ArrowRight) => Clip::Skip(SKIP_MS),
-        _ => return Task::none(),
+/// A key for the message's video playing, as Discord's player takes them:
+/// full screen (`full`), or in its cell while the pointer is on it. Space
+/// or K plays or pauses it, Left and Right move it five seconds, Up and
+/// Down turn it 5 %, M mutes or unmutes it, F shows it full screen or
+/// brings it back, as Escape does full screen. None for a key it leaves.
+pub fn clip_key(app: &mut App, key: &iced::keyboard::Key, full: bool) -> Option<Task<Message>> {
+    use iced::keyboard::{Key, key::Named};
+    let video = app.client.state().video.as_ref();
+    if !full {
+        let video = video.filter(|video| video.error.is_none())?;
+        let cell = format!("{}/{}", video.item, video.index);
+        if app.pointed.clip.as_deref() != Some(cell.as_str()) {
+            return None;
+        }
+    }
+    let muted = video.is_some_and(|video| video.muted);
+    let letter = |letter: &str| matches!(key.as_ref(), Key::Character(typed) if typed.eq_ignore_ascii_case(letter));
+    let clip = match key.as_ref() {
+        Key::Named(Named::Escape) if full => Clip::Full(false),
+        Key::Named(Named::Space) => Clip::Toggle,
+        Key::Named(Named::ArrowLeft) => Clip::Skip(-SKIP_MS),
+        Key::Named(Named::ArrowRight) => Clip::Skip(SKIP_MS),
+        Key::Named(Named::ArrowUp) => Clip::Turn(1.0),
+        Key::Named(Named::ArrowDown) => Clip::Turn(-1.0),
+        _ if letter("k") => Clip::Toggle,
+        _ if letter("m") => Clip::Mute(!muted),
+        _ if letter("f") => Clip::Full(!full),
+        _ => return None,
     };
-    clip_event(app, clip)
+    Some(clip_event(app, clip))
 }
 
 /// How far Left and Right move a video full screen.
@@ -896,6 +913,19 @@ pub fn clip_cell<'a>(
     let pointed = ctx.pointed.clip.as_deref() == Some(key.as_str());
     let source = format!("clip:{key}");
     let mut layers = stack![poster].width(size.width).height(size.height);
+    // One with no poster plays on black, as Discord's does.
+    if message
+        .attachments
+        .get(index)
+        .is_some_and(|attachment| attachment.preview.is_none() && attachment.preview_failed)
+    {
+        layers = layers.push(
+            container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(|_| rounded(Color::BLACK, 4)),
+        );
+    }
     if failed.is_none() && playing.is_some() && ctx.video.has(&source) {
         let mut video = Video::new(ctx.video, source, Color::BLACK).scale(ctx.scale);
         // Cut round as the poster under it is (its corners as Appearance's
@@ -917,7 +947,13 @@ pub fn clip_cell<'a>(
     }
     if let Some(video) = playing {
         if let Some(why) = failed {
-            layers = layers.push(container(problem(why)).padding(8).center(Length::Fill));
+            let mut boxed = iced::widget::column![problem(why)]
+                .spacing(8)
+                .align_x(Alignment::Center);
+            if let Some(fallbacks) = fallbacks(ctx, message, index, why) {
+                boxed = boxed.push(fallbacks);
+            }
+            layers = layers.push(container(boxed).padding(8).center(Length::Fill));
         } else if video.loading {
             layers = layers.push(
                 container(
@@ -977,6 +1013,44 @@ pub fn clip_cell<'a>(
         .interaction(iced::mouse::Interaction::Pointer)
         .into()
 }
+
+/// Under why a video can't play, Discord's way out: Download it, or open
+/// it in the browser. None for one that's gone.
+fn fallbacks<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    message: &'a ChatMessage,
+    index: usize,
+    why: &str,
+) -> Option<Element<'a, Message>> {
+    let url = message.attachments.get(index)?.url.as_deref()?;
+    if ctx.state.preview || why == GONE {
+        return None;
+    }
+    let theme = ctx.look.theme;
+    let button = |label, press| {
+        crate::controls::action(theme, label, crate::controls::Kind::Plain, Some(press)).small()
+    };
+    Some(
+        iced::widget::row![
+            button(
+                backcord_iced_kit::i18n::tr("Download"),
+                Message::Image(crate::image_viewer::Event::Save(
+                    message.item.clone(),
+                    index
+                )),
+            ),
+            button(
+                backcord_iced_kit::i18n::tr("Open in Browser"),
+                Message::Link(url.to_owned(), iced::Point::ORIGIN),
+            ),
+        ]
+        .spacing(8)
+        .into(),
+    )
+}
+
+/// The core's word for a video whose message or file is gone.
+const GONE: &str = "This video is no longer available.";
 
 /// A video's speed button's width.
 const SPEED_BUTTON: f32 = 40.0;
