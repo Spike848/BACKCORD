@@ -5190,6 +5190,45 @@ impl Discord {
         Ok(server_settings::parse_apps(&apps?, &settings?))
     }
 
+    /// An app's commands in a server with who may use them, as Command
+    /// Permissions shows them, and the server's roles to pick from.
+    pub async fn app_commands(
+        &self,
+        guild: &str,
+        app: &str,
+    ) -> Result<server_settings::AppCommands> {
+        let fetch = |resource: String| async move { self.api.command_index(&resource).await };
+        let owner = commands::Owner::Guild(guild.to_owned());
+        let (index, permissions, settings) = tokio::join!(
+            self.commands.get(owner, None, fetch),
+            self.api.command_permissions(app, guild),
+            self.api.guild(guild),
+        );
+        Ok(server_settings::AppCommands {
+            commands: server_settings::parse_app_commands(&index?.commands, app),
+            overwrites: server_settings::parse_command_permissions(&permissions?),
+            roles: server_settings::parse_pickable_roles(&settings?),
+        })
+    }
+
+    /// Replaces who may use an app's command in a server, or all of the
+    /// app's (`command` is its id).
+    pub async fn set_command_permissions(
+        &self,
+        guild: &str,
+        app: &str,
+        command: &str,
+        overwrites: &[server_settings::CommandOverwrite],
+    ) -> Result<()> {
+        let permissions: Vec<(String, u8, bool)> = overwrites
+            .iter()
+            .map(|overwrite| (overwrite.id.clone(), overwrite.kind, overwrite.allowed))
+            .collect();
+        self.api
+            .edit_command_permissions(app, guild, command, &permissions)
+            .await
+    }
+
     /// Removes an app from a server, by its integration's id, as Remove
     /// App does.
     pub async fn remove_integration(&self, guild: &str, integration: &str) -> Result<()> {

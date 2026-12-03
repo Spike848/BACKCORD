@@ -187,15 +187,21 @@ pub use server_settings::{
     EMOJI_NAME_LIMIT, EmojiInput, EmojiPage, EmojiUpload, EngagementPage, ExpressionRules,
     FILTER_ALL, HIGHEST_VERIFICATION, HOLOGRAPHIC, InviteInput, InvitesPage, LEVEL_BOOSTS,
     ListDialog, MEMBER_DATES, MEMBER_JOIN_METHODS, MEMBER_PAGE_SIZES, MEMBER_SIGNALS, MEMBER_SORTS,
-    MEMBERS_CHUNK, MemberFilters, MemberInput, MembersPage, MfaRule, Ownership, OwnershipInput,
-    PAUSE_HOURS, PRUNE_DAYS, Page as SettingsPage, PermissionGroup, PermissionInfo, PermissionLock,
-    ProfilePage, PruneDialog, ROLE_COLORS, ROLE_NAME_LIMIT, ROLE_PERMISSIONS, RoleConfirm,
-    RoleDraft, RoleInput, RoleLock, RoleRules, RoleStyle, RoleTab, RolesPage, SELECT_LIMIT,
-    SETUP_TIPS, SOUND_NAME_LIMIT, SOUND_NAME_MIN, STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT,
-    SafetyChoice, SafetyPage, SecurityDraft, ServerSettings, SettingsChoice, SettingsText,
-    SettingsToggle, SoundForm, SoundInput, SoundsPage, StickerCard, StickerDraft, StickerInput,
-    StickersPage, TransferAsk, WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WELCOME, WELCOME_STICKER,
-    WebhookDraft, WebhookInput, WebhooksPage, elevated_permissions, emoji_name, list_entries,
+    MEMBERS_CHUNK, MemberFilters, MemberInput, MembersPage, MfaRule, OFFICIAL_DEFAULT_COLOR,
+    OfficialPage, Ownership, OwnershipInput, PAUSE_HOURS, PRUNE_DAYS, Page as SettingsPage,
+    PermissionGroup, PermissionInfo, PermissionLock, ProfilePage, PruneDialog, ROLE_COLORS,
+    ROLE_NAME_LIMIT, ROLE_PERMISSIONS, RoleConfirm, RoleDraft, RoleInput, RoleLock, RoleRules,
+    RoleStyle, RoleTab, RolesPage, SELECT_LIMIT, SETUP_TIPS, SOUND_NAME_LIMIT, SOUND_NAME_MIN,
+    STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT, SafetyChoice, SafetyPage, SecurityDraft,
+    ServerSettings, SettingsChoice, SettingsText, SettingsToggle, SoundForm, SoundInput,
+    SoundsPage, StickerCard, StickerDraft, StickerInput, StickersPage, TransferAsk,
+    WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WELCOME, WELCOME_STICKER, WebhookDraft, WebhookInput,
+    WebhooksPage, elevated_permissions, emoji_name, list_entries,
+};
+pub use server_settings::{
+    COMMAND_OVERRIDE_LIMIT, CommandContext, CommandEdit, CommandInput, CommandLock, CommandPerms,
+    DenyLock, OVERWRITE_CHANNEL, OVERWRITE_ROLE, OVERWRITE_USER, Picker, PickerRow, SelfDeny,
+    all_channels,
 };
 pub use server_settings::{
     CommunityInput, CommunityPage, EnableForm, EnableTick, LOCALES, NEW_CHANNEL, OnboardingPage,
@@ -3806,6 +3812,7 @@ fn pictures_on_screen<'a>(
                     | server_settings::Page::WelcomeScreen(_)
                     | server_settings::Page::Onboarding(_)
                     | server_settings::Page::Template(_)
+                    | server_settings::Page::Official(_)
                     | server_settings::Page::Bans(_),
                 )
                 | None => (None, None),
@@ -6598,6 +6605,11 @@ impl Application {
             Event::InvitesLoaded { server, result } => self.invites_loaded(server, result),
             Event::WebhooksLoaded { server, result } => self.webhooks_loaded(server, result),
             Event::ServerAppsLoaded { server, result } => self.server_apps_loaded(server, result),
+            Event::AppCommandsLoaded {
+                server,
+                app,
+                result,
+            } => self.app_commands_loaded(server, app, result),
             Event::ChannelInvitesLoaded { room, result } => {
                 self.channel_invites_loaded(&room, result);
             }
@@ -6655,7 +6667,9 @@ impl Application {
                 query,
                 members,
             } => {
-                if !self.overwrite_candidates(&server, &query, &members) {
+                if !self.overwrite_candidates(&server, &query, &members)
+                    && !self.command_candidates(&server, &query, &members)
+                {
                     self.role_candidates(server, query, members);
                 }
             }

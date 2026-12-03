@@ -3440,6 +3440,33 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
+    /// The permissions an app's commands have in a server, one entry for
+    /// each command with any and one for the app's own: `[{id, application_id,
+    /// guild_id, permissions: [{id, type, permission}]}]`.
+    pub async fn command_permissions(&self, app: &str, guild: &str) -> Result<Value> {
+        let path = format!("/applications/{app}/guilds/{guild}/commands/permissions");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Replaces who may use a command, or all of the app's (`command` is
+    /// the app's id), in a server. It takes Manage Server and Manage Roles.
+    pub async fn edit_command_permissions(
+        &self,
+        app: &str,
+        guild: &str,
+        command: &str,
+        permissions: &[(String, u8, bool)],
+    ) -> Result<()> {
+        let path = format!("/applications/{app}/guilds/{guild}/commands/{command}/permissions");
+        let permissions: Vec<Value> = permissions
+            .iter()
+            .map(|(id, kind, allowed)| json!({"id": id, "type": kind, "permission": allowed}))
+            .collect();
+        let body = json!({"permissions": permissions});
+        self.empty(with_json(self.request(Method::PUT, &path), &body))
+            .await
+    }
+
     /// Up to 100 of a server's applications to join with a status,
     /// `SUBMITTED`, `APPROVED` or `REJECTED`, as Review Applications
     /// lists them: `{guild_join_requests, total}`.

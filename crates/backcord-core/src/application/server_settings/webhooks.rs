@@ -8,6 +8,8 @@
 
 use crate::chat::{ServerApp, Webhook, WebhooksAction};
 
+use super::command_permissions::{CommandInput, CommandPerms};
+
 /// The names Discord's client gives new webhooks, one after the other.
 pub const WEBHOOK_NAMES: [&str; 2] = ["Captain Hook", "Spidey Bot"];
 
@@ -35,6 +37,8 @@ pub enum WebhookInput {
     OpenApp(String),
     /// Remove App on the open app, which asks first.
     RemoveApp,
+    /// Something done on the open app's Command Permissions.
+    Command(CommandInput),
     /// New Webhook.
     Create,
     /// Opens a webhook, by id, or closes it when it's open.
@@ -72,6 +76,9 @@ pub struct WebhooksPage {
     pub open_app: Option<String>,
     /// Remove App's question is showing.
     pub removing: bool,
+    /// The open app's commands and who may use them, for an account that
+    /// may set that.
+    pub commands: Option<Box<CommandPerms>>,
     /// Discord is taking a change.
     pub busy: bool,
     pub error: Option<String>,
@@ -182,6 +189,7 @@ impl WebhooksPage {
                 self.tab = tab;
                 self.open = None;
                 self.open_app = None;
+                self.commands = None;
                 self.error = None;
             }
             WebhookInput::Unfollow(id) => {
@@ -196,10 +204,14 @@ impl WebhooksPage {
             }
             WebhookInput::OpenApp(id) => {
                 self.open_app = (self.open_app.as_ref() != Some(&id)).then_some(id);
+                self.commands = None;
                 self.removing = false;
                 self.error = None;
             }
             WebhookInput::RemoveApp => self.removing = self.opened_app().is_some(),
+            // Command Permissions has its own state and context; see
+            // `Application::webhook_input`.
+            WebhookInput::Command(_) => {}
             WebhookInput::Create => {
                 let channel = first_channel?;
                 self.busy = true;

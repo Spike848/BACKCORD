@@ -13,9 +13,9 @@ use serde_json::{Map, Value, json};
 
 use super::{commands::NOT_DISCORD, *};
 use crate::chat::{
-    ApplicationStatus, ApplicationsAction, BulkAction, InvitesAction, JoinMethod, JoinRequest,
-    ListedMember, MemberLookup, MemberSignal, MembersQuery, ModViewMessage, ModViewMessages,
-    RoleMember, ServerApp, ServerInvite, Webhook, WebhooksAction,
+    AppCommand, AppCommands, ApplicationStatus, ApplicationsAction, BulkAction, CommandOverwrite,
+    InvitesAction, JoinMethod, JoinRequest, ListedMember, MemberLookup, MemberSignal, MembersQuery,
+    ModViewMessage, ModViewMessages, RoleMember, ServerApp, ServerInvite, Webhook, WebhooksAction,
 };
 
 /// How many values Discord takes in one of a search's queries.
@@ -772,7 +772,10 @@ async fn change_webhook(discord: &Discord, action: &WebhooksAction) -> anyhow::R
         WebhooksAction::Edit { id, name, channel } => discord.edit_webhook(id, name, channel).await,
         WebhooksAction::Delete(id) => discord.delete_webhook(id).await,
         // A server's; see `webhooks`.
-        WebhooksAction::LoadApps | WebhooksAction::RemoveApp(_) => Ok(()),
+        WebhooksAction::LoadApps
+        | WebhooksAction::RemoveApp(_)
+        | WebhooksAction::LoadCommands(_)
+        | WebhooksAction::SaveCommandPermissions { .. } => Ok(()),
     }
 }
 
@@ -792,6 +795,56 @@ fn webhooks(
     };
     let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
     tokio::spawn(async move {
+        // Command Permissions: an app's commands, after replacing who may
+        // use one.
+        if let WebhooksAction::LoadCommands(app)
+        | WebhooksAction::SaveCommandPermissions { app, .. } = &action
+        {
+            let done = match &action {
+                WebhooksAction::SaveCommandPermissions {
+                    command,
+                    overwrites,
+                    ..
+                } => {
+                    let overwrites: Vec<_> = overwrites
+                        .iter()
+                        .map(
+                            |overwrite| backcord_discord::server_settings::CommandOverwrite {
+                                id: overwrite.id.clone(),
+                                kind: overwrite.kind,
+                                allowed: overwrite.allowed,
+                            },
+                        )
+                        .collect();
+                    discord
+                        .stepping_up(|| {
+                            discord.set_command_permissions(&guild, app, command, &overwrites)
+                        })
+                        .await
+                }
+                _ => Ok(()),
+            };
+            let result = match done {
+                Ok(()) => discord
+                    .app_commands(&guild, app)
+                    .await
+                    .map(|commands| app_commands(&discord, &guild, commands)),
+                Err(error) => Err(error),
+            }
+            .map_err(|error| {
+                tracing::info!(
+                    error = format!("{error:#}"),
+                    "Discord didn't list or change an app's command permissions"
+                );
+                format!("Couldn't change the command permissions: {error}")
+            });
+            let _ = events.send(Event::AppCommandsLoaded {
+                server,
+                app: app.clone(),
+                result,
+            });
+            return;
+        }
         // Bots and Apps: the apps, after removing one, whose webhooks go
         // with it.
         if let WebhooksAction::LoadApps | WebhooksAction::RemoveApp(_) = &action {
@@ -934,9 +987,57 @@ pub(super) fn webhook(hook: backcord_discord::service::Webhook) -> Webhook {
     }
 }
 
+/// An app's commands and who may use them, with the names of the members
+/// the permissions name.
+fn app_commands(
+    discord: &Discord,
+    guild: &str,
+    commands: backcord_discord::server_settings::AppCommands,
+) -> AppCommands {
+    let overwrites: Vec<(String, Vec<CommandOverwrite>)> = commands
+        .overwrites
+        .into_iter()
+        .map(|(id, list)| {
+            let list = list
+                .into_iter()
+                .map(|overwrite| CommandOverwrite {
+                    id: overwrite.id,
+                    kind: overwrite.kind,
+                    allowed: overwrite.allowed,
+                })
+                .collect();
+            (id, list)
+        })
+        .collect();
+    let mut members: Vec<RoleMember> = vec![];
+    for (_, list) in &overwrites {
+        for overwrite in list.iter().filter(|overwrite| overwrite.kind == 2) {
+            if !members.iter().any(|known| known.id == overwrite.id) {
+                members.push(super::roles::member(discord, guild, overwrite.id.clone()));
+            }
+        }
+    }
+    AppCommands {
+        commands: commands
+            .commands
+            .into_iter()
+            .map(|command| AppCommand {
+                id: command.id,
+                name: command.name,
+                description: command.description,
+                required: command.required,
+            })
+            .collect(),
+        overwrites,
+        roles: commands.roles,
+        members,
+    }
+}
+
 fn server_app(app: backcord_discord::server_settings::ServerApp) -> ServerApp {
     ServerApp {
         id: app.id,
+        application: app.application,
         name: app.name,
         icon: app.icon,
         added_by: app.added_by,

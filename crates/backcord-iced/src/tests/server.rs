@@ -1571,3 +1571,108 @@ fn emoji_studio_frames_the_picture_before_it_uploads() {
         crate::server_settings::Event::Emoji(EmojiInput::Pan(100, 0)),
     ));
 }
+
+#[test]
+fn command_permissions_open_from_an_app_and_list_who_may_use_its_commands() {
+    use backcord_core::chat::{AppCommand, AppCommands, CommandOverwrite, ServerApp};
+    let (mut app, _folder) = discord_server(
+        permission::MANAGE_GUILD | permission::MANAGE_WEBHOOKS | permission::MANAGE_ROLES,
+        |_, _| {},
+    );
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Integrations").expect("Integrations");
+    });
+    load(
+        &mut app,
+        SettingsSection::Webhooks,
+        ServerSettingsPage::Webhooks(vec![]),
+    );
+    app.client.apply(Event::ServerAppsLoaded {
+        server: SERVER.into(),
+        result: Ok(vec![ServerApp {
+            id: "50".into(),
+            application: "7".into(),
+            name: "Status Bot".into(),
+            permissions: Some(0),
+            ..Default::default()
+        }]),
+    });
+    let _ = app.sync();
+    interact(&mut app, |ui| {
+        ui.click("Bots and Apps").expect("Bots and Apps");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Status Bot").expect("Status Bot");
+    });
+    assert!(shows(&app, "COMMAND PERMISSIONS"), "an app opens to them");
+    app.client.apply(Event::AppCommandsLoaded {
+        server: SERVER.into(),
+        app: "7".into(),
+        result: Ok(AppCommands {
+            commands: vec![
+                AppCommand {
+                    id: "70".into(),
+                    name: "ping".into(),
+                    ..Default::default()
+                },
+                AppCommand {
+                    id: "71".into(),
+                    name: "echo".into(),
+                    ..Default::default()
+                },
+            ],
+            overwrites: vec![(
+                "70".into(),
+                vec![CommandOverwrite {
+                    id: "30".into(),
+                    kind: 1,
+                    allowed: false,
+                }],
+            )],
+            roles: vec![("30".into(), "Moderators".into(), 1)],
+            members: vec![],
+        }),
+    });
+    let _ = app.sync();
+    assert!(shows(&app, "ping") && shows(&app, "echo"));
+    assert!(shows(&app, "Has Overrides"), "ping has one");
+    interact(&mut app, |ui| {
+        ui.click("ping").expect("ping");
+    });
+    assert!(shows(&app, "Modify Command Permissions"));
+    assert!(shows(&app, "Moderators"), "the role it denies");
+    assert!(shows(&app, "This command has no channel overrides"));
+    interact(&mut app, |ui| {
+        ui.click("Add Channels").expect("Add Channels");
+    });
+    assert!(shows(&app, "[ ] All Channels") && shows(&app, "[ ] #general"));
+    escape(&mut app);
+    assert!(!shows(&app, "[ ] All Channels") && shows(&app, "Modify Command Permissions"));
+    escape(&mut app);
+    assert!(!shows(&app, "Modify Command Permissions"));
+}
+
+#[test]
+fn official_messages_page_lists_for_a_verified_server_and_previews_its_colour() {
+    let (mut app, _folder) = discord_server(permission::MANAGE_GUILD, |server, _| {
+        server.verified = true;
+    });
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1200.0);
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Official Messages").expect("Official Messages");
+    });
+    load(
+        &mut app,
+        SettingsSection::Official,
+        ServerSettingsPage::Guild(Default::default()),
+    );
+    for words in [
+        "Official messages are announcements from your server's team, shown to members in a colour of your choice. People who can manage official messages mark a message from its menu.",
+        "This is how an official message of your server looks.",
+        "Default",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+}

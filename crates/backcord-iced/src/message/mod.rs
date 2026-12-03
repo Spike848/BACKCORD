@@ -75,6 +75,8 @@ const SPINE: u32 = 33;
 const BAR_BUTTON: f32 = 32.0;
 /// Discord's flag on an answer only this account sees.
 pub const EPHEMERAL: u64 = 1 << 6;
+/// `IS_GUILD_OFFICIAL`: an official message of the server.
+pub const OFFICIAL: u64 = 1 << 19;
 /// Discord's flag on an app's answer still to come.
 pub const LOADING: u64 = 1 << 7;
 /// How long Discord's client waits for an answer still to come before it
@@ -132,6 +134,20 @@ pub fn spoilers_shown(
         }
         _ => false,
     }
+}
+
+/// How an official message of the open server shows: its colour, and
+/// whether the style setting lets it colour its text and its background.
+pub fn official_look(
+    ctx: crate::ctx::Ctx<'_>,
+    message: &chat::ChatMessage,
+) -> Option<(u32, bool, bool)> {
+    if message.flags & OFFICIAL == 0 || ctx.layout.prefs.official_style >= 3 {
+        return None;
+    }
+    let color = ctx.app.official_color(ctx.state.selected.as_deref()?)?;
+    let style = ctx.layout.prefs.official_style;
+    Some((color, style != 1, style != 2))
 }
 
 pub fn reveal_key(item: &str, index: usize) -> String {
@@ -234,6 +250,8 @@ pub fn message_content<'a>(
         theme.muted
     } else if message.notice.is_some() {
         theme.secondary
+    } else if let Some((color, true, _)) = official_look(ctx, message) {
+        crate::style::hex(color)
     } else {
         theme.text
     };

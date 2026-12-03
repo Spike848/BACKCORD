@@ -1067,6 +1067,79 @@ fn integrations_list_the_apps_with_manage_server() {
 }
 
 #[test]
+fn an_app_opens_to_its_commands_and_saves_who_may_use_one() {
+    use crate::application::{CommandInput, WebhookInput};
+    use crate::chat::{AppCommand, AppCommands, CommandOverwrite, ServerApp, WebhooksAction};
+    use backcord_discord::ready::permission;
+    let open_app = |held: u64| {
+        let mut app = discord_server();
+        grant_mods(&mut app, held);
+        app.state.discord_online = true;
+        app.dispatch(Action::OpenServerSettings("discord:10".into()));
+        app.dispatch(Action::ServerSettingsSection(SettingsSection::Webhooks));
+        app.apply(Event::ServerSettingsLoaded {
+            server: "discord:10".into(),
+            section: SettingsSection::Webhooks,
+            result: Ok(ServerSettingsPage::Webhooks(vec![])),
+        });
+        app.apply(Event::ServerAppsLoaded {
+            server: "discord:10".into(),
+            result: Ok(vec![ServerApp {
+                id: "5".into(),
+                application: "9".into(),
+                name: "Status Bot".into(),
+                ..Default::default()
+            }]),
+        });
+        let effects = app.dispatch(Action::Webhooks(WebhookInput::OpenApp("5".into())));
+        (app, effects)
+    };
+    let (mut app, effects) =
+        open_app(permission::MANAGE_GUILD | permission::MANAGE_WEBHOOKS | permission::MANAGE_ROLES);
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Webhooks {
+            action: WebhooksAction::LoadCommands(application),
+            ..
+        }))] if application == "9"
+    ));
+    app.apply(Event::AppCommandsLoaded {
+        server: "discord:10".into(),
+        app: "9".into(),
+        result: Ok(AppCommands {
+            commands: vec![AppCommand {
+                id: "90".into(),
+                name: "ping".into(),
+                ..Default::default()
+            }],
+            roles: vec![("30".into(), "Moderators".into(), 1)],
+            ..Default::default()
+        }),
+    });
+    app.dispatch(Action::Webhooks(WebhookInput::Command(CommandInput::Open(
+        "90".into(),
+    ))));
+    app.dispatch(Action::Webhooks(WebhookInput::Command(CommandInput::Add(
+        false,
+    ))));
+    app.dispatch(Action::Webhooks(WebhookInput::Command(CommandInput::Pick(
+        "30".into(),
+    ))));
+    app.dispatch(Action::Webhooks(WebhookInput::Command(
+        CommandInput::AddDone,
+    )));
+    let effects = app.dispatch(Action::Webhooks(WebhookInput::Command(CommandInput::Save)));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Webhooks {
+            action: WebhooksAction::SaveCommandPermissions { app, command, overwrites },
+            ..
+        }))] if app == "9" && command == "90"
+            && *overwrites == [CommandOverwrite { id: "30".into(), kind: 1, allowed: true }]
+    ));
+}
+
+#[test]
 fn server_tag_shows_where_boosts_unlock_it_and_saves_the_tag_whole() {
     use crate::application::SettingsPage;
     use crate::chat::{TagChange, TagSettings};
@@ -1135,4 +1208,40 @@ fn server_tag_shows_where_boosts_unlock_it_and_saves_the_tag_whole() {
     };
     assert_eq!(page.original.packs, packs);
     assert!(!settings.changed());
+}
+
+#[test]
+fn official_messages_is_for_a_verified_server_and_saves_its_colour() {
+    use crate::application::SettingsPage;
+    let mut app = managing();
+    app.state.discord_online = true;
+    assert!(
+        !app.settings_sections("discord:10")
+            .contains(&SettingsSection::Official)
+    );
+    assert_eq!(app.official_color("discord:10"), Some(0x34_98_db));
+    change_server(&mut app, |server| server.verified = true);
+    assert!(
+        app.settings_sections("discord:10")
+            .contains(&SettingsSection::Official)
+    );
+    app.dispatch(Action::OpenServerSettings("discord:10".into()));
+    app.dispatch(Action::ServerSettingsSection(SettingsSection::Official));
+    app.apply(Event::ServerSettingsLoaded {
+        server: "discord:10".into(),
+        section: SettingsSection::Official,
+        result: Ok(ServerSettingsPage::Guild(Default::default())),
+    });
+    app.dispatch(Action::ChooseServerSetting(SettingsChoice::OfficialColor(
+        Some(0xe0_30_30),
+    )));
+    let change = saved(app.dispatch(Action::SaveServerSettings));
+    assert!(matches!(
+        change,
+        ServerSettingsChange::OfficialColor(Some(0xe0_30_30))
+    ));
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert!(
+        matches!(&settings.page, Some(SettingsPage::Official(page)) if page.shown() == 0xe0_30_30)
+    );
 }

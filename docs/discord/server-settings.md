@@ -770,8 +770,75 @@ question, then sends `DELETE /guilds/{id}/integrations/{id}`, which
 removes the app, kicks its bot and deletes its webhooks; it may wait for
 [two-factor authentication](#two-factor-authentication), and the apps and
 webhooks are listed again. Discord's search of the apps, Denied
-permissions, an app's own webhooks and its Command Permissions aren't
-offered.
+permissions and an app's own webhooks aren't offered. With Manage Roles as
+well (or Administrator), an opened app also shows its
+[Command Permissions](#command-permissions).
+
+## Command Permissions
+
+Command Permissions, on an opened app of Bots and Apps, restricts who may
+use its commands in the server. Opening the app asks `GET
+/applications/{app}/guilds/{guild}/commands/permissions` for every entry
+with overrides, beside the server's command index (`GET
+/guilds/{id}/application-command-index`, the one slash commands use) for the
+app's commands and `GET /guilds/{id}` for the roles. The app's own entry,
+under its application's id, holds the overrides of all its commands;
+each command may hold its own, which win over it. "Has Overrides" marks an
+entry with any. An app without commands says "This application has no
+commands." and the commands are searched by name.
+
+An entry opens to Modify Command Permissions: Required Permissions, for a
+command with `default_member_permissions`, in Discord's words, by the
+Roles page's names; Role & Member Overrides and Channel Overrides, each
+override with Allow, Deny and Remove, and Add Roles or Members (@everyone,
+the server's roles, and members found by the server's own member search, as
+Roles' Add Members does) or Add Channels (All Channels, which is the
+server's id less one, and the text channels); a ticked row is added allowed.
+Save sends `PUT /applications/{app}/guilds/{guild}/commands/{command}/
+permissions` with `{"permissions": [{id, type, permission}]}` (type 1 role,
+2 user, 3 channel) for the whole entry, up to 100 overrides, which Discord
+takes only with Manage Server and Manage Roles and which replaces what
+was there; the app's own entry goes to its application's id. The entries
+are asked for again and the entry closes. Discord's index update then
+refreshes the commands for the slash menu.
+
+What the account may change follows Discord's client. An entry is locked, in
+Discord's words, when this account couldn't use the app's commands (the
+app's overrides refuse it) or the command (its overrides or Required
+Permissions refuse it) itself; owners and administrators are never locked.
+Deny can't be pressed on this account's own override or on a role at or
+above its highest ("Cannot modify permission to deny yourself access!", "...
+a role higher or equal to your highest role!"); a save that would still
+take its own access away, by removing its own or a role's override or
+denying a role, is refused with Discord's three messages, naming the role
+or @everyone, and nothing is sent. The test is the command picker's own
+(`backcord_discord::commands::member_may_use`): the member's own override,
+then any allowed role, then any denied, then @everyone's, then the app's
+refusals, then Required Permissions. Channels don't count toward it.
+Deny of a member with a higher role than this account ("...a user with a
+higher role than you!") isn't checked: a member's roles aren't known.
+Phoenix's separate Required Permissions dialog is shown in the editor
+instead, and the picker has no avatars.
+
+## Official Messages
+
+Phoenix lets a verified server mark announcements as official. What is
+verified (docs.discord.food and the Phoenix client): a message with flag
+`IS_GUILD_OFFICIAL` (1 << 19); the permission `MANAGE_OFFICIAL_MESSAGES`
+(1 << 53); the guild field `official_message_color` (an integer, 0xrrggbb,
+the client's default 0x3498db), set with `PATCH /guilds/{id}`; the list
+`GET /guilds/{id}/messages/official?before=`; and the local setting
+`official_message_style` (Default, No text color, No background color, No
+styling). The call that marks or unmarks a message is not documented
+anywhere checkable, so BACKCORD does not send it.
+
+BACKCORD shows "Official Messages" under Apps, to those with Manage
+Server on a server whose features hold `VERIFIED` or `PARTNERED`: a
+preview, Default, the role palette's swatches and six hex digits, saved
+by the bar with `PATCH /guilds/{id}` and `official_message_color` (null
+for the default). The colour comes with READY's guild and GUILD_UPDATE.
+Not done: marking from a message's menu, the list of official messages,
+and the permission's own toggle.
 
 ## Server Widget
 

@@ -164,7 +164,11 @@ recording. Each change is kept at once in
   order (message times are worked out again for each), when GIFs and emoji
   play, Discord's "Show spoiler content" (On click, On servers I moderate,
   where this account has Manage Messages, or Always, which uncovers text
-  and attachment spoilers alike), "Show emoji reactions" (off, the chips
+  and attachment spoilers alike), "Official message style" (Default, No
+  text color, No background color, No styling: official messages, flag
+  `1 << 19`, show in the server's official colour on a tint and an edge
+  and with coloured text, unless this takes them away; kept locally in
+  `layout.json` as `official_style`), "Show emoji reactions" (off, the chips
   under messages go; reacting stays in the menu), link previews (hidden ones leave "A card, hidden while link
   previews are off." where a card was the whole message), Spellcheck
   and, while it's on, its languages (see

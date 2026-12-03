@@ -14,9 +14,11 @@
 
 mod applications;
 mod automod;
+mod command_permissions;
 mod community;
 mod expressions;
 mod moderation;
+mod official;
 mod ownership;
 pub(crate) mod people;
 mod profile;
@@ -30,10 +32,10 @@ use std::path::PathBuf;
 
 use backcord_core::{
     application::{
-        Action, AppState, ApplicationInput, AuditInput, AutomodInput, BanInput, CommunityInput,
-        EmojiInput, IntegrationsTab, InviteInput, MemberInput, OwnershipInput, RoleInput,
-        ServerSettings, SettingsChoice, SettingsPage, SettingsText, SettingsToggle, SoundInput,
-        StickerInput, WebhookInput,
+        Action, AppState, ApplicationInput, AuditInput, AutomodInput, BanInput, CommandInput,
+        CommunityInput, EmojiInput, IntegrationsTab, InviteInput, MemberInput, OwnershipInput,
+        RoleInput, ServerSettings, SettingsChoice, SettingsPage, SettingsText, SettingsToggle,
+        SoundInput, StickerInput, WebhookInput,
     },
     chat::{ServerPicture, SettingsSection},
 };
@@ -469,6 +471,28 @@ fn dialog_cancel(core: Option<&ServerSettings>) -> Option<Event> {
         SettingsPage::Members(page) if page.prune.is_some() => {
             Some(Event::Member(MemberInput::PruneCancel))
         }
+        SettingsPage::Webhooks(page)
+            if page
+                .commands
+                .as_ref()
+                .is_some_and(|commands| commands.edit.is_some())
+                && !page.deleting
+                && !page.removing =>
+        {
+            let edit = page
+                .commands
+                .as_ref()
+                .and_then(|commands| commands.edit.as_ref())?;
+            Some(Event::Webhook(WebhookInput::Command(
+                if edit.refusal.is_some() {
+                    CommandInput::Dismiss
+                } else if edit.picker.is_some() {
+                    CommandInput::AddCancel
+                } else {
+                    CommandInput::Close
+                },
+            )))
+        }
         SettingsPage::Webhooks(page) if page.deleting || page.removing => {
             Some(Event::Webhook(WebhookInput::Cancel))
         }
@@ -529,6 +553,7 @@ impl<'a> View<'a> {
                     (self.server_profile_page(core, page, screen), false)
                 }
                 SettingsPage::ServerTag(page) => (self.server_tag_page(core, page), false),
+                SettingsPage::Official(page) => (self.official_page(core, page), false),
                 SettingsPage::Engagement(page) => (self.engagement_page(core, page, screen), false),
                 SettingsPage::BoostPerks(page) => (self.boost_page(core, page), false),
                 SettingsPage::Roles(page) => self.roles_page(core, page, screen),
@@ -601,7 +626,7 @@ impl<'a> View<'a> {
             Some(SettingsPage::Members(page)) => dialogs.extend(self.members_dialogs(core, page)),
             Some(SettingsPage::Emoji(page)) => dialogs.extend(self.emoji_dialog(page)),
             Some(SettingsPage::Stickers(page)) => dialogs.extend(self.sticker_dialog(core, page)),
-            Some(SettingsPage::Webhooks(page)) => dialogs.extend(self.webhook_dialog(page)),
+            Some(SettingsPage::Webhooks(page)) => dialogs.extend(self.webhook_dialogs(core, page)),
             Some(SettingsPage::Soundboard(page)) => dialogs.extend(self.sound_dialog(page)),
             Some(SettingsPage::Community(page)) => {
                 dialogs.extend(self.community_dialog(core, page));
@@ -644,7 +669,9 @@ impl<'a> View<'a> {
                 | SettingsSection::AutoMod
                 | SettingsSection::AuditLog
                 | SettingsSection::Bans => backcord_iced_kit::i18n::tr("MODERATION"),
-                SettingsSection::Webhooks => backcord_iced_kit::i18n::tr("APPS"),
+                SettingsSection::Official | SettingsSection::Webhooks => {
+                    backcord_iced_kit::i18n::tr("APPS")
+                }
                 SettingsSection::Community
                 | SettingsSection::Onboarding
                 | SettingsSection::WelcomeScreen => backcord_iced_kit::i18n::tr("COMMUNITY"),
@@ -718,6 +745,10 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
         SettingsSection::Applications => (
             backcord_iced_kit::i18n::tr("Member Applications"),
             Icon::UserCheck,
+        ),
+        SettingsSection::Official => (
+            backcord_iced_kit::i18n::tr("Official Messages"),
+            Icon::Crown,
         ),
         SettingsSection::Webhooks => (backcord_iced_kit::i18n::tr("Integrations"), Icon::Chain),
         SettingsSection::Community => (

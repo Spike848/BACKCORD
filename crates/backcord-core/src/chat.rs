@@ -5965,6 +5965,9 @@ pub enum SettingsSection {
     WelcomeScreen,
     /// Server Template.
     Template,
+    /// Official Messages, on a verified server: the colour its official
+    /// messages show in.
+    Official,
 }
 
 /// A picture of a Discord server's.
@@ -6397,6 +6400,8 @@ pub struct Webhook {
 pub struct ServerApp {
     /// Its integration's id, which Remove App deletes.
     pub id: String,
+    /// The application's id, which its commands' permissions go by.
+    pub application: String,
     pub name: String,
     /// Its icon's address.
     pub icon: Option<String>,
@@ -6501,6 +6506,52 @@ pub enum WebhooksAction {
     /// Remove App, by its integration's id; the apps and the webhooks
     /// are listed again.
     RemoveApp(String),
+    /// An app's commands and who may use them, by the application's id;
+    /// [`Event::AppCommandsLoaded`] answers.
+    LoadCommands(String),
+    /// Replaces who may use a command of an app, or all of its commands
+    /// (`command` is then the application's id);
+    /// [`Event::AppCommandsLoaded`] answers with all again.
+    SaveCommandPermissions {
+        app: String,
+        command: String,
+        overwrites: Vec<CommandOverwrite>,
+    },
+}
+
+/// One permission a command gives a role, a member or a channel in a
+/// server, as Discord's application command permissions are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommandOverwrite {
+    /// The role, user or channel; the server's id is @everyone's, and its
+    /// id less one all channels'.
+    pub id: String,
+    /// 1 for a role, 2 for a user, 3 for a channel.
+    pub kind: u8,
+    pub allowed: bool,
+}
+
+/// A command an app has in a server.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppCommand {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// What members need to hold to use it unless overridden.
+    pub required: Option<u64>,
+}
+
+/// An app's commands in a server and who may use them, for Command
+/// Permissions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppCommands {
+    pub commands: Vec<AppCommand>,
+    /// By command id; the application's id holds all of its commands'.
+    pub overwrites: Vec<(String, Vec<CommandOverwrite>)>,
+    /// The server's roles, highest first: id, name and position.
+    pub roles: Vec<(String, String, i64)>,
+    /// The members the overwrites name, by what Discord's client shows.
+    pub members: Vec<RoleMember>,
 }
 
 /// An invite to a Discord server, as Invites lists it.
@@ -6580,6 +6631,9 @@ pub struct GuildSettings {
     /// Boost Perks fetches beside the rest when the server has one.
     pub vanity_code: Option<String>,
     pub vanity_uses: Option<u64>,
+    /// The colour its official messages show in, 0xrrggbb, when it has
+    /// chosen one.
+    pub official_color: Option<u32>,
 }
 
 impl GuildSettings {
@@ -6650,6 +6704,9 @@ pub enum ServerSettingsChange {
     /// Server Tag's, saved with `PATCH /guilds/{id}/profile`: the tag with
     /// its badge and colours, or none to take it off.
     Tag(Option<TagChange>),
+    /// Official Messages': the colour official messages show in, 0xrrggbb,
+    /// or none for Discord's default; saved with `PATCH /guilds/{id}`.
+    OfficialColor(Option<u32>),
     /// Enable Community's or Community Overview's, saved with `PATCH
     /// /guilds/{id}`.
     Community(Box<CommunityChange>),
@@ -7516,6 +7573,13 @@ pub enum Event {
     ServerAppsLoaded {
         server: String,
         result: Result<Vec<ServerApp>, String>,
+    },
+    /// An app's commands and their permissions, by the application's id,
+    /// or why they couldn't be had or saved.
+    AppCommandsLoaded {
+        server: String,
+        app: String,
+        result: Result<AppCommands, String>,
     },
     /// A channel's invites and webhooks, by its room id, or why they
     /// couldn't be listed or changed.

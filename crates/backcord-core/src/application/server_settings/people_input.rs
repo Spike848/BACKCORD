@@ -1,6 +1,7 @@
 //! What's done on Members, Invites and Webhooks, and what Discord answers.
 
 use super::applications::{ApplicationInput, ApplicationsPage};
+use super::command_permissions::{CommandContext, CommandInput, CommandPerms};
 use super::members::{
     BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, PRUNE_DAYS, PruneDialog, bulk_notice,
     list_entries,
@@ -9,8 +10,9 @@ use super::soundboard::{SoundInput, SoundsPage};
 use super::webhooks::{WebhookInput, WebhooksPage};
 use super::*;
 use crate::chat::{
-    ApplicationStatus, BulkAction, InvitesAction, JoinRequest, ListedMember, MemberLookup,
-    MembersQuery, ServerApp, ServerInvite, ServerSound, Webhook,
+    AppCommands, ApplicationStatus, BulkAction, InvitesAction, JoinRequest, ListedMember,
+    MemberLookup, MembersQuery, RoleAction, RoleMember, ServerApp, ServerInvite, ServerSound,
+    Webhook, WebhooksAction,
 };
 
 impl Application {
@@ -603,16 +605,107 @@ impl Application {
             .into_iter()
             .next()
             .map(|(id, _)| id);
+        let context = self.command_context(&server);
         let Some(page) = self.webhooks_page(&server) else {
             return vec![];
         };
-        page.input(input, first)
-            .map(|action| {
-                vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::Webhooks { server, action },
-                ))]
-            })
-            .unwrap_or_default()
+        let effect = |action| {
+            Effect::Backend(Command::Discord(DiscordCommand::Webhooks {
+                server: server.clone(),
+                action,
+            }))
+        };
+        if let WebhookInput::Command(input) = input {
+            let Some(commands) = page.commands.as_mut() else {
+                return vec![];
+            };
+            let name = page
+                .apps
+                .iter()
+                .flatten()
+                .find(|app| app.application == commands.app)
+                .map(|app| app.name.clone())
+                .unwrap_or_default();
+            let search = match &input {
+                CommandInput::Add(false) => Some(String::new()),
+                CommandInput::AddQuery(query) => Some(query.clone()),
+                _ => None,
+            };
+            let action = commands.input(input, &context, &name);
+            // Members are found by the server's own search, as Add Members'.
+            let finding = search
+                .filter(|_| {
+                    commands
+                        .edit
+                        .as_ref()
+                        .and_then(|edit| edit.picker.as_ref())
+                        .is_some_and(|picker| !picker.channels)
+                })
+                .map(|query| {
+                    Effect::Backend(Command::Discord(DiscordCommand::RoleAction {
+                        server: server.clone(),
+                        action: RoleAction::FindMembers(query),
+                    }))
+                });
+            return action.map(effect).into_iter().chain(finding).collect();
+        }
+        let opening = matches!(input, WebhookInput::OpenApp(_));
+        let action = page.input(input, first).map(effect);
+        // An app that opens shows its commands, to an account that may
+        // set who uses them.
+        if opening
+            && context.can_set_command_permissions()
+            && let Some(app) = page.opened_app().filter(|app| !app.application.is_empty())
+        {
+            let application = app.application.clone();
+            page.commands = Some(Box::new(CommandPerms::new(application.clone())));
+            return vec![effect(WebhooksAction::LoadCommands(application))];
+        }
+        action.into_iter().collect()
+    }
+
+    pub(in crate::application) fn app_commands_loaded(
+        &mut self,
+        server: String,
+        app: String,
+        result: Result<AppCommands, String>,
+    ) {
+        if let Some(commands) = self
+            .webhooks_page(&server)
+            .and_then(|page| page.commands.as_mut())
+            .filter(|commands| commands.app == app)
+        {
+            commands.loaded(result);
+        }
+    }
+
+    /// Members Command Permissions' picker found, if it was asking.
+    pub(in crate::application) fn command_candidates(
+        &mut self,
+        server: &str,
+        query: &str,
+        members: &[RoleMember],
+    ) -> bool {
+        self.webhooks_page(server)
+            .and_then(|page| page.commands.as_mut())
+            .is_some_and(|commands| commands.found(query, members))
+    }
+
+    /// What this account is to Command Permissions of a server.
+    pub fn command_context(&self, server: &str) -> CommandContext {
+        #[cfg(feature = "discord")]
+        let me = self
+            .discord_place(server)
+            .map(|(_, _, me)| me.to_owned())
+            .unwrap_or_default();
+        #[cfg(not(feature = "discord"))]
+        let me = String::new();
+        CommandContext {
+            server: discord::parse_server(server).unwrap_or(server).to_owned(),
+            rules: self.role_rules(server),
+            me,
+            channels: self.webhook_channels(server),
+        }
     }
 
     pub(in crate::application) fn webhooks_loaded(

@@ -6266,6 +6266,33 @@ Added on {}	Aggiunta il {}
 Granted permissions	Permessi concessi
 Scopes	Ambiti
 Remove App	Rimuovi app
+Command Permissions	Permessi dei comandi
+Restrict usage of this application's commands to roles, users, and channels.	Limita l'uso dei comandi di questa applicazione a ruoli, utenti e canali.
+Commands	Comandi
+This application has no commands.	Questa applicazione non ha comandi.
+Has Overrides	Ha eccezioni
+Modify Command Permissions	Modifica i permessi dei comandi
+Required Permissions	Permessi richiesti
+Members need server permissions to use this command. To override this, add members or roles below.	I membri hanno bisogno dei permessi del server per usare questo comando. Per modificare questa impostazione, aggiungi sotto membri o ruoli.
+Role & Member Overrides	Eccezioni per ruoli e membri
+This command has no role or member overrides	Questo comando non ha eccezioni per ruoli o membri
+Channel Overrides	Eccezioni per i canali
+This command has no channel overrides	Questo comando non ha eccezioni per i canali
+Add Roles or Members	Aggiungi ruoli o membri
+Add Channels	Aggiungi canali
+e.g. Moderators, @wumpus	es. Moderatori, @wumpus
+e.g. #general	es. #generale
+Allow	Consenti
+Deny	Nega
+Cannot modify configurations due to not having access to this application	Impossibile modificare le configurazioni perché non hai accesso a questa applicazione
+Cannot modify configurations due to not having access to this command	Impossibile modificare le configurazioni perché non hai accesso a questo comando
+Cannot modify permission to explicitly deny a role higher or equal to your highest role!	Impossibile negare esplicitamente il permesso a un ruolo superiore o uguale al tuo ruolo più alto!
+Cannot modify permission to deny yourself access!	Impossibile negare l'accesso a te stesso!
+You cannot remove the permission for yourself because it will remove your access. Grant access to a role you have or allow @everyone before trying again.	Non puoi rimuovere il permesso per te stesso perché perderesti l'accesso. Concedi l'accesso a un ruolo che hai o consenti @everyone prima di riprovare.
+You cannot remove the permission for {} because it will remove your access as well. Grant access to another role or yourself before trying again.	Non puoi rimuovere il permesso per {} perché perderesti l'accesso anche tu. Concedi l'accesso a un altro ruolo o a te stesso prima di riprovare.
+You cannot deny access for {} because it will remove your access as well. Grant access to another role or yourself before trying again.	Non puoi negare l'accesso a {} perché perderesti l'accesso anche tu. Concedi l'accesso a un altro ruolo o a te stesso prima di riprovare.
+You have reached the maximum number of permission overrides.	Hai raggiunto il numero massimo di eccezioni dei permessi.
+All Channels	Tutti i canali
 This application does not have a bot in this server.	Questa applicazione non ha un bot in questo server.
 Are you sure you want to remove {}?	Vuoi davvero rimuovere {}?
 Removing this integration will remove any apps (including bots and webhooks) on this page from your server. This action cannot be undone.	Rimuovendo questa integrazione verranno rimosse dal tuo server tutte le app (inclusi bot e webhook) presenti in questa pagina. Questa azione non può essere annullata.
@@ -6453,3 +6480,11 @@ You'll be able to view rejected applications here.	Qui potrai vedere le candidat
 Member Applications	Candidature dei membri
 Reason: {}	Motivo: {}
 Couldn't review the applications: {}	Impossibile esaminare le candidature: {}
+Official Messages	Messaggi ufficiali
+Official messages are announcements from your server's team, shown to members in a colour of your choice. People who can manage official messages mark a message from its menu.	I messaggi ufficiali sono annunci del team del tuo server, mostrati ai membri nel colore che scegli. Chi può gestire i messaggi ufficiali segna un messaggio dal suo menu.
+This is how an official message of your server looks.	Così appare un messaggio ufficiale del tuo server.
+COLOR	COLORE
+OFFICIAL MESSAGE STYLE	STILE DEI MESSAGGI UFFICIALI
+No text color	Nessun colore del testo
+No background color	Nessun colore di sfondo
+No styling	Nessuno stile

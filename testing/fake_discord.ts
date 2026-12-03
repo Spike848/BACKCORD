@@ -304,7 +304,16 @@
 // source_channel; GET /_control/crossposts and /_control/followers list
 // them. GET /guilds/{id}/integrations lists "Server"'s apps (Status Bot,
 // added by Bob) and DELETE /guilds/{id}/integrations/{id} removes one, both
-// with Manage Server. DELETE
+// with Manage Server. Command Permissions: GET
+// /applications/{app}/guilds/{guild}/commands/permissions lists, for Status
+// Bot (or DISBOARD once added), an entry for each command (and the app's own,
+// under its id) with overrides, with Manage Server, and PUT
+// .../commands/{command}/permissions, with Manage Server and Manage Roles,
+// replaces one entry's {permissions: [{id, type, permission}]} (at most 100,
+// types 1 role, 2 user, 3 channel), moves the server's index on with
+// GUILD_APPLICATION_COMMAND_INDEX_UPDATE and shows in the index's
+// permissions as it gives Alice's; GET /_control/command-permission-writes
+// lists each PUT's command and body. DELETE
 // /users/@me/guilds/{id} leaves "Server", owned by Bob, with GUILD_DELETE and
 // GUILD_MEMBER_REMOVE, and READY leaves it out until POST /_control/rejoin
 // brings her back with its GUILD_CREATE. So does joining by an invite: GET
@@ -2932,6 +2941,9 @@ const SERVER_SETTINGS = {
   invites_disabled_until: null as string | null,
   dms_disabled_until: null as string | null,
   safety_alerts_channel_id: null as string | null,
+  // Official Messages' colour (`official_message_color`, 0 to 0xffffff), or
+  // null for Discord's default.
+  official_message_color: null as number | null,
   // The code PUT /guilds/{id}/pincode "emailed" last.
   pincode: null as string | null,
   // Community's: its rules and updates channels and primary language.
@@ -3154,6 +3166,7 @@ function guild() {
     afk_channel_id: serverSettings.afk_channel_id,
     afk_timeout: serverSettings.afk_timeout,
     safety_alerts_channel_id: serverSettings.safety_alerts_channel_id,
+    official_message_color: serverSettings.official_message_color,
     vanity_url_code: serverSettings.vanity_url_code,
     incidents_data: incidents(),
   };
@@ -3199,6 +3212,11 @@ const memberSources: Record<string, [number, number, string | null]> = {
 const extraMembers: User[] = [];
 /** The server's webhooks, as Integrations made them. */
 const webhooks: any[] = [];
+/** What Command Permissions set: each entry's overrides, by "app:command" (the app's own
+ *  under its id), as Discord's {id, type, permission}. */
+const commandPermissions = new Map<string, { id: string; type: number; permission: boolean }[]>();
+/** Each PUT to a command's permissions, for GET /_control/command-permission-writes. */
+const commandPermissionWrites: { app: string; command: string; body: unknown }[] = [];
 /** "Server"'s integrations: Status Bot, which Bob added. Made on first use,
  *  after Status Bot is. */
 let integrations: any[] | undefined;
@@ -6855,7 +6873,7 @@ function serverCommandIndex() {
     applications: [{
       id: app, name: "Status Bot", description: "Posts deploys.", icon: null, bot_id: app, flags: "0",
       bot: { id: app, username: statusBot.username, global_name: statusBot.global_name, avatar: null, discriminator: "0", bot: true },
-      permissions: { channels: { [FORUM]: false } },
+      permissions: indexPermissions(commandPermissions.get(`${app}:${app}`), { channels: { [FORUM]: false } }),
     }],
     application_commands: [
       indexCommand(STATUS_COMMANDS.ping, app, 1, "ping", "Checks that Status Bot is up."),
@@ -6887,6 +6905,10 @@ function serverCommandIndex() {
     ],
     version: String(serverCommandsVersion),
   };
+  for (const command of index.application_commands) {
+    const own = commandPermissions.get(`${command.application_id}:${command.id}`);
+    if (own) command.permissions = indexPermissions(own, {});
+  }
   if (disboardInstalled) {
     index.applications.push({
       id: DISBOARD_APP, name: "DISBOARD", description: "The public server list.", icon: null, bot_id: DISBOARD_APP, flags: "0",
@@ -6896,6 +6918,20 @@ function serverCommandIndex() {
     index.application_commands.push(indexCommand(DISBOARD_BUMP, DISBOARD_APP, 1, "bump", "Pushes your server to the top of all your server's tags and the front page"));
   }
   return index;
+}
+
+/** Overrides as an index gives them for Alice: her own, her roles' and the channels'. */
+function indexPermissions(list: { id: string; type: number; permission: boolean }[] | undefined, fallback: Record<string, unknown>) {
+  if (!list) return fallback;
+  const roles: Record<string, boolean> = {};
+  const channels: Record<string, boolean> = {};
+  let user: boolean | undefined;
+  for (const entry of list) {
+    if (entry.type === 1) roles[entry.id] = entry.permission;
+    else if (entry.type === 3) channels[entry.id] = entry.permission;
+    else if (entry.id === ALICE) user = entry.permission;
+  }
+  return { ...(user === undefined ? {} : { user }), roles, channels };
 }
 
 /** Alice's own command index, GET /users/@me/application-command-index:
@@ -8048,6 +8084,34 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     logAudit(82, gone.id);
     return empty();
   }
+  // Command Permissions: an app's commands' overrides, listed for Manage Server and
+  // replaced one entry at a time with Manage Server and Manage Roles.
+  if ((m = path.match(/^\/applications\/(\d+)\/guilds\/(\d+)\/commands\/(?:permissions|(\d+)\/permissions)$/)) && (method === "GET" || method === "PUT")) {
+    const [, app, guildId, command] = m;
+    if (guildId !== GUILD) return notFound("Unknown Guild", 10004);
+    if (app !== statusBot.id && !(app === DISBOARD_APP && disboardInstalled)) return notFound("Unknown Application", 10002);
+    if (!aliceMay(5) || (method === "PUT" && !aliceMay(28))) return json({ message: "Missing Permissions", code: 50013 }, 403);
+    const entry = (id: string) => ({ id, application_id: app, guild_id: GUILD, permissions: commandPermissions.get(`${app}:${id}`) ?? [] });
+    if (method === "GET") {
+      const known = [...commandPermissions.keys()].filter((key) => key.startsWith(`${app}:`)).map((key) => key.slice(app!.length + 1));
+      if (command) return json(entry(command));
+      return json(known.map(entry));
+    }
+    const body: any = await req.json().catch(() => ({}));
+    const list: any[] | undefined = body.permissions;
+    const valid = Array.isArray(list) && list.length <= 100 && list.every((p) =>
+      typeof p?.id === "string" && /^\d+$/.test(p.id) && [1, 2, 3].includes(p.type) && typeof p.permission === "boolean");
+    if (!valid || !command) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    if (command !== app && !Object.values(STATUS_COMMANDS).includes(command as any) && command !== DISBOARD_BUMP) return notFound("Unknown application command", 10063);
+    commandPermissionWrites.push({ app: app!, command, body });
+    const kept = list!.map((p) => ({ id: p.id, type: p.type, permission: p.permission }));
+    if (kept.length) commandPermissions.set(`${app}:${command}`, kept);
+    else commandPermissions.delete(`${app}:${command}`);
+    serverCommandsVersion += 1n;
+    dispatch("APPLICATION_COMMAND_PERMISSIONS_UPDATE", entry(command));
+    dispatch("GUILD_APPLICATION_COMMAND_INDEX_UPDATE", { guild_id: GUILD, version: String(serverCommandsVersion) });
+    return json(entry(command));
+  }
   // Prune Members: GET /guilds/{id}/prune?days=&include_roles= counts the
   // members holding no role but those included, as if none had been seen
   // lately, but Alice and the owner, and POST kicks them, sending
@@ -8553,6 +8617,14 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         changes.default_message_notifications = body.default_message_notifications;
       }
       if ("premium_progress_bar_enabled" in body) changes.premium_progress_bar_enabled = !!body.premium_progress_bar_enabled;
+      // Official Messages' colour: a number up to 0xffffff, or null.
+      if ("official_message_color" in body) {
+        const color = body.official_message_color;
+        if (color !== null && (!Number.isInteger(color) || color < 0 || color > 0xffffff)) {
+          return invalid("official_message_color", "NUMBER_TYPE_MAX", "Value must be a color.");
+        }
+        changes.official_message_color = color;
+      }
       // Activity Alerts: their text channel, and `features`, of which only
       // RAID_ALERTS_DISABLED may change here; alerts take a channel.
       if ("safety_alerts_channel_id" in body) {
@@ -13091,6 +13163,9 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/interactions") {
       return Response.json(interactionsSent);
+    }
+    if (req.method === "GET" && path === "/_control/command-permission-writes") {
+      return json(commandPermissionWrites);
     }
     if (req.method === "GET" && path === "/_control/command-index-fetches") {
       return Response.json(commandIndexFetches);
