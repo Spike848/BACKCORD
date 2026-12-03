@@ -4263,6 +4263,52 @@ impl Discord {
         self.api.revoke_gift_code(code).await
     }
 
+    /// The account's latest data request, if it made one.
+    pub async fn harvest(&self) -> Result<Option<crate::data_privacy::Harvest>> {
+        Ok(crate::data_privacy::harvest(&self.api.harvest().await?))
+    }
+
+    /// Asks for a copy of the account's data: the kinds chosen from
+    /// [`crate::data_privacy::BACKENDS`], all of them when every one is.
+    pub async fn request_harvest(&self, backends: &[&str]) -> Result<crate::data_privacy::Harvest> {
+        let body = crate::data_privacy::harvest_body(backends);
+        let answer = self.api.request_harvest(&body).await?;
+        crate::data_privacy::harvest(&answer).context("Discord's answer had no data request")
+    }
+
+    /// The consents to use the account's data.
+    pub async fn consents(&self) -> Result<crate::data_privacy::Consents> {
+        Ok(crate::data_privacy::consents(&self.api.consents().await?))
+    }
+
+    /// Grants or revokes the consent to personalize Discord
+    /// (`personalization`) or to improve it (`usage_statistics`).
+    pub async fn set_consent(
+        &self,
+        consent: &str,
+        on: bool,
+    ) -> Result<crate::data_privacy::Consents> {
+        let answer = self.api.set_consent(consent, on).await?;
+        Ok(crate::data_privacy::consents(&answer))
+    }
+
+    /// The kinds of email the account takes.
+    pub async fn email_settings(&self) -> Result<crate::data_privacy::EmailSettings> {
+        Ok(crate::data_privacy::email_settings(
+            &self.api.email_settings().await?,
+        ))
+    }
+
+    /// Turns a kind of email on or off.
+    pub async fn set_email_category(
+        &self,
+        category: &str,
+        on: bool,
+    ) -> Result<crate::data_privacy::EmailSettings> {
+        let answer = self.api.set_email_category(category, on).await?;
+        Ok(crate::data_privacy::email_settings(&answer))
+    }
+
     /// The account's standing and violations.
     pub async fn safety_hub(&self) -> Result<crate::safety_hub::SafetyHub> {
         Ok(crate::safety_hub::safety_hub(&self.api.safety_hub().await?))

@@ -900,6 +900,60 @@ impl Api {
         .await
     }
 
+    /// The account's latest data request, or none (204).
+    pub async fn harvest(&self) -> Result<Value> {
+        self.json_or_null(self.request(Method::GET, "/users/@me/harvest"))
+            .await
+    }
+
+    /// Asks for a copy of the account's data, which Discord emails once
+    /// it's ready. Discord answers with the harvest.
+    pub async fn request_harvest(&self, body: &Value) -> Result<Value> {
+        self.json(with_json(
+            self.request(Method::POST, "/users/@me/harvest"),
+            body,
+        ))
+        .await
+    }
+
+    /// The consents to use the account's data.
+    pub async fn consents(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/consent"))
+            .await
+    }
+
+    /// Grants or revokes one consent (`personalization`); Discord answers
+    /// with the consents.
+    pub async fn set_consent(&self, consent: &str, on: bool) -> Result<Value> {
+        let body = if on {
+            json!({"grant": [consent], "revoke": []})
+        } else {
+            json!({"grant": [], "revoke": [consent]})
+        };
+        self.json(with_json(
+            self.request(Method::POST, "/users/@me/consent"),
+            &body,
+        ))
+        .await
+    }
+
+    /// The kinds of email the account takes.
+    pub async fn email_settings(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/email-settings"))
+            .await
+    }
+
+    /// Turns a kind of email on or off; Discord answers with all the
+    /// email settings.
+    pub async fn set_email_category(&self, category: &str, on: bool) -> Result<Value> {
+        let body = json!({"settings": {"categories": {category: on}}});
+        self.json(with_json(
+            self.request(Method::PATCH, "/users/@me/email-settings"),
+            &body,
+        ))
+        .await
+    }
+
     /// The account's standing and violations.
     pub async fn safety_hub(&self) -> Result<Value> {
         self.json(self.request(Method::GET, "/safety-hub/@me"))

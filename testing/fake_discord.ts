@@ -3900,6 +3900,15 @@ function memberUpdated(user: User) {
 // While /_control/mfa is on, removing the phone or a key, texted codes and
 // removing the account wait for 2FA. GET /_control/account-state says
 // what of all that changed.
+// Her data: GET /users/@me/harvest answers 204 until POST /users/@me/harvest
+// asks for her data (a `backends` array of known kinds, or all when it has
+// none) and answers with the queued harvest; asking again within 30 days is
+// refused (400). GET /users/@me/consent says her personalization and usage
+// statistics consents (off, on), which POST /users/@me/consent changes with
+// `grant` and `revoke` lists. GET /users/@me/email-settings gives the email
+// categories (all on but recommendations_and_events), which PATCH
+// /users/@me/email-settings changes with {settings: {categories}}. GET
+// /_control/data-state lists the requests and changes the fake took.
 const FAKE_PASSWORD = "password";
 const CURRENT_SESSION = "fake";
 const startingDevices = () => [
@@ -3925,6 +3934,24 @@ const accountState = {
   resent: 0,
   reviews: [] as { id: string; signal: number; user_input: string }[],
 };
+const HARVEST_BACKENDS = ["users", "messages", "guilds", "activities", "analytics", "zendesk", "ads", "programs"];
+const HARVEST_COOLDOWN_MS = 30 * 24 * 3600 * 1000;
+let harvest: Record<string, unknown> | null = null;
+const dataState = {
+  requests: [] as { backends: string[] | null }[],
+  consents: [] as { grant: string[]; revoke: string[] }[],
+  emails: [] as Record<string, boolean>[],
+};
+const consents: Record<string, boolean> = { personalization: false, usage_statistics: true };
+const emailCategories: Record<string, boolean> = {
+  communication: true,
+  social: true,
+  tips: true,
+  recommendations_and_events: false,
+  updates_and_announcements: true,
+  family_center_digest: false,
+};
+const wireConsents = () => Object.fromEntries(Object.entries(consents).map(([kind, consented]) => [kind, { consented }]));
 let securityKeys = [{ id: "1219430671865610261", type: 1, name: "AlienKey", last_used: null as string | null }];
 const SPAM_WARNING = "1411751868690075770";
 
@@ -4162,6 +4189,50 @@ async function accountSecurity(req: Request, method: string, path: string): Prom
   if (method === "POST" && path === "/auth/verify/resend") {
     accountState.resent++;
     return empty();
+  }
+  if (method === "GET" && path === "/users/@me/harvest") return harvest ? json(harvest) : empty();
+  if (method === "POST" && path === "/users/@me/harvest") {
+    const sent = await body();
+    const created = harvest ? Date.parse(String(harvest.created_at)) : 0;
+    if (harvest && Date.now() - created < HARVEST_COOLDOWN_MS) return json({ message: "You are on cooldown for requesting your data.", code: 0 }, 400);
+    const asked = Array.isArray(sent.backends) ? sent.backends.map(String).filter((kind) => HARVEST_BACKENDS.includes(kind)) : [];
+    dataState.requests.push({ backends: Array.isArray(sent.backends) ? asked : null });
+    const now = new Date().toISOString();
+    harvest = {
+      harvest_id: "1319498748052639754",
+      user_id: users.alice.id,
+      email: world?.email ?? "alice@example.org",
+      state: "INCOMPLETE",
+      status: 0,
+      created_at: now,
+      completed_at: null,
+      polled_at: null,
+      backends: Object.fromEntries((asked.length ? asked : HARVEST_BACKENDS).map((kind) => [kind, "INITIAL"])),
+      updated_at: now,
+      shadow_run: false,
+      harvest_metadata: { user_is_staff: false, sla_email_sent: false, bypass_cooldown: false },
+    };
+    return json(harvest);
+  }
+  if (method === "GET" && path === "/users/@me/consent") return json(wireConsents());
+  if (method === "POST" && path === "/users/@me/consent") {
+    const sent = await body();
+    const list = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+    const [grant, revoke] = [list(sent.grant), list(sent.revoke)];
+    // usage_statistics is only read by GET; the web client changes it with the same call.
+    for (const kind of [...grant, ...revoke]) if (!(kind in consents)) return fieldError("grant", "BASE_TYPE_CHOICES", "Value must be one of {'personalization', 'usage_statistics'}.");
+    dataState.consents.push({ grant, revoke });
+    for (const kind of grant) consents[kind] = true;
+    for (const kind of revoke) consents[kind] = false;
+    return json(wireConsents());
+  }
+  if (method === "GET" && path === "/users/@me/email-settings") return json({ initialized: true, categories: emailCategories });
+  if (method === "PATCH" && path === "/users/@me/email-settings") {
+    const sent = (await body()).settings?.categories ?? {};
+    for (const kind of Object.keys(sent)) if (!(kind in emailCategories)) return fieldError("settings", "BASE_TYPE_CHOICES", "Unknown email category.");
+    dataState.emails.push(sent);
+    for (const [kind, on] of Object.entries(sent)) emailCategories[kind] = Boolean(on);
+    return json({ initialized: true, categories: emailCategories });
   }
   if (method === "GET" && path === "/safety-hub/@me") return json(aliceSafetyHub());
   let review: RegExpMatchArray | null;
@@ -11358,7 +11429,7 @@ const GENERIC_CONTROLS = new Set([
   "qr-confirm", "qr-captcha", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds", "voice-effects",
-  "devices", "account-changes", "account-state", "totp-code", "linked-state", "boost-state", "gift-state", "quest-state", "remote-logins",
+  "devices", "account-changes", "account-state", "totp-code", "linked-state", "boost-state", "gift-state", "quest-state", "remote-logins", "data-state",
 ]);
 
 /** A status's emoji as the env gives it, Unicode or `<:name:id>`, as Discord sends it. */
@@ -12069,6 +12140,7 @@ const server = Bun.serve<SocketData>({
     if (path === "/_control/shop-purchases") return Response.json(shopPurchases);
     if (path === "/_control/shop-previews") return Response.json(shopPreviews);
     if (path === "/_control/quest-state") return Response.json({ statuses: quests.map((quest) => quest.user_status), ...questsHeard });
+    if (path === "/_control/data-state") return Response.json({ ...dataState, consented: consents, categories: emailCategories });
     if (path === "/_control/account-state") return Response.json({ ...accountState, keys: securityKeys.map((found) => found.id) });
     if (path === "/_control/totp-code") return new Response(totpCode(url.searchParams.get("secret") ?? "") ?? "");
     if (path === "/_control/voice-identifies") return Response.json(voiceIdentifies);

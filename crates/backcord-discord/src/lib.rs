@@ -19,6 +19,7 @@ pub mod congestion;
 pub mod connections;
 pub mod cookies;
 pub mod custom_activity;
+pub mod data_privacy;
 mod dave;
 pub mod devtools;
 pub mod embed;
