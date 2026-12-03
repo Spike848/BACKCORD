@@ -769,6 +769,24 @@ impl Fitter {
         }
     }
 
+    /// The copies of `picture` made and kept.
+    #[cfg(test)]
+    pub fn copies(&self, picture: &Arc<Picture>) -> Vec<Handle> {
+        let at = Arc::as_ptr(picture) as usize;
+        self.done
+            .iter()
+            .filter(|(key, _)| key.0 == at)
+            .map(|(_, (_, handle))| handle.clone())
+            .collect()
+    }
+
+    /// Whether a copy of `picture` was asked for and hasn't come.
+    #[cfg(test)]
+    pub fn asked_for(&self, picture: &Arc<Picture>) -> bool {
+        let at = Arc::as_ptr(picture) as usize;
+        self.asked.iter().any(|key| key.0 == at)
+    }
+
     /// The size of what the last view drew of `picture`, a copy or the
     /// picture itself.
     #[cfg(test)]
@@ -850,6 +868,22 @@ impl<'a> crate::ctx::Ctx<'a> {
                     Handle::from_rgba(width, height, pixels)
                 }),
         )
+    }
+
+    /// Keeps `picture`'s copy at `width` by `height` through the view being
+    /// built though it doesn't draw it, and has it made if it isn't: for a
+    /// list whose filter hides what it will show again, which then shows
+    /// the copy at once rather than its ground until a copy comes. A small
+    /// picture's copies, made in the view, stay with it anyway.
+    pub fn keep_fitted(self, picture: &Arc<Picture>, width: u32, height: u32, cover: bool) {
+        let own_size = picture.width == width && picture.height == height;
+        if !own_size && u64::from(picture.width) * u64::from(picture.height) > INLINE_FIT_PIXELS {
+            let _ = self
+                .pictures
+                .fitter
+                .borrow_mut()
+                .get(picture, width, height, cover);
+        }
     }
 
     /// An animated custom emoji's picture at `url`, `side` across, playing

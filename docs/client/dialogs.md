@@ -167,4 +167,5 @@ The Shop's (`shop.rs`), over its screen:
   is there. While the purchase is sent neither Buy nor closing works;
   then "Purchase Complete!" with a gift's link and Copy, the bank's
   confirmation to finish on Discord's page, or why it didn't go through
-  ([buying](../discord/shop.md#buying)).
+  ([buying](../discord/shop.md#buying)). Both keep their words inside them
+  at any width ([narrow windows](../discord/shop.md#narrow-windows)).

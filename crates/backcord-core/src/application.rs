@@ -3364,6 +3364,9 @@ pub struct Application {
     /// The profile cards' own large pictures in `AppState::pictures`: their
     /// effects', frames' and moving banners'.
     effect_pictures: Vec<String>,
+    /// The Shop was shown when pictures were last asked for: its pictures
+    /// are let go of once it isn't ([`Application::let_go_of_shop_pictures`]).
+    shop_pictured: bool,
     /// Forwards sent, until each conversation they went to answers.
     forwards: Vec<ForwardSent>,
     /// The selected room's timeline with the blocked messages
@@ -3670,6 +3673,10 @@ fn pictures_on_screen<'a>(
                 .filter_map(|server| server.icon.as_deref())
         }))
         .chain(state.quests.pictures())
+        // The Shop's cards, every one of the catalog's while it's open, so
+        // a filter shows them at once: without them they'd go as others
+        // came, be asked for again and blink.
+        .chain(state.shop.pictures(state.shop_shown()))
         .chain(
             state
                 .membership
@@ -4146,6 +4153,8 @@ impl Application {
                     .flat_map(|item| item.frame.iter().map(|layer| layer.src.as_str())),
             );
         }
+        // A profile frame's picture on the Shop's card is one of its layers.
+        shown.extend(state.shop.pictures(state.shop_shown()));
         // The open server's moving banner tops its channel list, not a card:
         // let go of, it was asked for again at once, and downloaded again,
         // every few seconds.
@@ -4163,6 +4172,41 @@ impl Application {
         }
     }
 
+    /// Lets go of the Shop's pictures, but those shown elsewhere, as soon as
+    /// the Shop and its dialogs close, rather than with the next trim: a
+    /// catalog holds hundreds, which it keeps all of while it's open.
+    fn let_go_of_shop_pictures(&mut self) {
+        let shown = self.state.shop_shown();
+        let was = std::mem::replace(&mut self.shop_pictured, shown);
+        if shown || !was {
+            return;
+        }
+        let messages = &self.state.messages;
+        let timeline =
+            visible_range(messages, &self.visible_messages).map_or(&messages[..0], |range| {
+                let start = range.start().saturating_sub(PICTURED_AROUND);
+                &messages[start..(range.end() + 1 + PICTURED_AROUND).min(messages.len())]
+            });
+        let elsewhere: HashSet<&str> = pictures_on_screen(&self.state, timeline, true, true)
+            .chain(self.effect_pictures.iter().map(String::as_str))
+            .collect();
+        let gone: Vec<String> = self
+            .state
+            .shop
+            .pictures(true)
+            .filter(|url| !elsewhere.contains(url))
+            .map(str::to_owned)
+            .collect();
+        let mut went = false;
+        for url in &gone {
+            went |= self.state.pictures.remove(url).is_some();
+            self.requested_pictures.remove(url);
+        }
+        if went {
+            self.state.picture_changes += 1;
+        }
+    }
+
     /// Asks for the server icons and avatars on screen that weren't asked
     /// for before; see [`pictures_on_screen`]. The timeline, which can hold
     /// thousands of messages, and the rooms in scope, which can be thousands
@@ -4170,6 +4214,7 @@ impl Application {
     /// every event.
     fn request_pictures(&mut self) -> Option<Effect> {
         self.let_go_of_effect_pictures();
+        self.let_go_of_shop_pictures();
         let state = &self.state;
         let rooms_changed =
             !self

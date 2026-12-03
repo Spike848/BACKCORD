@@ -81,6 +81,15 @@ impl ShopProduct {
             _ => &self.standard,
         }
     }
+
+    /// The picture its card and dialogs preview it by: its first item's
+    /// still, else a bundle's own picture.
+    pub fn preview_picture(&self) -> Option<&str> {
+        self.items
+            .first()
+            .and_then(|item| item.picture.as_deref())
+            .or(self.picture.as_deref())
+    }
 }
 
 /// A category of the shop, with the products it sells.
@@ -139,6 +148,18 @@ impl ShopCatalog {
                     .items
                     .iter()
                     .all(|item| self.owned.contains(&item.sku)))
+    }
+
+    /// Every product's preview picture, each once, in Discord's order: what
+    /// the Shop asks for as it opens, so a filter or a search shows its
+    /// cards' pictures at once, and keeps while it's open.
+    pub fn pictures(&self) -> impl Iterator<Item = &str> {
+        let mut seen = HashSet::new();
+        self.categories
+            .iter()
+            .flat_map(|category| &category.products)
+            .filter_map(ShopProduct::preview_picture)
+            .filter(move |url| seen.insert(*url))
     }
 }
 

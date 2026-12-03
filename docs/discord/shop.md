@@ -11,7 +11,7 @@ does: a **Shop** row under Friends and Requests at the top of the DM list.
 | The core's commands and answers | `crates/backcord-core/src/chat/shop.rs` (`ShopAsk`, `ShopAnswer`), `discord_text/shop.rs` |
 | The Shop's state | `crates/backcord-core/src/application/shop.rs` (`AppState::shop`, `ShopInput`) |
 | The screen, details and checkout | `crates/backcord-iced/src/shop.rs` |
-| Tests | `backcord-discord/tests/fake_server/account.rs` (`buys_from_the_shop_once_at_the_price_it_showed`), `application/tests/shop.rs`, `backcord-iced/src/tests/shop.rs`; the fake Discord's `--- Shop ---` section in `testing/fake_discord.ts` |
+| Tests | `backcord-discord/tests/fake_server/account.rs` (`buys_from_the_shop_once_at_the_price_it_showed`), `application/tests/shop.rs` (its pictures kept while it shows), `backcord-iced/src/tests/shop.rs` (a card's picture made once and kept through filters; the checkout's words inside it in a narrow window, in English and Italian); the fake Discord's `--- Shop ---` section in `testing/fake_discord.ts` |
 
 ## What it reads
 
@@ -47,6 +47,34 @@ in Orbs, or Owned. A card opens its details: the larger preview, what a
 bundle holds, the price, the Nitro price, the Orbs price and balance, how
 long it's sold, and Buy, Claim with Orbs, Buy Gift, or Use Now for one
 owned.
+
+### Pictures
+
+As the Shop opens, or its catalog comes, every product's preview picture
+is asked for (`ShopProduct::preview_picture`: its first item's still,
+else a bundle's own): the open product's first, then the cards in view,
+then the rest of the catalog's, so a filter, a search or another order
+shows its cards' pictures at once. The core keeps them all while the Shop
+or its dialogs show (`AppState::shop_shown`), past its usual trim of
+pictures off screen and a profile frame's layer with them, which would
+otherwise go and be asked for again, blinking; it lets go of them as the
+Shop closes (`let_go_of_shop_pictures`). The window fits each to its room
+once, at the screen's pixels, and keeps the copy with the picture; a large
+picture's copy, made off the view, is kept for every product while the
+Shop shows, those a filter or a search hides too (`keep_stills`). Each
+preview has a fixed room on its card, in the details and in the checkout,
+the picture's shape kept in it; until the picture comes the Shop's glyph
+shows in the same room, so nothing round it moves. Previews are stills:
+decorations and nameplates don't play in the Shop.
+
+### Narrow windows
+
+The details and the checkout are at most 520 and 480 px wide, less in a
+narrow window or at a large zoom, down to 280 px, and scroll when taller
+than the window. Their words wrap (a long name, a payment method's email,
+a gift's link, Discord's messages), a price line's label ends in "…"
+before its amount, which is never cut, and the buttons go onto a second
+line rather than past the edge, in Italian as in English.
 
 Use Now puts an owned item on through the same endpoint the profile
 editor's wardrobe uses (`DiscordCommand::Wear`); a bundle opens the

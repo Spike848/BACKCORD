@@ -14,7 +14,7 @@ use backcord_core::{
 };
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
-    Alignment, Element, Length, Padding, Task,
+    Alignment, Element, Length, Padding, Size, Task,
     widget::{Space, button, column, container, row, text},
 };
 
@@ -23,6 +23,7 @@ use crate::{
     controls::{self, Kind, bar, lit_style},
     ctx::{Ctx, Cx},
     dialog::dialog,
+    elide::elide,
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     pictures::{Face, Icon},
     style::{outlined, rounded, scrollbar},
@@ -30,14 +31,20 @@ use crate::{
 };
 
 /// A card's width, its preview's height, and the details' and the
-/// checkout's widths.
+/// checkout's widths at most; a narrower window (or a larger zoom) makes
+/// them narrower, down to [`LEAST`].
 const CARD: f32 = 188.0;
 const PREVIEW: f32 = 132.0;
 const DETAILS: f32 = 520.0;
 const CHECKOUT: f32 = 480.0;
-/// The avatar a decoration is shown around, on a card and in the details.
+const LEAST: f32 = 280.0;
+/// The square the checkout shows its product in.
+const THUMB: f32 = 80.0;
+/// The avatar a decoration is shown around, on a card, in the details and
+/// in the checkout.
 const AVATAR: f32 = 72.0;
 const LARGE_AVATAR: f32 = 120.0;
+const THUMB_AVATAR: f32 = 52.0;
 /// Where a gift's link goes.
 const GIFT_LINK: &str = "https://discord.gift/";
 
@@ -209,62 +216,138 @@ fn price_words(catalog: &ShopCatalog, product: &ShopProduct, nitro: bool) -> Str
     }
 }
 
-/// The pictures the Shop shows: each card's in view, and the open
-/// details' or checkout's product.
+/// The pictures the Shop shows, each card's preview by its product's
+/// [`ShopProduct::preview_picture`]: the open details' or checkout's
+/// product first, then the cards in view, then every other product's, so a
+/// filter, a search or another order finds its cards' pictures come. The
+/// core keeps them all while the Shop shows (`AppState::shop_shown`).
 pub fn pictures(ctx: Ctx<'_>) -> Vec<String> {
     let shop = &ctx.state.shop;
     let mut urls: Vec<String> = ctx.state.account_avatar.iter().cloned().collect();
-    let product_pictures = |product: &ShopProduct, urls: &mut Vec<String>| {
-        urls.extend(product.picture.clone());
-        for item in &product.items {
-            urls.extend(item.picture.clone());
-            urls.extend(item.frame.iter().map(|layer| layer.src.clone()));
-        }
+    let Some(catalog) = shop.catalog.value.as_ref() else {
+        return urls;
     };
-    for section in shop.sections(nitro(ctx)) {
-        for product in section.products {
-            product_pictures(product, &mut urls);
-        }
-    }
     let open = shop
         .details
         .as_deref()
-        .or(shop.checkout.as_ref().map(|checkout| checkout.sku.as_str()));
-    if let Some((_, product)) = open.and_then(|sku| shop.catalog.value.as_ref()?.product(sku)) {
-        product_pictures(product, &mut urls);
+        .or(shop.checkout.as_ref().map(|checkout| checkout.sku.as_str()))
+        .and_then(|sku| catalog.product(sku));
+    if let Some((_, product)) = open {
+        urls.extend(product.preview_picture().map(str::to_owned));
     }
+    for section in shop.sections(nitro(ctx)) {
+        urls.extend(
+            section
+                .products
+                .iter()
+                .filter_map(|product| product.preview_picture())
+                .map(str::to_owned),
+        );
+    }
+    urls.extend(catalog.pictures().map(str::to_owned));
     urls
 }
 
+/// Where a product's preview is drawn: on its card, in its details, or in
+/// the checkout. Each has a fixed size, whether its picture has come or
+/// not, so nothing round it moves as it comes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    Card,
+    Details,
+    Checkout,
+}
+
+impl Slot {
+    /// The square a picture is drawn within, its shape kept.
+    fn side(self) -> f32 {
+        match self {
+            Slot::Card => PREVIEW - 16.0,
+            Slot::Details => 200.0,
+            Slot::Checkout => THUMB,
+        }
+    }
+
+    /// The avatar a decoration is drawn round.
+    fn avatar(self) -> f32 {
+        match self {
+            Slot::Card => AVATAR,
+            Slot::Details => LARGE_AVATAR,
+            Slot::Checkout => THUMB_AVATAR,
+        }
+    }
+
+    /// The width a nameplate's row takes.
+    fn plate(self) -> f32 {
+        match self {
+            Slot::Card => CARD - 16.0,
+            Slot::Details => 320.0,
+            Slot::Checkout => THUMB,
+        }
+    }
+}
+
+/// A picture's size within a square of `side`, its shape kept.
+fn contained(width: u32, height: u32, side: f32) -> Size {
+    let long = width.max(height).max(1) as f32;
+    Size::new(
+        (width as f32 * side / long).round().max(1.0),
+        (height as f32 * side / long).round().max(1.0),
+    )
+}
+
+/// A product's still at `url` within `slot`: its size, and its copy made
+/// at the screen's pixels for it, once its picture has come. The copy is
+/// made once and kept with the picture ([`Ctx::fit`]).
+fn still(ctx: Ctx<'_>, url: &str, slot: Slot) -> Option<(iced::advanced::image::Handle, Size)> {
+    let picture = ctx.state.pictures.get(url)?;
+    let size = contained(picture.width, picture.height, slot.side());
+    let pixels = |side: f32| (side * ctx.scale).round() as u32;
+    let handle = ctx.fit(picture, pixels(size.width), pixels(size.height), false)?;
+    Some((handle, size))
+}
+
+/// Keeps the copies of every card's still through this view, those a
+/// filter or a search hides too, and has those not made yet made: so a
+/// card shows its picture as soon as it's in view, rather than its
+/// placeholder until a copy comes. Only large pictures' copies need it;
+/// the rest are kept with their pictures anyway.
+fn keep_stills(ctx: Ctx<'_>, catalog: &ShopCatalog) {
+    for product in catalog
+        .categories
+        .iter()
+        .flat_map(|category| &category.products)
+        .filter(|product| !matches!(product.kind, ShopKind::Decoration | ShopKind::Nameplate))
+    {
+        let Some(picture) = product
+            .preview_picture()
+            .and_then(|url| ctx.state.pictures.get(url))
+        else {
+            continue;
+        };
+        let size = contained(picture.width, picture.height, Slot::Card.side());
+        let pixels = |side: f32| (side * ctx.scale).round() as u32;
+        ctx.keep_fitted(picture, pixels(size.width), pixels(size.height), false);
+    }
+}
+
 /// A product shown on this account: a decoration round its avatar, a
-/// nameplate behind its name, anything else its picture.
-fn preview<'a>(ctx: Ctx<'a>, product: &'a ShopProduct, large: bool) -> Element<'a, Message> {
+/// nameplate behind its name, anything else its picture; until that comes,
+/// the Shop's glyph, in the same room.
+fn preview<'a>(ctx: Ctx<'a>, product: &'a ShopProduct, slot: Slot) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let state = ctx.state;
     let name = state.account_name.as_deref().unwrap_or_default();
     let avatar = state.account_avatar.as_deref();
-    let item = product.items.first();
-    let picture = item
-        .and_then(|item| item.picture.as_deref())
-        .or(product.picture.as_deref());
-    let side = if large { 200.0 } else { PREVIEW - 16.0 };
-    let still = |url: &str| -> Option<Element<'a, Message>> {
-        let pixels = (side * ctx.scale).round() as u32;
-        let handle = ctx.picture(url, pixels, pixels, false)?;
-        Some(Pic::square(handle, side).into())
-    };
-    let blank = || -> Element<'a, Message> {
-        ctx.look
-            .glyph(Icon::Shop, if large { 48 } else { 32 }, theme.faint)
-            .into()
-    };
-    match (product.kind, picture) {
+    let side = slot.side();
+    let shown: Element<'a, Message> = match (product.kind, product.preview_picture()) {
         (ShopKind::Decoration, Some(decoration)) => ctx.face(Face {
             decoration: Some(decoration),
             round: true,
-            ..Face::new(avatar, name, if large { LARGE_AVATAR } else { AVATAR })
+            ..Face::new(avatar, name, slot.avatar())
         }),
         (ShopKind::Nameplate, Some(plate)) => {
+            let height = if slot == Slot::Checkout { 36.0 } else { 44.0 };
             let face = row![
                 ctx.avatar(avatar, name, 32.0, 16.0, 1.0),
                 text(name.to_owned())
@@ -276,17 +359,45 @@ fn preview<'a>(ctx: Ctx<'a>, product: &'a ShopProduct, large: bool) -> Element<'
             ]
             .spacing(8)
             .padding([0, 8])
-            .height(44)
+            .height(height)
             .align_y(Alignment::Center);
-            let strip = crate::members::plate_picture(ctx, plate, 44.0, 8.0, 0.6, false);
+            let strip = crate::members::plate_picture(ctx, plate, height, 8.0, 0.6, false);
             container(PlateRow::new(face, strip, None, theme.raised, 0.0, 1.0).account())
-                .width(if large { 320.0 } else { CARD - 16.0 })
+                .width(slot.plate())
                 .clip(true)
                 .into()
         }
-        (_, Some(url)) => still(url).unwrap_or_else(blank),
-        (_, None) => blank(),
-    }
+        (_, Some(url)) => match still(ctx, url, slot) {
+            Some((handle, size)) => Pic::new(handle, size).into(),
+            None => ctx
+                .look
+                .glyph(
+                    Icon::Shop,
+                    if slot == Slot::Details { 48 } else { 32 },
+                    theme.faint,
+                )
+                .into(),
+        },
+        (_, None) => ctx
+            .look
+            .glyph(
+                Icon::Shop,
+                if slot == Slot::Details { 48 } else { 32 },
+                theme.faint,
+            )
+            .into(),
+    };
+    // The room is the slot's whatever shows in it.
+    let width = if product.kind == ShopKind::Nameplate {
+        slot.plate()
+    } else {
+        side
+    };
+    container(shown)
+        .center_x(width)
+        .center_y(side)
+        .clip(true)
+        .into()
 }
 
 /// The Shop's screen, in place of a conversation.
@@ -392,6 +503,7 @@ fn chip<'a>(ctx: Ctx<'a>, label: &'a str, on: bool, message: Message) -> Element
 fn catalog_view<'a>(ctx: Ctx<'a>, catalog: &'a ShopCatalog) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let shop = &ctx.state.shop;
+    keep_stills(ctx, catalog);
     let (ink, hint, selection) = (theme.text, theme.muted, theme.selection);
     let field = iced::widget::text_input(tr("Search the Shop"), &shop.search)
         .size(16)
@@ -492,7 +604,7 @@ fn card<'a>(
         tags = tags.push(tag(ctx, tr("Orbs Exclusive")));
     }
     let face = column![
-        container(preview(ctx, product, false))
+        container(preview(ctx, product, Slot::Card))
             .width(Length::Fill)
             .height(PREVIEW)
             .center(Length::Fill)
@@ -503,12 +615,13 @@ fn card<'a>(
             .font(SEMIBOLD)
             .color(theme.text)
             .wrapping(text::Wrapping::WordOrGlyph),
-        text(kind_words(product.kind)).size(12).color(theme.muted),
+        elide(kind_words(product.kind)).size(12).color(theme.muted),
         text(price_words(catalog, product, nitro))
             .size(14)
             .font(if owned { MEDIUM } else { SEMIBOLD })
-            .color(if owned { theme.secondary } else { theme.text }),
-        tags,
+            .color(if owned { theme.secondary } else { theme.text })
+            .wrapping(text::Wrapping::WordOrGlyph),
+        tags.wrap().vertical_spacing(4),
     ]
     .spacing(4)
     .padding(8);
@@ -542,13 +655,20 @@ fn tag<'a>(ctx: Ctx<'a>, words: &'a str) -> Element<'a, Message> {
         .into()
 }
 
+/// A dialog's width: `most`, less in a narrow window (or at a large zoom),
+/// down to [`LEAST`]; the dialog's frame keeps it inside the window all the
+/// same, and what it holds wraps, or ends in "…", to fit.
+pub(crate) fn dialog_width(most: f32, window: f32) -> f32 {
+    (window - 48.0).clamp(LEAST, most)
+}
+
 /// The details or the checkout, over the dimmed window, while one is open.
 pub fn view(ctx: Ctx<'_>) -> Option<Element<'_, Message>> {
     let shop = &ctx.state.shop;
     let catalog = shop.catalog.value.as_ref()?;
     if let Some(checkout) = &shop.checkout {
         let (_, product) = catalog.product(&checkout.sku)?;
-        let width = CHECKOUT.min(ctx.look.window.width - 48.0);
+        let width = dialog_width(CHECKOUT, ctx.look.window.width);
         return Some(dialog(
             ctx.look.theme,
             checkout_view(ctx, catalog, product, checkout),
@@ -557,7 +677,7 @@ pub fn view(ctx: Ctx<'_>) -> Option<Element<'_, Message>> {
         ));
     }
     let (category, product) = catalog.product(shop.details.as_deref()?)?;
-    let width = DETAILS.min(ctx.look.window.width - 48.0);
+    let width = dialog_width(DETAILS, ctx.look.window.width);
     Some(dialog(
         ctx.look.theme,
         details_view(ctx, catalog, &category.name, product),
@@ -592,16 +712,18 @@ fn details_view<'a>(
                 text(product.name.clone())
                     .size(20)
                     .font(BOLD)
-                    .color(theme.text),
+                    .color(theme.text)
+                    .wrapping(text::Wrapping::WordOrGlyph),
                 text(format!("{} · {category}", kind_words(product.kind)))
                     .size(12)
-                    .color(theme.muted),
+                    .color(theme.muted)
+                    .wrapping(text::Wrapping::WordOrGlyph),
             ]
             .spacing(2)
             .width(Length::Fill),
             close_button(ctx, Some(input(ShopInput::Details(None)))),
         ],
-        container(preview(ctx, product, true))
+        container(preview(ctx, product, Slot::Details))
             .width(Length::Fill)
             .height(240)
             .center(Length::Fill)
@@ -611,7 +733,7 @@ fn details_view<'a>(
     .spacing(12)
     .padding(20);
     if !product.summary.is_empty() {
-        part = part.push(text(product.summary.clone()).size(14).color(theme.text));
+        part = part.push(paragraph(product.summary.clone(), 14, theme.text));
     }
     if product.kind == ShopKind::Bundle && !product.items.is_empty() {
         let names: Vec<&str> = product
@@ -619,23 +741,15 @@ fn details_view<'a>(
             .iter()
             .map(|item| item.name.as_str())
             .collect();
-        part = part.push(
-            text(t(format!("Includes: {}", names.join(", "))))
-                .size(14)
-                .color(theme.secondary),
-        );
+        part = part.push(paragraph(
+            t(format!("Includes: {}", names.join(", "))),
+            14,
+            theme.secondary,
+        ));
     }
     // The prices: this account's, and Nitro's or Orbs' where they differ.
     let mut prices = column![].spacing(4);
-    let line = |label: &'a str, value: String| {
-        row![
-            text(label)
-                .size(14)
-                .color(theme.secondary)
-                .width(Length::Fill),
-            text(value).size(14).font(SEMIBOLD).color(theme.text),
-        ]
-    };
+    let line = |label: &'a str, value: String| total_line(ctx, label, value, false);
     if let Some(price) = &product.standard.money {
         prices = prices.push(line(
             tr("Price"),
@@ -717,7 +831,7 @@ fn details_view<'a>(
         );
     }
     if let Some(why) = &shop.use_error {
-        part = part.push(text(why.clone()).size(14).color(theme.danger));
+        part = part.push(paragraph(why.clone(), 14, theme.danger));
     }
     scroll_view(part)
         .height(Length::Shrink)
@@ -741,57 +855,63 @@ fn checkout_view<'a>(
     } else {
         tr("Checkout")
     };
-    let label = |words: &'a str| text(words).size(12).font(BOLD).color(theme.secondary);
+    let label = |words: &'a str| {
+        text(words)
+            .size(12)
+            .font(BOLD)
+            .color(theme.secondary)
+            .wrapping(text::Wrapping::WordOrGlyph)
+    };
+    // The product's name wraps beside its picture, which keeps its room.
     let mut part = column![
         row![
             text(title)
                 .size(20)
                 .font(BOLD)
                 .color(theme.text)
+                .wrapping(text::Wrapping::WordOrGlyph)
                 .width(Length::Fill),
             close_button(ctx, (!sending).then(|| input(ShopInput::CloseCheckout))),
-        ],
+        ]
+        .spacing(8),
         row![
-            container(preview(ctx, product, false))
-                .width(96)
-                .height(96)
-                .center(Length::Fill)
-                .clip(true),
+            preview(ctx, product, Slot::Checkout),
             column![
                 text(product.name.clone())
                     .size(16)
                     .font(SEMIBOLD)
-                    .color(theme.text),
-                text(kind_words(product.kind)).size(12).color(theme.muted),
+                    .color(theme.text)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+                elide(kind_words(product.kind)).size(12).color(theme.muted),
             ]
-            .spacing(2),
+            .spacing(2)
+            .width(Length::Fill),
         ]
         .spacing(12)
         .align_y(Alignment::Center),
     ]
     .spacing(14)
-    .padding(20);
+    .padding(20)
+    .width(Length::Fill);
     if let CheckoutStage::Done { gift_code } = &checkout.stage {
         part = part.push(
             text(tr("Purchase Complete!"))
                 .size(16)
                 .font(SEMIBOLD)
-                .color(theme.text),
+                .color(theme.text)
+                .wrapping(text::Wrapping::WordOrGlyph),
         );
         if let Some(code) = gift_code {
             let link = format!("{GIFT_LINK}{code}");
             part = part
-                .push(
-                    text(tr("Send this link to your friend: it's their gift."))
-                        .size(14)
-                        .color(theme.secondary),
-                )
+                .push(paragraph(
+                    tr("Send this link to your friend: it's their gift."),
+                    14,
+                    theme.secondary,
+                ))
                 .push(
                     row![
-                        text(link.clone())
-                            .size(14)
-                            .color(theme.text)
-                            .width(Length::Fill),
+                        paragraph(link.clone(), 14, theme.text),
                         controls::action(
                             theme,
                             tr("Copy"),
@@ -803,22 +923,28 @@ fn checkout_view<'a>(
                     .align_y(Alignment::Center),
                 );
         }
-        let mut buttons = row![Space::new().width(Length::Fill)].spacing(8);
+        let mut buttons = Vec::new();
         if !checkout.gift {
-            buttons = buttons.push(controls::action(
-                theme,
-                tr("Use Now"),
-                Kind::Plain,
-                Some(input(ShopInput::Use(product.sku.clone()))),
-            ));
+            buttons.push(
+                controls::action(
+                    theme,
+                    tr("Use Now"),
+                    Kind::Plain,
+                    Some(input(ShopInput::Use(product.sku.clone()))),
+                )
+                .into(),
+            );
         }
-        buttons = buttons.push(controls::action(
-            theme,
-            tr("Close"),
-            Kind::Primary,
-            Some(input(ShopInput::CloseCheckout)),
-        ));
-        return part.push(buttons).into();
+        buttons.push(
+            controls::action(
+                theme,
+                tr("Close"),
+                Kind::Primary,
+                Some(input(ShopInput::CloseCheckout)),
+            )
+            .into(),
+        );
+        return scrolled(ctx, part.push(button_row(buttons)));
     }
     if checkout.gift {
         part = part.push(label(tr("SEND TO")));
@@ -845,7 +971,7 @@ fn checkout_view<'a>(
                     true,
                 ));
             } else {
-                lines = lines.push(text(tr("Not enough Orbs")).size(14).color(theme.danger));
+                lines = lines.push(paragraph(tr("Not enough Orbs"), 14, theme.danger));
             }
             part = part.push(lines);
         }
@@ -855,30 +981,19 @@ fn checkout_view<'a>(
             part = part.push(invoice(ctx, catalog, product, checkout));
         }
     }
-    // Discord's terms, as its checkout says them before its button.
-    let terms = match checkout.pay {
-        ShopPay::Money => tr(
-            "By clicking 'Buy', you agree to Discord's Paid Services Terms. Buying an item from the Shop means you're buying a limited license to use it on Discord. This purchase is non-refundable.",
-        ),
-        ShopPay::Orbs => tr(
-            "By clicking 'Claim with Orbs', you agree to Discord's Paid Services Terms. Claiming an item from the Shop means you're claiming a limited license to use it on Discord. Orbs redemptions are non-refundable.",
-        ),
-    };
-    part = part.push(text(terms).size(12).color(theme.muted));
+    part = part.push(paragraph(terms(checkout.pay), 12, theme.muted));
     match &checkout.stage {
         CheckoutStage::Sending => {
-            part = part.push(
-                text(tr("Waiting for Discord..."))
-                    .size(14)
-                    .color(theme.secondary),
-            );
+            part = part.push(paragraph(tr("Waiting for Discord..."), 14, theme.secondary));
         }
         CheckoutStage::Authenticate { .. } => {
             part = part.push(
                 column![
-                    text(tr("Your bank needs to confirm this payment. Finish it on Discord's page in your browser; BACKCORD doesn't charge again."))
-                        .size(14)
-                        .color(theme.text),
+                    paragraph(
+                        tr("Your bank needs to confirm this payment. Finish it on Discord's page in your browser; BACKCORD doesn't charge again."),
+                        14,
+                        theme.text,
+                    ),
                     controls::action(
                         theme,
                         tr("Open Discord's Page"),
@@ -890,47 +1005,100 @@ fn checkout_view<'a>(
             );
         }
         CheckoutStage::Failed { why, unsure } => {
-            part = part.push(text(why.clone()).size(14).color(theme.danger));
+            part = part.push(paragraph(why.clone(), 14, theme.danger));
             if *unsure {
-                part = part.push(
-                    text(tr("Discord didn't answer, so it may have gone through. Check your email or billing history before buying again: a new Buy here is this same purchase, which Discord charges once."))
-                        .size(14)
-                        .color(theme.secondary),
-                );
+                part = part.push(paragraph(
+                    tr("Discord didn't answer, so it may have gone through. Check your email or billing history before buying again: a new Buy here is this same purchase, which Discord charges once."),
+                    14,
+                    theme.secondary,
+                ));
             }
         }
         CheckoutStage::Review | CheckoutStage::Done { .. } => {}
     }
     let ready = checkout.ready(catalog, nitro);
-    let buy = match checkout.pay {
+    part = part.push(checkout_buttons(
+        ctx,
+        checkout.pay,
+        (!sending).then(|| input(ShopInput::CloseCheckout)),
+        ready.then(|| input(ShopInput::Buy)),
+    ));
+    scrolled(ctx, part)
+}
+
+/// Discord's terms, as its checkout says them before its button.
+pub(crate) fn terms(pay: ShopPay) -> &'static str {
+    match pay {
+        ShopPay::Money => tr(
+            "By clicking 'Buy', you agree to Discord's Paid Services Terms. Buying an item from the Shop means you're buying a limited license to use it on Discord. This purchase is non-refundable.",
+        ),
+        ShopPay::Orbs => tr(
+            "By clicking 'Claim with Orbs', you agree to Discord's Paid Services Terms. Claiming an item from the Shop means you're claiming a limited license to use it on Discord. Orbs redemptions are non-refundable.",
+        ),
+    }
+}
+
+/// The checkout's Cancel and Buy (or Claim with Orbs), at its end; one
+/// under the other where they don't fit side by side.
+pub(crate) fn checkout_buttons<'a>(
+    ctx: Ctx<'a>,
+    pay: ShopPay,
+    cancel: Option<Message>,
+    buy: Option<Message>,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let label = match pay {
         ShopPay::Money => tr("Buy"),
         ShopPay::Orbs => tr("Claim with Orbs"),
     };
-    part = part.push(
-        row![
-            Space::new().width(Length::Fill),
-            controls::action(
-                theme,
-                tr("Cancel"),
-                Kind::Ghost,
-                (!sending).then(|| input(ShopInput::CloseCheckout)),
-            ),
-            controls::action(
-                theme,
-                buy,
-                Kind::Primary,
-                ready.then(|| input(ShopInput::Buy))
-            ),
-        ]
-        .spacing(8),
-    );
-    scroll_view(part)
-        .height(Length::Shrink)
-        .style(scrollbar(theme))
+    button_row(vec![
+        controls::action(theme, tr("Cancel"), Kind::Ghost, cancel).into(),
+        controls::action(theme, label, Kind::Primary, buy).into(),
+    ])
+}
+
+/// A dialog's buttons at its right, wrapping onto another line rather
+/// than past its edge.
+pub(crate) fn button_row(buttons: Vec<Element<'_, Message>>) -> Element<'_, Message> {
+    container(
+        iced::widget::Row::with_children(buttons)
+            .spacing(8)
+            .wrap()
+            .vertical_spacing(8)
+            .align_x(Alignment::End),
+    )
+    .width(Length::Fill)
+    .align_right(Length::Fill)
+    .into()
+}
+
+/// Words that wrap to the room they have, a long word (an address, a link)
+/// broken where it must be.
+pub(crate) fn paragraph<'a>(
+    words: impl text::IntoFragment<'a>,
+    size: u32,
+    color: iced::Color,
+) -> Element<'a, Message> {
+    text(words)
+        .size(size)
+        .color(color)
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .width(Length::Fill)
         .into()
 }
 
-fn total_line<'a>(
+/// A dialog's parts, scrolling when they're taller than the window leaves
+/// them.
+fn scrolled<'a>(ctx: Ctx<'a>, part: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
+    scroll_view(part)
+        .height(Length::Shrink)
+        .style(scrollbar(ctx.look.theme))
+        .into()
+}
+
+/// A line of a price: what it is, cut with "…" where the room runs out, and
+/// the amount, which is never cut.
+pub(crate) fn total_line<'a>(
     ctx: Ctx<'a>,
     label: &'a str,
     value: String,
@@ -938,16 +1106,21 @@ fn total_line<'a>(
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     row![
-        text(label)
-            .size(14)
-            .font(if strong { SEMIBOLD } else { MEDIUM })
-            .color(if strong { theme.text } else { theme.secondary })
-            .width(Length::Fill),
+        container(
+            elide(label)
+                .size(14)
+                .font(if strong { SEMIBOLD } else { MEDIUM })
+                .color(if strong { theme.text } else { theme.secondary })
+        )
+        .width(Length::Fill),
         text(value)
             .size(14)
             .font(if strong { BOLD } else { SEMIBOLD })
-            .color(theme.text),
+            .color(theme.text)
+            .wrapping(text::Wrapping::None),
     ]
+    .spacing(12)
+    .align_y(Alignment::Center)
     .into()
 }
 
@@ -962,11 +1135,11 @@ fn methods<'a>(
     let sending = checkout.stage == CheckoutStage::Sending;
     let mut list = column![].spacing(6);
     if catalog.sources.is_empty() {
-        list = list.push(
-            text(tr("You have no saved payment method."))
-                .size(14)
-                .color(theme.muted),
-        );
+        list = list.push(paragraph(
+            tr("You have no saved payment method."),
+            14,
+            theme.muted,
+        ));
     }
     for method in &catalog.sources {
         let chosen = checkout.source.as_deref() == Some(method.id.as_str());
@@ -981,11 +1154,15 @@ fn methods<'a>(
                 row![
                     ctx.look
                         .glyph(dot, 16, if chosen { theme.accent } else { theme.muted }),
-                    text(words).size(14).color(if method.invalid {
-                        theme.muted
-                    } else {
-                        theme.text
-                    }),
+                    paragraph(
+                        words,
+                        14,
+                        if method.invalid {
+                            theme.muted
+                        } else {
+                            theme.text
+                        }
+                    ),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -1040,7 +1217,7 @@ fn invoice<'a>(
         return Space::new().into();
     }
     if let Some(why) = &checkout.invoice.error {
-        return text(why.clone()).size(14).color(theme.danger).into();
+        return paragraph(why.clone(), 14, theme.danger);
     }
     let Some(invoice) = checkout
         .invoice
@@ -1048,10 +1225,7 @@ fn invoice<'a>(
         .as_ref()
         .filter(|_| !checkout.invoice.loading)
     else {
-        return text(tr("Getting the price..."))
-            .size(14)
-            .color(theme.muted)
-            .into();
+        return paragraph(tr("Getting the price..."), 14, theme.muted);
     };
     // The exponent of the currency charged, from the product's prices.
     let exponent = std::iter::once(&product.standard)
@@ -1109,7 +1283,7 @@ fn friends<'a>(ctx: Ctx<'a>, checkout: &'a Checkout) -> Element<'a, Message> {
             button(
                 row![
                     ctx.avatar(friend.avatar.as_deref(), &friend.name, 24.0, 12.0, 1.0),
-                    text(friend.name.clone()).size(14).color(theme.text),
+                    elide(friend.name.as_str()).size(14).color(theme.text),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -1130,17 +1304,16 @@ fn friends<'a>(ctx: Ctx<'a>, checkout: &'a Checkout) -> Element<'a, Message> {
         );
     }
     if ctx.state.friends.is_empty() {
-        list = list.push(text(tr("No friends yet")).size(14).color(theme.muted));
+        list = list.push(paragraph(tr("No friends yet"), 14, theme.muted));
     }
     let said: Option<Element<'a, Message>> = match (&checkout.gift_to, &checkout.gift_valid) {
-        (Some(_), None) => Some(text(tr("Checking...")).size(12).color(theme.muted).into()),
-        (Some(_), Some(Ok(false))) => Some(
-            text(tr("They can't receive this gift."))
-                .size(12)
-                .color(theme.danger)
-                .into(),
-        ),
-        (Some(_), Some(Err(why))) => Some(text(why.clone()).size(12).color(theme.danger).into()),
+        (Some(_), None) => Some(paragraph(tr("Checking..."), 12, theme.muted)),
+        (Some(_), Some(Ok(false))) => Some(paragraph(
+            tr("They can't receive this gift."),
+            12,
+            theme.danger,
+        )),
+        (Some(_), Some(Err(why))) => Some(paragraph(why.clone(), 12, theme.danger)),
         _ => None,
     };
     let ground = theme.sunken;
