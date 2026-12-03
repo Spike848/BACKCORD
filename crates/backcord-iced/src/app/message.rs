@@ -178,6 +178,8 @@ pub enum Message {
     Icon(crate::icon_viewer::Event),
     /// A rail folder's name and colour (`folder_colour.rs`).
     FolderColour(crate::folder_colour::Event),
+    /// Message Logger's log (`message_log.rs`).
+    Logger(crate::message_log::Event),
     /// Keyboard Combos opens, or closes (`shortcuts.rs`).
     Combos(bool),
     /// Modify Attachment, for a file waiting to go (`modify_attachment.rs`).

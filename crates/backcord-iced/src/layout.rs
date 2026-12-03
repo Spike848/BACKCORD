@@ -420,6 +420,18 @@ pub struct Prefs {
     pub split_long_messages: Option<bool>,
     /// Message Logger keeps one's own messages too.
     pub message_logger_own: Option<bool>,
+    /// Message Logger's log: kept after a restart, deleted messages' files
+    /// kept (both on unless turned off) in so many MB, bots and the people,
+    /// channels and servers written by id left out, and ghost pings told
+    /// of (on unless turned off).
+    pub message_log_keep: Option<bool>,
+    pub message_log_files: Option<bool>,
+    pub message_log_space: Option<u64>,
+    pub message_log_ignore_bots: Option<bool>,
+    pub message_log_users: Option<String>,
+    pub message_log_channels: Option<String>,
+    pub message_log_servers: Option<String>,
+    pub ghost_ping_alert: Option<bool>,
     /// Emulate Platforms: where people are online shows beside their names
     /// (on unless turned off); the platform this account says it is, one
     /// past its index in `Emulated::ALL` (none unless chosen), and how much

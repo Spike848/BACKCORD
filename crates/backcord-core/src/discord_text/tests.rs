@@ -2483,6 +2483,130 @@ fn message_logger_keeps_deleted_messages_and_what_edited_ones_said() {
     assert!(!open.shown.messages.contains_key(&5));
 }
 
+#[test]
+fn message_logger_leaves_out_the_bots_people_and_places_settings_name() {
+    use crate::message_log::{Settings, test_settings};
+    crate::extras::test_message_logger(true);
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    let bot = Message {
+        bot: true,
+        ..message("7", None)
+    };
+    open.loaded(
+        Load::Latest,
+        shown(vec![message("3", None), message("5", None), bot]),
+    );
+    let deleted = |open: &mut OpenChannel, id: &str| {
+        open.live(&Live::Deleted {
+            channel: "11".into(),
+            id: id.into(),
+        });
+        open.shown
+            .messages
+            .get(&id.parse().unwrap())
+            .map(|kept| kept.deleted)
+    };
+    // Bots ignored, a bot's deleted message goes as in Discord.
+    test_settings(Settings {
+        ignore_bots: true,
+        ..Settings::START
+    });
+    assert_eq!(deleted(&mut open, "7"), None);
+    // So does one in a server left out, and its edits keep no history.
+    test_settings(Settings {
+        servers: vec!["10".into()],
+        ..Settings::START
+    });
+    open.live(&Live::Updated(Message {
+        content: "edited".into(),
+        ..message("5", None)
+    }));
+    assert!(open.shown.messages[&5].history.is_empty());
+    assert_eq!(deleted(&mut open, "5"), None);
+    // Someone else left out leaves this author's kept.
+    test_settings(Settings {
+        users: vec!["2".into()],
+        ..Settings::START
+    });
+    assert_eq!(deleted(&mut open, "3"), Some(true));
+    test_settings(Settings::START);
+    crate::extras::test_message_logger(false);
+}
+
+/// Bob mentions Alice with a picture and deletes it at once: Message
+/// Logger logs it as a ghost ping, with its picture's file, which Discord's
+/// CDN still serves, and Alice is told.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn message_logger_logs_a_ghost_ping_and_tells_of_it() {
+    crate::extras::test_message_logger(true);
+    let discord = fake_discord().await;
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
+    let mut channels = Channels::default();
+    let mut live = discord.live();
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let server = backcord_discord::client::test_server().unwrap();
+    let address = server.trim_start_matches("http://").trim_end_matches('/');
+    let mut control = tokio::net::TcpStream::connect(address).await.unwrap();
+    control
+        .write_all(
+            format!(
+                "POST /_control/ghost-ping HTTP/1.1\r\nHost: {address}\r\n\
+                 Content-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut answer = String::new();
+    control.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.contains("ghost pinged"), "{answer}");
+    let deleted = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let event = live.recv().await;
+            let gone = match &event {
+                Ok(Live::Deleted { id, .. }) => Some(id.clone()),
+                _ => None,
+            };
+            super::commands::live(event, &discord, &mut channels, &done, &events);
+            if let Some(gone) = gone {
+                return gone;
+            }
+        }
+    })
+    .await
+    .expect("Bob's message is deleted");
+    // After the mention's own notification.
+    let told = std::iter::from_fn(|| received.try_recv().ok())
+        .find_map(|event| match event {
+            Event::Notify(told) if told.english_body => Some(told),
+            _ => None,
+        })
+        .expect("the ghost ping is told of");
+    assert_eq!(told.room, discord::room_id(FAKE_GUILD, FAKE_GENERAL));
+    assert!(told.mention && told.english_body);
+    assert!(told.body.starts_with("Ghost ping: "), "{}", told.body);
+    assert!(told.body.ends_with("look at this"), "{}", told.body);
+    let entry = crate::message_log::entries()
+        .into_iter()
+        .rfind(|entry| entry.id == deleted)
+        .expect("logged");
+    assert_eq!(entry.kind, crate::message_log::Kind::Deleted);
+    assert!(entry.ghost_ping);
+    assert_eq!(entry.place, "#general");
+    assert_eq!(entry.guild.as_deref(), Some(FAKE_GUILD));
+    assert_eq!(entry.files.len(), 1);
+    assert_eq!(entry.files[0].name, "proof.png");
+    // The file the log downloads to keep is still there to download.
+    let picture = discord
+        .download_now(&entry.files[0].url, 1 << 20)
+        .await
+        .unwrap();
+    assert!(picture.starts_with(b"\x89PNG"));
+    crate::extras::test_message_logger(false);
+}
+
 /// Mod View on Carol and Bob: the member search for each id says how
 /// they joined, and the server's search finds what each wrote there.
 #[tokio::test(flavor = "multi_thread")]

@@ -57,6 +57,7 @@ mod gifs;
 mod interactions;
 mod inventory;
 mod linked;
+mod logger;
 mod membership;
 mod open_channel;
 mod overwrites;

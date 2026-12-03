@@ -780,6 +780,11 @@ pub fn live(
         Ok(None) => return,
         Err(missed) => Err(missed),
     };
+    // Message Logger and ghost pings see a message before the channels
+    // change it.
+    if let Ok(event) = &event {
+        super::logger::observe(event, discord, channels, events);
+    }
     if let Ok(Live::ActivityFeedStale { refresh_after_ms }) = &event {
         let wait = discord.activity_feed_stale_wait(*refresh_after_ms);
         let events = events.clone();

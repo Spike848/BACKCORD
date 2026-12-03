@@ -104,7 +104,9 @@
 // Alice has a DM with Bob, whose last two messages she hasn't read, and a
 // group DM, "Weekend plans", with Bob and Carol. POST /_control/dm makes Dave
 // write to her, opening a DM with her the first time, and POST
-// /_control/mention makes Bob mention her in #general. #general has a topic
+// /_control/mention makes Bob mention her in #general; POST
+// /_control/ghost-ping makes him mention her there with a picture, then
+// delete it at once. #general has a topic
 // that mentions Bob, links #general and a page; POST /_control/topic sets
 // it to the body, or with none takes it away, and CHANNEL_UPDATE says so. Erin, who shares no
 // server with her, sent a message request, and Frank one Discord marked as
@@ -13053,6 +13055,18 @@ const server = Bun.serve<SocketData>({
       const message = post(GENERAL, users.bob, `<@${users.alice.id}> are you in for co-op tonight?`, Date.now());
       dispatch("MESSAGE_CREATE", dispatched(message, origin));
       return new Response("Bob mentioned Alice\n");
+    }
+    if (req.method === "POST" && path === "/_control/ghost-ping") {
+      const now = Date.now();
+      const draw = (w: number, h: number) => png(w, h, () => [200, 60, 60, 255]);
+      const file = addFile({ id: snowflake(now, 20), channel: GENERAL, filename: "proof.png", contentType: "image/png", data: draw(64, 64), width: 64, height: 64, draw });
+      const message = post(GENERAL, users.bob, `<@${ALICE}> look at this`, now, { files: [file] });
+      dispatch("MESSAGE_CREATE", dispatched(message, origin));
+      const list = messages.get(GENERAL)!;
+      list.splice(list.indexOf(message), 1);
+      byId.delete(message.id);
+      dispatch("MESSAGE_DELETE", { id: message.id, channel_id: GENERAL, ...guildOf(GENERAL) });
+      return new Response("Bob ghost pinged Alice\n");
     }
     if (req.method === "POST" && path === "/_control/mentions") {
       const now = Date.now();

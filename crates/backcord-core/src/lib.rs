@@ -75,6 +75,8 @@ mod matrix_video;
 #[cfg(feature = "matrix")]
 mod matrix_voice;
 pub mod mention;
+#[cfg(feature = "discord")]
+pub mod message_log;
 pub mod meter;
 pub mod mic_gain;
 pub mod network;

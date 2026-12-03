@@ -558,6 +558,7 @@ mod header;
 mod link_dialogs;
 mod media;
 mod menus;
+mod message_log;
 mod mod_view;
 mod navigation;
 mod people;

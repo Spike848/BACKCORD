@@ -47,6 +47,8 @@ pub enum Layer {
     Report,
     /// A rail folder's name and colour.
     FolderColour,
+    /// Message Logger's log, over Settings it opens from.
+    MessageLog,
     /// Keyboard Combos.
     Combos,
     /// Modify Attachment, for a file waiting to go.
@@ -104,7 +106,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 57] = [
+const LAYERS: [Layer; 58] = [
     Layer::CustomReminder,
     Layer::Inbox,
     Layer::Mfa,
@@ -122,6 +124,7 @@ const LAYERS: [Layer; 57] = [
     Layer::ChatExport,
     Layer::Report,
     Layer::FolderColour,
+    Layer::MessageLog,
     Layer::Combos,
     Layer::ModifyAttachment,
     Layer::SearchFilters,
@@ -235,6 +238,7 @@ impl Layer {
                 | Layer::ChatExport
                 | Layer::Report
                 | Layer::FolderColour
+                | Layer::MessageLog
                 | Layer::Combos
                 | Layer::ModifyAttachment
                 | Layer::SearchFilters
@@ -337,6 +341,7 @@ impl Layer {
                 | Layer::ChatExport
                 | Layer::Report
                 | Layer::FolderColour
+                | Layer::MessageLog
                 | Layer::ModifyAttachment
                 | Layer::LinkDialog
                 | Layer::SearchFilters
@@ -371,6 +376,7 @@ impl App {
             Layer::ChatExport => state.chat_export.is_some(),
             Layer::Report => state.report.is_some(),
             Layer::FolderColour => self.folder_colour.is_some(),
+            Layer::MessageLog => self.message_log.is_some(),
             Layer::Combos => self.combos,
             Layer::ModifyAttachment => self.modify_attachment.is_some(),
             Layer::StatusEditor => state.status_editor.is_some(),
@@ -717,6 +723,7 @@ impl App {
                 self.folder_colour = None;
                 Task::none()
             }
+            Layer::MessageLog => crate::message_log::update(self, crate::message_log::Event::Close),
             Layer::Combos => {
                 self.combos = false;
                 Task::none()
