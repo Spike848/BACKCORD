@@ -11,21 +11,16 @@ use backcord_discord::{
 };
 use image::{ImageFormat, imageops::FilterType};
 
-use super::{
-    commands::NOT_DISCORD,
-    own_profile::{picture, read_shaped},
-    *,
-};
+use super::{commands::NOT_DISCORD, own_profile::picture, *};
 use crate::chat::{
     EmojiAction, PickedPicture, Picture, Pixels, RoleMember, ServerEmoji, ServerPreview,
     ServerSound, ServerSticker, SoundsAction, StickerAction, StickerForm, TagServer,
     TagServerAnswer, file_size,
 };
+use crate::emoji_studio::{self, EmojiSource, Framing};
 
 /// An emoji as Discord's client sends one: square, at most 128 pixels, and
 /// under 256 KB; its preview at the size the upload dialog shows it.
-const EMOJI: (u32, u32) = (128, 128);
-const EMOJI_PREVIEW: (u32, u32) = (64, 64);
 const EMOJI_LIMIT: usize = 256 * 1024;
 /// A sticker: within 320 pixels and under 512 KB, with a preview at the
 /// size Discord's upload dialog shows it.
@@ -158,7 +153,12 @@ async fn tag_server(discord: &Discord, guild: &str) -> TagServerAnswer {
 async fn emoji(discord: &Discord, guild: &str, action: EmojiAction) -> Result<(), String> {
     let result = match action {
         EmojiAction::Reload => return Ok(()),
-        EmojiAction::Upload { name, picture: new } => {
+        EmojiAction::Upload {
+            name,
+            picture: new,
+            framing,
+        } => {
+            let new = emoji_file(new, framing).await?;
             let image = picture(&Some(new));
             let image = image.as_str().unwrap_or_default();
             discord
@@ -292,14 +292,94 @@ fn too_big_emoji() -> String {
     )
 }
 
-/// The picture at `path` as a new emoji: its middle, square, at most 128
-/// pixels; a GIF goes as it is, so it stays animated.
+/// The picture at `path` as a new emoji, for Emoji Studio: its middle,
+/// square, 128 pixels, as the dialog first shows it, with the picture kept
+/// for the cropping, zooming and turning. A moving picture (GIF, animated
+/// PNG or WebP) keeps its file, whose frames are cut as it's sent.
 pub(super) fn read_emoji(path: &Path) -> Result<PickedPicture, String> {
-    let picked = read_shaped(path, EMOJI, EMOJI_PREVIEW, "an emoji")?;
-    if picked.data.len() > EMOJI_LIMIT {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let unreadable = || format!("BACKCORD could not read {name}.");
+    let size = std::fs::metadata(path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .ok_or_else(unreadable)?
+        .len();
+    if size > backcord_discord::profile::PICTURE_LIMIT {
+        return Err(format!(
+            "{name} is {}; an emoji can be up to {}.",
+            file_size(size),
+            file_size(backcord_discord::profile::PICTURE_LIMIT)
+        ));
+    }
+    let data = std::fs::read(path).map_err(|_| unreadable())?;
+    let not_a_picture = || "Please select a different image, this one is not valid.".to_owned();
+    let format = image::guess_format(&data)
+        .ok()
+        .filter(|format| {
+            matches!(
+                format,
+                ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP
+            )
+        })
+        .ok_or_else(not_a_picture)?;
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&data), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let decoded = reader.decode().map_err(|error| {
+        tracing::info!(%error, "could not decode an emoji");
+        not_a_picture()
+    })?;
+    let work = emoji_studio::working_copy(&decoded);
+    drop(decoded);
+    let moving =
+        emoji_studio::moves(&data, format).then(|| (Arc::<[u8]>::from(data.as_slice()), format));
+    let source = EmojiSource::new(work, moving);
+    let first = source.cut(&Framing::default());
+    let (mime, file): (&'static str, Arc<[u8]>) = match &source.file {
+        Some(file) => ("image/gif", file.clone()),
+        None => ("image/png", emoji_studio::png(&first)?.into()),
+    };
+    let preview = Arc::new(Picture {
+        width: first.width(),
+        height: first.height(),
+        rgba: Pixels::new(first.width(), first.height(), first.into_raw()),
+        animation: None,
+    });
+    Ok(PickedPicture {
+        mime,
+        data: file,
+        preview,
+        studio: Some(Arc::new(source)),
+    })
+}
+
+/// A new emoji's file as Discord takes it, once its dialog is done: a moving
+/// picture is cut frame by frame into a GIF (on a thread of its own), and
+/// one over the limit is refused.
+async fn emoji_file(picture: PickedPicture, framing: Framing) -> Result<PickedPicture, String> {
+    let picture = match picture.studio.clone().filter(|source| source.animated()) {
+        Some(source) => {
+            let gif = tokio::task::spawn_blocking(move || source.render_animated(&framing))
+                .await
+                .map_err(|_| "Failed to crop the animated image. Please try again.".to_owned())??;
+            PickedPicture {
+                mime: "image/gif",
+                data: gif.into(),
+                ..picture
+            }
+        }
+        None => picture,
+    };
+    if picture.data.len() > EMOJI_LIMIT {
         return Err(too_big_emoji());
     }
-    Ok(picked)
+    Ok(picture)
 }
 
 /// The file at `path` as a new sticker, as Discord's client prepares one:
@@ -370,6 +450,7 @@ pub(super) fn read_sticker(path: &Path) -> Result<PickedPicture, String> {
             mime,
             data: data.into(),
             preview,
+            studio: None,
         });
     }
     drop(data);
@@ -387,6 +468,7 @@ pub(super) fn read_sticker(path: &Path) -> Result<PickedPicture, String> {
         mime: "image/png",
         data: data.into(),
         preview,
+        studio: None,
     })
 }
 

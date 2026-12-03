@@ -653,6 +653,7 @@ pub(super) fn read_shaped(
             mime: "image/gif",
             data: data.into(),
             preview,
+            studio: None,
         });
     }
     drop(data);
@@ -674,6 +675,7 @@ pub(super) fn read_shaped(
         mime,
         data: file.into_inner().into(),
         preview,
+        studio: None,
     })
 }
 
@@ -840,6 +842,7 @@ mod tests {
             mime: "image/png",
             data: Arc::from(&b"png"[..]),
             preview: Arc::default(),
+            studio: None,
         };
         let change = ProfileChange {
             name: Some(String::new()),

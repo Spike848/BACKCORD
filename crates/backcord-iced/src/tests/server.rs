@@ -1495,3 +1495,79 @@ fn integrations_list_followed_channels_and_apps_as_discords_do() {
     });
     assert!(shows(&app, "Remove Status Bot"));
 }
+
+#[test]
+fn emoji_studio_frames_the_picture_before_it_uploads() {
+    use backcord_core::{
+        application::{Action, EmojiInput},
+        chat::{GuildSettings, PickedPicture, ServerPicture},
+        emoji_studio::EmojiSource,
+    };
+
+    let (mut app, _folder) = discord_server(permission::CREATE_GUILD_EXPRESSIONS, |_, _| {});
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Emoji").expect("Emoji");
+    });
+    load(
+        &mut app,
+        SettingsSection::Emoji,
+        ServerSettingsPage::Emoji {
+            emojis: vec![],
+            settings: GuildSettings::default(),
+        },
+    );
+    let path = std::path::PathBuf::from("/tmp/banner.png");
+    app.client.dispatch(Action::PickServerPicture {
+        kind: ServerPicture::Emoji,
+        path: path.clone(),
+    });
+    // A wide picture: Emoji Studio can zoom out to all of it.
+    let work = image::RgbaImage::from_fn(200, 100, |x, _| {
+        if x < 100 {
+            image::Rgba([255, 0, 0, 255])
+        } else {
+            image::Rgba([0, 0, 255, 255])
+        }
+    });
+    app.client.apply(Event::ServerPicture {
+        kind: ServerPicture::Emoji,
+        path,
+        result: Ok(PickedPicture {
+            mime: "image/png",
+            data: Arc::from(&b"png"[..]),
+            preview: Arc::default(),
+            studio: Some(Arc::new(EmojiSource::new(work, None))),
+        }),
+    });
+    let _ = app.sync();
+    for words in [
+        "Zoom out",
+        "Zoom in",
+        "Rotate",
+        "Flip",
+        "Emoji preview when rendered large",
+        "Emoji Preview when used as a reaction",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    let framing = |app: &App| match page(app) {
+        SettingsPage::Emoji(page) => page.upload.as_ref().expect("the dialog").framing,
+        _ => panic!("not Emoji"),
+    };
+    interact(&mut app, |ui| {
+        ui.click("Rotate").expect("Rotate");
+    });
+    assert_eq!(framing(&app).turns, 1);
+    interact(&mut app, |ui| {
+        ui.click("Flip").expect("Flip");
+    });
+    assert!(framing(&app).flip);
+    interact(&mut app, |ui| {
+        ui.click("Zoom in").expect("Zoom in");
+    });
+    assert_eq!(framing(&app).zoom, 1.25);
+    let _ = app.update(Message::ServerSettings(
+        crate::server_settings::Event::Emoji(EmojiInput::Pan(100, 0)),
+    ));
+}

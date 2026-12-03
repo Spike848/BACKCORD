@@ -258,6 +258,7 @@ fn an_icon_is_read_then_saved_and_an_animated_one_takes_level_1() {
         mime,
         data: Arc::from(&b"picture"[..]),
         preview: Arc::new(chat::Picture::default()),
+        studio: None,
     };
     let read = |app: &mut Application, mime| {
         let effects = app.dispatch(Action::PickServerPicture {
@@ -451,6 +452,7 @@ fn boost_perks_unlock_each_picture_at_its_level() {
         mime,
         data: Arc::from(&b"picture"[..]),
         preview: Arc::new(chat::Picture::default()),
+        studio: None,
     };
     app.apply(Event::ServerPicture {
         kind: ServerPicture::Splash,

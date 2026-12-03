@@ -100,8 +100,12 @@ dialog over the page, then the settings.
   pointer or while it has the keys, the name going to Discord on Enter, a
   click beside it, once another row's is written, or as another page,
   Upload, Delete or closing the settings is chosen), who uploaded it, and
-  Delete under the pointer. Upload Emoji's dialog shows the picture at
-  chat's three sizes over the name, its field taking the keys.
+  Delete under the pointer. Upload Emoji's dialog is Emoji Studio: the picture in a 192 px
+  square that a drag moves (`widgets::Pan`), Zoom out, a slider and Zoom in,
+  Rotate and Flip, then the emoji at chat's large and reaction sizes over
+  the name, its field taking the keys. What it holds is the core's
+  `EmojiUpload` (the `Framing` and the picture's source, see
+  [Discord server settings](../discord/server-settings.md#emoji)).
 - Stickers: Discord's four cards (Free Slots, then Levels 1 to 3, a lock
   and the boosts it takes on one the server hasn't reached) with their
   tiles wrapping 140 px apiece, Edit and Delete in a tile's corner under

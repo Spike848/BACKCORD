@@ -63,6 +63,7 @@ fn picked(mime: &'static str) -> PickedPicture {
         mime,
         data: Arc::from(&b"picture"[..]),
         preview: Arc::new(chat::Picture::default()),
+        studio: None,
     }
 }
 
@@ -218,7 +219,7 @@ fn an_emoji_is_uploaded_from_a_file_and_named_after_it() {
     // Spaces become `_` as they're typed; the rest goes on Finish.
     app.dispatch(Action::Emoji(EmojiInput::Name("party parrot!".into())));
     assert_eq!(emojis(&app).upload.as_ref().unwrap().name, "party_parrot!");
-    let Some(EmojiAction::Upload { name, picture }) =
+    let Some(EmojiAction::Upload { name, picture, .. }) =
         emoji_asked(app.dispatch(Action::Emoji(EmojiInput::Finish)))
     else {
         panic!("no upload");
@@ -246,6 +247,70 @@ fn an_emoji_is_uploaded_from_a_file_and_named_after_it() {
     let page = emojis(&app);
     assert!(page.upload.is_none());
     assert_eq!(page.count(true), 1);
+}
+
+#[test]
+fn emoji_studio_zooms_drags_and_turns_before_the_upload_sends_the_square() {
+    use crate::emoji_studio::EmojiSource;
+    let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);
+    open(
+        &mut app,
+        SettingsSection::Emoji,
+        ServerSettingsPage::Emoji {
+            emojis: vec![],
+            settings: settings(0, &[]),
+        },
+    );
+    app.dispatch(Action::PickServerPicture {
+        kind: ServerPicture::Emoji,
+        path: "/tmp/banner.png".into(),
+    });
+    // A wide picture, red on its left half and blue on its right.
+    let work = image::RgbaImage::from_fn(200, 100, |x, _| {
+        if x < 100 {
+            image::Rgba([255, 0, 0, 255])
+        } else {
+            image::Rgba([0, 0, 255, 255])
+        }
+    });
+    let mut first = picked("image/png");
+    first.studio = Some(Arc::new(EmojiSource::new(work, None)));
+    app.apply(Event::ServerPicture {
+        kind: ServerPicture::Emoji,
+        path: "/tmp/banner.png".into(),
+        result: Ok(first),
+    });
+    let upload = |app: &Application| emojis(app).upload.as_ref().unwrap().clone();
+    assert_eq!(upload(&app).framing.zoom, 1.0);
+    // Zooming in, dragging the picture and turning it change the framing.
+    app.dispatch(Action::Emoji(EmojiInput::Zoom(2000)));
+    assert_eq!(upload(&app).framing.zoom, 2.0);
+    app.dispatch(Action::Emoji(EmojiInput::Pan(500, 0)));
+    assert!(upload(&app).framing.x < 0.5, "{:?}", upload(&app).framing);
+    app.dispatch(Action::Emoji(EmojiInput::Rotate));
+    assert_eq!(upload(&app).framing.turns, 1);
+    app.dispatch(Action::Emoji(EmojiInput::Flip));
+    assert!(upload(&app).framing.flip);
+    // Past the ends, the zoom stays within them.
+    app.dispatch(Action::Emoji(EmojiInput::ZoomBy(9000)));
+    assert_eq!(upload(&app).framing.zoom, crate::emoji_studio::MAX_ZOOM);
+    app.dispatch(Action::Emoji(EmojiInput::Zoom(1)));
+    assert_eq!(upload(&app).framing.zoom, 0.5);
+    assert_eq!(upload(&app).zoom_percent(), 0);
+    // What's sent is the square as shown, a PNG of 128 by 128.
+    let Some(EmojiAction::Upload {
+        picture, framing, ..
+    }) = emoji_asked(app.dispatch(Action::Emoji(EmojiInput::Finish)))
+    else {
+        panic!("no upload");
+    };
+    assert_eq!(picture.mime, "image/png");
+    let sent = image::load_from_memory(&picture.data).unwrap();
+    assert_eq!((sent.width(), sent.height()), (128, 128));
+    assert_eq!(framing.turns, 1);
+    // Once sent, the dialog keeps its picture as it was.
+    app.dispatch(Action::Emoji(EmojiInput::Rotate));
+    assert_eq!(upload(&app).framing.turns, 1);
 }
 
 #[test]

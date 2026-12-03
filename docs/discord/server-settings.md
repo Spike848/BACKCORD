@@ -280,13 +280,25 @@ answers, and the list Discord then gives is taken once no other answer is
 still to come. A name keeps only letters, digits and `_`, at most 32, and
 at least 2, padded with `_`, as Discord's client makes it.
 
-Upload Emoji chooses a file, as Discord's does without its Emoji Studio,
-which BACKCORD leaves out with its crop, zoom, rotation and flip: a still
-picture is cut to its middle square and made at most 128 pixels, a GIF
-goes as it is, and over 256 KB is refused with "That emoji was too big!
-Emoji must be under 256 KB." A dialog shows it at 128, 48 and 22 pixels,
-as chat would, with its name, the file's name made valid, where spaces
-turn to `_` as they're typed; Upload sends `POST {name, image}`. With no
+Upload Emoji chooses a file (PNG, JPEG, GIF or WebP, up to the profile
+pictures' limit) and opens Emoji Studio's dialog on it
+(`core/src/emoji_studio.rs`): the picture in a square that is dragged to
+move it, with Zoom out, a zoom slider and Zoom in (down to the whole of a
+long picture, with see-through margins, and up to 4 times), Rotate (a
+quarter turn clockwise) and Flip, and under it the emoji as chat shows it
+large (48 px) and as a reaction (22 px). The dialog works on a copy of at
+most 1024 px and a `Framing` (zoom, middle as fractions of the picture,
+turns, flip), so the square shown is the one sent. Upload cuts a still
+picture to 128 by 128 and sends it as a PNG; a moving one (GIF, animated PNG
+or animated WebP, told by its file) shows its first frame in the dialog and
+is cut frame by frame as it's sent, on a thread of its own, into a GIF with
+its delays, dropping every other frame up to three times to get under
+256 KB; over that it's refused with "That emoji was too big! Emoji must be
+under 256 KB." and a file that can't be cut says "Failed to crop the animated
+image. Please try again." The dialog has the file's name made valid, where
+spaces turn to `_` as they're typed; Upload sends `POST {name, image}`.
+There's no Discard Changes question on Cancel, and the picker has no
+upload of its own. With no
 slot of its kind left it says "This server does not have any open emoji
 slots!", as it does for Discord's 30008 and 30018. GUILD_EMOJIS_UPDATE
 changes the snapshot's emoji, and the open page then asks Discord again,

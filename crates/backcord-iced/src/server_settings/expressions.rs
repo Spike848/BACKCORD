@@ -21,7 +21,7 @@ use super::View;
 use super::{Event as Settings, Screen, message, moderation::face};
 use crate::{
     app::Message,
-    controls::{Kind, action, lights},
+    controls::{self, Kind, action, lights},
     ctx::{Cx, Request},
     dialog,
     fonts::{BOLD, SEMIBOLD},
@@ -30,7 +30,7 @@ use crate::{
     pictures::Icon,
     style::{rounded, scrollbar},
     sync::Scroll,
-    widgets::{Hover, Rows},
+    widgets::{Hover, Pan, Rows},
 };
 
 /// Emoji's rows: a table's heading with its columns' names, and an emoji.
@@ -58,8 +58,7 @@ const ADD_GLYPH: u32 = 32;
 /// the emoji and the sticker show on, with the sticker's size.
 const EMOJI_DIALOG: f32 = 440.0;
 const STICKER_DIALOG: f32 = 520.0;
-const EMOJI_SIZES: [f32; 3] = [128.0, 48.0, 22.0];
-const EMOJI_STAGE: f32 = 144.0;
+const EMOJI_STAGE: f32 = 192.0;
 const STICKER_STAGE: f32 = 180.0;
 const PREVIEW: f32 = 160.0;
 /// Upload Emoji's name field, which takes the keys when the dialog opens.
@@ -509,24 +508,46 @@ impl<'a> View<'a> {
         let upload = page.upload.as_ref()?;
         let theme = self.cx.look.theme;
         let saving = upload.saving;
-        let mut sizes = row![].spacing(24).align_y(Alignment::Center);
-        for side in EMOJI_SIZES {
-            sizes = sizes.push(
-                self.cx.shot(
-                    Shot::new(
-                        upload.picture.as_ref().map(|picture| &picture.preview),
-                        Size::new(side, side),
-                    )
+        let preview = upload.picture.as_ref().map(|picture| &picture.preview);
+        let shot = |side: f32| {
+            self.cx.shot(
+                Shot::new(preview, Size::new(side, side))
                     .fit(Fit::Contain)
                     .bare(),
-                ),
-            );
-        }
+            )
+        };
+        // Emoji Studio's square: the picture is dragged in it, and what's
+        // shown is what's sent.
+        let studio = upload.source();
+        let square: Element<'a, Message> = if studio.is_some() && !saving {
+            Pan::new(shot(EMOJI_STAGE), |dx, dy| {
+                emoji(EmojiInput::Pan((dx * 1000.0) as i32, (dy * 1000.0) as i32))
+            })
+            .into()
+        } else {
+            shot(EMOJI_STAGE)
+        };
         let sunken = theme.sunken;
-        let stage = container(sizes)
+        let stage = container(square)
             .center_x(Length::Fill)
-            .center_y(EMOJI_STAGE)
+            .padding(8)
             .style(move |_| rounded(sunken, 8));
+        let caption = |words: &'static str| {
+            text(backcord_iced_kit::i18n::tr(words))
+                .size(12)
+                .color(theme.muted)
+        };
+        let previews = row![
+            column![shot(48.0), caption("Emoji preview when rendered large")]
+                .spacing(6)
+                .align_x(Alignment::Center)
+                .width(Length::Fill),
+            column![shot(22.0), caption("Emoji Preview when used as a reaction")]
+                .spacing(6)
+                .align_x(Alignment::Center)
+                .width(Length::Fill),
+        ]
+        .align_y(Alignment::End);
         let may_finish = upload.picture.is_some() && upload.name.chars().count() >= 2 && !saving;
         let mut field = form::entry(theme, EMOJI_NAME, "", &upload.name);
         if !saving {
@@ -540,14 +561,56 @@ impl<'a> View<'a> {
                 .font(BOLD)
                 .color(theme.text),
             stage,
+        ]
+        .spacing(14)
+        .padding(16);
+        if let Some(source) = studio {
+            let least = source.min_zoom();
+            let span = backcord_core::emoji_studio::MAX_ZOOM - least;
+            let zoom = upload.framing.zoom;
+            let tools = |label: &'static str, press: EmojiInput| {
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr(label),
+                    Kind::Plain,
+                    (!saving).then(|| emoji(press)),
+                )
+            };
+            body = body.push(
+                row![
+                    tools("Zoom out", EmojiInput::ZoomBy(-250)),
+                    controls::slider(
+                        backcord_iced_kit::i18n::tr("Zoom"),
+                        upload.zoom_percent(),
+                        100,
+                        move |percent| {
+                            let zoom = least + span * percent as f32 / 100.0;
+                            emoji(EmojiInput::Zoom((zoom * 1000.0).round() as u32))
+                        },
+                    )
+                    .step(1)
+                    .shown(format!("{}%", (zoom * 100.0).round() as u32))
+                    .view(theme),
+                    tools("Zoom in", EmojiInput::ZoomBy(250)),
+                ]
+                .spacing(form::TIGHT)
+                .align_y(Alignment::Center),
+            );
+            body = body.push(
+                row![
+                    tools("Rotate", EmojiInput::Rotate),
+                    tools("Flip", EmojiInput::Flip),
+                ]
+                .spacing(form::TIGHT),
+            );
+        }
+        body = body.push(previews).push(
             column![
                 form::heading(theme, backcord_iced_kit::i18n::tr("NAME")),
                 field
             ]
             .spacing(6),
-        ]
-        .spacing(14)
-        .padding(16);
+        );
         if let Some(error) = &upload.error {
             body = body.push(error_text(theme, error));
         }

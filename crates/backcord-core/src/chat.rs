@@ -4977,6 +4977,9 @@ pub enum EmojiAction {
     Upload {
         name: String,
         picture: PickedPicture,
+        /// How Emoji Studio cuts a moving picture, whose frames are cut as
+        /// it's sent.
+        framing: crate::emoji_studio::Framing,
     },
     Rename {
         id: String,
@@ -6690,6 +6693,9 @@ pub struct PickedPicture {
     pub mime: &'static str,
     pub data: Arc<[u8]>,
     pub preview: Arc<Picture>,
+    /// For a new emoji, what its dialog crops, zooms and turns (Emoji
+    /// Studio); `data` and `preview` are its first cut.
+    pub studio: Option<Arc<crate::emoji_studio::EmojiSource>>,
 }
 
 /// What changes in this account's profile: each field that does, a

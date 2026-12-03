@@ -50,6 +50,7 @@ mod discord_video;
 mod discord_voice;
 pub mod dominant_colour;
 pub mod emoji;
+pub mod emoji_studio;
 pub mod emoticons;
 #[cfg(feature = "discord")]
 pub mod encode;
