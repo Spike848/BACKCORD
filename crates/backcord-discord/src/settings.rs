@@ -20,6 +20,11 @@ const VOICE_AFK_TIMEOUT: u64 = 6;
 /// `VoiceAndVideoSettings.disable_stream_previews`, a `BoolValue`: this
 /// account's streams send no preview (Discord's Show Stream Previews, off).
 const DISABLE_STREAM_PREVIEWS: u64 = 10;
+/// `PreloadedUserSettings.clips`, and in it `allow_voice_recording`, a
+/// `BoolValue`: Discord's "Allow my voice to be recorded in Clips", on
+/// unless the settings say otherwise.
+const CLIPS: u64 = 19;
+const CLIPS_ALLOW_VOICE: u64 = 1;
 /// `StatusSettings.status`, a `StringValue`, and `StatusSettings.custom_status`.
 const STATUS_STATUS: u64 = 1;
 const STATUS_CUSTOM: u64 = 2;
@@ -688,6 +693,47 @@ pub fn write_reaction_notifications(current: &str, kind: u8) -> String {
     }
     let mut settings = Vec::new();
     put_bytes(&mut settings, NOTIFICATIONS, &notifications);
+    base64::engine::general_purpose::STANDARD.encode(settings)
+}
+
+/// Whether the settings allow this account's voice in Clips; none where
+/// they don't say. `clips` comes whole, so one without the field allows
+/// it, Discord's default.
+pub fn clips_voice_allowed(encoded: &str) -> Option<bool> {
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    let clips = message(&data, CLIPS)?;
+    Some(message(clips, CLIPS_ALLOW_VOICE).is_none_or(bool_value))
+}
+
+/// Base64 settings holding the whole of `clips` from `current`, the
+/// account's settings in base64, with `allow_voice_recording` set to
+/// `allowed`. A false `BoolValue` is an empty one, as Discord's client
+/// writes it.
+pub fn write_clips_voice_allowed(current: &str, allowed: bool) -> String {
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(current)
+        .unwrap_or_default();
+    let mut clips = Vec::new();
+    let mut rest = message(&data, CLIPS).unwrap_or_default();
+    while !rest.is_empty() {
+        let Some((number, length)) = field_length(rest) else {
+            break;
+        };
+        if number != CLIPS_ALLOW_VOICE {
+            clips.extend_from_slice(&rest[..length]);
+        }
+        rest = &rest[length..];
+    }
+    let mut wrapper = Vec::new();
+    if allowed {
+        put_varint(&mut wrapper, 1 << 3 | VARINT);
+        put_varint(&mut wrapper, 1);
+    }
+    put_bytes(&mut clips, CLIPS_ALLOW_VOICE, &wrapper);
+    let mut settings = Vec::new();
+    put_bytes(&mut settings, CLIPS, &clips);
     base64::engine::general_purpose::STANDARD.encode(settings)
 }
 
@@ -1415,6 +1461,29 @@ mod tests {
         let encoded = base64::engine::general_purpose::STANDARD.encode(settings);
         assert_eq!(read(&encoded).afk_timeout, Some(300));
         assert_eq!(read(&status_only("dnd")).afk_timeout, None);
+    }
+
+    #[test]
+    fn reads_and_writes_whether_voice_may_be_in_clips() {
+        assert_eq!(clips_voice_allowed(&status_only("dnd")), None);
+        let off = write_clips_voice_allowed("", false);
+        assert_eq!(clips_voice_allowed(&off), Some(false));
+        let on = write_clips_voice_allowed(&off, true);
+        assert_eq!(clips_voice_allowed(&on), Some(true));
+        // A `clips` without the field allows it.
+        let mut clips = Vec::new();
+        put_bytes(&mut clips, 9, &[]);
+        let mut settings = Vec::new();
+        put_bytes(&mut settings, CLIPS, &clips);
+        let bare = base64::engine::general_purpose::STANDARD.encode(settings);
+        assert_eq!(clips_voice_allowed(&bare), Some(true));
+        // The other fields of `clips` stay.
+        let kept = write_clips_voice_allowed(&bare, false);
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(kept)
+            .unwrap();
+        let clips = message(&data, CLIPS).unwrap();
+        assert!(fields(clips).any(|(number, _)| number == 9));
     }
 
     #[test]

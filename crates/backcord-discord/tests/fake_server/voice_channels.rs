@@ -189,6 +189,18 @@ async fn keeps_the_soundboards_settings() {
     assert_eq!(hidden.soundboard_volume, Some(42.5));
     discord.set_stream_previews_hidden(false).await.unwrap();
     snapshot_where(&discord, |snapshot| !snapshot.stream_previews_hidden).await;
+    // Allow my voice to be recorded in Clips: on until turned off, in the
+    // settings' `clips`, which comes back whole.
+    assert!(
+        snapshot_where(&discord, |snapshot| snapshot.clips_voice_allowed)
+            .await
+            .clips_voice_allowed
+    );
+    discord.set_clips_voice_allowed(false).await.unwrap();
+    let off = snapshot_where(&discord, |snapshot| !snapshot.clips_voice_allowed).await;
+    assert_eq!(off.soundboard_volume, Some(42.5), "the rest stays");
+    discord.set_clips_voice_allowed(true).await.unwrap();
+    snapshot_where(&discord, |snapshot| snapshot.clips_voice_allowed).await;
     assert_eq!(
         snapshot.soundmoji_volume,
         Some(30.0),

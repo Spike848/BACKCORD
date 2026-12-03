@@ -4584,6 +4584,10 @@ pub enum DiscordCommand {
     /// Hide this account's stream previews, or show them again, as its
     /// settings keep it; [`Event::StreamPreviewsSet`] follows.
     HideStreamPreviews(bool),
+    /// Allow this account's voice in Clips, or not, as its settings keep it
+    /// (Allow my voice to be recorded in Clips); [`Event::ClipsVoiceSet`]
+    /// follows.
+    ClipsVoice(bool),
     /// Set which reactions to this account's messages notify it, as its
     /// settings keep it (`backcord_discord::settings::REACTIONS_ALL` and
     /// the others); the next snapshot follows.
@@ -7182,6 +7186,8 @@ pub enum Event {
     },
     /// Whether [`DiscordCommand::HideStreamPreviews`] changed it, or why not.
     StreamPreviewsSet(Result<(), String>),
+    /// Whether [`DiscordCommand::ClipsVoice`] changed it, or why not.
+    ClipsVoiceSet(Result<(), String>),
     /// [`DiscordCommand::SoundCatalog`]'s sounds, in groups as the
     /// soundboard shows them, or why they didn't come.
     SoundCatalog(Result<Arc<[crate::voice::SoundGroup]>, String>),

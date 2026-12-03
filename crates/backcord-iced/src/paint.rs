@@ -335,6 +335,100 @@ pub fn styled_name(
     }
 }
 
+/// A caption for a clip, as the clip editor's Add text makes one: `text` at
+/// `size` pixels in the colour `fill`, edged outside by `stroke` pixels in
+/// `outline` (none with 0), as straight RGBA, with room around it for the
+/// stroke. None for no text.
+pub fn caption(
+    font_system: &mut cosmic_text::FontSystem,
+    text: &str,
+    size: f32,
+    fill_rgb: u32,
+    (stroke, outline): (f32, u32),
+) -> Option<(u32, u32, Vec<u8>)> {
+    use cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping, SwashCache, SwashContent, Weight};
+    if text.trim().is_empty() {
+        return None;
+    }
+    let line_height = (size * 1.3).ceil();
+    let attrs = Attrs::new()
+        .family(Family::Name(crate::fonts::UI))
+        .weight(Weight(700));
+    let mut buffer = Buffer::new(font_system, Metrics::new(size, line_height));
+    buffer.set_size(font_system, None, None);
+    buffer.set_text(font_system, text, &attrs, Shaping::Advanced, None);
+    buffer.shape_until_scroll(font_system, false);
+    let margin = stroke.ceil() as u32 + 2;
+    let text_width = buffer
+        .layout_runs()
+        .map(|run| run.line_w)
+        .fold(0.0, f32::max)
+        .ceil();
+    let lines = buffer.layout_runs().count().max(1) as u32;
+    let (width, height) = (
+        text_width as u32 + 2 * margin,
+        line_height as u32 * lines + 2 * margin,
+    );
+    let mut mask = vec![0f32; (width * height) as usize];
+    let mut cache = SwashCache::new();
+    for run in buffer.layout_runs() {
+        for glyph in run.glyphs {
+            let physical = glyph.physical((0.0, 0.0), 1.0);
+            let Some(image) = cache.get_image_uncached(font_system, physical.cache_key) else {
+                continue;
+            };
+            let left = margin as i32 + physical.x + image.placement.left;
+            let top = margin as i32 + run.line_y as i32 + physical.y - image.placement.top;
+            let (glyph_width, glyph_height) =
+                (image.placement.width as i32, image.placement.height as i32);
+            for gy in 0..glyph_height {
+                for gx in 0..glyph_width {
+                    let (x, y) = (left + gx, top + gy);
+                    if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+                        continue;
+                    }
+                    let at = (gy * glyph_width + gx) as usize;
+                    let coverage = match image.content {
+                        SwashContent::Mask => image.data[at],
+                        SwashContent::Color => image.data[at * 4 + 3],
+                        SwashContent::SubpixelMask => image.data[at * 4],
+                    };
+                    let to = (y as u32 * width + x as u32) as usize;
+                    mask[to] = mask[to].max(f32::from(coverage) / 255.0);
+                }
+            }
+        }
+    }
+    let letters = vec![0u16; mask.len()];
+    let mut canvas = Canvas::new(width, height);
+    if stroke > 0.0 {
+        let edge = dilate(&mask, width, height, stroke);
+        fill(&mut canvas, &edge, &letters, 0.0, 0.0, |_, _, _| {
+            Ink(outline, 1.0)
+        });
+    }
+    fill(&mut canvas, &mask, &letters, 0.0, 0.0, |_, _, _| {
+        Ink(fill_rgb, 1.0)
+    });
+    // Premultiplied BGRA to straight RGBA.
+    let mut rgba = Vec::with_capacity(canvas.pixels.len());
+    for pixel in canvas.pixels.chunks_exact(4) {
+        let alpha = u32::from(pixel[3]);
+        let straight = |value: u8| {
+            (u32::from(value) * 255)
+                .checked_div(alpha)
+                .map_or(0, |straight| straight.min(255) as u8)
+        };
+        rgba.extend_from_slice(&[
+            straight(pixel[2]),
+            straight(pixel[1]),
+            straight(pixel[0]),
+            pixel[3],
+        ]);
+    }
+    Some((width, height, rgba))
+}
+
 /// Lays `coverage` onto the canvas, moved down by `dy` (whole pixels), in
 /// the colour `ink` gives each pixel.
 fn fill(

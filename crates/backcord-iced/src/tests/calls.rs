@@ -2854,6 +2854,7 @@ fn save_clip_is_offered_while_clipping_and_tells_of_the_clip() {
     app.layout.clips.folder = Some(folder.path().join("clips"));
     assert!(crate::clips::can_clip(app.ctx()));
     let _ = app.update(crate::app::Message::Clips(crate::clips::Event::Save));
+    let _ = app.update(crate::app::Message::Clips(crate::clips::Event::Screenshot));
     let path = folder.path().join("clips").join("Clip.mp4");
     let note = 9_000_001;
     change(&mut app, move |state| {
@@ -2865,14 +2866,36 @@ fn save_clip_is_offered_while_clipping_and_tells_of_the_clip() {
         note,
     )));
     assert!(!shows(&app, "Clip saved"), "dismissed");
+    let failed = folder.path().join("clips").join("Clip.mp4");
     change(&mut app, move |state| {
         state.voice.clip = Some(ClipNote::Failed(
             note + 1,
             "Stream to Start Clipping".into(),
+            failed,
         ));
     });
     assert!(shows(&app, "Unable to save clip"));
     assert!(shows(&app, "Stream to Start Clipping"));
+    // A screenshot's notes say so, and its still can be shared.
+    let still = folder.path().join("clips").join("Screenshot.png");
+    let shot = note + 2;
+    let saved = still.clone();
+    change(&mut app, move |state| {
+        state.voice.clip = Some(ClipNote::Saved(shot, saved));
+    });
+    assert!(shows(&app, "Screenshot saved"));
+    assert!(shows(&app, "Share Screenshot"));
+    let _ = app.update(crate::app::Message::Clips(crate::clips::Event::Dismiss(
+        shot,
+    )));
+    change(&mut app, move |state| {
+        state.voice.clip = Some(ClipNote::Failed(
+            shot + 1,
+            "Nothing to clip yet".into(),
+            still,
+        ));
+    });
+    assert!(shows(&app, "Unable to save screenshot"));
 }
 
 /// The game overlay is off until Settings turn it on; then it opens with

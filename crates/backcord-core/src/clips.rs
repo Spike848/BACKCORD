@@ -28,7 +28,10 @@ use std::{
 use anyhow::{Context, Result};
 use backcord_discord::rtp::Codec;
 
+pub mod edit;
 mod mp4;
+mod voice;
+pub use voice::{allowed as voice_allowed, push as push_voice, set_allowed as set_voice};
 
 /// The clip lengths settings offer, in seconds, as Discord's: 30 seconds
 /// by default, up to 2 minutes.
@@ -55,6 +58,72 @@ pub fn set_length(seconds: u32) {
 /// The seconds a clip holds, 0 with clipping off.
 pub fn length() -> u32 {
     SECONDS.load(Ordering::Relaxed)
+}
+
+/// Where Auto Clips go while Auto & Manual is on, none with it off.
+static AUTO: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Turns Auto Clips on, saving into `folder`, or off with none.
+pub fn set_auto(folder: Option<PathBuf>) {
+    *lock(&AUTO) = folder;
+}
+
+/// Where Auto Clips go, none with them off.
+pub fn auto_folder() -> Option<PathBuf> {
+    lock(&AUTO).clone()
+}
+
+/// An Auto Clip's file name, at the local time `now`.
+pub fn auto_name(now: chrono::DateTime<chrono::Local>) -> String {
+    format!("Auto Clip {}.mp4", now.format("%Y-%m-%d %H-%M-%S"))
+}
+
+/// Whether a file is an Auto Clip, by its name.
+pub fn is_auto(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with("Auto Clip "))
+}
+
+/// How many voices at once make a moment lively, and for how long they
+/// must keep it up.
+const LIVELY_VOICES: usize = 3;
+const LIVELY_FOR: Duration = Duration::from_millis(1500);
+/// The least time between two Auto Clips.
+const LIVELY_SPACING: Duration = Duration::from_secs(60);
+
+/// Auto Clips' signal, from a call's voice activity: a stretch where
+/// several people speak at once, as in laughter or a cheer. Discord's
+/// Auto Clips also watch the game for events and listen for laughter, which
+/// BACKCORD has no way to do; this is its voice-activity half.
+#[derive(Default)]
+pub struct Lively {
+    since: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl Lively {
+    /// `voices` speak at `now`, and a clip is `seconds` long. True when
+    /// this is a moment to save: at least [`LIVELY_VOICES`] voices for
+    /// [`LIVELY_FOR`], and not within a clip's length (or a minute) of the
+    /// last one.
+    pub fn voices(&mut self, now: Instant, voices: usize, seconds: u32) -> bool {
+        if voices < LIVELY_VOICES {
+            self.since = None;
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        let spacing = LIVELY_SPACING.max(Duration::from_secs(seconds.into()));
+        if now.saturating_duration_since(since) < LIVELY_FOR
+            || self
+                .last
+                .is_some_and(|last| now.saturating_duration_since(last) < spacing)
+        {
+            return false;
+        }
+        self.since = None;
+        self.last = Some(now);
+        true
+    }
 }
 
 /// How a clip is saved, as Discord's Clip Resolution, Clip Frame Rate and
@@ -98,6 +167,28 @@ pub fn file_name(now: chrono::DateTime<chrono::Local>) -> String {
     format!("Clip {}.mp4", now.format("%Y-%m-%d %H-%M-%S"))
 }
 
+/// A screenshot's file name, titled as a clip is, at the local time `now`.
+pub fn screenshot_name(now: chrono::DateTime<chrono::Local>) -> String {
+    format!("Screenshot {}.png", now.format("%Y-%m-%d %H-%M-%S"))
+}
+
+/// An edited clip's file name beside `clip`: its own with " (edited)", and
+/// a number where that name is taken.
+pub fn edited_name(clip: &Path) -> PathBuf {
+    let stem = clip
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let folder = clip.parent().unwrap_or_else(|| Path::new(""));
+    let mut name = folder.join(format!("{stem} (edited).mp4"));
+    let mut number = 2;
+    while name.exists() {
+        name = folder.join(format!("{stem} (edited {number}).mp4"));
+        number += 1;
+    }
+    name
+}
+
 /// Where clips go when settings name no folder: the system's videos
 /// folder, or the home folder, in a "BACKCORD Clips" folder.
 pub fn default_folder() -> Option<PathBuf> {
@@ -118,7 +209,8 @@ pub struct Saved {
     pub modified: Option<std::time::SystemTime>,
 }
 
-/// The clips in `folder`: its MP4 files, newest first.
+/// The clips in `folder`: its MP4 files and screenshots (PNG), newest
+/// first.
 pub fn list(folder: &Path) -> Vec<Saved> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return vec![];
@@ -126,10 +218,9 @@ pub fn list(folder: &Path) -> Vec<Saved> {
     let mut clips: Vec<Saved> = entries
         .flatten()
         .filter(|entry| {
-            entry
-                .path()
-                .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+            entry.path().extension().is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("mp4") || extension.eq_ignore_ascii_case("png")
+            })
         })
         .filter_map(|entry| {
             let metadata = entry.metadata().ok()?;
@@ -159,14 +250,35 @@ pub(crate) struct Frame {
     pub data: Arc<[u8]>,
 }
 
+/// The name of the track of the stream's own sound, and of the one of the
+/// account's voice, as Discord's clip editor calls them.
+pub const STREAM_AUDIO: &str = "Stream Audio";
+pub const SPEAKER: &str = "Speaker";
+
+/// One audio track of a clip: Opus frames, each 20 ms, as they came.
+#[derive(Clone)]
+pub(crate) struct Audio {
+    pub name: String,
+    pub frames: Vec<(Instant, Arc<[u8]>)>,
+}
+
 /// What a clip is made of: frames from a keyframe on, all in one codec
-/// and size, and the stream's Opus frames, each 20 ms, as they came.
+/// and size, and its audio tracks.
 pub(crate) struct Taken {
     pub codec: Codec,
     pub width: u32,
     pub height: u32,
     pub frames: Vec<Frame>,
-    pub sound: Vec<(Instant, Arc<[u8]>)>,
+    pub audio: Vec<Audio>,
+}
+
+/// The recorders keeping a stream, whatever their length.
+static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many streams are being recorded or could be: what the voice waits
+/// for before it keeps anything.
+fn active() -> usize {
+    ACTIVE.load(Ordering::Relaxed)
 }
 
 #[derive(Default)]
@@ -211,9 +323,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        ACTIVE.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 impl Recorder {
     /// A recorder keeping `seconds`, or nothing with 0.
     pub fn new(seconds: u32) -> Arc<Self> {
+        ACTIVE.fetch_add(1, Ordering::Relaxed);
         Arc::new(Self {
             seconds: AtomicU32::new(seconds),
             ring: Mutex::default(),
@@ -333,23 +452,80 @@ impl Recorder {
         let ring = lock(&self.ring);
         let codec = ring.codec?;
         let first = ring.frames.front()?.at;
-        Some(Taken {
-            codec,
-            width: ring.size.0,
-            height: ring.size.1,
-            frames: ring.frames.iter().cloned().collect(),
-            sound: ring
+        let mut audio = vec![Audio {
+            name: STREAM_AUDIO.to_owned(),
+            frames: ring
                 .sound
                 .iter()
                 .filter(|(heard, _)| *heard >= first)
                 .cloned()
                 .collect(),
+        }];
+        if voice_allowed() {
+            audio.push(Audio {
+                name: SPEAKER.to_owned(),
+                frames: voice::take(first),
+            });
+        }
+        Some(Taken {
+            codec,
+            width: ring.size.0,
+            height: ring.size.1,
+            frames: ring.frames.iter().cloned().collect(),
+            audio,
         })
     }
 
+    /// The frames from the last keyframe on, the newest picture a
+    /// decoder can make.
+    fn take_tail(&self) -> Option<Taken> {
+        let ring = lock(&self.ring);
+        let codec = ring.codec?;
+        let start = ring.frames.iter().rposition(|frame| frame.keyframe)?;
+        Some(Taken {
+            codec,
+            width: ring.size.0,
+            height: ring.size.1,
+            frames: ring.frames.iter().skip(start).cloned().collect(),
+            audio: vec![],
+        })
+    }
+
+    /// Saves the newest picture of the stream as a PNG at `path`, on a
+    /// thread of its own, as [`Self::save`] does.
+    fn screenshot(self: &Arc<Self>, path: PathBuf) {
+        let Some(taken) = self.take_tail() else {
+            lock(&self.results).push(Err("Nothing to clip yet".to_owned()));
+            return;
+        };
+        let recorder = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("backcord-screenshot".into())
+            .spawn(move || {
+                let result = still(&taken, &path)
+                    .map(|()| path)
+                    .map_err(|error| format!("{error:#}"));
+                match &result {
+                    Ok(path) => tracing::info!(path = %path.display(), "saved a screenshot"),
+                    Err(error) => tracing::warn!(error, "could not save a screenshot"),
+                }
+                lock(&recorder.results).push(result);
+            });
+        if let Err(error) = spawned {
+            lock(&self.results).push(Err(error.to_string()));
+        }
+    }
+
     /// Saves what it holds to `path`, on a thread of its own; what came
-    /// of it waits in [`Self::results`].
+    /// of it waits in [`Self::results`]. A path ending in `.png` saves
+    /// the newest picture instead, as a screenshot.
     pub fn save(self: &Arc<Self>, path: PathBuf) {
+        if path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+        {
+            return self.screenshot(path);
+        }
         let Some(taken) = self.take() else {
             lock(&self.results).push(Err("Nothing to clip yet".to_owned()));
             return;
@@ -385,6 +561,40 @@ impl Recorder {
     pub fn results(&self) -> Vec<Outcome> {
         std::mem::take(&mut *lock(&self.results))
     }
+}
+
+/// Decodes `taken`'s frames and writes the last picture as a PNG at
+/// `path`, through a file beside it that takes its name once whole.
+fn still(taken: &Taken, path: &Path) -> Result<()> {
+    let mut decoder = crate::decode::Decoder::with_threads(taken.codec, 1)?;
+    let (width, height) = (taken.width, taken.height);
+    let colours = crate::encode::Colours::of_stream(height);
+    let (mut rgba, mut scratch) = (vec![0u8; width as usize * height as usize * 4], Vec::new());
+    let mut decoded = false;
+    for frame in &taken.frames {
+        if let Ok(Some(picture)) = decoder.decode(&frame.data) {
+            picture
+                .i420()
+                .to_rgba_as(&mut scratch, &mut rgba, width, height, colours);
+            decoded = true;
+        }
+    }
+    anyhow::ensure!(decoded, "no picture of the stream could be decoded");
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)
+            .with_context(|| format!("could not make {}", folder.display()))?;
+    }
+    let partial = path.with_extension("png.part");
+    image::save_buffer_with_format(
+        &partial,
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .with_context(|| format!("could not write {}", partial.display()))?;
+    std::fs::rename(&partial, path).with_context(|| format!("could not write {}", path.display()))
 }
 
 /// The frames a second `frames` came at, from the first to the last.
@@ -513,7 +723,7 @@ fn encoded(taken: &Taken, quality: Quality) -> Result<Option<Taken>> {
         width: size.0,
         height: size.1,
         frames: out,
-        sound: taken.sound.clone(),
+        audio: taken.audio.clone(),
     }))
 }
 
@@ -743,6 +953,142 @@ mod tests {
         // Not again at once.
         assert!(!frame(2200, false));
         assert!(!frame(2300, true));
+    }
+
+    #[test]
+    fn a_screenshot_is_the_newest_picture_as_a_png() {
+        let recorder = record(Codec::H264, 30);
+        let path = tempfile::tempdir().unwrap().keep().join("still.png");
+        recorder.save(path.clone());
+        for _ in 0..500 {
+            if let Some(result) = recorder.results().pop() {
+                assert_eq!(result.unwrap(), path);
+                let still = image::open(&path).unwrap();
+                assert_eq!((still.width(), still.height()), (128, 72));
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the screenshot wasn't saved");
+    }
+
+    #[test]
+    fn the_voice_is_a_track_of_its_own_and_an_edit_trims_and_mutes() {
+        set_length(30);
+        set_voice(true);
+        let recorder = record(Codec::H264, 30);
+        let first = recorder.take().unwrap().frames[0].at;
+        let tone: Vec<f32> = (0..480).map(|at| (at as f32 * 0.1).sin() * 0.3).collect();
+        for block in 0..200u32 {
+            voice::feed_for_test(first + Duration::from_millis(u64::from(block) * 10), &tone);
+        }
+        let path = saved(&recorder);
+        set_voice(false);
+        set_length(0);
+        let clip = edit::Clip::open(&path).unwrap();
+        assert_eq!(clip.tracks(), [STREAM_AUDIO, SPEAKER]);
+        assert!(
+            (1900..=2100).contains(&clip.length_ms()),
+            "{}",
+            clip.length_ms()
+        );
+        assert_eq!(clip.size(), (128, 72));
+
+        // Trimmed to the keyframe at half a second, the voice muted: no
+        // decoding.
+        let folder = tempfile::tempdir().unwrap().keep();
+        let trimmed = folder.join("trimmed.mp4");
+        let cut = edit::Edit {
+            start_ms: 600,
+            end_ms: 1600,
+            muted: vec![1],
+            ..edit::Edit::default()
+        };
+        clip.export(&cut, &trimmed).unwrap();
+        let again = edit::Clip::open(&trimmed).unwrap();
+        assert_eq!(again.tracks(), [STREAM_AUDIO]);
+        assert!(
+            (1000..=1600).contains(&again.length_ms()),
+            "{}",
+            again.length_ms()
+        );
+        let (_, _, _, sound, pictures) = played(&trimmed);
+        assert_eq!(sound, Some((48_000, 2)));
+        assert!((30..=48).contains(&pictures), "{pictures}");
+
+        // A crop and a picture over it: drawn again from H264.
+        let drawn = folder.join("drawn.mp4");
+        let red: Arc<[u8]> = [255, 0, 0, 255].repeat(16).into();
+        let redraw = edit::Edit {
+            start_ms: 0,
+            end_ms: 1000,
+            crop: edit::Crop::Ratio(9, 16),
+            overlays: vec![edit::Overlay {
+                width: 4,
+                height: 4,
+                rgba: red,
+                x: 0.5,
+                y: 0.5,
+                scale: 0.5,
+            }],
+            ..edit::Edit::default()
+        };
+        let (width, height, rgba) = clip.preview(&redraw, 500, 640).unwrap();
+        assert_eq!((width, height), (40, 72));
+        let middle = ((height / 2 * width + width / 2) * 4) as usize;
+        assert_eq!(&rgba[middle..middle + 3], [255, 0, 0]);
+        clip.export(&redraw, &drawn).unwrap();
+        let (width, height, duration, sound, pictures) = played(&drawn);
+        assert_eq!((width, height), (40, 72));
+        assert!((900..=1100).contains(&duration), "{duration} ms");
+        assert!(sound.is_some());
+        assert!((28..=32).contains(&pictures), "{pictures}");
+        let again = edit::Clip::open(&drawn).unwrap();
+        assert_eq!(again.tracks(), [STREAM_AUDIO, SPEAKER]);
+
+        // Starting after its end is refused.
+        let nothing = edit::Edit {
+            start_ms: 5000,
+            ..edit::Edit::default()
+        };
+        assert!(clip.export(&nothing, &folder.join("never.mp4")).is_err());
+        assert!(!folder.join("never.mp4").exists());
+    }
+
+    #[test]
+    fn auto_clips_wait_for_several_voices_and_spacing() {
+        let mut lively = Lively::default();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        assert!(!lively.voices(at(0), 2, 30));
+        assert!(!lively.voices(at(100), 3, 30));
+        assert!(!lively.voices(at(1000), 3, 30));
+        // A pause in the voices starts the count again.
+        assert!(!lively.voices(at(1200), 1, 30));
+        assert!(!lively.voices(at(1300), 4, 30));
+        assert!(lively.voices(at(2900), 4, 30));
+        // Not again within the clip's length.
+        assert!(!lively.voices(at(3000), 3, 30));
+        assert!(!lively.voices(at(5000), 3, 30));
+        assert!(!lively.voices(at(40_000), 3, 30));
+        assert!(lively.voices(at(63_000), 3, 30));
+        assert!(is_auto(Path::new("x/Auto Clip 2026-12-02 09-05-07.mp4")));
+        assert!(!is_auto(Path::new("x/Clip 2026-12-02 09-05-07.mp4")));
+    }
+
+    #[test]
+    fn an_edited_clip_is_named_beside_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let clip = folder.path().join("Clip a.mp4");
+        assert_eq!(
+            edited_name(&clip),
+            folder.path().join("Clip a (edited).mp4")
+        );
+        std::fs::write(folder.path().join("Clip a (edited).mp4"), b"x").unwrap();
+        assert_eq!(
+            edited_name(&clip),
+            folder.path().join("Clip a (edited 2).mp4")
+        );
     }
 
     #[test]

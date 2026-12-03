@@ -2534,8 +2534,9 @@ fn a_key_renames_and_a_login_is_approved_from_its_link() {
     assert!(shows(&app, "Continue"));
 }
 
-/// Clips: Enable Clipping is off until turned on, which sets Discord's
-/// Alt + C as the clipping keybind where none is; the length is kept, and
+/// Clips: clipping is off (Clips Off) until Manual or Auto & Manual is
+/// chosen, which sets Discord's Alt + C as the clipping keybind where none
+/// is; Auto & Manual is kept; the length is kept, and
 /// the gallery lists the clips in their folder, newest first, and deletes
 /// one.
 #[test]
@@ -2548,10 +2549,12 @@ fn clips_turn_on_with_a_keybind_and_the_gallery_lists_and_deletes() {
     open(&mut app, Section::Clips);
     assert!(!app.layout.clips.enabled);
     assert!(shows(&app, "Clip 2026-01-01 10-00-00"));
+    assert!(shows(&app, "Allow my voice to be recorded in Clips"));
+    assert!(shows(&app, "Capture Settings"));
     interact(&mut app, |ui| {
-        ui.click("Enable Clipping").expect("the switch");
+        ui.click("Manual").expect("the mode");
     });
-    assert!(app.layout.clips.enabled);
+    assert!(app.layout.clips.enabled && !app.layout.clips.auto);
     let bound = app
         .layout
         .keybinds
@@ -2568,14 +2571,110 @@ fn clips_turn_on_with_a_keybind_and_the_gallery_lists_and_deletes() {
         ui.click("2 Minutes").expect("the length");
     });
     assert_eq!(app.layout.clips.length, 120);
+    interact(&mut app, |ui| {
+        ui.click("Auto & Manual").expect("the mode");
+    });
+    assert!(app.layout.clips.auto);
+    interact(&mut app, |ui| {
+        ui.click("Clips Off").expect("the mode");
+    });
+    assert!(!app.layout.clips.enabled);
+    interact(&mut app, |ui| {
+        ui.click("Auto & Manual").expect("the mode");
+    });
     let layout = stored(&folder);
     assert_eq!(layout["clips"]["enabled"], true);
+    assert_eq!(layout["clips"]["auto"], true);
     assert_eq!(layout["clips"]["length"], 120);
     interact(&mut app, |ui| {
         ui.click("Delete").expect("the clip's Delete");
     });
     assert!(!clips.join("Clip 2026-01-01 10-00-00.mp4").exists());
     assert!(shows(&app, "No clips yet."));
+}
+
+/// Edit Clip: a clip of the gallery opens in the editor in place of the
+/// list, with its Crop Start and End, its crop and Customize, Add text and
+/// Add image; Back returns to the list.
+#[test]
+fn a_clip_opens_in_the_editor_and_back_returns_to_the_list() {
+    use backcord_core::{
+        clips::{Recorder, edit::Clip},
+        encode::{Colours, Effort, Encoder},
+    };
+    let (mut app, folder) = preview();
+    let clips = folder.path().join("clips");
+    std::fs::create_dir_all(&clips).unwrap();
+    // A second of H264, a keyframe every half second.
+    let recorder = Recorder::new(30);
+    let mut encoder = Encoder::new(
+        backcord_core::backcord_discord::rtp::Codec::H264,
+        64,
+        36,
+        30,
+        400,
+        Effort::Light,
+        false,
+        Colours::Bt601,
+    )
+    .unwrap();
+    let start = std::time::Instant::now();
+    let rgba = vec![90u8; 64 * 36 * 4];
+    for frame in 0..30u64 {
+        let encoded = encoder
+            .encode(&rgba, frame * 3000, frame % 15 == 0)
+            .unwrap()
+            .unwrap();
+        recorder.frame(
+            backcord_core::backcord_discord::rtp::Codec::H264,
+            (64, 36),
+            ((frame * 3000) as u32, encoded.keyframe),
+            start + std::time::Duration::from_millis(frame * 1000 / 30),
+            encoded.data,
+        );
+    }
+    let path = clips.join("Clip 2026-01-01 10-00-00.mp4");
+    recorder.save(path.clone());
+    for _ in 0..500 {
+        if !recorder.results().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.layout.clips.folder = Some(clips);
+    open(&mut app, Section::Clips);
+    assert!(shows(&app, "Edit Clip"), "the gallery's button");
+    let clip = std::sync::Arc::new(Clip::open(&path).unwrap());
+    let _ = app.update(crate::app::Message::Settings(
+        crate::settings::Event::Clips(crate::settings::ClipsEvent::Opened(path, Ok(clip))),
+    ));
+    for words in [
+        "Crop Start",
+        "Crop End",
+        "Customize",
+        "Add text",
+        "Add image",
+        "Export",
+        "Without a crop, text or image, the clip is cut without being encoded again, so it starts at the keyframe at or before Crop Start.",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("9:16").expect("the crop");
+    });
+    assert!(shows(
+        &app,
+        "With a crop, text or image, every picture is encoded again as H264 at the clip's bitrate, which takes a moment."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Add text").expect("the button");
+    });
+    assert!(shows(&app, "Text settings"));
+    interact(&mut app, |ui| {
+        ui.click("Back").expect("the button");
+    });
+    assert!(shows(&app, "Clips Gallery"));
+    assert!(!shows(&app, "Crop Start"));
 }
 
 /// Clips' quality: the stream's own unless chosen, as a layout from

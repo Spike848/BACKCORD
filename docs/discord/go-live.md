@@ -514,6 +514,48 @@ stream's bitrate over the clip times the share chosen times the share of
 its pixels a second kept, at least 150 kbit/s; the sound is kept as it
 came. If that fails, the clip keeps the stream's frames. `moov` goes first, so it plays while
 it's still copied; the file is written as `.mp4.part` and renamed once
-whole. The call's voices are never in it: Discord's
-`ALLOW_VOICE_RECORDING` consent is about voices, which BACKCORD doesn't
-record.
+whole.
+
+Audio tracks. A file holds the stream's sound (track "Stream Audio") and,
+when the account allows it, its own voice (track "Speaker"): the
+microphone thread hands each 10 ms block it sends to `clips::voice`, which
+makes Opus frames of two (48 kbit/s) and keeps a clip's length of them,
+only while clipping is on, a stream is up and the setting allows; what the
+gate or push to talk keeps out is left out. The setting is Discord's
+"Allow my voice to be recorded in Clips", the `clips` field (19) of
+`PreloadedUserSettings` with its `allow_voice_recording` (1), a
+`BoolValue` that is on unless the settings say otherwise; BACKCORD reads it
+from the settings (`Snapshot::clips_voice_allowed`) and writes it whole,
+as `GET` then `PATCH /users/@me/settings-proto/1` do for the other
+fields it keeps. On Discord it says whether others' clips may carry this
+account's voice; BACKCORD can't make their clients obey, and has no way to
+know whether anyone else agrees, so it never records the other voices of
+a call: only this account's own, in its own clips, when allowed.
+
+Screenshot. A `Command::Clip` whose path ends in `.png` saves a still: the
+recorder takes the frames since its last keyframe, the save thread decodes
+them and writes the last picture as PNG.
+
+Auto Clips. Discord's Auto & Manual mode saves moments found from the
+game's events and from voice (a laughter model, and voice activity signals
+shared among the call's clients). BACKCORD has no game events and no
+model, so its Auto & Manual (`clips::Lively`) uses voice activity alone:
+when at least three voices speak at once (those heard, and this account's
+own while its microphone sends) for a second and a half, and a stream is
+shared or watched, a clip named `Auto Clip ....mp4` is saved in the folder,
+at most one in a clip's length (and no less than a minute). The check runs
+in the call loop (`discord_voice`) where it already looks at who speaks.
+
+Editing (`clips/edit.rs`, `mp4::read`). A clip BACKCORD wrote is read back
+(its picture track in H264, H265, AV1 or VP8, its Opus tracks of 20 ms
+frames, found from the index's tables) and written again: trimmed at the
+keyframe at or before the start chosen, with the audio tracks kept, without
+decoding anything. A crop or an overlay (text drawn by the window's font
+system, a picture file) decodes every picture from that keyframe, crops
+it around the middle, lays the overlays by their alpha, and encodes it
+again with x264 (the `encoded` path's settings: light effort, a keyframe
+every 2 s) at the part's own bitrate, so the cut is at the very frame. An
+AV1 clip can only be cut, as its units can't be handed back to a decoder
+from the file. Not done: dragging on a timeline, an image's shadow, a
+soundboard track (BACKCORD doesn't keep one) and overlays that start or end
+inside the clip.

@@ -23,5 +23,8 @@ Bookmark, its Bookmark Message and inbox Bookmarks icons; with no drawing of
 BACKCORD's own, they are the icons' only drawing. So is `filter.svg`,
 Discord's Filter, its inbox Mentions' filters button.
 
+`camera.svg` is Discord's Camera, its Save Screenshot button; with no drawing
+of BACKCORD's own, it is the icon's only drawing.
+
 `quests.svg` and `orbs.svg` are Discord's Quests and Orbs: the rail's
 Quests, which opens the Quests page, and the Orbs a quest gives.

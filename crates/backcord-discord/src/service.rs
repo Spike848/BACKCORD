@@ -588,6 +588,11 @@ pub struct Snapshot {
     /// `disable_stream_previews` says (Show Stream Previews off).
     #[serde(skip)]
     pub stream_previews_hidden: bool,
+    /// This account's voice may be in Clips, as its settings'
+    /// `clips.allow_voice_recording` says (Allow my voice to be recorded in
+    /// Clips): on unless they say otherwise.
+    #[serde(skip)]
+    pub clips_voice_allowed: bool,
     #[serde(skip)]
     pub join_sounds: Arc<[soundboard::JoinSound]>,
     /// Friend requests waiting for an answer: those sent to this account
@@ -7026,6 +7031,16 @@ impl Discord {
         let current = self.api.user_settings().await?;
         self.api
             .set_user_settings(&settings::write_stream_previews_hidden(&current, hidden))
+            .await
+    }
+
+    /// Allows this account's voice in Clips, or not, for every client of the
+    /// account (`clips.allow_voice_recording`). The settings come back in
+    /// USER_SETTINGS_PROTO_UPDATE.
+    pub async fn set_clips_voice_allowed(&self, allowed: bool) -> Result<()> {
+        let current = self.api.user_settings().await?;
+        self.api
+            .set_user_settings(&settings::write_clips_voice_allowed(&current, allowed))
             .await
     }
 

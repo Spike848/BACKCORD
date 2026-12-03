@@ -377,7 +377,8 @@ pub enum Control {
     /// Keep this many seconds of a shared or watched stream for a clip
     /// from now on, 0 for none.
     ClipLength(u32),
-    /// Save the seconds kept as a clip, an MP4 file at this path.
+    /// Save the seconds kept as a clip, an MP4 file at this path, or at a
+    /// `.png` path the newest picture.
     Clip(PathBuf),
 }
 
