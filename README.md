@@ -92,6 +92,10 @@ cifrata.
 - **Comandi integrati di Discord**: /shrug, /me, /tableflip, /unflip, /spoiler, /nick e /tts nell'elenco dei comandi, sotto "Integrati".
 - **Backup delle impostazioni**: in Avanzate esporti tutte le impostazioni in un file e le reimporti vedendo prima cosa cambia; dentro non finiscono mai login, password o token.
 - **Ctrl+K più completo**: incolli un link a un messaggio o un invito e ti porta lì; a ricerca vuota mostra Bozze, Menzioni e Non letti.
+- **Ricordamelo**: dal menu di un messaggio scegli tra 30 minuti, 1 ora, 4 ore, domani, lunedì o un'ora a piacere; i promemoria stanno nella Posta in arrivo con Posticipa e Fatto, arriva una notifica quando scadono e sono sincronizzati con Discord.
+- **Messaggi di sistema che mancavano**: boost e livelli del server, chiamate perse con la durata, aggiunte, uscite e cambi del gruppo, avvisi di AutoMod, Stage, azioni di sicurezza, canali seguiti e altri, con le frasi di Discord.
+- **Registro messaggi completo**: tiene i messaggi cancellati e modificati di tutti i canali anche dopo il riavvio (cifrati), salva su disco le immagini cancellate, ha una finestra per cercarli e sfogliarli, esclusioni per bot, utenti, canali e server, e avvisa dei ghost ping.
+- **Traduci messaggi**: "Traduci" nel menu del messaggio con il servizio che scegli tu (LibreTranslate, DeepL o Google con la tua chiave); a scelta traduce anche quello che scrivi prima dell'invio. Finché non scegli un servizio non viene mandato niente a nessuno.
 
 ## Novità della 1.7.6
 
