@@ -20,6 +20,7 @@ pub use audio_io::{
 pub mod backend;
 pub mod badge_spoofer;
 pub mod blocks;
+pub mod built_in;
 pub mod call_details;
 #[cfg(feature = "matrix")]
 pub mod calls;

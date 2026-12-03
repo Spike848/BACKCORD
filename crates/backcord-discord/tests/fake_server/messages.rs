@@ -330,6 +330,49 @@ async fn a_reply_looks_up_the_original_discord_left_out() {
     );
 }
 
+/// `/tts` sends with `tts`, which Discord keeps in a DM and where the
+/// account holds Send TTS Messages; Alice doesn't in "Server".
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_message_goes_read_aloud() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        snapshot,
+        guild,
+        general,
+        ..
+    } = Fixture::start("a_message_goes_read_aloud").await;
+    let dm_bob = snapshot
+        .conversations
+        .iter()
+        .find(|dm| dm.name == "Bob")
+        .unwrap()
+        .id
+        .clone();
+    for (guild, channel, said) in [
+        (guild.as_str(), general.as_str(), "in the server"),
+        (backcord_discord::ready::PRIVATE, dm_bob.as_str(), "to Bob"),
+    ] {
+        let nonce = backcord_discord::message::nonce();
+        discord
+            .send(
+                guild,
+                channel,
+                said,
+                backcord_discord::api::Sending {
+                    tts: true,
+                    ..sending(&nonce, None)
+                },
+                vec![],
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(control(server, "GET", "/_control/tts", ""), r#"["to Bob"]"#);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn sends_edits_and_deletes_messages() {

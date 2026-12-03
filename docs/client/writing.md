@@ -289,6 +289,19 @@ up, in the window's language: "I rolled 2 D6 and got **9**!", "I rolled a
 D20 and got **4**!". An app's command of the same name, once its index
 came, is that app's instead. The `/` list doesn't offer it.
 
+### Built-in commands
+
+Discord's built-in commands (`backcord_core::built_in`) are listed in the
+`/` list after the apps', labelled "Built-In" with Discord's descriptions,
+translated: `/shrug`, `/tableflip` and `/unflip` add their faces after
+the message, `/me` sends it in italics, `/spoiler` hides it, `/tts`
+sends it read aloud, and `/nick` changes this account's nickname in the
+server, its result in the notice at the top. A click or Enter on one writes
+its name and a space, and Enter then sends; an app's command of the same
+name typed is the app's. What each sends, and when each is offered:
+docs/discord/messages.md, "Built-in commands". The start-up screen's tips
+include Discord's two about them.
+
 ### Long messages
 
 Discord takes 2,000 characters in a message, 4,000 with Nitro (not Nitro

@@ -568,6 +568,45 @@ fn with_commands(extra: usize) -> (crate::app::App, tempfile::TempDir) {
     (app, folder)
 }
 
+/// The `/` list offers Discord's built-in commands after the apps', each
+/// labelled "Built-In"; a click writes its name, and Enter sends what
+/// Discord's client sends for it.
+#[test]
+fn a_built_in_command_is_picked_and_sent() {
+    let (mut app, _folder) = with_commands(0);
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, "/shr".into(), 4);
+    let _ = app.sync();
+    assert!(shows(&app, "BUILT-IN"), "only built-in commands fit");
+    assert!(shows(&app, "Built-In"));
+    assert!(shows(&app, r"Appends ¯\_(ツ)_/¯ to your message."));
+    interact(&mut app, |ui| {
+        ui.click("/shrug").expect("shrug in the list");
+    });
+    assert_eq!(app.client.state().draft(), "/shrug ");
+    assert!(app.client.state().command_draft().is_none());
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Draft,
+        "/shrug ok".into(),
+        9,
+    );
+    app.client.sent.clear();
+    let _ = app.update(Message::Write(crate::composer::Event::Field(
+        crate::composer::Writing::Draft,
+        crate::field::Event::Send,
+    )));
+    let sent: Vec<&str> = app
+        .client
+        .sent
+        .iter()
+        .filter_map(|command| match command {
+            backcord_core::chat::Command::Send { body, .. } => Some(body.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [r"ok ¯\\_(ツ)_/¯"]);
+}
+
 #[test]
 fn escape_stops_a_command_once_its_list_is_gone() {
     let (mut app, _folder) = with_commands(0);

@@ -124,10 +124,15 @@ pub fn command_list_view<'a>(
     let theme = ctx.look.theme;
     let commands = ctx.state.command_draft().is_none();
     let list = column![
-        container(text(heading).size(12).font(BOLD).color(theme.muted))
-            .padding([0, 6])
-            .height(24)
-            .align_y(Alignment::Center)
+        container(
+            text(backcord_iced_kit::i18n::t(heading))
+                .size(12)
+                .font(BOLD)
+                .color(theme.muted)
+        )
+        .padding([0, 6])
+        .height(24)
+        .align_y(Alignment::Center)
     ]
     .padding(6);
     if rows.is_empty() {
@@ -243,18 +248,30 @@ fn command_row<'a>(
         .wrapping(text::Wrapping::None)
     ];
     if !choice.description.is_empty() {
+        // A built-in command's is Discord's, in the window's language.
+        let description = if choice.built_in {
+            backcord_iced_kit::i18n::t(&choice.description)
+        } else {
+            choice.description.clone()
+        };
         words = words.push(
-            text(choice.description.clone())
+            text(description)
                 .size(12)
                 .color(theme.muted)
                 .wrapping(text::Wrapping::None),
         );
     }
     face = face.push(container(words).width(Length::Fill).clip(true));
-    if !choice.app.is_empty() {
+    // Where it comes from: its app, or Discord's "Built-In".
+    let source = if choice.built_in {
+        backcord_iced_kit::i18n::tr("Built-In").to_owned()
+    } else {
+        choice.app.clone()
+    };
+    if !source.is_empty() {
         face = face.push(
             container(
-                text(choice.app.clone())
+                text(source)
                     .size(12)
                     .font(SEMIBOLD)
                     .color(theme.muted)

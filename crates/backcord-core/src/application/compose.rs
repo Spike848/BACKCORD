@@ -424,6 +424,20 @@ impl Application {
             .filter(|_| Network::of(&id) == Network::Discord);
         let silent = silent_text.is_some();
         let text = silent_text.map_or(draft.as_str(), str::trim_start);
+        // Discord's built-in commands written out: the message one makes,
+        // or a nickname changed.
+        let made;
+        let mut tts = false;
+        let text = match self.built_in_send(&id, text) {
+            None => text,
+            Some(super::slash::BuiltInSend::Nothing) => return vec![],
+            Some(super::slash::BuiltInSend::Nick(nick)) => return self.built_in_nick(&id, nick),
+            Some(super::slash::BuiltInSend::Message { text, tts: aloud }) => {
+                tts = aloud;
+                made = text;
+                made.as_str()
+            }
+        };
         let body = self.outgoing_body(&id, text);
         if body.len() > chat::MAX_MESSAGE_BYTES {
             self.state.notice = Some("Keep messages under 16 KB.".into());
@@ -530,6 +544,7 @@ impl Application {
                 options: chat::SendOptions {
                     quiet_reply,
                     silent,
+                    tts,
                 },
                 reply: reply.take(),
                 files: if at == last {
@@ -576,6 +591,7 @@ impl Application {
             options: chat::SendOptions {
                 quiet_reply: reply.as_ref().is_some_and(|(_, ping)| !ping),
                 silent: false,
+                tts: false,
             },
             reply: reply.map(|(item, _)| item),
             files: vec![chat::OutgoingFile {

@@ -1958,7 +1958,8 @@ pub(super) fn command(
         | DiscordCommand::ShowAllChannels { .. }
         | DiscordCommand::JoinThread { .. }
         | DiscordCommand::ThreadState { .. }
-        | DiscordCommand::Member { .. }),
+        | DiscordCommand::Member { .. }
+        | DiscordCommand::OwnNickname { .. }),
     ) = command
     {
         change_person(command, discord, events);
@@ -2500,6 +2501,25 @@ fn change_person(
                 let _ = events.send(Event::PersonSaved(
                     result.map_err(|error| error.to_string()),
                 ));
+                return;
+            }
+            DiscordCommand::OwnNickname { server, user, nick } => {
+                let guild = discord::parse_server(&server).unwrap_or_default();
+                // Discord's words, as its `/nick` answers.
+                let said = match discord.set_member_nick(guild, &user, &nick).await {
+                    Err(error) => {
+                        tracing::warn!(
+                            error = format!("{error:#}"),
+                            "could not change the nickname"
+                        );
+                        "Your nickname could not be changed on this server.".to_owned()
+                    }
+                    Ok(()) if nick.is_empty() => {
+                        "Your nickname on this server has been reset.".to_owned()
+                    }
+                    Ok(()) => format!("Your nickname on this server has been changed to {nick}."),
+                };
+                let _ = events.send(Event::Error(said));
                 return;
             }
             DiscordCommand::Member {

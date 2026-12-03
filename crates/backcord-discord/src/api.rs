@@ -30,6 +30,9 @@ pub struct Sending<'a> {
     pub ping_reply: bool,
     /// Notifies nobody, as `@silent` does.
     pub silent: bool,
+    /// Read aloud to those viewing the channel, as `/tts` sends it;
+    /// Discord leaves it out without Send TTS Messages.
+    pub tts: bool,
     /// Counts its files as they go.
     pub progress: Option<&'a std::sync::Arc<crate::upload_progress::Progress>>,
 }
@@ -1484,6 +1487,7 @@ impl Api {
         uploads: &[Upload],
     ) -> Result<Value> {
         let mut body = message_body(content, options.nonce);
+        body["tts"] = options.tts.into();
         let mut flags = 0;
         if options.silent {
             flags |= SUPPRESS_NOTIFICATIONS;

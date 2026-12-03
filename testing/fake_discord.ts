@@ -172,6 +172,9 @@
 // them. Votes, ending a poll and its voters answer as
 // Discord's do, with MESSAGE_POLL_VOTE_ADD and _REMOVE, and once a poll ends,
 // a MESSAGE_UPDATE and a "poll closed" notice (type 46).
+// A message sent with `tts` keeps it where Alice holds Send TTS Messages,
+// or in a DM, as Discord does; GET /_control/tts lists the content of each
+// such message of hers.
 // GET /users/{id}/profile answers for everyone: Bob has a bio, pronouns, a
 // banner, a server bio and three badges, Carol a banner colour, and the rest
 // nothing more; Status Bot's says it's a bot. Friendships began at JOINED_AT,
@@ -1663,6 +1666,8 @@ type Message = {
    * files and embeds are empty for. */
   forward?: string;
   poll?: Poll;
+  /** Sent with `tts`, which Discord kept. */
+  tts?: boolean;
   /** A closed poll's notice (type 46): the poll's message. */
   pollResult?: string;
   /** A pin's notice (type 6): the message pinned. */
@@ -1744,7 +1749,7 @@ function wireMessage(message: Message, origin: string, nested = false): Record<s
     mention_roles: mayMention ? [...message.content.matchAll(/<@&(\d+)>/g)].map((match) => match[1]) : [],
     pinned: pins.get(message.channel)?.some((pin) => pin.message === message) ?? false,
     mention_everyone: mayMention && /@(everyone|here)\b/.test(message.content),
-    tts: false,
+    tts: !!message.tts,
     timestamp: iso(timeOf(message.id)),
     edited_timestamp: message.edited ? iso(message.edited) : null,
     // HAS_THREAD, once a thread started from it; a forum post's first
@@ -2379,6 +2384,8 @@ const reactorPages: string[] = [];
 const pollVotes: string[] = [];
 /** The polls Alice posted, as she sent them, as GET /_control/polls lists them. */
 const polls: unknown[] = [];
+/** The content of each message Alice sent read aloud, as GET /_control/tts lists them. */
+const spokenAloud: string[] = [];
 /** Each reaction a moderator removed, as GET /_control/reactor-removals lists
  *  them: the message, the emoji and the user. */
 const reactorRemovals: string[] = [];
@@ -9268,7 +9275,10 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         poll,
         activity,
         ...(voiceMessage ? { flags: 1 << 13 } : {}),
+        // Send TTS Messages, or a DM.
+        ...(body.tts === true && (privates.has(m[1]!) || aliceMay(12)) ? { tts: true } : {}),
       });
+      if (message.tts) spokenAloud.push(message.content);
       // An env's favourite GIF comes with its embed, so a recording doesn't
       // show its link for the moment before the embed would come.
       const favorite = envFavorites?.findIndex((gif) => gif.url === message.content.trim()) ?? -1;
@@ -13147,6 +13157,9 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/polls") {
       return Response.json(polls);
+    }
+    if (req.method === "GET" && path === "/_control/tts") {
+      return Response.json(spokenAloud);
     }
     if (req.method === "GET" && path === "/_control/typed") {
       return Response.json(typed);

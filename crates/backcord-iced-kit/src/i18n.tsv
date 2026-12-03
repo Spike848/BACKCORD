@@ -551,6 +551,8 @@ You can drag and drop files onto BACKCORD to upload them.	Puoi trascinare i file
 Change each participant's volume by right-clicking them in a call.	Cambia il volume di ogni partecipante cliccandolo con il tasto destro in una chiamata.
 Right click to pin messages in a channel or DM to save them for later.	Clicca con il tasto destro per fissare i messaggi in un canale o in un DM e ritrovarli più tardi.
 You can type / to view bot commands and other built-in commands	Scrivi / per vedere i comandi dei bot e gli altri comandi integrati
+You can type /tableflip and /unflip to spice up your messages.	Puoi scrivere /tableflip e /unflip per ravvivare i tuoi messaggi.
+You can type /nick to quickly change your nickname in a server.	Puoi scrivere /nick per cambiare velocemente il tuo nickname in un server.
 Local preview: sample data. Nothing leaves this computer.	Anteprima locale: dati di esempio. Niente esce da questo computer.
 Login	Accedi
 Long messages and code show their first lines, with Show more to see the rest.	I messaggi lunghi e il codice mostrano le prime righe, con "Mostra altro" per vedere il resto.
@@ -2650,6 +2652,19 @@ Required	Obbligatorio
 Loading commands…	Caricamento comandi…
 No commands match	Nessun comando corrispondente
 COMMANDS	COMANDI
+BUILT-IN	INTEGRATI
+Built-In	Integrati
+Appends ¯\_(ツ)_/¯ to your message.	Aggiunge ¯\_(ツ)_/¯ al tuo messaggio.
+Appends (╯°□°)╯︵ ┻━┻ to your message.	Aggiunge (╯°□°)╯︵ ┻━┻ al tuo messaggio.
+Appends ┬─┬ノ( º _ ºノ) to your message.	Aggiunge ┬─┬ノ( º _ ºノ) al tuo messaggio.
+Use text-to-speech to read the message to all members currently viewing the channel.	Usa la sintesi vocale per leggere il messaggio a tutti i membri che stanno visualizzando il canale.
+Displays text with emphasis.	Mostra il testo in corsivo.
+Marks your message as a spoiler.	Segna il tuo messaggio come spoiler.
+Change nickname on this server.	Cambia il tuo nickname su questo server.
+You do not have the Change Nickname permission on this server.	Non hai il permesso Cambia nickname su questo server.
+Your nickname on this server has been changed to {}.	Il tuo nickname su questo server è stato cambiato in {}.
+Your nickname on this server has been reset.	Il tuo nickname su questo server è stato reimpostato.
+Your nickname could not be changed on this server.	Non è stato possibile cambiare il tuo nickname su questo server.
 Discord didn't confirm this command was sent. Check for the app's answer before sending it again.	Discord non ha confermato l'invio del comando. Controlla la risposta dell'app prima di inviarlo di nuovo.
 Sending command…	Invio comando…
 Discord's login service closed the connection. Try again.	Il servizio di accesso di Discord ha chiuso la connessione. Riprova.
