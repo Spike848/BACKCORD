@@ -30,7 +30,6 @@ pub mod updates;
 pub use pages::DataEvent;
 #[cfg(test)]
 pub use pages::ClipsEvent;
-pub use pages::ClipsEvent;
 pub use pages::Extra;
 #[cfg(test)]
 pub(crate) use pages::Pref;
