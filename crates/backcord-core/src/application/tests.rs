@@ -362,6 +362,8 @@ mod polls;
 mod profile_editor;
 mod profiles;
 #[cfg(feature = "discord")]
+mod recovery;
+#[cfg(feature = "discord")]
 mod relationships;
 #[cfg(feature = "discord")]
 mod security;

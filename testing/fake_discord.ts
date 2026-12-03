@@ -407,6 +407,26 @@
 // Add ?reject to reject the ticket after its challenges are answered.
 // Start BACKCORD with BACKCORD_DISCORD_TEST_UNLINKED=1 to link. POST
 // /auth/logout ends the session, and GET /_control/logouts counts them.
+// Signing in and account recovery, all without a login: GET /experiments
+// gives a fingerprint. POST /auth/login takes password "password" and
+// answers with the token, except for newplace@example.com, which a new
+// location holds back (a form error code ACCOUNT_LOGIN_VERIFICATION_EMAIL)
+// until POST /auth/authorize-ip takes the token "ip-token" (as the email's
+// link carries it); +393331234567, which gets code 70007 and a texted code
+// (code 654321, PHONE_CODE) whose POST /phone-verifications/verify token
+// POST /auth/authorize-ip takes, and /phone-verifications/resend texts
+// again; suspended@example.com, refused 403 with a suspended_user_token that
+// POST /safety-hub/suspended/@me trades for a suspended standing with a
+// violation, whose review PUT /safety-hub/suspended/request-review/{id}
+// asks with the token, a `signal` and a note; and mfa@example.com, whose
+// ticket "login-ticket" POST /auth/mfa/totp finishes with the code 123456.
+// POST /auth/forgot answers {"method": "one_time_login"} for
+// once@example.com, 70007 for the phone number and 204 otherwise; POST
+// /auth/one-time-login takes the ticket "once-token", POST /auth/reset
+// "reset-token" (or the phone's verification token) with a password of 8 to
+// 72 characters, POST /auth/revert "revert-token" with a password and
+// answers with alice@example.com, and POST /reporting/review
+// "review-token". GET /_control/sign-ins lists what came to each of them.
 // Alice's devices, username, email, phone, password and two-factor
 // authentication, her standing, her connections and authorized apps, her
 // Server Boosts and gifts, and stages with their controls
@@ -7319,6 +7339,140 @@ const DETECTABLE_GAMES = [{ id: "123456789012345680", name: "Detected Fixture",
     { os: "win32", name: "backcord_detected_game.exe", is_launcher: false }
   ], third_party_skus: [] }];
 
+// --- Signing in and account recovery -----------------------------------------
+// See the header: these routes take no login.
+const SUSPENDED_TOKEN = "suspended-token";
+const SUSPENDED_VIOLATION = "1400000000000000000";
+const LOGIN_PHONE = "+393331234567";
+const signIns: { path: string; body: Record<string, unknown> }[] = [];
+const authorizedLogins = new Set<string>();
+
+function suspendedHub() {
+  const reviewed = signIns.some((sent) => sent.path === "/safety-hub/suspended/request-review");
+  return {
+    account_standing: { state: 500 },
+    is_dsa_eligible: true,
+    is_appeal_eligible: true,
+    username: users.alice.username,
+    appeal_eligibility: [2],
+    classifications: [{
+      id: SUSPENDED_VIOLATION,
+      classification_type: 3030,
+      description: "Spam",
+      explainer_link: null,
+      actions: [{ id: "1", action_type: 8, descriptions: ["Account suspended"] }],
+      max_expiration_time: "2099-01-01T00:00:00+00:00",
+      flagged_content: [],
+      is_coppa: false,
+      is_spam: false,
+      appeal_ingestion_type: 2,
+      ...(reviewed ? { appeal_status: { status: 1 } } : {}),
+    }],
+    guild_classifications: [],
+  };
+}
+
+/** The sign-in and recovery routes, which take no login, or null. */
+async function signInRoutes(req: Request, method: string, path: string): Promise<Response | null> {
+  if (req.headers.get("authorization")) return null;
+  if (method === "GET" && path === "/experiments") return json({ fingerprint: "fake-fingerprint" });
+  const body: any = method === "GET" ? {} : await req.json().catch(() => ({}));
+  const note = (as = path) => signIns.push({ path: as, body });
+  const invalid = (field: string, words: string) => fieldError(field, "INVALID", words);
+  const password = (sent: any) => typeof sent === "string" && sent.length >= 8 && sent.length <= 72;
+  if (method === "POST" && path === "/auth/login") {
+    note();
+    const login = String(body.login);
+    if (body.password !== "password") return invalid("login", "Login or password is invalid.");
+    if (login === "newplace@example.com" && !authorizedLogins.has(login)) {
+      return json({ message: "Invalid Form Body", code: 50035, errors: { login: { _errors: [{ code: "ACCOUNT_LOGIN_VERIFICATION_EMAIL", message: "New login location detected, please check your e-mail." }] } } }, 400);
+    }
+    if (login === LOGIN_PHONE && !authorizedLogins.has(login)) {
+      textedPhones.add(login);
+      return json({ message: "Phone verification required", code: 70007 }, 400);
+    }
+    if (login === "suspended@example.com") {
+      return json({ message: "Your account has been suspended", code: 40002, user_id: ALICE, suspended_user_token: SUSPENDED_TOKEN }, 403);
+    }
+    if (login === "mfa@example.com") {
+      return json({ user_id: ALICE, mfa: true, totp: true, sms: false, backup: true, webauthn: null, ticket: "login-ticket", login_instance_id: "instance" });
+    }
+    return json({ user_id: ALICE, token: TOKEN, user_settings: { locale: "en-US", theme: "dark" } });
+  }
+  if (method === "POST" && path === "/auth/mfa/totp") {
+    note();
+    if (body.ticket !== "login-ticket" || body.code !== "123456") return json({ message: "Invalid two-factor code", code: 60008 }, 400);
+    return json({ token: TOKEN, user_settings: { locale: "en-US", theme: "dark" } });
+  }
+  if (method === "POST" && path === "/phone-verifications/verify") {
+    note();
+    if (!textedPhones.has(String(body.phone)) || String(body.code) !== PHONE_CODE) return invalid("code", "Invalid verification code.");
+    const token = `phone-token-${phoneTokens.size + 1}`;
+    phoneTokens.set(token, String(body.phone));
+    return json({ token });
+  }
+  if (method === "POST" && path === "/phone-verifications/resend") {
+    note();
+    textedPhones.add(String(body.phone));
+    return empty();
+  }
+  if (method === "POST" && path === "/auth/authorize-ip") {
+    note();
+    const phone = phoneTokens.get(String(body.token));
+    if (body.token !== "ip-token" && !phone) return invalid("token", "Invalid verification token.");
+    authorizedLogins.add(phone ?? "newplace@example.com");
+    return empty();
+  }
+  if (method === "POST" && path === "/auth/forgot") {
+    note();
+    const login = String(body.login);
+    if (login === LOGIN_PHONE) {
+      textedPhones.add(login);
+      return json({ message: "Phone verification required", code: 70007 }, 400);
+    }
+    if (login === "once@example.com") return json({ method: "one_time_login" });
+    return empty();
+  }
+  if (method === "POST" && path === "/auth/reset") {
+    note();
+    if (body.token !== "reset-token" && !phoneTokens.has(String(body.token))) return invalid("token", "Invalid or expired token.");
+    if (!password(body.password)) return invalid("password", "Must be between 8 and 72 in length.");
+    return json({ token: TOKEN, user_id: ALICE });
+  }
+  if (method === "POST" && path === "/auth/one-time-login") {
+    note();
+    if (body.ticket !== "once-token") return invalid("ticket", "Invalid or expired login link.");
+    return json({ token: TOKEN });
+  }
+  if (method === "POST" && path === "/auth/revert") {
+    note();
+    if (body.token !== "revert-token") return invalid("token", "Invalid or expired token.");
+    if (!password(body.password)) return invalid("password", "Must be between 8 and 72 in length.");
+    return json({ email: "alice@example.com" });
+  }
+  if (method === "POST" && path === "/reporting/review") {
+    note();
+    if (body.token !== "review-token") return invalid("token", "Invalid or expired token.");
+    return json({});
+  }
+  if (method === "POST" && path === "/safety-hub/suspended/@me") {
+    note();
+    if (body.token !== SUSPENDED_TOKEN) return json({ message: "Missing Access", code: 50001 }, 403);
+    return json(suspendedHub());
+  }
+  let review: RegExpMatchArray | null;
+  if (method === "PUT" && (review = path.match(/^\/safety-hub\/suspended\/request-review\/(\d+)$/))) {
+    if (body.token !== SUSPENDED_TOKEN) return json({ message: "Missing Access", code: 50001 }, 403);
+    if (review[1] !== SUSPENDED_VIOLATION) return json({ message: "Unknown classification", code: 10000 }, 404);
+    const signal = Number(body.signal);
+    if (!Number.isInteger(signal) || signal < 0 || signal > 3) return fieldError("signal", "BASE_TYPE_CHOICES", "Value must be one of {0, 1, 2, 3}.");
+    if (String(body.user_input ?? "").length > 1000) return fieldError("user_input", "BASE_TYPE_MAX_LENGTH", "Must be 1000 or fewer in length.");
+    note("/safety-hub/suspended/request-review");
+    return json({ appeal_id: "1" });
+  }
+  return null;
+}
+
 async function api(req: Request, path: string, origin: string): Promise<Response> {
   // A Rich Presence application and its images. Games leave out their name
   // and name images by key, which the client turns into the application's
@@ -7376,6 +7530,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (ticket.reject) return invalidRemoteTicket();
     return json({ encrypted_token: await seal(ticket.key, TOKEN) });
   }
+  const signedIn = await signInRoutes(req, req.method, path);
+  if (signedIn) return signedIn;
   if (req.headers.get("authorization") !== apiToken) {
     return json({ message: "401: Unauthorized", code: 0 }, 401);
   }
@@ -11954,6 +12110,7 @@ const server = Bun.serve<SocketData>({
       return new Response("Bob is offline\n");
     }
     if (path === "/_control/logouts") return Response.json(logouts);
+    if (path === "/_control/sign-ins") return Response.json(signIns);
     if (req.method === "POST" && path === "/_control/stage") {
       if (!stageMade) {
         stageMade = true;

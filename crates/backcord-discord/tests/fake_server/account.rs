@@ -1885,3 +1885,175 @@ async fn requests_the_data_and_changes_consents_and_email_settings() {
         serde_json::json!({})
     );
 }
+
+/// Signing in when Discord asks for more than a password, and account
+/// recovery, all without a login: a new location held back until the email's
+/// token (or a phone's texted code) authorizes it, a suspended account's
+/// appeal, a forgotten password, a one-time login link, an account taken back
+/// and a report's review.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn signs_in_and_recovers_accounts_without_a_login() {
+    use backcord_discord::api::{Api, Forgot, LoginVerification, PasswordLogin, Suspended};
+    use serde_json::{Value, json};
+    let fixture = Fixture::start("signs_in_and_recovers_accounts_without_a_login").await;
+    let server = fixture.server;
+    let api = Api::anonymous().unwrap();
+
+    // A wrong password is a form error; the right one gives the login.
+    assert!(
+        api.password_login("alice@example.com", "nope", None)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        api.password_login("alice@example.com", "password", None)
+            .await
+            .unwrap(),
+        PasswordLogin::Token(client::TEST_TOKEN.into())
+    );
+
+    // A new location: held back, then authorized by the email's token.
+    let held = api
+        .password_login("newplace@example.com", "password", None)
+        .await
+        .unwrap_err();
+    assert!(!held.downcast_ref::<LoginVerification>().unwrap().phone);
+    assert!(api.authorize_ip("wrong").await.is_err());
+    api.authorize_ip("ip-token").await.unwrap();
+    assert!(matches!(
+        api.password_login("newplace@example.com", "password", None)
+            .await,
+        Ok(PasswordLogin::Token(_))
+    ));
+
+    // A phone number gets a texted code, whose token authorizes the location.
+    let held = api
+        .password_login("+393331234567", "password", None)
+        .await
+        .unwrap_err();
+    assert!(held.downcast_ref::<LoginVerification>().unwrap().phone);
+    api.resend_phone_code("+393331234567").await.unwrap();
+    assert!(api.verify_phone("+393331234567", "000000").await.is_err());
+    let token = api.verify_phone("+393331234567", "654321").await.unwrap();
+    api.authorize_ip(&token).await.unwrap();
+    assert!(
+        api.password_login("+393331234567", "password", None)
+            .await
+            .is_ok()
+    );
+
+    // Two-factor authentication still finishes with its ticket.
+    let PasswordLogin::Mfa { ticket } = api
+        .password_login("mfa@example.com", "password", None)
+        .await
+        .unwrap()
+    else {
+        panic!("no ticket")
+    };
+    assert!(api.mfa_login(&ticket, "000000").await.is_err());
+    assert_eq!(
+        api.mfa_login(&ticket, "123456").await.unwrap(),
+        client::TEST_TOKEN
+    );
+
+    // A suspended account: its token reads the standing and asks a review.
+    let refused = api
+        .password_login("suspended@example.com", "password", None)
+        .await
+        .unwrap_err();
+    let suspended = refused.downcast_ref::<Suspended>().unwrap();
+    assert_eq!(
+        format!("{suspended:?}"),
+        "Suspended(..)",
+        "its token never shows"
+    );
+    let token = suspended.token.clone();
+    assert!(api.suspended_safety_hub("wrong").await.is_err());
+    let hub =
+        backcord_discord::safety_hub::safety_hub(&api.suspended_safety_hub(&token).await.unwrap());
+    assert_eq!(hub.state, 500);
+    let violation = &hub.violations[0];
+    assert_eq!(violation.description, "Spam");
+    assert!(
+        api.suspended_request_review(&token, &violation.id, 9, "")
+            .await
+            .is_err()
+    );
+    api.suspended_request_review(&token, &violation.id, 2, "It was one message.")
+        .await
+        .unwrap();
+    let hub =
+        backcord_discord::safety_hub::safety_hub(&api.suspended_safety_hub(&token).await.unwrap());
+    assert_eq!(
+        hub.violations[0].appeal,
+        backcord_discord::safety_hub::Appeal::Pending
+    );
+
+    // A forgotten password: a link by email, a login link, or a texted code.
+    assert_eq!(
+        api.forgot_password("reset@example.com", None)
+            .await
+            .unwrap(),
+        Forgot::PasswordReset
+    );
+    assert_eq!(
+        api.forgot_password("once@example.com", None).await.unwrap(),
+        Forgot::OneTimeLogin
+    );
+    let texted = api
+        .forgot_password("+393331234567", None)
+        .await
+        .unwrap_err();
+    assert!(
+        texted
+            .downcast_ref::<LoginVerification>()
+            .is_some_and(|needed| needed.phone)
+    );
+    assert!(api.reset_password("reset-token", "short").await.is_err());
+    assert!(api.reset_password("wrong", "a new password").await.is_err());
+    assert!(matches!(
+        api.reset_password("reset-token", "a new password").await,
+        Ok(PasswordLogin::Token(_))
+    ));
+    assert_eq!(
+        api.one_time_login("once-token").await.unwrap(),
+        client::TEST_TOKEN
+    );
+    assert!(api.one_time_login("wrong").await.is_err());
+
+    // An account taken back with its recovery link, and a report's review.
+    assert!(api.revert_account("revert-token", "short").await.is_err());
+    assert_eq!(
+        api.revert_account("revert-token", "a new password")
+            .await
+            .unwrap(),
+        "alice@example.com"
+    );
+    assert!(api.report_review("wrong").await.is_err());
+    api.report_review("review-token").await.unwrap();
+
+    let sent: Vec<Value> =
+        serde_json::from_str(&control(server, "GET", "/_control/sign-ins", "")).unwrap();
+    let paths: Vec<&str> = sent
+        .iter()
+        .filter_map(|sent| sent["path"].as_str())
+        .collect();
+    for path in [
+        "/auth/authorize-ip",
+        "/auth/forgot",
+        "/auth/reset",
+        "/auth/one-time-login",
+        "/auth/revert",
+        "/reporting/review",
+        "/safety-hub/suspended/request-review",
+        "/phone-verifications/resend",
+    ] {
+        assert!(paths.contains(&path), "{path} wasn't asked: {paths:?}");
+    }
+    let review = sent
+        .iter()
+        .find(|sent| sent["path"] == "/safety-hub/suspended/request-review")
+        .unwrap();
+    assert_eq!(review["body"]["signal"], json!(2));
+}

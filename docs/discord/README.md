@@ -3,6 +3,7 @@
 | Area | Works on Linux | Open |
 | --- | --- | --- |
 | [Linking](#account-linking) | QR code from Settings, or the sign-in of a build without Matrix; unlinking; Discord's captcha, in the browser | Verify the reported two-captcha ticket rejection against real Discord |
+| [Sign-in and account recovery](#sign-in-and-account-recovery) | A login from a new location confirmed with the email's link or the phone's code; Forgot your password and the one-time login link; taking back an account whose email was changed; a report's review link; a suspended account's violations and review request | A check against real Discord; a password reset for an account with two-factor authentication |
 | [Voice](voice.md) | Server voice channels, [a card of who is in one](voice.md#who-is-in-a-voice-channel), [how long each one's call has gone on](voice.md#how-long-a-channels-call-has-gone-on), [its status, and setting it](voice.md#a-voice-channels-status), mute, deafen, per-person volume, [moving people to another channel](servers.md#someones-menu-in-a-voice-channel) from their menu or [by dragging them](servers.md#dragging-someone-to-another-voice-channel), voice gate with its sensitivity, [push-to-talk](voice.md#push-to-talk) and [keybinds](../keybinds.md) for mute, deafen and the input mode, [DeepFilterNet noise suppression](voice.md#microphone) and its strength, [camera video](voice.md#camera-video), [the soundboard](voice.md#soundboard), [stages](voice.md#stages) with their topic, audience, raised hands and speakers | A check of Windows audio, cameras and keybinds on real Windows, and of keybinds on real Wayland desktops |
 | [DM calls](voice.md#dm-calls) | Starting, ringing, answering and declining DM and group DM calls, with cameras | A check by hand through real Discord |
 | [Go Live](go-live.md) | Sharing a screen with its sound, watching streams | A check on real Windows |
@@ -361,11 +362,50 @@ Nothing is bought here.
 
 Link by QR code, the method mautrix-discord uses. BACKCORD shows a code from
 Discord's remote login service, and the person scans it with the Discord phone
-app. Pasting a token and email/password login aren't offered. A build with
+app. A build with
 Matrix links from Settings, under Discord; one without Matrix links on its
 sign-in screen, and signing out there unlinks. Either way, BACKCORD first says
 that Discord doesn't allow third-party clients, so linking puts the account at
 risk, and shows the code only when asked.
+
+## Sign-in and account recovery
+
+What Discord asks for besides the password, all without a login
+(`discord_link.rs`, the `Api` calls in `crates/backcord-discord/src/api.rs`, the
+links' parsing in `recovery.rs`, the screens in `signin/recover.rs`). Each
+answer is a phase of `DiscordLink`; the person answers with
+`Action::DiscordStep`, which the core turns into a `LinkStep` for the task.
+
+- **New login location.** `POST /auth/login` refused with the form error
+  `ACCOUNT_LOGIN_VERIFICATION_EMAIL` (`LoginVerification`): Discord emailed a
+  link to `discord.com/authorize-ip#token=...`. BACKCORD has no window for it,
+  so the person pastes the link (or the bare token), and
+  `POST /auth/authorize-ip` takes the token; the sign-in then goes again with
+  the login and password the phase held in memory. A phone number gets code
+  70007 and a texted code instead: `POST /phone-verifications/verify` trades
+  it for the token (`POST /phone-verifications/resend` texts it again).
+- **Forgot your password.** `POST /auth/forgot` answers `one_time_login` for an
+  account that can use the emailed login link (`POST /auth/one-time-login`
+  with its `ticket` gives the login), or otherwise sends a reset link (a
+  phone number, code 70007, a texted code): `POST /auth/reset` with the token
+  and the new password (8 to 72 characters) gives the login. An account with
+  two-factor authentication isn't finished here: the screen says to finish on
+  discord.com. Discord's captcha shows as in the sign-in.
+- **Any link from an email.** The screen "I have a link from Discord's email"
+  reads the path of what is pasted: `/authorize-ip`, `/one-time`, `/reset`,
+  `/revert` (`POST /auth/revert` with the token and a new password gives the
+  email back, and drops the logins, phone numbers and two-factor methods), and
+  `/report-review` (`POST /reporting/review`, a report's second look).
+- **Suspended account.** `POST /auth/login` (or the two-factor step) refused
+  with 403 and a `suspended_user_token` (`Suspended`, never printed): the token
+  goes in the body of `POST /safety-hub/suspended/@me` for the standing and
+  violations, and of `PUT /safety-hub/suspended/request-review/{id}` with the
+  appeal signal and note, as Account Status asks a review. Confirming the age
+  of an underage suspension, which Discord's page does with a partner, isn't
+  offered.
+
+The fake Discord answers all of them for fixed logins and tokens (see its
+header); `signs_in_and_recovers_accounts_without_a_login` runs them.
 
 HTTPS requests and WebSockets alike trust the certificates the system trusts,
 through `rustls-platform-verifier`, so a reverse proxy whose CA is in the

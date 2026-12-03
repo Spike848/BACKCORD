@@ -34,6 +34,8 @@ pub const TOKEN: &str = "sign-in-token";
 pub const RECOVERY: &str = "sign-in-recovery";
 pub const MFA: &str = "sign-in-mfa";
 
+pub(crate) mod recover;
+
 /// What the sign-in screen holds as it's filled in.
 pub struct SignIn {
     pub homeserver: String,
@@ -48,6 +50,14 @@ pub struct SignIn {
     pub show_password: bool,
     pub show_token: bool,
     pub mfa: String,
+    /// The link, code or email typed on a recovery screen, the new password
+    /// typed there, and the suspended account's review request: the violation
+    /// it's for, why (the appeal signal) and the note.
+    pub recover: String,
+    pub new_password: String,
+    pub review: Option<String>,
+    pub signal: Option<u8>,
+    pub note: String,
     /// A Matrix recovery key, in the verify banner.
     pub recovery: String,
     /// A saved session can be tried again: worked out while the screen
@@ -81,6 +91,11 @@ impl Default for SignIn {
             show_password: false,
             show_token: false,
             mfa: String::new(),
+            recover: String::new(),
+            new_password: String::new(),
+            review: None,
+            signal: None,
+            note: String::new(),
             recovery: String::new(),
             restore_available: false,
             code: None,
@@ -144,10 +159,24 @@ pub enum Event {
     RefreshTrust,
     /// Sign in again with a saved account's kept login, by its id.
     UseSaved(String),
-    /// Discord's pages for a forgotten password and a new account, in the
-    /// browser.
-    Forgot,
+    /// Discord's page for a new account, in the browser.
     Register,
+    /// Discord's recovery screens: forgotten password; a link from one of
+    /// its emails; the link, code or email typed and the new password typed;
+    /// send them; text the code again.
+    Forgot,
+    OpenLink,
+    RecoverText(String),
+    RecoverPassword(String),
+    RecoverStep,
+    Resend,
+    /// The suspended account's review: open a violation's form, choose why,
+    /// write the note, send it. A page of Discord's, in the browser.
+    ReviewOpen(String),
+    ReviewSignal(u8),
+    ReviewNote(String),
+    ReviewSend,
+    Help(String),
 }
 
 impl std::fmt::Debug for Event {
@@ -175,8 +204,18 @@ impl std::fmt::Debug for Event {
             Event::Recover => backcord_iced_kit::i18n::tr("Recover"),
             Event::RefreshTrust => backcord_iced_kit::i18n::tr("RefreshTrust"),
             Event::UseSaved(id) => return write!(formatter, "UseSaved({id:?})"),
-            Event::Forgot => "Forgot",
             Event::Register => "Register",
+            Event::Forgot => "Forgot",
+            Event::OpenLink => "OpenLink",
+            Event::RecoverText(_) => "RecoverText(..)",
+            Event::RecoverPassword(_) => "RecoverPassword(..)",
+            Event::RecoverStep => "RecoverStep",
+            Event::Resend => "Resend",
+            Event::ReviewOpen(_) => "ReviewOpen(..)",
+            Event::ReviewSignal(_) => "ReviewSignal(..)",
+            Event::ReviewNote(_) => "ReviewNote(..)",
+            Event::ReviewSend => "ReviewSend",
+            Event::Help(_) => "Help(..)",
         };
         formatter.write_str(name)
     }
@@ -194,6 +233,7 @@ pub fn workspace(app: &App) -> bool {
 impl SignIn {
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         let busy = cx.state().busy;
+        let forgot = matches!(event, Event::Forgot);
         match event {
             Event::Homeserver(text) => self.homeserver = text,
             Event::Username(text) => self.username = text,
@@ -236,6 +276,7 @@ impl SignIn {
             }
             Event::Back => {
                 forget(&mut self.mfa);
+                self.forget_recovery();
                 cx.dispatch(Action::CancelDiscordLink);
                 return Task::none();
             }
@@ -282,10 +323,61 @@ impl SignIn {
                 cx.dispatch(Action::UseSavedAccount(id));
                 return Task::none();
             }
-            Event::Forgot => crate::browser::open(FORGOT_PAGE),
             Event::Register => crate::browser::open(REGISTER_PAGE),
+            Event::Forgot | Event::OpenLink => {
+                self.forget_recovery();
+                cx.dispatch(Action::OpenDiscordRecover(forgot));
+                return operation::focus(recover::TEXT);
+            }
+            Event::RecoverText(text) => self.recover = text,
+            Event::RecoverPassword(text) => self.new_password = text,
+            Event::RecoverStep => {
+                cx.dispatch(Action::DiscordStep {
+                    text: self.recover.clone(),
+                    password: self.new_password.clone(),
+                });
+                // What was typed goes once it's on its way: the next phase
+                // asks for its own.
+                if matches!(cx.state().discord_link, Some(DiscordLink::Checking)) {
+                    self.forget_recovery();
+                }
+                return Task::none();
+            }
+            Event::Resend => {
+                cx.dispatch(Action::DiscordResend);
+                return Task::none();
+            }
+            Event::ReviewOpen(id) => {
+                self.review = Some(id);
+                self.signal = None;
+                self.note.clear();
+                return operation::focus(recover::NOTE);
+            }
+            Event::ReviewSignal(signal) => self.signal = Some(signal),
+            Event::ReviewNote(text) => self.note = text,
+            Event::ReviewSend => {
+                if let (Some(violation), Some(signal)) = (self.review.take(), self.signal.take()) {
+                    cx.dispatch(Action::DiscordReview {
+                        violation,
+                        signal,
+                        note: std::mem::take(&mut self.note),
+                    });
+                }
+                return Task::none();
+            }
+            Event::Help(page) => crate::browser::open(&page),
         }
         Task::none()
+    }
+
+    /// Lets go of what a recovery screen held: the link, code and new
+    /// password, and the review being written.
+    fn forget_recovery(&mut self) {
+        forget(&mut self.recover);
+        forget(&mut self.new_password);
+        self.review = None;
+        self.signal = None;
+        self.note.clear();
     }
 
     /// Takes in what changed for the sign-in screen: the QR code to show,
@@ -466,7 +558,6 @@ const WIDE_CARD: f32 = 784.0;
 const NARROW_CARD: f32 = 480.0;
 /// Where Discord sends someone who forgot their password, and where it
 /// makes an account: both in the browser.
-const FORGOT_PAGE: &str = "https://discord.com/login";
 const REGISTER_PAGE: &str = "https://discord.com/register";
 
 /// The BACKCORD sign-in, laid out as Discord's: one card centred on the
@@ -483,7 +574,14 @@ fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     let window = cx.look.window;
     let step = matches!(
         state.discord_link,
-        Some(DiscordLink::Checking | DiscordLink::Captcha(_) | DiscordLink::Mfa { .. })
+        Some(
+            DiscordLink::Checking
+                | DiscordLink::Captcha(_)
+                | DiscordLink::Mfa { .. }
+                | DiscordLink::Location { .. }
+                | DiscordLink::Recover(_)
+                | DiscordLink::Suspended(_)
+        )
     );
     let wide = !step && window.width >= QR_FROM;
     let inside: Element<'a, Message> = if step {
@@ -748,6 +846,11 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
                 .width(Length::Fill),
         );
     }
+    side = side.push(link(
+        theme,
+        backcord_iced_kit::i18n::tr("I have a link from Discord's email"),
+        open.then_some(Message::SignIn(Event::OpenLink)),
+    ));
     side = side.push(
         row![
             text(backcord_iced_kit::i18n::tr("Need an account?"))
@@ -1153,6 +1256,9 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 )
                 .into()
         }
+        Some(
+            DiscordLink::Location { .. } | DiscordLink::Recover(_) | DiscordLink::Suspended(_),
+        ) => recover::panel(ctx).unwrap_or_else(|| Space::new().into()),
         Some(DiscordLink::Checking) => text("Accesso in corso...")
             .size(16)
             .color(theme.secondary)

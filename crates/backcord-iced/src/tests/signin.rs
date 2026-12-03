@@ -345,3 +345,129 @@ fn back_on_the_sign_in_screen_the_matrix_id_takes_the_keys() {
     let again = app.sign_in.sync(app.client.state(), app.client.root());
     assert_eq!(again.units(), 0);
 }
+
+/// The screens for what Discord asks besides a password: a new login
+/// location, a forgotten password, an account taken back, and a suspended
+/// account's review. Each is a phase of the linking the core drives; its
+/// secrets stay out of the screen's log lines.
+#[test]
+#[cfg(not(feature = "matrix"))]
+fn the_recovery_screens_show_what_discord_asks_for() {
+    use backcord_core::{
+        application::{DiscordLink, Done, PasswordKind, Recover, Secret, Suspension},
+        chat::{Appeal, Standing, StandingState, Violation},
+        discord_link::Progress,
+    };
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    // As signing in starts it, without reaching Discord.
+    app.client.app.state.discord_link = Some(DiscordLink::Checking);
+    // A new location, by email: paste the link.
+    let _ = app.update(Message::Linking(Progress::Location {
+        login: "alice@example.com".into(),
+        password: Secret::new("hunter22"),
+        phone: None,
+        error: Some("Invalid verification token.".into()),
+        sent: false,
+    }));
+    assert!(shows(&app, "Verify Login Location"));
+    assert!(shows(&app, "Invalid verification token."));
+    interact(&mut app, |ui| {
+        ui.click(Id::new(signin::recover::TEXT))
+            .expect("the link's field");
+        ui.typewrite("https://discord.com/authorize-ip#token=abc");
+    });
+    assert_eq!(
+        app.sign_in.recover,
+        "https://discord.com/authorize-ip#token=abc"
+    );
+    assert!(!format!("{:?}", signin::Event::RecoverText("abc".into())).contains("abc"));
+    assert!(!format!("{:?}", app.sign_in).contains("abc"));
+    // Sent, the typed link goes with its screen.
+    let _ = app.update(Message::SignIn(signin::Event::RecoverStep));
+    assert!(matches!(
+        app.client.state().discord_link,
+        Some(DiscordLink::Checking)
+    ));
+    assert!(app.sign_in.recover.is_empty());
+    // By phone: the code, and asking for it again.
+    let _ = app.update(Message::Linking(Progress::Location {
+        login: "+393331234567".into(),
+        password: Secret::new("hunter22"),
+        phone: Some("+393331234567".into()),
+        error: None,
+        sent: false,
+    }));
+    assert!(shows(&app, "Verify your phone number"));
+    assert!(shows(&app, "Didn't get a code? Resend Code"));
+    let _ = app.update(Message::Linking(Progress::Resent(None)));
+    assert!(shows(&app, "We sent you a new code."));
+
+    // The forgotten password's screen from the sign-in card, and the link's.
+    let _ = app.update(Message::SignIn(signin::Event::Back));
+    let _ = app.sync();
+    interact(&mut app, |ui| {
+        ui.click("Forgot your password?").expect("its link");
+    });
+    assert!(shows(
+        &app,
+        "Enter the email or phone number of your account. Discord sends you what you need to get back in."
+    ));
+    let _ = app.update(Message::Linking(Progress::Recover(Recover::Link {
+        intent: backcord_core::application::LinkIntent::OneTimeLogin,
+        phone: None,
+        error: None,
+        sent: false,
+    })));
+    assert!(shows(&app, "Check your email for a login link"));
+    // An account taken back asks for the new password, then says it's done.
+    let _ = app.update(Message::Linking(Progress::Recover(Recover::NewPassword {
+        kind: PasswordKind::Revert,
+        token: Secret::new("t"),
+        error: None,
+    })));
+    assert!(shows(&app, "Account Recovery"));
+    assert!(shows(&app, "Start recovery process"));
+    let _ = app.update(Message::Linking(Progress::Recover(Recover::Done(
+        Done::Reverted("alice@example.com".into()),
+    ))));
+    assert!(shows(&app, "Account recovery successful!"));
+    assert!(shows(&app, "Back"));
+
+    // A suspended account: its violation, and the form to ask a review.
+    let _ = app.update(Message::Linking(Progress::Suspended(Suspension {
+        token: Secret::new("suspended-token"),
+        standing: Some(Standing {
+            state: StandingState::Suspended,
+            violations: vec![Violation {
+                id: "9".into(),
+                description: "Spam".into(),
+                server: None,
+                explainer: None,
+                actions: vec!["Account suspended".into()],
+                at: None,
+                expires: None,
+                appeal: Appeal::InApp,
+            }],
+        }),
+        notice: None,
+        error: None,
+    })));
+    assert!(shows(&app, "Your account is suspended"));
+    assert!(shows(&app, "You broke Discord's rules for Spam"));
+    interact(&mut app, |ui| {
+        ui.click("Request a review").expect("the review's button");
+    });
+    assert_eq!(app.sign_in.review.as_deref(), Some("9"));
+    assert!(shows(&app, "Why are you asking for a review?"));
+    interact(&mut app, |ui| {
+        ui.click("I don't agree with the penalty")
+            .expect("a reason");
+    });
+    assert_eq!(app.sign_in.signal, Some(2));
+    let _ = app.update(Message::SignIn(signin::Event::ReviewNote(
+        "One message.".into(),
+    )));
+    let _ = app.update(Message::SignIn(signin::Event::ReviewSend));
+    assert!(app.sign_in.review.is_none() && app.sign_in.note.is_empty());
+}
