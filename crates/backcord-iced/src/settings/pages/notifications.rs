@@ -155,6 +155,7 @@ impl<'a> Page<'a> {
                     |index| pref(Pref::ReactionNotifications(index as u8)),
                 ),
             ]));
+            parts.extend(self.email_parts());
         }
         let silent = prefs.disable_all_sounds;
         parts.extend([

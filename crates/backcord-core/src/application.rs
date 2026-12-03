@@ -32,6 +32,7 @@ mod clean_up;
 mod commands;
 mod compose;
 mod cosmetics;
+mod data_privacy;
 mod delete_all;
 mod discord_account;
 mod dm_folders;
@@ -103,6 +104,9 @@ pub use chat_export::{EXPORT_COUNT, ExportDialog, ExportSpan, Exporting};
 pub use clean_up::{CLEAN_UP_MOST, CleanUp, CleanUpInput, INACTIVE_MS, InactiveGroup};
 pub use commands::{AppCommands, CommandTarget, SlashCommand};
 pub use cosmetics::Cosmetics;
+pub use data_privacy::{
+    DataInput, DataPrivacy, EMAIL_KINDS, REQUEST_KINDS, RequestBlock, RequestDialog,
+};
 pub use delete_all::{DeleteAllDialog, DeletingAll};
 pub use dm_folders::{DmFolder, DmFolderChange};
 pub use event_calendar::{
@@ -756,6 +760,9 @@ pub struct AppState {
     /// The Discord account's devices and the dialogs that change it, from
     /// Settings.
     pub security: Security,
+    /// The Discord account's data request, consents and email settings,
+    /// from Settings.
+    pub data_privacy: DataPrivacy,
     /// Connections and Authorized Apps, from Settings.
     pub linked: Linked,
     /// Server Boost and Gift Inventory, from Settings.
@@ -2914,6 +2921,9 @@ pub enum Action {
     CancelMfa,
     /// Something done on My Account's security or on Devices.
     Security(SecurityInput),
+    /// Something done on Privacy & Safety's data section or the email
+    /// settings.
+    Data(DataInput),
     /// Something done on Connections or Authorized Apps.
     Linked(LinkedInput),
     /// Something done on Server Boost or Gift Inventory.
@@ -5288,6 +5298,7 @@ impl Application {
             Action::ConfirmMfa => self.confirm_mfa(),
             Action::CancelMfa => self.cancel_mfa(),
             Action::Security(input) => self.security_input(input),
+            Action::Data(input) => self.data_input(input),
             Action::Linked(input) => self.linked_input(input),
             Action::Inventory(input) => self.inventory_input(input),
             Action::Shop(input) => self.shop_input(input),
@@ -6354,6 +6365,7 @@ impl Application {
             Event::AccountChanged(result) => return self.account_changed(result),
             Event::AccountInfo(result) => self.account_read(result),
             Event::Standing(result) => self.standing_read(result),
+            Event::Data(answer) => self.data_answered(answer),
             Event::Linked(answer) => return self.linked_answered(answer),
             Event::Inventory(answer) => return self.inventory_answered(answer),
             Event::Shop(answer) => return self.shop_answered(answer),

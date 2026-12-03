@@ -29,8 +29,10 @@ pub use extras::{
     emulate_platform, fake_nitro, relationship_notifier,
 };
 mod clips;
+mod data_privacy;
 pub use clips::ClipsEvent;
 pub(super) use clips::list as clips_list;
+pub use data_privacy::DataEvent;
 mod games;
 mod inventory;
 pub(super) use inventory::{BOOST_SEARCH, gift_link, typed_code};

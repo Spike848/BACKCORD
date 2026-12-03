@@ -26,6 +26,8 @@ mod theme_preview;
 pub(crate) use pages::copy_sound;
 pub mod updates;
 
+#[cfg(test)]
+pub use pages::DataEvent;
 pub use pages::Extra;
 #[cfg(test)]
 pub(crate) use pages::Pref;
@@ -44,7 +46,7 @@ pub mod voice;
 
 use crate::widgets::scroll_view;
 use backcord_core::application::{
-    Action, AppState, BoostQuestion, InventoryInput, LinkedInput, SecurityInput,
+    Action, AppState, BoostQuestion, DataInput, InventoryInput, LinkedInput, SecurityInput,
 };
 use backcord_core::new_tags::{self, Page as NewPage};
 use iced::{
@@ -237,6 +239,8 @@ impl Section {
                 "Spam",
                 "Sensitive content filters",
                 "Profile Privacy",
+                "How Discord Uses My Data",
+                "Request all of my data",
             ],
             Section::ActivityPrivacy => &["Activity joining", "Allow friends to join my game"],
             Section::Language => &["Select a Language"],
@@ -477,6 +481,8 @@ pub enum Event {
     Overlay(pages::OverlayEvent),
     /// Privacy & Safety's and Activity Privacy's choices.
     Privacy(pages::PrivacyEvent),
+    /// The data request, consents and email settings.
+    Data(pages::DataEvent),
     Voice(voice::Event),
     Theme(appearance::Event),
     /// Recording a keybind starts or stops: push to talk's or a row's.
@@ -673,6 +679,11 @@ impl Settings {
                     cx.dispatch(Action::Linked(LinkedInput::LoadConnections));
                 }
                 Section::AuthorizedApps => cx.dispatch(Action::Linked(LinkedInput::LoadApps)),
+                Section::Privacy => {
+                    cx.dispatch(Action::Data(DataInput::LoadPrivacy));
+                    cx.dispatch(Action::Security(SecurityInput::LoadAccount));
+                }
+                Section::Notifications => cx.dispatch(Action::Data(DataInput::LoadEmail)),
                 Section::ServerBoost => {
                     cx.dispatch(Action::Inventory(InventoryInput::LoadBoosts));
                 }
@@ -869,6 +880,7 @@ impl Settings {
             Event::Clips(event) => return self.clips_event(event, cx),
             Event::Overlay(event) => return self.overlay_event(event, cx),
             Event::Privacy(event) => self.privacy_event(event, cx),
+            Event::Data(event) => self.data_event(event, cx),
             Event::Voice(event) => self.voice_event(event, cx),
             Event::Theme(event) => return self.theme_event(event, cx),
             Event::Record(target, on) => self.record(target, on),

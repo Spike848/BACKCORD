@@ -934,6 +934,7 @@ impl Application {
         self.state.discord_show_game = false;
         self.state.discord_status_until = None;
         self.state.discord_privacy = Arc::default();
+        self.state.data_privacy = Default::default();
         self.state.discord_playing = None;
         self.state.discord_activities = Default::default();
         self.state.join_sounds.clear();

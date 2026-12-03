@@ -10,6 +10,7 @@
 | [DMs](people.md#dms) | DMs, group DMs, message requests and spam, starting a DM, [a DM's menu](people.md#a-dms-menu): pinning, muting, closing and leaving a group; [a group's invite link and Clean Up Inactive Group DMs](people.md#group-dms-invite-links-and-cleaning-up) | |
 | [Friends](people.md#friends-and-requests) and [profiles](people.md#profiles) | Friends list, friend requests, adding by username, profile cards with their badges and [the badge directory](people.md#the-badge-directory) a click on one opens, others' server tags and their servers' cards, the DM panel, custom status, [editing one's profile](people.md#editing-ones-main-profile), with its theme, name style and server tag, and [server profiles](people.md#editing-ones-server-profile), notes, friend nicknames, removing friends, ignoring, blocking and unblocking, also [from a profile](people.md#profiles), [the blocked list](people.md#friends-and-requests), [alerts when someone removes this account](people.md#relationship-alerts), [Badge Spoofer](people.md#badge-spoofer) on one's own profile, here alone, [privacy and safety settings](people.md#privacy-and-safety), also a server's | A list of the ignored |
 | [Account security](#account-security) | Account Info, Password & Security and Account Status: the email, phone and age group; claiming the account; [devices](#account-security) signed in, and signing them out; approving another device's login from its QR code's link; changing the username, email, phone and password; two-factor authentication with an authenticator app on and off, texted codes on and off, renaming and removing security keys, the backup codes; the standing, violations and asking for a review; confirming the age in the browser; disabling or deleting the account | Adding passkeys and security keys; removing an assigned age group; regenerating backup codes |
+| [Data and email](#data-and-email) | Privacy & Safety's How Discord Uses My Data: requesting all the account's data, choosing what to include, what Discord says of the last request and when the next can be asked; the consents to improve and to personalize Discord; Notifications' email settings, one switch a kind of email | A check by hand through real Discord; unsubscribing from all marketing emails in one go; third-party data for Sponsored Content |
 | [Connections and authorized apps](#connections-and-authorized-apps) | Settings' Activities & Authorizations: the connected accounts, each one's choices, unlinking it, linking a new one or a revoked one again in the browser; the authorized apps with what they may do, deauthorizing them | Domain and Mastodon connections, which ask for a domain or a server first; Contact Sync; an app's other authorizations |
 | [Server Boosts and gifts](#server-boosts-and-gifts) | Settings' Billing Settings: where each boost is, moving one to another server or putting an unused one on one, canceling one and keeping it again; the gifts bought with their links, making, copying and revoking links; redeeming a gift code typed by hand | Buying boosts, Nitro or gifts; the cancellation's billing date and its invoice preview; the gift styles |
 | [Shop](shop.md) | The Shop in the DM list: categories, search, filters and sort, cards previewed on one's own avatar or name, prices in money and Orbs, Owned, details, Use Now; buying with a saved payment method at the total and taxes Discord's preview gives, once per Buy, claiming with Orbs, gifting to a friend; bank authentication and adding payment methods in the browser | A check against real Discord; variants past the first; verifying the purchase token |
@@ -244,6 +245,47 @@ page changes.
   it asks; Discord ends every login, and BACKCORD signs out. An account
   that owns servers is refused with code 40011, said as Discord's client
   says it.
+
+## Data and email
+
+Privacy & Safety's How Discord Uses My Data and Notifications' email
+settings (`backcord_discord::data_privacy`, `discord_text/data_privacy.rs`,
+`application/data_privacy.rs`, read as each page shows, with `Loaded` as
+Account Status does).
+
+- **The data request.** `GET /users/@me/harvest` gives the latest harvest
+  (204 for none), `POST /users/@me/harvest` asks for a copy of the data and
+  gives the harvest: its `status` (0 queued, 1 running, 2 failed, 3
+  completed, 4 cancelled), `state` (DELIVERED once emailed), `email`,
+  `created_at` and `harvest_metadata.user_is_staff`. The kinds to include go
+  as `backends`: Discord's client names Messages, Servers, Activities, Your
+  Activity and Support Tickets (`messages`, `guilds`, `activities`,
+  `analytics`, `zendesk`, after the harvest's own backend names, which the
+  docs list; account information, `users`, always goes with them). With
+  all five chosen no `backends` is sent, which asks for everything, Discord
+  says. docs.discord.food gives no cooldown; Discord's help centre says a
+  request every 30 days, so the page says when the next can be asked
+  (`created_at` plus 30 days) and the button waits, except after a failed or
+  cancelled request. A request Discord refuses shows its words in the card.
+  The email Discord sends when the data is ready isn't BACKCORD's to show.
+- **Consents.** `GET /users/@me/consent` gives `personalization` and
+  `usage_statistics`, each `{consented}`; `POST /users/@me/consent` with
+  `grant` and `revoke` lists changes them (the docs show only
+  `personalization` in the answer of the change; the web client changes
+  both with it). Third-party data for Sponsored Content and the Quests
+  switches are settings of the user settings protobuf, not consents, and
+  aren't here.
+- **Email settings.** `GET` and `PATCH /users/@me/email-settings`:
+  `{initialized, categories}`, the change `{settings: {categories:
+  {name: on}}}`. Only the categories Phoenix lists are shown
+  (`communication`, `social`, `tips`, `recommendations_and_events`,
+  `updates_and_announcements`; `family_center_digest` belongs to Family
+  Center, which isn't here). Phoenix's "Unsubscribe" from all marketing
+  emails has no endpoint of its own that could be verified, so it isn't
+  offered: each switch does the same one at a time.
+
+Not verified against real Discord: the `backends` names of a partial
+request, and the answer's shape of `POST /users/@me/consent`.
 
 ## Connections and authorized apps
 

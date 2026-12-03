@@ -265,6 +265,7 @@ impl<'a> Page<'a> {
             linked,
             move |index| change(PrivacyChange::Profile(profiles[index])),
         ));
+        parts.extend(self.data_usage_parts());
         form::page(parts)
     }
 
