@@ -76,6 +76,16 @@ cifrata.
 - **Richiedi tutti i miei dati**: in Privacy scegli cosa includere e chiedi i tuoi dati a Discord; BACKCORD mostra l'attesa e il link per scaricarli entro 30 giorni.
 - **Consensi sull'uso dei dati**: personalizzazione di Discord e miglioramento del servizio si danno e si tolgono dalle impostazioni.
 - **Preferenze email**: nella pagina Notifiche scegli quali email ricevere da Discord.
+- **Segnala messaggio, utente o profilo**: dal tasto destro, guidata dal menu di Discord passo dopo passo; alla fine "Grazie per la segnalazione" con Blocca, Ignora ed Elimina messaggio.
+- **Accesso da un posto nuovo**: Discord chiede la verifica via email, incolli il link o il token nella schermata di accesso (SMS per chi ha il telefono).
+- **Recupero dell'account dentro l'app**: password dimenticata e link di accesso una tantum, "annulla le modifiche all'account" dal link ricevuto, e per l'account sospeso la richiesta di riesame.
+- **Studio emoji**: caricando un'emoji la ritagli, ingrandisci, ruoti e specchi; le GIF animate vengono ritagliate fotogramma per fotogramma.
+- **Super reazioni**: con Nitro, una reazione speciale in un riquadro a parte con l'alone nel colore di Discord.
+- **Messaggi ufficiali del server**: nelle impostazioni del server la pagina Messaggi ufficiali (con il colore) e lo stile dei messaggi ufficiali in chat.
+- **Permessi dei comandi delle app**: per ogni comando di un'app scegli ruoli, utenti e canali che possono usarlo.
+- **DM con una persona bloccata**: una barra "hai bloccato questa persona" sopra la scrittura.
+- **Anteprima del canale vocale**: guardi chi c'è e cosa succede in un canale vocale senza entrare.
+- **Suggerimenti sulla schermata di caricamento**: mentre BACKCORD si avvia compare un suggerimento utile.
 
 ## Novità della 1.7.6
 
