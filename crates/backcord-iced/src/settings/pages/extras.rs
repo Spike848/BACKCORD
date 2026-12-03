@@ -1,4 +1,4 @@
-//! Extra features, as Equicord lists its plugins: a card for each, two to
+//! Extra features: a card for each, two to
 //! a row, with its name, what it does, a gear for those with settings and
 //! its switch. The gear opens the feature's settings in a dialog over
 //! Settings, which Escape, Close or a click outside closes.
@@ -35,7 +35,6 @@ pub enum Extra {
     AutoBump,
     AutoVoiceStatus,
     CustomActivity,
-    Questify,
 }
 
 /// Hands Discord's side the Custom Activity: none while it's off.
@@ -446,15 +445,7 @@ impl<'a> Page<'a> {
         let relationships = prefs.relationship_notifier.unwrap_or(true);
         let fake_nitro = prefs.fake_nitro.unwrap_or(false);
         let badge_spoofer = prefs.badge_spoofer.unwrap_or(false);
-        let questify = crate::questify::on(prefs);
         let cards = vec![
-            self.plugin(
-                tr("Questify"),
-                tr("Enhances Quests: a Quests button with the count of unclaimed Quests, notifications of new and completed Quests, tile colours, sorting by status, ignored Quests and auto-enroll."),
-                questify,
-                Pref::Questify(!questify),
-                Some(Extra::Questify),
-            ),
             self.plugin(
                 tr("Emulate Platforms"),
                 tr("Shows the platforms people are online on beside their names, coloured by their status, and chooses the platform Discord sees you on."),
@@ -1288,13 +1279,6 @@ impl<'a> Page<'a> {
                     ],
                 )
             }
-            Extra::Questify => (
-                tr("Questify"),
-                tr(
-                    "Enhances Quests: a Quests button with the count of unclaimed Quests, notifications of new and completed Quests, tile colours, sorting by status, ignored Quests and auto-enroll.",
-                ),
-                self.questify_options(),
-            ),
             Extra::RelationshipNotifier => {
                 let switches = relationship_switches(prefs);
                 (

@@ -4784,7 +4784,7 @@ Nitro exclusive	Esclusiva Nitro
 Orbs Exclusive	Esclusiva Orbs
 Price	Prezzo
 With Nitro	Con Nitro
-Orbs	Orbs
+Orbs	Orb
 Your Orbs	I tuoi Orbs
 Last day to buy	Ultimo giorno per comprarlo
 Use Now	Usa ora
@@ -4814,7 +4814,7 @@ Tax	Tasse
 Total Due	Totale dovuto
 Checking...	Verifica...
 They can't receive this gift.	Non può ricevere questo regalo.
-{} Orbs	{} Orbs
+{} Orbs	{} Orb
 {} ending in {}	{} che termina con {}
 Card ending in {}	Carta che termina con {}
 {} or {}	{} o {}
@@ -6361,179 +6361,3 @@ You'll be able to view rejected applications here.	Qui potrai vedere le candidat
 Member Applications	Candidature dei membri
 Reason: {}	Motivo: {}
 Couldn't review the applications: {}	Impossibile esaminare le candidature: {}
-Quests	Missioni
-All Quests	Tutte le missioni
-Claimed Quests	Missioni riscattate
-Quest Accepted	Missione accettata
-Reward claimed	Ricompensa riscattata
-Your Reward Code!	Il tuo codice ricompensa!
-Suggested	Suggerite
-Most Recent	Più recenti
-Expiring Soon	In scadenza
-Watch	Guarda
-In-Game Rewards	Ricompense nel gioco
-Orbs	Orb
-You can accept Quests again on {}.	Potrai accettare missioni di nuovo il {}.
-Loading the Quests...	Caricamento delle missioni...
-Sorry adventurer, there are no Quests for you right now	Spiacenti, avventuriero, al momento non ci sono missioni per te
-Watch the video to win {}!	Guarda il video per vincere {}!
-Play {} for {} minutes with your Discord client open and win {}.	Gioca a {} per {} minuti con il client di Discord aperto e vinci {}.
-Stream {} to a friend for {} minutes and win {}.	Trasmetti {} a un amico per {} minuti e vinci {}.
-Complete this Quest to win {}.	Completa questa missione per vincere {}.
-Discord didn't count the last heartbeat: {}	Discord non ha contato l'ultimo segnale: {}
-Streaming the game: BACKCORD is telling Discord.	Stai trasmettendo il gioco: BACKCORD lo sta comunicando a Discord.
-Playing the game: BACKCORD is telling Discord.	Stai giocando: BACKCORD lo sta comunicando a Discord.
-Progress counts while the game runs and BACKCORD's game detection finds it (Settings > Game activity).	I progressi contano mentre il gioco è in esecuzione e il rilevamento dei giochi di BACKCORD lo trova (Impostazioni > Attività di gioco).
-Progress counts while you stream the game with Go Live and BACKCORD's game detection finds it.	I progressi contano mentre trasmetti il gioco con Go Live e il rilevamento dei giochi di BACKCORD lo trova.
-Watch on mobile	Guarda su dispositivo mobile
-in Discord's mobile app.	nell'app mobile di Discord.
-BACKCORD can't make progress on this one: do it in Discord.	BACKCORD non può fare progressi su questa: completala in Discord.
-Claim by {}	Riscatta entro il {}
-Ends {}	Termina il {}
-Accepting...	Accettazione...
-Claiming...	Riscatto...
-Hiding...	Nascondo...
-Verify your account to claim rewards! Solve the captcha in your browser.	Verifica il tuo account per riscattare le ricompense! Risolvi il captcha nel browser.
-{} Orbs	{} Orb
-Reward: {}	Ricompensa: {}
-Quest progress: {}%	Progresso della missione: {}%
-Any one of these completes the Quest.	Una qualsiasi di queste completa la missione.
-Every one of these is needed.	Servono tutte.
-{} lasts until {}.	{} dura fino al {}.
-Claim for	Riscatta per
-Any platform	Qualsiasi piattaforma
-Quest completion can take up to 36 hours to confirm	La conferma del completamento della missione può richiedere fino a 36 ore
-Resume where you left off	Riprendi da dove eri rimasto
-Watched {}	Guardato {}
-Only what plays counts: skipping ahead or a faster speed adds nothing.	Conta solo ciò che viene riprodotto: andare avanti o aumentare la velocità non aggiunge nulla.
-Accept Quest	Accetta missione
-Open the captcha	Apri il captcha
-Claim Reward	Riscatta ricompensa
-Watch video	Guarda il video
-Hide details	Nascondi dettagli
-Details	Dettagli
-Hide This	Nascondi
-Not interested in this Quest?	Non ti interessa questa missione?
-No Quests claimed yet.	Nessuna missione riscattata finora.
-Claimed on {}	Riscattata il {}
-Show code	Mostra codice
-Couldn't load the Quests: {}	Impossibile caricare le missioni: {}
-This Quest's video isn't available.	Il video di questa missione non è disponibile.
-Questify	Questify
-Enhances Quests: a Quests button with the count of unclaimed Quests, notifications of new and completed Quests, tile colours, sorting by status, ignored Quests and auto-enroll.	Migliora le missioni: un pulsante Missioni con il numero di missioni da riscattare, notifiche di missioni nuove e completate, colori delle schede, ordinamento per stato, missioni ignorate e iscrizione automatica.
-Mark All Ignored	Segna tutte come ignorate
-Reset Ignored List	Azzera l'elenco delle ignorate
-Fetch Quests	Aggiorna le missioni
-Enroll in Quest	Iscriviti alla missione
-Unmark as Ignored	Non segnare più come ignorata
-Mark as Ignored	Segna come ignorata
-QUEST FEATURES	FUNZIONI DELLE MISSIONI
-Modify how Quests behave to enhance or remove functionality.	Cambia il comportamento delle missioni per migliorarne o toglierne le funzioni.
-Disable all Quest features	Disattiva tutte le funzioni delle missioni
-Hides the Quests button and page, and Discord's Quests aren't read.	Nasconde il pulsante e la pagina Missioni, e le missioni di Discord non vengono lette.
-Hide the Quest badge on profiles	Nascondi il badge delle missioni nei profili
-Quest & Orbs Badges are badges on user profiles for when someone has completed at least one Quest or bought the Orbs badge respectively.	I badge Missioni e Orb sono i badge nei profili di chi ha completato almeno una missione o ha comprato il badge Orb.
-Prevent Video Quests from pausing when losing focus	Non mettere in pausa i video delle missioni quando la finestra perde il focus
-Discord pauses a Quest's video when its window loses focus. This keeps it playing; only what really plays counts.	Discord mette in pausa il video di una missione quando la sua finestra perde il focus. Così continua a riprodursi; conta solo ciò che viene davvero riprodotto.
-Automatically enroll in compatible Quests	Iscriviti automaticamente alle missioni compatibili
-Enroll in eligible, unclaimed, unignored, and unexpired Quests included by your reward and Quest type filters that are detected while Discord is running. Stops at the first error.	Si iscrive alle missioni idonee, non riscattate, non ignorate e non scadute incluse dai tuoi filtri di ricompensa e di tipo, trovate mentre Discord è in esecuzione. Si ferma al primo errore.
-Questify's auto-complete isn't here: BACKCORD counts only the progress you really make.	Il completamento automatico di Questify non c'è: BACKCORD conta solo i progressi che fai davvero.
-QUEST BUTTON	PULSANTE MISSIONI
-Show a Quest Button in the server list with an optional indicator for unclaimed and unignored Quests.	Mostra un pulsante Missioni nell'elenco dei server, con un indicatore facoltativo per le missioni non riscattate e non ignorate.
-Always shows the Quest Button. Unclaimed only shows it while you have relevant unclaimed Quests. Never hides it.	Sempre mostra sempre il pulsante Missioni. Da riscattare lo mostra solo mentre hai missioni rilevanti da riscattare. Mai lo nasconde.
-Pill shows Discord's unread-style marker beside the Quest Button. Badge shows the number of relevant unclaimed Quests. Both shows the pill and badge together. None hides unclaimed indicators.	Pillola mostra accanto al pulsante il segno di non letto di Discord. Badge mostra il numero di missioni rilevanti da riscattare. Entrambi li mostra insieme. Nessuno nasconde gli indicatori.
-Badge color	Colore del badge
-QUEST RELEVANCY	MISSIONI RILEVANTI
-Only count Quests with these reward types as unclaimed when determining button visibility, badge count, and alert behavior.	Conta come da riscattare solo le missioni con questi tipi di ricompensa, per la visibilità del pulsante, il numero sul badge e gli avvisi.
-Only count Quests with these task types as unclaimed when determining button visibility, badge count, and alert behavior.	Conta come da riscattare solo le missioni con questi tipi di attività, per la visibilità del pulsante, il numero sul badge e gli avvisi.
-QUEST NOTIFICATIONS	NOTIFICHE DELLE MISSIONI
-Configure Quest completed and new Quest detected notifications and alerts.	Configura le notifiche e gli avvisi per le missioni completate e le nuove missioni trovate.
-Some Quests are excluded from your available Quests list due to region or platform restrictions. Their configs are read to tell you of those that count.	Alcune missioni sono escluse dal tuo elenco per limiti di regione o di piattaforma. Le loro configurazioni vengono lette per avvisarti di quelle che contano.
-FETCH INTERVAL	INTERVALLO DI AGGIORNAMENTO
-Discord only fetches Quests on load and when you visit the Quests page. This interval periodically fetches Quests for you while the client stays open, so Quest Button indicators and new Quest alerts can stay up to date throughout the day.	Discord legge le missioni solo all'avvio e quando visiti la pagina Missioni. Questo intervallo le rilegge periodicamente mentre il client resta aperto, così gli indicatori del pulsante e gli avvisi di nuove missioni restano aggiornati durante la giornata.
-QUEST TILES	SCHEDE DELLE MISSIONI
-Highlight Quests with optional theme colors for visibility.	Evidenzia le missioni con colori facoltativi per vederle meglio.
-Intense and Default use the selected tile color in the asset gradient. Subtle Black keeps a darker neutral gradient for contrast. No Gradient removes the asset gradient, which can make some Quest artwork harder to read.	Intenso e Predefinito usano il colore scelto per la scheda nella sfumatura dell'immagine. Nero tenue usa una sfumatura neutra più scura per il contrasto. Nessuna sfumatura la toglie, e alcune immagini possono diventare meno leggibili.
-REORDER QUESTS	RIORDINA LE MISSIONI
-Sort Quests by their status when the Questify sort option is selected on the Quests page. Hidden statuses are filtered out with any sort option.	Ordina le missioni per stato quando nella pagina Missioni è scelto l'ordinamento Questify. Gli stati nascosti vengono esclusi con qualunque ordinamento.
-Selecting an occupied position swaps the two statuses. Hidden statuses are removed from the Quest lists.	Scegliere una posizione occupata scambia i due stati. Gli stati nascosti vengono tolti dagli elenchi delle missioni.
-SUBSORTS	ORDINAMENTI SECONDARI
-QUEST PAGE MEMORY	MEMORIA DELLA PAGINA MISSIONI
-Remember the selected Quest page sort	Ricorda l'ordinamento scelto nella pagina Missioni
-When disabled, the Quests page opens with the Questify sort option each time.	Se disattivato, la pagina Missioni si apre ogni volta con l'ordinamento Questify.
-Remember the selected Quest page filters	Ricorda i filtri scelti nella pagina Missioni
-When disabled, the Quests page opens without task or reward filters each time.	Se disattivato, la pagina Missioni si apre ogni volta senza filtri di attività o di ricompensa.
-Unclaimed	Da riscattare
-Claimed	Riscattate
-Ignored	Ignorate
-Expired	Scadute
-First	Prima
-Second	Seconda
-Third	Terza
-Fourth	Quarta
-Open Quests	Apri le missioni
-Questify Settings	Impostazioni di Questify
-LEFT CLICK	CLIC SINISTRO
-MIDDLE CLICK	CLIC CENTRALE
-RIGHT CLICK	CLIC DESTRO
-Watch Video	Guarda il video
-Watch Video on Mobile	Guarda il video su mobile
-Achievement in Activity	Obiettivo in un'attività
-Achievement in Game	Obiettivo nel gioco
-Play on Desktop	Gioca su desktop
-Stream on Desktop	Trasmetti su desktop
-Play on PlayStation	Gioca su PlayStation
-Play on Xbox	Gioca su Xbox
-Play Activity	Gioca a un'attività
-Nitro Codes	Codici Nitro
-Reward Codes	Codici ricompensa
-In Game Items	Oggetti di gioco
-Profile Collectibles	Oggetti da collezione del profilo
-No sound	Nessun suono
-30 Minutes	30 minuti
-45 Minutes	45 minuti
-3 Hours	3 ore
-6 Hours	6 ore
-12 Hours	12 ore
-Intense Restyle Gradient	Sfumatura intensa
-Default Restyle Gradient	Sfumatura predefinita
-Subtle Black Gradient	Sfumatura nera tenue
-No Gradient	Nessuna sfumatura
-Pill	Pillola
-Badge	Badge
-Both	Entrambi
-Quest Completed	Missione completata
-Show a notification when a Quest is completed	Mostra una notifica quando una missione viene completata
-Play a sound when a Quest is completed	Riproduci un suono quando una missione viene completata
-New Quests Detected	Nuove missioni trovate
-Show a notification when new Quests are detected	Mostra una notifica quando vengono trovate nuove missioni
-Play a sound when new Quests are detected	Riproduci un suono quando vengono trovate nuove missioni
-New Excluded Quests Detected	Nuove missioni escluse trovate
-Show a notification when new excluded Quests are detected	Mostra una notifica quando vengono trovate nuove missioni escluse
-Play a sound when new excluded Quests are detected	Riproduci un suono quando vengono trovate nuove missioni escluse
-Completed but unclaimed Quests stay below incomplete unclaimed Quests, then this subsort is applied within those groups.	Le missioni completate ma non riscattate restano sotto quelle ancora da completare, poi questo ordinamento si applica dentro ciascun gruppo.
-Claimed Quests can be sorted by claim time or by when the Quest was added.	Le missioni riscattate si possono ordinare per data di riscatto o per quando la missione è stata aggiunta.
-Ignored Quests still keep their ignored group position, then this subsort controls their order inside that group.	Le missioni ignorate restano nella posizione del loro gruppo, poi questo ordinamento ne decide l'ordine dentro il gruppo.
-Expired Quests can be sorted by expiration time or by when the Quest was added.	Le missioni scadute si possono ordinare per data di scadenza o per quando la missione è stata aggiunta.
-Added (Newest)	Aggiunte (più recenti)
-Added (Oldest)	Aggiunte (meno recenti)
-Claimed (Most Recent)	Riscattate (più recenti)
-Claimed (Least Recent)	Riscattate (meno recenti)
-Expired (Most Recent)	Scadute (più recenti)
-Expired (Least Recent)	Scadute (meno recenti)
-Expiring (Soonest)	In scadenza (prima)
-Expiring (Latest)	In scadenza (dopo)
-Quest Completed!	Missione completata!
-New Quest Detected!	Nuova missione trovata!
-New Quests Detected!	Nuove missioni trovate!
-New Excluded Quest Detected!	Nuova missione esclusa trovata!
-New Excluded Quests Detected!	Nuove missioni escluse trovate!
-The {} Quest has completed.	La missione {} è stata completata.
-The {} Quest is now available.	La missione {} è ora disponibile.
-{} new Quests are now available.	{} nuove missioni sono ora disponibili.
-The excluded {} Quest was detected. ID: {}	È stata trovata la missione esclusa {}. ID: {}
-{} new excluded Quests were detected.	Sono state trovate {} nuove missioni escluse.
-Discord didn't accept it.	Discord non l'ha accettata.
-Discord's answer had no code.	La risposta di Discord non conteneva alcun codice.
-Use the desktop app to make progress!	Usa l'app desktop per fare progressi!
-Discord counts a game played or streamed only from its desktop app, and BACKCORD doesn't claim to be it.	Discord conta un gioco giocato o trasmesso solo dalla sua app desktop, e BACKCORD non si spaccia per essa.

@@ -44,7 +44,6 @@ mod guide;
 mod membership;
 mod new_server;
 mod notifications;
-mod quests;
 
 /// The dialogs' widths: the invite's and the channel's, and Join a
 /// Server's.
@@ -174,12 +173,6 @@ pub enum Event {
     ExploreMore,
     ExploreAgain,
     CloseExplore,
-    /// Something done on the Quests page.
-    Quest(backcord_core::application::QuestInput),
-    /// A video quest's Watch video, at the window's pixels.
-    QuestWatch(String),
-    /// A reward's code, copied.
-    QuestCopy(String),
     MemberField(usize, MemberAnswer),
     SendMemberForm,
     MemberChoice(usize, String),
@@ -251,7 +244,6 @@ pub fn is_open(state: &AppState) -> bool {
             .as_ref()
             .is_some_and(|join| join.explore.is_none())
         || state.explore.is_some()
-        || state.quests.open
         || state
             .membership
             .as_ref()
@@ -328,7 +320,6 @@ pub fn pictures(state: &AppState) -> Vec<String> {
         .chain(inactive)
         .chain(emoji)
         .chain(explored)
-        .chain(state.quests.pictures().map(str::to_owned))
         .collect()
 }
 
@@ -494,26 +485,6 @@ impl Dialogs {
             Event::ExploreMore => Action::ExploreMore,
             Event::ExploreAgain => Action::ExploreAgain,
             Event::CloseExplore => Action::CloseExplore,
-            // Questify remembers the page's sort and filters.
-            Event::Quest(
-                input @ (backcord_core::application::QuestInput::Sort(_)
-                | backcord_core::application::QuestInput::Filter(_)
-                | backcord_core::application::QuestInput::ClearFilters),
-            ) => {
-                cx.dispatch(Action::Quests(input));
-                crate::questify::remember_page(cx);
-                return Task::none();
-            }
-            Event::Quest(input) => Action::Quests(input),
-            Event::QuestWatch(quest) => {
-                let pixels = |side: f32| ((side * cx.scale).round() as u32).max(1);
-                Action::Quests(backcord_core::application::QuestInput::Watch {
-                    quest,
-                    width: pixels(quests::VIDEO.0),
-                    height: pixels(quests::VIDEO.1),
-                })
-            }
-            Event::QuestCopy(code) => return iced::clipboard::write(code),
             Event::MemberField(index, answer) => Action::AnswerMemberField { index, answer },
             Event::SendMemberForm => Action::SendMemberForm,
             Event::MemberChoice(question, option) => {
@@ -787,11 +758,6 @@ impl Dialogs {
             (Event::CloseJoin, None)
         } else if state.explore.is_some() {
             (Event::CloseExplore, None)
-        } else if state.quests.open {
-            (
-                Event::Quest(backcord_core::application::QuestInput::Close),
-                None,
-            )
         } else if state.invite.is_some() {
             (Event::CloseInvite, None)
         } else {
@@ -887,9 +853,6 @@ impl<'a> View<'a> {
         }
         if state.explore.is_some() {
             return self.explore_view();
-        }
-        if state.quests.open {
-            return self.quests_view();
         }
         self.invite_view()
     }

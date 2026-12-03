@@ -474,9 +474,6 @@ pub struct Prefs {
     pub badge_spoofer_nitro: Option<usize>,
     pub badge_spoofer_boost: Option<usize>,
     pub badge_spoofer_real: Option<bool>,
-    /// Questify (on unless turned off), and its settings.
-    pub questify: Option<bool>,
-    pub questify_settings: crate::questify::Settings,
     /// Security: the proxy, whether it's used, and the encrypted DNS
     /// (`pages::security::DNS` by index after the system's, then one's own).
     pub proxy_on: Option<bool>,
@@ -1118,6 +1115,25 @@ mod writing {
         let aside = std::fs::read(root.join(SET_ASIDE)).expect("set aside");
         assert_eq!(aside, b"{\"theme\": \"sak");
         assert_eq!(Layout::read(root).zoom, Some(1.25));
+    }
+
+    /// A `layout.json` from when BACKCORD had Quests and Questify still
+    /// reads whole: their keys are let go without a word.
+    #[test]
+    fn a_layout_with_the_quest_keys_that_went_still_reads() {
+        let old = r#"{"theme": "sakura", "zoom": 1.25, "questify": true,
+            "questify_settings": {"off": false, "hide_badge": true, "auto_enroll": true,
+            "display": "Unclaimed", "notify": [true, true, false], "fetch_every": 1800,
+            "colors": [1, 2, 3, 4], "ignored": ["1610000000000000001"], "last_filters": [2]}}"#;
+        let value: serde_json::Value = serde_json::from_str(old).expect("JSON");
+        let layout = Layout::deserialize(&value).expect("the old keys are no hindrance");
+        assert_eq!(layout.theme.as_deref(), Some("sakura"));
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        std::fs::write(root.join(LAYOUT), old).expect("the layout");
+        let layout = Layout::read(root);
+        assert_eq!(layout.theme.as_deref(), Some("sakura"));
+        assert_eq!(layout.zoom, Some(1.25));
     }
 
     #[test]

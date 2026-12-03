@@ -48,9 +48,6 @@ mod messages;
 mod notifications;
 mod privacy;
 pub use privacy::PrivacyEvent;
-mod questify;
-#[cfg(test)]
-pub use questify::QuestifyChange;
 mod security;
 pub use security::network;
 
@@ -186,9 +183,6 @@ pub enum Pref {
     RelationshipNotifier(bool),
     /// One of Relationship Notifier's removals, by its place in its dialog.
     RelationshipKind(usize, bool),
-    /// Questify on or off, and a change to its settings.
-    Questify(bool),
-    QuestifySet(questify::QuestifyChange),
     FakeNitro(bool),
     /// The size Fake Nitro's emoji links ask for, by its place in
     /// `backcord_core::fake_nitro::SIZES`.
@@ -833,12 +827,6 @@ impl Settings {
                 crate::settings::relationship_notifier(prefs);
                 cx.keep(key, on);
             }
-            Pref::Questify(on) => {
-                prefs.questify = Some(on);
-                cx.keep("questify", on);
-                crate::questify::apply(cx.client, &cx.layout.prefs);
-            }
-            Pref::QuestifySet(change) => questify::apply(cx, change),
             Pref::FakeNitro(on) => {
                 prefs.fake_nitro = Some(on);
                 crate::settings::fake_nitro(prefs);

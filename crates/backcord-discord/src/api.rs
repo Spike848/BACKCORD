@@ -2395,90 +2395,6 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
-    /// This account's quests: `quests`, `excluded_quests` and
-    /// `quest_enrollment_blocked_until`.
-    pub(crate) async fn quests(&self) -> Result<Value> {
-        self.json(self.request(Method::GET, "/quests/@me")).await
-    }
-
-    /// A quest's config alone (`GET /quests/{id}`), as for one of
-    /// `excluded_quests`; the quest must be active.
-    pub(crate) async fn quest_config(&self, quest: &str) -> Result<Value> {
-        let path = format!("/quests/{}", encode(quest));
-        self.json(self.request(Method::GET, &path)).await
-    }
-
-    /// The quests whose rewards this account claimed.
-    pub(crate) async fn claimed_quests(&self) -> Result<Value> {
-        self.json(self.request(Method::GET, "/quests/@me/claimed"))
-            .await
-    }
-
-    /// Accepts the quest `quest` from the content area `location`; its user
-    /// status comes back.
-    pub(crate) async fn enroll_quest(&self, quest: &str, location: u8) -> Result<Value> {
-        let path = format!("/quests/{}/enroll", encode(quest));
-        let body = json!({"location": location});
-        self.json(with_json(self.request(Method::POST, &path), &body))
-            .await
-    }
-
-    /// Claims a completed quest's reward for `platform`, from the content
-    /// area `location`. Discord may ask for a [`Captcha`] first, whose
-    /// solution goes with the next try.
-    pub(crate) async fn claim_quest_reward(
-        &self,
-        quest: &str,
-        platform: u8,
-        location: u8,
-        solved: Option<(&Captcha, &str)>,
-    ) -> Result<Value> {
-        let path = format!("/quests/{}/claim-reward", encode(quest));
-        let body = json!({"platform": platform, "location": location});
-        let mut request = with_json(self.request(Method::POST, &path), &body);
-        if let Some((captcha, solution)) = solved {
-            for (name, value) in captcha.headers(solution) {
-                request = request.header(name, value);
-            }
-        }
-        self.json(request).await
-    }
-
-    /// The reward code this account claimed for a quest.
-    pub(crate) async fn quest_reward_code(&self, quest: &str) -> Result<Value> {
-        let path = format!("/quests/{}/reward-code", encode(quest));
-        self.json(self.request(Method::GET, &path)).await
-    }
-
-    /// A heartbeat of a quest played or streamed on this computer: `body`
-    /// holds `application_id` or `stream_key`, and `terminal`. The user
-    /// status comes back.
-    pub(crate) async fn quest_heartbeat(&self, quest: &str, body: &Value) -> Result<Value> {
-        let path = format!("/quests/{}/heartbeat", encode(quest));
-        self.json(with_json(self.request(Method::POST, &path), body))
-            .await
-    }
-
-    /// How far into a video quest's video this account watched, in whole
-    /// seconds; the user status comes back.
-    pub(crate) async fn quest_video_progress(&self, quest: &str, timestamp: u64) -> Result<Value> {
-        let path = format!("/quests/{}/video-progress", encode(quest));
-        let body = json!({"timestamp": timestamp});
-        self.json(with_json(self.request(Method::POST, &path), &body))
-            .await
-    }
-
-    /// Dismisses a quest from the content area `content`, such as the
-    /// Quest bar (1); the user status comes back.
-    pub(crate) async fn dismiss_quest_content(&self, quest: &str, content: u8) -> Result<Value> {
-        let path = format!(
-            "/quests/{}/dismissible-content/{content}/dismiss",
-            encode(quest)
-        );
-        self.json(with_json(self.request(Method::POST, &path), &json!({})))
-            .await
-    }
-
     /// A token for the linked Spotify account `id`, which Discord renews.
     pub(crate) async fn spotify_access_token(&self, id: &str) -> Result<String> {
         let path = format!("/users/@me/connections/spotify/{}/access-token", encode(id));
@@ -4175,10 +4091,6 @@ impl Api {
         let (client, request) = request.build_split();
         let mut request = request.context("could not build the request")?;
         let route = limits::route(request.method(), request.url().path());
-        // Discord refuses a quest's heartbeat from any but its desktop app
-        // with a 401 of its own, which says nothing of the login.
-        let heartbeat = request.url().path().contains("/quests/")
-            && request.url().path().ends_with("/heartbeat");
         let mut retried = !again;
         loop {
             match self.refusals.check() {
@@ -4262,7 +4174,7 @@ impl Api {
                 let body = body(response).await;
                 // Discord's answer to a login it no longer takes, rather than
                 // to one request.
-                if body["code"] == 0 && !heartbeat {
+                if body["code"] == 0 {
                     tracing::warn!("Discord refused the login; BACKCORD stops asking");
                     self.refusals.unauthorized();
                 }

@@ -53,18 +53,6 @@ pub use crate::discord_text::auto_bump::{AutoBump, set as set_auto_bump};
 #[cfg(feature = "discord")]
 pub use backcord_discord::auto_bump::channel_id as auto_bump_channel_id;
 
-/// Questify's "Disable all Quest features": Discord's quests aren't read
-/// as it connects. See [`crate::application::Questify`].
-static QUESTS_OFF: AtomicBool = AtomicBool::new(false);
-
-pub fn set_quests_off(off: bool) {
-    QUESTS_OFF.store(off, Ordering::Relaxed);
-}
-
-pub fn quests_off() -> bool {
-    !cfg!(test) && QUESTS_OFF.load(Ordering::Relaxed)
-}
-
 /// Anti Group Call: a Discord group DM's call doesn't ring this account
 /// (see [`crate::application::Action::AntiGroupCall`], which sets this).
 static ANTI_GROUP_CALL: AtomicBool = AtomicBool::new(false);
