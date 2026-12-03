@@ -654,7 +654,7 @@ BACKCORD is back, rather than showing an error.
   falling back to the server's default, with mutes leaving only mentions. DMs
   notify unless muted; message requests and spam don't. Apps' answers to
   slash commands and context menu commands notify as people's messages do;
-  joins, pins and call notices don't. A message carrying an activity invite
+  notices (joins, pins, calls, boosts and the rest below) don't. A message carrying an activity invite
   (its `activity` type 1, 3 or 5 and its `application`'s name, or an
   `activity_instance`) notifies in Discord's words for it, such as "{user}
   invited you to play {game}". A message Discord refuses to send notifies
@@ -665,6 +665,31 @@ BACKCORD is back, rather than showing an error.
   Windows they're toasts ([Windows](../windows-beta.md#notifications-on-windows)).
   Each also plays BACKCORD's message sound, or its mention sound, unless it's in
   the conversation in front; see [voice](../voice.md#sounds).
+- Discord's notices, the message types other than people's and apps'
+  messages, show in Discord's words (`message::notice_of`, by the types and
+  their wording on docs.discord.food and in Discord's client): someone added
+  to or removed from a group or thread (1, 2; the person in `mentions`, a
+  link to their card; one who removed themself "left the group."), calls (3,
+  "You missed a call from {} that lasted {}." for a call neither started
+  nor joined by this account, by `call.participants`), a group's or thread's
+  new name and a group's new icon (4, 5), pins (6), joins (7), boosts (8 to
+  11, "{} has achieved Level 1!" with the server's name for 9 to 11, and
+  the count in `content`), a followed announcement channel (12), Server
+  Discovery's notices (14 to 17, without an author's name), threads (18),
+  AutoMod's alert (24: "AutoMod flagged a message from {}. Rule: {}", with
+  the words flagged, its embed's description, in a card; its other fields
+  don't show), role subscriptions (25, from `role_subscription_data`), a
+  Stage's start, end, speaker, raised hand and topic (27 to 31, the topic
+  in `content`), an app upgraded to premium (32), security actions on and
+  off, raids and false alarms (36 to 39, the end of the security actions in
+  `content`), a server product bought (44, from `purchase_notification`),
+  closed polls (46) and HD streaming (55). Discord's types shown as their
+  content (26, 35, 40, 42, 47, 49) show as messages. The others, such as
+  invite reminders (22), gifts (41), join requests (52 to 54) and reports
+  to moderators (58 to 62), still don't show. Discord keeps notices of who
+  came and went, calls and renames in a group (1 to 5), which offer no
+  Delete. A thread's notices say "thread" where a group's say "group", and
+  "changed the channel name" for its new name.
 - Mentions in messages are links on a light fill, in the role's colour for a
   role and the theme's mention colour for anyone else, as Discord shows them:
   a person's mention is not in their role's colour, though their name in a
@@ -1712,7 +1737,8 @@ it ended. One runs at a time.
 The file is written once it's all there, oldest first. TXT is a line a
 message, `[dd/mm/yyyy hh:mm] Author: text` in the local time zone, with
 mentions as `@name`, custom emoji as `:name:` and `<t:…>` timestamps as
-times; a notice (a pin, a join, a call) reads after the author's name, and
+times; a notice (a pin, a join, a call) reads after the author's name, or
+as its whole line where the name goes elsewhere or the server's own has none, and
 each file is a line under it, indented, `name: url`. HTML is the same in a
 page with a simple dark style, text escaped and files (pictures too) as
 links, never embedded. JSON is Discord's message objects as it sent them,

@@ -4660,6 +4660,45 @@ started a call that lasted {}.	ha avviato una chiamata durata {}.
 {} started a call that lasted {}.	{} ha avviato una chiamata durata {}.
 started a call.	ha avviato una chiamata.
 {} started a call.	{} ha avviato una chiamata.
+You missed a call from {} that lasted {}.	Hai perso una chiamata di {} durata {}.
+You missed a call from {}.	Hai perso una chiamata di {}.
+added {} to the group.	ha aggiunto {} al gruppo.
+added {} to the thread.	ha aggiunto {} al thread.
+removed {} from the group.	ha rimosso {} dal gruppo.
+removed {} from the thread.	ha rimosso {} dal thread.
+left the group.	ha lasciato il gruppo.
+left the thread.	ha lasciato il thread.
+changed the group name: {}.	ha cambiato il nome del gruppo: {}.
+changed the channel name: {}.	ha cambiato il nome del canale: {}.
+removed the custom group name.	ha rimosso il nome personalizzato del gruppo.
+changed the group icon.	ha cambiato l'icona del gruppo.
+just boosted the server!	ha appena potenziato il server!
+just boosted the server {} times!	ha appena potenziato il server {} volte!
+just boosted the server! {} has achieved Level {}!	ha appena potenziato il server! {} ha raggiunto il Livello {}!
+just boosted the server {} times! {} has achieved Level {}!	ha appena potenziato il server {} volte! {} ha raggiunto il Livello {}!
+has added {} to this channel. Its most important updates will show up here.	ha aggiunto {} a questo canale. I suoi aggiornamenti più importanti verranno mostrati qui.
+This server has been removed from Server Discovery because it no longer passes all the requirements. Check Server Settings for more details.	Questo server è stato rimosso da Scoperta server perché non soddisfa più tutti i requisiti. Controlla le Impostazioni server per maggiori dettagli.
+This server is eligible for Server Discovery again and has been automatically relisted!	Questo server è di nuovo idoneo per Scoperta server ed è stato reinserito automaticamente!
+This server has failed Discovery activity requirements for 1 week. If this server fails for 4 weeks in a row, it will be automatically removed from Discovery.	Questo server non ha soddisfatto i requisiti di attività di Scoperta per 1 settimana. Se non li soddisferà per 4 settimane di fila, verrà rimosso automaticamente da Scoperta.
+This server has failed Discovery activity requirements for 3 weeks in a row. If this server fails for 1 more week, it will be removed from Discovery.	Questo server non ha soddisfatto i requisiti di attività di Scoperta per 3 settimane di fila. Se non li soddisferà per un'altra settimana, verrà rimosso da Scoperta.
+AutoMod flagged a message from {}	AutoMod ha segnalato un messaggio di {}
+AutoMod flagged a message from {}. Rule: {}	AutoMod ha segnalato un messaggio di {}. Regola: {}
+joined {} as a subscriber of {}!	si è unito a {} come abbonato di {}!
+renewed {} in their {} membership!	ha rinnovato {} nella sua iscrizione a {}!
+joined {} and has been a subscriber of {} for {} months!	si è unito a {} ed è abbonato di {} da {} mesi!
+renewed {} and has been a subscriber of {} for {} months!	ha rinnovato {} ed è abbonato di {} da {} mesi!
+started {}	ha avviato {}
+ended {}	ha terminato {}
+is now a speaker.	ora è un oratore.
+requested to speak.	ha chiesto di parlare.
+changed the Stage topic: {}	ha cambiato l'argomento dello Stage: {}
+upgraded {} to premium for this server!	ha aggiornato {} a premium per questo server!
+enabled security actions until {}.	ha attivato le azioni di sicurezza fino a {}.
+disabled security actions.	ha disattivato le azioni di sicurezza.
+reported a raid in {}.	ha segnalato un raid in {}.
+reported a false alarm in {}.	ha segnalato un falso allarme in {}.
+has purchased {}!	ha acquistato {}!
+activated HD Splash Potion	ha attivato la Pozione Splash HD
 Winning answer: {}, {}.	Risposta vincente: {}, {}.
 There was no winner.	Non c'è stato nessun vincitore.
 's poll “{}” has closed. {}	 ha chiuso il sondaggio “{}”. {}

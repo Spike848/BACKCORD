@@ -613,9 +613,26 @@ fn gutter<'a>(
         let (icon, ink) = match notice.kind {
             NoticeKind::Pinned(_) => (Icon::Pin, theme.muted),
             NoticeKind::Joined => (Icon::UserPlus, theme.live),
+            NoticeKind::Added { .. } | NoticeKind::Followed => (Icon::ArrowRight, theme.live),
+            NoticeKind::Removed { .. } | NoticeKind::Left => (Icon::ArrowLeft, theme.danger),
             NoticeKind::ThreadStarted => (Icon::Thread, theme.muted),
             NoticeKind::Call => (Icon::Phone, theme.live),
+            NoticeKind::MissedCall => (Icon::PhoneOff, theme.danger),
             NoticeKind::PollResult => (Icon::ChartBar, theme.muted),
+            NoticeKind::Renamed | NoticeKind::IconChanged => (Icon::Pencil, theme.muted),
+            NoticeKind::Boosted => (Icon::Gem, crate::style::hex(crate::members::BOOST)),
+            NoticeKind::Subscribed | NoticeKind::Upgraded => {
+                (Icon::StarFilled, crate::style::hex(crate::members::BOOST))
+            }
+            NoticeKind::DiscoveryRemoved => (Icon::X, theme.danger),
+            NoticeKind::DiscoveryRelisted => (Icon::Check, theme.live),
+            NoticeKind::DiscoveryWarning | NoticeKind::Raid => (Icon::TriangleAlert, theme.danger),
+            NoticeKind::AutoMod | NoticeKind::Security => (Icon::Shield, theme.muted),
+            NoticeKind::FalseAlarm => (Icon::Check, theme.muted),
+            NoticeKind::Stage => (Icon::Stage, theme.muted),
+            NoticeKind::Speaker => (Icon::Mic, theme.muted),
+            NoticeKind::RaisedHand => (Icon::Hand, theme.muted),
+            NoticeKind::Purchased => (Icon::Shop, theme.muted),
         };
         layers = layers.push(placed(
             ctx.look.glyph(icon, 16, ink),

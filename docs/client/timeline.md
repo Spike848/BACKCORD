@@ -88,7 +88,13 @@ one who left and came back, and not in a server itself under a week old, as
 Discord's client marks them), and, in a forum post, an "OP" tag for the
 post's author unless the APP tag is there; a reply's line quotes the
 author's tag a little smaller. A notice shows its icon in place of the avatar
-and its words in Discord's wording. An app's answer still to come says
+and its words in Discord's wording: a green arrow for someone added or a
+channel followed, a red one for someone removed or leaving, a red phone for a
+missed call, a pink gem for a boost, a pink star for a subscription or an
+upgrade, a pencil for a new name or icon, a shield for AutoMod and security
+actions, the Stage, microphone and hand for a Stage's notices, a shop for a
+purchase, and a cross, tick or warning for Server Discovery's. The person a
+notice names besides its author opens their card, as the author does. An app's answer still to come says
 "{app} is thinking…", and "The application did not respond" once it's 15
 minutes old.
 

@@ -568,10 +568,32 @@ pub fn notice(message: &ChatMessage, notice: &Notice, text: u32, muted: u32) -> 
         message.color.unwrap_or(text),
         profile.as_deref(),
     );
-    let what = match &notice.kind {
+    let tr = |words: &str| links::escape_markdown(&backcord_iced_kit::i18n::t(words));
+    let line = match &notice.kind {
+        // Who a notice names goes where its words put them: the person it
+        // names after its author's name, opening their card, or else its
+        // author.
+        kind if notice.text.contains("{}") => {
+            let words = backcord_iced_kit::i18n::t(&notice.text);
+            let (before, after) = words.split_once("{}").unwrap_or((&words, ""));
+            let (lead, named) = match kind {
+                NoticeKind::Added { user, name } | NoticeKind::Removed { user, name } => (
+                    format!("{author} "),
+                    strong(name, text, Some(&format!("{AUTHOR_LINK}{user}"))),
+                ),
+                _ => (String::new(), author),
+            };
+            format!(
+                "{lead}{}{named}{}",
+                links::escape_markdown(before),
+                links::escape_markdown(after)
+            )
+        }
+        // The server's own notices have no author.
+        kind if kind.authorless() => tr(&notice.text),
         NoticeKind::Pinned(item) => {
             let jump = item.as_ref().map(|item| format!("{JUMP_LINK}{item}"));
-            backcord_iced_kit::i18n::t(format!(
+            let what = backcord_iced_kit::i18n::t(format!(
                 " pinned {} to this channel. See all {}.",
                 strong(
                     backcord_iced_kit::i18n::tr("a message"),
@@ -583,18 +605,14 @@ pub fn notice(message: &ChatMessage, notice: &Notice, text: u32, muted: u32) -> 
                     text,
                     Some(PINS_LINK)
                 ),
-            ))
+            ));
+            format!("{author}{what}")
         }
         // A possessive follows the name without a space.
-        _ if notice.text.starts_with('\'') => {
-            links::escape_markdown(&backcord_iced_kit::i18n::t(&notice.text))
-        }
-        _ => format!(
-            " {}",
-            links::escape_markdown(&backcord_iced_kit::i18n::t(&notice.text))
-        ),
+        _ if notice.text.starts_with('\'') => format!("{author}{}", tr(&notice.text)),
+        _ => format!("{author} {}", tr(&notice.text)),
     };
-    let mut runs = inline(&format!("{author}{what}"));
+    let mut runs = inline(&line);
     runs.push(Run {
         text: format!("  {}", message.time),
         color: Some(muted),
@@ -1458,6 +1476,49 @@ let x;
                 .all(|run| !run.link.as_deref().is_some_and(pilled)),
             "none on a pill"
         );
+    }
+
+    #[test]
+    fn a_notice_puts_who_it_names_where_its_words_say() {
+        use backcord_core::chat::{ChatMessage, Notice, NoticeKind};
+        let message = ChatMessage {
+            author: "Ann".into(),
+            sender: "discord:5".into(),
+            time: "12:01".into(),
+            ..Default::default()
+        };
+        let said = |kind: NoticeKind, text: &str| {
+            let shown = Notice {
+                kind,
+                text: text.into(),
+            };
+            notice(&message, &shown, 0xffffff, 0x808080).parts[0]
+                .runs
+                .iter()
+                .map(|run| (run.text.clone(), run.link.clone()))
+                .collect::<Vec<_>>()
+        };
+        let added = said(
+            NoticeKind::Added {
+                user: "7".into(),
+                name: "Bob".into(),
+            },
+            "added {} to the group.",
+        );
+        let text: String = added.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(text, "Ann added Bob to the group.  12:01");
+        assert!(
+            added
+                .iter()
+                .any(|(text, link)| text == "Bob" && link.as_deref() == Some("backcord:author/7")),
+            "{added:?}"
+        );
+        let missed = said(NoticeKind::MissedCall, "You missed a call from {}.");
+        let text: String = missed.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(text, "You missed a call from Ann.  12:01");
+        let relisted = said(NoticeKind::DiscoveryRelisted, "This server is back.");
+        let text: String = relisted.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(text, "This server is back.  12:01");
     }
 
     #[test]

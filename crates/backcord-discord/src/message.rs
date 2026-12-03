@@ -25,10 +25,41 @@ use crate::{
 pub(crate) const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
 
 const DEFAULT: u64 = 0;
+const RECIPIENT_ADD: u64 = 1;
+const RECIPIENT_REMOVE: u64 = 2;
 const CALL: u64 = 3;
+const CHANNEL_NAME_CHANGE: u64 = 4;
+const CHANNEL_ICON_CHANGE: u64 = 5;
 const PINNED: u64 = 6;
 const MEMBER_JOIN: u64 = 7;
+/// A boost; the three after it are boosts that took the server to level 1,
+/// 2 and 3.
+const BOOST: u64 = 8;
+const BOOST_TIER_3: u64 = 11;
+const CHANNEL_FOLLOW_ADD: u64 = 12;
+const DISCOVERY_DISQUALIFIED: u64 = 14;
+const DISCOVERY_REQUALIFIED: u64 = 15;
+const DISCOVERY_INITIAL_WARNING: u64 = 16;
+const DISCOVERY_FINAL_WARNING: u64 = 17;
 const THREAD_CREATED: u64 = 18;
+const AUTO_MODERATION_ACTION: u64 = 24;
+const ROLE_SUBSCRIPTION_PURCHASE: u64 = 25;
+const STAGE_START: u64 = 27;
+const STAGE_END: u64 = 28;
+const STAGE_SPEAKER: u64 = 29;
+const STAGE_RAISE_HAND: u64 = 30;
+const STAGE_TOPIC: u64 = 31;
+const APPLICATION_PREMIUM: u64 = 32;
+const SECURITY_ON: u64 = 36;
+const SECURITY_OFF: u64 = 37;
+const REPORT_RAID: u64 = 38;
+const REPORT_FALSE_ALARM: u64 = 39;
+const PURCHASE_NOTIFICATION: u64 = 44;
+const HD_STREAMING_UPGRADED: u64 = 55;
+/// Kinds Discord's client shows as their content alone, as it does a
+/// person's message: a premium upsell, a Nitro referral, a dead chat's
+/// prompt, a gaming stats prompt, a changelog and a lobby link.
+const SHOWN_AS_CONTENT: [u64; 6] = [26, 35, 40, 42, 47, 49];
 const REPLY: u64 = 19;
 const CHAT_INPUT_COMMAND: u64 = 20;
 const THREAD_STARTER_MESSAGE: u64 = 21;
@@ -881,8 +912,329 @@ pub enum Notice {
     Pinned(Option<String>),
     Joined,
     ThreadStarted,
+    /// A call, as kept before BACKCORD knew who took part.
     Call,
     PollResult,
+    /// A call: who took part, by id, and how long it lasted once it ended.
+    Called {
+        participants: Vec<String>,
+        lasted: Option<String>,
+    },
+    /// Its author added someone to the group or thread.
+    Added(Named),
+    /// Its author removed someone from the group or thread.
+    Removed(Named),
+    /// Its author left the group or thread.
+    Left,
+    Renamed,
+    IconChanged,
+    /// Its author boosted the server, which reached this level, if any.
+    Boosted(Option<u8>),
+    /// An announcement channel was followed into this one.
+    Followed,
+    DiscoveryRemoved,
+    DiscoveryRelisted,
+    DiscoveryWarning,
+    /// AutoMod flagged its author's message.
+    AutoMod,
+    /// Its author joined or renewed a role subscription.
+    Subscribed,
+    StageStarted,
+    StageEnded,
+    Speaker,
+    RaisedHand,
+    StageTopic,
+    /// Its author turned the server's security actions on, until this
+    /// time (milliseconds since the Unix epoch) when Discord says.
+    SecurityOn(Option<u64>),
+    SecurityOff,
+    Raid,
+    FalseAlarm,
+    /// Its author bought one of the server's products.
+    Purchased,
+    /// Its author upgraded an app or their streaming for the server.
+    Upgraded,
+}
+
+/// Someone a notice names besides its author: a user's id and name.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Named {
+    pub id: String,
+    pub name: String,
+}
+
+/// In a notice's words, where the person it names goes, or its author
+/// when their name doesn't lead (a missed call, AutoMod's alert).
+pub const NAMED: &str = "{}";
+/// In a notice's words, where its server's name goes.
+const SERVER: &str = "{server}";
+
+/// What a notice reads, by Discord's message type, as Discord's client words
+/// it after its author's name, and what it tells of; `None` for a kind
+/// BACKCORD doesn't show.
+fn notice_of(kind: u64, value: &Value) -> Option<(String, Notice)> {
+    let content = value["content"].as_str().unwrap_or_default();
+    let named = || {
+        let user = &value["mentions"][0];
+        Some(Named {
+            id: user["id"].as_str()?.to_owned(),
+            name: ready::display_name(user)
+                .unwrap_or("Discord user")
+                .to_owned(),
+        })
+    };
+    Some(match kind {
+        RECIPIENT_ADD => (format!("added {NAMED} to the group."), Notice::Added(named()?)),
+        RECIPIENT_REMOVE => match named()? {
+            named if value["author"]["id"].as_str() == Some(named.id.as_str()) => {
+                ("left the group.".to_owned(), Notice::Left)
+            }
+            named => (
+                format!("removed {NAMED} from the group."),
+                Notice::Removed(named),
+            ),
+        },
+        // Discord updates it with when the call ended.
+        CALL => {
+            let lasted = value["call"]["ended_timestamp"]
+                .as_str()
+                .and_then(iso_ms)
+                .map(|ended| {
+                    let started = value["id"].as_str().map_or(ended, snowflake_ms);
+                    lasted(ended.saturating_sub(started))
+                });
+            (
+                match &lasted {
+                    Some(lasted) => format!("started a call that lasted {lasted}."),
+                    None => "started a call.".to_owned(),
+                },
+                Notice::Called {
+                    participants: ids(&value["call"]["participants"], Value::as_str),
+                    lasted,
+                },
+            )
+        }
+        CHANNEL_NAME_CHANGE if content.is_empty() => {
+            ("removed the custom group name.".to_owned(), Notice::Renamed)
+        }
+        CHANNEL_NAME_CHANGE => (
+            format!("changed the group name: {content}."),
+            Notice::Renamed,
+        ),
+        CHANNEL_ICON_CHANGE => ("changed the group icon.".to_owned(), Notice::IconChanged),
+        PINNED => (
+            "pinned a message.".to_owned(),
+            Notice::Pinned(
+                value["message_reference"]["message_id"]
+                    .as_str()
+                    .map(str::to_owned),
+            ),
+        ),
+        MEMBER_JOIN => ("joined the server.".to_owned(), Notice::Joined),
+        BOOST..=BOOST_TIER_3 => {
+            let boosted = match content {
+                "" => "just boosted the server!".to_owned(),
+                times => format!("just boosted the server {times} times!"),
+            };
+            let level = u8::try_from(kind - BOOST).ok().filter(|level| *level > 0);
+            (
+                match level {
+                    Some(level) => format!("{boosted} {SERVER} has achieved Level {level}!"),
+                    None => boosted,
+                },
+                Notice::Boosted(level),
+            )
+        }
+        // Its content names the channel followed.
+        CHANNEL_FOLLOW_ADD => (
+            format!(
+                "has added {content} to this channel. Its most important updates will show up here."
+            ),
+            Notice::Followed,
+        ),
+        DISCOVERY_DISQUALIFIED => (
+            "This server has been removed from Server Discovery because it no longer passes all the requirements. Check Server Settings for more details.".to_owned(),
+            Notice::DiscoveryRemoved,
+        ),
+        DISCOVERY_REQUALIFIED => (
+            "This server is eligible for Server Discovery again and has been automatically relisted!".to_owned(),
+            Notice::DiscoveryRelisted,
+        ),
+        DISCOVERY_INITIAL_WARNING => (
+            "This server has failed Discovery activity requirements for 1 week. If this server fails for 4 weeks in a row, it will be automatically removed from Discovery.".to_owned(),
+            Notice::DiscoveryWarning,
+        ),
+        DISCOVERY_FINAL_WARNING => (
+            "This server has failed Discovery activity requirements for 3 weeks in a row. If this server fails for 1 more week, it will be removed from Discovery.".to_owned(),
+            Notice::DiscoveryWarning,
+        ),
+        THREAD_CREATED => (format!("started a thread: {content}."), Notice::ThreadStarted),
+        // The alert's author is who wrote what AutoMod flagged; its embed's
+        // fields name the rule.
+        AUTO_MODERATION_ACTION => {
+            let rule = value["embeds"][0]["fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|field| field["name"] == "rule_name")
+                .and_then(|field| field["value"].as_str());
+            (
+                match rule {
+                    Some(rule) => {
+                        format!("AutoMod flagged a message from {NAMED}. Rule: {rule}")
+                    }
+                    None => format!("AutoMod flagged a message from {NAMED}"),
+                },
+                Notice::AutoMod,
+            )
+        }
+        ROLE_SUBSCRIPTION_PURCHASE => {
+            let data = &value["role_subscription_data"];
+            let tier = data["tier_name"].as_str()?;
+            let months = data["total_months_subscribed"].as_u64().unwrap_or_default();
+            let renewed = data["is_renewal"].as_bool().unwrap_or(false);
+            let month = if months == 1 { "month" } else { "months" };
+            (
+                match (renewed, months) {
+                    (false, 0 | 1) => format!("joined {tier} as a subscriber of {SERVER}!"),
+                    (true, 0 | 1) => format!("renewed {tier} in their {SERVER} membership!"),
+                    (false, _) => format!(
+                        "joined {tier} and has been a subscriber of {SERVER} for {months} {month}!"
+                    ),
+                    (true, _) => format!(
+                        "renewed {tier} and has been a subscriber of {SERVER} for {months} {month}!"
+                    ),
+                },
+                Notice::Subscribed,
+            )
+        }
+        // A Stage's notices carry its topic.
+        STAGE_START => (format!("started {content}"), Notice::StageStarted),
+        STAGE_END => (format!("ended {content}"), Notice::StageEnded),
+        STAGE_SPEAKER => ("is now a speaker.".to_owned(), Notice::Speaker),
+        STAGE_RAISE_HAND => ("requested to speak.".to_owned(), Notice::RaisedHand),
+        STAGE_TOPIC => (
+            format!("changed the Stage topic: {content}"),
+            Notice::StageTopic,
+        ),
+        APPLICATION_PREMIUM => (
+            format!(
+                "upgraded {} to premium for this server!",
+                value["application"]["name"]
+                    .as_str()
+                    .unwrap_or("a deleted application")
+            ),
+            Notice::Upgraded,
+        ),
+        // Its content is when the security actions end.
+        SECURITY_ON => (
+            format!("enabled security actions until {content}."),
+            Notice::SecurityOn(iso_ms(content)),
+        ),
+        SECURITY_OFF => ("disabled security actions.".to_owned(), Notice::SecurityOff),
+        REPORT_RAID => (format!("reported a raid in {SERVER}."), Notice::Raid),
+        REPORT_FALSE_ALARM => (
+            format!("reported a false alarm in {SERVER}."),
+            Notice::FalseAlarm,
+        ),
+        PURCHASE_NOTIFICATION => (
+            format!(
+                "has purchased {}!",
+                value["purchase_notification"]["guild_product_purchase"]["product_name"]
+                    .as_str()?
+            ),
+            Notice::Purchased,
+        ),
+        // Its author is the poll's.
+        POLL_RESULT => (poll_result(&value["embeds"][0]), Notice::PollResult),
+        HD_STREAMING_UPGRADED => ("activated HD Splash Potion".to_owned(), Notice::Upgraded),
+        _ => return None,
+    })
+}
+
+/// Where a notice is read: the name of the server it's in, if any (a
+/// thread's notices then speak of the thread, not a group), this account,
+/// and how a time reads there.
+pub struct Reader<'a> {
+    pub server: Option<&'a str>,
+    pub me: Option<&'a str>,
+    pub time: &'a dyn Fn(u64) -> String,
+}
+
+impl Message {
+    /// A notice's words where `reader` reads them, as Discord's client words
+    /// them: after its author's name, unless [`NAMED`] in them stands for
+    /// the author, or the notice is the server's own
+    /// ([`Notice::authorless`]). A missed call says so.
+    pub fn notice_words(&self, reader: &Reader<'_>) -> Option<String> {
+        let system = self.system.as_deref()?;
+        let mut words = match &self.notice {
+            Some(Notice::Called { lasted, .. }) if self.missed_call(reader.me) => match lasted {
+                Some(lasted) => format!("You missed a call from {NAMED} that lasted {lasted}."),
+                None => format!("You missed a call from {NAMED}."),
+            },
+            Some(Notice::SecurityOn(Some(until))) => {
+                format!("enabled security actions until {}.", (reader.time)(*until))
+            }
+            _ => system.to_owned(),
+        };
+        if reader.server.is_some()
+            && matches!(
+                self.notice,
+                Some(Notice::Added(_) | Notice::Removed(_) | Notice::Left | Notice::Renamed)
+            )
+        {
+            words = words
+                .replace("the group name", "the channel name")
+                .replace("the group", "the thread");
+        }
+        Some(words.replace(SERVER, reader.server.unwrap_or("This server")))
+    }
+
+    /// A call's notice that `me` neither started nor took part in.
+    pub fn missed_call(&self, me: Option<&str>) -> bool {
+        match (&self.notice, me) {
+            (Some(Notice::Called { participants, .. }), Some(me)) => {
+                me != self.author_id && !participants.iter().any(|joined| joined == me)
+            }
+            _ => false,
+        }
+    }
+
+    /// Who a notice names besides its author.
+    pub fn named(&self) -> Option<&Named> {
+        match self.notice.as_ref()? {
+            Notice::Added(named) | Notice::Removed(named) => Some(named),
+            _ => None,
+        }
+    }
+
+    /// A notice's whole line where `reader` reads it: `author` and
+    /// `named`, the names of its author and of who it names, in place.
+    pub fn said(&self, author: &str, named: Option<&str>, reader: &Reader<'_>) -> Option<String> {
+        let words = self.notice_words(reader)?;
+        let named = named.or_else(|| self.named().map(|named| named.name.as_str()));
+        Some(match named {
+            Some(named) if words.contains(NAMED) => {
+                format!("{author} {}", words.replacen(NAMED, named, 1))
+            }
+            None if words.contains(NAMED) => words.replacen(NAMED, author, 1),
+            _ if self.notice.as_ref().is_some_and(Notice::authorless) => words,
+            // A possessive follows the name without a space.
+            _ if words.starts_with('\'') => format!("{author}{words}"),
+            _ => format!("{author} {words}"),
+        })
+    }
+}
+
+impl Notice {
+    /// The notice is the server's own, read without its author's name.
+    pub fn authorless(&self) -> bool {
+        matches!(
+            self,
+            Self::DiscoveryRemoved | Self::DiscoveryRelisted | Self::DiscoveryWarning
+        )
+    }
 }
 
 /// A message object, from the API or the gateway. Kinds BACKCORD doesn't show,
@@ -907,30 +1259,11 @@ pub fn parse(value: &Value) -> Option<Message> {
         message.thread = None;
         return Some(message);
     }
-    let system = match kind {
-        kind if written(kind) => None,
-        THREAD_CREATED => Some(format!(
-            "started a thread: {}.",
-            value["content"].as_str().unwrap_or_default()
-        )),
-        MEMBER_JOIN => Some("joined the server.".to_owned()),
-        // Its author is the poll's.
-        POLL_RESULT => Some(poll_result(&value["embeds"][0])),
-        PINNED => Some("pinned a message.".to_owned()),
-        // Discord updates it with when the call ended.
-        CALL => Some(
-            match value["call"]["ended_timestamp"].as_str().and_then(iso_ms) {
-                Some(ended) => {
-                    let started = value["id"].as_str().map_or(ended, snowflake_ms);
-                    format!(
-                        "started a call that lasted {}.",
-                        lasted(ended.saturating_sub(started))
-                    )
-                }
-                None => "started a call.".to_owned(),
-            },
-        ),
-        _ => return None,
+    let (system, notice) = if written(kind) || SHOWN_AS_CONTENT.contains(&kind) {
+        (None, None)
+    } else {
+        let (system, notice) = notice_of(kind, value)?;
+        (Some(system), Some(notice))
     };
     let author = &value["author"];
     // A forward's own content is empty: what it shows is the copy of the
@@ -1037,7 +1370,18 @@ pub fn parse(value: &Value) -> Option<Message> {
         })
         .collect();
     let mut content = shown["content"].as_str().unwrap_or_default().to_owned();
-    let embeds = if shown["flags"].as_u64().unwrap_or_default() & SUPPRESS_EMBEDS == 0 {
+    // AutoMod's alert shows the words it flagged in a card, as Discord's
+    // client does, without the rule's other fields.
+    let flagged = (kind == AUTO_MODERATION_ACTION).then(|| {
+        let words = &shown["embeds"][0]["description"];
+        match words {
+            Value::String(_) => serde_json::json!([{"description": words}]),
+            _ => Value::Null,
+        }
+    });
+    let embeds = if let Some(flagged) = &flagged {
+        embed::parse(flagged)
+    } else if shown["flags"].as_u64().unwrap_or_default() & SUPPRESS_EMBEDS == 0 {
         embed::parse(&shown["embeds"])
     } else {
         embed::parse(&Value::Null)
@@ -1110,18 +1454,7 @@ pub fn parse(value: &Value) -> Option<Message> {
         author: author_name(value).into(),
         bot: author["bot"].as_bool().unwrap_or(false),
         content,
-        notice: system.as_ref().and_then(|_| match kind {
-            PINNED => Some(Notice::Pinned(
-                value["message_reference"]["message_id"]
-                    .as_str()
-                    .map(str::to_owned),
-            )),
-            MEMBER_JOIN => Some(Notice::Joined),
-            THREAD_CREATED => Some(Notice::ThreadStarted),
-            CALL => Some(Notice::Call),
-            POLL_RESULT => Some(Notice::PollResult),
-            _ => None,
-        }),
+        notice,
         system,
         edited: value["edited_timestamp"].is_string(),
         reply,
@@ -1175,7 +1508,9 @@ pub fn parse(value: &Value) -> Option<Message> {
             ]
             .iter()
             .all(|field| value[*field].is_null()),
-        undeletable: kind == CALL,
+        // Discord keeps a group's or thread's notices of who came and went,
+        // calls, and name and icon changes.
+        undeletable: (RECIPIENT_ADD..=CHANNEL_ICON_CHANGE).contains(&kind),
         invoker: invoker(&value["interaction_metadata"]),
         interaction,
         poll: Poll::of(&shown["poll"]),
@@ -2819,6 +3154,200 @@ mod tests {
     }
 
     #[test]
+    fn notices_read_as_discords_client_words_them() {
+        let notice = |kind: u64, extra: Value| {
+            let mut value = json!({"id": "5", "channel_id": "1", "type": kind, "content": "",
+                "author": {"id": "2", "username": "bob"}});
+            if let (Value::Object(value), Value::Object(extra)) = (&mut value, extra) {
+                value.extend(extra);
+            }
+            parse(&value)
+        };
+        let time = |ms: u64| format!("@{ms}");
+        let group = Reader {
+            server: None,
+            me: Some("9"),
+            time: &time,
+        };
+        let server = Reader {
+            server: Some("Crew"),
+            ..group
+        };
+        let said = |kind: u64, extra: Value, reader: &Reader<'_>| {
+            notice(kind, extra).and_then(|message| message.said("Bob", None, reader))
+        };
+        let carol = json!({"mentions": [{"id": "3", "username": "carol", "global_name": "Carol"}]});
+        assert_eq!(
+            said(1, carol.clone(), &group).as_deref(),
+            Some("Bob added Carol to the group.")
+        );
+        assert_eq!(
+            said(2, carol.clone(), &server).as_deref(),
+            Some("Bob removed Carol from the thread.")
+        );
+        assert_eq!(
+            notice(1, carol).and_then(|message| message.named().cloned()),
+            Some(Named {
+                id: "3".into(),
+                name: "Carol".into()
+            })
+        );
+        let himself = json!({"mentions": [{"id": "2", "username": "bob"}]});
+        assert_eq!(
+            said(2, himself, &group).as_deref(),
+            Some("Bob left the group.")
+        );
+        // Without the person it names, it isn't shown.
+        assert!(notice(1, json!({})).is_none());
+        assert_eq!(
+            said(4, json!({"content": "Trip"}), &group).as_deref(),
+            Some("Bob changed the group name: Trip.")
+        );
+        assert_eq!(
+            said(4, json!({}), &group).as_deref(),
+            Some("Bob removed the custom group name.")
+        );
+        assert_eq!(
+            said(5, json!({}), &group).as_deref(),
+            Some("Bob changed the group icon.")
+        );
+        assert_eq!(
+            said(8, json!({}), &server).as_deref(),
+            Some("Bob just boosted the server!")
+        );
+        assert_eq!(
+            said(10, json!({"content": "3"}), &server).as_deref(),
+            Some("Bob just boosted the server 3 times! Crew has achieved Level 2!")
+        );
+        assert_eq!(
+            notice(11, json!({})).and_then(|message| message.notice),
+            Some(Notice::Boosted(Some(3)))
+        );
+        assert_eq!(
+            said(12, json!({"content": "News #updates"}), &server).as_deref(),
+            Some(
+                "Bob has added News #updates to this channel. Its most important updates will show up here."
+            )
+        );
+        // The server's own notice has no author.
+        assert_eq!(
+            said(15, json!({}), &server).as_deref(),
+            Some(
+                "This server is eligible for Server Discovery again and has been automatically relisted!"
+            )
+        );
+        let automod = json!({"embeds": [{"description": "bad word", "fields": [
+            {"name": "rule_name", "value": "No swearing"},
+            {"name": "keyword", "value": "bad"}]}]});
+        let flagged = notice(24, automod).unwrap();
+        assert_eq!(
+            flagged.said("Bob", None, &server).as_deref(),
+            Some("AutoMod flagged a message from Bob. Rule: No swearing")
+        );
+        assert_eq!(flagged.embeds.len(), 1, "the words flagged, in a card");
+        let subscribed = |months: u64, renewal: bool| {
+            said(
+                25,
+                json!({"role_subscription_data": {"role_subscription_listing_id": "7",
+                    "tier_name": "Gold", "total_months_subscribed": months, "is_renewal": renewal}}),
+                &server,
+            )
+        };
+        assert_eq!(
+            subscribed(1, false).as_deref(),
+            Some("Bob joined Gold as a subscriber of Crew!")
+        );
+        assert_eq!(
+            subscribed(4, true).as_deref(),
+            Some("Bob renewed Gold and has been a subscriber of Crew for 4 months!")
+        );
+        let topic = json!({"content": "Town hall"});
+        assert_eq!(
+            said(27, topic.clone(), &server).as_deref(),
+            Some("Bob started Town hall")
+        );
+        assert_eq!(
+            said(28, topic.clone(), &server).as_deref(),
+            Some("Bob ended Town hall")
+        );
+        assert_eq!(
+            said(29, json!({}), &server).as_deref(),
+            Some("Bob is now a speaker.")
+        );
+        assert_eq!(
+            said(30, json!({}), &server).as_deref(),
+            Some("Bob requested to speak.")
+        );
+        assert_eq!(
+            said(31, topic, &server).as_deref(),
+            Some("Bob changed the Stage topic: Town hall")
+        );
+        assert_eq!(
+            said(36, json!({"content": "2015-01-01T00:00:01+00:00"}), &server).as_deref(),
+            Some("Bob enabled security actions until @1420070401000.")
+        );
+        assert_eq!(
+            said(37, json!({}), &server).as_deref(),
+            Some("Bob disabled security actions.")
+        );
+        assert_eq!(
+            said(38, json!({}), &server).as_deref(),
+            Some("Bob reported a raid in Crew.")
+        );
+        assert_eq!(
+            said(39, json!({}), &server).as_deref(),
+            Some("Bob reported a false alarm in Crew.")
+        );
+        assert_eq!(
+            said(
+                44,
+                json!({"purchase_notification": {"type": 0,
+                    "guild_product_purchase": {"listing_id": "8", "product_name": "Emotes"}}}),
+                &server
+            )
+            .as_deref(),
+            Some("Bob has purchased Emotes!")
+        );
+        // Kinds Discord shows as their content are shown as messages.
+        let changelog = notice(47, json!({"content": "What's new"})).unwrap();
+        assert_eq!(
+            (changelog.system, changelog.content.as_str()),
+            (None, "What's new")
+        );
+        // Kinds BACKCORD doesn't show stay hidden.
+        assert!(notice(22, json!({})).is_none());
+    }
+
+    #[test]
+    fn a_call_someone_else_had_without_this_account_was_missed() {
+        // Two minutes after Discord's epoch, as a snowflake.
+        let id = snowflake_at(DISCORD_EPOCH_MS + 120_000).to_string();
+        let call = parse(
+            &json!({"id": id, "type": 3, "author": {"id": "1"}, "call": {
+                "participants": ["1"], "ended_timestamp": "2015-01-01T00:07:10+00:00",
+            }}),
+        )
+        .unwrap();
+        let time = |_| String::new();
+        let reader = |me| Reader {
+            server: None,
+            me,
+            time: &time,
+        };
+        assert!(call.missed_call(Some("9")));
+        assert_eq!(
+            call.said("Ann", None, &reader(Some("9"))).as_deref(),
+            Some("You missed a call from Ann that lasted 5 minutes.")
+        );
+        assert!(!call.missed_call(Some("1")));
+        assert_eq!(
+            call.said("Ann", None, &reader(Some("1"))).as_deref(),
+            Some("Ann started a call that lasted 5 minutes.")
+        );
+        assert!(!call.missed_call(None), "nobody to have missed it");
+    }
+
+    #[test]
     fn a_pin_notice_links_to_the_message_pinned() {
         let notice = parse(&json!({
             "id": "5", "channel_id": "1", "type": 6, "content": "",
@@ -3208,7 +3737,7 @@ mod tests {
         message.react("👍", "👍", false, false, true, None);
         assert_eq!(message.reactions[0].count, 2);
 
-        assert!(parse(&json!({"id": "1", "type": 8, "author": {"id": "1"}})).is_none());
+        assert!(parse(&json!({"id": "1", "type": 22, "author": {"id": "1"}})).is_none());
         let deleted = parse(
             &json!({"id": "1", "type": 19, "author": {"id": "1"}, "referenced_message": null}),
         );
