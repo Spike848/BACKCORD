@@ -25,6 +25,7 @@ use crate::{
     theme::rgb,
     widgets::{Pic, PlateRow},
 };
+use backcord_iced_kit::widgets::flames::{self, Flame, Tone};
 
 /// The account's row, as Discord Phoenix's, measured.
 pub const ROW: f32 = 56.0;
@@ -474,7 +475,8 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
         container(names).padding([8, 0]).height(Length::Fill),
         controls,
     ]
-    .spacing(4)
+    // A little more room before the buttons' fire.
+    .spacing(if ctx.flames.is_some() { 6 } else { 4 })
     .padding([0.0, PAD])
     .height(ROW)
     .align_y(Alignment::Center);
@@ -524,14 +526,21 @@ fn device_pair<'a>(
     off: bool,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let (rest, lit, ink) = if off {
-        (
+    let tone = if off { Tone::Danger } else { Tone::Rest };
+    // With Flaming buttons the pair burns as one, on its fire's dark
+    // ground, each half a touch lighter under the pointer.
+    let (rest, lit, ink) = match ctx.flames {
+        Some(_) => (
+            None,
+            iced::Color::WHITE.scale_alpha(0.08),
+            flames::ink(tone, theme.danger),
+        ),
+        None if off => (
             Some(faded(theme.danger, 0.13)),
             faded(theme.danger, 0.22),
             theme.danger,
-        )
-    } else {
-        (None, theme.wash(0.1), theme.secondary)
+        ),
+        None => (None, theme.wash(0.1), theme.secondary),
     };
     let enabled = message.is_some();
     let half = |face: Element<'a, Message>,
@@ -560,7 +569,7 @@ fn device_pair<'a>(
         .look
         .glyph(icon, 20, if enabled { ink } else { theme.faint });
     let caret = ctx.look.glyph(Icon::ChevronDown, 14, ink);
-    row![
+    let pair = row![
         half(
             glyph.into(),
             SIDE,
@@ -577,8 +586,11 @@ fn device_pair<'a>(
         )),
     ]
     .spacing(1)
-    .align_y(Alignment::Center)
-    .into()
+    .align_y(Alignment::Center);
+    match ctx.flames {
+        Some(moving) => flames::flames(pair, Flame::new(tone, moving).radius(RADIUS)),
+        None => pair.into(),
+    }
 }
 
 /// The avatar in the green ring while the microphone carries voice, and,
@@ -687,9 +699,39 @@ fn tinted_button<'a>(
     glyph: u32,
     message: Option<Message>,
 ) -> Element<'a, Message> {
-    let face = Pic::square(ctx.look.icon(icon, glyph, rgb(ink)), glyph as f32);
-    ctx.look
-        .face_button(face, SIDE, label, message)
-        .radius(RADIUS)
+    let Some(moving) = ctx.flames else {
+        let face = Pic::square(ctx.look.icon(icon, glyph, rgb(ink)), glyph as f32);
+        return ctx
+            .look
+            .face_button(face, SIDE, label, message)
+            .radius(RADIUS)
+            .into();
+    };
+    // In its fire, its icon light on the fire's dark ground.
+    let theme = ctx.look.theme;
+    let enabled = message.is_some();
+    let ink = flames::ink(Tone::Rest, theme.danger);
+    let face = ctx
+        .look
+        .glyph(icon, glyph, if enabled { ink } else { faded(ink, 0.5) });
+    let pressed = button(container(face).center(Length::Fill))
+        .padding(0)
+        .width(SIDE)
+        .height(SIDE)
+        .on_press_maybe(message)
+        .style(move |_, status| button::Style {
+            background: (enabled && lights(status))
+                .then(|| iced::Color::WHITE.scale_alpha(0.08).into()),
+            border: crate::style::round(RADIUS),
+            ..Default::default()
+        });
+    let burning = flames::flames(
+        pressed,
+        Flame::new(Tone::Rest, moving)
+            .radius(RADIUS)
+            .enabled(enabled),
+    );
+    tooltip(burning, controls::tip(theme, label), tooltip::Position::Top)
+        .gap(6)
         .into()
 }

@@ -35,6 +35,9 @@ What to know when writing one:
   in the middle of its button's height, and of its width when asked; the
   picker's tabs, the Go Live picker's buttons, Jump to present and the profile
   editor's chips use it.
+- Each test's window starts with Themes' Flaming buttons off (`start`), as
+  the pixels the tests look for predate the fire; the fire's own tests
+  turn it on.
 - The tasks `update` returns (focus, the clipboard, timers) don't run, and
   the core's meters open no microphone (its `test-fixtures`).
 - Each test starts as the window opens. The simulator keeps widget state

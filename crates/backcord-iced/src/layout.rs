@@ -303,6 +303,9 @@ pub struct Prefs {
     /// timings of Discord's Phoenix client (`widgets::motion::Kind`); off
     /// unless set.
     pub phoenix_animations: Option<bool>,
+    /// Themes' Flaming buttons: the call dock's and the account's buttons
+    /// in pixel-art fire (`widgets::flames`); on unless set.
+    pub flaming_buttons: Option<bool>,
     /// Appearance's neon glow around speaking rings and tiles, 0 to 100;
     /// [`backcord_iced_kit::style::DEFAULT_GLOW`] unless set.
     pub neon_glow: Option<u8>,

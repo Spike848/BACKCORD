@@ -210,6 +210,10 @@ and the app uses them with its one `Message`, so nothing is mapped:
   `Holds` (a child that keeps the pointer's moves over it from what it floats over; `Rows`
   hands events to its last row first, as a stack does), and `Settle` (a
   scrollable whose scroll reports go on only when they matter).
+- `widgets::flames::flames`: a button in pixel-art fire (Themes' Flaming
+  buttons), its `Flame` saying its `Tone` (rest, on, danger), whether
+  it moves and its corners; `flames::ink` and `flames::ground` its
+  icon's and its ground's colours.
 - `widgets::gauge` and `widgets::live_text`: a box painted from what it
   reads as it's drawn (a meter) and a line of text read so (a clock),
   each drawn again every so often while it shows, with no message.

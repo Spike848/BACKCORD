@@ -25,6 +25,12 @@ impl App {
             app: &self.client.app,
             state: self.client.state(),
             plays: crate::pictures::plays(self),
+            flames: self
+                .layout
+                .prefs
+                .flaming_buttons
+                .unwrap_or(true)
+                .then(|| crate::pictures::plays(self) && self.shell.focused),
             layout: &self.layout,
             themes: &self.themes,
             account: &self.account,

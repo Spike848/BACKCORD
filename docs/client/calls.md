@@ -239,7 +239,8 @@ The call's views and what they do are in `call/`.
   time; noise suppression's toggle, which turns back on the kind last
   used, and leave; while sharing, its state with a stop; then a row of
   equal buttons, a step lighter than the card and lighter again while on
-  (`controls::dock_button`): the camera, Go Live, the received
+  (`controls::dock_button`; with Themes' Flaming buttons dark in pixel-art
+  fire, golden while on, see [themes](../themes.md#flaming-buttons)): the camera, Go Live, the received
   quality limit (`call/popups/limit.rs`, lit while one is set): the most
   lines (every resolution the quality pickers send at, 2160p for the
   source's 4K down to 144p) and frames a second (60, 30, 15) taken from the

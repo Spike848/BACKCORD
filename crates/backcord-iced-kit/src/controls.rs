@@ -1431,56 +1431,54 @@ pub fn call_button<'a, M: Clone + 'a>(
 
 /// One of the dock's wide buttons, as Discord Phoenix's: 32 px tall, its
 /// icon in the middle, a step lighter than the raised ground, lighter
-/// again while what it starts is on; its label in a tooltip.
+/// again while what it starts is on; its label in a tooltip. With a
+/// `flame` (Themes' Flaming buttons) it's dark in its fire instead
+/// ([`crate::widgets::flames`]), golden while on.
 pub fn dock_button<'a, M: Clone + 'a>(
     face: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
     on: bool,
     theme: &Theme,
     message: Option<M>,
+    flame: Option<crate::widgets::flames::Flame>,
 ) -> Element<'a, M> {
     // A step lighter than the card under it in every theme, as Phoenix's
     // default button is on its card, and lighter again while on.
     let lighter = |by: f32| crate::theme::mix(theme.raised, theme.overlay, 1.0 - by);
-    let (rest, lit) = if on {
+    let grounds = if on {
         (lighter(0.1), lighter(0.14))
     } else {
         (lighter(0.04), lighter(0.08))
     };
-    let enabled = message.is_some();
-    let face = button(iced::widget::container(face).center(Length::Fill))
-        .padding(0)
-        .width(Length::Fill)
-        .height(32)
-        .on_press_maybe(message)
-        .style(move |_, status| button::Style {
-            background: Some(if enabled && lights(status) { lit } else { rest }.into()),
-            border: Border::default().rounded(8),
-            ..Default::default()
-        });
-    iced::widget::tooltip(
-        face,
-        tip(theme, label),
-        iced::widget::tooltip::Position::Top,
-    )
-    .gap(6)
-    .into()
+    wide_button(face, label, grounds, theme, message, flame)
 }
 
 /// [`dock_button`] for stopping what's on, as Discord's share button is
 /// while this account streams: a red ground, redder under the pointer,
-/// under its icon drawn red by the caller.
+/// under its icon drawn red by the caller; crimson fire with a `flame`.
 pub fn dock_stop_button<'a, M: Clone + 'a>(
     face: impl Into<Element<'a, M>>,
     label: impl text::IntoFragment<'a>,
     theme: &Theme,
     message: Option<M>,
+    flame: Option<crate::widgets::flames::Flame>,
 ) -> Element<'a, M> {
     let red = |alpha: f32| Color {
         a: alpha,
         ..theme.danger
     };
-    let (rest, lit) = (red(0.16), red(0.26));
+    wide_button(face, label, (red(0.16), red(0.26)), theme, message, flame)
+}
+
+/// The dock's wide button on its `(rest, lit)` grounds, or in its fire.
+fn wide_button<'a, M: Clone + 'a>(
+    face: impl Into<Element<'a, M>>,
+    label: impl text::IntoFragment<'a>,
+    (rest, lit): (Color, Color),
+    theme: &Theme,
+    message: Option<M>,
+    flame: Option<crate::widgets::flames::Flame>,
+) -> Element<'a, M> {
     let enabled = message.is_some();
     let face = button(iced::widget::container(face).center(Length::Fill))
         .padding(0)
@@ -1488,10 +1486,17 @@ pub fn dock_stop_button<'a, M: Clone + 'a>(
         .height(32)
         .on_press_maybe(message)
         .style(move |_, status| button::Style {
-            background: Some(if enabled && lights(status) { lit } else { rest }.into()),
+            // The fire draws its own ground.
+            background: flame
+                .is_none()
+                .then(|| if enabled && lights(status) { lit } else { rest }.into()),
             border: Border::default().rounded(8),
             ..Default::default()
         });
+    let face: Element<'a, M> = match flame {
+        Some(flame) => crate::widgets::flames::flames(face, flame.radius(8.0).enabled(enabled)),
+        None => face.into(),
+    };
     iced::widget::tooltip(
         face,
         tip(theme, label),

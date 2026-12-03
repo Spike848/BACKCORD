@@ -21,6 +21,7 @@ use crate::{
     pictures::Icon,
     style::faded,
 };
+use backcord_iced_kit::widgets::flames::{self, Flame, Tone};
 
 /// The signal's tile, and the dock's left column: the tile and the room
 /// after it, where the words start.
@@ -190,9 +191,17 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         let full_words = backcord_iced_kit::i18n::tr(
             "This Stage has reached its audience limit for Video Stages. To enable Video and Go Live, upgrade to the next Boost level.",
         );
+        // With Flaming buttons, each in its fire, its icon light on the
+        // dark ground; golden while on, crimson while it stops a stream.
+        let flame = |tone| ctx.flames.map(|moving| Flame::new(tone, moving));
+        let tone = |on: bool| if on { Tone::On } else { Tone::Rest };
         let face = |icon, on: bool| {
-            ctx.look
-                .lively(icon, 20, if on { theme.text } else { theme.secondary })
+            let ink = match ctx.flames {
+                Some(_) => flames::ink(tone(on), theme.danger),
+                None if on => theme.text,
+                None => theme.secondary,
+            };
+            ctx.look.lively(icon, 20, ink)
         };
         if voice.can_film {
             let on = voice.camera_phase != voice::CameraPhase::Off;
@@ -213,16 +222,25 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 on,
                 theme,
                 when(Message::Call(Event::Open(Popup::Camera))).filter(|_| on || !video_full),
+                flame(tone(on)),
             )));
         }
         // While this account streams it's red, as Discord's, and a press
         // stops the stream there and then, without the call or a menu.
         if sharing {
             buttons = buttons.push(ctx.spot(controls::dock_stop_button(
-                ctx.look.lively(Icon::ScreenShareOff, 20, theme.danger),
+                ctx.look.lively(
+                    Icon::ScreenShareOff,
+                    20,
+                    match ctx.flames {
+                        Some(_) => flames::ink(Tone::Danger, theme.danger),
+                        None => theme.danger,
+                    },
+                ),
                 backcord_iced_kit::i18n::tr("Stop streaming"),
                 theme,
                 ready.then_some(Message::Call(Event::StopSharing)),
+                flame(Tone::Danger),
             )));
         } else if can_share {
             buttons = buttons.push(ctx.spot(controls::dock_button(
@@ -235,6 +253,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 false,
                 theme,
                 when(Message::Call(Event::Open(Popup::Share))).filter(|_| !video_full),
+                flame(Tone::Rest),
             )));
         }
         // The limit on the cameras and streams received, lit while one is
@@ -247,6 +266,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 limited,
                 theme,
                 Some(Message::Call(Event::Open(Popup::Limit))),
+                flame(tone(limited)),
             )));
         }
         if voice.soundboard.is_some() {
@@ -256,6 +276,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 false,
                 theme,
                 when(Message::Call(Event::Open(Popup::QuickSounds))),
+                flame(Tone::Rest),
             )));
         }
         // Save Clip, while clipping is on and a stream is shared or
@@ -273,6 +294,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 false,
                 theme,
                 when(Message::Clips(crate::clips::Event::Save)),
+                flame(Tone::Rest),
             )));
             // Save Screenshot beside it, as Discord's Clips has one.
             let label = match crate::clips::screenshot_keybind(ctx) {
@@ -288,9 +310,20 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 false,
                 theme,
                 when(Message::Clips(crate::clips::Event::Screenshot)),
+                flame(Tone::Rest),
             )));
         }
-        dock = dock.push(buttons);
+        // Room over the row for its fire's tongues and sparks, clear of the
+        // channel's line.
+        let above = if ctx.flames.is_some() {
+            flames::REACH - 6.0
+        } else {
+            0.0
+        };
+        dock = dock.push(container(buttons).padding(Padding {
+            top: above,
+            ..Padding::ZERO
+        }));
     }
     let indent = |child: Element<'static, Message>| {
         container(child).padding(Padding {

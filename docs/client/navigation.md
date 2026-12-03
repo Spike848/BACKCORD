@@ -255,7 +255,9 @@ deafen in a call, greyed while it joins or leaves; out of
 one they set whether the next call starts unmuted or deafened. Each is joined
 to the caret that opens its input or output menu, each half lit on its own
 under the pointer, and a muted or deafened one's halves sit on a red wash
-with the glyphs red. Settings
+with the glyphs red. With Themes' Flaming buttons on, the pairs and
+Settings burn in pixel-art fire instead, a muted or deafened pair crimson
+on a red ground ([themes](../themes.md#flaming-buttons)). Settings
 open on the section they last showed (`Window::settings_section`), My
 Account at first. While
 BACKCORD is offline (not in the preview), Reconnect stands before Settings

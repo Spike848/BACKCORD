@@ -36,6 +36,9 @@ fn start(folder: &tempfile::TempDir, preview: bool) -> App {
         client.dispatch(Action::Preview);
     }
     let mut app = App::new(client, (1120, 760)).0;
+    // Flaming buttons off, as the pixels the tests look for predate them;
+    // their own tests (`calls::flaming_buttons_*`) turn them on.
+    app.layout.prefs.flaming_buttons = Some(false);
     // As the window opens, in front.
     app.shell.window = Some(iced::window::Id::unique());
     app.shell.focused = true;

@@ -745,6 +745,50 @@ fn closing_settings_lets_go_of_an_edited_theme() {
     assert_eq!(app.theme.id, "backdoor", "the theme from before");
 }
 
+/// Themes' Flaming buttons, last in Glow and motion: on as BACKCORD
+/// starts (the window's tests start with it off), switched off and on and
+/// kept; Glow and motion's Reset puts it back on. A search finds Themes.
+#[test]
+fn flaming_buttons_switch_in_glow_and_motion() {
+    let (mut app, folder) = preview();
+    app.layout.prefs.flaming_buttons = None;
+    assert!(app.ctx().flames.is_some(), "on unless turned off");
+    open(&mut app, Section::Appearance);
+    assert!(shows(&app, "Flaming buttons"));
+    let top = |app: &App, label: &str| {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let found = ui.find(label).unwrap_or_else(|_| panic!("{label:?}"));
+        found.bounds().y
+    };
+    assert!(
+        top(&app, "Speaking lights in profile colours") < top(&app, "Flaming buttons"),
+        "under the speaking lights"
+    );
+    interact(&mut app, |ui| {
+        ui.click("Flaming buttons").expect("the switch");
+    });
+    assert_eq!(app.layout.prefs.flaming_buttons, Some(false));
+    assert_eq!(stored(&folder)["flaming_buttons"], false);
+    assert_eq!(app.ctx().flames, None);
+    interact(&mut app, |ui| {
+        ui.click("Flaming buttons").expect("the switch");
+    });
+    assert_eq!(app.layout.prefs.flaming_buttons, Some(true));
+    assert_eq!(stored(&folder)["flaming_buttons"], true);
+    assert!(app.ctx().flames.is_some());
+    app.layout.prefs.flaming_buttons = Some(false);
+    let _ = app.update(Message::Settings(Event::Theme(
+        crate::settings::appearance::Event::Reset(crate::settings::appearance::Part::Glow),
+    )));
+    assert_eq!(
+        app.layout.prefs.flaming_buttons, None,
+        "Reset puts it back on"
+    );
+    let _ = app.update(Message::Settings(Event::Search("flaming".into())));
+    assert!(present(&app, "Themes"), "a search finds it");
+}
+
 /// Themes' Phoenix animations, just above the neon rings: on as they
 /// start, every kind of animation on Phoenix's timings; off, each on
 /// BACKCORD's own, kept across a restart; on again, Phoenix's back. A

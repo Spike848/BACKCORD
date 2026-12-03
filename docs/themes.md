@@ -193,9 +193,10 @@ The sections:
 - **Glow and motion**: **Phoenix animations** (described below; the preview
   can't show timings, so its line says what it does) and the neon rings'
   intensity, which the preview's speaking ring and tile glow with, then
-  **Speaking lights in profile colours** (described below). Reset puts the
-  theme's own neon back, Phoenix animations on and Speaking lights in
-  profile colours off.
+  **Speaking lights in profile colours** (described below), then **Flaming
+  buttons** (described below). Reset puts the theme's own neon back,
+  Phoenix animations on, Speaking lights in profile colours off and
+  Flaming buttons on.
 - **Window**: on Windows, **Window corner roundness** (the preview's own
   frame takes it), a radius of 0 to 16 px. While BACKCORD draws its own
   title bar the window's corners are cut to it by a window region
@@ -277,6 +278,36 @@ colour there; the glow goes on plain boxes under the tile or avatar, one
 per colour, as the GPU renderer draws no shadow under a gradient. A tile
 holds its ring and glow boxes whether its person speaks or not, so its
 shape stays as they start and stop.
+
+### Flaming buttons
+
+**Flaming buttons** (on unless turned off, in every theme, kept as
+`flaming_buttons` in `layout.json`) sets the buttons at the bottom left
+in pixel-art fire: the call dock's row (camera, Go Live, the received
+quality limit, the soundboard, Save Clip and Save Screenshot) and the
+account's microphone and headphones (each with its caret, burning as one)
+and Settings, with Reconnect while offline. Each button turns dark, with a
+faint red reflection inside its edge and its icon light; round it a rim of
+fire and tongues licking up and out in 2 px cells, yellow at the heart,
+then orange, red and embers, with a dim red glow in cells past them and a
+few sparks rising off the top. At rest the flames are low; under the
+pointer they burn taller, with more sparks. The states keep their meaning:
+a button whose device is off (muted, deafened) or that stops a stream
+burns crimson on a red ground with its icon red, as today's red wash; one
+that's on (the camera, a received quality limit) burns golden on an amber
+ground with its icon white. A button that can't be pressed burns at half
+strength.
+
+The fire is `widgets::flames` in the kit, a wrapper round the button
+(`controls::dock_button` and `dock_stop_button` take it as their last
+argument; `account.rs` wraps its own). It draws on the window's redraws,
+ten frames a second shared by every button (one timer, no message, no
+rebuild of the view), and only while it shows. It holds one still frame,
+and asks for none, while moving pictures don't play (Messages' Animate set
+to never, nobody using BACKCORD for 15 s, Game Mode) or the window isn't in
+front. The dock's row stands 4 px lower and the account's name 2 px
+further from its buttons while it's on, so the fire reaches no text; it
+reaches at most 10 px past a button (`flames::REACH`).
 
 ## Discord Phoenix's icons and text
 

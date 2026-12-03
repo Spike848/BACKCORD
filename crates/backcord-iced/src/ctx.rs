@@ -30,6 +30,9 @@ pub struct Ctx<'a> {
     pub state: &'a AppState,
     /// Whether moving pictures play (`pictures::plays`).
     pub plays: bool,
+    /// Themes' Flaming buttons: none while off, else whether the fire
+    /// moves (moving pictures play and the window is in front).
+    pub flames: Option<bool>,
     /// What `layout.json` keeps, and the themes it offers.
     pub layout: &'a Layout,
     pub themes: &'a Themes,

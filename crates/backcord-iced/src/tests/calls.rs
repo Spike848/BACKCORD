@@ -1960,6 +1960,145 @@ fn the_call_and_the_account_share_one_card_whose_buttons_still_work() {
     assert!(!app.client.state().voice.active(), "left");
 }
 
+/// Themes' Flaming buttons (on as BACKCORD starts, off in the other
+/// tests): the dock's and the account's buttons burn, their fire moving
+/// only while moving pictures play and the window is in front; muted and
+/// a camera on still tell apart from rest, by their grounds; hovered, the
+/// fire burns taller; and the buttons still press.
+#[test]
+fn flaming_buttons_burn_hold_still_and_keep_their_states() {
+    use crate::app::Message;
+    const WIDTH: f32 = 300.0;
+    const ROOM: f32 = 320.0;
+    let (mut app, _folder, _) = in_call();
+    app.layout.prefs.flaming_buttons = None;
+    assert_eq!(app.ctx().flames, Some(true), "on unless turned off, moving");
+    app.shell.focused = false;
+    assert_eq!(app.ctx().flames, Some(false), "still out of focus");
+    app.shell.focused = true;
+    app.layout.prefs.animate = crate::layout::Animate::Never;
+    assert_eq!(app.ctx().flames, Some(false), "still without animations");
+    app.layout.prefs.animate = crate::layout::Animate::Focused;
+    fn card(app: &App) -> iced_test::Simulator<'_, Message> {
+        iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            Size::new(WIDTH, ROOM),
+            iced::widget::container(crate::account::view(app.ctx()))
+                .height(iced::Length::Fill)
+                .align_y(iced::Alignment::End),
+        )
+    }
+    let drawn = |app: &App, at: Option<Point>| {
+        let mut ui = card(app);
+        if let Some(at) = at {
+            ui.point_at(at);
+            ui.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+                position: at,
+            })]);
+        }
+        super::drawn(&mut ui)
+    };
+    // Bright fire's pixels: red, orange or yellow, little blue.
+    let fiery = |pixel: &[u8]| pixel[0] > 180 && pixel[2] < 90 && pixel[0] >= pixel[1];
+    let fire = |rgba: &[u8], rows: std::ops::Range<usize>, wide: usize| {
+        rows.flat_map(|y| (0..wide).map(move |x| (y * wide + x) * 4))
+            .filter(|&at| fiery(&rgba[at..at + 4]))
+            .count()
+    };
+    let (wide, high, burning) = drawn(&app, None);
+    let (wide, high) = (wide as usize, high as usize);
+    let scale = wide as f32 / WIDTH;
+    let all = fire(&burning, 0..high, wide);
+    assert!(all > 400, "the buttons burn: {all}");
+    // Moving, a later frame differs; still, it doesn't.
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    assert_ne!(drawn(&app, None).2, burning, "the fire moves");
+    app.shell.focused = false;
+    let still = drawn(&app, None).2;
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    assert_eq!(drawn(&app, None).2, still, "and holds still out of focus");
+    app.layout.prefs.flaming_buttons = Some(false);
+    let off = fire(&drawn(&app, None).2, 0..high, wide);
+    assert!(off * 10 < all, "switched off, no fire: {off} {all}");
+    app.layout.prefs.flaming_buttons = Some(true);
+
+    // The account's row, and the microphone's half in it, as the card's
+    // own test finds them.
+    let row = ROOM - crate::account::INSET - 1.0 - crate::account::ROW / 2.0;
+    let mic = Point::new(148.0, row);
+    // The mean colour of a box, in the card's units.
+    let mean = |rgba: &[u8], x: std::ops::Range<f32>, y: std::ops::Range<f32>| {
+        let mut sum = [0.0f32; 3];
+        let mut count = 0.0;
+        let px = |v: f32| (v * scale) as usize;
+        for row in px(y.start)..px(y.end) {
+            for column in px(x.start)..px(x.end) {
+                let at = (row * wide + column) * 4;
+                for channel in 0..3 {
+                    sum[channel] += f32::from(rgba[at + channel]);
+                }
+                count += 1.0;
+            }
+        }
+        sum.map(|channel| channel / count)
+    };
+    let mic_box = |rgba: &[u8]| mean(rgba, 134.0..166.0, row - 14.0..row + 14.0);
+    let rest = mic_box(&still);
+    super::change(&mut app, |state| state.voice.muted = true);
+    let muted = mic_box(&drawn(&app, None).2);
+    assert!(
+        muted[0] - muted[1] > rest[0] - rest[1] + 25.0,
+        "muted, its ground and icon red: {muted:?} {rest:?}"
+    );
+    super::change(&mut app, |state| state.voice.muted = false);
+    // The dock's camera, its first wide button: amber while on.
+    let camera = |app: &App| {
+        let rgba = drawn(app, None).2;
+        // The dock's buttons sit over the account's row and its edge.
+        let foot = ROOM - crate::account::INSET - 1.0 - crate::account::ROW - 1.0 - 12.0;
+        mean(&rgba, 24.0..34.0, foot - 24.0..foot - 8.0)
+    };
+    super::change(&mut app, |state| {
+        state.voice.can_film = true;
+        state.voice.camera_phase = voice::CameraPhase::Off;
+    });
+    let camera_off = camera(&app);
+    super::change(&mut app, |state| {
+        state.voice.camera_phase = voice::CameraPhase::On;
+    });
+    let camera_on = camera(&app);
+    assert!(
+        camera_on[1] > camera_off[1] + 8.0,
+        "a camera on, its ground amber: {camera_on:?} {camera_off:?}"
+    );
+
+    // Hovered, the fire over the microphone burns taller.
+    let above = |rgba: &[u8]| {
+        let top = row - 16.0;
+        let rows = ((top - 10.0) * scale) as usize..(top * scale) as usize;
+        rows.flat_map(|y| {
+            ((134.0 * scale) as usize..(183.0 * scale) as usize).map(move |x| (y * wide + x) * 4)
+        })
+        .filter(|&at| fiery(&rgba[at..at + 4]))
+        .count()
+    };
+    let calm = above(&drawn(&app, None).2);
+    let hovered = above(&drawn(&app, Some(mic)).2);
+    assert!(hovered > calm, "taller under the pointer: {hovered} {calm}");
+
+    // And the microphone still mutes.
+    let mut ui = card(&app);
+    ui.point_at(mic);
+    let _ = ui.simulate(iced_test::simulator::click());
+    let pressed: Vec<Message> = ui.into_messages().collect();
+    assert!(
+        pressed
+            .iter()
+            .any(|message| matches!(message, Message::Account(crate::account::Event::Mute))),
+        "the microphone still mutes"
+    );
+}
+
 /// Small tiles under a focused one: long and decorated names, the marks,
 /// a stream's LIVE and its Watch Stream with the eye beside it all stay
 /// inside their tiles, at any window size: a name too long is cut with "…"

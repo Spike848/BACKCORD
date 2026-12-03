@@ -125,6 +125,7 @@ pub enum Pref {
     StartOnSignIn(bool),
     SystemTitleBar(bool),
     PhoenixAnimations(bool),
+    FlamingButtons(bool),
     AvatarGlow(bool),
     /// The interface's language, by its place in `i18n::Language::ALL`.
     Language(usize),
@@ -547,6 +548,10 @@ impl Settings {
                 prefs.phoenix_animations = Some(on);
                 backcord_iced_kit::widgets::motion::set_phoenix(on);
                 cx.keep("phoenix_animations", on);
+            }
+            Pref::FlamingButtons(on) => {
+                prefs.flaming_buttons = Some(on);
+                cx.keep("flaming_buttons", on);
             }
             Pref::AvatarGlow(on) => {
                 prefs.avatar_glow = Some(on);

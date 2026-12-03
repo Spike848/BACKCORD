@@ -89,6 +89,7 @@ mod autoscroll;
 mod colour;
 mod cosmetic;
 mod drag;
+pub mod flames;
 mod fold;
 pub mod frost;
 pub mod hide;

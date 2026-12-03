@@ -606,6 +606,7 @@ impl Settings {
                 prefs.neon_glow = look.neon_glow;
                 prefs.phoenix_animations = None;
                 prefs.avatar_glow = None;
+                prefs.flaming_buttons = None;
                 backcord_iced_kit::style::set_glow(
                     look.neon_glow
                         .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW),
@@ -614,6 +615,7 @@ impl Settings {
                 cx.keep("neon_glow", look.neon_glow);
                 cx.keep("phoenix_animations", serde_json::Value::Null);
                 cx.keep("avatar_glow", serde_json::Value::Null);
+                cx.keep("flaming_buttons", serde_json::Value::Null);
             }
             Part::Window => reset_window(cx),
         }
@@ -1250,8 +1252,8 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// Glow and motion: Phoenix animations, the neon rings' intensity and
-    /// Speaking lights in profile colours.
+    /// Glow and motion: Phoenix animations, the neon rings' intensity,
+    /// Speaking lights in profile colours and Flaming buttons.
     fn glow_section(self) -> Element<'a, Message> {
         let prefs = &self.cx.layout.prefs;
         let (id, _) = palette::chosen(self.cx.themes.chosen.as_deref(), &self.cx.themes.custom);
@@ -1260,7 +1262,8 @@ impl<'a> Page<'a> {
             .unwrap_or_default();
         let changed = prefs.neon_glow != look.neon_glow
             || prefs.phoenix_animations.is_some()
-            || prefs.avatar_glow.is_some();
+            || prefs.avatar_glow.is_some()
+            || prefs.flaming_buttons.is_some();
         self.section(
             backcord_iced_kit::i18n::tr("Glow and motion"),
             backcord_iced_kit::i18n::tr(
@@ -1271,6 +1274,7 @@ impl<'a> Page<'a> {
                 self.phoenix_switch(),
                 self.glimpsed(Glimpse::Neon, self.neon_glow_slider()),
                 self.avatar_glow_switch(),
+                self.flaming_switch(),
             ],
             None,
         )
@@ -2082,6 +2086,21 @@ impl<'a> Page<'a> {
             ))),
         )
         .description(backcord_iced_kit::i18n::tr("The green ring and edge of those speaking take their profile's gradient or colour, with neon light."))
+        .view(self.cx.look)
+    }
+
+    /// Themes' "Flaming buttons", last in Glow and motion: the call dock's
+    /// and the account's buttons in pixel-art fire (`widgets::flames`).
+    fn flaming_switch(self) -> Element<'a, Message> {
+        let on = self.cx.layout.prefs.flaming_buttons.unwrap_or(true);
+        switch(
+            backcord_iced_kit::i18n::tr("Flaming buttons"),
+            on,
+            Some(Message::Settings(SettingsEvent::Pref(
+                super::pages::Pref::FlamingButtons(!on),
+            ))),
+        )
+        .description(backcord_iced_kit::i18n::tr("The buttons of the call and of your account, at the bottom left, burn in pixel-art flames, taller under the pointer. They hold still while animations don't play or BACKCORD isn't in front."))
         .view(self.cx.look)
     }
 
