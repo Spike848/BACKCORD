@@ -26,12 +26,13 @@ mod theme_preview;
 pub(crate) use pages::copy_sound;
 pub mod updates;
 
-#[cfg(test)]
 pub use pages::Extra;
 #[cfg(test)]
 pub(crate) use pages::Pref;
 #[cfg(test)]
 pub use pages::PrivacyEvent;
+#[cfg(test)]
+pub use pages::QuestifyChange;
 #[cfg(test)]
 pub use pages::SecurityEvent;
 pub use pages::message_size;

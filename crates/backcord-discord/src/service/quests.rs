@@ -27,6 +27,12 @@ impl Discord {
         self.api.quests().await
     }
 
+    /// A quest's config alone, as `GET /quests/{id}` gives it: one of the
+    /// quests this account is excluded from, which Questify tells of.
+    pub async fn quest_config(&self, quest: &str) -> Result<Value> {
+        self.api.quest_config(quest).await
+    }
+
     /// The quests whose rewards this account claimed.
     pub async fn claimed_quests(&self) -> Result<Value> {
         self.api.claimed_quests().await

@@ -4510,12 +4510,15 @@ function shop(req: Request, method: string, path: string, url: URL): Promise<Res
 // GET /quests/{id}/reward-code gives its code once claimed;
 // /dismissible-content/{n}/dismiss hides it. Each change dispatches
 // QUESTS_USER_STATUS_UPDATE. GET /quests/@me/claimed lists the claimed.
+// One more quest (QUEST_EXCLUDED, an Xbox one) is in `excluded_quests`, and
+// GET /quests/{id} gives any of them's config alone, as Discord's does.
 // GET /_control/quest-state says each quest's status and the heartbeats and
 // video progress received.
 const QUEST_GAME = "1600000000000000077";
 const QUEST_VIDEO = "1610000000000000001";
 const QUEST_PLAY = "1610000000000000002";
 const QUEST_DONE = "1610000000000000003";
+const QUEST_EXCLUDED = "1610000000000000004";
 type QuestStatus = {
   user_id: string; quest_id: string; enrolled_at: string | null; completed_at: string | null; claimed_at: string | null;
   last_stream_heartbeat_at: string | null; dismissed_quest_content: number;
@@ -4548,6 +4551,7 @@ const quests = [
   { id: QUEST_PLAY, preview: false, config: questConfig(QUEST_PLAY, "Play Space Game", "PLAY_ON_DESKTOP", 900, { type: 3, sku_id: "1620000000000000002", asset: "decoration.png", messages: { name: "Space Helmet", name_with_article: "a Space Helmet" } }), user_status: null as QuestStatus | null, targeted_content: [] },
   { id: QUEST_DONE, preview: false, config: questConfig(QUEST_DONE, "Space Game launch", "PLAY_ON_DESKTOP", 900, { type: 1, sku_id: "1620000000000000003", messages: { name: "Space Pack", name_with_article: "a Space Pack", redemption_instructions_by_platform: { "0": "Redeem it in the game's store." } }, redemption_link: "https://example.com/redeem" }), user_status: null as QuestStatus | null, targeted_content: [] },
 ];
+const excludedQuest = questConfig(QUEST_EXCLUDED, "Space Game on Xbox", "PLAY_ON_XBOX", 900, { type: 4, sku_id: "1620000000000000004", orb_quantity: 500, messages: { name: "500 Orbs", name_with_article: "500 Orbs" } });
 const lastBeat = new Map<string, number>();
 function questStatus(id: string, enrolled: string): QuestStatus {
   return { user_id: ALICE, quest_id: id, enrolled_at: enrolled, completed_at: null, claimed_at: null, last_stream_heartbeat_at: null, dismissed_quest_content: 0, progress: {} };
@@ -4577,7 +4581,11 @@ function questProgress(quest: (typeof quests)[number], task: string, value: numb
 function questRoutes(req: Request, method: string, path: string): Promise<Response | null> | Response | null {
   let found: RegExpMatchArray | null;
   if (method === "GET" && path === "/quests/@me") {
-    return json({ quests, excluded_quests: [], quest_enrollment_blocked_until: null });
+    return json({ quests, excluded_quests: [{ id: QUEST_EXCLUDED, replacement_id: null }], quest_enrollment_blocked_until: null });
+  }
+  if (method === "GET" && (found = path.match(/^\/quests\/(\d+)$/))) {
+    const config = quests.find((one) => one.id === found![1])?.config ?? (found[1] === QUEST_EXCLUDED ? excludedQuest : null);
+    return config ? json(config) : notFound("Unknown Quest", 10200);
   }
   if (method === "GET" && path === "/quests/@me/claimed") {
     return json({

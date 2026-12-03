@@ -360,6 +360,9 @@ impl App {
     fn focus_changed(&mut self, focused: bool) {
         if std::mem::replace(&mut self.shell.focused, focused) != focused {
             self.client.dispatch(Action::WindowFocused(focused));
+            if !focused {
+                crate::questify::window_left(self);
+            }
             let reads = self.reads();
             self.client.dispatch(Action::Reading(reads));
             crate::call::stage::place_videos(self);
@@ -945,7 +948,17 @@ impl App {
         let reading = focused && self.client.state().selected.as_ref() == Some(&alert.room);
         // Focus Mode holds back what Do Not Disturb does, but a call rings.
         let quiet = self.layout.prefs.focus_mode && !alert.call;
-        if !alert.call && !reading && !quiet {
+        // Questify's: the sound chosen for it, and a notification if chosen.
+        let quest = crate::questify::told(alert.notice);
+        if let Some(kind) = quest {
+            if !quiet {
+                crate::questify::play(self, kind);
+            }
+            if !crate::questify::notifies(&self.layout.prefs, kind) {
+                return Task::none();
+            }
+        }
+        if !alert.call && !reading && !quiet && quest.is_none() {
             crate::call::play(
                 self,
                 if alert.mention {

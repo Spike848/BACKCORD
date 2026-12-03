@@ -253,6 +253,7 @@ impl App {
             );
         }
         subscriptions.extend(crate::voice_note::subscription(self));
+        subscriptions.extend(crate::questify::subscription(self));
         subscriptions.push(crate::away::away_subscription(self));
         subscriptions.push(crate::keybinds::window_talk_keys());
         if self.call.grab.is_some() {

@@ -443,3 +443,12 @@ Local Blur and Auto Stream Proof on:
   and boost level in rows of choices, and scrolls in a short window. They
   reach the core as `Action::SpoofBadges` (`Prefs::badge_spoofer`), at
   start too; see [Badge Spoofer](../discord/people.md#badge-spoofer).
+- Questify (`questify`, on by default, and `questify_settings`, an object
+  with all its dialog's choices; `questify.rs` and `pages/questify.rs`,
+  ported from Equicord's Questify by Etorix, GPL-3.0-or-later): its dialog
+  has Questify's sections, Quest Features, Quest Button, Quest Relevancy,
+  Quest Notifications (each with its sound, a volume and Play, and the
+  fetch interval), Quest Tiles and Reorder Quests (positions that swap,
+  subsorts, Quest Page Memory). They reach the core as
+  `QuestInput::Questify` and `extras::set_quests_off`, at start too; see
+  [Questify](../discord/quests.md#questify).
