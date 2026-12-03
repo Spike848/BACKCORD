@@ -286,7 +286,8 @@ shape stays as they start and stop.
 in pixel-art fire: the call dock's row (camera, Go Live, the received
 quality limit, the soundboard, Save Clip and Save Screenshot) and the
 account's microphone and headphones (each with its caret, burning as one)
-and Settings, with Reconnect while offline.
+and Settings, with Reconnect while offline. Beside noise suppression's
+toggle in a Discord call's dock, a fire spirit burns (below).
 
 Each button turns dark and looks cracked and worn by time: two or three
 thin branching cracks from its edge inwards with embers glowing red in
@@ -328,6 +329,22 @@ in front it burns on in a loop, even with nobody using BACKCORD
 (`pictures::flames_move`). The dock's row
 stands 4 px lower and the account's name 2 px further from its buttons
 while it's on, so the fire reaches no text at rest (`flames::REACH`).
+
+The fire spirit is the user's own pixel-art sprite (a little spirit with
+a trident wrapped in flames, from `aura.png`, eleven 296 px frames) in a
+loop beside noise suppression's toggle, 28x33, about the dock's buttons'
+height (`call/spirit.rs`). Only its first five frames loop, those where
+it burns: the other six are a burst that ends in fire alone, so a loop of
+all eleven would blow up and snap back each second. The five were cropped
+once, offline, to one box for all (so the figure doesn't jump) and halved
+by averaging each 2x2 pixels, into `crates/backcord-iced/assets/fire-spirit.png`
+(a 280x66 strip, built into the executable), decoded once with the
+`image` crate and turned to the renderer's pixels (`paint::to_native`,
+so red stays red on either renderer). It's drawn without smoothing, a
+pixel each on a screen at twice the scale. It steps ten frames a second
+on one clock on the window's redraws, asking for one only when its frame
+changes, and holds its frame as the flames do; it takes no pointer, and
+the words beside it give it the room.
 
 ## Discord Phoenix's icons and text
 

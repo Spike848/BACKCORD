@@ -3628,3 +3628,104 @@ fn a_headset_plugged_in_is_offered_and_switched_to() {
     listed(&mut app, plugged.0, plugged.1);
     assert!(!shows(&app, "Switch Input + Output"), "not suggested again");
 }
+
+/// With Flaming buttons, the fire spirit burns beside noise suppression's
+/// toggle in the dock, red as it's drawn (not blue), moving only while the
+/// flames do; it takes no click, and the toggle beside it still turns
+/// noise suppression off. Without, it's gone.
+#[test]
+fn the_fire_spirit_burns_beside_noise_suppression_and_takes_no_click() {
+    use crate::app::Message;
+    const WIDTH: f32 = 300.0;
+    const ROOM: f32 = 320.0;
+    let (mut app, _folder, _) = in_call();
+    // The call in a Discord server's voice channel, where the toggle shows.
+    app.client.app.state.voice.room = Some(backcord_core::discord::room_id("10", "20"));
+    app.layout.prefs.flaming_buttons = None;
+    app.shell.focused = true;
+    fn card(app: &App) -> iced_test::Simulator<'_, Message> {
+        iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            Size::new(WIDTH, ROOM),
+            iced::widget::container(crate::account::view(app.ctx()))
+                .height(iced::Length::Fill)
+                .align_y(iced::Alignment::End),
+        )
+    }
+    // The dock's top row, as the card's own test finds it: the phone 12 px
+    // in from the card's end, the toggle a button and a gap before it,
+    // the spirit before that.
+    let (wide, high, rgba) = super::drawn(&mut card(&app));
+    let scale = wide as f32 / WIDTH;
+    let pixel = |rgba: &[u8], x: f32, y: f32| {
+        let at = (((y * scale) as usize) * wide as usize + (x * scale) as usize) * 4;
+        rgba[at..at + 3].to_vec()
+    };
+    let top = (0..high as usize)
+        .map(|y| y as f32 / scale)
+        .find(|&y| pixel(&rgba, 150.0, y) != pixel(&rgba, 150.0, 0.0))
+        .expect("the card");
+    let dock = top + 1.0 + 12.0 + 16.0;
+    let toggle = WIDTH - 8.0 - 12.0 - 16.0 - 32.0 - 4.0;
+    let spirit = toggle - 16.0 - 4.0 - crate::call::spirit::WIDE / 2.0;
+    let (half_wide, half_high) = (
+        crate::call::spirit::WIDE / 2.0,
+        crate::call::spirit::HIGH / 2.0,
+    );
+    let area = |rgba: &[u8]| -> Vec<u8> {
+        let rows = ((dock - half_high) * scale) as usize..((dock + half_high) * scale) as usize;
+        let columns =
+            ((spirit - half_wide) * scale) as usize..((spirit + half_wide) * scale) as usize;
+        rows.flat_map(|y| columns.clone().map(move |x| (y * wide as usize + x) * 4))
+            .flat_map(|at| rgba[at..at + 4].to_vec())
+            .collect()
+    };
+    // Bright fire: red, orange or yellow, little blue.
+    let fire = |rgba: &[u8]| {
+        area(rgba)
+            .chunks_exact(4)
+            .filter(|pixel| pixel[0] > 180 && pixel[2] < 90 && pixel[0] >= pixel[1])
+            .count()
+    };
+    let burning = fire(&rgba);
+    assert!(burning > 100, "the spirit burns, red: {burning}");
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert_ne!(
+        area(&super::drawn(&mut card(&app)).2),
+        area(&rgba),
+        "and moves"
+    );
+    app.shell.focused = false;
+    let still = area(&super::drawn(&mut card(&app)).2);
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    assert_eq!(
+        area(&super::drawn(&mut card(&app)).2),
+        still,
+        "held out of focus"
+    );
+    app.shell.focused = true;
+    let click = |app: &App, at: Point| -> Vec<Message> {
+        let mut ui = card(app);
+        ui.point_at(at);
+        ui.simulate(iced_test::simulator::click());
+        ui.into_messages().collect()
+    };
+    assert!(
+        click(&app, Point::new(spirit, dock)).is_empty(),
+        "it takes no click"
+    );
+    let on = app.layout.voice.noise_suppression;
+    for message in click(&app, Point::new(toggle, dock)) {
+        let _ = app.update(message);
+    }
+    assert_ne!(
+        app.layout.voice.noise_suppression, on,
+        "the toggle still works"
+    );
+    app.layout.prefs.flaming_buttons = Some(false);
+    assert_eq!(
+        fire(&super::drawn(&mut card(&app)).2),
+        0,
+        "switched off, gone"
+    );
+}

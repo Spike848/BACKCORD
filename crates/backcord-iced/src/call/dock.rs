@@ -137,6 +137,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     });
     if active && discord {
         let on = ctx.layout.voice.noise_suppression != backcord_core::noise::Suppressor::Off;
+        // With Flaming buttons, the fire spirit burns beside it.
+        if let Some(moving) = ctx.flames {
+            ends = ends.push(super::spirit::spirit(moving));
+        }
         // Off shows red, so it isn't forgotten.
         ends = ends.push(dock_icon(
             ctx,
