@@ -646,6 +646,8 @@ impl Fire {
                 }
             }
         }
+        // On the GPU the renderer wants straight RGBA, not BGRA.
+        crate::canvas::finish(&mut pixels);
         Some(Handle::from_rgba(width as u32, height as u32, pixels))
     }
 }
@@ -822,6 +824,8 @@ impl Fire {
                 Point::new(origin.x - margin, origin.y - margin),
                 Size::new(blaze.width as f32 * CELL, blaze.height as f32 * CELL),
             );
+            // On the GPU the renderer wants straight RGBA, not BGRA.
+            crate::canvas::finish(&mut pixels);
             renderer.draw_image(
                 raster::Image {
                     handle: Handle::from_rgba(blaze.width as u32, blaze.height as u32, pixels),
