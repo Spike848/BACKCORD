@@ -2023,3 +2023,36 @@ fn a_discord_users_menu_copies_their_profile_avatar_and_banner_links() {
     // A Matrix person has none of them.
     assert!(person_menu::copy_links(app.client.state(), "@eve:test").is_empty());
 }
+
+#[test]
+fn a_dm_with_someone_blocked_offers_unblock_in_the_composers_place() {
+    use backcord_core::{chat::Blocked, network::Network};
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        let template = (*state.rooms[0]).clone();
+        state.discord_online = true;
+        state.rooms.push(Arc::new(ChatRoom {
+            id: "discord:dm:20".into(),
+            network: Network::Discord,
+            name: "Mallory".into(),
+            direct: true,
+            person: Some("20".into()),
+            ..template
+        }));
+        state.selected = Some("discord:dm:20".into());
+    });
+    let words = "You cannot send messages to a user you have blocked.";
+    assert!(!shows(&app, words));
+    change(&mut app, |state| {
+        state.discord_blocked.push(Blocked {
+            id: "20".into(),
+            name: "Mallory".into(),
+            username: None,
+            avatar: None,
+        });
+    });
+    assert!(shows(&app, words));
+    assert!(shows(&app, "Unblock"));
+    let room = app.client.state().selected_room().cloned().expect("the DM");
+    assert!(!app.client.state().writable(&room));
+}
