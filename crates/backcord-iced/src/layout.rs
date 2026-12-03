@@ -313,6 +313,15 @@ pub struct Prefs {
     /// How strong that glow is, 1 to 100; [`crate::pictures::NEON_ICONS`]
     /// unless set.
     pub neon_icons_glow: Option<u8>,
+    /// Themes' Avatar neon: a soft still halo round the call tiles' round
+    /// avatars (`avatar_neon`); on unless set.
+    pub avatar_neon: Option<bool>,
+    /// Its colour: the theme's accent while true, else the avatar's own
+    /// round its edge (unless set).
+    pub avatar_neon_mono: Option<bool>,
+    /// Its own intensity, 1 to 100; [`crate::avatar_neon::DEFAULT`] unless
+    /// set.
+    pub avatar_neon_glow: Option<u8>,
     /// Appearance's neon glow around speaking rings and tiles, 0 to 100;
     /// [`backcord_iced_kit::style::DEFAULT_GLOW`] unless set.
     pub neon_glow: Option<u8>,

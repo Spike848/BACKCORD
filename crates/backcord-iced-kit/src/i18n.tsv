@@ -1406,6 +1406,11 @@ The buttons of the call and of your account, at the bottom left, burn in pixel-a
 Neon icons and text	Icone e testi al neon
 The icons of the call and of your account at the bottom left, the call's status and the call's buttons glow softly in their own colours, like neon. The glow is still.	Le icone della chiamata e del tuo account in basso a sinistra, lo stato della chiamata e i pulsanti della chiamata si illuminano dolcemente dei loro colori, come neon. La luce è fissa.
 Neon icon intensity	Intensità icone neon
+Avatar neon	Neon degli avatar
+A soft neon glow round the avatars on the call's tiles, in one colour or in the avatar's own, each side as that side of the picture. The glow is still.	Un morbido bagliore neon attorno agli avatar nei riquadri della chiamata, di un solo colore o dei colori dell'avatar, ogni lato come quel lato dell'immagine. La luce è fissa.
+From the avatar	Dall'avatar
+Monochrome	Monocromatico
+Avatar neon intensity	Intensità neon degli avatar
 Popups, Settings and the server list's pill move with the timings of Discord's Phoenix client. Off, BACKCORD's own. Not shown in the preview.	Popup, Impostazioni e la pillola della lista dei server si muovono con i tempi del client Phoenix di Discord. Disattivate, quelli di BACKCORD. Non si vedono nell'anteprima.
 Use your authenticator app	Usa la tua app di autenticazione
 Use your existing Matrix account.	Usa il tuo account Matrix esistente.

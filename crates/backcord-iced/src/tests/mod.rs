@@ -36,10 +36,11 @@ fn start(folder: &tempfile::TempDir, preview: bool) -> App {
         client.dispatch(Action::Preview);
     }
     let mut app = App::new(client, (1120, 760)).0;
-    // Flaming buttons and Neon icons and text off, as the pixels the
+    // Flaming buttons, Neon icons and text and Avatar neon off, as the pixels the
     // tests look for predate them; their own tests turn them on.
     app.layout.prefs.flaming_buttons = Some(false);
     app.layout.prefs.neon_icons = Some(false);
+    app.layout.prefs.avatar_neon = Some(false);
     // As the window opens, in front.
     app.shell.window = Some(iced::window::Id::unique());
     app.shell.focused = true;

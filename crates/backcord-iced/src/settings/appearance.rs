@@ -609,6 +609,9 @@ impl Settings {
                 prefs.flaming_buttons = None;
                 prefs.neon_icons = None;
                 prefs.neon_icons_glow = None;
+                prefs.avatar_neon = None;
+                prefs.avatar_neon_mono = None;
+                prefs.avatar_neon_glow = None;
                 backcord_iced_kit::style::set_glow(
                     look.neon_glow
                         .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW),
@@ -620,6 +623,9 @@ impl Settings {
                 cx.keep("flaming_buttons", serde_json::Value::Null);
                 cx.keep("neon_icons", serde_json::Value::Null);
                 cx.keep("neon_icons_glow", serde_json::Value::Null);
+                cx.keep("avatar_neon", serde_json::Value::Null);
+                cx.keep("avatar_neon_mono", serde_json::Value::Null);
+                cx.keep("avatar_neon_glow", serde_json::Value::Null);
             }
             Part::Window => reset_window(cx),
         }
@@ -1269,7 +1275,10 @@ impl<'a> Page<'a> {
             || prefs.avatar_glow.is_some()
             || prefs.flaming_buttons.is_some()
             || prefs.neon_icons.is_some()
-            || prefs.neon_icons_glow.is_some();
+            || prefs.neon_icons_glow.is_some()
+            || prefs.avatar_neon.is_some()
+            || prefs.avatar_neon_mono.is_some()
+            || prefs.avatar_neon_glow.is_some();
         self.section(
             backcord_iced_kit::i18n::tr("Glow and motion"),
             backcord_iced_kit::i18n::tr(
@@ -1282,6 +1291,7 @@ impl<'a> Page<'a> {
                 self.avatar_glow_switch(),
                 self.flaming_switch(),
                 self.neon_icons_switch(),
+                self.avatar_neon_switch(),
             ],
             None,
         )
@@ -2147,6 +2157,66 @@ impl<'a> Page<'a> {
             .on_release(pref(value, true))
             .typed(move |value| pref(value, true))
             .view(self.cx.look.theme),
+        ]
+        .spacing(12)
+        .into()
+    }
+
+    /// Themes' "Avatar neon", after Neon icons and text: a soft still halo
+    /// round the call tiles' avatars; while it's on, its colour (the
+    /// theme's accent, or the avatar's own round its edge) and its own
+    /// intensity under it.
+    fn avatar_neon_switch(self) -> Element<'a, Message> {
+        let prefs = &self.cx.layout.prefs;
+        let on = prefs.avatar_neon.unwrap_or(true);
+        let toggle = switch(
+            backcord_iced_kit::i18n::tr("Avatar neon"),
+            on,
+            Some(Message::Settings(SettingsEvent::Pref(
+                super::pages::Pref::AvatarNeon(!on),
+            ))),
+        )
+        .description(backcord_iced_kit::i18n::tr("A soft neon glow round the avatars on the call's tiles, in one colour or in the avatar's own, each side as that side of the picture. The glow is still."))
+        .view(self.cx.look);
+        if !on {
+            return toggle;
+        }
+        let theme = self.cx.look.theme;
+        let mono = prefs.avatar_neon_mono.unwrap_or(false);
+        let value = u32::from(
+            prefs
+                .avatar_neon_glow
+                .unwrap_or(crate::avatar_neon::DEFAULT),
+        );
+        let pref = |value, done| {
+            Message::Settings(SettingsEvent::Pref(super::pages::Pref::AvatarNeonGlow(
+                value, done,
+            )))
+        };
+        column![
+            toggle,
+            crate::controls::choices(
+                theme,
+                &[
+                    backcord_iced_kit::i18n::tr("From the avatar"),
+                    backcord_iced_kit::i18n::tr("Monochrome"),
+                ],
+                usize::from(mono),
+                |chosen| {
+                    Message::Settings(SettingsEvent::Pref(super::pages::Pref::AvatarNeonMono(
+                        chosen == 1,
+                    )))
+                },
+            ),
+            crate::controls::slider(
+                backcord_iced_kit::i18n::tr("Avatar neon intensity"),
+                value,
+                100,
+                move |value| pref(value, false),
+            )
+            .on_release(pref(value, true))
+            .typed(move |value| pref(value, true))
+            .view(theme),
         ]
         .spacing(12)
         .into()

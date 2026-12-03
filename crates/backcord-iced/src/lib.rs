@@ -34,6 +34,7 @@ mod age_gate;
 mod animated;
 mod app;
 mod arrange;
+mod avatar_neon;
 mod away;
 mod banners;
 mod bot_select;

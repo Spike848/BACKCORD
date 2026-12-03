@@ -35,7 +35,7 @@ What to know when writing one:
   in the middle of its button's height, and of its width when asked; the
   picker's tabs, the Go Live picker's buttons, Jump to present and the profile
   editor's chips use it.
-- Each test's window starts with Themes' Flaming buttons and Neon icons
+- Each test's window starts with Themes' Flaming buttons, Avatar neon and Neon icons
   and text off (`start`), as the pixels the tests look for predate them;
   their own tests turn them on.
 - The tasks `update` returns (focus, the clipboard, timers) don't run, and

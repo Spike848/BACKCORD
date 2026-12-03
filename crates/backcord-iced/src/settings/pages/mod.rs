@@ -129,6 +129,11 @@ pub enum Pref {
     NeonIcons(bool),
     /// Neon icons and text's strength, and whether the slider was let go.
     NeonIconsGlow(u32, bool),
+    AvatarNeon(bool),
+    /// Avatar neon in the theme's accent alone, or the avatar's colours.
+    AvatarNeonMono(bool),
+    /// Avatar neon's own strength, and whether the slider was let go.
+    AvatarNeonGlow(u32, bool),
     AvatarGlow(bool),
     /// The interface's language, by its place in `i18n::Language::ALL`.
     Language(usize),
@@ -559,6 +564,21 @@ impl Settings {
             Pref::NeonIcons(on) => {
                 prefs.neon_icons = Some(on);
                 cx.keep("neon_icons", on);
+            }
+            Pref::AvatarNeon(on) => {
+                prefs.avatar_neon = Some(on);
+                cx.keep("avatar_neon", on);
+            }
+            Pref::AvatarNeonMono(mono) => {
+                prefs.avatar_neon_mono = Some(mono);
+                cx.keep("avatar_neon_mono", mono);
+            }
+            Pref::AvatarNeonGlow(value, done) => {
+                let percent = value.clamp(1, 100) as u8;
+                prefs.avatar_neon_glow = Some(percent);
+                if done {
+                    cx.keep("avatar_neon_glow", percent);
+                }
             }
             Pref::NeonIconsGlow(value, done) => {
                 let percent = value.clamp(1, 100) as u8;

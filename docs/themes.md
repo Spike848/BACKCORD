@@ -194,9 +194,10 @@ The sections:
   can't show timings, so its line says what it does) and the neon rings'
   intensity, which the preview's speaking ring and tile glow with, then
   **Speaking lights in profile colours** (described below), then **Flaming
-  buttons** and **Neon icons and text** (described below). Reset puts
-  the theme's own neon back, Phoenix animations on, Speaking lights in
-  profile colours off, and Flaming buttons and Neon icons and text on.
+  buttons**, **Neon icons and text** and **Avatar neon** (described
+  below). Reset puts the theme's own neon back, Phoenix animations on,
+  Speaking lights in profile colours off, and Flaming buttons, Neon icons
+  and text and Avatar neon on, from the avatar, at its default.
 - **Window**: on Windows, **Window corner roundness** (the preview's own
   frame takes it), a radius of 0 to 16 px. While BACKCORD draws its own
   title bar the window's corners are cut to it by a window region
@@ -393,6 +394,37 @@ row sets it for the joined voice channel's speaker alone (and for its
 hover buttons, and the listed people's marks); the header's
 member count glows as the status does (`Elide::glow`), and the header's
 search none. The rest of the window's icons have none.
+
+### Avatar neon
+
+**Avatar neon** (on unless turned off, kept as `avatar_neon` in
+`layout.json`) sets a soft neon halo round the round avatar on each of
+the call's tiles without a camera, always on and still. While it's on,
+its colour is chosen under it, **From the avatar** (unless set) or
+**Monochrome** (`avatar_neon_mono`), and its strength with **Avatar
+neon intensity**, its own (1 to 100, 60 unless set, `avatar_neon_glow`),
+apart from Neon icons and text's and the speaking rings'.
+
+From the avatar, the halo's colour goes round the circle as the picture
+does at its edge: the circle is split into 48 arcs, each taking the mean
+of the picture's opaque pixels in it between 62% and 90% of the way out
+(a moving avatar's first frame), an arc without any taking its nearest
+neighbour's; they're smoothed with their neighbours and lit up as neon
+(more saturated, at full brightness, a dark or grey one near white), and
+the halo blends from arc to arc. So an avatar blue on its left and red
+on its right glows blue on the left and red on the right. Monochrome, it
+glows in the theme's accent alike all round.
+
+The halo is brightest at the circle's edge and fades to nothing a sixth
+of the avatar's size out (6 to 16 px), none inside the circle, which the
+avatar covers. It's drawn once per avatar picture, size, reach,
+intensity step (ten steps) and colour, at the screen's own pixels, kept
+with the picture and let go with it (`Pictures::halos`, made in
+`avatar_neon.rs` and `Ctx::avatar_halo`), turned to the renderer's
+pixels as the kit's pictures are (`canvas::handle`); it's drawn under
+the avatar outside its layout, so it takes no room and moves nothing,
+and asks for no frame. The speaking ring, round the tile's edge, stays
+as it is. An avatar without a picture yet (initials) has none.
 
 ## Discord Phoenix's icons and text
 

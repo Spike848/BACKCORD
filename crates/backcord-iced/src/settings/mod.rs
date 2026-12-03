@@ -242,6 +242,7 @@ impl Section {
                 "Glowing avatars",
                 "Flaming buttons",
                 "Neon icons and text",
+                "Avatar neon",
             ],
             Section::Privacy => &[
                 "Direct Messages",

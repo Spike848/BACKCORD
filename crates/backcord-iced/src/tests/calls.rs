@@ -3901,3 +3901,102 @@ fn neon_lights_only_the_voice_channel_this_account_is_in_and_the_call_views_head
     let (changes, _) = changed(&mut app, "Lounge");
     assert!(!changes.iter().any(list), "no channel glows out of a call");
 }
+
+/// Themes' Avatar neon: a soft halo round the round avatar on a call's
+/// tile, in the avatar's own colours by default, each side as that side
+/// of the picture (blue left, red right); in one colour, the theme's
+/// accent, alike all round; switched off, none.
+#[test]
+fn avatar_neon_glows_round_a_tiles_avatar_in_its_own_colours_or_one() {
+    let (mut app, _folder, _) = in_call();
+    app.shell.focused = false;
+    // This account's avatar: a ring blue on its left half and red on its
+    // right, grey inside it and in its corners, so the tile's ground (the
+    // avatar's commonest colour) is grey.
+    let url = "https://cdn.example/avatars/two-sided.png".to_owned();
+    let side = 128u32;
+    let mut rgba = vec![0u8; (side * side * 4) as usize];
+    for (at, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((at as u32 % side) as f32, (at as u32 / side) as f32);
+        let half = side as f32 / 2.0;
+        let out = ((x + 0.5 - half).powi(2) + (y + 0.5 - half).powi(2)).sqrt() / half;
+        let colour = if !(0.55..1.0).contains(&out) {
+            [90, 90, 90, 255]
+        } else if x < half {
+            [20, 60, 230, 255]
+        } else {
+            [220, 30, 40, 255]
+        };
+        pixel.copy_from_slice(&colour);
+    }
+    app.client.app.state.pictures.insert(
+        url.clone(),
+        std::sync::Arc::new(backcord_core::chat::Picture {
+            width: side,
+            height: side,
+            rgba: backcord_core::chat::Pixels::new(side, side, rgba),
+            animation: None,
+        }),
+    );
+    let voice = &mut app.client.app.state.voice;
+    assert!(!voice.participants.is_empty());
+    for person in &mut voice.participants {
+        person.avatar = Some(url.clone());
+    }
+    let drawn = |app: &App| {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let (wide, _, rgba) = super::drawn(&mut ui);
+        (rgba, wide as usize)
+    };
+    app.layout.prefs.avatar_neon = Some(false);
+    let (plain, wide) = drawn(&app);
+    // How much the halo added to each channel, on the mean, left and
+    // right of its middle, as `[r, g, b]`, and how many pixels it changed.
+    let sides = |lit: &[u8]| {
+        let changed: Vec<(usize, [f32; 3])> = plain
+            .chunks_exact(4)
+            .zip(lit.chunks_exact(4))
+            .enumerate()
+            .filter(|(_, (plain, lit))| plain != lit)
+            .map(|(at, (plain, lit))| {
+                (
+                    at % wide,
+                    [0, 1, 2].map(|i| f32::from(lit[i]) - f32::from(plain[i])),
+                )
+            })
+            .collect();
+        if changed.is_empty() {
+            return (0, [0.0; 3], [0.0; 3]);
+        }
+        let middle = changed.iter().map(|(x, _)| *x).sum::<usize>() / changed.len();
+        let mean = |left: bool| {
+            let picked: Vec<[f32; 3]> = changed
+                .iter()
+                .filter(|(x, _)| (*x < middle) == left)
+                .map(|(_, colour)| *colour)
+                .collect();
+            let count = picked.len().max(1) as f32;
+            picked.iter().fold([0.0; 3], |sum, colour| {
+                [0, 1, 2].map(|i| sum[i] + colour[i] / count)
+            })
+        };
+        (changed.len(), mean(true), mean(false))
+    };
+    app.layout.prefs.avatar_neon = None;
+    let (count, left, right) = sides(&drawn(&app).0);
+    assert!(count > 200, "it glows: {count}");
+    assert!(left[2] > left[0] + 10.0, "blue on the left: {left:?}");
+    assert!(right[0] > right[2] + 10.0, "red on the right: {right:?}");
+    app.layout.prefs.avatar_neon_mono = Some(true);
+    let (count, left, right) = sides(&drawn(&app).0);
+    assert!(count > 200, "it glows: {count}");
+    for i in 0..3 {
+        assert!(
+            (left[i] - right[i]).abs() < 12.0,
+            "one colour: {left:?} {right:?}"
+        );
+    }
+    app.layout.prefs.avatar_neon = Some(false);
+    assert_eq!(sides(&drawn(&app).0).0, 0, "off, none");
+}

@@ -130,6 +130,9 @@ impl<T: Clone> Converted<T> {
     }
 }
 
+/// An avatar halo's pixels across, reach in pixels, level and one colour.
+type HaloKey = (u32, u32, u8, Option<u32>);
+
 /// Every picture the window keeps to draw, besides the core's own: the
 /// images over the core's pixels, the copies made at other sizes, the
 /// marks drawn once, and the moving pictures playing. One place lets go of
@@ -157,6 +160,10 @@ pub struct Pictures {
     /// ([`crate::ctx::Ctx::avatar_ground`]), worked out once and kept while the
     /// picture is: a colour each, not a copy.
     pub grounds: RefCell<Converted<Option<u32>>>,
+    /// Avatar neon's halos round avatars ([`crate::avatar_neon`]), by the
+    /// avatar's pixels across, the halo's reach in pixels, its level and
+    /// its one colour (none: the avatar's own), worked out once each.
+    pub halos: RefCell<HashMap<HaloKey, Converted<Option<Handle>>>>,
 }
 
 impl Pictures {
@@ -170,6 +177,7 @@ impl Pictures {
             players: Players::default(),
             fitter: RefCell::new(fitter),
             grounds: Default::default(),
+            halos: Default::default(),
         }
     }
 
@@ -203,6 +211,10 @@ impl Pictures {
             converted.prune(0);
             !converted.is_empty()
         });
+        self.halos.borrow_mut().retain(|_, converted| {
+            converted.prune(0);
+            !converted.is_empty()
+        });
     }
 
     /// The window went: every picture made for it goes.
@@ -210,6 +222,7 @@ impl Pictures {
         *self.previews.borrow_mut() = Default::default();
         *self.grounds.borrow_mut() = Default::default();
         self.scaled.borrow_mut().clear();
+        self.halos.borrow_mut().clear();
         self.marks.borrow_mut().clear();
         self.emoji.borrow_mut().clear();
         self.players.clear();
@@ -226,6 +239,7 @@ impl Pictures {
             && self.players.is_empty()
             && self.fitter.borrow().is_empty()
             && self.grounds.borrow().is_empty()
+            && self.halos.borrow().is_empty()
     }
 }
 
@@ -1030,6 +1044,58 @@ impl<'a> crate::ctx::Ctx<'a> {
             backcord_core::dominant_colour::common(&picture.rgba, byte_order(picture))
         })?;
         Some(hex(colour))
+    }
+
+    /// Avatar neon's halo round the avatar at `url` drawn `size` across,
+    /// and how far out it reaches, while Themes' Avatar neon is on and the
+    /// picture has come: in the theme's accent, or the avatar's own colours
+    /// round its edge, made once and kept with the picture.
+    pub fn avatar_halo(self, url: &str, size: f32) -> Option<(Handle, f32)> {
+        let prefs = &self.layout.prefs;
+        if !prefs.avatar_neon.unwrap_or(true) {
+            return None;
+        }
+        let percent = prefs
+            .avatar_neon_glow
+            .unwrap_or(crate::avatar_neon::DEFAULT);
+        if percent == 0 {
+            return None;
+        }
+        let level = percent.div_ceil(10).clamp(1, 10);
+        let mono = prefs
+            .avatar_neon_mono
+            .unwrap_or(false)
+            .then(|| crate::theme::rgb(self.look.theme.accent));
+        let picture = match self.state.pictures.get(url) {
+            Some(picture) => picture,
+            None => self.state.pictures.get(&sharper(url)?)?,
+        };
+        let reach = crate::avatar_neon::reach(size);
+        let pixels = (size * self.scale).round() as u32;
+        let pad = (reach * self.scale).round() as u32;
+        let handle = self
+            .pictures
+            .halos
+            .borrow_mut()
+            .entry((pixels, pad, level, mono))
+            .or_default()
+            .get(picture, |picture| {
+                let colours = match mono {
+                    Some(rgb) => {
+                        vec![[rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff].map(|c| c as f32 / 255.0)]
+                    }
+                    None => crate::avatar_neon::edge_colours(
+                        &picture.rgba,
+                        picture.width,
+                        picture.height,
+                        byte_order(picture) == backcord_core::dominant_colour::Order::Bgra,
+                    )?,
+                };
+                Some(handle(crate::avatar_neon::halo(
+                    &colours, pixels, pad, level,
+                )))
+            })?;
+        Some((handle, reach))
     }
 
     /// An avatar or icon: the picture once it has come, else initials on a

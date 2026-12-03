@@ -935,6 +935,24 @@ fn stage_tile(
                     side / 2.0,
                     opacity,
                 );
+                // Avatar neon's halo under it, out of the layout.
+                let avatar = match person
+                    .avatar
+                    .as_deref()
+                    .and_then(|url| app.ctx().avatar_halo(url, side))
+                {
+                    Some((halo, reach)) => stack![
+                        crate::widgets::Pic::new(halo, Size::new(side, side))
+                            .at(Rectangle::new(
+                                iced::Point::new(-reach, -reach),
+                                Size::new(side + 2.0 * reach, side + 2.0 * reach),
+                            ))
+                            .opacity(opacity),
+                        avatar,
+                    ]
+                    .into(),
+                    None => avatar,
+                };
                 let content = container(avatar).center(Length::Fill).padding(Padding {
                     bottom: below,
                     ..Padding::ZERO
