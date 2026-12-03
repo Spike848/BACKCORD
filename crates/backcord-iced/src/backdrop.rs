@@ -38,7 +38,7 @@ pub const PREVIEW: f32 = 420.0;
 const SHARP: (u32, u32) = (2560, 1440);
 const BLURRED: (u32, u32) = (1280, 720);
 /// The file's name in the data folder, before its extension.
-const FILE: &str = "backdrop";
+pub(crate) const FILE: &str = "backdrop";
 
 /// The picture as made, and the drag in its preview.
 #[derive(Default)]
@@ -913,7 +913,7 @@ fn copy_in(root: &Path, path: &Path) -> Result<String, String> {
 
 /// The DM home's own picture's name in the data folder, before its
 /// extension.
-const ICON_FILE: &str = "home-icon";
+pub(crate) const ICON_FILE: &str = "home-icon";
 
 /// `path` chosen as the DM home's picture, as its dialog would.
 pub fn chosen_icon(app: &mut App, path: &Path) -> Task<Message> {
@@ -937,10 +937,10 @@ fn copy_as(root: &Path, path: &Path, name: &str) -> Result<String, String> {
 }
 
 /// The largest picture taken in.
-const MOST_PICTURE: u64 = 64 * 1024 * 1024;
+pub(crate) const MOST_PICTURE: u64 = 64 * 1024 * 1024;
 
 /// `path`'s extension, lower case, if it's a picture BACKCORD reads.
-fn picture_extension(path: &Path) -> Result<String, String> {
+pub(crate) fn picture_extension(path: &Path) -> Result<String, String> {
     path.extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase)
@@ -949,7 +949,7 @@ fn picture_extension(path: &Path) -> Result<String, String> {
 }
 
 /// Removes the data folder's `name.*` and says where `name.extension` goes.
-fn clear_as(root: &Path, name: &str, extension: &str) -> PathBuf {
+pub(crate) fn clear_as(root: &Path, name: &str, extension: &str) -> PathBuf {
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.flatten() {
             if entry
@@ -1047,7 +1047,7 @@ pub fn look_import(root: &Path, look: &serde_json::Value) -> Task<Message> {
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// `bytes` in standard base64, padded.
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let word = (u32::from(chunk[0]) << 16)
@@ -1065,7 +1065,7 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 /// Standard base64, padded or not, white space skipped; none if it isn't.
-fn unbase64(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn unbase64(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let (mut word, mut bits) = (0u32, 0u32);
     for byte in text.bytes() {

@@ -209,7 +209,29 @@ recording. Each change is kept at once in
   [messages](../discord/messages.md)). Then Folders, as Discord's: Open data
   folder (the data folder), Open cache folder (its `discord-media`) and, on
   Windows, Open logs folder (where `backcord.log` is), each made if missing
-  and opened in the file manager (`xdg-open`, Explorer).
+  and opened in the file manager (`xdg-open`, Explorer). Last, Settings
+  Backup (`settings/backup.rs`, BACKCORD's own): Export settings writes one
+  JSON file where the person says (`backcord-settings.json`): `format`
+  (`backcord-settings`), `version` (1), the BACKCORD that made it,
+  `settings` (the keys of `layout.json` that are settings: Settings' pages,
+  themes and the person's own, keybinds, Extra Features, people's volumes,
+  pinned DMs and DM folders, the friends list's groups), `pictures` (the
+  background and DM icon, in base64) and `sounds` (the sound presets'
+  files, in base64). This device's use and state stay out (the window's
+  place, the last channels and voice channel, tabs, reactions and stickers
+  counted, searches, NEW tags, audio devices ignored, updates skipped, the
+  GPU switch, the clips' folder), and so does every key named as a
+  secret's (token, password, cookie, secret, credential, session, a key's),
+  at any depth, and a proxy with a login in it; nothing is read from the
+  data folder's other files, where the login, cookies, keys, drafts and
+  caches are. Discord's synced settings stay with the account. Import
+  settings reads a file (200 MiB at most): one that isn't a backup, or of a
+  later version, says so; keys this version doesn't know, or whose value
+  it can't read, are left out. It lists what would change, each setting by
+  its key with its value now and the backup's ("Compact: Default → On"),
+  a setting set here that the backup doesn't have going back to Default,
+  with Apply and Cancel; Apply writes the files and `layout.json` and
+  restarts BACKCORD, which reads them as it starts.
 - Themes (`appearance.rs`, the Appearance section in the code): the page's
   sections, each a card
   with its title, a line on what it's for and a Reset of its own, the rarer

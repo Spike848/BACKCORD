@@ -2110,6 +2110,47 @@ fn advanced_shows_the_picture_cache_and_its_sizes() {
     }
 }
 
+/// Advanced's Settings Backup: Export and Import settings; a backup read
+/// lists what it changes, old and new, and Apply writes it; a file that
+/// isn't one says so.
+#[test]
+fn a_settings_backup_shows_what_it_changes_and_applies() {
+    use crate::settings::backup;
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Advanced);
+    for words in ["SETTINGS BACKUP", "Export settings", "Import settings"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    let made = tempfile::tempdir_in(super::local()).expect("a folder");
+    std::fs::write(made.path().join("layout.json"), r#"{"compact": true}"#).expect("a layout");
+    let file = backup::export(made.path()).to_string();
+    let restore = backup::read(folder.path(), file.as_bytes()).expect("a backup");
+    let count = restore.changes.len();
+    let read = |read| Message::Settings(Event::Backup(backup::Event::Read(Some(read))));
+    let _ = app.update(read(Ok(std::sync::Arc::new(restore))));
+    assert!(shows(&app, &format!("{count} settings will change:")));
+    assert!(shows(&app, "Compact: Default → On"));
+    assert!(shows(
+        &app,
+        "Apply restarts BACKCORD to use them, leaving any call."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Apply").expect("Apply");
+    });
+    assert_eq!(stored(&folder)["compact"], serde_json::json!(true));
+    assert!(
+        app.win
+            .settings
+            .get()
+            .is_none_or(|settings| settings.backup.restore.is_none())
+    );
+    let _ = app.update(read(
+        backup::read(folder.path(), b"not a backup").map(std::sync::Arc::new),
+    ));
+    open(&mut app, Section::Advanced);
+    assert!(shows(&app, "This file isn't a BACKCORD settings backup."));
+}
+
 /// Each theme made after BACKCORD Spark's presets shows its own logo on the
 /// DM home and wherever BACKCORD's shows; Discord Phoenix has its own on the
 /// DM home only, BACKDOOR BACKCORD's. A DM icon of the person's own wins.

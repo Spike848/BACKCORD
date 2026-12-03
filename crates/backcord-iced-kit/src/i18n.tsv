@@ -5896,6 +5896,23 @@ FOLDERS	CARTELLE
 Open data folder	Apri la cartella dei dati
 Open cache folder	Apri la cartella della cache
 Open logs folder	Apri la cartella dei log
+SETTINGS BACKUP	BACKUP DELLE IMPOSTAZIONI
+Save BACKCORD's settings, themes, keybinds and sounds to one file, or restore them from one, here or on another computer. Your login, passwords, cookies, drafts and cache are never in it.	Salva in un file le impostazioni, i temi, le scorciatoie e i suoni di BACKCORD, o ripristinali da un file, qui o su un altro computer. Accesso, password, cookie, bozze e cache non ci finiscono mai.
+Export settings	Esporta le impostazioni
+Import settings	Importa le impostazioni
+Settings exported to	Impostazioni esportate in
+Could not export the settings	Impossibile esportare le impostazioni
+Could not restore the settings	Impossibile ripristinare le impostazioni
+This file isn't a BACKCORD settings backup.	Questo file non è un backup delle impostazioni di BACKCORD.
+This file is too big to be a BACKCORD settings backup.	Questo file è troppo grande per essere un backup delle impostazioni di BACKCORD.
+This backup was made by a newer BACKCORD. Update BACKCORD to restore it.	Questo backup è stato creato da un BACKCORD più recente. Aggiorna BACKCORD per ripristinarlo.
+This backup has the settings you have now: nothing would change.	Questo backup ha le impostazioni che hai già: non cambierebbe nulla.
+{} settings will change:	Cambieranno {} impostazioni:
+Apply restarts BACKCORD to use them, leaving any call.	Applica riavvia BACKCORD per usarle, uscendo da qualsiasi chiamata.
+Background picture	Immagine di sfondo
+DM icon picture	Immagine dell'icona dei DM
+A picture	Un'immagine
+{} items	{} elementi
 Discord's own greys and blurple, as its Phoenix client draws them.	I grigi e il blurple di Discord, come li disegna il suo client Phoenix.
 BACKCORD's own: black grounds and a red accent.	Il tema di BACKCORD: fondi neri e accento rosso.
 Coal black with an infernal red and ember glows.	Nero carbone, rosso infernale e bagliori di brace.
