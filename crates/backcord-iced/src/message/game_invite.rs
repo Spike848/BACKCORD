@@ -2,7 +2,9 @@
 //! Discord's: "Game Invitation", the game's icon and name, and Join, which
 //! hands the invite's join secret to the game running here (Joined once
 //! it did). One asking to be invited says "Ask to Join"; the game itself
-//! hears of it over RPC, and answers with an invite.
+//! hears of it over RPC, and answers with an invite. An invite to listen
+//! along on Spotify says so, and its button, Listen Along, plays the song
+//! of the one who sent it, on the linked Spotify.
 
 use backcord_core::chat::GameInvite;
 use backcord_iced_kit::i18n::tr;
@@ -33,7 +35,9 @@ pub(super) fn game_invite_card<'a>(
     invite: &'a std::sync::Arc<GameInvite>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let picture = backcord_core::chat::application_icon(&invite.application)
+    let picture = (!invite.listen)
+        .then(|| backcord_core::chat::application_icon(&invite.application))
+        .flatten()
         .and_then(|icon| ctx.picture(&icon, ICON as u32, ICON as u32, false));
     let icon: Element<'a, Message> = match picture {
         Some(handle) => iced::widget::image(handle)
@@ -41,15 +45,25 @@ pub(super) fn game_invite_card<'a>(
             .height(Length::Fixed(ICON))
             .border_radius(ICON_RADIUS)
             .into(),
-        None => container(ctx.look.glyph(Icon::Gamepad, 28, theme.muted))
-            .center(ICON)
-            .style({
-                let ground = theme.hover;
-                move |_| rounded(ground, ICON_RADIUS)
-            })
-            .into(),
+        None => container(ctx.look.glyph(
+            if invite.listen {
+                Icon::Headphones
+            } else {
+                Icon::Gamepad
+            },
+            28,
+            theme.muted,
+        ))
+        .center(ICON)
+        .style({
+            let ground = theme.hover;
+            move |_| rounded(ground, ICON_RADIUS)
+        })
+        .into(),
     };
-    let head = if invite.request {
+    let head = if invite.listen {
+        tr("Invite to Listen Along on Spotify")
+    } else if invite.request {
         tr("Ask to Join")
     } else {
         tr("Game Invitation")
@@ -74,7 +88,14 @@ pub(super) fn game_invite_card<'a>(
         let (label, kind) = if joined {
             (tr("Joined"), Kind::Plain)
         } else {
-            (tr("Join"), Kind::Success)
+            (
+                if invite.listen {
+                    tr("Listen Along")
+                } else {
+                    tr("Join")
+                },
+                Kind::Success,
+            )
         };
         let press = (!joined && !invite.own)
             .then(|| Message::Timeline(crate::timeline::Event::JoinGame(invite.clone())));

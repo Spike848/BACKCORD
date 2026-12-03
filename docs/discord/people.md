@@ -1616,10 +1616,51 @@ game, whatever `show_current_game` says, as that setting covers games.
 
 Where it differs from Discord's client: an idle account keeps sharing, since
 BACKCORD only sees input in its own window; a link with `show_activity` off has
-no socket, as BACKCORD has no playing along; a Spotify private session shares
+no socket, so no Listen Along either; a Spotify private session shares
 nothing, where Discord's client doesn't look for one; and a playlist isn't
 given as `context_uri`, since telling a public one from a private one takes a
 request for each.
+
+### Listen Along
+
+Discord's Listen Along is the client's doing, with the same token as above:
+no endpoint of Discord's plays anything (Get Activity Secret takes JOIN and
+SPECTATE only).
+
+- **Listen Along**, on someone else's Spotify activity (the button under it
+  on their profile card, Discord's "Listen Along") or on an invite's card:
+  the song is the activity's `sync_id` (`spotify:track:ID`, or `episode`
+  by its `metadata.type`), as last seen in their presence (`sightings.rs`),
+  and the place in it is now minus the activity's `timestamps.start`.
+  `PUT /v1/me/player/play` with `{"uris": [...], "position_ms": ...}` goes
+  to Spotify from the followed link (`Along` in `spotify.rs`; the first link
+  that hears it answers). Spotify's 403 `PREMIUM_REQUIRED` gives Discord's
+  "Sorry pal, looks like you aren't a Spotify Premium member!", 404
+  `NO_ACTIVE_DEVICE` asks to open Spotify on a device first. Discord's
+  "Listen along with someone else, not yourself." and "You're already along
+  for this ride." come first, and someone no longer seen listening, or whose
+  song is over, gives a notice. With no linked Spotify (or one with
+  "Display Spotify as your status" off, which isn't followed) nothing
+  answers and the notice says to connect one.
+- **Invite to Listen Along**, in the composer's + menu while this account's
+  Spotify plays, in a DM, group DM or server channel it may write in:
+  `POST /channels/{channel}/messages` with an `activity` of type 3
+  (LISTEN) naming this gateway session and the party `spotify:{user id}` its
+  Spotify activity has, and no `application_id`. A message with an activity
+  of type 3, whoever sent it, shows the card "Invite to Listen Along on
+  Spotify" whose Listen Along does the above with the sender's song; the
+  invite holds only while they still listen.
+
+Where it differs from Discord's client: it plays the song the person
+listens to when it's pressed and doesn't follow them to the songs after
+it, there is no "Listening Along" panel with Stop or listener count, and
+the account's own presence isn't marked as along for the ride (it shows
+what its player plays, in its own party). The invite's lack of an
+`application_id` is not checked against Discord's real server.
+
+The fake has no Spotify, so only the invite is tested against it
+(`POST /_control/listen-invite` has Bob send one); `Along` is tested
+against a fake Spotify in `spotify.rs`.
 
 ## Game detection
 

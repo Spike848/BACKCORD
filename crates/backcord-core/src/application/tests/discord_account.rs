@@ -695,6 +695,7 @@ fn joining_a_game_invite_says_how_it_went() {
         application: "9".into(),
         name: "Factorio".into(),
         own: false,
+        listen: false,
     });
     assert!(matches!(
         app.dispatch(Action::JoinGame(invite.clone())).as_slice(),
@@ -716,4 +717,41 @@ fn joining_a_game_invite_says_how_it_went() {
         (Some("Game has ended.".into()), Vec::new())
     );
     assert_eq!(went(Ok(GameJoin::Joined)), (None, vec!["4".to_owned()]));
+}
+
+/// Listen Along asks the backend; an invite's card then says Joined, and
+/// each way it can fail says so in Discord's words.
+#[test]
+fn listening_along_says_how_it_went() {
+    use crate::chat::ListenAlong;
+    let mut app = connected();
+    assert!(matches!(
+        app.dispatch(Action::ListenAlong { user: "2".into(), message: Some("4".into()) })
+            .as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::ListenAlong { user, message }))]
+            if user == "2" && message.as_deref() == Some("4")
+    ));
+    let mut went = |result| {
+        app.apply(Event::ListenedAlong {
+            message: Some("4".into()),
+            result,
+        });
+        (app.state.notice.take(), app.state.joined_games.clone())
+    };
+    let (notice, joined) = went(Ok(ListenAlong::Premium));
+    assert!(
+        notice
+            .unwrap()
+            .starts_with("Sorry pal, looks like you aren't a Spotify Premium")
+    );
+    assert!(joined.is_empty());
+    assert_eq!(
+        went(Ok(ListenAlong::Yourself)).0.as_deref(),
+        Some("Listen along with someone else, not yourself.")
+    );
+    assert_eq!(
+        went(Ok(ListenAlong::Already)).0.as_deref(),
+        Some("You're already along for this ride.")
+    );
+    assert_eq!(went(Ok(ListenAlong::Playing)), (None, vec!["4".to_owned()]));
 }

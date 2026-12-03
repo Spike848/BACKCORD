@@ -1005,23 +1005,26 @@ impl Api {
 
     /// A Rich Presence invite in a DM, as Discord's client sends one: an
     /// `activity` of `kind` 1 (JOIN), inviting to the game this session
-    /// plays, or 5 (JOIN_REQUEST), asking to be invited to the party the
-    /// other plays in; it names this gateway session and the party.
+    /// plays, 3 (LISTEN), inviting to listen along on Spotify, which names
+    /// no application, or 5 (JOIN_REQUEST), asking to be invited to the party
+    /// the other plays in; it names this gateway session and the party.
     pub(crate) async fn send_activity_invite(
         &self,
         channel: &str,
         kind: u8,
-        application: &str,
+        application: Option<&str>,
         session: &str,
         party: Option<&str>,
     ) -> Result<()> {
         let path = format!("/channels/{}/messages", encode(channel));
-        let body = json!({
+        let mut body = json!({
             "content": "",
             "tts": false,
-            "application_id": application,
             "activity": {"type": kind, "session_id": session, "party_id": party},
         });
+        if let Some(application) = application {
+            body["application_id"] = json!(application);
+        }
         self.json(with_json(self.request(Method::POST, &path), &body))
             .await
             .map(drop)

@@ -1729,3 +1729,78 @@ async fn joins_game_invites_and_asks_to_join() {
     );
     assert_eq!(asked.party_id.as_deref(), Some("bob-party"));
 }
+
+/// Listen Along: the invite message Alice sends names her session and her
+/// Spotify's party and no application, one Bob sends reads as an invite to
+/// listen, and listening along with someone not listening, with oneself,
+/// or with no Spotify linked says so, as the fake has no Spotify.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn invites_to_listen_along_and_listens_along() {
+    use backcord_discord::{ListenAlong, message::ActivityInvite};
+    const BOB: &str = "1400000000000000002";
+    const CAROL: &str = "1400000000000000003";
+
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        snapshot,
+        ..
+    } = Fixture::start("invites_to_listen_along_and_listens_along").await;
+    let me = snapshot.user_id.clone().unwrap();
+    // Carol's Spotify song shows in her presence; Bob plays a game.
+    timeout(WAIT, async {
+        while !backcord_discord::sightings::of(CAROL).is_some_and(|(_, activities)| {
+            activities
+                .iter()
+                .any(|activity| activity.spotify_uri().is_some())
+        }) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("Carol's song");
+    assert_eq!(
+        discord.listen_along(&me).await.unwrap(),
+        ListenAlong::Yourself
+    );
+    assert_eq!(discord.listen_along(BOB).await.unwrap(), ListenAlong::Ended);
+    assert_eq!(
+        discord.listen_along(CAROL).await.unwrap(),
+        ListenAlong::NoSpotify,
+        "no Spotify follows the player in tests"
+    );
+
+    let mut live = discord.live();
+    control(server, "POST", "/_control/listen-invite", "");
+    let invite = live_where(&mut live, |event| match event {
+        Live::Created(message) if message.invite.is_some() => Some(message),
+        _ => None,
+    })
+    .await;
+    assert_eq!(invite.invite, Some(ActivityInvite::Listen));
+    assert_eq!(
+        invite.party_id.as_deref(),
+        Some(format!("spotify:{BOB}").as_str())
+    );
+    assert_eq!(invite.application_id, None);
+
+    discord
+        .invite_to_listen_along(&invite.channel_id)
+        .await
+        .unwrap();
+    let sent = live_where(&mut live, |event| match event {
+        Live::Created(message) if message.activity == Some(3) && message.author_id == me => {
+            Some(message)
+        }
+        _ => None,
+    })
+    .await;
+    assert_eq!(sent.invite, Some(ActivityInvite::Listen));
+    assert_eq!(
+        sent.party_id.as_deref(),
+        Some(format!("spotify:{me}").as_str())
+    );
+}

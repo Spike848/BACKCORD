@@ -55,7 +55,9 @@ again with what it changed selected.
 Files go with the next message (`uploads.rs`) from the system's file
 dialog (the + where nothing else can start, or the + menu's "Upload a
 File", whose Create Thread shows greyed until threads come; its Create
-Poll opens Create a Poll, see [dialogs](dialogs.md)), from Ctrl+V (files
+Poll opens Create a Poll, see [dialogs](dialogs.md); its Invite to Listen Along
+shows while this account's Spotify plays, see [Listen
+Along](../discord/people.md#listen-along)), from Ctrl+V (files
 copied in a file manager, or a picture, which
 the root crate's `paste.rs` reads and saves as `image.<extension>` in a
 folder removed as BACKCORD closes; text otherwise; files are looked for

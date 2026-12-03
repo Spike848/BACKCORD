@@ -3147,6 +3147,15 @@ pub enum Action {
     /// Join on a Rich Presence invite's card: its game, running here, gets
     /// the invite's join secret.
     JoinGame(Arc<crate::chat::GameInvite>),
+    /// Listen Along on someone's Spotify activity, or on an invite's card
+    /// (`message`): the linked Spotify plays their song at their place.
+    ListenAlong {
+        user: String,
+        message: Option<String>,
+    },
+    /// Invite to Listen Along, from the composer's + menu: the open
+    /// conversation is invited to listen along with this account's Spotify.
+    InviteToListenAlong,
     /// Ask to Join on someone's joinable game: a request in their DM.
     AskToJoin {
         user: String,
@@ -5779,6 +5788,17 @@ impl Application {
                     invite,
                 )))]
             }
+            Action::ListenAlong { user, message } => vec![Effect::Backend(Command::Discord(
+                DiscordCommand::ListenAlong { user, message },
+            ))],
+            Action::InviteToListenAlong => match self.state.selected.clone() {
+                Some(room) if self.can_invite_to_listen_along() => {
+                    vec![Effect::Backend(Command::Discord(
+                        DiscordCommand::InviteToListenAlong { room },
+                    ))]
+                }
+                _ => vec![],
+            },
             Action::AskToJoin {
                 user,
                 application,
@@ -6183,6 +6203,12 @@ impl Application {
             Event::ActivityFeedDue => return self.activity_feed_due(),
             Event::ActivityButton(url) => self.state.activity_link = Some(url),
             Event::GameJoined { invite, result } => self.game_joined(&invite, result),
+            Event::ListenedAlong { message, result } => {
+                self.listened_along(message, result);
+            }
+            Event::ListenInviteFailed(error) => {
+                self.state.notice = Some(format!("Couldn't invite to listen along: {error}"));
+            }
             Event::AskedToJoin(error) => {
                 self.state.notice = Some(format!("Couldn't ask to join: {error}"));
             }

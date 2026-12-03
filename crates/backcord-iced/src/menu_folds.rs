@@ -200,6 +200,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Upload
         | MenuAct::UploadText
         | MenuAct::NewPoll
+        | MenuAct::InviteListenAlong
         | MenuAct::MuteStream
         | MenuAct::Upscale
         | MenuAct::PopOut
