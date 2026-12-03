@@ -177,6 +177,16 @@ pub struct ShopSection<'a> {
 }
 
 impl Shop {
+    /// The pictures the Shop shows while `shown`: every product's preview,
+    /// which stay while it's open; see [`ShopCatalog::pictures`].
+    pub fn pictures(&self, shown: bool) -> impl Iterator<Item = &str> {
+        self.catalog
+            .value
+            .iter()
+            .filter(move |_| shown)
+            .flat_map(ShopCatalog::pictures)
+    }
+
     /// The products shown: those the search and the filter take, by
     /// category in Discord's order, or all together by price.
     pub fn sections(&self, nitro: bool) -> Vec<ShopSection<'_>> {
@@ -247,6 +257,16 @@ impl Shop {
             category: None,
             products,
         }]
+    }
+}
+
+impl AppState {
+    /// Whether the Shop shows: its screen in the DM list, or its details
+    /// or checkout over the window.
+    pub fn shop_shown(&self) -> bool {
+        (self.navigation == Navigation::DirectMessages && self.dm_screen == Some(DmScreen::Shop))
+            || self.shop.details.is_some()
+            || self.shop.checkout.is_some()
     }
 }
 

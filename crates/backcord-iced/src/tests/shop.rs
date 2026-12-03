@@ -2,9 +2,81 @@
 //! opens, and the checkout, which shows the payment method and the total
 //! before its Buy.
 
-use backcord_core::application::{Action, DmScreen, Navigation, ShopFilter, ShopInput};
+use std::sync::Arc;
 
-use super::{interact, preview, shows};
+use backcord_core::{
+    application::{Action, DmScreen, Navigation, ShopFilter, ShopInput, ShopPay},
+    chat::{Event, PaymentMethod, Picture, Pixels},
+};
+use iced::{
+    Pixels as Px, Rectangle, Size,
+    advanced::text::{Paragraph as _, Shaping, Wrapping},
+};
+use iced_test::{Simulator, selector::Candidate};
+
+use super::{change, interact, preview, shows};
+use crate::app::{App, Message};
+
+/// The preview's Shop open.
+fn shop() -> (App, tempfile::TempDir) {
+    let (mut app, folder) = preview();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    app.client.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    let _ = app.sync();
+    (app, folder)
+}
+
+/// Where the text reading `words` is in the window.
+fn bounds(app: &App, words: &str) -> Rectangle {
+    let mut ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    ui.find(words)
+        .expect(words)
+        .visible_bounds()
+        .expect("in view")
+}
+
+/// How wide `words` are on one line at 12 px, the least the Shop writes
+/// in: a text shown narrower on one line spills past its room.
+fn one_line_width(words: &str) -> f32 {
+    iced::advanced::graphics::text::Paragraph::with_text(iced::advanced::Text {
+        content: words,
+        bounds: Size::INFINITE,
+        size: Px(12.0),
+        line_height: iced::advanced::text::LineHeight::default(),
+        font: crate::fonts::REGULAR,
+        align_x: iced::advanced::text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: Shaping::Advanced,
+        wrapping: Wrapping::None,
+    })
+    .min_width()
+}
+
+/// The words `ui` shows that don't stay inside `area`: past its sides, or
+/// on one line wider than the room they were given, so drawn past it
+/// (neither wrapped nor ended in "…").
+fn spilling(ui: &mut Simulator<'_, Message>, area: Rectangle) -> Vec<String> {
+    let mut found = Vec::new();
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        if let Candidate::Text {
+            content, bounds, ..
+        } = candidate
+            && !content.trim().is_empty()
+        {
+            let outside =
+                bounds.x < area.x - 0.5 || bounds.x + bounds.width > area.x + area.width + 0.5;
+            // Two lines of the smallest size: wrapped, so as wide as its room.
+            let wrapped = bounds.height >= 2.0 * 12.0 * 1.3 - 0.5;
+            let past = !wrapped && one_line_width(content) > bounds.width + 1.0;
+            if outside || past {
+                found.push(format!("{content:?} at {bounds:?}"));
+            }
+        }
+        None::<()>
+    });
+    found
+}
 
 #[test]
 fn the_shop_shows_prices_and_its_checkout_the_total_before_buy() {
@@ -44,4 +116,191 @@ fn the_shop_shows_prices_and_its_checkout_the_total_before_buy() {
     app.client.dispatch(Action::Shop(ShopInput::CloseCheckout));
     let _ = app.sync();
     assert!(!shows(&app, "Total Due"));
+}
+
+/// A card's picture is made once, at the screen's pixels, and kept: while
+/// a filter hides its card and shows it again, through every view, with
+/// nothing made twice; and its card doesn't move as it comes.
+#[test]
+fn a_cards_picture_is_made_once_and_kept_through_filters() {
+    const ART: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/13/a/static";
+    let (mut app, _folder) = shop();
+    change(&mut app, |state| {
+        let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
+        for product in catalog
+            .categories
+            .iter_mut()
+            .flat_map(|category| category.products.iter_mut())
+        {
+            if product.name == "Haunted" {
+                product.picture = Some(ART.into());
+            }
+        }
+    });
+    assert!(
+        crate::shop::pictures(app.ctx())
+            .iter()
+            .any(|url| url == ART),
+        "asked for with the catalog"
+    );
+    let before = bounds(&app, "Haunted");
+    // As large as a frame's layer comes: its card shows a copy the
+    // fitter's thread makes, off the view.
+    let picture = Arc::new(Picture {
+        width: 460,
+        height: 800,
+        rgba: Pixels::new(460, 800, vec![200; 460 * 800 * 4]),
+        ..Default::default()
+    });
+    app.client.apply(Event::Picture {
+        url: ART.into(),
+        picture: picture.clone(),
+    });
+    let _ = app.sync();
+    assert_eq!(bounds(&app, "Haunted"), before, "the card keeps its place");
+    app.win.pictures.fitter.borrow_mut().make_asked(&picture);
+    assert_eq!(bounds(&app, "Haunted"), before, "the card keeps its place");
+    let copies = app.win.pictures.fitter.borrow().copies(&picture);
+    assert_eq!(copies.len(), 1, "one copy, at the card's size");
+    // Hidden by a filter, then shown again, through views each time.
+    for filter in [
+        ShopFilter::Decorations,
+        ShopFilter::All,
+        ShopFilter::Nameplates,
+    ] {
+        app.client.dispatch(Action::Shop(ShopInput::Filter(filter)));
+        let _ = app.sync();
+        let _ = shows(&app, "Shop");
+        let fitter = app.win.pictures.fitter.borrow();
+        assert_eq!(
+            fitter
+                .copies(&picture)
+                .iter()
+                .map(|copy| copy.id())
+                .collect::<Vec<_>>(),
+            copies.iter().map(|copy| copy.id()).collect::<Vec<_>>(),
+            "the same copy, kept"
+        );
+        assert!(!fitter.asked_for(&picture), "nothing made again");
+    }
+    // The core keeps it while the Shop shows.
+    assert!(app.client.state().pictures.contains_key(ART));
+}
+
+/// The checkout's words stay inside it, wrapped or ended in "…", in a
+/// window as narrow as it goes and at a large zoom: a long name, a long
+/// payment method, the friends to give it to, the price lines, the terms
+/// and the buttons, paying with money, with Orbs, and as a gift.
+#[test]
+fn the_checkouts_words_stay_inside_it_in_a_narrow_window() {
+    let (mut app, _folder) = shop();
+    change(&mut app, |state| {
+        let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
+        catalog.categories[0].products[0].name =
+            "Ghost of the Haunted Mansion's Longest Corridor, Deluxe Collector's Edition".into();
+        catalog.sources.push(PaymentMethod {
+            id: "2".into(),
+            kind: 2,
+            brand: None,
+            last_4: None,
+            email: Some("someone.with.a.rather.long.address@example-mail-provider.com".into()),
+            invalid: false,
+            default: false,
+        });
+    });
+    for width in [328.0, 420.0, 1120.0] {
+        app.shell.frame = Size::new(width, 600.0);
+        crate::window_bar::fit_window(&mut app);
+        for (pay, gift) in [
+            (ShopPay::Money, false),
+            (ShopPay::Orbs, false),
+            (ShopPay::Money, true),
+        ] {
+            app.client.dispatch(Action::Shop(ShopInput::Checkout {
+                sku: "11".into(),
+                pay,
+                gift,
+            }));
+            let _ = app.sync();
+            let window = app.ctx().look.window;
+            assert!(window.width <= width, "the window as narrow as asked");
+            let across = crate::shop::dialog_width(480.0, window.width);
+            let card = Rectangle::new(
+                iced::Point::new((window.width - across) / 2.0, 0.0),
+                Size::new(across, window.height),
+            );
+            let spilt = {
+                let view = crate::shop::view(app.ctx()).expect("the checkout");
+                let mut ui = Simulator::with_size(iced::Settings::default(), window, view);
+                spilling(&mut ui, card)
+            };
+            assert!(
+                spilt.is_empty(),
+                "{width} px, {pay:?}, gift {gift}: {spilt:#?}"
+            );
+            app.client.dispatch(Action::Shop(ShopInput::CloseCheckout));
+        }
+    }
+}
+
+/// The checkout's Italian, longer than its English, stays inside it as
+/// narrow as it goes: each price line, the terms and its buttons, laid out
+/// as the checkout lays them out.
+#[test]
+fn the_checkouts_italian_stays_inside_it_as_narrow_as_it_goes() {
+    let italian: std::collections::HashMap<&str, &str> =
+        include_str!("../../../backcord-iced-kit/src/i18n.tsv")
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .collect();
+    let it = |english: &'static str| -> &'static str {
+        italian
+            .get(english)
+            .copied()
+            .unwrap_or_else(|| panic!("{english:?} has an Italian line"))
+    };
+    let (app, _folder) = shop();
+    let ctx = app.ctx();
+    let theme = ctx.look.theme;
+    // The narrowest checkout's room, inside its padding.
+    let room = crate::shop::dialog_width(480.0, 0.0) - 40.0;
+    let lines = [
+        ("Subtotal", "1.234,56 €"),
+        ("Taxes included", "271,60 €"),
+        ("Total Due", "1.506,16 € (EUR)"),
+        ("Your Orbs", "12.000 Orb"),
+        ("Left after", "10.800 Orb"),
+    ];
+    let mut parts: Vec<iced::Element<'_, Message>> = lines
+        .iter()
+        .map(|(label, value)| crate::shop::total_line(ctx, it(label), (*value).into(), true))
+        .collect();
+    for pay in [ShopPay::Money, ShopPay::Orbs] {
+        parts.push(crate::shop::paragraph(
+            it(crate::shop::terms(pay)),
+            12,
+            iced::Color::WHITE,
+        ));
+        // The checkout's buttons ([`crate::shop::checkout_buttons`]), in
+        // Italian.
+        let buy = match pay {
+            ShopPay::Money => "Buy",
+            ShopPay::Orbs => "Claim with Orbs",
+        };
+        parts.push(crate::shop::button_row(vec![
+            crate::controls::action(theme, it("Cancel"), crate::controls::Kind::Ghost, None).into(),
+            crate::controls::action(theme, it(buy), crate::controls::Kind::Primary, None).into(),
+        ]));
+    }
+    let view: iced::Element<'_, Message> =
+        iced::widget::container(iced::widget::Column::with_children(parts).spacing(8))
+            .width(room)
+            .into();
+    let area = Rectangle::new(iced::Point::ORIGIN, Size::new(room, 2000.0));
+    let mut ui = Simulator::with_size(iced::Settings::default(), Size::new(600.0, 2000.0), view);
+    for words in [it("Total Due"), it("Claim with Orbs"), it("Cancel")] {
+        assert!(ui.find(words).is_ok(), "{words:?} shows");
+    }
+    let spilt = spilling(&mut ui, area);
+    assert!(spilt.is_empty(), "{spilt:#?}");
 }

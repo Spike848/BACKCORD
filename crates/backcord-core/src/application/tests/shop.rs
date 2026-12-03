@@ -446,3 +446,50 @@ fn an_owned_item_is_put_on_from_the_shop() {
     assert!(app.state.shop.used);
     assert_eq!(app.state.shop.using, None);
 }
+
+/// Every product's picture stays while the Shop shows, past the trim of
+/// pictures off screen and a profile frame's layer with it, so its cards
+/// don't blink, let go of and asked for again; they go as it closes.
+#[test]
+fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
+    let frame = "https://cdn.discordapp.com/media/v1/collectibles-shop/31/a/static";
+    let mut catalog = catalog();
+    catalog.categories[0].products[0].items[0].picture = Some("ghost.png".into());
+    let mut framed = product("31", ShopKind::Frame, "Gold", 199, None);
+    framed.items = vec![Collectible {
+        kind: CollectibleKind::Frame,
+        sku: "31".into(),
+        product: "31".into(),
+        name: "Gold".into(),
+        picture: Some(frame.into()),
+        frame: Vec::new(),
+    }];
+    catalog.categories[1].products.push(framed);
+    let mut app = connected();
+    app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    app.apply(Event::Shop(ShopAnswer::Loaded(Ok(catalog))));
+    let shop = ["ghost.png", frame];
+    for url in shop
+        .map(String::from)
+        .into_iter()
+        .chain((0..=KEPT_PICTURES).map(|index| format!("{index}.png")))
+    {
+        app.requested_pictures.insert(url.clone());
+        app.apply(Event::Picture {
+            url,
+            picture: Arc::new(Picture::default()),
+        });
+    }
+    // A filter hides them; they stay all the same.
+    input(&mut app, ShopInput::Filter(ShopFilter::Bundles));
+    for url in shop {
+        assert!(app.state.pictures.contains_key(url), "{url} stays");
+        assert!(app.picture_requested(url), "{url} isn't asked for again");
+    }
+    assert!(!app.state.pictures.contains_key("0.png"), "the trim ran");
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    for url in shop {
+        assert!(!app.state.pictures.contains_key(url), "{url} goes");
+        assert!(!app.picture_requested(url), "{url} is asked for again");
+    }
+}
