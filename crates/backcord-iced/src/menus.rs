@@ -188,6 +188,9 @@ pub enum MenuAct {
     /// A camera or stream popped out into a window of its own, by its
     /// video's key.
     PopOut,
+    /// One of the call grid's choices, ticked or not, by its row's key
+    /// (`call::popups::person::grid_choice`).
+    Grid,
     AddReaction,
     ViewReactions,
     Edit,
@@ -1041,6 +1044,10 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::Spelling(spelling) => {
             Task::batch([focus, crate::spelling::act(app, spelling, &row.key)])
         }
+        MenuAct::Grid => {
+            crate::call::popups::person::grid_choice(app, &row.key, ticked);
+            focus
+        }
         MenuAct::Upscale => {
             let on = ticked.unwrap_or(!app.call.upscaled.contains(&row.key));
             if on {
@@ -1263,6 +1270,7 @@ pub fn act(
         | MenuAct::StopWatchingStream
         | MenuAct::MuteStream
         | MenuAct::Upscale
+        | MenuAct::Grid
         | MenuAct::PopOut
         | MenuAct::Notify(_)
         | MenuAct::MuteDm(_)

@@ -119,6 +119,30 @@ The call's views and what they do are in `call/`.
   corner skips it. The row then reads Enable Video. It's kept by their
   Discord or Matrix id as `video_off_people` in `layout.json`, across
   calls (`call::popups::person::show_video`).
+- The call grid's choices, at the foot of the voice menu of anyone in
+  the call this account is in, as Phoenix's call menus have them
+  (`call::popups::person::grid_choice`, `MenuAct::Grid`): in one's own,
+  Show My Own Camera, unticked taking this account's tile off the stage
+  while it films (the camera still goes out); then Show Non-Video
+  Participants, unticked leaving only the tiles whose camera shows (a
+  camera turned off here counts as none; streams keep their tiles); and
+  Hide Names, which takes the name's pill (and the game's) off people's
+  tiles, a stream's keeping its own with LIVE. `Stage::people` leaves
+  them out, but never all of them: a stage that would have no tile at all
+  shows everyone. Kept in `layout.json` as `show_self_video`,
+  `show_non_video` and `hide_tile_names`; only this window changes.
+- Turning the camera on in a call (the camera's menu, the dock's, the
+  Toggle Camera keybind) first asks Discord's "Ready to video chat?"
+  (`call/camera_preview.rs`, the layer `CameraPreview`): the camera
+  filming in a 16:9 preview (`camera:call-preview` among the window's
+  video sources, at the preview's size; or why it couldn't start), the
+  camera to use once the cameras are listed (asked for as it opens; a
+  choice is the call's camera too), Always preview video, and Cancel and
+  Turn On Camera. Enter turns it on, Escape or a click outside cancels;
+  the preview's camera is let go before the call's opens, and the call
+  ending closes it. Always preview video off (`camera_preview` in
+  `layout.json`, also in Settings › Voice & video under the camera),
+  the camera goes on at once. Turning it off never asks.
 - On a Discord stage (`call/stage_channel.rs`) a bar over the tiles holds
   its topic, or that nobody started it, and what this account may do there,
   its topic's field written in place; the tiles are its speakers, and a row

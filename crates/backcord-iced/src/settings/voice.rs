@@ -269,6 +269,9 @@ pub enum Event {
     Device(Drop, usize),
     Refresh,
     TestCamera,
+    /// Always preview video: turning the camera on in a call asks first,
+    /// with its preview.
+    CameraPreview(bool),
     /// Go Live's "Show cursor", on or off.
     StreamCursor(bool),
     /// Show Stream Previews, on or off: whether this account's streams send
@@ -485,6 +488,10 @@ impl Settings {
             Event::StreamPreviews(shown) => {
                 cx.dispatch(Action::HideStreamPreviews(!shown));
                 return;
+            }
+            Event::CameraPreview(on) => {
+                voice.camera_preview = Some(on);
+                crate::layout::store(&root, "camera_preview", on);
             }
             Event::TestCamera => {
                 let testing = self.voice.camera.is_some();
@@ -959,6 +966,18 @@ impl<'a> Page<'a> {
                 backcord_iced_kit::i18n::tr("No camera found. Connect one, then refresh."),
             ));
         }
+        let always = voice.camera_preview.unwrap_or(true);
+        camera_group.push(
+            switch(
+                backcord_iced_kit::i18n::tr("Always preview video"),
+                always,
+                Some(voice_message(Event::CameraPreview(!always))),
+            )
+            .description(backcord_iced_kit::i18n::tr(
+                "Pops up preview modal every time you turn on video",
+            ))
+            .view(self.cx.look),
+        );
         parts.push(form::halves(
             form::group(camera_group),
             form::group([

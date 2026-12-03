@@ -8,6 +8,8 @@
 //!   microphone's level, the share menu, the soundboard, someone's volumes;
 //! - `details.rs`, the connection in detail from the signal: the ping, its
 //!   graph, the loss, the privacy code and the stream's encoding;
+//! - `camera_preview.rs`, "Ready to video chat?" before the camera goes
+//!   on, with its preview;
 //! - `dm.rs`, a DM's call: its invitation above the messages, a call
 //!   ringing elsewhere, and the question before switching calls;
 //! - `corner.rs`, the stream or camera kept in a corner while the call is
@@ -22,6 +24,7 @@
 //! The tiles are the kit's [`crate::tile`]; a frame is drawn by
 //! [`crate::video`].
 
+pub mod camera_preview;
 pub mod corner;
 pub mod details;
 pub mod dm;
@@ -218,6 +221,8 @@ pub struct Call {
     pub on_controls: bool,
     /// The audio devices plugged in since the start, offered to switch to.
     pub new_devices: new_device::NewDevices,
+    /// "Ready to video chat?", its camera filming, while it's open.
+    pub camera_preview: Option<camera_preview::CameraPreview>,
 }
 
 /// What opens from a control, above it.
@@ -255,6 +260,8 @@ pub enum Event {
     Mute,
     Deafen,
     Camera,
+    /// In "Ready to video chat?".
+    CameraPreview(camera_preview::Event),
     /// The dock's noise suppression, off or back on.
     Noise,
     StopSharing,
@@ -433,14 +440,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Mute => Action::Voice(Command::Mute(!voice.muted)),
         Event::Deafen => Action::Voice(Command::Deafen(!voice.deafened)),
         // A click while the camera starts cancels it. From its menu, the
-        // menu closes.
+        // menu closes. Turning it on asks first, with its preview, while
+        // Always preview video is on.
         Event::Camera => {
             let on = voice.camera_phase == voice::CameraPhase::Off;
             if app.call.popup == Some(Popup::Camera) {
                 crate::call::popups::close_popup(app);
             }
+            if on && camera_preview::asks(app) {
+                camera_preview::open(app);
+                return Task::none();
+            }
             Action::Voice(Command::Video(on))
         }
+        Event::CameraPreview(event) => return camera_preview::update(app, event),
         Event::Noise => {
             toggle_noise(app);
             return Task::none();
@@ -895,6 +908,7 @@ pub fn call_sync(app: &mut App) {
     if !voice.active() {
         app.call.full = false;
         app.call.theatre = false;
+        camera_preview::close(app);
         if matches!(
             app.call.popup,
             Some(Popup::Share | Popup::Soundboard | Popup::QuickSounds)

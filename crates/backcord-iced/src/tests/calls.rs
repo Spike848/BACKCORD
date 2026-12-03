@@ -56,8 +56,14 @@ fn the_call_keybinds_act_on_the_call_and_do_nothing_out_of_one() {
     assert_eq!(app.call.popup, None, "let go, it closes");
     let camera = app.client.state().voice.camera_phase;
     told(&mut app, Told::Toggled(Bind::ToggleCamera));
+    assert!(app.call.camera_preview.is_some(), "it asks first");
+    let _ = crate::call::update(
+        &mut app,
+        Event::CameraPreview(crate::call::camera_preview::Event::Confirm),
+    );
     assert_ne!(app.client.state().voice.camera_phase, camera);
     told(&mut app, Told::Toggled(Bind::ToggleCamera));
+    assert!(app.call.camera_preview.is_none(), "turning it off doesn't");
     // A preview voice room has no chat; a Discord voice channel's has.
     let lounge = app
         .client
@@ -235,8 +241,13 @@ fn the_camera_button_opens_its_quality_and_turns_it_on() {
         "a choice keeps it open"
     );
     let _ = crate::call::update(&mut app, Event::Camera);
-    let _ = app.sync();
     assert_eq!(app.call.popup, None);
+    // "Ready to video chat?" first.
+    let _ = crate::call::update(
+        &mut app,
+        Event::CameraPreview(crate::call::camera_preview::Event::Confirm),
+    );
+    let _ = app.sync();
     assert_ne!(
         app.client.state().voice.camera_phase,
         voice::CameraPhase::Off
@@ -404,13 +415,20 @@ fn someones_tile_right_clicked_sets_their_volume_and_keeps_it() {
         bob.local = false;
         state.voice.participants.push(bob);
     });
-    // One's own tile has nothing to set in the preview.
+    // One's own tile has only the call grid's choices in the preview.
     let you = app.client.state().voice.participants[0].person.clone();
     let _ = crate::call::update(
         &mut app,
         Event::Person(room.clone(), you, Point::new(400.0, 300.0)),
     );
-    assert!(app.win.menu.is_none());
+    let own = app.win.menu.as_ref().expect("one's own menu");
+    assert!(own.volumes.is_none());
+    assert!(
+        own.rows
+            .iter()
+            .all(|row| row.act == crate::menus::MenuAct::Grid)
+    );
+    app.win.menu = None;
     let _ = crate::call::update(
         &mut app,
         Event::Person(room, "bob".into(), Point::new(400.0, 300.0)),
@@ -3488,4 +3506,109 @@ fn a_headset_plugged_in_is_offered_and_switched_to() {
     listed(&mut app, start.0, start.1);
     listed(&mut app, plugged.0, plugged.1);
     assert!(!shows(&app, "Switch Input + Output"), "not suggested again");
+}
+
+/// Turning the camera on asks "Ready to video chat?" first, its preview
+/// over the window: Cancel leaves it off, Turn On Camera turns it on, and
+/// with Always preview video off (kept in `layout.json`) it goes on at
+/// once.
+#[test]
+fn the_camera_asks_with_its_preview_before_going_on() {
+    use crate::call::camera_preview::Event as Preview;
+    let (mut app, folder, _room) = in_call();
+    let off = backcord_core::voice::CameraPhase::Off;
+    let _ = crate::call::update(&mut app, Event::Camera);
+    assert!(app.call.camera_preview.is_some());
+    assert!(shows(&app, "Ready to video chat?"));
+    assert!(shows(&app, "Turn On Camera"));
+    assert!(shows(&app, "Always preview video"));
+    assert_eq!(app.client.state().voice.camera_phase, off);
+    let _ = crate::call::update(&mut app, Event::CameraPreview(Preview::Cancel));
+    assert!(app.call.camera_preview.is_none());
+    assert!(!shows(&app, "Ready to video chat?"));
+    assert_eq!(
+        app.client.state().voice.camera_phase,
+        off,
+        "Cancel leaves it off"
+    );
+    let _ = crate::call::update(&mut app, Event::Camera);
+    let _ = crate::call::update(&mut app, Event::CameraPreview(Preview::Confirm));
+    assert!(app.call.camera_preview.is_none());
+    assert_ne!(app.client.state().voice.camera_phase, off);
+    let _ = crate::call::update(&mut app, Event::Camera);
+    assert_eq!(app.client.state().voice.camera_phase, off);
+    // Always preview video off: on at once, and so after a restart.
+    let _ = crate::call::update(&mut app, Event::Camera);
+    let _ = crate::call::update(&mut app, Event::CameraPreview(Preview::Always(false)));
+    let _ = crate::call::update(&mut app, Event::CameraPreview(Preview::Cancel));
+    let _ = crate::call::update(&mut app, Event::Camera);
+    assert!(app.call.camera_preview.is_none());
+    assert_ne!(app.client.state().voice.camera_phase, off);
+    let again = super::start(&folder, true);
+    assert_eq!(again.layout.voice.camera_preview, Some(false));
+}
+
+/// The call grid's choices in the voice menus of its tiles: one's own
+/// Show My Own Camera, Show Non-Video Participants and Hide Names, each
+/// kept in `layout.json`.
+#[test]
+fn the_call_grid_hides_your_camera_those_without_one_and_the_names() {
+    use crate::app::Message;
+    use crate::call::stage::Slot;
+    let (mut app, folder, room) = in_call();
+    super::change(&mut app, move |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.video = Some(backcord_core::picture::Feed::new());
+        state.voice.participants.push(bob);
+    });
+    let people = |app: &App| {
+        crate::call::stage::stage(app)
+            .0
+            .into_iter()
+            .filter(|slot| matches!(slot, Slot::Person(_)))
+            .count()
+    };
+    let me = app.client.state().voice.participants[0].person.clone();
+    let choose = |app: &mut App, user: &str, label: &str| {
+        let _ = crate::call::update(
+            app,
+            Event::Person(room.clone(), user.to_owned(), Point::new(400.0, 300.0)),
+        );
+        crate::menu_folds::unfold_all(app);
+        let menu = app.win.menu.as_ref().expect("a voice menu");
+        let at = menu.rows.iter().position(|row| row.label == label);
+        if let Some(at) = at {
+            let _ = app.update(Message::Menu(crate::menus::Event::Choose(at)));
+        }
+        app.win.menu = None;
+        at.is_some()
+    };
+    let total = people(&app);
+    assert!(
+        !choose(&mut app, "bob", "Show My Own Camera"),
+        "only in one's own menu"
+    );
+    assert!(choose(&mut app, &me, "Show Non-Video Participants"));
+    assert_eq!(app.layout.voice.show_non_video, Some(false));
+    assert_eq!(people(&app), total - 1, "this account films nothing");
+    // Filming, its own tile is back, unless Show My Own Camera is off.
+    let _ = crate::call::update(
+        &mut app,
+        Event::CameraPreview(crate::call::camera_preview::Event::Confirm),
+    );
+    assert_eq!(people(&app), total);
+    assert!(choose(&mut app, &me, "Show My Own Camera"));
+    assert_eq!(app.layout.voice.show_self_video, Some(false));
+    assert_eq!(people(&app), total - 1);
+    assert!(shows(&app, "Bob"));
+    assert!(choose(&mut app, "bob", "Hide Names"));
+    assert!(app.layout.voice.hide_tile_names);
+    let again = super::start(&folder, true);
+    assert_eq!(again.layout.voice.show_non_video, Some(false));
+    assert_eq!(again.layout.voice.show_self_video, Some(false));
+    assert!(again.layout.voice.hide_tile_names);
 }

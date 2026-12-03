@@ -378,7 +378,8 @@ fn don_t_show_again(app: &App) -> Element<'_, Message> {
 }
 
 /// The call's layers over the window: the stage full screen, the
-/// corner picture, a call ringing, the question before switching.
+/// corner picture, a call ringing, the question before switching, the
+/// camera's preview before it goes on.
 pub fn call_layers(app: &App) -> Vec<Element<'_, Message>> {
     let mut layers = Vec::new();
     // Over the window: a card's video playing leaves them out, which is
@@ -397,6 +398,9 @@ pub fn call_layers(app: &App) -> Vec<Element<'_, Message>> {
     }
     if let Some(switch) = switch_view(app) {
         layers.push(app.switch_popup(switch));
+    }
+    if let Some(preview) = crate::call::camera_preview::view(app) {
+        layers.push(app.camera_preview_popup(preview));
     }
     layers
 }
