@@ -185,17 +185,28 @@ where
 {
     use backcord_discord::message::{self, Shown};
     let parsed = message::parse(value)?;
-    let ms = i64::try_from(message::snowflake_ms(&parsed.id)).unwrap_or_default();
-    let when = zone
-        .timestamp_millis_opt(ms)
-        .single()
-        .map(|at| at.format("%d/%m/%Y %H:%M").to_string())
-        .unwrap_or_default();
+    let time = |ms: u64| {
+        zone.timestamp_millis_opt(i64::try_from(ms).unwrap_or_default())
+            .single()
+            .map(|at| at.format("%d/%m/%Y %H:%M").to_string())
+            .unwrap_or_default()
+    };
+    let when = time(message::snowflake_ms(&parsed.id));
     let author = backcord_discord::ready::display_name(&value["author"])
         .map_or_else(|| parsed.author.clone(), str::to_owned);
-    let (text, notice) = match &parsed.system {
-        Some(system) => (system.clone(), true),
-        None => (readable(&parsed.content, names), false),
+    let reader = message::Reader {
+        server: None,
+        me: None,
+        time: &time,
+    };
+    // A notice's words follow its author's name, unless the name has
+    // another place in them or none.
+    let (author, text, notice) = match parsed.said(&author, None, &reader) {
+        Some(line) => match line.strip_prefix(author.as_str()) {
+            Some(words) => (author.clone(), words.trim_start().to_owned(), true),
+            None => (String::new(), line, true),
+        },
+        None => (author, readable(&parsed.content, names), false),
     };
     let files = if attachments {
         parsed
@@ -288,7 +299,11 @@ fn text(lines: &[Line]) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     for line in lines {
-        let between = if line.notice { " " } else { ": " };
+        let between = match (line.notice, line.author.is_empty()) {
+            (true, true) => "",
+            (true, false) => " ",
+            (false, _) => ": ",
+        };
         let _ = writeln!(out, "[{}] {}{between}{}", line.when, line.author, line.text);
         for (name, url) in &line.files {
             let _ = writeln!(out, "    {name}: {url}");

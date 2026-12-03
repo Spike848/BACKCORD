@@ -14,8 +14,8 @@ use crate::chat::SendOptions;
 use super::{
     channels::SharedPreviews,
     render::{
-        chat_card, chat_embed, chat_notice, chat_poll, chat_voice, custom_emoji, rendered,
-        rendered_with, reply_snippet, sent_id, system_body, used_command,
+        chat_card, chat_embed, chat_poll, chat_voice, custom_emoji, notice as notice_line,
+        rendered, rendered_with, reply_snippet, sent_id, used_command,
     },
     *,
 };
@@ -2088,9 +2088,15 @@ impl OpenChannel {
         let marks = server.map(|server| &*server.marks);
         let server = server.map(|server| &*server.server);
         let (body, mentions) = rendered_with(discord, server, &message.content, &message.sounds);
-        let body = match &message.system {
-            Some(system) => system_body(&author, system),
-            None => body,
+        let (body, notice) = match notice_line(
+            discord,
+            server,
+            (!me.is_empty()).then_some(me),
+            message,
+            &author,
+        ) {
+            Some((line, notice)) => (line, Some(notice)),
+            None => (body, None),
         };
         let attachments = message
             .attachments
@@ -2326,7 +2332,7 @@ impl OpenChannel {
             thread: self.thread_link(server, message),
             poll: message.poll.as_ref().map(|poll| chat_poll(poll, own)),
             voice: chat_voice(message),
-            notice: chat_notice(message),
+            notice,
             activity: message.activity_instance.clone(),
             game_invite: super::render::game_invite(message, own),
         }

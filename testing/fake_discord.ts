@@ -116,7 +116,9 @@
 // Carol, whom she has none with yet, or with several people makes a group DM,
 // and PUT /channels/{id}/recipients/{user} adds someone to a group. Alice
 // owns the groups she makes: DELETE on the same path removes someone, and
-// PATCH /channels/{id} with {"owner": id} gives the group to them.
+// PATCH /channels/{id} with {"owner": id} gives the group to them. Adding,
+// removing and renaming post Discord's notices (types 1, 2 and 4), the
+// person added or removed in `mentions`.
 // GET /channels/{id}/messages/pins lists a channel's pins: Bob's welcome in
 // #general, his question in his DM and Carol's in the group. PUT and DELETE
 // /channels/{id}/messages/pins/{message} pin a message and unpin it, which
@@ -1667,6 +1669,8 @@ type Message = {
   pollResult?: string;
   /** A pin's notice (type 6): the message pinned. */
   pinned?: string;
+  /** A group's notice that someone came or went (types 1 and 2): who. */
+  recipient?: User;
   /** An app's answer to a command (type 20, or 23 for a context-menu one):
    *  the interaction, the command's name, type and application, and what a
    *  context-menu command ran on, sent as `interaction_metadata`. */
@@ -1740,7 +1744,7 @@ function wireMessage(message: Message, origin: string, nested = false): Record<s
     author: wireUser(message.author),
     attachments: message.files.map((file) => wireAttachment(file, origin)),
     embeds: (message.flags ?? 0) & 4 ? [] : message.embeds?.(origin) ?? [],
-    mentions,
+    mentions: message.recipient ? [wireUser(message.recipient)] : mentions,
     mention_roles: mayMention ? [...message.content.matchAll(/<@&(\d+)>/g)].map((match) => match[1]) : [],
     pinned: pins.get(message.channel)?.some((pin) => pin.message === message) ?? false,
     mention_everyone: mayMention && /@(everyone|here)\b/.test(message.content),
@@ -9579,6 +9583,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (!channel.recipients.includes(user)) {
       channel.recipients.push(user);
       dispatch("CHANNEL_RECIPIENT_ADD", { channel_id: m[1]!, user: wireUser(user) });
+      const notice = post(m[1]!, users.alice, "", Date.now(), { type: 1, recipient: user });
+      dispatch("MESSAGE_CREATE", dispatched(notice, origin));
     }
     return new Response(null, { status: 204 });
   }
@@ -9592,6 +9598,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if (!user) return notFound("Unknown User", 10013);
     channel.recipients = channel.recipients.filter((known) => known !== user);
     dispatch("CHANNEL_RECIPIENT_REMOVE", { channel_id: m[1]!, user: wireUser(user) });
+    const notice = post(m[1]!, users.alice, "", Date.now(), { type: 2, recipient: user });
+    dispatch("MESSAGE_CREATE", dispatched(notice, origin));
     return new Response(null, { status: 204 });
   }
 
@@ -9610,6 +9618,10 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     if ("name" in body) channel.name = body.name ?? undefined;
     const wire = wirePrivate(id, channel, "objects");
     dispatch("CHANNEL_UPDATE", wire);
+    if ("name" in body) {
+      const notice = post(id, users.alice, channel.name ?? "", Date.now(), { type: 4 });
+      dispatch("MESSAGE_CREATE", dispatched(notice, origin));
+    }
     return json(wire);
   }
 

@@ -599,7 +599,9 @@ messages, taking less than half the conversation, more while watching a
 stream. Without it, a DM with a call going on shows who is in it and a button
 to join, and its row in the DM list a green phone. Discord's call messages
 (type 3) read "started a call.", and once Discord adds when it ended, "started
-a call that lasted 5 minutes.". Go Live works in DM calls too: op 18 with the
+a call that lasted 5 minutes."; a call someone else started that this account
+didn't join (not in its `participants`) reads "You missed a call from Bob that
+lasted 5 minutes." with a red phone. Go Live works in DM calls too: op 18 with the
 type `call` and no server, and the stream key `call:{channel}:{user}`. The
 fake server covers all of this. Message requests
 have no call until accepted. A DM call through real Discord, and Go Live in

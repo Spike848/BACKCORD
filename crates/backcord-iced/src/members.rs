@@ -142,7 +142,7 @@ const ROW: f32 = 42.0;
 /// The counts' line pinned over the rows, "Members — N · Online — M".
 const SUMMARY: f32 = 32.0;
 /// Discord's boosting pink, the same in every theme.
-const BOOST: u32 = 0xff73fa;
+pub(crate) const BOOST: u32 = 0xff73fa;
 /// The Activity panel: its header, a card and the room each card keeps
 /// under it, the room above and below the panel, and how many cards show
 /// until it's opened.

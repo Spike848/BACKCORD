@@ -166,9 +166,10 @@ pub(super) fn found(
     let ordinary = message.system.is_none();
     let timestamp = message.timestamp();
     let (body, mentions) = rendered_with(discord, server, &message.content, &message.sounds);
-    let body = match &message.system {
-        Some(system) => system_body(&author, system),
-        None => body,
+    let me = discord.snapshots().borrow().user_id.clone();
+    let (body, notice) = match notice(discord, server, me.as_deref(), message, &author) {
+        Some((line, notice)) => (line, Some(notice)),
+        None => (body, None),
     };
     ChatMessage {
         id: format!("d:{}", message.id),
@@ -220,12 +221,9 @@ pub(super) fn found(
         // Shown, not voted in: its author can't end it from here either.
         poll: message.poll.as_ref().map(|poll| chat_poll(poll, false)),
         voice: chat_voice(message),
-        notice: chat_notice(message),
+        notice,
         activity: message.activity_instance.clone(),
-        game_invite: game_invite(
-            message,
-            discord.snapshots().borrow().user_id.as_deref() == Some(message.author_id.as_str()),
-        ),
+        game_invite: game_invite(message, me.as_deref() == Some(message.author_id.as_str())),
         used: used_command(discord, guild, server, message),
         ..Default::default()
     }
@@ -286,31 +284,77 @@ pub(super) fn chat_voice(message: &Message) -> Option<crate::chat::VoiceMessage>
         })
 }
 
-/// A Discord message's notice, as the timeline marks it.
-pub(super) fn chat_notice(message: &Message) -> Option<crate::chat::Notice> {
+/// A Discord message's notice where it's read, in `server` if any, by
+/// this account, `me`: its whole line, with `author` its author's name,
+/// and how the timeline marks it.
+pub(super) fn notice(
+    discord: &Discord,
+    server: Option<&backcord_discord::ready::Server>,
+    me: Option<&str>,
+    message: &Message,
+    author: &str,
+) -> Option<(String, crate::chat::Notice)> {
     use crate::chat::NoticeKind;
-    use backcord_discord::message::Notice;
+    use backcord_discord::message::{Notice, Reader};
+    let guild = server.map_or(backcord_discord::ready::PRIVATE, |server| {
+        server.id.as_str()
+    });
+    let time = |ms: u64| crate::clock::timestamp(i64::try_from(ms / 1000).unwrap_or_default(), 'f');
+    let reader = Reader {
+        server: server.map(|server| server.name.as_str()),
+        me,
+        time: &time,
+    };
+    let named = message.named().map(|named| {
+        (
+            named.id.clone(),
+            discord
+                .name(guild, &named.id)
+                .unwrap_or_else(|| named.name.clone()),
+        )
+    });
+    let line = message.said(
+        author,
+        named.as_ref().map(|(_, name)| name.as_str()),
+        &reader,
+    )?;
+    let person = || named.clone().unwrap_or_default();
     let kind = match message.notice.as_ref()? {
         Notice::Pinned(id) => NoticeKind::Pinned(id.as_ref().map(|id| format!("d:{id}"))),
         Notice::Joined => NoticeKind::Joined,
         Notice::ThreadStarted => NoticeKind::ThreadStarted,
-        Notice::Call => NoticeKind::Call,
+        Notice::Called { .. } if message.missed_call(me) => NoticeKind::MissedCall,
+        Notice::Call | Notice::Called { .. } => NoticeKind::Call,
         Notice::PollResult => NoticeKind::PollResult,
+        Notice::Added(_) => {
+            let (user, name) = person();
+            NoticeKind::Added { user, name }
+        }
+        Notice::Removed(_) => {
+            let (user, name) = person();
+            NoticeKind::Removed { user, name }
+        }
+        Notice::Left => NoticeKind::Left,
+        Notice::Renamed => NoticeKind::Renamed,
+        Notice::IconChanged => NoticeKind::IconChanged,
+        Notice::Boosted(_) => NoticeKind::Boosted,
+        Notice::Followed => NoticeKind::Followed,
+        Notice::DiscoveryRemoved => NoticeKind::DiscoveryRemoved,
+        Notice::DiscoveryRelisted => NoticeKind::DiscoveryRelisted,
+        Notice::DiscoveryWarning => NoticeKind::DiscoveryWarning,
+        Notice::AutoMod => NoticeKind::AutoMod,
+        Notice::Subscribed => NoticeKind::Subscribed,
+        Notice::StageStarted | Notice::StageEnded | Notice::StageTopic => NoticeKind::Stage,
+        Notice::Speaker => NoticeKind::Speaker,
+        Notice::RaisedHand => NoticeKind::RaisedHand,
+        Notice::SecurityOn(_) | Notice::SecurityOff => NoticeKind::Security,
+        Notice::Raid => NoticeKind::Raid,
+        Notice::FalseAlarm => NoticeKind::FalseAlarm,
+        Notice::Purchased => NoticeKind::Purchased,
+        Notice::Upgraded => NoticeKind::Upgraded,
     };
-    Some(crate::chat::Notice {
-        kind,
-        text: message.system.clone()?,
-    })
-}
-
-/// What a notice, such as a pin or a call, says: its author's name, then
-/// what they did. A closed poll's says "Ann's poll".
-pub(super) fn system_body(author: &str, system: &str) -> String {
-    if system.starts_with('\'') {
-        format!("{author}{system}")
-    } else {
-        format!("{author} {system}")
-    }
+    let text = message.notice_words(&reader)?;
+    Some((line, crate::chat::Notice { kind, text }))
 }
 
 /// A Discord poll as a message shows it; `own` is this account's, which

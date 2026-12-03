@@ -2965,7 +2965,11 @@ pub enum ListenAlong {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     pub kind: NoticeKind,
-    /// What follows the author's name, such as "joined the server."
+    /// What follows the author's name, such as "joined the server.", in
+    /// English. `{}` in it stands for the person it names
+    /// (`NoticeKind::Added`, `NoticeKind::Removed`), or else for its author,
+    /// whose name then doesn't lead; a notice of the server's own
+    /// ([`NoticeKind::authorless`]) has no author's name.
     pub text: String,
 }
 
@@ -2976,7 +2980,51 @@ pub enum NoticeKind {
     Joined,
     ThreadStarted,
     Call,
+    /// A call this account wasn't in.
+    MissedCall,
     PollResult,
+    /// Its author added someone, by user id and name, to the group or thread.
+    Added {
+        user: String,
+        name: String,
+    },
+    /// Its author removed someone from the group or thread.
+    Removed {
+        user: String,
+        name: String,
+    },
+    Left,
+    Renamed,
+    IconChanged,
+    Boosted,
+    /// An announcement channel was followed into this one.
+    Followed,
+    DiscoveryRemoved,
+    DiscoveryRelisted,
+    DiscoveryWarning,
+    AutoMod,
+    /// A role subscription joined or renewed.
+    Subscribed,
+    /// A Stage started or ended, or its topic changed.
+    Stage,
+    Speaker,
+    RaisedHand,
+    /// The server's security actions turned on or off.
+    Security,
+    Raid,
+    FalseAlarm,
+    Purchased,
+    Upgraded,
+}
+
+impl NoticeKind {
+    /// A notice of the server's own, read without its author's name.
+    pub fn authorless(&self) -> bool {
+        matches!(
+            self,
+            Self::DiscoveryRemoved | Self::DiscoveryRelisted | Self::DiscoveryWarning
+        )
+    }
 }
 
 /// A Discord poll as a message shows it.

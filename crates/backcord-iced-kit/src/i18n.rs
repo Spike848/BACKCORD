@@ -250,6 +250,25 @@ mod tests {
     }
 
     #[test]
+    fn a_notices_place_for_a_name_stays_in_its_italian() {
+        assert_eq!(
+            translate("You missed a call from {} that lasted 5 minutes.", 0),
+            "Hai perso una chiamata di {} durata 5 minuti."
+        );
+        assert_eq!(
+            translate("removed {} from the thread.", 0),
+            "ha rimosso {} dal thread."
+        );
+        assert_eq!(
+            translate(
+                "just boosted the server 2 times! Crew has achieved Level 1!",
+                0
+            ),
+            "ha appena potenziato il server 2 volte! Crew ha raggiunto il Livello 1!"
+        );
+    }
+
+    #[test]
     fn a_locale_code_reads_as_its_language() {
         for italian in ["it", "it-IT", "it_IT.UTF-8", "IT-ch"] {
             assert_eq!(Language::of_code(italian), Language::Italian, "{italian}");

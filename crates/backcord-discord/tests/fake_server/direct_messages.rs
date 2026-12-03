@@ -450,8 +450,31 @@ async fn makes_group_dms_and_answers_requests() {
     };
     snapshot_where(&discord, |snapshot| people_in(snapshot) == Some(3)).await;
     let bob_id = discord.find_people("bob")[0].id.clone();
-    discord.add_to_group(&group, &[bob_id]).await.unwrap();
+    let mut live = discord.live();
+    discord
+        .add_to_group(&group, std::slice::from_ref(&bob_id))
+        .await
+        .unwrap();
     snapshot_where(&discord, |snapshot| people_in(snapshot) == Some(4)).await;
+    // Discord's notice names who came, and who went below.
+    let notice = |event| match event {
+        Live::Created(message) if message.channel_id == group => Some(message),
+        _ => None,
+    };
+    let reader = backcord_discord::message::Reader {
+        server: None,
+        me: snapshot.user_id.as_deref(),
+        time: &|_| String::new(),
+    };
+    let added = live_where(&mut live, notice).await;
+    assert_eq!(
+        added.named().map(|named| named.id.as_str()),
+        Some(bob_id.as_str())
+    );
+    assert_eq!(
+        added.said("Alice", None, &reader).as_deref(),
+        Some("Alice added Bob to the group.")
+    );
     // Alice made it, so she may take someone out of it and give it away.
     let owner = |snapshot: &Snapshot| {
         snapshot
@@ -463,6 +486,17 @@ async fn makes_group_dms_and_answers_requests() {
     assert_eq!(owner(&discord.snapshots().borrow()), snapshot.user_id);
     discord.remove_from_group(&group, &dave).await.unwrap();
     snapshot_where(&discord, |snapshot| people_in(snapshot) == Some(3)).await;
+    let removed = live_where(&mut live, notice).await;
+    assert_eq!(
+        removed.named().map(|named| named.id.as_str()),
+        Some(dave.as_str())
+    );
+    assert!(
+        removed.said("Alice", None, &reader).is_some_and(
+            |said| said.starts_with("Alice removed ") && said.ends_with(" from the group.")
+        ),
+        "{removed:?}"
+    );
     discord.make_group_owner(&group, &carol_id).await.unwrap();
     snapshot_where(&discord, |snapshot| {
         owner(snapshot).as_ref() == Some(&carol_id)
