@@ -1238,20 +1238,51 @@ Remove Bookmark on one already bookmarked. Discord keeps them for the
 account, so they're the same on its other devices: `PUT
 /users/@me/saved-messages/{channel}/{message}` with `{}` saves one and
 `DELETE` on the same path takes it away; Discord answers with
-SAVED_MESSAGE_CREATE and SAVED_MESSAGE_DELETE, which BACKCORD doesn't
-follow. `GET /users/@me/saved-messages` lists them, each with its message
-(null once it's deleted or can't be seen) and its `save_data`; those with a
-`due_at` are Discord's reminders, which Bookmarks leaves out. BACKCORD
+SAVED_MESSAGE_CREATE (the saved message, its `message` and `save_data`)
+and SAVED_MESSAGE_DELETE (`channel_id` and `message_id`), which BACKCORD
+follows, so a bookmark made or removed on another device shows at once.
+`GET /users/@me/saved-messages` lists them, each with its message (null
+once it's deleted or can't be seen) and its `save_data`; those with a
+`due_at` are [reminders](#reminders), which Bookmarks leaves out. BACKCORD
 asks for the list once Discord connects, so a menu knows which messages are
-bookmarked, and again each time the inbox's Bookmarks tab opens or reloads.
-A bookmark made or removed shows at once; if Discord says no, a notice says
-so and the list is fetched again.
+bookmarked, and again each time the inbox's Bookmarks or Reminders tab opens
+or reloads. A bookmark made or removed shows at once; if Discord says no, a
+notice says so and the list is fetched again.
 
 The inbox's Bookmarks tab lists them, the newest bookmarked first, each with
 its channel and server, Remove Bookmark, and the message as the inbox shows
 messages; a click shows it in its channel. One whose message is gone says
 "A message you bookmarked could not be found.", as Discord's does, and can
 be removed. With none, it says what Discord's empty tab says.
+
+## Reminders
+
+Remind Me follows Bookmark Message in a message's menu, as in Discord's
+client, with Discord's times in its submenu: in 30m, in 1h, in 4h, Tomorrow
+at 9:00am and Monday at 9:00am (the next Monday), a day's time being this
+computer's, then Custom..., which opens Set Custom Reminder: a date
+(`YYYY-MM-DD`) and a time (`HH:MM`), checked before Create Reminder, which
+refuses a time gone by. A reminder is a saved message with a `due_at`: `PUT
+/users/@me/saved-messages/{channel}/{message}` with `{"due_at": ...}` (ISO
+8601, UTC) sets it, and Discord keeps one save a message, so a bookmark given
+a reminder becomes one and Bookmark Message turns a reminder back into a
+bookmark. On a message with one, the menu offers Edit Reminder, the same
+times, and Remove Reminder, `DELETE` on the same path. Each shows at once,
+and SAVED_MESSAGE_CREATE and SAVED_MESSAGE_DELETE bring those made, moved or
+completed on the account's other devices.
+
+The inbox's Reminders tab, after Bookmarks, lists them, the soonest due
+first, each with its channel and server, "Due in 2h 05m" or, past it, "Due
+10m ago" in red, Snooze Reminder, which opens the same times at the pointer
+and moves it there, and Mark Complete, which takes it away as Discord's does
+(`DELETE`). One whose message is gone says "A message you set a reminder for
+could not be found.". With none, it says what Discord's empty tab says.
+
+While a reminder is still to come, the window looks every 10 seconds; one
+that came due since notifies once, as a notification titled "Reminder Due"
+with "author: message", as Discord's does, unless Do Not Disturb is on. A
+reminder already due when the list first comes after starting isn't told
+of again, but stays in Reminders, overdue.
 
 ## Soundmoji
 

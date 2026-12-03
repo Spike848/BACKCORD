@@ -92,7 +92,7 @@ mod threads;
 pub use announcements::{FollowAction, FollowDialog, FollowTarget, PublishAction, PublishDialog};
 pub use arrange::{Landing, MoveSync, ReorderAsk, ReorderRefusal};
 pub use badge_directory::{BadgeDirectory, BadgesOpen};
-pub use bookmarks::Bookmarks;
+pub use bookmarks::{Bookmarks, CustomReminder, ReminderAction, ReminderChoice};
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use call_sound::{CallSound, CallSoundInput};
 pub use channel_settings::{
@@ -2845,6 +2845,9 @@ pub enum Action {
     ClearRelationshipAlerts,
     /// Ask Discord for the bookmarks, as the inbox's Bookmarks opens.
     LoadBookmarks,
+    /// Remind Me and what follows it: a message's reminder set, moved or
+    /// completed, Set Custom Reminder's dialog, or a reminder come due.
+    Reminder(ReminderAction),
     /// Bookmark a message, by its item, or take its bookmark away.
     Bookmark {
         item: String,
@@ -5328,6 +5331,7 @@ impl Application {
             Action::ClearRelationshipAlerts => self.clear_relationship_alerts(),
             Action::LoadBookmarks => self.load_bookmarks(),
             Action::Bookmark { item, saved } => self.bookmark(item, saved),
+            Action::Reminder(action) => self.reminder_action(action),
             Action::CloseChannelDialog => {
                 self.state.channel_dialog = None;
                 vec![]
@@ -6703,7 +6707,9 @@ impl Application {
                     return self.start(chat::Start::Restore);
                 }
             }
-            event @ (Event::Bookmarks(_) | Event::Bookmarked { .. }) => {
+            event @ (Event::Bookmarks(_)
+            | Event::Bookmarked { .. }
+            | Event::SavedMessage { .. }) => {
                 return self.bookmarks_event(event);
             }
             Event::Inbox {

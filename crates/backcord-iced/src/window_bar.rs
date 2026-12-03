@@ -101,6 +101,10 @@ pub enum Event {
     InboxJump(String, String),
     /// Remove Bookmark, by the message's item.
     InboxUnbookmark(String),
+    /// A reminder's Mark Complete and Snooze Reminder, by the message's
+    /// item.
+    InboxComplete(String),
+    InboxSnooze(String),
     /// The Mentions' filters button: its list opened or closed; one of
     /// them flipped.
     InboxFilters,
@@ -128,14 +132,15 @@ pub enum Event {
     State(bool, bool, u32),
 }
 
-/// The inbox's tabs, as Discord's: Unreads, Mentions and Bookmarks, then
-/// Relationship Notifier's Friend Alerts.
+/// The inbox's tabs, as Discord's: Unreads, Mentions, Bookmarks and
+/// Reminders, then Relationship Notifier's Friend Alerts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
     Unreads,
     Mentions,
     Bookmarks,
+    Reminders,
     FriendAlerts,
 }
 
@@ -379,6 +384,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             inbox_sync(app);
             app.sync()
         }
+        Event::InboxComplete(item) => {
+            app.client
+                .dispatch(backcord_core::application::Action::Reminder(
+                    backcord_core::application::ReminderAction::Complete(item),
+                ));
+            inbox_sync(app);
+            app.sync()
+        }
+        Event::InboxSnooze(item) => crate::reminders::snooze(app, item),
         Event::InboxFilters => {
             if let Some(inbox) = &mut app.inbox {
                 inbox.filters_open = !inbox.filters_open;
@@ -526,7 +540,7 @@ fn load_inbox(app: &mut App) {
     else {
         return;
     };
-    if inbox.tab == Tab::Bookmarks {
+    if matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders) {
         app.client
             .dispatch(backcord_core::application::Action::LoadBookmarks);
         return;
@@ -557,7 +571,7 @@ pub fn mark_top_read(app: &mut App) -> Task<Message> {
             .messages
             .first()
             .map(|message| backcord_core::application::Action::MarkMentionRead(message.id.clone())),
-        Tab::Bookmarks | Tab::FriendAlerts => None,
+        Tab::Bookmarks | Tab::Reminders | Tab::FriendAlerts => None,
     };
     let Some(action) = action else {
         return Task::none();
@@ -632,11 +646,11 @@ pub fn inbox_sync(app: &mut App) {
     };
     let feed = &state.inbox;
     let alerts = inbox.tab == Tab::FriendAlerts;
-    let messages: Vec<backcord_core::chat::InboxMessage> = if inbox.tab == Tab::Bookmarks {
+    let saved = matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders);
+    let messages: Vec<backcord_core::chat::InboxMessage> = if saved {
         state
-            .bookmarks
-            .list
-            .iter()
+            .saved_messages(inbox.tab == Tab::Reminders)
+            .into_iter()
             .filter_map(|bookmark| bookmark.message.clone())
             .collect()
     } else if feed.mentions == mentions_only && !alerts {
@@ -647,12 +661,12 @@ pub fn inbox_sync(app: &mut App) {
     let rows: Vec<InboxRow> = if alerts {
         // Friend Alerts list no channels.
         Vec::new()
-    } else if inbox.tab == Tab::Bookmarks {
-        // One for each bookmark, the newest first, which its card shows.
+    } else if saved {
+        // One for each bookmark, the newest first, or each reminder, the
+        // soonest due first, which its card shows.
         state
-            .bookmarks
-            .list
-            .iter()
+            .saved_messages(inbox.tab == Tab::Reminders)
+            .into_iter()
             .map(
                 |bookmark| match state.rooms.iter().find(|room| room.id == bookmark.room) {
                     Some(room) => InboxRow {
@@ -1142,7 +1156,7 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
             backcord_iced_kit::i18n::tr("Clear alerts"),
             Event::InboxClearAlerts,
         ))
-    } else if inbox.tab == Tab::Bookmarks {
+    } else if matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders) {
         head.push(tool(Icon::Refresh, "Aggiorna", Event::InboxReload))
     } else {
         let head = if inbox.tab == Tab::Mentions {
@@ -1170,6 +1184,7 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         tab(backcord_iced_kit::i18n::tr("Unreads"), Tab::Unreads),
         tab(backcord_iced_kit::i18n::tr("Mentions"), Tab::Mentions),
         tab(backcord_iced_kit::i18n::tr("Bookmarks"), Tab::Bookmarks),
+        tab(backcord_iced_kit::i18n::tr("Reminders"), Tab::Reminders),
         tab(
             backcord_iced_kit::i18n::tr("Friend Alerts"),
             Tab::FriendAlerts
@@ -1221,11 +1236,13 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
                 .to_owned(),
             )
         })
-    } else if inbox.tab == Tab::Bookmarks {
-        let bookmarks = &app.client.state().bookmarks;
+    } else if matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders) {
+        let state = app.client.state();
+        let bookmarks = &state.bookmarks;
+        let reminders = inbox.tab == Tab::Reminders;
         if !inbox.rows.is_empty() {
             let mut cards = column![].spacing(12).padding(12);
-            for (entry, bookmark) in inbox.rows.iter().zip(&bookmarks.list) {
+            for (entry, bookmark) in inbox.rows.iter().zip(state.saved_messages(reminders)) {
                 cards = cards.push(bookmark_card(app, inbox, entry, bookmark));
             }
             scroll_view(cards)
@@ -1239,6 +1256,13 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
             note("Caricamento…".to_owned())
         } else if let Some(error) = &bookmarks.error {
             note(error.clone())
+        } else if reminders {
+            note(
+                backcord_iced_kit::i18n::tr(
+                    "Right-click any message and pick Remind Me. We'll nudge you here when it's due.",
+                )
+                .to_owned(),
+            )
         } else {
             note(
                 backcord_iced_kit::i18n::tr(
@@ -1529,7 +1553,8 @@ fn inbox_card<'a>(
 
 /// A bookmark in the inbox's Bookmarks: where it is, Remove Bookmark, and
 /// the message, a click showing it where it is; or, once it's gone,
-/// Discord's word that it could not be found.
+/// Discord's word that it could not be found. A reminder in its Reminders
+/// says when it's due, with Snooze Reminder and Mark Complete instead.
 fn bookmark_card<'a>(
     app: &'a App,
     inbox: &'a Inbox,
@@ -1549,27 +1574,59 @@ fn bookmark_card<'a>(
     if !entry.place.is_empty() {
         names = names.push(elide(entry.place.as_str()).size(12).color(theme.muted));
     }
-    let remove = tooltip(
-        button(
-            container(
-                app.look()
-                    .glyph(Icon::BookmarkFilled, 16, theme.secondary)
-                    .boxed(16.0),
+    let tool = |icon: Icon, label: &'static str, event: Event| {
+        tooltip(
+            button(
+                container(app.look().glyph(icon, 16, theme.secondary).boxed(16.0))
+                    .center(Length::Fill),
             )
-            .center(Length::Fill),
+            .padding(0)
+            .width(32)
+            .height(32)
+            .on_press(Message::Bar(event))
+            .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0)),
+            controls::tip(theme, backcord_iced_kit::i18n::tr(label)),
+            tooltip::Position::Bottom,
         )
-        .padding(0)
-        .width(32)
-        .height(32)
-        .on_press(Message::Bar(Event::InboxUnbookmark(bookmark.item.clone())))
-        .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0)),
-        controls::tip(theme, backcord_iced_kit::i18n::tr("Remove Bookmark")),
-        tooltip::Position::Bottom,
-    )
-    .gap(4);
-    let top = row![container(names).width(Length::Fill).clip(true), remove]
+        .gap(4)
+    };
+    let mut top = row![container(names).width(Length::Fill).clip(true)]
         .spacing(8)
         .align_y(Alignment::Center);
+    top = match bookmark.due_at {
+        Some(due) => {
+            let now = backcord_core::clock::now_ms() / 1000;
+            let (due, overdue) = (due / 1000, due / 1000 <= now);
+            let when = if overdue {
+                backcord_iced_kit::i18n::t(format!(
+                    "Due {} ago",
+                    backcord_core::clock::lasted(due, now)
+                ))
+            } else {
+                backcord_iced_kit::i18n::t(format!(
+                    "Due in {}",
+                    backcord_core::clock::lasted(now, due)
+                ))
+            };
+            let colour = if overdue { theme.danger } else { theme.muted };
+            top.push(text(when).size(12).color(colour))
+                .push(tool(
+                    Icon::Clock,
+                    "Snooze Reminder",
+                    Event::InboxSnooze(bookmark.item.clone()),
+                ))
+                .push(tool(
+                    Icon::Check,
+                    "Mark Complete",
+                    Event::InboxComplete(bookmark.item.clone()),
+                ))
+        }
+        None => top.push(tool(
+            Icon::BookmarkFilled,
+            "Remove Bookmark",
+            Event::InboxUnbookmark(bookmark.item.clone()),
+        )),
+    };
     let shown: Element<'_, Message> = match &bookmark.message {
         Some(message) => inbox_message_to(
             app,
@@ -1578,9 +1635,11 @@ fn bookmark_card<'a>(
             Event::InboxJump(bookmark.room.clone(), bookmark.item.clone()),
         ),
         None => container(
-            text(backcord_iced_kit::i18n::tr(
-                "A message you bookmarked could not be found.",
-            ))
+            text(backcord_iced_kit::i18n::tr(if bookmark.due_at.is_some() {
+                "A message you set a reminder for could not be found."
+            } else {
+                "A message you bookmarked could not be found."
+            }))
             .size(14)
             .color(theme.muted),
         )

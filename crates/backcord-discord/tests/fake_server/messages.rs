@@ -1619,6 +1619,57 @@ async fn bookmarks_messages_as_discords_client_does() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn reminds_of_messages_as_discords_client_does() {
+    let fixture = Fixture::start("reminds_of_messages_as_discords_client_does").await;
+    let discord = &fixture.discord;
+    let server = fixture.server;
+    let (guild, general) = (fixture.guild.as_str(), fixture.general.as_str());
+    let latest = discord.history(guild, general, Span::Latest).await.unwrap();
+    let id = latest
+        .messages
+        .last()
+        .expect("the fixture's history")
+        .id
+        .clone();
+    let mut live = discord.live();
+
+    // Remind Me: the save with its `due_at`, which the gateway tells of.
+    let due = "2099-06-01T09:00:00.000Z";
+    discord.remind(general, &id, due).await.unwrap();
+    let made = live_where(&mut live, |event| match event {
+        Live::SavedMessage(saved) => Some(saved),
+        _ => None,
+    })
+    .await;
+    assert_eq!(made["save_data"]["message_id"], id.as_str());
+    assert_eq!(made["save_data"]["due_at"], due);
+    assert_eq!(made["save_data"]["guild_id"], guild);
+    assert!(made["message"].is_object());
+    assert_eq!(
+        self::control(server, "GET", "/_control/saved-messages", ""),
+        format!(r#"["{general}/{id}"]"#)
+    );
+
+    // Snooze Reminder: the same save, due later.
+    let later = "2099-06-02T09:00:00.000Z";
+    discord.remind(general, &id, later).await.unwrap();
+    let saved = discord.saved_messages().await.unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["save_data"]["due_at"], later);
+
+    // Mark Complete: taken away, and the gateway says so.
+    discord.bookmark(general, &id, false).await.unwrap();
+    let gone = live_where(&mut live, |event| match event {
+        Live::SavedMessageDeleted { channel, message } => Some((channel, message)),
+        _ => None,
+    })
+    .await;
+    assert_eq!(gone, (general.to_owned(), id.clone()));
+    assert!(discord.saved_messages().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn reactions_to_its_messages_notify_as_its_settings_say() {
     let fixture = Fixture::start("reactions_to_its_messages_notify_as_its_settings_say").await;
     let discord = &fixture.discord;

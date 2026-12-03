@@ -21,6 +21,9 @@ use crate::{
 /// take keys and Escape, topmost first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
+    /// Set Custom Reminder, over the inbox whose Snooze Reminder may open
+    /// it.
+    CustomReminder,
     Inbox,
     Mfa,
     ConfirmDelete,
@@ -101,7 +104,8 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 56] = [
+const LAYERS: [Layer; 57] = [
+    Layer::CustomReminder,
     Layer::Inbox,
     Layer::Mfa,
     Layer::ConfirmDelete,
@@ -317,6 +321,7 @@ impl Layer {
         matches!(
             self,
             Layer::AddFriend
+                | Layer::CustomReminder
                 | Layer::FriendGroup
                 | Layer::PersonDialog
                 | Layer::Forwarding
@@ -348,6 +353,7 @@ impl App {
     fn is_open(&self, layer: Layer) -> bool {
         let state = self.client.state();
         match layer {
+            Layer::CustomReminder => state.bookmarks.custom.is_some(),
             Layer::Inbox => self.inbox.is_some(),
             Layer::Mfa => self.client.app.mfa_prompt().is_some(),
             Layer::ConfirmDelete => state.confirm_delete.is_some(),
@@ -684,6 +690,14 @@ impl App {
     /// Closes `layer` as Escape does.
     fn shut(&mut self, layer: Layer) -> Task<Message> {
         match layer {
+            Layer::CustomReminder => {
+                crate::reminders::update(self, crate::reminders::Event::Cancel)
+            }
+            // A Snooze Reminder's menu over it goes first.
+            Layer::Inbox if self.win.menu.is_some() => {
+                self.win.menu = None;
+                Task::none()
+            }
             // Its question goes first, then the inbox.
             Layer::Inbox => {
                 match &mut self.inbox {

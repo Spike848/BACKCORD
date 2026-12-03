@@ -823,6 +823,71 @@ fn a_messages_menu_takes_its_apps_in_place_once_they_come() {
     assert_eq!(app.win.menu.as_ref().expect("open").sub, Some(apps));
 }
 
+/// Remind Me in a message's menu offers Discord's times and sets one;
+/// then the menu offers Edit Reminder and Remove Reminder.
+#[test]
+fn a_messages_menu_sets_and_removes_a_reminder() {
+    use backcord_core::chat::ChatMessage;
+    use std::sync::Arc;
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    app.client.dispatch(Action::SelectRoom(GENERAL.into()));
+    super::change(&mut app, |state| {
+        state.messages = Arc::new(vec![Arc::new(ChatMessage {
+            item: "d:100".into(),
+            author: "Sam".into(),
+            body: "the setlist".into(),
+            timestamp: 1,
+            can_react: true,
+            can_reply: true,
+            ..Default::default()
+        })]);
+    });
+    let open = |app: &mut App| {
+        let _ = crate::menus::open_menu(app, 0, Point::new(400.0, 300.0));
+        crate::menu_folds::unfold_all(app);
+    };
+    open(&mut app);
+    assert!(!labels(&app).contains(&"Edit Reminder".to_owned()));
+    let times: Vec<String> = submenu(&app, "Remind Me")
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    assert_eq!(
+        times,
+        [
+            "in 30m",
+            "in 1h",
+            "in 4h",
+            "Tomorrow at 9:00am",
+            "Monday at 9:00am",
+            "Custom..."
+        ]
+    );
+    let now = backcord_core::clock::now_ms();
+    let _ = app.update(Message::Menu(crate::menus::Event::Light(index(
+        &app,
+        "Remind Me",
+    ))));
+    let _ = app.update(Message::Menu(crate::menus::Event::SubChoose(1)));
+    let due = app
+        .client
+        .state()
+        .reminder("d:100")
+        .and_then(|reminder| reminder.due_at)
+        .expect("a reminder");
+    assert!(due >= now + 3_600_000 && due < now + 3_700_000, "{due}");
+
+    open(&mut app);
+    assert!(labels(&app).contains(&"Edit Reminder".to_owned()));
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(index(
+        &app,
+        "Remove Reminder",
+    ))));
+    assert!(app.client.state().reminder("d:100").is_none());
+}
+
 #[test]
 fn a_menus_keys_pass_over_greyed_rows_and_clicks_on_them_do_nothing() {
     use crate::menus::{Menu, MenuAct, MenuRow};

@@ -93,6 +93,9 @@ events! {
     GuildEmojisUpdate = "GUILD_EMOJIS_UPDATE",
     /// This account's note on someone changed.
     UserNoteUpdate = "USER_NOTE_UPDATE",
+    /// A message was bookmarked or given a reminder, or its save taken away.
+    SavedMessageCreate = "SAVED_MESSAGE_CREATE",
+    SavedMessageDelete = "SAVED_MESSAGE_DELETE",
     /// The Activity panel's feed has something new to fetch.
     ContentInventoryInboxStale = "CONTENT_INVENTORY_INBOX_STALE",
     /// A server's scheduled event, which its header counts.
@@ -231,6 +234,8 @@ mod tests {
             ("GUILD_ROLE_DELETE", Event::GuildRoleDelete),
             ("GUILD_EMOJIS_UPDATE", Event::GuildEmojisUpdate),
             ("USER_NOTE_UPDATE", Event::UserNoteUpdate),
+            ("SAVED_MESSAGE_CREATE", Event::SavedMessageCreate),
+            ("SAVED_MESSAGE_DELETE", Event::SavedMessageDelete),
             (
                 "CONTENT_INVENTORY_INBOX_STALE",
                 Event::ContentInventoryInboxStale,

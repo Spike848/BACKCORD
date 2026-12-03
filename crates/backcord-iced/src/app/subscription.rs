@@ -245,6 +245,14 @@ impl App {
                     .map(|_| Message::Side(crate::sidebar::Event::PromptTick)),
             );
         }
+        // A reminder notifies as it comes due: a look every few seconds
+        // while one is still to come.
+        if self.client.state().reminders_ahead() {
+            subscriptions.push(
+                iced::time::every(Duration::from_secs(10))
+                    .map(|_| Message::Dialog(crate::dialogs::Event::RemindersDue)),
+            );
+        }
         // A slowmode's countdown, a second at a time while one runs.
         if !self.composer.slow_until.is_empty() {
             subscriptions.push(

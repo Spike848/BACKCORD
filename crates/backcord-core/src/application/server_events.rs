@@ -1172,7 +1172,7 @@ pub fn local_date_time(seconds: i64) -> (String, String) {
 }
 
 /// A date and a time on this computer's clock in Unix seconds.
-fn local_seconds(date: &str, time: &str) -> Option<i64> {
+pub(super) fn local_seconds(date: &str, time: &str) -> Option<i64> {
     use chrono::TimeZone;
     let date = chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d").ok()?;
     let time = chrono::NaiveTime::parse_from_str(time.trim(), "%H:%M").ok()?;
