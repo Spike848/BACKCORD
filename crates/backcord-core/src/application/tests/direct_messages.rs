@@ -349,12 +349,18 @@ fn discord_friends_are_listed_and_messaged() {
             MenuChoice::Profile,
             MenuChoice::Message,
             MenuChoice::Block,
+            MenuChoice::ReportUser,
             MenuChoice::CopyId
         ]
     );
     assert_eq!(
         app.state.person_choices("3"),
-        [MenuChoice::Message, MenuChoice::Block, MenuChoice::CopyId]
+        [
+            MenuChoice::Message,
+            MenuChoice::Block,
+            MenuChoice::ReportUser,
+            MenuChoice::CopyId
+        ]
     );
 
     // A friend with a DM opens it; one without has it started.
@@ -477,10 +483,10 @@ fn discord_friend_requests_are_sent_answered_and_cancelled() {
         choices,
         [
             vec![CopyId],
-            vec![Message, Block, CopyId],
-            vec![AcceptFriend, Block, CopyId],
-            vec![CancelFriendRequest, Block, CopyId],
-            vec![AddFriend, Block, CopyId],
+            vec![Message, Block, ReportUser, CopyId],
+            vec![AcceptFriend, Block, ReportUser, CopyId],
+            vec![CancelFriendRequest, Block, ReportUser, CopyId],
+            vec![AddFriend, Block, ReportUser, CopyId],
         ]
     );
     let sent = |effects: Vec<Effect>| -> Option<(String, bool)> {

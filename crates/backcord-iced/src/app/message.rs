@@ -142,6 +142,8 @@ pub enum Message {
     Shop(crate::shop::Event),
     /// Something done in Export Chat's dialog.
     ChatExport(crate::chat_export::Event),
+    /// Something done in the report dialog (Report Message, Report User).
+    ReportDialog(crate::report::Event),
     /// New video frames the view shows differently: a source's first, or
     /// a message's video's, with how far it's got (milliseconds).
     Frames(Option<u64>),

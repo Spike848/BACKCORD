@@ -40,6 +40,8 @@ pub enum Layer {
     ServerDialog,
     /// Export Chat's dialog.
     ChatExport,
+    /// Report Message, Report User and Report User Profile's dialog.
+    Report,
     /// A rail folder's name and colour.
     FolderColour,
     /// Keyboard Combos.
@@ -99,7 +101,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 55] = [
+const LAYERS: [Layer; 56] = [
     Layer::Inbox,
     Layer::Mfa,
     Layer::ConfirmDelete,
@@ -114,6 +116,7 @@ const LAYERS: [Layer; 55] = [
     Layer::LinkDialog,
     Layer::ServerDialog,
     Layer::ChatExport,
+    Layer::Report,
     Layer::FolderColour,
     Layer::Combos,
     Layer::ModifyAttachment,
@@ -226,6 +229,7 @@ impl Layer {
                 | Layer::LinkDialog
                 | Layer::ServerDialog
                 | Layer::ChatExport
+                | Layer::Report
                 | Layer::FolderColour
                 | Layer::Combos
                 | Layer::ModifyAttachment
@@ -326,6 +330,7 @@ impl Layer {
                 | Layer::Switcher
                 | Layer::ServerDialog
                 | Layer::ChatExport
+                | Layer::Report
                 | Layer::FolderColour
                 | Layer::ModifyAttachment
                 | Layer::LinkDialog
@@ -358,6 +363,7 @@ impl App {
             Layer::SearchFilters => crate::search_filters::is_open(self),
             Layer::ServerDialog => crate::server_dialogs::is_open(state),
             Layer::ChatExport => state.chat_export.is_some(),
+            Layer::Report => state.report.is_some(),
             Layer::FolderColour => self.folder_colour.is_some(),
             Layer::Combos => self.combos,
             Layer::ModifyAttachment => self.modify_attachment.is_some(),
@@ -742,6 +748,10 @@ impl App {
             Layer::ChatExport => {
                 let mut cx = crate::ctx::cx!(self);
                 crate::chat_export::update(crate::chat_export::Event::Close, &mut cx)
+            }
+            Layer::Report => {
+                let mut cx = crate::ctx::cx!(self);
+                crate::report::update(crate::report::Event::Close, &mut cx)
             }
             Layer::Shop => {
                 let mut cx = crate::ctx::cx!(self);

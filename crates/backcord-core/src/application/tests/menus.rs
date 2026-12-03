@@ -286,13 +286,19 @@ fn someones_menu_blocks_and_unblocks_them_but_never_this_account() {
     app.apply(discord_event(snapshot(false)));
     // Away from any conversation, as a mutual friend's or a linked profile
     // opens: a friend, a stranger, and this account, which can't block itself.
-    assert_eq!(app.state.person_choices("2"), [Message, Block, CopyId]);
-    assert_eq!(app.state.person_choices("5"), [AddFriend, Block, CopyId]);
+    assert_eq!(
+        app.state.person_choices("2"),
+        [Message, Block, ReportUser, CopyId]
+    );
+    assert_eq!(
+        app.state.person_choices("5"),
+        [AddFriend, Block, ReportUser, CopyId]
+    );
     assert_eq!(app.state.person_choices("1"), [CopyId]);
     app.apply(discord_event(snapshot(true)));
     assert_eq!(
         app.state.person_choices("5"),
-        [Unblock, CopyId],
+        [Unblock, ReportUser, CopyId],
         "no friend request to someone blocked"
     );
     app.apply(discord_event(snapshot(false)));
@@ -461,6 +467,7 @@ fn a_discord_dms_menu_manages_its_person_and_notifications() {
             Unfriend,
             Ignore,
             Block,
+            ReportUser,
             Mute,
             CopyLink,
             CopyId
@@ -475,7 +482,8 @@ fn a_discord_dms_menu_manages_its_person_and_notifications() {
     assert_eq!(
         app.state.menu_choices(dm),
         [
-            Profile, Pin, Call, AddNote, CloseDm, Unignore, Unblock, Unmute, CopyLink, CopyId
+            Profile, Pin, Call, AddNote, CloseDm, Unignore, Unblock, ReportUser, Unmute, CopyLink,
+            CopyId
         ],
         "no nickname nor unfriending for someone who isn't a friend, nor a request to someone blocked"
     );

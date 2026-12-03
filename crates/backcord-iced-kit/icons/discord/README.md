@@ -23,5 +23,8 @@ Bookmark, its Bookmark Message and inbox Bookmarks icons; with no drawing of
 BACKCORD's own, they are the icons' only drawing. So is `filter.svg`,
 Discord's Filter, its inbox Mentions' filters button.
 
+`flag.svg` is Discord's Flag, its Report Message and Report User rows; with
+no drawing of BACKCORD's own, it is the icon's only drawing.
+
 `camera.svg` is Discord's Camera, its Save Screenshot button; with no drawing
 of BACKCORD's own, it is the icon's only drawing.

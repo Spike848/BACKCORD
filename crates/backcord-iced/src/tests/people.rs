@@ -74,8 +74,12 @@ fn a_profiles_more_menu_is_the_persons_own_and_asks_before_a_block() {
         person_menu::CONTEXT_MENU,
     );
     crate::menu_folds::unfold_all(&mut app);
-    let from_list = menu_rows(&app);
+    let mut from_list = menu_rows(&app);
     assert!(from_list.iter().any(|row| row == "Block"));
+    // A profile's menu reports the profile, not just the user.
+    for row in from_list.iter_mut().filter(|row| *row == "Report User") {
+        *row = "Report User Profile".into();
+    }
     app.win.menu = None;
     let _ = app.update(Message::Profile(profile::Event::More("4".into())));
     crate::menu_folds::unfold_all(&mut app);

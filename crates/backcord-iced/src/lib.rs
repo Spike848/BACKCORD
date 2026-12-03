@@ -117,6 +117,7 @@ mod header_popovers;
 mod profile;
 mod rail;
 mod reactions;
+mod report;
 use backcord_iced_kit::reorder;
 mod search;
 mod search_filters;

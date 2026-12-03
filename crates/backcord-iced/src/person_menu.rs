@@ -133,6 +133,10 @@ pub fn open_person_menu(
                 MenuChoice::Kick => backcord_iced_kit::i18n::t(format!("Kick {name}")).into(),
                 MenuChoice::Ban => backcord_iced_kit::i18n::t(format!("Ban {name}")).into(),
                 MenuChoice::Call if in_call => backcord_iced_kit::i18n::tr("Join call").into(),
+                // A profile's More menu, as Phoenix words it.
+                MenuChoice::ReportUser if location == PROFILE_OVERFLOW => {
+                    backcord_iced_kit::i18n::tr("Report User Profile").into()
+                }
                 MenuChoice::DisableVideo if video_off => {
                     backcord_iced_kit::i18n::tr("Enable Video").into()
                 }
@@ -315,6 +319,10 @@ pub fn choose_person(
         MenuChoice::AddNickname | MenuChoice::EditNickname => Some(ask(PersonAsk::Nickname)),
         MenuChoice::Unfriend => Some(ask(PersonAsk::Unfriend)),
         MenuChoice::Block => Some(ask(PersonAsk::Block)),
+        MenuChoice::ReportUser => Some(Action::AskReportUser {
+            user: user.clone(),
+            profile: location == PROFILE_OVERFLOW,
+        }),
         MenuChoice::Ignore => Some(change(RelationshipChange::Ignore)),
         MenuChoice::Unignore => Some(change(RelationshipChange::Unignore)),
         MenuChoice::Unblock => Some(change(RelationshipChange::Unblock)),
@@ -851,6 +859,7 @@ pub(crate) fn danger(choice: MenuChoice) -> bool {
         choice,
         MenuChoice::Unfriend
             | MenuChoice::Block
+            | MenuChoice::ReportUser
             | MenuChoice::Timeout
             | MenuChoice::Kick
             | MenuChoice::Ban
@@ -883,6 +892,7 @@ pub(crate) fn acts(choice: MenuChoice) -> bool {
             | MenuChoice::EditNickname
             | MenuChoice::Unfriend
             | MenuChoice::Block
+            | MenuChoice::ReportUser
             | MenuChoice::Ignore
             | MenuChoice::Unignore
             | MenuChoice::Unblock
@@ -1030,6 +1040,7 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         | MenuChoice::Unfriend => 12,
         MenuChoice::Ignore | MenuChoice::Unignore => 13,
         MenuChoice::Block | MenuChoice::Unblock => 14,
+        MenuChoice::ReportUser => 15,
         MenuChoice::ServerNickname => 20,
         MenuChoice::Roles => 21,
         MenuChoice::Permissions => 22,

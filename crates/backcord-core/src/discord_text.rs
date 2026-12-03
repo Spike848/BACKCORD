@@ -65,6 +65,7 @@ mod ownership;
 mod people;
 mod reaction_notices;
 mod render;
+mod reporting;
 mod roles;
 mod security;
 mod server_settings;

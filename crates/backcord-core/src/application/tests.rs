@@ -364,6 +364,8 @@ mod profiles;
 #[cfg(feature = "discord")]
 mod relationships;
 #[cfg(feature = "discord")]
+mod reporting;
+#[cfg(feature = "discord")]
 mod security;
 #[cfg(feature = "discord")]
 mod server_settings;

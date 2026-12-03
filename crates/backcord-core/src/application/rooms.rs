@@ -67,6 +67,8 @@ pub enum MenuChoice {
     Unignore,
     Block,
     Unblock,
+    /// Report a Discord user to Discord, from their menu: Report User.
+    ReportUser,
     /// Mute a Discord DM for one of [`MUTE_TIMES`], or unmute it.
     Mute,
     Unmute,
@@ -318,6 +320,9 @@ impl AppState {
             } else {
                 MenuChoice::Block
             });
+            if self.may_report_user(user) {
+                choices.push(MenuChoice::ReportUser);
+            }
         }
         if !self.preview {
             choices.push(MenuChoice::CopyId);
@@ -471,7 +476,14 @@ impl AppState {
         } else {
             MenuChoice::Block
         };
-        friendship.into_iter().chain([ignore, block]).collect()
+        friendship
+            .into_iter()
+            .chain([ignore, block])
+            .chain(
+                self.may_report_user(person)
+                    .then_some(MenuChoice::ReportUser),
+            )
+            .collect()
     }
 
     /// What a listed server's menu offers.

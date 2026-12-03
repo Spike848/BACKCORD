@@ -564,6 +564,7 @@ mod people;
 mod permissions;
 mod pickers;
 mod polls;
+mod reporting;
 mod rows;
 mod server;
 mod server_dialogs;

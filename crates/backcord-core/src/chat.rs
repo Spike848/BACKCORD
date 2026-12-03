@@ -4806,6 +4806,8 @@ pub enum DiscordCommand {
     /// Something on Privacy & Safety's data section or the email
     /// settings; [`Event::Data`] follows.
     Data(DataAsk),
+    /// A report to Discord's Trust & Safety; [`Event::Report`] follows.
+    Report(ReportAsk),
     /// Something on Connections or Authorized Apps; [`Event::Linked`]
     /// follows.
     Linked(LinkedAsk),
@@ -5528,6 +5530,32 @@ pub enum DataAsk {
     RequestHarvest(Vec<String>),
     SetConsent(Consent, bool),
     SetEmail(String, bool),
+}
+
+/// What the report dialog asks of Discord: the menu of questions for a kind
+/// of report, and the finished report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReportAsk {
+    /// The menu of `message` or `user` reports.
+    Menu(String),
+    /// Posts a report of a `kind` of menu to the menu's `postback_url`.
+    Submit {
+        postback: String,
+        kind: String,
+        body: serde_json::Value,
+    },
+}
+
+/// What Discord answered a [`ReportAsk`] with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReportAnswer {
+    /// The menu of a kind, as Discord's JSON.
+    Menu {
+        kind: String,
+        result: Result<serde_json::Value, String>,
+    },
+    /// Whether Discord took the report.
+    Sent(Result<(), String>),
 }
 
 /// What Discord answered a [`DataAsk`] with.
@@ -7355,6 +7383,8 @@ pub enum Event {
     Standing(Result<Standing, String>),
     /// What Discord answered a [`DiscordCommand::Data`] with.
     Data(DataAnswer),
+    /// What Discord answered a [`DiscordCommand::Report`] with.
+    Report(ReportAnswer),
     /// What Discord answered a [`DiscordCommand::Linked`] with.
     Linked(LinkedAnswer),
     /// What Discord answered a [`DiscordCommand::Inventory`] with.

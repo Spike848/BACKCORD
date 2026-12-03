@@ -50,6 +50,12 @@ scrolls them when the window is shorter than they are.
   menu offers as buttons along its foot, whose dialogs open over it. Its
   X, Escape or a click outside close it, and so do Message, a message and
   the search's buttons ([server settings](../discord/server-settings.md#mod-view)).
+- Report (`report.rs`, the layer `Report`), from Report Message, Report User
+  and Report User Profile: Discord's own questions, one node at a time, as
+  choices, checkboxes, a dropdown or a text; Back, Next and Submit Report,
+  then Thanks for reporting with Block, Ignore and Delete Message. Its X,
+  Escape or a click outside close it
+  ([reports](../discord/people.md#reports)).
 - Export chat (`chat_export.rs`, the layer `ChatExport`), from a channel's,
   DM's or group's menu: the format, how much of the history (with its
   number or first day field), Include attachments as links, and Export,
