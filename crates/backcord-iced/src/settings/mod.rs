@@ -27,9 +27,9 @@ pub(crate) use pages::copy_sound;
 pub mod updates;
 
 #[cfg(test)]
-pub use pages::DataEvent;
-#[cfg(test)]
 pub use pages::ClipsEvent;
+#[cfg(test)]
+pub use pages::DataEvent;
 pub use pages::Extra;
 #[cfg(test)]
 pub(crate) use pages::Pref;
