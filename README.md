@@ -88,6 +88,10 @@ cifrata.
 - **Suggerimenti sulla schermata di caricamento**: mentre BACKCORD si avvia compare un suggerimento utile.
 - **Animazione delle super reazioni**: quando arriva una super reazione (o ci passi sopra) l'emoji esplode con scintille nei colori della reazione; segue l'impostazione delle animazioni e non rallenta la chat.
 - **Password dimenticata con la verifica in due passaggi**: il reset ora chiede il codice dell'app di autenticazione, via SMS o di backup e poi ti fa entrare; i link di reset di Discord si aprono direttamente in BACKCORD.
+- **Numero dei non letti sull'icona della barra delle applicazioni**: un pallino rosso con il numero di menzioni e DM, e il lampeggio della barra; tutti e due si spengono in Notifiche.
+- **Comandi integrati di Discord**: /shrug, /me, /tableflip, /unflip, /spoiler, /nick e /tts nell'elenco dei comandi, sotto "Integrati".
+- **Backup delle impostazioni**: in Avanzate esporti tutte le impostazioni in un file e le reimporti vedendo prima cosa cambia; dentro non finiscono mai login, password o token.
+- **Ctrl+K più completo**: incolli un link a un messaggio o un invito e ti porta lì; a ricerca vuota mostra Bozze, Menzioni e Non letti.
 
 ## Novità della 1.7.6
 
