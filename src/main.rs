@@ -39,6 +39,8 @@ pub const APP_ID: &str = "io.github.spike848.BACKCORD";
 #[cfg(all(windows, feature = "desktop"))]
 mod overlay_window;
 #[cfg(feature = "desktop")]
+mod taskbar_badge;
+#[cfg(feature = "desktop")]
 mod tray;
 #[cfg(feature = "desktop")]
 mod update;

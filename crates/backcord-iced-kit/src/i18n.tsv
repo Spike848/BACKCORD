@@ -1133,6 +1133,10 @@ Your message failed to send!	Il tuo messaggio non è stato inviato!
 {} started an activity	{} ha avviato un'attività
 Show in-app notifications	Mostra le notifiche nell'app
 While BACKCORD is in front on another conversation, a message that notifies shows in a card in the window's corner. Clicking it opens the conversation.	Quando BACKCORD è in primo piano su un'altra conversazione, un messaggio che notifica compare in un riquadro nell'angolo della finestra. Cliccandolo si apre la conversazione.
+Enable Unread Message Badge	Attiva il badge dei messaggi non letti
+Shows a red badge on the app icon when you have unread messages.	Mostra un badge rosso sull'icona dell'app quando hai messaggi non letti.
+Enable Taskbar Flashing	Attiva il lampeggiamento della barra delle applicazioni
+Flashes the app in your taskbar when you have new notifications.	Fa lampeggiare l'app nella barra delle applicazioni quando hai nuove notifiche.
 Focus Mode	Modalità Concentrazione
 Disables desktop notifications & message sounds.	Disattiva le notifiche desktop e i suoni dei messaggi.
 Switch to Online?	Passare a Online?

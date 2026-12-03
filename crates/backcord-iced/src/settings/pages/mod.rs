@@ -82,6 +82,9 @@ pub enum Pref {
     FriendGames(bool),
     /// In-app notifications, Focus Mode and Game Mode.
     InAppNotifications(bool),
+    /// The taskbar's unread badge and its flashing.
+    UnreadBadge(bool),
+    TaskbarFlashing(bool),
     FocusMode(bool),
     GameMode(bool),
     /// Leave a call when alone, by its place in [`LEAVE_ALONE`].
@@ -369,6 +372,14 @@ impl Settings {
             Pref::InAppNotifications(on) => {
                 prefs.in_app_notifications = Some(on);
                 cx.keep("in_app_notifications", on);
+            }
+            Pref::UnreadBadge(on) => {
+                prefs.unread_badge = Some(on);
+                cx.keep("unread_badge", on);
+            }
+            Pref::TaskbarFlashing(on) => {
+                prefs.taskbar_flashing = Some(on);
+                cx.keep("taskbar_flashing", on);
             }
             Pref::FocusMode(on) => {
                 prefs.focus_mode = on;

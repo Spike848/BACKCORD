@@ -51,6 +51,36 @@ pub fn window_icon() -> Option<Rgba> {
     rasterize(include_bytes!("../packaging/icon.svg"), 64)
 }
 
+/// A picture as an icon with an alpha channel: colour as BGRA, and an empty
+/// mask, which the alpha replaces. Null if Windows made none; the caller
+/// destroys it.
+#[cfg(windows)]
+pub fn hicon(pixels: &Rgba) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+    use windows_sys::Win32::{
+        System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::CreateIcon,
+    };
+    let colour: Vec<u8> = pixels
+        .pixels
+        .chunks_exact(4)
+        .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
+        .collect();
+    let (width, height) = (pixels.width, pixels.height);
+    // Rows of the 1-bit mask are padded to 16 bits.
+    let mask = vec![0u8; width.div_ceil(16) as usize * 2 * height as usize];
+    // SAFETY: both buffers hold `height` rows of `width` pixels.
+    unsafe {
+        CreateIcon(
+            GetModuleHandleW(std::ptr::null()),
+            width as i32,
+            height as i32,
+            1,
+            32,
+            mask.as_ptr(),
+            colour.as_ptr(),
+        )
+    }
+}
+
 /// The icon in packaging/windows/backcord.rc.
 #[cfg(windows)]
 pub const RESOURCE: u16 = 1;

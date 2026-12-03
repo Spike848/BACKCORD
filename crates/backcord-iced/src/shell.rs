@@ -83,6 +83,8 @@ pub struct Shell {
     /// room under the title bar.
     pub frame: Size,
     pub tray: Option<Box<dyn Tray>>,
+    /// The number last put on the taskbar's icon (`Desktop::taskbar_badge`).
+    pub badge: Option<u64>,
     pub notifier: Option<Box<dyn Notifier>>,
     /// The conversations whose messages notified, and whether they've been
     /// seen unread since: once read, their notifications go.
@@ -845,10 +847,40 @@ impl App {
         });
     }
 
-    /// After each change: the tray's icon, the alerts the core raised, and a
-    /// link waiting for Discord.
+    /// The number on the taskbar's icon, as Discord's unread badge counts
+    /// it: each conversation's mentions, and a DM's unread messages unless
+    /// it's muted; none with Enable Unread Message Badge off.
+    pub(crate) fn badge_count(&self) -> u64 {
+        if !self.layout.prefs.unread_badge.unwrap_or(true) {
+            return 0;
+        }
+        self.client
+            .state()
+            .rooms
+            .iter()
+            .map(|room| {
+                if room.direct && !room.muted {
+                    room.mentions.max(room.unread)
+                } else {
+                    room.mentions
+                }
+            })
+            .sum()
+    }
+
+    /// Tells the desktop the taskbar's number when it changes.
+    fn show_badge(&mut self) {
+        let count = self.badge_count();
+        if self.shell.badge.replace(count) != Some(count) {
+            desktop::desktop().taskbar_badge(count);
+        }
+    }
+
+    /// After each change: the tray's icon, the taskbar's badge, the alerts
+    /// the core raised, and a link waiting for Discord.
     pub fn shell_sync(&mut self) -> Task<Message> {
         self.show_tray();
+        self.show_badge();
         backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
         let mut tasks = vec![self.follow_alone()];
         for alert in self.client.take_alerts() {
@@ -973,6 +1005,7 @@ impl App {
         let prefs = &self.layout.prefs;
         if !focused
             && !alert.call
+            && prefs.taskbar_flashing.unwrap_or(true)
             && let Some(id) = self.shell.window
         {
             task = window::request_user_attention(id, Some(window::UserAttention::Informational));

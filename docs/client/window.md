@@ -111,6 +111,18 @@ own, which a stream hands to the event loop as messages; nothing polls.
   its end could count as read. `--background` starts in the tray with a saved session, as
   starting at sign-in does, unless there's no tray to start in or the
   start brings a link to open.
+- The taskbar's unread badge (`App::badge_count`, `src/taskbar_badge.rs`),
+  as Discord's: the mentions waiting and a DM's unread messages unless it's
+  muted, told to the desktop (`Desktop::taskbar_badge`) as the count
+  changes. On Windows the taskbar button's overlay icon
+  (`ITaskbarList3::SetOverlayIcon`), a red disc with the count, "9+" past
+  nine, put again whenever Explorer makes the button anew
+  (`TaskbarButtonCreated`, as for a window opened again from the tray);
+  on Linux the Unity launcher API's `Update` signal (`count`,
+  `count-visible`) for the desktop entry, which KDE Plasma's task manager,
+  Ubuntu's dock and other docks draw. Settings › Notifications' Enable
+  Unread Message Badge (`unread_badge`, on unless turned off) takes it
+  away; the tray's dot stays.
 - The window's focus: the core hears each time it's gained or lost, and
   that there's none while BACKCORD is in the tray. The open conversation
   counts as read only with its newest message in view and the window in
@@ -118,7 +130,10 @@ own, which a stream hands to the event loop as messages; nothing polls.
   the focus changes, so what comes while BACKCORD is behind stays unread.
 - New messages: a sound unless it's
   the conversation in front; while BACKCORD isn't in front the taskbar
-  flashes and a notification shows, as Settings › Notifications allows. A click on the
+  flashes (winit's user attention: `FlashWindowEx` on Windows, the
+  urgency hint on X11, an activation request on Wayland) unless Enable
+  Taskbar Flashing (`taskbar_flashing`, on unless turned off) is off,
+  and a notification shows, as Settings › Notifications allows. A click on the
   notification opens its conversation, closing Settings, and brings the
   window back. A message's notification has a Reply field (Windows' toast,
   and KDE's inline reply where the notification service offers it) whose

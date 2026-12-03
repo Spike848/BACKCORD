@@ -2,7 +2,8 @@
 //! desktop modules: the tray (`tray`), notifications (`notify`), the single
 //! instance (`instance`), starting at sign-in (`autostart`), Discord's links
 //! (`protocol`), copied pictures (`copy`), pasted files and pictures
-//! (`paste`), keybinds (`keybinds`), the window's icon (`icon`), files
+//! (`paste`), keybinds (`keybinds`), the window's icon (`icon`), the
+//! taskbar's unread badge (`taskbar_badge`), files
 //! dragged over it on Wayland (`drop`), its place on Windows
 //! (`window_place`) and updates (`update`).
 
@@ -174,6 +175,10 @@ impl backcord_iced::Desktop for Shell {
         crate::tray::take_activation_token()
     }
 
+    fn taskbar_badge(&self, count: u64) {
+        crate::taskbar_badge::show(count);
+    }
+
     fn notifier(&self, root: &Path, tell: Tell) -> Option<Box<dyn backcord_iced::Notifier>> {
         let notifier = crate::notify::Notifier::start(
             Arc::new(move |click| {
@@ -215,6 +220,7 @@ impl backcord_iced::Desktop for Shell {
             && let raw_window_handle::RawWindowHandle::Win32(handle) = handle.as_raw()
         {
             crate::icon::set_on(handle.hwnd.get());
+            crate::taskbar_badge::attach(handle.hwnd.get() as _);
         }
         #[cfg(target_os = "linux")]
         watch_wayland_drops(window, tell);
