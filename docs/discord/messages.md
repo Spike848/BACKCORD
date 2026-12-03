@@ -918,6 +918,40 @@ composer offers the slash commands:
   and the first takes the composer. The wording is BACKCORD's; Discord's isn't
   documented.
 
+### Built-in commands
+
+Discord's own commands follow the apps' in the picker, with Discord's
+descriptions, each labelled "Built-In" where an app's name would be, and
+the heading says BUILT-IN when only they fit: `/shrug`, `/tableflip`,
+`/unflip`, `/tts`, `/me`, `/spoiler` and `/nick`
+(`backcord_core::built_in`, application/slash.rs). `/nick` is offered in
+a server's channel alone, `/tts` in DMs and where the account holds Send
+TTS Messages in the channel. They're text, not interactions: picking one
+writes its name and a space, which stays the composer's text, the picker
+closed, while it starts with that name. Enter on one written out sends:
+
+- `/shrug`, `/tableflip` and `/unflip`: what follows, a space and
+  `¯\\_(ツ)_/¯` (its backslash doubled, so Markdown shows it),
+  `(╯°□°)╯︵ ┻━┻` or `┬─┬ノ( º _ ºノ)`; the face alone with nothing
+  after the name.
+- `/me`: what follows in italics, `_text_`; `/spoiler`: `||text||`;
+  `/tts`: the text with `"tts": true` in `POST /channels/{id}/messages`,
+  which Discord keeps only with Send TTS Messages or in a DM. These three
+  send nothing without text after the name.
+- `/nick name`: `PATCH /guilds/{id}/members/@me` with `nick` (null with
+  nothing after the name, which resets it), once the account is seen to hold
+  Change Nickname or Manage Nicknames, else the notice says "You do not have
+  the Change Nickname permission on this server." Then it says how it went
+  in Discord's words: "Your nickname on this server has been changed to
+  …", "Your nickname on this server has been reset." or "Your nickname could
+  not be changed on this server." Discord's client shows these as a message
+  only the account sees, its name in bold; BACKCORD shows its notice.
+
+An app's command of the same name comes first, as in Discord's client: its
+name and a space pick the app's once the index came, and its row lists
+before the built-in's. The built-in's is used when its row is picked, or
+when no app's command has the name.
+
 ### Apps
 
 A message's menu and a person's offer the open channel's message commands

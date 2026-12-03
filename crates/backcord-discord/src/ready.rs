@@ -53,6 +53,8 @@ pub mod permission {
     pub const MANAGE_MESSAGES: u64 = 1 << 13;
     pub const VIEW_CHANNEL: u64 = 1 << 10;
     pub const SEND_MESSAGES: u64 = 1 << 11;
+    /// Messages read aloud with `/tts`.
+    pub const SEND_TTS_MESSAGES: u64 = 1 << 12;
     /// Links in messages unfurl into embeds.
     pub const EMBED_LINKS: u64 = 1 << 14;
     pub const ATTACH_FILES: u64 = 1 << 15;

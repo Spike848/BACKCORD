@@ -1,11 +1,11 @@
 //! The tips Discord Phoenix shows while it loads (`LOADING_TIP_*`), on
 //! BACKCORD's start-up screen: one, chosen at random as the window opens.
-//! Tips about what BACKCORD lacks (/gif, /nick, /tableflip, hiding a
-//! server's emoji, reacting with +, the compass, Streamer Mode by that
-//! name) are left out; two name BACKCORD where Discord's name itself.
+//! Tips about what BACKCORD lacks (/gif, hiding a server's emoji, reacting
+//! with +, the compass, Streamer Mode by that name) are left out; two name
+//! BACKCORD where Discord's name itself.
 
 /// Discord's English tips, which `i18n::tr` turns to Italian.
-const TIPS: [&str; 19] = [
+const TIPS: [&str; 21] = [
     "Characters like @, #, !, and * will narrow Quick Switcher results.",
     "Hover over a GIF and click the star to save it to your favorites.",
     "The top-most role for a user defines that user's color.",
@@ -25,6 +25,8 @@ const TIPS: [&str; 19] = [
     "Change each participant's volume by right-clicking them in a call.",
     "Right click to pin messages in a channel or DM to save them for later.",
     "You can type / to view bot commands and other built-in commands",
+    "You can type /tableflip and /unflip to spice up your messages.",
+    "You can type /nick to quickly change your nickname in a server.",
 ];
 
 /// A tip, by a number that changes from start to start; the same number

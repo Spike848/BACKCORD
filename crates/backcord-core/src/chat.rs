@@ -3115,6 +3115,9 @@ pub struct SendOptions {
     pub quiet_reply: bool,
     /// A message that notifies nobody, as Discord's `@silent` sends it.
     pub silent: bool,
+    /// Read aloud to those viewing the channel, as Discord's `/tts` sends
+    /// it.
+    pub tts: bool,
 }
 
 /// What the UI asks of the networks and voice. [`Command::route`] decides
@@ -4650,6 +4653,14 @@ pub enum DiscordCommand {
         server: String,
         user: String,
         change: MemberChange,
+    },
+    /// Change this account's nickname in a server, by its server id and
+    /// this account's user id, as Discord's `/nick` does; empty resets it.
+    /// [`Event::Error`] says how it went, in Discord's words.
+    OwnNickname {
+        server: String,
+        user: String,
+        nick: String,
     },
     /// Fetch a Discord user's profile, as a member of a room's server or as
     /// the other person in a DM. It comes back as [`Event::Profile`], and

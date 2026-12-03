@@ -19,7 +19,8 @@ use std::cell::OnceCell;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::chat::CommandRun;
+use crate::built_in::BuiltIn;
+use crate::chat::{CommandRun, Permission};
 
 // Option types, as docs.discord.food lists them
 // (interactions/application-commands, "Application Command Option Type").
@@ -55,6 +56,10 @@ pub struct Slash {
     sent: Vec<SentCommand>,
     /// The commands this account used, which come first in the picker.
     pub(super) used: CommandsUsed,
+    /// A built-in command picked in a room: the composer's text stays its
+    /// while it starts with the command's name, an app's of the same name
+    /// notwithstanding.
+    built_in: Option<(String, BuiltIn)>,
 }
 
 /// The app commands this account used, as Discord's `FrecencyUserSettings`
@@ -226,6 +231,18 @@ pub struct CommandRow {
     pub icon: Option<String>,
     pub name: String,
     pub description: String,
+    /// One of Discord's built-in commands, listed after the apps'.
+    pub built_in: bool,
+}
+
+/// What Enter does with a built-in command written out in the composer.
+pub(super) enum BuiltInSend {
+    /// Nothing: it needs a message after its name.
+    Nothing,
+    /// Sends `text` in its place, read aloud with `tts`.
+    Message { text: String, tts: bool },
+    /// Changes this account's nickname in the server.
+    Nick(String),
 }
 
 /// A value an option may take, from its choices, the app's autocomplete,
@@ -554,6 +571,8 @@ impl Application {
         }
         if rows.is_empty() {
             "No commands match".into()
+        } else if rows.iter().all(|row| row.built_in) {
+            "BUILT-IN".into()
         } else {
             "COMMANDS".into()
         }
@@ -572,12 +591,25 @@ impl Application {
                     icon: suggestion.picture,
                     name: suggestion.name,
                     description: suggestion.detail,
+                    built_in: false,
                 })
                 .collect();
         }
         let (Some(room), Some(query)) = (state.selected.as_deref(), state.slash_query()) else {
             return vec![];
         };
+        // Discord's built-in commands after the apps', as its "Built-In"
+        // section.
+        let built_in = self
+            .built_ins_fitting(room, query)
+            .into_iter()
+            .map(|command| CommandRow {
+                app: String::new(),
+                icon: None,
+                name: command.name().to_owned(),
+                description: command.description().to_owned(),
+                built_in: true,
+            });
         self.slash_commands(room, query)
             .into_iter()
             .map(|command| CommandRow {
@@ -585,8 +617,126 @@ impl Application {
                 icon: command.app_icon,
                 name: command.name,
                 description: command.description,
+                built_in: false,
+            })
+            .chain(built_in)
+            .collect()
+    }
+
+    /// The built-in commands `room` offers, in Discord's order: `/nick` in
+    /// a server's channel alone, `/tts` where this account may send
+    /// text-to-speech messages; none outside Discord.
+    fn built_ins_in(&self, room: &str) -> Vec<BuiltIn> {
+        if Network::of(room) != Network::Discord {
+            return vec![];
+        }
+        let in_server =
+            discord::parse_room(room).is_some_and(|(guild, _)| guild != discord::DM_GUILD);
+        crate::built_in::ALL
+            .into_iter()
+            .filter(|command| match command {
+                BuiltIn::Nick => in_server,
+                BuiltIn::Tts => !in_server || self.may_speak_aloud(room),
+                _ => true,
             })
             .collect()
+    }
+
+    /// The built-in commands `room` offers whose name fits `query`, as an
+    /// app's command's would, the closest first.
+    fn built_ins_fitting(&self, room: &str, query: &str) -> Vec<BuiltIn> {
+        #[cfg(feature = "discord")]
+        {
+            let query = query.trim().to_lowercase();
+            let mut found: Vec<(u8, BuiltIn)> = self
+                .built_ins_in(room)
+                .into_iter()
+                .filter_map(|command| {
+                    Some((commands::command_fit(&query, command.name())?, command))
+                })
+                .collect();
+            found.sort_by_key(|(fit, _)| *fit);
+            found.into_iter().map(|(_, command)| command).collect()
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = (room, query);
+            vec![]
+        }
+    }
+
+    /// Whether this account may send text-to-speech messages in a server's
+    /// `room`, as its roles and the channel's overwrites say.
+    fn may_speak_aloud(&self, room: &str) -> bool {
+        #[cfg(feature = "discord")]
+        {
+            use backcord_discord::ready::permission::SEND_TTS_MESSAGES;
+            self.command_place(room)
+                .is_some_and(|place| place.permissions & SEND_TTS_MESSAGES != 0)
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = room;
+            false
+        }
+    }
+
+    /// Enter on a built-in command written out in `room`'s composer, one it
+    /// offers there: the message it makes, and whether it goes read aloud,
+    /// or, for `/nick`, the nickname asked for, the draft let go. `None`
+    /// for any other text, which goes as it is.
+    pub(super) fn built_in_send(&self, room: &str, text: &str) -> Option<BuiltInSend> {
+        let (command, rest) = crate::built_in::asked(text)?;
+        if !self.built_ins_in(room).contains(&command) {
+            return None;
+        }
+        if command.needs_text() && rest.is_empty() {
+            return Some(BuiltInSend::Nothing);
+        }
+        Some(match command.message(rest) {
+            Some(message) => BuiltInSend::Message {
+                text: message,
+                tts: command == BuiltIn::Tts,
+            },
+            None => BuiltInSend::Nick(rest.to_owned()),
+        })
+    }
+
+    /// `/nick` in a server's `room`: this account's nickname there changes to
+    /// `nick`, or with none goes back to its name, where it may change it,
+    /// as Discord's client checks first; Discord's words say how it went.
+    pub(super) fn built_in_nick(&mut self, room: &str, nick: String) -> Vec<Effect> {
+        self.state.drafts.remove(room);
+        let mut effects = vec![
+            Effect::Backend(Command::Typing {
+                room: room.to_owned(),
+                typing: false,
+            }),
+            Effect::Backend(Command::SaveDraft {
+                room: room.to_owned(),
+                body: String::new(),
+            }),
+        ];
+        let may = self.may(room, Permission::ChangeNickname)
+            || self.may(room, Permission::ManageNicknames);
+        let (Some((guild, _)), Some(user), true) = (
+            discord::parse_room(room),
+            self.state.discord_user.clone(),
+            may,
+        ) else {
+            self.state.notice =
+                Some("You do not have the Change Nickname permission on this server.".into());
+            return effects;
+        };
+        self.state.notice = None;
+        effects.push(Effect::Backend(Command::Discord(
+            DiscordCommand::OwnNickname {
+                server: discord::server_id(guild),
+                user,
+                nick,
+            },
+        )));
+        effects
     }
 
     /// The selected room's draft changed: opens or follows the `/` picker,
@@ -601,6 +751,17 @@ impl Application {
             .is_some_and(|command| command.room == room)
         {
             return Some(self.edit_option(room, body));
+        }
+        // A built-in command picked keeps its text, the picker closed,
+        // while it starts with its name.
+        match self.state.slash.built_in.take() {
+            Some((at, command)) if at == room && crate::built_in::starts(body, command) => {
+                self.state.slash.built_in = Some((at, command));
+                self.state.slash.query = None;
+                self.state.slash.dismissed = false;
+                return None;
+            }
+            _ => {}
         }
         let writing = Network::of(room) == Network::Discord && !self.state.preview;
         let query = body.strip_prefix('/').filter(|_| writing);
@@ -623,6 +784,15 @@ impl Application {
                     effects.extend(self.set_draft(rest));
                 }
                 return Some(effects);
+            }
+            // A built-in command's whole name and a space, where no app's
+            // has it, is text that Enter makes the built-in's message.
+            if crate::built_in::asked(body)
+                .is_some_and(|(command, _)| self.built_ins_in(room).contains(&command))
+            {
+                self.state.slash.query = None;
+                self.state.slash.dismissed = false;
+                return None;
             }
             // A word for each of a command's, as Discord's fuzzy search
             // takes `/r a` for `/role add`, keeps the picker too.
@@ -742,10 +912,26 @@ impl Application {
         ) else {
             return vec![];
         };
-        let Some(picked) = self.slash_commands(&room, &query).into_iter().nth(index) else {
+        let mut commands = self.slash_commands(&room, &query);
+        if index >= commands.len() {
+            // A built-in command, after the apps': its name and a space
+            // go in the composer, its text from then on.
+            let Some(command) = self
+                .built_ins_fitting(&room, &query)
+                .into_iter()
+                .nth(index - commands.len())
+            else {
+                return vec![];
+            };
+            self.state.slash.built_in = Some((room.clone(), command));
+            self.state.slash.query = None;
+            self.state.slash.dismissed = false;
+            self.state
+                .drafts
+                .insert(room, format!("/{} ", command.name()));
             return vec![];
-        };
-        self.write_command(room, picked)
+        }
+        self.write_command(room, commands.swap_remove(index))
     }
 
     /// Starts writing `picked` in `room`'s composer, its options as pills.

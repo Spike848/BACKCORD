@@ -105,9 +105,32 @@ fn typing_a_slash_offers_commands_that_fit_the_channel() {
     // Slash commands only, a subcommand each on its own, in the index's order; the
     // DM-only command and the message command stay out.
     let names = |app: &Application| -> Vec<String> {
-        app.command_rows().into_iter().map(|row| row.name).collect()
+        app.command_rows()
+            .into_iter()
+            .filter(|row| !row.built_in)
+            .map(|row| row.name)
+            .collect()
     };
     assert_eq!(names(&app), ["ping", "echo", "config set", "config get"]);
+    // Discord's built-in commands follow, in its order.
+    let built_in: Vec<String> = app
+        .command_rows()
+        .into_iter()
+        .filter(|row| row.built_in)
+        .map(|row| row.name)
+        .collect();
+    assert_eq!(
+        built_in,
+        [
+            "shrug",
+            "tableflip",
+            "unflip",
+            "tts",
+            "me",
+            "spoiler",
+            "nick"
+        ]
+    );
     let first = &app.command_rows()[0];
     assert_eq!(first.app, "Status Bot");
     assert!(
@@ -183,7 +206,11 @@ fn the_commands_used_lately_come_first() {
         index: Ok(command_index()),
     });
     let names = |app: &Application| -> Vec<String> {
-        app.command_rows().into_iter().map(|row| row.name).collect()
+        app.command_rows()
+            .into_iter()
+            .filter(|row| !row.built_in)
+            .map(|row| row.name)
+            .collect()
     };
     let now = crate::clock::now_ms();
     let uses = |total, recent: Vec<u64>| chat::PlaceUses { total, recent };
@@ -442,4 +469,118 @@ fn a_user_option_takes_a_pasted_mention_and_asks_discord_for_names() {
         })
         .expect("it runs");
     assert_eq!(run.options[0]["value"], "140000000000000099");
+}
+
+/// What a send gives the backend, among its effects.
+#[cfg(feature = "discord")]
+fn sent(effects: Vec<Effect>) -> Option<(String, chat::SendOptions)> {
+    effects.into_iter().find_map(|effect| match effect {
+        Effect::Backend(Command::Send { body, options, .. }) => Some((body, options)),
+        _ => None,
+    })
+}
+
+/// Discord's built-in commands: the picker lists them after the apps',
+/// and Enter sends what Discord's client sends for each, or changes the
+/// nickname.
+#[test]
+#[cfg(feature = "discord")]
+fn built_in_commands_send_what_discord_sends() {
+    let (mut app, room) = in_discord_channel();
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room,
+        index: Ok(command_index()),
+    });
+    app.dispatch(Action::SetDraft("/shr".into()));
+    let rows = app.command_rows();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].built_in);
+    assert_eq!(rows[0].name, "shrug");
+    assert_eq!(rows[0].description, r"Appends ¯\_(ツ)_/¯ to your message.");
+    assert_eq!(app.command_heading(&rows), "BUILT-IN");
+    // Picking one writes its name, the picker closed.
+    app.dispatch(Action::PickCommand(0));
+    assert_eq!(app.state.draft(), "/shrug ");
+    assert!(app.state.slash_query().is_none());
+    assert!(app.state.command_draft().is_none());
+    let send = |app: &mut Application, text: &str| {
+        app.dispatch(Action::SetDraft(text.into()));
+        let sent = sent(app.dispatch(Action::Send));
+        if let Some((body, _)) = &sent {
+            app.apply(Event::SendResult {
+                room: "discord:10:21".into(),
+                body: body.clone(),
+                result: Ok(()),
+            });
+        }
+        sent
+    };
+    let (body, options) = send(&mut app, "/shrug fine").expect("it sends");
+    assert_eq!(body, r"fine ¯\\_(ツ)_/¯");
+    assert!(!options.tts);
+    assert_eq!(send(&mut app, "/tableflip").unwrap().0, "(╯°□°)╯︵ ┻━┻");
+    assert_eq!(
+        send(&mut app, "/unflip calm").unwrap().0,
+        "calm ┬─┬ノ( º _ ºノ)"
+    );
+    assert_eq!(send(&mut app, "/me waves").unwrap().0, "_waves_");
+    assert_eq!(send(&mut app, "/spoiler it ends").unwrap().0, "||it ends||");
+    let (body, options) = send(&mut app, "/tts hello").unwrap();
+    assert_eq!((body.as_str(), options.tts), ("hello", true));
+    // One that needs a message sends nothing without it.
+    assert!(send(&mut app, "/me").is_none());
+    assert_eq!(app.state.draft(), "/me");
+    // /nick changes this account's nickname in the server.
+    app.dispatch(Action::SetDraft("/nick Ally".into()));
+    let effects = app.dispatch(Action::Send);
+    assert!(effects.iter().any(|effect| matches!(effect,
+        Effect::Backend(Command::Discord(DiscordCommand::OwnNickname { server, user, nick }))
+            if server == "discord:10" && user == "1" && nick == "Ally")));
+    assert_eq!(app.state.draft(), "");
+}
+
+/// An app's command of the same name is the app's when typed, as in
+/// Discord's client, and the built-in's when picked from its section.
+#[test]
+#[cfg(feature = "discord")]
+fn an_apps_command_of_a_built_in_name_comes_first() {
+    let (mut app, room) = in_discord_channel();
+    let index = serde_json::json!({
+        "version": "1",
+        "applications": [{"id": "500", "name": "Status Bot", "flags": "0"}],
+        "application_commands": [
+            {"id": "506", "application_id": "500", "version": "1", "type": 1,
+             "name": "shrug", "description": "Shrugs back", "default_member_permissions": null,
+             "options": [{"type": 3, "name": "text", "description": "What"}]}
+        ]
+    });
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room,
+        index: Ok(Arc::new(crate::chat::CommandIndex::parse(&index, false))),
+    });
+    app.dispatch(Action::SetDraft("/shrug ".into()));
+    assert_eq!(
+        app.state
+            .command_draft()
+            .map(|command| command.name.as_str()),
+        Some("shrug")
+    );
+    app.dispatch(Action::CloseCommand(false));
+    app.dispatch(Action::SetDraft("/shr".into()));
+    let rows: Vec<(String, bool)> = app
+        .command_rows()
+        .into_iter()
+        .map(|row| (row.name, row.built_in))
+        .collect();
+    assert_eq!(rows, [("shrug".into(), false), ("shrug".into(), true)]);
+    assert_eq!(app.command_heading(&app.command_rows()), "COMMANDS");
+    app.dispatch(Action::PickCommand(1));
+    app.dispatch(Action::SetDraft("/shrug hi".into()));
+    assert!(app.state.command_draft().is_none());
+    assert_eq!(
+        sent(app.dispatch(Action::Send)).unwrap().0,
+        r"hi ¯\\_(ツ)_/¯"
+    );
 }

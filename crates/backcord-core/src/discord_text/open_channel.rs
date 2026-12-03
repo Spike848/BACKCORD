@@ -891,6 +891,7 @@ impl OpenChannel {
                     reply: reply.as_deref(),
                     ping_reply: !options.quiet_reply,
                     silent: options.silent,
+                    tts: options.tts,
                     progress: progress.as_ref(),
                 };
                 // Only a voice message gives up its file to the recording: the

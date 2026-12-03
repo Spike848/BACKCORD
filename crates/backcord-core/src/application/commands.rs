@@ -423,7 +423,10 @@ impl Application {
     /// in a server's age-restricted channel or in an age-restricted server,
     /// and in DMs when its settings offer them.
     #[cfg(feature = "discord")]
-    fn command_place<'a>(&'a self, room: &'a str) -> Option<backcord_discord::commands::Place<'a>> {
+    pub(super) fn command_place<'a>(
+        &'a self,
+        room: &'a str,
+    ) -> Option<backcord_discord::commands::Place<'a>> {
         use backcord_discord::commands::Place;
         let (guild, channel) = discord::parse_room(room)?;
         let account = self.discord.as_ref()?.account.as_ref();
@@ -485,7 +488,7 @@ fn is_discord_room(room: &str) -> bool {
 /// finds `role add` (2), or, from three letters on, the letters in order
 /// with some skipped, from a word's start (3). None when it doesn't fit.
 #[cfg(feature = "discord")]
-fn command_fit(query: &str, name: &str) -> Option<u8> {
+pub(super) fn command_fit(query: &str, name: &str) -> Option<u8> {
     let name = name.to_lowercase();
     if query.is_empty() || name.starts_with(query) {
         return Some(0);

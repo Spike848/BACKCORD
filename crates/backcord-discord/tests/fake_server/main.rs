@@ -353,6 +353,7 @@ fn sending<'a>(nonce: &'a str, reply: Option<&'a str>) -> backcord_discord::api:
         reply,
         ping_reply: true,
         silent: false,
+        tts: false,
         progress: None,
     }
 }
