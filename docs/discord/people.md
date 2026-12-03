@@ -449,6 +449,12 @@ threads](servers.md#a-channels-list-of-threads).
   An answer, a day or a history row searches at once. Up and Down light a
   row and wrap, Enter takes the lit one or searches, and a search closes
   the popout until the box is typed in again.
+- In a Discord channel, DM or group, the empty box's popout also offers
+  Jump to Date, BACKCORD's own (Discord's client has none), which the
+  conversation's menu offers too: the popout shows a calendar instead,
+  until a day is picked, the box is typed in or loses the keys, or Escape
+  goes back to the rows. A day shows the conversation from that day's
+  first message; see [jumping to a date](messages.md#jumping-to-a-date).
 - Discord's Filters dialog opens from the popout's "More filters" (dates,
   author type, and more) and "Add search filters" rows and from the
   results' "Filters" button, which counts the search's filters ("Filters

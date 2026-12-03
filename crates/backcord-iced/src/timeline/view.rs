@@ -1,6 +1,7 @@
 //! The timeline drawn: its rows over their tints, the dividers, the
 //! history's edge and Discord's welcome, the conversation's start, and
-//! the bars that jump to the first unread message and to the present.
+//! the bars that jump to the first unread message and to the present, and
+//! the date over the timeline while it scrolls.
 
 use crate::widgets::scroll_view;
 use std::sync::Arc;
@@ -116,13 +117,24 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     }
     // Discord's banner runs across the top, 7 px in from the left and 17
     // from the scrollbar's side.
-    if let Some(bar) = unread_bar(ctx) {
+    let unread = unread_bar(ctx);
+    let barred = unread.is_some();
+    if let Some(bar) = unread {
         let bar = crate::web_video::cover(bar);
         layers = layers.push(container(bar).width(Length::Fill).padding(Padding {
             left: 7.0,
             right: 17.0,
             ..Padding::ZERO
         }));
+    }
+    if let Some(pill) = date_pill(ctx) {
+        let top = if barred { UNREAD_BAR + 8.0 } else { 8.0 };
+        layers = layers.push(
+            container(crate::web_video::cover(pill))
+                .width(Length::Fill)
+                .padding(Padding::ZERO.top(top))
+                .align_x(Alignment::Center),
+        );
     }
     if ctx.state.detached {
         layers = layers.push(
@@ -883,6 +895,41 @@ pub(super) fn unread_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
 /// Discord's floating pill over the composer. Measured: 50 px tall in a 1 px
 /// border with a 16 px radius, its button 30 px tall with an 8 px radius;
 /// It's drawn in the theme's raised ground.
+/// While the view scrolls away from the end, and a moment after, the
+/// date of the message at its top, in a pill over the middle of the
+/// timeline's top (`timeline::scroll::date_pill`).
+fn date_pill<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    let timeline = &ctx.lanes.timeline;
+    if timeline.at_end || timeline.scrolled_at.is_none() || timeline.messages.is_empty() {
+        return None;
+    }
+    let top = timeline.view_top();
+    let index = timeline.tops[1..]
+        .partition_point(|end| *end <= top)
+        .min(timeline.messages.len() - 1);
+    let day = backcord_core::clock::day(timeline.messages[index].timestamp);
+    if day.is_empty() {
+        return None;
+    }
+    let theme = ctx.look.theme;
+    let (ground, edge) = (theme.raised, theme.edge);
+    let pill = container(
+        text(day)
+            .size(12)
+            .font(SEMIBOLD)
+            .color(theme.secondary)
+            .wrapping(text::Wrapping::None),
+    )
+    .padding([4, 12])
+    .style(move |_| container::Style {
+        background: Some(ground.into()),
+        border: crate::style::edge(edge, 12.0),
+        shadow: crate::style::pill_shadow(),
+        ..container::Style::default()
+    });
+    Some(pill.into())
+}
+
 pub(super) fn present_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (ground, edge, words) = (theme.raised, theme.edge, theme.secondary);

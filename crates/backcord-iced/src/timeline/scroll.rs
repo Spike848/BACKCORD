@@ -9,7 +9,7 @@ use iced::{
 
 use crate::app::{App, Message, key};
 
-use super::{Event, JUMP_LIT, TIMELINE};
+use super::{DATE_PILL, Event, JUMP_LIT, TIMELINE};
 
 /// Heights the timeline's rows found at their last layout, which the
 /// layout already made room for (`Rows::measured`): the rows keep them.
@@ -104,6 +104,43 @@ pub fn keep_reading(app: &mut App, reading: Option<(String, f32)>) -> Task<Messa
     }
     app.timeline.from_end = from_end;
     operation::scroll_by(TIMELINE, AbsoluteOffset { x: 0.0, y: by })
+}
+
+/// The view moved from `top`: away from the end, the date of the message
+/// at its top shows over it until it's been still a moment
+/// (`timeline::view::date_pill`). One timer at a time takes it away.
+pub fn date_pill(app: &mut App, top: f32) -> Task<Message> {
+    let timeline = &mut app.timeline;
+    if timeline.at_end {
+        timeline.scrolled_at = None;
+        return Task::none();
+    }
+    if (timeline.view_top() - top).abs() <= 1.0 {
+        return Task::none();
+    }
+    timeline.scrolled_at = Some(std::time::Instant::now());
+    if timeline.pill_due {
+        return Task::none();
+    }
+    timeline.pill_due = true;
+    crate::after(DATE_PILL, Message::Timeline(Event::PillFaded))
+}
+
+/// The date pill's timer came: it goes once the view's been still for
+/// [`DATE_PILL`], else it waits out the rest.
+pub fn pill_faded(app: &mut App) -> Task<Message> {
+    let timeline = &mut app.timeline;
+    timeline.pill_due = false;
+    let Some(at) = timeline.scrolled_at else {
+        return Task::none();
+    };
+    let left = DATE_PILL.saturating_sub(at.elapsed());
+    if left.is_zero() {
+        timeline.scrolled_at = None;
+        return Task::none();
+    }
+    timeline.pill_due = true;
+    crate::after(left, Message::Timeline(Event::PillFaded))
 }
 
 /// Goes to the newest message.

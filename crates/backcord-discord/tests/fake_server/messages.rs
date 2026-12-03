@@ -89,6 +89,15 @@ async fn reads_history_and_member_lists() {
         .unwrap();
     assert!(around_last.newest, "the newest message is the last");
     assert!(around_last.full, "and half a page is before it");
+    // Jump to Date asks around the first snowflake of a time, which no
+    // message has: Discord answers with those before it and from it on.
+    let at = (older[0].order() + 1).to_string();
+    let dated = discord
+        .history(&guild, &general, Span::Around(&at))
+        .await
+        .unwrap();
+    assert_eq!(&dated.messages[0].id, welcome, "the one before it");
+    assert!(dated.messages[1].order() > older[0].order());
     let newest = around.messages.last().unwrap().id.clone();
     let after = discord
         .history(&guild, &general, Span::After(&newest))

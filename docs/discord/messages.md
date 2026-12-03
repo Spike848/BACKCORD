@@ -1439,6 +1439,20 @@ below the screen, which load again; growing downwards it keeps its oldest,
 which are above the rows on screen and would move them if they went, until
 it joins the newest messages.
 
+### Jumping to a date
+
+Jump to Date, BACKCORD's own, from a conversation's menu or the search
+box's popout (see [search](people.md)), shows a calendar from 2015-05-15
+to today. A day picked shows the conversation's first message sent from
+that day's local midnight on, highlighted a moment as a jump's is, or its
+last one before it when nothing came after. When the messages loaded hold
+that moment it's among them; otherwise BACKCORD asks for
+`GET /channels/{id}/messages?around={snowflake}&limit=50` with the
+smallest snowflake of that midnight (`(ms - 1420070400000) << 22`), which
+Discord answers with the messages before and from it whether or not one
+has it, and the window of older messages shows as for a jump to a
+message. Matrix rooms don't offer it.
+
 ## Forwarding
 
 Forward, in a message's menu or with F on it, opens "Forward To", as

@@ -5,6 +5,9 @@
 //! then the people and channels the word under the caret may be, three of
 //! each; without any, the Filters. After a filter's key: that filter's
 //! answers, ten at most with the first lit, or for a date a calendar.
+//! In a conversation that has it, Jump to Date after the Filters, or the
+//! conversation's menu, shows a calendar whose day shows the conversation
+//! from that day's first message (`Action::JumpToDate`).
 //!
 //! Up and Down light a row and wrap, Enter takes the lit row or searches,
 //! a click takes one. A filter, or a person or channel for the word, goes
@@ -13,14 +16,14 @@
 use std::ops::Range;
 
 use backcord_core::{
-    application::AppState,
+    application::{Action, AppState},
     backcord_discord::search::{self, Filter},
     discord, mention,
 };
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, NaiveDate, TimeZone};
 use iced::{
     Alignment, Color, Element, Length, Padding, Task,
-    widget::{Space, button, column, container, mouse_area, rich_text, row, text},
+    widget::{Space, button, column, container, mouse_area, operation, rich_text, row, text},
 };
 
 use crate::{
@@ -51,6 +54,8 @@ pub enum Shown {
     Calendar {
         at: Range<usize>,
     },
+    /// Jump to Date's calendar.
+    Jump,
 }
 
 /// Rows under a heading; History's heading has the button that clears it.
@@ -88,6 +93,8 @@ pub enum Row {
     /// filters before the people and channels a word may be.
     MoreFilters,
     AddFilters,
+    /// Jump to Date, which shows its calendar.
+    JumpToDate,
 }
 
 /// How a person's or channel's row looks.
@@ -149,11 +156,25 @@ fn mode(text: &str, caret: usize, query: &search::Query) -> Mode {
 pub fn shown(searching: &Searching, state: &AppState, history: &[String]) -> Option<Shown> {
     let text = searching.text.as_str();
     let place = state.search_place()?;
+    let jumps = state
+        .selected
+        .as_deref()
+        .is_some_and(|room| state.may_jump_to_date(room));
+    if searching.jumping && jumps {
+        return Some(Shown::Jump);
+    }
     let server = discord::parse_server(&place).map(str::to_owned);
     let query = crate::search::parse(text, state);
     let groups = match mode(text, searching.caret, &query) {
         Mode::Empty => {
             let mut groups = vec![filters(server.is_some())];
+            if jumps {
+                groups.push(Group {
+                    heading: None,
+                    clears: false,
+                    rows: vec![Row::JumpToDate],
+                });
+            }
             if !history.is_empty() {
                 groups.push(Group {
                     heading: Some(backcord_iced_kit::i18n::tr("History")),
@@ -434,7 +455,7 @@ pub(crate) fn channels(
 fn rows(shown: &Shown) -> Vec<&Row> {
     match shown {
         Shown::Rows(groups) => groups.iter().flat_map(|group| &group.rows).collect(),
-        Shown::Calendar { .. } => Vec::new(),
+        Shown::Calendar { .. } | Shown::Jump => Vec::new(),
     }
 }
 
@@ -447,7 +468,7 @@ pub fn first_lit(shown: Option<&Shown>) -> Option<usize> {
             .and_then(|group| group.rows.first())
             .is_some_and(|row| matches!(row, Row::Answer { .. }))
             .then_some(0),
-        Shown::Calendar { .. } => None,
+        Shown::Calendar { .. } | Shown::Jump => None,
     }
 }
 
@@ -570,12 +591,18 @@ pub fn event(app: &mut App, event: PopoutEvent) -> Task<Message> {
                         crate::search_filters::FiltersEvent::Open,
                     );
                 }
+                Row::JumpToDate => {
+                    app.searching.jumping = true;
+                    app.searching.month = None;
+                    (None, false)
+                }
             }
         }
         PopoutEvent::Day(day) => {
-            let Some(Shown::Calendar { at }) = shown(&app.searching, state, history(app, state))
-            else {
-                return Task::none();
+            let at = match shown(&app.searching, state, history(app, state)) {
+                Some(Shown::Calendar { at }) => at,
+                Some(Shown::Jump) => return jump_to(app, day),
+                _ => return Task::none(),
             };
             let put = format!("{} {} ", &text[..at.start], day.format("%Y-%m-%d"));
             (Some((put, text[at.end..].trim_start().to_owned())), true)
@@ -612,6 +639,48 @@ pub fn event(app: &mut App, event: PopoutEvent) -> Task<Message> {
         cx.touch();
         Task::none()
     }
+}
+
+/// Jump to Date's day picked: the conversation shows from its first
+/// message that day, and the keys go back to the composer.
+fn jump_to(app: &mut App, day: NaiveDate) -> Task<Message> {
+    app.searching.jumping = false;
+    app.searching.hidden = true;
+    let since = day
+        .and_hms_opt(0, 0, 0)
+        .and_then(|midnight| chrono::Local.from_local_datetime(&midnight).earliest())
+        .and_then(|start| u64::try_from(start.timestamp()).ok());
+    if let Some(since) = since {
+        app.client.dispatch(Action::JumpToDate(since));
+    }
+    Task::batch([app.sync(), crate::composer::refocus(app)])
+}
+
+/// The conversation's menu's Jump to Date: it opens, unless it's open, and
+/// the box takes the keys with the calendar under it.
+pub fn jump_to_date(app: &mut App, room: String) -> Task<Message> {
+    let state = app.client.state();
+    if state.selected.as_deref() != Some(room.as_str()) || !state.shows_text() {
+        let voice = state
+            .rooms
+            .iter()
+            .any(|known| known.id == room && known.voice);
+        app.client.dispatch(if voice {
+            Action::OpenChat(room.clone())
+        } else {
+            Action::Open(room.clone())
+        });
+    }
+    let sync = app.sync();
+    let state = app.client.state();
+    if state.selected.as_deref() != Some(room.as_str()) || !state.may_jump_to_date(&room) {
+        return sync;
+    }
+    app.searching.jumping = true;
+    app.searching.hidden = false;
+    app.searching.month = None;
+    app.searching.lit = None;
+    Task::batch([sync, operation::focus(crate::search::FIELD)])
 }
 
 fn this_month() -> (i32, u32) {
@@ -665,6 +734,25 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
             |day| Message::Search(Event::Popout(PopoutEvent::Day(day))),
             |by| Message::Search(Event::Popout(PopoutEvent::Month(by))),
         ),
+        Shown::Jump => column![
+            container(
+                text(backcord_iced_kit::i18n::tr("Jump to Date"))
+                    .size(12)
+                    .font(SEMIBOLD)
+                    .color(ctx.look.theme.secondary)
+            )
+            .height(24)
+            .align_y(Alignment::Center)
+            .padding(Padding::ZERO.left(8)),
+            calendar(
+                ctx,
+                searching.month.unwrap_or_else(this_month),
+                |day| Message::Search(Event::Popout(PopoutEvent::Day(day))),
+                |by| Message::Search(Event::Popout(PopoutEvent::Month(by))),
+            ),
+        ]
+        .spacing(4)
+        .into(),
     };
     let theme = ctx.look.theme;
     let (ground, edge) = (theme.raised, theme.edge);
@@ -788,6 +876,13 @@ fn row_view<'a>(ctx: Ctx<'a>, row: &Row, index: usize, lit: bool) -> Element<'a,
         .spacing(8)
         .align_y(Alignment::Center)
         .into(),
+        Row::JumpToDate => row![
+            ctx.look.glyph(Icon::Calendar, 14, theme.secondary),
+            label(backcord_iced_kit::i18n::tr("Jump to Date").to_owned()),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into(),
         Row::History(query) => row![
             ctx.look.glyph(Icon::Search, 14, theme.muted),
             crate::search::query_view(ctx, query, 14.0),
@@ -857,7 +952,7 @@ fn face_view<'a>(ctx: Ctx<'a>, face: &Face, key: Option<&'static str>) -> Elemen
 }
 
 /// A month's days, Sunday first, each from Discord's first day to today
-/// a button that searches; arrows to the months before and after.
+/// a button that searches, or jumps there; arrows to the months before and after.
 pub(crate) fn calendar<'a>(
     ctx: Ctx<'a>,
     (year, month): (i32, u32),

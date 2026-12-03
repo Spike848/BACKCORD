@@ -64,7 +64,10 @@ is held down over the composer. While the "New" divider is
 out of view a bar jumps to it, saying how many messages are new; a window
 of older messages has the bar back to the present, and its last row ends
 with "Newer messages" (loading, or failed with a retry); a reply's line
-jumps to the message it quotes and tints it a moment. Scrolling near the
+jumps to the message it quotes and tints it a moment. While the view
+scrolls away from the end, and 1.5 s after it stops, the date of the
+message at its top floats in a pill over the middle of the timeline's top
+(`timeline::scroll::date_pill`, one timer at a time). Scrolling near the
 top asks for earlier history, and near the end of a window of older
 messages for newer, until it reaches the present; after a failure, each
 waits for its retry.

@@ -70,6 +70,10 @@ pub struct Searching {
     pub(crate) hidden: bool,
     pub(crate) lit: Option<usize>,
     pub(crate) month: Option<(i32, u32)>,
+    /// The popout shows Jump to Date's calendar, from its row or the
+    /// conversation's menu, until a day is picked, the box is typed in or
+    /// lets go of the keys, or Escape.
+    pub(crate) jumping: bool,
     /// Where the box was last drawn, which the popout opens under.
     pub(crate) spot: std::cell::Cell<iced::Rectangle>,
     /// The search last kept in the history, and the name the member
@@ -155,6 +159,7 @@ impl Searching {
             Event::Field(field::Event::Send) => return self.update(Event::Search, cx),
             Event::Field(field::Event::Focus(focused)) => {
                 self.focused = focused;
+                self.jumping &= focused;
                 self.hidden = false;
                 self.refresh_lit(cx);
             }
@@ -163,6 +168,7 @@ impl Searching {
             Event::Text(text) => {
                 let cleared = text.is_empty() && !self.text.is_empty();
                 self.text = text;
+                self.jumping = false;
                 self.hidden = false;
                 self.refresh_lit(cx);
                 if cleared {
@@ -204,6 +210,13 @@ impl Searching {
             // As in Discord's box: Escape clears what's typed and keeps the
             // keys, and in an empty box lets go of them.
             Event::Escape => {
+                // Jump to Date's calendar goes back to the popout's rows.
+                if self.jumping {
+                    self.jumping = false;
+                    self.refresh_lit(cx);
+                    cx.touch();
+                    return Task::none();
+                }
                 if self.text.is_empty() {
                     return operation::focus(crate::app::NOBODY);
                 }
@@ -232,7 +245,10 @@ impl Searching {
         let state = cx.state();
         let shown = crate::search_popout::shown(self, state, &[]);
         self.lit = crate::search_popout::first_lit(shown.as_ref());
-        if !matches!(shown, Some(crate::search_popout::Shown::Calendar { .. })) {
+        if !matches!(
+            shown,
+            Some(crate::search_popout::Shown::Calendar { .. } | crate::search_popout::Shown::Jump)
+        ) {
             self.month = None;
         }
         let wanted = crate::search_popout::person_typed(self, state);

@@ -2379,6 +2379,11 @@ pub enum Action {
     /// Show the selected room's first unread message; see
     /// [`AppState::first_unread`].
     JumpToUnread,
+    /// Show the selected room's first message sent from this Unix time on
+    /// (a day's start), else its last before it: loaded, or with the
+    /// messages around the time's Discord snowflake loaded in its place, as
+    /// [`Action::Jump`] does; see [`AppState::may_jump_to_date`].
+    JumpToDate(u64),
     /// Whether the newest message of the selected room is in view, with the
     /// window in front and no jump settling; see [`AppState::reading`].
     Reading(bool),
@@ -3611,6 +3616,9 @@ struct Seeking {
     item: String,
     /// Bring it in view as the first unread message, without highlighting it.
     unread: bool,
+    /// Jump to Date: `item` stands for this Unix time, and the message
+    /// shown is the first from it on, else the last.
+    since: Option<u64>,
 }
 
 struct Shown {
@@ -4987,6 +4995,7 @@ impl Application {
                 Some(item) => self.jump(item, true),
                 None => vec![],
             },
+            Action::JumpToDate(since) => self.jump_to_date(since),
             Action::Reading(reading) => {
                 self.state.reading = reading;
                 self.read_latest()

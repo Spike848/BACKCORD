@@ -46,6 +46,8 @@ pub const TIMELINE: &str = "timeline";
 pub const ASK_EVERY: Duration = Duration::from_millis(50);
 /// How long a message jumped to stays tinted.
 const JUMP_LIT: Duration = Duration::from_secs(2);
+/// How long the date over the timeline stays after it last scrolled.
+const DATE_PILL: Duration = Duration::from_millis(1500);
 
 /// The timeline's Discord look: 15 px text on lines 1.3 times that, the
 /// author's line 20 px and 2 more under it, 40 px avatars in a 72 px
@@ -133,6 +135,10 @@ pub struct Timeline {
     pub jumped: Option<(String, u64)>,
     pub unread_jumped: u64,
     pub jump_lit: Option<String>,
+    /// When the view last scrolled away from the end, while the date
+    /// over it shows, and whether a timer to take it away is on its way.
+    pub scrolled_at: Option<std::time::Instant>,
+    pub pill_due: bool,
     /// The link a right press was on, and where the press was: the menu
     /// that press opens offers it.
     pub pressed_link: Option<(String, Point)>,
@@ -228,6 +234,8 @@ impl Timeline {
             jumped: None,
             unread_jumped: 0,
             jump_lit: None,
+            scrolled_at: None,
+            pill_due: false,
             pressed_link: None,
             marks_for: (None, None),
             edge_changed: false,
@@ -344,6 +352,9 @@ pub enum Event {
     MarkRead,
     JumpPresent,
     JumpFaded(String),
+    /// The date over the timeline may go: it does once it's still long
+    /// enough.
+    PillFaded,
     /// A spoiler's cover over a message's attachment was clicked: the
     /// message by its item, the attachment's index.
     Reveal(Arc<str>, usize),
@@ -405,7 +416,11 @@ pub enum Event {
 /// What each of the timeline's events does.
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
-        Event::Scrolled(viewport) => app.timeline_scrolled(viewport),
+        Event::Scrolled(viewport) => {
+            let top = app.timeline.view_top();
+            let scrolled = app.timeline_scrolled(viewport);
+            Task::batch([scrolled, scroll::date_pill(app, top)])
+        }
         Event::Measured(heights) => scroll::measured(app, heights),
         Event::Earlier => {
             app.client.dispatch(Action::Earlier);
@@ -436,6 +451,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             Task::none()
         }
+        Event::PillFaded => scroll::pill_faded(app),
         Event::Reveal(item, attachment) => reveal(app, &item, attachment),
         Event::Unfold(item) => unfold(app, &item),
         Event::ShowBlocked(item) => {

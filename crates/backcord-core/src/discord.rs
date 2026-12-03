@@ -975,6 +975,15 @@ fn read_item(last_read: u64) -> Option<String> {
     (last_read != 0).then(|| format!("d:{last_read}"))
 }
 
+/// The item a Discord message sent at this Unix time would have: the
+/// smallest snowflake of that time, which the messages around it load by.
+pub fn item_at(seconds: u64) -> String {
+    /// When Discord's snowflakes start: 2015 began, in Unix milliseconds.
+    const DISCORD_EPOCH: u64 = 1_420_070_400_000;
+    let order = seconds.saturating_mul(1000).saturating_sub(DISCORD_EPOCH) << 22;
+    format!("d:{order}")
+}
+
 /// Where a Discord message's item falls in its channel: its snowflake.
 pub fn item_order(item: &str) -> Option<u64> {
     item.strip_prefix("d:")?.parse().ok()
