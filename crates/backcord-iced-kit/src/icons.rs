@@ -345,6 +345,7 @@ impl Icon {
             Icon::EyeOff => discord!("eye-slash.svg"),
             Icon::Settings => discord!("settings.svg"),
             Icon::Chat => discord!("chat.svg"),
+            Icon::Flag => discord!("flag.svg"),
             Icon::ZoomIn => discord!("magnifying-glass-plus.svg"),
             Icon::ZoomOut => discord!("magnifying-glass-minus.svg"),
             Icon::Clips => discord!("clips.svg"),
