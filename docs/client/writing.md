@@ -289,6 +289,13 @@ up, in the window's language: "I rolled 2 D6 and got **9**!", "I rolled a
 D20 and got **4**!". An app's command of the same name, once its index
 came, is that app's instead. The `/` list doesn't offer it.
 
+### Translate before sending
+
+With a translation service chosen in Settings' Language and Translate
+before sending on, Enter shows the draft translated in a bar over the
+composer first, and Enter again sends the translation; see [Translating
+messages](timeline.md#translating-messages).
+
 ### Long messages
 
 Discord takes 2,000 characters in a message, 4,000 with Nitro (not Nitro

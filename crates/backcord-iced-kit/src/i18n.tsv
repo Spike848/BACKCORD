@@ -462,6 +462,40 @@ Language	Lingua
 SELECT A LANGUAGE	SELEZIONA UNA LINGUA
 Select a Language	Seleziona una lingua
 Choose the language you want BACKCORD to display.	Scegli la lingua in cui vuoi visualizzare BACKCORD.
+Translate Messages	Traduci messaggi
+TRANSLATE MESSAGES	TRADUCI MESSAGGI
+Translate, in a message's menu, sends the message's text to the service you choose here, and Translate before sending sends what you write. Nothing is sent anywhere until you choose a service; its own terms and privacy policy apply.	Traduci, nel menu di un messaggio, invia il testo del messaggio al servizio che scegli qui, e Traduci prima di inviare invia quello che scrivi. Non viene inviato niente da nessuna parte finché non scegli un servizio; valgono i suoi termini e la sua informativa sulla privacy.
+SERVER ADDRESS	INDIRIZZO DEL SERVER
+Your own LibreTranslate server, or a public one.	Il tuo server LibreTranslate, o uno pubblico.
+API KEY	CHIAVE API
+Only if the server asks for one	Solo se il server la chiede
+The key goes only to this server.	La chiave va solo a questo server.
+Your DeepL API key, from your DeepL account. A DeepL API Free key ends in :fx.	La tua chiave API di DeepL, dal tuo account DeepL. Una chiave DeepL API Free finisce con :fx.
+A Google Cloud API key with the Cloud Translation API turned on.	Una chiave API di Google Cloud con la Cloud Translation API attivata.
+Write your API key to translate.	Scrivi la tua chiave API per tradurre.
+Same as BACKCORD	Come BACKCORD
+TRANSLATE INTO	TRADUCI IN
+Translate before sending	Traduci prima di inviare
+Enter shows what you wrote translated over the composer, to check; Enter again sends the translation.	Invio mostra quello che hai scritto tradotto sopra la casella di testo, per controllarlo; un altro Invio invia la traduzione.
+TRANSLATE WHAT I WRITE INTO	TRADUCI QUELLO CHE SCRIVO IN
+Translate	Traduci
+Revert Translation	Mostra originale
+Translating...	Traduzione in corso...
+Translated	Tradotto
+Translated from {}	Tradotto da: {}
+Translated into {}. Enter sends the translation.	Tradotto in: {}. Invio invia la traduzione.
+Send translation	Invia traduzione
+Send original	Invia originale
+Cancel translation	Annulla traduzione
+LibreTranslate's address must start with http:// or https://.	L'indirizzo di LibreTranslate deve iniziare con http:// o https://.
+Couldn't reach the translation service.	Impossibile raggiungere il servizio di traduzione.
+The translation service didn't answer in time.	Il servizio di traduzione non ha risposto in tempo.
+The translation service refused the API key. Check it in Settings, Language.	Il servizio di traduzione ha rifiutato la chiave API. Controllala in Impostazioni, Lingua.
+The translation service's quota is used up.	La quota del servizio di traduzione è esaurita.
+Too many translations at once. Try again in a moment.	Troppe traduzioni insieme. Riprova tra un momento.
+The translation service answered with error {}.	Il servizio di traduzione ha risposto con l'errore {}.
+The translation service answered: {}	Il servizio di traduzione ha risposto: {}
+The translation service's answer couldn't be read.	Impossibile leggere la risposta del servizio di traduzione.
 Keyframes viewers asked for:	Keyframe richiesti dagli spettatori:
 Kick	Espelli
 LINKS	LINK

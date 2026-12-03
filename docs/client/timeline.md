@@ -328,7 +328,9 @@ again, which hides it from then on (`layout.json`'s
   Reactions, the hover bar, the menu and the `+` key offer no new one.
 - A message's menu, on a right click or More: the
   four reactions used most, Add reaction, View Reactions, Edit, Reply,
-  Forward, Copy text, Copy selection, End Poll Now (asked about in the poll's card), Pin or
+  Forward, Copy text, Translate or Revert Translation (with a service
+  chosen, see [Translating messages](#translating-messages)), Copy
+  selection, End Poll Now (asked about in the poll's card), Pin or
   Unpin, Mark Unread, Copy Message Link, for a moderator Remove
   Reactions (a submenu of its reactions) and Remove All Reactions, Delete
   and Copy Message ID. Removing reactions, and the X at the top right of
@@ -408,3 +410,45 @@ an app's authorization, a gift and
 an event their dialogs (see [dialogs](dialogs.md)), a server, channel or
 message goes
 there, and a person's opens their card.
+
+## Translating messages
+
+Settings' Language chooses a translation service under Translate
+Messages (`settings/pages/language.rs`): None, the default,
+LibreTranslate (a server's address, `http://` or `https://`, and its API
+key when it asks for one), DeepL (the person's own API key: one ending in
+`:fx` goes to DeepL API Free's `api-free.deepl.com`, any other to
+`api.deepl.com`) or Google Translate (a Google Cloud API key with the
+Cloud Translation API on). Only these official APIs are used, each with
+what the person gives; with None, or without the address or key a service
+needs, nothing is offered and nothing is sent anywhere. The page says that
+the text goes to the service chosen. The keys are kept in `layout.json`
+(`libretranslate_url`, `libretranslate_key`, `deepl_key`,
+`google_translate_key`, beside `translator`), shown masked, and never
+written to the log: a request (`backcord_discord::translate`) carries the
+key in a header (DeepL's `Authorization: DeepL-Auth-Key`, Google's
+`X-goog-api-key`) or in LibreTranslate's body, never in its address, and a
+service's error message has the key taken out before it shows. Requests go
+through Security's proxy and encrypted DNS, except to a LibreTranslate on
+this computer (`localhost`, a loopback address).
+
+With a service, a message's menu offers Translate (Discord's word) on a
+message with text. Its text goes to the service, the language it's in left
+for the service to find, into Translate Into's language (the interface's
+unless chosen; `translate::LANGUAGES` lists sixteen). "Translating..."
+shows under the text until the answer comes, then the translation, as plain
+text, with "Translated from" the language found and Revert Translation,
+which the menu offers too and which takes it away. Translations are the
+window's own (`Timeline::translations`, by message) while BACKCORD runs. A
+failure says why under the message, with Dismiss: a key refused (DeepL's
+403, Google's "API key not valid"), a quota used up (DeepL's 456), too many
+requests (429), no answer, or what the service said.
+
+With Translate before sending on, Enter in the channel's composer (not a
+command or a dice roll) first sends the draft to the service, into its own
+language (English unless chosen), and a bar over the composer shows
+"Translating...", then the translation with Send translation and Send
+original, or why it failed with Send original; the X cancels it. Enter
+again, or Send translation, sends the translation in place of the draft;
+Send original sends what was written. A draft changed meanwhile is
+translated again on the next Enter.

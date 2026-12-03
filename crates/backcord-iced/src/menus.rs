@@ -197,6 +197,8 @@ pub enum MenuAct {
     ForwardSelection,
     CopyText,
     CopySelection,
+    /// Translate, or Revert Translation (`translate.rs`).
+    Translate,
     EndPoll,
     /// An announcement channel's message, published to its followers.
     Publish,
@@ -571,6 +573,19 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             MenuAct::CopyText,
             backcord_iced_kit::i18n::tr("Copy text"),
             Icon::Copy,
+        ));
+    }
+    // With a translation service chosen in Settings' Language.
+    if !message.body.trim().is_empty() && crate::translate::service(&app.layout.prefs).is_some() {
+        let translated = app.timeline.translations.get(&message.item).is_some();
+        rows.push(row(
+            MenuAct::Translate,
+            if translated {
+                backcord_iced_kit::i18n::tr("Revert Translation")
+            } else {
+                backcord_iced_kit::i18n::tr("Translate")
+            },
+            Icon::Globe,
         ));
     }
     if crate::timeline::selection::copied_selection(app).is_some() {
@@ -1106,6 +1121,10 @@ pub fn act(
                 .unwrap_or_default();
             Task::batch([iced::clipboard::write(body), focus])
         }
+        MenuAct::Translate => Task::batch([
+            crate::translate::update(app, crate::translate::Event::Toggle(item)),
+            focus,
+        ]),
         MenuAct::CopySelection => match crate::timeline::selection::copied_selection(app) {
             Some(copied) => Task::batch([iced::clipboard::write(copied), focus]),
             None => focus,

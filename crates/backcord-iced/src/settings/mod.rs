@@ -38,6 +38,9 @@ pub(crate) use pages::Pref;
 pub use pages::PrivacyEvent;
 #[cfg(test)]
 pub use pages::SecurityEvent;
+/// What the tests change Translate Messages with.
+#[cfg(test)]
+pub(crate) use pages::Translation;
 pub use pages::message_size;
 pub use pages::{
     app_pictures, auto_bump, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
@@ -244,7 +247,7 @@ impl Section {
                 "Request all of my data",
             ],
             Section::ActivityPrivacy => &["Activity joining", "Allow friends to join my game"],
-            Section::Language => &["Select a Language"],
+            Section::Language => &["Select a Language", "Translate Messages"],
             Section::Clips => &["Enable Clipping", "Clips Gallery", "Clipping Keybind"],
             Section::Overlay => &["Enable Overlay", "Overlay"],
             Section::ServerBoost => &["Transfer Boost", "Active Boosts"],
@@ -329,6 +332,10 @@ pub enum Drop {
     Camera,
     Entrance,
     Start,
+    /// Language's languages to translate into: messages, and what's
+    /// written.
+    TranslateTo,
+    TranslateSentTo,
     /// A keybind's action, by its row.
     Keybind(usize),
 }

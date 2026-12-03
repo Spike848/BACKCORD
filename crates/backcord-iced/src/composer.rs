@@ -70,6 +70,9 @@ pub struct Composer {
     pub slow_until: Vec<(String, std::time::Instant)>,
     /// The fields' spellcheck.
     pub spelling: crate::spelling::Spelling,
+    /// The draft translated before it's sent, with Translate before
+    /// sending on (`translate.rs`).
+    pub translation: Option<crate::translate::Outgoing>,
 }
 
 impl Composer {
@@ -825,7 +828,7 @@ pub fn dice_message(roll: backcord_core::dice::Roll) -> String {
 
 /// Enter: the draft sent. The core empties the draft once the message is
 /// sent; `sync` follows it.
-fn send(app: &mut App) -> Task<Message> {
+pub(crate) fn send(app: &mut App) -> Task<Message> {
     if app.client.state().selected.is_none() {
         return Task::none();
     }
@@ -844,6 +847,9 @@ fn send(app: &mut App) -> Task<Message> {
             .is_some_and(|room| room.network == Network::Discord);
         if discord && let Some((count, sides)) = backcord_core::dice::asked(&text) {
             text = dice_message(backcord_core::dice::roll(count, sides));
+        } else if let Some(waits) = crate::translate::held(app, &mut text) {
+            // Translate before sending: its translation shows first.
+            return waits;
         }
         app.client.dispatch(Action::SetDraft(text));
         // Past Discord's limit without Split Long Messages: Discord's
@@ -1154,6 +1160,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         }
         if let Some(reply) = reply_bar_info(ctx.state.compose()) {
             compose = compose.push(reply_bar(ctx, reply));
+        }
+        if let Some(translation) = crate::translate::bar(ctx) {
+            compose = compose.push(translation);
         }
         // A moderator writes in a locked thread under Discord's notice; the
         // rest see it in the locked bar.
