@@ -490,7 +490,7 @@ fn theatre_button(app: &App) -> Element<'_, Message> {
         )
     };
     controls::round_button(
-        app.look().glyph(icon, ROUND_GLYPH, theme.text),
+        crate::pictures::neon_look(app).glyph(icon, ROUND_GLYPH, theme.text),
         label,
         theme.raised,
         theme,
@@ -976,7 +976,15 @@ fn stage_tile(
                 // Their name in their display name style's font, then what
                 // they're playing in a pill of its own, as Phoenix's.
                 let (name, font) = tile_name(app, person);
-                let chip = tile::chip(app.look(), marks, name, font, live, note);
+                // Its marks in Neon icons and text's glow.
+                let chip = tile::chip(
+                    crate::pictures::neon_look(app),
+                    marks,
+                    name,
+                    font,
+                    live,
+                    note,
+                );
                 tile = tile.chip(match playing(app, person) {
                     Some(game) => row![chip, game]
                         .spacing(8)
@@ -1008,6 +1016,8 @@ fn stage_tile(
     // A watched stream: its quality and LIVE at the top; on the large
     // tile, and on another while the pointer is on it, its sound and its
     // menu at the bottom, as Discord's.
+    // In Neon icons and text's glow, as the call's bar.
+    let glass = crate::pictures::neon_look(app);
     let mut corner_buttons = Vec::new();
     if let Some(user) = &stop_user {
         // A narrow tile keeps LIVE and its viewers, not the quality, so
@@ -1023,7 +1033,7 @@ fn stage_tile(
                 .map_or(user.as_str(), |person| person.person.as_str());
             let muted = backcord_core::volume::stream_muted(key);
             corner_buttons.push(tile::glass_button(
-                app.look(),
+                glass,
                 if muted { Icon::VolumeOff } else { Icon::Volume },
                 if muted {
                     backcord_iced_kit::i18n::tr("Unmute")
@@ -1033,7 +1043,7 @@ fn stage_tile(
                 Message::Call(Event::MuteStream(user.clone())),
             ));
             corner_buttons.push(tile::glass_button(
-                app.look(),
+                glass,
                 Icon::Ellipsis,
                 backcord_iced_kit::i18n::tr("More Options"),
                 Message::Call(Event::StreamMenu(user.clone())),
@@ -1047,7 +1057,7 @@ fn stage_tile(
         && let (Slot::Person(index), Some(room)) = (slot, voice.room.clone())
     {
         corner_buttons.push(tile::more_button(
-            app.look(),
+            glass,
             backcord_iced_kit::i18n::tr("More Options"),
             Message::Call(Event::PersonMore(
                 room,
@@ -1065,7 +1075,7 @@ fn stage_tile(
             (Icon::Maximize, backcord_iced_kit::i18n::tr("Full screen"))
         };
         corner_buttons.push(tile::glass_button(
-            app.look(),
+            glass,
             icon,
             label,
             Message::Call(Event::Full(!full)),

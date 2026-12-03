@@ -361,8 +361,18 @@ the dock and the account's row (noise suppression, leave, the dock's
 buttons, the microphone, the headphones and their menus' arrows,
 Settings), inside the flaming buttons or not; in the call's bar, every
 button's icon, and the red hang-up (and Stop Watching) buttons in a red
-glow round them. Each glow takes the colour of what glows: white gives
-a faint white halo, red a red one, green a green one.
+glow round them, and the full screen call button beside it; in the
+call's view, its header's buttons (the chat, Stream Proof's eye, the
+export, the call's signal, the members and their count beside them), and
+the buttons over its tiles and streams (a stream's sound, More Options,
+full screen) and the muted and deafened marks on its tiles (red ones
+red); in the channel list, the speaker of the voice channel this
+account is in, and only that one: another voice channel's speaker, or
+any once the call has ended, has none; the invite and chat buttons a
+channel's row shows under the pointer, and the muted and deafened marks
+beside the people listed under any voice channel (those a server's
+moderator set, red). Each glow takes the colour of what
+glows: white gives a faint white halo, red a red one, green a green one.
 
 An icon's glow is its own shape blurred soft (three box blurs, near a
 Gaussian's) in its colour, a little stronger with the intensity, on a
@@ -375,10 +385,14 @@ px of the ground round it. The status's glow is faint copies of its
 text a px and two round it, in its colour (`Elide::glow`); the red
 buttons' is a shadow of their ground's red. Nothing of it asks for a
 frame: it's drawn with what it glows round, as still as it is. The
-card's views take it from `pictures::lit`, which sets the look's
-`neon` (`Look::neon`, with which `Look::glyph` and `lively` draw
-the halo), and the bar from `pictures::neon`; the rest of the window's
-icons have none.
+card's views and the call view's header take it from `pictures::lit`,
+which sets the look's `neon` (`Look::neon`, with which `Look::glyph`
+and `lively` draw the halo), the call's bar, its tiles' buttons and its
+full screen button from `pictures::neon_look`, and the channel list's
+row sets it for the joined voice channel's speaker alone (and for its
+hover buttons, and the listed people's marks); the header's
+member count glows as the status does (`Elide::glow`), and the header's
+search none. The rest of the window's icons have none.
 
 ## Discord Phoenix's icons and text
 

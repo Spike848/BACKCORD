@@ -1012,7 +1012,15 @@ impl<'a> super::View<'a> {
             } else {
                 theme.channel_read
             };
-            face = face.push(self.cx.look.glyph(room.icon, 20, faded(icon_ink, opacity)));
+            // Only that channel's in Neon icons and text's glow.
+            let look = if joined {
+                self.cx
+                    .look
+                    .neon(crate::pictures::neon(&self.cx.layout.prefs))
+            } else {
+                self.cx.look
+            };
+            face = face.push(look.glyph(room.icon, 20, faded(icon_ink, opacity)));
         }
         let name = elide(room.name.as_str()).size(16).font(MEDIUM).color(ink);
         face = face.push(column![name].width(Length::Fill));
@@ -1054,32 +1062,33 @@ impl<'a> super::View<'a> {
                     .color(theme.nav_read),
             );
         }
+        // The row's buttons in Neon icons and text's glow.
+        let neon = self
+            .cx
+            .look
+            .neon(crate::pictures::neon(&self.cx.layout.prefs));
         // Discord's invite button on a channel's row, under the pointer or
         // while it's selected, for one who may invite.
         if self.s.header.invite && !room.thread && (pointed || room.selected) {
             face = face.push(
-                self.cx
-                    .look
-                    .icon_button(
-                        Icon::UserPlus,
-                        backcord_iced_kit::i18n::tr("Create invite"),
-                        Message::Side(Event::InviteTo(room.id.clone())),
-                    )
-                    .size(CHAT_BUTTON, 16),
+                neon.icon_button(
+                    Icon::UserPlus,
+                    backcord_iced_kit::i18n::tr("Create invite"),
+                    Message::Side(Event::InviteTo(room.id.clone())),
+                )
+                .size(CHAT_BUTTON, 16),
             );
         }
         // A voice channel's chat opens without joining it, from a button
         // shown under the pointer or while it's selected, as in Discord.
         if room.chat && (pointed || room.selected) {
             face = face.push(
-                self.cx
-                    .look
-                    .icon_button(
-                        Icon::Forum,
-                        backcord_iced_kit::i18n::tr("Open chat"),
-                        Message::Side(Event::OpenChat(room.id.clone())),
-                    )
-                    .size(CHAT_BUTTON, 16),
+                neon.icon_button(
+                    Icon::Forum,
+                    backcord_iced_kit::i18n::tr("Open chat"),
+                    Message::Side(Event::OpenChat(room.id.clone())),
+                )
+                .size(CHAT_BUTTON, 16),
             );
         }
         let message = if room.voice {

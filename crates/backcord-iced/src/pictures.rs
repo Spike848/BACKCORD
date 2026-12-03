@@ -492,6 +492,13 @@ pub fn lit(ctx: crate::ctx::Ctx<'_>) -> crate::ctx::Ctx<'_> {
     }
 }
 
+/// The window's look with its icons in Neon icons and text's glow, as the
+/// call's view draws its bar, its tiles' buttons and its full screen
+/// button.
+pub fn neon_look(app: &App) -> crate::look::Look<'_> {
+    app.look().neon(neon(&app.layout.prefs))
+}
+
 /// Whether the flaming buttons' fire moves: in a loop for as long as the
 /// window is in front, even with nobody using it, unless Animate is Never
 /// (or Game Mode, which only holds a window that isn't in front).

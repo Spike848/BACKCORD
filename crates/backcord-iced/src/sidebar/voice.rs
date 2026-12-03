@@ -200,7 +200,11 @@ impl<'a> super::View<'a> {
             for (icon, ink, label) in person_marks(theme, person) {
                 face = face.push(
                     tooltip(
-                        self.cx.look.glyph(icon, 16, ink),
+                        // In Neon icons and text's glow, every channel's.
+                        self.cx
+                            .look
+                            .neon(crate::pictures::neon(&self.cx.layout.prefs))
+                            .glyph(icon, 16, ink),
                         controls::tip(theme, label),
                         tooltip::Position::Top,
                     )

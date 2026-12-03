@@ -359,6 +359,18 @@ fn header_icon_button<'a>(
 fn header_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
     let header = ctx.header;
     let theme = ctx.look.theme;
+    // A voice channel's call view (one with its chat, or the call this
+    // account is in): its buttons, its signal and its count in Neon icons
+    // and text's glow; the search keeps none.
+    let plain = ctx;
+    let state = ctx.state;
+    let call_view = header.voice_chat.is_some()
+        || (state.voice.room.is_some() && state.voice.room == state.selected);
+    let ctx = if call_view {
+        crate::pictures::lit(ctx)
+    } else {
+        ctx
+    };
     let shown = ctx.open.members;
     let members = if shown {
         backcord_iced_kit::i18n::tr("Hide member list")
@@ -535,9 +547,9 @@ fn header_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
     }
     if let Some(placeholder) = &header.search {
         buttons.push(crate::search::header_search(
-            ctx.searching,
+            plain.searching,
             placeholder,
-            ctx,
+            plain,
         ));
     }
     if !header.members_available && !header.profile_available && !header.members.is_empty() {
@@ -548,11 +560,7 @@ fn header_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
             .map_or_else(|| header.members.clone(), |count| count.to_string());
         let face = row![
             ctx.look.glyph(Icon::Users, 18, theme.muted),
-            text(shown)
-                .size(14)
-                .font(MEDIUM)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None)
+            count_text(ctx, shown, theme.muted)
         ]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -590,6 +598,22 @@ fn header_signal<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     ))
 }
 
+/// A count beside the members' icon, on one line, in the look's neon glow
+/// while it has one.
+fn count_text<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    count: impl Into<std::borrow::Cow<'a, str>>,
+    ink: iced::Color,
+) -> Element<'a, Message> {
+    crate::elide::elide(count)
+        .size(14)
+        .font(MEDIUM)
+        .color(ink)
+        .shrink()
+        .glow(f32::from(ctx.look.neon) / 100.0)
+        .into()
+}
+
 /// A group DM's member list toggle: its icon and count.
 fn members_toggle<'a>(
     ctx: crate::ctx::Ctx<'a>,
@@ -604,11 +628,7 @@ fn members_toggle<'a>(
     };
     let face = row![
         ctx.look.glyph(Icon::Users, GLYPH, ink),
-        text(ctx.header.members.as_str())
-            .size(14)
-            .font(MEDIUM)
-            .color(ink)
-            .wrapping(text::Wrapping::None)
+        count_text(ctx, ctx.header.members.as_str(), ink)
     ]
     .spacing(6)
     .align_y(Alignment::Center);

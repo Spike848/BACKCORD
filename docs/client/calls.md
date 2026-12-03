@@ -237,7 +237,8 @@ The call's views and what they do are in `call/`.
   its server (`Lounge / Friends`, underlined under the pointer), which
   shows the call, its tooltip how the call is secured and the call's
   time (with Themes' Neon icons and text, the status and every icon of
-  the card and of the call's control bar glow softly in their colours,
+  the card, of the call's control bar, header and tile buttons, and the
+  joined channel's speaker in the list glow softly in their colours,
   see [themes](../themes.md#neon-icons-and-text)); with Flaming buttons,
   Backy, the mascot (`call/backy.rs`, see
   [themes](../themes.md#flaming-buttons)); noise suppression's toggle, which turns back on the kind last

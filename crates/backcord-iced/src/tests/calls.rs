@@ -3793,3 +3793,111 @@ fn neon_icons_glow_round_the_cards_icons_and_leave_its_layout_be() {
     let _ = app.sync();
     assert_eq!(app.client.state().voice.muted, !muted);
 }
+
+/// Neon icons and text in the channel list and the call's view: only the
+/// voice channel this account is in has its speaker glow, never another
+/// channel's, nor any once it has left; the call view's header buttons
+/// glow, a text channel's don't; muted, this account's mark glows on its
+/// tile.
+#[test]
+fn neon_lights_only_the_voice_channel_this_account_is_in_and_the_call_views_header() {
+    let (mut app, _folder, room) = in_call();
+    app.shell.focused = false;
+    assert_eq!(
+        app.client.state().selected.as_deref(),
+        Some(room.as_str()),
+        "the call's view"
+    );
+    let text_room = app
+        .client
+        .state()
+        .scoped_rooms()
+        .find(|listed| !listed.voice && !listed.direct && listed.parent.is_none())
+        .map(|listed| listed.id.clone())
+        .expect("a text channel");
+    // The window, its scale, and the bounds of the text `label`.
+    let drawn = |app: &App, label: &str| {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let found = ui
+            .find(label)
+            .map(|found| found.bounds())
+            .unwrap_or_else(|_| panic!("{label:?}"));
+        let (wide, _, rgba) = super::drawn(&mut ui);
+        (
+            rgba,
+            wide as f32 / app.shell.frame.width,
+            wide as usize,
+            found,
+        )
+    };
+    let changed = |app: &mut App, label: &str| {
+        app.layout.prefs.neon_icons = Some(false);
+        let (plain, scale, wide, found) = drawn(app, label);
+        app.layout.prefs.neon_icons = Some(true);
+        let (lit, _, _, _) = drawn(app, label);
+        // The rows that changed, in the window's units, with the x they
+        // changed at.
+        let changes = plain
+            .chunks_exact(4)
+            .zip(lit.chunks_exact(4))
+            .enumerate()
+            .filter(|(_, (plain, lit))| plain != lit)
+            .map(|(at, _)| ((at % wide) as f32 / scale, (at / wide) as f32 / scale))
+            .collect::<Vec<_>>();
+        (changes, found)
+    };
+    // The channel list, above the account's card.
+    let list = |&(x, y): &(f32, f32)| (72.0..376.0).contains(&x) && y < 500.0;
+    let (changes, lounge) = changed(&mut app, "Lounge");
+    let in_list = changes.iter().filter(|at| list(at)).collect::<Vec<_>>();
+    assert!(
+        in_list.len() > 20,
+        "the lounge's speaker glows: {}",
+        in_list.len()
+    );
+    assert!(
+        in_list
+            .iter()
+            .all(|(_, y)| (lounge.y - 12.0..lounge.y + lounge.height + 12.0).contains(y)),
+        "and nothing else in the list"
+    );
+    // The call's view: its header's buttons glow.
+    assert!(
+        changes
+            .iter()
+            .filter(|&&(x, y)| x > 376.0 && y < 48.0)
+            .count()
+            > 20,
+        "the call view's header glows"
+    );
+    // Muted, the mark on its tile glows.
+    let _ = crate::call::update(&mut app, Event::Mute);
+    let _ = app.sync();
+    assert!(app.client.state().voice.muted);
+    let (changes, _) = changed(&mut app, "Lounge");
+    assert!(
+        changes
+            .iter()
+            .any(|&(x, y)| x > 376.0 && (100.0..600.0).contains(&y)),
+        "the muted mark on the tile glows"
+    );
+    let _ = crate::call::update(&mut app, Event::Mute);
+    let _ = app.sync();
+    // A text channel's header has none; the lounge's speaker still glows.
+    app.client.dispatch(Action::SelectRoom(text_room));
+    let _ = app.sync();
+    let (changes, _) = changed(&mut app, "Lounge");
+    assert!(changes.iter().any(list), "the lounge's speaker");
+    assert!(
+        changes.iter().all(|&(x, y)| !(x > 376.0 && y < 48.0)),
+        "no glow in a text channel's header"
+    );
+    // Out of the call, no channel glows.
+    app.client
+        .dispatch(Action::Voice(backcord_core::voice::Command::Leave));
+    let _ = app.sync();
+    assert!(!app.client.state().voice.active(), "left");
+    let (changes, _) = changed(&mut app, "Lounge");
+    assert!(!changes.iter().any(list), "no channel glows out of a call");
+}
