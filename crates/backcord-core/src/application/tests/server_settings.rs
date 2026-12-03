@@ -1207,3 +1207,39 @@ fn server_tag_shows_where_boosts_unlock_it_and_saves_the_tag_whole() {
     assert_eq!(page.original.packs, packs);
     assert!(!settings.changed());
 }
+
+#[test]
+fn official_messages_is_for_a_verified_server_and_saves_its_colour() {
+    use crate::application::SettingsPage;
+    let mut app = managing();
+    app.state.discord_online = true;
+    assert!(
+        !app.settings_sections("discord:10")
+            .contains(&SettingsSection::Official)
+    );
+    assert_eq!(app.official_color("discord:10"), Some(0x34_98_db));
+    change_server(&mut app, |server| server.verified = true);
+    assert!(
+        app.settings_sections("discord:10")
+            .contains(&SettingsSection::Official)
+    );
+    app.dispatch(Action::OpenServerSettings("discord:10".into()));
+    app.dispatch(Action::ServerSettingsSection(SettingsSection::Official));
+    app.apply(Event::ServerSettingsLoaded {
+        server: "discord:10".into(),
+        section: SettingsSection::Official,
+        result: Ok(ServerSettingsPage::Guild(Default::default())),
+    });
+    app.dispatch(Action::ChooseServerSetting(SettingsChoice::OfficialColor(
+        Some(0xe0_30_30),
+    )));
+    let change = saved(app.dispatch(Action::SaveServerSettings));
+    assert!(matches!(
+        change,
+        ServerSettingsChange::OfficialColor(Some(0xe0_30_30))
+    ));
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert!(
+        matches!(&settings.page, Some(SettingsPage::Official(page)) if page.shown() == 0xe0_30_30)
+    );
+}

@@ -1576,3 +1576,27 @@ fn command_permissions_open_from_an_app_and_list_who_may_use_its_commands() {
     escape(&mut app);
     assert!(!shows(&app, "Modify Command Permissions"));
 }
+
+#[test]
+fn official_messages_page_lists_for_a_verified_server_and_previews_its_colour() {
+    let (mut app, _folder) = discord_server(permission::MANAGE_GUILD, |server, _| {
+        server.verified = true;
+    });
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1200.0);
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Official Messages").expect("Official Messages");
+    });
+    load(
+        &mut app,
+        SettingsSection::Official,
+        ServerSettingsPage::Guild(Default::default()),
+    );
+    for words in [
+        "Official messages are announcements from your server's team, shown to members in a colour of your choice. People who can manage official messages mark a message from its menu.",
+        "This is how an official message of your server looks.",
+        "Default",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+}

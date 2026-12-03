@@ -181,6 +181,7 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
             Some(backcord_core::application::Compose::Reply { item, .. })
                 if item.as_str() == message.item.as_str()
         );
+    let official = crate::message::official_look(ctx, message);
     let picked = crate::timeline::picks::picked(ctx.lanes.timeline, &message.item);
     let ground = if picked {
         Some(Color {
@@ -199,6 +200,15 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
         Some(lifted(theme.reply_highlight, pointed, REPLY_TARGET_HOVER))
     } else if look.highlighted {
         Some(lifted(theme.mention_highlight, pointed, MENTIONED_HOVER))
+    } else if let Some((color, _, true)) = official {
+        Some(lifted(
+            Color {
+                a: 0.1,
+                ..crate::style::hex(color)
+            },
+            pointed,
+            2.0,
+        ))
     } else if pointed {
         Some(theme.row_hover)
     } else {
@@ -237,6 +247,8 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
         content = content.push(edged(solid(theme.reply_highlight), MENTION_EDGE));
     } else if look.highlighted {
         content = content.push(edged(solid(theme.mention_highlight), MENTION_EDGE));
+    } else if let Some((color, _, true)) = official {
+        content = content.push(edged(crate::style::hex(color), MENTION_EDGE));
     }
     if picked || ctx.lanes.keyed == Some(message.item.as_str()) {
         content = content.push(edged(theme.accent, KEYED_EDGE));

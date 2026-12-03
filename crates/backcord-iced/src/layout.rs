@@ -251,6 +251,10 @@ pub struct Prefs {
     /// `render_spoilers` keeps them.
     pub reactions: Option<bool>,
     pub spoilers: u8,
+    /// Chat's "Official message style": 0 Default, 1 No text color, 2 No
+    /// background color, 3 No styling, as Discord's `official_message_style`
+    /// keeps it.
+    pub official_style: u8,
     /// The emoji picker's skin tone, 0 none then 1 light to 5 dark, as
     /// Discord's `diversity_surrogate` names one.
     pub skin_tone: u8,

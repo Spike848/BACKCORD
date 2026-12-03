@@ -131,6 +131,9 @@ pub struct GuildSettings {
     pub locale: String,
     /// Its Custom Invite Link's code, from `vanity_url_code`.
     pub vanity_code: Option<String>,
+    /// The colour its official messages show in (`official_message_color`,
+    /// 0xrrggbb); none while Discord's client default applies.
+    pub official_color: Option<u32>,
 }
 
 impl GuildSettings {
@@ -183,6 +186,9 @@ pub fn parse_guild(guild: &Value) -> GuildSettings {
         updates_channel: text("public_updates_channel_id"),
         locale: text("preferred_locale").unwrap_or_else(|| "en-US".to_owned()),
         vanity_code: text("vanity_url_code").filter(|code| !code.is_empty()),
+        official_color: field("official_message_color")
+            .as_u64()
+            .and_then(|color| u32::try_from(color).ok()),
     }
 }
 
@@ -855,6 +861,10 @@ mod tests {
         assert_eq!(parse_vanity(&json!({"code": null, "uses": 0})).code, None);
         let guild = parse_guild(&json!({"id": "9", "vanity_url_code": "crew"}));
         assert_eq!(guild.vanity_code.as_deref(), Some("crew"));
+        assert_eq!(guild.official_color, None);
+        let guild =
+            parse_guild(&json!({"id": "9", "properties": {"official_message_color": 14692400}}));
+        assert_eq!(guild.official_color, Some(0xe0_30_30));
     }
 
     #[test]

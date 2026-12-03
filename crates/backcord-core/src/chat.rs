@@ -5920,6 +5920,9 @@ pub enum SettingsSection {
     WelcomeScreen,
     /// Server Template.
     Template,
+    /// Official Messages, on a verified server: the colour its official
+    /// messages show in.
+    Official,
 }
 
 /// A picture of a Discord server's.
@@ -6583,6 +6586,9 @@ pub struct GuildSettings {
     /// Boost Perks fetches beside the rest when the server has one.
     pub vanity_code: Option<String>,
     pub vanity_uses: Option<u64>,
+    /// The colour its official messages show in, 0xrrggbb, when it has
+    /// chosen one.
+    pub official_color: Option<u32>,
 }
 
 impl GuildSettings {
@@ -6653,6 +6659,9 @@ pub enum ServerSettingsChange {
     /// Server Tag's, saved with `PATCH /guilds/{id}/profile`: the tag with
     /// its badge and colours, or none to take it off.
     Tag(Option<TagChange>),
+    /// Official Messages': the colour official messages show in, 0xrrggbb,
+    /// or none for Discord's default; saved with `PATCH /guilds/{id}`.
+    OfficialColor(Option<u32>),
     /// Enable Community's or Community Overview's, saved with `PATCH
     /// /guilds/{id}`.
     Community(Box<CommunityChange>),

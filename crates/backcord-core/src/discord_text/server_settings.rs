@@ -10,7 +10,7 @@ use backcord_discord::{
         ServerTag as DiscordTag,
     },
 };
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{
     commands::NOT_DISCORD,
@@ -133,7 +133,7 @@ pub(super) fn command(
                     | SettingsSection::Template => {
                         super::community::load(&discord, &guild, section).await
                     }
-                    SettingsSection::Safety => discord
+                    SettingsSection::Safety | SettingsSection::Official => discord
                         .guild_settings(&guild)
                         .await
                         .map(|settings| ServerSettingsPage::Guild(guild_settings(settings))),
@@ -299,6 +299,13 @@ pub(super) fn command(
                             .stepping_up(|| discord.save_guild_tag(&guild, &body))
                             .await
                             .map(|tag| ServerSettingsPage::Tag(server_tag(tag)))
+                    }
+                    ServerSettingsChange::OfficialColor(color) => {
+                        let body = json!({"official_message_color": color});
+                        discord
+                            .stepping_up(|| discord.save_guild_settings(&guild, &body))
+                            .await
+                            .map(|settings| ServerSettingsPage::Guild(guild_settings(settings)))
                     }
                     ServerSettingsChange::Community(change) => {
                         super::community::community(&discord, &guild, *change).await
@@ -560,6 +567,7 @@ pub(super) fn guild_settings(settings: DiscordSettings) -> GuildSettings {
         widget: None,
         vanity_code: settings.vanity_code,
         vanity_uses: None,
+        official_color: settings.official_color,
     }
 }
 

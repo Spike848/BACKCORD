@@ -23,6 +23,8 @@ pub enum SettingsText {
     Tag,
     /// Boost Perks' Custom Invite Link.
     Vanity,
+    /// Official Messages' custom colour, `rrggbb`.
+    OfficialColor,
 }
 
 /// Server Profile, with its draft.
@@ -49,7 +51,7 @@ impl ProfilePage {
         match field {
             SettingsText::Name => self.name = text,
             SettingsText::Description => self.description = text,
-            SettingsText::Tag | SettingsText::Vanity => {}
+            SettingsText::Tag | SettingsText::Vanity | SettingsText::OfficialColor => {}
         }
     }
 

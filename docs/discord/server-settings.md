@@ -808,6 +808,26 @@ higher role than you!") isn't checked: a member's roles aren't known.
 Phoenix's separate Required Permissions dialog is shown in the editor
 instead, and the picker has no avatars.
 
+## Official Messages
+
+Phoenix lets a verified server mark announcements as official. What is
+verified (docs.discord.food and the Phoenix client): a message with flag
+`IS_GUILD_OFFICIAL` (1 << 19); the permission `MANAGE_OFFICIAL_MESSAGES`
+(1 << 53); the guild field `official_message_color` (an integer, 0xrrggbb,
+the client's default 0x3498db), set with `PATCH /guilds/{id}`; the list
+`GET /guilds/{id}/messages/official?before=`; and the local setting
+`official_message_style` (Default, No text color, No background color, No
+styling). The call that marks or unmarks a message is not documented
+anywhere checkable, so BACKCORD does not send it.
+
+BACKCORD shows "Official Messages" under Apps, to those with Manage
+Server on a server whose features hold `VERIFIED` or `PARTNERED`: a
+preview, Default, the role palette's swatches and six hex digits, saved
+by the bar with `PATCH /guilds/{id}` and `official_message_color` (null
+for the default). The colour comes with READY's guild and GUILD_UPDATE.
+Not done: marking from a message's menu, the list of official messages,
+and the permission's own toggle.
+
 ## Server Widget
 
 Engagement reads `GET /guilds/{id}/widget` beside the guild, and its

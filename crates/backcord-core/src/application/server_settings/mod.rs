@@ -26,6 +26,7 @@ mod engagement;
 mod expressions;
 mod invites;
 mod members;
+mod official;
 mod ownership;
 mod people_input;
 mod permissions;
@@ -69,6 +70,7 @@ pub use members::{
     MEMBER_JOIN_METHODS, MEMBER_PAGE_SIZES, MEMBER_SIGNALS, MEMBER_SORTS, MEMBERS_CHUNK,
     MemberFilters, MemberInput, MembersPage, PRUNE_DAYS, PruneDialog, SELECT_LIMIT, list_entries,
 };
+pub use official::{OFFICIAL_DEFAULT_COLOR, OfficialPage};
 pub use ownership::{DeleteAsk, Ownership, OwnershipInput, TransferAsk};
 pub use permissions::{PermissionGroup, PermissionInfo, ROLE_PERMISSIONS, elevated_permissions};
 pub use profile::{DESCRIPTION_LIMIT, ProfilePage, SettingsText};
@@ -128,6 +130,7 @@ pub enum Page {
     WelcomeScreen(Box<WelcomePage>),
     Onboarding(Box<OnboardingPage>),
     Template(Box<TemplatePage>),
+    Official(OfficialPage),
 }
 
 /// A switch of a settings page: one of Engagement's system messages, by
@@ -161,6 +164,8 @@ pub enum SettingsChoice {
     /// place in [`TAG_PALETTES`].
     TagBadge(u8),
     TagColors(usize),
+    /// Official Messages' colour, 0xrrggbb, or Default.
+    OfficialColor(Option<u32>),
 }
 
 impl ServerSettings {
@@ -179,6 +184,7 @@ impl ServerSettings {
         match self.page.as_ref()? {
             Page::Profile(page) => page.change(),
             Page::ServerTag(page) => page.change(),
+            Page::Official(page) => page.change(),
             Page::Engagement(page) => page.change(),
             Page::BoostPerks(page) => page.change(),
             Page::Roles(page) => page.change(),
@@ -225,6 +231,7 @@ impl ServerSettings {
         match self.page.as_ref()? {
             Page::Profile(page) => page.problem(),
             Page::ServerTag(page) => page.problem(),
+            Page::Official(page) => page.problem(),
             Page::BoostPerks(page) => page.problem(),
             Page::Roles(page) => page.problem(),
             Page::Community(page) => page.problem(),
@@ -310,7 +317,11 @@ impl Application {
         if self.may(server, Permission::Ban) || self.may(server, Permission::ViewAuditLog) {
             sections.push(SettingsSection::Bans);
         }
-        // Discord's Apps: Integrations, its Webhooks.
+        // Discord's Apps: Official Messages, on a verified server, and
+        // Integrations, its Webhooks.
+        if self.may(server, Permission::ManageServer) && self.server_verified(server) {
+            sections.push(SettingsSection::Official);
+        }
         if self.may(server, Permission::ManageWebhooks) {
             sections.push(SettingsSection::Webhooks);
         }
@@ -524,6 +535,7 @@ impl Application {
     pub(super) fn write_server_setting(&mut self, field: SettingsText, text: String) {
         match (self.editable_page(), field) {
             (Some(Page::ServerTag(page)), SettingsText::Tag) => page.write(&text),
+            (Some(Page::Official(page)), SettingsText::OfficialColor) => page.write(&text),
             (Some(Page::BoostPerks(page)), SettingsText::Vanity) => page.vanity = text,
             (Some(Page::Profile(page)), SettingsText::Name | SettingsText::Description) => {
                 page.write(field, text);
@@ -554,6 +566,12 @@ impl Application {
     pub(super) fn choose_server_setting(&mut self, choice: SettingsChoice) -> Vec<Effect> {
         if let SettingsChoice::Safety(choice) = choice {
             return self.choose_safety(choice);
+        }
+        if let (Some(Page::Official(page)), SettingsChoice::OfficialColor(color)) =
+            (self.editable_page(), &choice)
+        {
+            page.choose(*color);
+            return vec![];
         }
         if let Some(Page::ServerTag(page)) = self.editable_page() {
             match choice {
@@ -1023,6 +1041,7 @@ impl Application {
         match &mut settings.page {
             Some(Page::Profile(page)) => page.undo(),
             Some(Page::ServerTag(page)) => *page = TagPage::new(page.original.clone()),
+            Some(Page::Official(page)) => *page = OfficialPage::new(page.original),
             Some(Page::Engagement(page)) => *page = EngagementPage::new(page.original.clone()),
             Some(Page::BoostPerks(page)) => *page = BoostPage::new(page.original.clone()),
             Some(Page::Roles(page)) => page.undo(),
@@ -1134,6 +1153,7 @@ impl Application {
             Some(Page::Invites(page)) => page.settings = changed,
             Some(Page::Community(page)) => page.follow(changed),
             Some(Page::ServerTag(page)) => page.follow(&changed.features),
+            Some(Page::Official(page)) => page.follow(changed.official_color),
             Some(
                 Page::Profile(_)
                 | Page::Emoji(_)
@@ -1219,6 +1239,9 @@ impl Page {
             (SettingsSection::Profile, ServerSettingsPage::Profile(profile)) => {
                 Self::Profile(ProfilePage::new(profile))
             }
+            (SettingsSection::Official, ServerSettingsPage::Guild(settings)) => {
+                Self::Official(OfficialPage::new(settings.official_color))
+            }
             (SettingsSection::ServerTag, ServerSettingsPage::Tag(tag)) => {
                 Self::ServerTag(TagPage::new(tag))
             }
@@ -1299,6 +1322,33 @@ impl Application {
         }
         let _ = server;
         false
+    }
+
+    /// Whether a Discord server is Verified or Partnered, as its snapshot
+    /// says, which Official Messages are for.
+    pub fn server_verified(&self, server: &str) -> bool {
+        #[cfg(feature = "discord")]
+        if let Some((known, _, _)) = self.discord_place(server) {
+            return known.server.verified;
+        }
+        let _ = server;
+        false
+    }
+
+    /// The colour official messages show in on the server a room is in:
+    /// its own, or Discord's default; none outside Discord's servers.
+    pub fn official_color(&self, room: &str) -> Option<u32> {
+        #[cfg(feature = "discord")]
+        if let Some((known, _, _)) = self.discord_place(room) {
+            return Some(
+                known
+                    .server
+                    .official_color
+                    .unwrap_or(OFFICIAL_DEFAULT_COLOR),
+            );
+        }
+        let _ = room;
+        None
     }
 
     /// Whether a Discord server has a Server Guide on, as its snapshot says.

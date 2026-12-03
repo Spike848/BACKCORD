@@ -118,6 +118,20 @@ impl<'a> Page<'a> {
                     |index| pref(Pref::Spoilers(index)),
                 ),
             ]),
+            form::group([
+                form::heading(theme, backcord_iced_kit::i18n::tr("OFFICIAL MESSAGE STYLE")),
+                choices(
+                    theme,
+                    &[
+                        backcord_iced_kit::i18n::tr("Default"),
+                        backcord_iced_kit::i18n::tr("No text color"),
+                        backcord_iced_kit::i18n::tr("No background color"),
+                        backcord_iced_kit::i18n::tr("No styling"),
+                    ],
+                    usize::from(prefs.official_style.min(3)),
+                    |index| pref(Pref::OfficialStyle(index)),
+                ),
+            ]),
             form::rule(theme),
             self.flip(
                 backcord_iced_kit::i18n::tr("Show emoji reactions"),

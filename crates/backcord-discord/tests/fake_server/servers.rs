@@ -831,6 +831,24 @@ async fn changes_server_settings_as_discords_client_does() {
         ),
         (5, 0, Some(lounge), 900)
     );
+    // Official Messages: the colour, 0 to 0xffffff, or null for the default.
+    assert_eq!(settings.official_color, None);
+    let saved = discord
+        .save_guild_settings(guild, &json!({"official_message_color": 0xe0_30_30}))
+        .await
+        .unwrap();
+    assert_eq!(saved.official_color, Some(0xe0_30_30));
+    assert!(
+        discord
+            .save_guild_settings(guild, &json!({"official_message_color": 0x1_00_00_00}))
+            .await
+            .is_err()
+    );
+    let saved = discord
+        .save_guild_settings(guild, &json!({"official_message_color": null}))
+        .await
+        .unwrap();
+    assert_eq!(saved.official_color, None);
     live_where(&mut live, |live| match live {
         Live::ServerSettings {
             guild: changed,

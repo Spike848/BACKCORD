@@ -71,6 +71,7 @@ pub enum Pref {
     Reactions(bool),
     Compact(bool),
     Spoilers(usize),
+    OfficialStyle(usize),
     CollapseLong(bool),
     BoostGems(bool),
     ShareTyping(bool),
@@ -321,6 +322,12 @@ impl Settings {
                 let spoilers = index.min(2) as u8;
                 prefs.spoilers = spoilers;
                 cx.keep("spoilers", spoilers);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::OfficialStyle(index) => {
+                let style = index.min(3) as u8;
+                prefs.official_style = style;
+                cx.keep("official_style", style);
                 cx.request(Request::Changed(Shown::Rows));
             }
             Pref::CollapseLong(on) => {

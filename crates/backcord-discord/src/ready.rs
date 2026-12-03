@@ -223,6 +223,10 @@ pub struct Server {
     /// Server Tag page makes and changes.
     #[serde(default)]
     pub guild_tags: bool,
+    /// The colour its official messages show in (`official_message_color`,
+    /// 0xrrggbb), when it has chosen one.
+    #[serde(default)]
+    pub official_color: Option<u32>,
     /// The channel its rules are in, from `rules_channel_id`.
     #[serde(default)]
     pub rules_channel: Option<String>,
@@ -1992,6 +1996,10 @@ pub fn server(guild: &Value) -> Option<Server> {
         vip: has("VIP_REGIONS"),
         server_guide: has("GUILD_SERVER_GUIDE"),
         guild_tags: has("GUILD_TAGS"),
+        official_color: guild["official_message_color"]
+            .as_u64()
+            .or_else(|| guild["properties"]["official_message_color"].as_u64())
+            .and_then(|color| u32::try_from(color).ok()),
         rules_channel: guild["rules_channel_id"]
             .as_str()
             .or_else(|| guild["properties"]["rules_channel_id"].as_str())
@@ -2206,6 +2214,7 @@ impl Server {
         self.vip = update.vip;
         self.server_guide = update.server_guide;
         self.guild_tags = update.guild_tags;
+        self.official_color = update.official_color;
         self.rules_channel = update.rules_channel;
         self.afk_channel = update.afk_channel;
         // A GUILD_UPDATE may leave these out; that isn't zero boosts.

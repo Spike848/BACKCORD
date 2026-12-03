@@ -145,6 +145,11 @@ dialog over the page, then the settings.
   questions as cards, the open one with its switches and answers. Welcome
   Screen: its switch, description, and up to five channel cards with
   Move Up, Move Down and Remove Channel, and Add a Channel.
+- Official Messages, under Apps on a verified server with Manage Server:
+  a preview of an official message, the colour (Default, swatches or six
+  hex digits) saved by the bar with the guild's `official_message_color`.
+  Marking messages as official is not offered: Discord's call for it
+  isn't documented.
 - Server Template, after Boost Perks: what templates copy, the link with
   Copy (onto the clipboard), Generate, Sync and Delete Template, Delete's
   question over the settings.

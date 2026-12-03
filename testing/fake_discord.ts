@@ -2906,6 +2906,9 @@ const SERVER_SETTINGS = {
   invites_disabled_until: null as string | null,
   dms_disabled_until: null as string | null,
   safety_alerts_channel_id: null as string | null,
+  // Official Messages' colour (`official_message_color`, 0 to 0xffffff), or
+  // null for Discord's default.
+  official_message_color: null as number | null,
   // The code PUT /guilds/{id}/pincode "emailed" last.
   pincode: null as string | null,
   // Community's: its rules and updates channels and primary language.
@@ -3128,6 +3131,7 @@ function guild() {
     afk_channel_id: serverSettings.afk_channel_id,
     afk_timeout: serverSettings.afk_timeout,
     safety_alerts_channel_id: serverSettings.safety_alerts_channel_id,
+    official_message_color: serverSettings.official_message_color,
     vanity_url_code: serverSettings.vanity_url_code,
     incidents_data: incidents(),
   };
@@ -8304,6 +8308,14 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         changes.default_message_notifications = body.default_message_notifications;
       }
       if ("premium_progress_bar_enabled" in body) changes.premium_progress_bar_enabled = !!body.premium_progress_bar_enabled;
+      // Official Messages' colour: a number up to 0xffffff, or null.
+      if ("official_message_color" in body) {
+        const color = body.official_message_color;
+        if (color !== null && (!Number.isInteger(color) || color < 0 || color > 0xffffff)) {
+          return invalid("official_message_color", "NUMBER_TYPE_MAX", "Value must be a color.");
+        }
+        changes.official_message_color = color;
+      }
       // Activity Alerts: their text channel, and `features`, of which only
       // RAID_ALERTS_DISABLED may change here; alerts take a channel.
       if ("safety_alerts_channel_id" in body) {

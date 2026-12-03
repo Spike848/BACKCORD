@@ -18,6 +18,7 @@ mod command_permissions;
 mod community;
 mod expressions;
 mod moderation;
+mod official;
 mod ownership;
 pub(crate) mod people;
 mod profile;
@@ -552,6 +553,7 @@ impl<'a> View<'a> {
                     (self.server_profile_page(core, page, screen), false)
                 }
                 SettingsPage::ServerTag(page) => (self.server_tag_page(core, page), false),
+                SettingsPage::Official(page) => (self.official_page(core, page), false),
                 SettingsPage::Engagement(page) => (self.engagement_page(core, page, screen), false),
                 SettingsPage::BoostPerks(page) => (self.boost_page(core, page), false),
                 SettingsPage::Roles(page) => self.roles_page(core, page, screen),
@@ -667,7 +669,9 @@ impl<'a> View<'a> {
                 | SettingsSection::AutoMod
                 | SettingsSection::AuditLog
                 | SettingsSection::Bans => backcord_iced_kit::i18n::tr("MODERATION"),
-                SettingsSection::Webhooks => backcord_iced_kit::i18n::tr("APPS"),
+                SettingsSection::Official | SettingsSection::Webhooks => {
+                    backcord_iced_kit::i18n::tr("APPS")
+                }
                 SettingsSection::Community
                 | SettingsSection::Onboarding
                 | SettingsSection::WelcomeScreen => backcord_iced_kit::i18n::tr("COMMUNITY"),
@@ -741,6 +745,10 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
         SettingsSection::Applications => (
             backcord_iced_kit::i18n::tr("Member Applications"),
             Icon::UserCheck,
+        ),
+        SettingsSection::Official => (
+            backcord_iced_kit::i18n::tr("Official Messages"),
+            Icon::Crown,
         ),
         SettingsSection::Webhooks => (backcord_iced_kit::i18n::tr("Integrations"), Icon::Chain),
         SettingsSection::Community => (
