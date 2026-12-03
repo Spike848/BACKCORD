@@ -580,9 +580,6 @@ pub struct Snapshot {
     /// which is [`soundboard::DEFAULT_VOLUME`].
     #[serde(skip)]
     pub soundboard_volume: Option<f32>,
-    /// How loud Soundmoji play, as the soundboard's volume.
-    #[serde(skip)]
-    pub soundmoji_volume: Option<f32>,
     /// This account's streams send no preview, as its settings'
     /// `disable_stream_previews` says (Show Stream Previews off).
     #[serde(skip)]
@@ -6860,17 +6857,6 @@ impl Discord {
         self.read_names().render_mentions(server, content)
     }
 
-    /// [`Self::render_mentions`] of a message with its Soundmoji's sounds.
-    pub fn render_mentions_with(
-        &self,
-        server: Option<&Server>,
-        content: &str,
-        sounds: &[message::SoundTag],
-    ) -> (String, Vec<message::Mention>) {
-        self.read_names()
-            .render_mentions_with(server, content, sounds)
-    }
-
     /// The members known to hold `role` in a server, by user id.
     pub fn members_with_role(&self, guild: &str, role: &str) -> Vec<String> {
         self.read_names().members_with_role(guild, role)
@@ -7085,15 +7071,6 @@ impl Discord {
         let current = self.api.user_settings().await?;
         self.api
             .set_user_settings(&soundboard::write_volume(&current, volume))
-            .await
-    }
-
-    /// Sets how loud Soundmoji play, from 0 to 100, as
-    /// [`Self::set_soundboard_volume`] the soundboard.
-    pub async fn set_soundmoji_volume(&self, volume: f32) -> Result<()> {
-        let current = self.api.user_settings().await?;
-        self.api
-            .set_user_settings(&soundboard::write_soundmoji_volume(&current, volume))
             .await
     }
 

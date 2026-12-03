@@ -830,8 +830,6 @@ pub struct AppState {
     /// How loud the Discord account's soundboard plays, as Discord keeps
     /// it: from 0 to 100, on its slider's curve.
     pub soundboard_volume: f32,
-    /// How loud the Discord account's Soundmoji play, the same way.
-    pub soundmoji_volume: f32,
     /// The Discord account's streams send no preview (Show Stream Previews
     /// off, or Go Live's "Hide stream preview"), as its settings keep it.
     pub stream_previews_hidden: bool,
@@ -3145,10 +3143,6 @@ pub enum Action {
     /// Set how loud the Discord account's soundboard plays, on its slider
     /// from 0 to 100.
     SoundboardVolume(f32),
-    /// Set how loud the Discord account's Soundmoji play, the same way.
-    SoundmojiVolume(f32),
-    /// Play a message's Soundmoji, the soundboard sound with this id, here.
-    PlaySoundmoji(String),
     /// Download the soundboard sound `id`, called `name`, to `path`.
     SaveSound {
         id: String,
@@ -5696,36 +5690,6 @@ impl Application {
                     DiscordCommand::SoundboardVolume(volume),
                 ))]
             }
-            Action::SoundmojiVolume(slider) => {
-                let volume = crate::volume::from_slider(slider.clamp(0.0, 100.0)) * 100.0;
-                if self.state.preview
-                    || self.state.discord_user.is_none()
-                    || (self.state.soundmoji_volume - volume).abs() < 0.01
-                {
-                    return vec![];
-                }
-                self.state.soundmoji_volume = volume;
-                vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::SoundmojiVolume(volume),
-                ))]
-            }
-            // Not while the call is deafened, as Discord's client.
-            Action::PlaySoundmoji(id) => {
-                let voice = &self.state.voice;
-                if self.state.preview
-                    || self.state.discord_user.is_none()
-                    || (voice.active() && voice.deafened)
-                {
-                    return vec![];
-                }
-                vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::PlaySoundmoji {
-                        id,
-                        volume: (self.state.soundmoji_volume / 100.0).clamp(0.0, 1.0),
-                        speaker: voice.speaker.clone(),
-                    },
-                ))]
-            }
             Action::SaveSound { id, name, path } => {
                 if self.state.preview || self.state.discord_user.is_none() {
                     return vec![];
@@ -6791,9 +6755,6 @@ impl Application {
             Event::JoinSoundSet(Err(error)) => {
                 self.state.notice = Some(format!("Couldn't change your entrance sound: {error}"));
             }
-            Event::SoundmojiVolumeSet(Err(error)) => {
-                self.state.notice = Some(format!("Couldn't change the Soundmoji volume: {error}"));
-            }
             Event::SoundSaved { name, result } => {
                 self.state.notice = Some(match result {
                     Ok(()) => format!("Saved {name}."),
@@ -6812,7 +6773,6 @@ impl Application {
             }
             Event::SoundboardVolumeSet(Ok(()))
             | Event::ClipsVoiceSet(Ok(()))
-            | Event::SoundmojiVolumeSet(Ok(()))
             | Event::JoinSoundSet(Ok(()))
             | Event::StreamPreviewsSet(Ok(())) => {}
             Event::SoundCatalog(result) => match result {

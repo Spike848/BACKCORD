@@ -622,38 +622,21 @@ fn a_friend_request_that_comes_notifies_with_its_sender() {
     assert_eq!(shown[0].title, "User 3");
 }
 
-/// Soundmoji play here at the volume Discord keeps for them, but not
-/// while the call is deafened; a sound of the call's soundboard can be
-/// made the entrance sound from its menu.
+/// A sound of the call's soundboard can be made the entrance sound from
+/// its menu.
 #[test]
 #[cfg(feature = "discord")]
-fn soundmoji_play_at_their_volume_and_a_calls_sound_becomes_the_entrance_sound() {
-    use crate::voice::{Phase, SoundChoice, SoundGroup};
+fn a_calls_sound_becomes_the_entrance_sound() {
+    use crate::voice::{SoundChoice, SoundGroup};
     use backcord_discord::service::{Snapshot, Status};
     let mut app = connected();
     app.state.busy = false;
     app.apply(discord_event(Snapshot {
         status: Status::Online,
         user_id: Some("1".into()),
-        soundmoji_volume: Some(25.0),
         ..Default::default()
     }));
     app.state.discord_user = Some("1".into());
-    assert_eq!(app.state.soundmoji_volume, 25.0);
-    assert!(matches!(
-        app.dispatch(Action::PlaySoundmoji("7".into())).as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::PlaySoundmoji { id, volume, .. }))]
-            if id == "7" && (*volume - 0.25).abs() < 1e-6
-    ));
-    app.state.voice.phase = Phase::Connected;
-    app.state.voice.deafened = true;
-    assert!(app.dispatch(Action::PlaySoundmoji("7".into())).is_empty());
-    assert!(matches!(
-        app.dispatch(Action::SoundmojiVolume(100.0)).as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::SoundmojiVolume(volume)))]
-            if (*volume - 100.0).abs() < 0.01
-    ));
-    assert_eq!(app.state.soundmoji_volume, 100.0);
     app.state.voice.soundboard = Some(std::sync::Arc::from([SoundGroup {
         name: "Lounge".into(),
         server: Some("10".into()),

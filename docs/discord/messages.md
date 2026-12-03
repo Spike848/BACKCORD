@@ -1284,24 +1284,6 @@ with "author: message", as Discord's does, unless Do Not Disturb is on. A
 reminder already due when the list first comes after starting isn't told
 of again, but stays in Reminders, overdue.
 
-## Soundmoji
-
-A message's text plays a soundboard sound as Soundmoji: `<sound:GUILD:SOUND>`,
-GUILD 0 for Discord's own (an older form, `<sound:SOUND>`, reads too), and
-the message carries the sounds it plays as `soundboard_sounds`, sound
-objects. Each shows where its tag was as a mention does, its emoji (or a
-speaker) and name; a click downloads the sound from the CDN and plays it
-here, on the call's speakers, at the account's Soundmoji volume (see
-[voice.md](voice.md#soundboard-volume-and-entrance-sounds)), and not while
-a call is deafened. One the message doesn't name shows as "🔊 sound". The
-expression picker's Soundmoji tab, beside Stickers, lists the sounds the
-message may play, Discord's own and the server's, every server's with
-Nitro, by the soundboard's board and search (all of them asked for as in
-Settings' entrance sounds); a click writes the sound's tag into the
-message, which the composer shows as text. Discord's Soundmoji
-autocomplete in the composer (`SOUNDMOJI_MATCHING`) and the sound's
-popout aren't there.
-
 ## Recent mentions
 
 The inbox's Mentions tab lists `GET /users/@me/mentions` with `limit=25`,

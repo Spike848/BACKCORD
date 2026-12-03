@@ -170,7 +170,6 @@ async fn keeps_the_soundboards_settings() {
     // The volume, and a join sound for the server and one for every
     // server, keeping the custom status beside them.
     discord.set_soundboard_volume(42.5).await.unwrap();
-    discord.set_soundmoji_volume(30.0).await.unwrap();
     discord
         .set_join_sound(Some(&guild), Some(("1400000000000000320", Some(&guild))))
         .await
@@ -201,11 +200,6 @@ async fn keeps_the_soundboards_settings() {
     assert_eq!(off.soundboard_volume, Some(42.5), "the rest stays");
     discord.set_clips_voice_allowed(true).await.unwrap();
     snapshot_where(&discord, |snapshot| snapshot.clips_voice_allowed).await;
-    assert_eq!(
-        snapshot.soundmoji_volume,
-        Some(30.0),
-        "beside the soundboard's"
-    );
     assert_eq!(
         snapshot
             .custom_status

@@ -15,7 +15,7 @@ use super::{
     channels::SharedPreviews,
     render::{
         chat_card, chat_embed, chat_poll, chat_voice, custom_emoji, notice as notice_line,
-        rendered, rendered_with, reply_snippet, sent_id, used_command,
+        rendered, reply_snippet, sent_id, used_command,
     },
     *,
 };
@@ -2089,7 +2089,7 @@ impl OpenChannel {
         let author = name(&message.author_id, &message.author);
         let marks = server.map(|server| &*server.marks);
         let server = server.map(|server| &*server.server);
-        let (body, mentions) = rendered_with(discord, server, &message.content, &message.sounds);
+        let (body, mentions) = rendered(discord, server, &message.content);
         let (body, notice) = match notice_line(
             discord,
             server,

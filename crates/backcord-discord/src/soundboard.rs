@@ -18,10 +18,6 @@ use crate::{
 const VOICE_AND_VIDEO: u64 = 5;
 const SOUNDBOARD_SETTINGS: u64 = 9;
 const VOLUME: u64 = 1;
-/// `voice_and_video.soundmoji_volume`, a `FloatValue` from 0 to 100 on
-/// the same curve, whose `value` is its first field.
-const SOUNDMOJI_VOLUME: u64 = 11;
-const WRAPPED: u64 = 1;
 /// `PreloadedUserSettings.guilds`, an `AllGuildSettings`, whose `guilds`
 /// map each server's id, or 0 for every server, to its `GuildSettings`;
 /// their `join_sound` is a `CustomCallSound` of a sound and its server, 0
@@ -223,8 +219,6 @@ pub struct JoinSound {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     pub volume: Option<f32>,
-    /// How loud Soundmoji play, as `volume`.
-    pub soundmoji_volume: Option<f32>,
     pub join_sounds: Option<Vec<JoinSound>>,
 }
 
@@ -254,18 +248,6 @@ pub fn read_settings(encoded: &str) -> Settings {
             fields(soundboard)
                 .find_map(|(number, value)| match value {
                     Field::Fixed32(bits) if number == VOLUME => Some(f32::from_bits(bits)),
-                    _ => None,
-                })
-                .unwrap_or(0.0)
-                .clamp(0.0, 100.0)
-        })
-    });
-    // A wrapper without a value is 0, none at all 100, as the volume.
-    let soundmoji_volume = message(&data, VOICE_AND_VIDEO).map(|voice| {
-        message(voice, SOUNDMOJI_VOLUME).map_or(DEFAULT_VOLUME, |wrapped| {
-            fields(wrapped)
-                .find_map(|(number, value)| match value {
-                    Field::Fixed32(bits) if number == WRAPPED => Some(f32::from_bits(bits)),
                     _ => None,
                 })
                 .unwrap_or(0.0)
@@ -306,7 +288,6 @@ pub fn read_settings(encoded: &str) -> Settings {
     });
     Settings {
         volume,
-        soundmoji_volume,
         join_sounds,
     }
 }
@@ -334,21 +315,6 @@ pub fn write_volume(current: &str, volume: f32) -> String {
     put_fixed32(&mut soundboard, VOLUME, volume.clamp(0.0, 100.0).to_bits());
     let mut voice = without(voice, SOUNDBOARD_SETTINGS);
     put_bytes(&mut voice, SOUNDBOARD_SETTINGS, &soundboard);
-    let mut settings = Vec::new();
-    put_bytes(&mut settings, VOICE_AND_VIDEO, &voice);
-    encode(&settings)
-}
-
-/// Base64 settings holding the whole of `voice_and_video` from `current`,
-/// with Soundmoji's volume set to `volume`, as [`write_volume`] does the
-/// soundboard's.
-pub fn write_soundmoji_volume(current: &str, volume: f32) -> String {
-    let data = decode(current);
-    let voice = message(&data, VOICE_AND_VIDEO).unwrap_or_default();
-    let mut wrapped = Vec::new();
-    put_fixed32(&mut wrapped, WRAPPED, volume.clamp(0.0, 100.0).to_bits());
-    let mut voice = without(voice, SOUNDMOJI_VOLUME);
-    put_bytes(&mut voice, SOUNDMOJI_VOLUME, &wrapped);
     let mut settings = Vec::new();
     put_bytes(&mut settings, VOICE_AND_VIDEO, &voice);
     encode(&settings)
@@ -605,7 +571,6 @@ mod tests {
             read_settings(&current),
             Settings {
                 volume: Some(DEFAULT_VOLUME),
-                soundmoji_volume: Some(DEFAULT_VOLUME),
                 join_sounds: Some(vec![]),
             }
         );
@@ -621,13 +586,6 @@ mod tests {
         assert_eq!(crate::settings::read(&volume).afk_timeout, Some(600));
         // Only that top-level field goes.
         assert_eq!(crate::settings::read(&volume).status, None);
-        let soundmoji = write_soundmoji_volume(&volume, 30.0);
-        let read = read_settings(&soundmoji);
-        assert_eq!(
-            (read.volume, read.soundmoji_volume),
-            (Some(42.5), Some(30.0))
-        );
-        assert_eq!(crate::settings::read(&soundmoji).afk_timeout, Some(600));
 
         let joined = write_join_sound(&current, Some("10"), Some(("9", Some("10"))));
         let joined = write_join_sound(&joined, None, Some(("1", None)));

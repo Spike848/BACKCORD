@@ -727,12 +727,6 @@ Discord stores on its slider's curve, (slider / 100)^2.8 × 100, the same
 curve as the volume sliders; sounds play at that over 100. Letting go of
 the slider writes it.
 
-Under it, Soundmoji Volume, "Control how loud Soundmoji sounds are for you
-personally.", is `voice_and_video.soundmoji_volume` (fields 5, 11), a
-`FloatValue` on the same curve, 100 unless set; it's written the same
-way, and a message's Soundmoji play at it (see
-[messages.md](messages.md#soundmoji)).
-
 An entrance sound, a join sound in Discord's code, plays to everyone in a
 voice channel as the account joins it, with Nitro. Each server's settings
 in `guilds` (field 3, a map by server id) may hold one, `join_sound` (field

@@ -67,12 +67,6 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         Some(backcord_core::mention::Target::Time { .. }) => return Task::none(),
         _ => {}
     }
-    // A Soundmoji plays here.
-    if let Some(backcord_core::mention::Target::Sound(sound)) = backcord_core::mention::target(link)
-    {
-        app.client.dispatch(Action::PlaySoundmoji(sound));
-        return Task::none();
-    }
     if let Some(backcord_core::mention::Target::Channel(room)) =
         backcord_core::mention::target(link)
     {
