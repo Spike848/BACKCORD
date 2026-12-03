@@ -2249,6 +2249,20 @@ impl Api {
         }
     }
 
+    /// Sets a reminder on a message, as Discord's Remind Me does, or moves
+    /// it to another time, as its Snooze Reminder does: `PUT
+    /// /users/@me/saved-messages/{channel}/{message}` with `due_at`, an
+    /// ISO 8601 time. Discord answers with SAVED_MESSAGE_CREATE; a
+    /// reminder is taken away as a bookmark is.
+    pub async fn remind(&self, channel: &str, message: &str, due_at: &str) -> Result<()> {
+        let path = format!("/users/@me/saved-messages/{channel}/{message}");
+        self.empty(with_json(
+            self.request(Method::PUT, &path),
+            &json!({ "due_at": due_at }),
+        ))
+        .await
+    }
+
     /// Publishes a message of an announcement channel to the servers that
     /// follow it; Discord answers with the message, flagged CROSSPOSTED,
     /// and sends MESSAGE_UPDATE.

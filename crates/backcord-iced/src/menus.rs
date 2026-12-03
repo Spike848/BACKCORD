@@ -205,6 +205,9 @@ pub enum MenuAct {
     MarkUnread,
     /// Bookmark Message, or Remove Bookmark.
     Bookmark,
+    /// Remind Me and Edit Reminder, their times (`reminders.rs`) by the
+    /// row's `key`, and Remove Reminder.
+    Remind,
     CopyLink,
     CopyId,
     Delete,
@@ -641,6 +644,10 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
                 Icon::Bookmark,
             )
         });
+        // Then Remind Me, as in Discord's menu.
+        rows.extend(crate::reminders::message_rows(
+            state.reminder(&message.item).is_some(),
+        ));
     }
     let link = state.message_link(&message.item);
     if link.is_some() {
@@ -980,6 +987,10 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             };
             Task::batch([focus, crate::tabs::update(app, event)])
         }
+        MenuAct::Remind => {
+            let item = menu.item.clone().unwrap_or_default();
+            Task::batch([focus, crate::reminders::choose(app, item, &row.key)])
+        }
         MenuAct::RemoveReactions => {
             let item = menu.item.clone().unwrap_or_default();
             app.client.dispatch(Action::AskAboutMessage {
@@ -1256,6 +1267,7 @@ pub fn act(
         | MenuAct::OpenTextLink
         | MenuAct::CopyWords
         | MenuAct::RemoveReactions
+        | MenuAct::Remind
         // A section's header, which `choose` unfolds.
         | MenuAct::Fold
         | MenuAct::TogglePinTab

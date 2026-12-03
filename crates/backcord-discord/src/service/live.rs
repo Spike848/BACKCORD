@@ -298,6 +298,18 @@ pub(super) fn live_events(
         }
         // Answers to the member requests history makes.
         Event::GuildMembersChunk => vec![Live::Names],
+        // Bookmarks and reminders, made or taken away here or elsewhere.
+        Event::SavedMessageCreate if data["save_data"].is_object() => {
+            vec![Live::SavedMessage(data.clone())]
+        }
+        Event::SavedMessageDelete => data["message_id"]
+            .as_str()
+            .map(|message| Live::SavedMessageDeleted {
+                channel: channel(),
+                message: message.to_owned(),
+            })
+            .into_iter()
+            .collect(),
         // The favourite GIFs, sounds and emoji, and the places and emoji
         // used, changed here or by another client.
         Event::UserSettingsProtoUpdate if data["settings"]["type"] == 2 => {
@@ -349,6 +361,23 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn saved_messages_made_and_taken_away_pass_on() {
+        let names = RwLock::default();
+        let saved = json!({
+            "message": null,
+            "save_data": {"channel_id": "10", "message_id": "20", "due_at": "2026-12-03T10:00:00Z"},
+        });
+        let made = live_events("1", None, &names, &Event::SavedMessageCreate, &saved, None);
+        assert!(matches!(&made[..], [Live::SavedMessage(data)] if data == &saved));
+        let gone = json!({"channel_id": "10", "message_id": "20"});
+        let taken = live_events("1", None, &names, &Event::SavedMessageDelete, &gone, None);
+        assert!(matches!(
+            &taken[..],
+            [Live::SavedMessageDeleted { channel, message }] if channel == "10" && message == "20"
+        ));
+    }
 
     #[test]
     fn a_super_reaction_brings_its_colours() {

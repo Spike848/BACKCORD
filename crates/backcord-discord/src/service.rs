@@ -833,6 +833,15 @@ pub enum Live {
     ActivityFeedStale {
         refresh_after_ms: Option<u64>,
     },
+    /// SAVED_MESSAGE_CREATE: a message was bookmarked, or given a reminder,
+    /// here or on another of the account's devices: Discord's saved
+    /// message, its `message` and `save_data`.
+    SavedMessage(Value),
+    /// SAVED_MESSAGE_DELETE: a bookmark or reminder was taken away.
+    SavedMessageDeleted {
+        channel: String,
+        message: String,
+    },
     Created(Message),
     /// A new message that should notify this account, by its notification settings,
     /// in a server or, with none, a DM.
@@ -2874,6 +2883,12 @@ impl Discord {
     /// Bookmarks a message, or takes its bookmark away.
     pub async fn bookmark(&self, channel: &str, id: &str, saved: bool) -> Result<()> {
         self.api.bookmark(channel, id, saved).await
+    }
+
+    /// Sets a reminder on a message, due at `due_at` (ISO 8601), or moves
+    /// its reminder there.
+    pub async fn remind(&self, channel: &str, id: &str, due_at: &str) -> Result<()> {
+        self.api.remind(channel, id, due_at).await
     }
 
     /// Publishes a message of an announcement channel to the servers that

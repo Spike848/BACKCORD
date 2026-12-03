@@ -1038,7 +1038,8 @@ pub struct InboxMessage {
 }
 
 /// A message bookmarked with Bookmark Message, as the inbox's Bookmarks
-/// lists it: Discord keeps them for the account, across its devices.
+/// lists it, or given a reminder with Remind Me, as its Reminders lists it:
+/// Discord keeps them for the account, across its devices.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bookmark {
     /// Its room's id, and its item there.
@@ -1046,6 +1047,8 @@ pub struct Bookmark {
     pub item: String,
     /// When it was bookmarked, in Unix milliseconds.
     pub saved_at: u64,
+    /// When its reminder is due, in Unix milliseconds; none for a bookmark.
+    pub due_at: Option<u64>,
     /// The message; none once it was deleted, or can't be seen any more.
     pub message: Option<InboxMessage>,
 }
@@ -4088,12 +4091,14 @@ pub enum DiscordCommand {
     /// Fetches this account's bookmarked messages; [`Event::Bookmarks`]
     /// follows.
     Bookmarks,
-    /// Bookmarks the message `item` of `room`, or takes its bookmark
-    /// away; [`Event::Bookmarked`] follows.
+    /// Bookmarks the message `item` of `room`, or with `due_at` (Unix
+    /// milliseconds) sets its reminder, or takes either away;
+    /// [`Event::Bookmarked`] follows.
     Bookmark {
         room: String,
         item: String,
         saved: bool,
+        due_at: Option<u64>,
     },
     /// Set this account's note on a Discord user, or the nickname it gives a
     /// friend; empty clears it. [`Event::PersonSaved`] follows.
@@ -7266,7 +7271,15 @@ pub enum Event {
     Bookmarked {
         item: String,
         saved: bool,
+        due_at: Option<u64>,
         result: Result<(), String>,
+    },
+    /// SAVED_MESSAGE_CREATE or SAVED_MESSAGE_DELETE: the message `item` was
+    /// bookmarked or given a reminder (`saved`), or that was taken away,
+    /// here or on another of the account's devices.
+    SavedMessage {
+        item: String,
+        saved: Option<Bookmark>,
     },
     /// Whether [`DiscordCommand::SetNote`] or [`DiscordCommand::SetNickname`]
     /// saved it, or why not.
@@ -8528,6 +8541,8 @@ pub enum OwnNotice {
     /// A friend started playing a game, which notifies only while the
     /// window's Friend Gaming Activity is on; its body is English too.
     Game,
+    /// A message's reminder came due; its body is the message.
+    Reminder,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

@@ -352,6 +352,9 @@ impl App {
         if let Some(modal) = crate::dialogs::ask_view(self.ctx()) {
             layers = layers.push(modal);
         }
+        if let Some(dialog) = crate::reminders::view(self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::CustomReminder), dialog));
+        }
         if let Some(dialog) = crate::person_menu::view(&self.person, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::PersonDialog), dialog));
         }

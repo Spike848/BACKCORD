@@ -768,7 +768,10 @@ pub fn live(
     done: &UnboundedSender<Done>,
     events: &UnboundedSender<Event>,
 ) {
-    let event = match event.map(|live| super::interactions::live(live, events)) {
+    let event = match event.map(|live| {
+        super::interactions::live(live, events)
+            .and_then(|live| super::bookmarks::live(live, discord, events))
+    }) {
         Ok(Some(live)) => Ok(live),
         Ok(None) => return,
         Err(missed) => Err(missed),

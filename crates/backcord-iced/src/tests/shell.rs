@@ -809,6 +809,7 @@ fn the_inbox_lists_bookmarks_until_they_are_removed() {
             room: room.clone(),
             item: "d:7".into(),
             saved_at: 2,
+            due_at: None,
             message: Some(InboxMessage {
                 id: "7".into(),
                 room: room.clone(),
@@ -821,6 +822,7 @@ fn the_inbox_lists_bookmarks_until_they_are_removed() {
             room,
             item: "d:5".into(),
             saved_at: 1,
+            due_at: None,
             message: None,
         },
     ];
@@ -843,6 +845,117 @@ fn the_inbox_lists_bookmarks_until_they_are_removed() {
         &app,
         "Right-click any message and pick Bookmark Message. Find it here, for your eyes only."
     ));
+}
+
+/// The inbox's Reminders lists the reminders, the soonest due first, each
+/// saying when it's due; Snooze Reminder offers Discord's times, Mark
+/// Complete takes one away, and Custom... asks for a day and time.
+#[test]
+fn the_inbox_lists_reminders_to_snooze_or_complete() {
+    use backcord_core::chat::{Bookmark, InboxMessage};
+    let (mut app, _folder) = preview();
+    own_bar(&mut app);
+    let room = app.client.state().rooms[0].id.clone();
+    let now = backcord_core::clock::now_ms();
+    let saved = |item: &str, due_at: Option<u64>| Bookmark {
+        room: room.clone(),
+        item: item.into(),
+        saved_at: 1,
+        due_at,
+        message: None,
+    };
+    app.client.app.state.bookmarks.list = vec![
+        Bookmark {
+            message: Some(InboxMessage {
+                id: "7".into(),
+                room: room.clone(),
+                author: "Annie".into(),
+                text: "Concert tickets go on sale Friday".into(),
+                ..InboxMessage::default()
+            }),
+            ..saved("d:7", Some(now + 2 * 3_600_000 + 30_000))
+        },
+        saved("d:5", Some(now - 600_000)),
+        saved("d:6", None),
+    ];
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxTab(
+        window_bar::Tab::Reminders,
+    )));
+    assert!(shows(&app, "Annie"));
+    assert!(shows(&app, "Due in 2h 00m"));
+    assert!(shows(&app, "Due 10m ago"));
+    assert!(shows(
+        &app,
+        "A message you set a reminder for could not be found."
+    ));
+    assert!(!shows(&app, "A message you bookmarked could not be found."));
+
+    // Snooze Reminder: Discord's times, tomorrow at 9:00 chosen.
+    let _ = app.update(Message::Bar(window_bar::Event::InboxSnooze("d:5".into())));
+    let labels: Vec<String> = app
+        .win
+        .menu
+        .as_ref()
+        .expect("the times")
+        .rows
+        .iter()
+        .map(|row| row.label.to_string())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "in 30m",
+            "in 1h",
+            "in 4h",
+            "Tomorrow at 9:00am",
+            "Monday at 9:00am",
+            "Custom..."
+        ]
+    );
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(3)));
+    assert!(app.win.menu.is_none());
+    let snoozed = app.client.state().reminder("d:5").and_then(|r| r.due_at);
+    assert!(snoozed.is_some_and(|due| due > now), "{snoozed:?}");
+    assert!(!shows(&app, "Due 10m ago"));
+
+    // Mark Complete.
+    let _ = app.update(Message::Bar(window_bar::Event::InboxComplete("d:7".into())));
+    assert!(!shows(&app, "Annie"));
+    assert!(app.client.state().reminder("d:7").is_none());
+
+    // Custom...: a day and time, checked, then set.
+    let _ = app.update(Message::Bar(window_bar::Event::InboxSnooze("d:5".into())));
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(5)));
+    assert!(shows(&app, "Set Custom Reminder"));
+    let custom = |event| Message::Dialog(crate::dialogs::Event::Reminder(event));
+    let _ = app.update(custom(crate::reminders::Event::Date("2099-06-01".into())));
+    let _ = app.update(custom(crate::reminders::Event::Time("25:00".into())));
+    let _ = app.update(custom(crate::reminders::Event::Set));
+    assert!(shows(
+        &app,
+        "Enter a date as YYYY-MM-DD and a time as HH:MM."
+    ));
+    let _ = app.update(custom(crate::reminders::Event::Time("09:30".into())));
+    let _ = app.update(custom(crate::reminders::Event::Set));
+    assert!(!shows(&app, "Set Custom Reminder"));
+    let due = app.client.state().reminder("d:5").and_then(|r| r.due_at);
+    assert!(
+        due.is_some_and(|due| due > now + 365 * 86_400_000),
+        "{due:?}"
+    );
+    // Escape closes it without a change.
+    let _ = app.update(Message::Bar(window_bar::Event::InboxSnooze("d:5".into())));
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(5)));
+    let _ = app.update(Message::Key(
+        iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+        iced::keyboard::Modifiers::default(),
+    ));
+    assert!(!shows(&app, "Set Custom Reminder"));
+    assert_eq!(
+        app.client.state().reminder("d:5").and_then(|r| r.due_at),
+        due
+    );
 }
 
 /// The inbox's Mentions: Discord's filters ask for what they tick and stay

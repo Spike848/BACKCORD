@@ -577,6 +577,27 @@ Remove Bookmark	Rimuovi segnalibro
 Bookmarks	Segnalibri
 A message you bookmarked could not be found.	Impossibile trovare un messaggio che hai aggiunto ai segnalibri.
 Right-click any message and pick Bookmark Message. Find it here, for your eyes only.	Fai clic destro su un messaggio e scegli Aggiungi ai segnalibri. Lo ritroverai qui, visibile solo a te.
+Remind Me	Ricordamelo
+Edit Reminder	Modifica promemoria
+Remove Reminder	Rimuovi promemoria
+in 30m	tra 30 min
+in 1h	tra 1 ora
+in 4h	tra 4 ore
+Tomorrow at 9:00am	Domani alle 9:00
+Monday at 9:00am	Lunedì alle 9:00
+Custom...	Personalizzato...
+Set Custom Reminder	Imposta promemoria personalizzato
+Create Reminder	Crea promemoria
+Enter a date as YYYY-MM-DD and a time as HH:MM.	Inserisci una data come AAAA-MM-GG e un'ora come HH:MM.
+Pick a time in the future.	Scegli un momento nel futuro.
+Reminders	Promemoria
+Reminder Due	Promemoria scaduto
+Due in {}	Scade tra {}
+Due {} ago	Scaduto {} fa
+Snooze Reminder	Posticipa promemoria
+Mark Complete	Segna come completato
+A message you set a reminder for could not be found.	Impossibile trovare un messaggio per cui hai impostato un promemoria.
+Right-click any message and pick Remind Me. We'll nudge you here when it's due.	Fai clic destro su un messaggio e scegli Ricordamelo. Te lo ricorderemo qui alla scadenza.
 Mark as read	Segna come letto
 Open in New Tab	Apri in una nuova scheda
 Pin Tab	Fissa scheda
@@ -2629,6 +2650,7 @@ This voice channel is full.	Questo canale vocale è pieno.
 Keep messages under 16 KB.	I messaggi devono restare sotto i 16 KB.
 Couldn't bookmark the message. Try again.	Impossibile aggiungere il messaggio ai segnalibri. Riprova.
 Couldn't remove the bookmark. Try again.	Impossibile rimuovere il segnalibro. Riprova.
+Couldn't set the reminder. Try again.	Impossibile impostare il promemoria. Riprova.
 You	Tu
 Local preview	Anteprima locale
 A message carries up to {} files.	Un messaggio può contenere fino a {} file.

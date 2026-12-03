@@ -30,6 +30,10 @@ pub enum Event {
     /// The question before removing a message's reactions or embeds:
     /// yes, or no.
     Answer(bool),
+    /// Set Custom Reminder's fields and buttons (`reminders.rs`).
+    Reminder(crate::reminders::Event),
+    /// Time passed while a reminder waits: those come due notify.
+    RemindersDue,
 }
 
 /// What each answer does.
@@ -58,6 +62,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return crate::timeline::command_written(app);
             }
             Task::batch([app.sync(), crate::composer::refocus(app)])
+        }
+        Event::Reminder(event) => crate::reminders::update(app, event),
+        Event::RemindersDue => {
+            app.client.dispatch(Action::Reminder(
+                backcord_core::application::ReminderAction::Due,
+            ));
+            app.sync()
         }
     }
 }

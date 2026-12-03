@@ -548,8 +548,10 @@ one either. Help opens Discord's support site.
 Inbox opens a popout with Discord's tabs: Unreads, the channels and
 conversations with unread messages, muted ones only for a mention,
 Mentions, those that mention this account, each with its count (Discord's own
-Mentions tab lists the messages themselves), and Bookmarks, the messages
-bookmarked from their menu ([Bookmarks](discord/messages.md#bookmarks)).
+Mentions tab lists the messages themselves), Bookmarks, the messages
+bookmarked from their menu ([Bookmarks](discord/messages.md#bookmarks)), and
+Reminders, those given a reminder with Remind Me, with Snooze Reminder and
+Mark Complete ([Reminders](discord/messages.md#reminders)).
 Its Mark all as read asks Discord's "Mark all as read?" first, with Cancel
 and Mark As Read, Escape or a click outside cancelling; the title bar's own
 check, BACKCORD's, marks at once. Mentions has Discord's Filter button,

@@ -746,6 +746,7 @@ fn bookmarks_are_fetched_as_discord_connects_and_change_at_once() {
         room: general.into(),
         item: "d:42".into(),
         saved_at: 1,
+        due_at: None,
         message: None,
     }])));
     assert!(!app.state.bookmarks.loading);
@@ -755,7 +756,7 @@ fn bookmarks_are_fetched_as_discord_connects_and_change_at_once() {
     // Bookmarked, it shows first at once.
     assert!(matches!(
         app.dispatch(Action::Bookmark { item: "d:103".into(), saved: true }).as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::Bookmark { room, item, saved: true }))]
+        [Effect::Backend(Command::Discord(DiscordCommand::Bookmark { room, item, saved: true, due_at: None }))]
             if room == general && item == "d:103"
     ));
     assert!(app.state.bookmarked("d:103"));
@@ -778,10 +779,222 @@ fn bookmarks_are_fetched_as_discord_connects_and_change_at_once() {
     let effects = app.apply(Event::Bookmarked {
         item: "d:42".into(),
         saved: false,
+        due_at: None,
         result: Err("no".into()),
     });
     assert_eq!(bookmarks(&effects), 1);
     assert!(app.state.notice.is_some());
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn reminders_are_set_followed_and_told_of_when_due() {
+    use crate::application::{ReminderAction, ReminderChoice};
+    let general = "discord:10:21";
+    let saved = |effects: &[Effect]| -> Vec<(String, bool, Option<u64>)> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::Discord(DiscordCommand::Bookmark {
+                    item,
+                    saved,
+                    due_at,
+                    ..
+                })) => Some((item.clone(), *saved, *due_at)),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut app = connected();
+    app.apply(unread_channel(false, 110));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom(general.into()));
+    app.apply(window(general, chat::Direction::Latest, true));
+    app.apply(Event::Timeline {
+        room: general.into(),
+        messages: timeline(discord_messages(100..=105, &[])),
+    });
+    let saved_one = |item: &str, due_at| chat::Bookmark {
+        room: general.into(),
+        item: item.into(),
+        saved_at: 1,
+        due_at,
+        message: None,
+    };
+    // A reminder long overdue as BACKCORD starts isn't told of again.
+    app.apply(Event::Bookmarks(Ok(vec![
+        saved_one("d:42", None),
+        saved_one("d:43", Some(5)),
+    ])));
+    assert!(app.state.bookmarked("d:42"));
+    assert!(!app.state.bookmarked("d:43"));
+    assert!(app.state.reminder("d:43").is_some());
+    assert!(!app.state.reminders_ahead());
+
+    // Remind Me: in an hour, at once here.
+    let now = crate::clock::now_ms();
+    let effects = app.dispatch(Action::Reminder(ReminderAction::Set {
+        item: "d:103".into(),
+        choice: ReminderChoice::OneHour,
+    }));
+    let sent = saved(&effects);
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].0.as_str(), sent[0].1), ("d:103", true));
+    let due = sent[0].2.expect("a reminder's time");
+    assert!(due >= now + 3_600_000 && due < now + 3_700_000, "{due}");
+    assert_eq!(
+        app.state.reminder("d:103").and_then(|r| r.due_at),
+        Some(due)
+    );
+    assert!(app.state.reminders_ahead());
+    let reminders: Vec<&str> = app
+        .state
+        .saved_messages(true)
+        .iter()
+        .map(|r| r.item.as_str())
+        .collect();
+    assert_eq!(reminders, ["d:43", "d:103"]);
+    assert_eq!(app.state.saved_messages(false).len(), 1);
+    // A bookmark given a reminder becomes one, as Discord keeps one save.
+    let effects = app.dispatch(Action::Reminder(ReminderAction::Set {
+        item: "d:42".into(),
+        choice: ReminderChoice::Tomorrow,
+    }));
+    assert_eq!(saved(&effects).len(), 1);
+    assert!(!app.state.bookmarked("d:42"));
+    assert_eq!(app.state.bookmarks.list.len(), 3);
+
+    // Another device's: one made, one taken away.
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    let soon = crate::clock::now_ms();
+    app.apply(Event::SavedMessage {
+        item: "d:104".into(),
+        saved: Some(chat::Bookmark {
+            message: Some(chat::InboxMessage {
+                author: "Bob".into(),
+                text: "the setlist".into(),
+                ..Default::default()
+            }),
+            ..saved_one("d:104", Some(soon))
+        }),
+    });
+    app.apply(Event::SavedMessage {
+        item: "d:42".into(),
+        saved: None,
+    });
+    assert!(app.state.reminder("d:42").is_none());
+    assert!(app.state.reminder("d:104").is_some());
+
+    // Come due, it's told of once.
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    let told = app.dispatch(Action::Reminder(ReminderAction::Due));
+    assert!(
+        matches!(told.as_slice(), [Effect::Notify(alert)]
+            if alert.title == "Reminder Due"
+                && alert.body == "Bob: the setlist"
+                && alert.room == general
+                && alert.notice == Some(chat::OwnNotice::Reminder)),
+        "{} effects",
+        told.len()
+    );
+    assert!(
+        app.dispatch(Action::Reminder(ReminderAction::Due))
+            .is_empty()
+    );
+
+    // Snoozed, then Mark Complete.
+    let effects = app.dispatch(Action::Reminder(ReminderAction::Set {
+        item: "d:104".into(),
+        choice: ReminderChoice::ThirtyMinutes,
+    }));
+    assert!(
+        matches!(saved(&effects).as_slice(), [(item, true, Some(due))] if item == "d:104" && *due > soon)
+    );
+    assert_eq!(
+        saved(&app.dispatch(Action::Reminder(ReminderAction::Complete("d:104".into())))),
+        [("d:104".to_owned(), false, None)]
+    );
+    assert!(app.state.reminder("d:104").is_none());
+    // A bookmark isn't a reminder to complete.
+    app.dispatch(Action::Bookmark {
+        item: "d:105".into(),
+        saved: true,
+    });
+    assert!(
+        saved(&app.dispatch(Action::Reminder(ReminderAction::Complete("d:105".into())))).is_empty()
+    );
+
+    // Custom...: a day and time of one's own, checked first.
+    app.dispatch(Action::Reminder(ReminderAction::Custom("d:102".into())));
+    assert!(app.state.bookmarks.custom.is_some());
+    app.dispatch(Action::Reminder(ReminderAction::CustomDate(
+        "someday".into(),
+    )));
+    assert!(
+        app.dispatch(Action::Reminder(ReminderAction::CustomSet))
+            .is_empty()
+    );
+    assert!(
+        app.state
+            .bookmarks
+            .custom
+            .as_ref()
+            .is_some_and(|c| c.error.is_some())
+    );
+    app.dispatch(Action::Reminder(ReminderAction::CustomDate(
+        "2001-01-01".into(),
+    )));
+    app.dispatch(Action::Reminder(ReminderAction::CustomTime("09:00".into())));
+    assert!(
+        app.dispatch(Action::Reminder(ReminderAction::CustomSet))
+            .is_empty()
+    );
+    assert_eq!(
+        app.state.bookmarks.custom.as_ref().and_then(|c| c.error),
+        Some("Pick a time in the future.")
+    );
+    app.dispatch(Action::Reminder(ReminderAction::CustomDate(
+        "2099-06-01".into(),
+    )));
+    let effects = app.dispatch(Action::Reminder(ReminderAction::CustomSet));
+    assert!(matches!(saved(&effects).as_slice(), [(item, true, Some(_))] if item == "d:102"));
+    assert!(app.state.bookmarks.custom.is_none());
+
+    // Discord said no to a reminder: it says so, and asks for them again.
+    app.apply(Event::Bookmarked {
+        item: "d:102".into(),
+        saved: true,
+        due_at: Some(1),
+        result: Err("no".into()),
+    });
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Couldn't set the reminder. Try again.")
+    );
+}
+
+#[test]
+fn reminder_times_are_discords() {
+    use crate::application::ReminderChoice;
+    use chrono::{Datelike, TimeZone, Timelike};
+    let now = crate::clock::now_ms();
+    assert_eq!(ReminderChoice::ThirtyMinutes.due(now), now + 1_800_000);
+    assert_eq!(ReminderChoice::FourHours.due(now), now + 14_400_000);
+    let local = |ms: u64| {
+        chrono::Local
+            .timestamp_millis_opt(i64::try_from(ms).unwrap())
+            .unwrap()
+    };
+    let today = local(now).date_naive();
+    let tomorrow = local(ReminderChoice::Tomorrow.due(now));
+    assert_eq!(
+        (tomorrow.date_naive(), tomorrow.hour(), tomorrow.minute()),
+        (today + chrono::Days::new(1), 9, 0)
+    );
+    let monday = local(ReminderChoice::NextWeek.due(now));
+    assert_eq!(monday.weekday(), chrono::Weekday::Mon);
+    assert_eq!(monday.hour(), 9);
+    assert!(monday.date_naive() > today && monday.date_naive() <= today + chrono::Days::new(7));
 }
 
 #[test]

@@ -1,37 +1,167 @@
-//! Bookmarks, as Discord's client has them: Bookmark Message in a
-//! message's menu, the inbox's Bookmarks listing those saved, the newest
-//! first, and Remove Bookmark there or in the menu. Discord keeps them for
-//! the account; they're fetched once Discord connects, so the menu knows
-//! which messages are bookmarked, and again as the inbox's Bookmarks opens.
-//! See "Bookmarks" in docs/discord/messages.md.
+//! Bookmarks and reminders, as Discord's client has them: Bookmark Message
+//! and Remind Me in a message's menu, the inbox's Bookmarks listing those
+//! bookmarked, the newest first, and its Reminders those with a reminder,
+//! the soonest due first, with Mark Complete and Snooze Reminder; Remove
+//! Bookmark there or in the menu. Discord keeps them for the account, as
+//! saved messages, a reminder being one with a time it's due; they're
+//! fetched once Discord connects, so the menu knows which messages are
+//! saved, again as the inbox's Bookmarks or Reminders opens, and follow
+//! SAVED_MESSAGE_CREATE and SAVED_MESSAGE_DELETE from the account's other
+//! devices. A reminder that comes due while BACKCORD runs notifies. See
+//! "Bookmarks" and "Reminders" in docs/discord/messages.md.
 
 use super::*;
 use crate::chat::Bookmark;
 
-/// The account's bookmarks, as Discord last gave them, with this
-/// device's changes since.
+/// The account's bookmarks and reminders, as Discord last gave them, with
+/// this device's changes since.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bookmarks {
-    /// The newest bookmarked first.
+    /// The newest saved first: bookmarks, and reminders, which have a
+    /// `due_at`.
     pub list: Vec<Bookmark>,
     /// Asked for, and not come yet.
     pub loading: bool,
     pub error: Option<String>,
+    /// Set Custom Reminder's dialog, while it's open.
+    pub custom: Option<CustomReminder>,
     /// Fetched since Discord connected, or being fetched.
     asked: bool,
+    /// Reminders due by this time, in Unix milliseconds, were told of, or
+    /// were already due as the list first came.
+    told: u64,
+}
+
+/// Set Custom Reminder's dialog: the message, and the day and time typed,
+/// in this computer's time zone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CustomReminder {
+    pub item: String,
+    /// `YYYY-MM-DD` and `HH:MM`.
+    pub date: String,
+    pub time: String,
+    /// What's wrong with them, after Set Reminder.
+    pub error: Option<&'static str>,
+}
+
+/// Remind Me's and Snooze Reminder's times, as Discord's client offers
+/// them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReminderChoice {
+    ThirtyMinutes,
+    OneHour,
+    FourHours,
+    /// Tomorrow at 9:00.
+    Tomorrow,
+    /// Next Monday at 9:00.
+    NextWeek,
+}
+
+impl ReminderChoice {
+    pub const ALL: [Self; 5] = [
+        Self::ThirtyMinutes,
+        Self::OneHour,
+        Self::FourHours,
+        Self::Tomorrow,
+        Self::NextWeek,
+    ];
+
+    /// When a reminder set at `now` (Unix milliseconds) is due, in Unix
+    /// milliseconds: a day's time is this computer's.
+    pub fn due(self, now: u64) -> u64 {
+        use chrono::{Datelike, TimeZone};
+        const MINUTE: u64 = 60_000;
+        let days = match self {
+            Self::ThirtyMinutes => return now + 30 * MINUTE,
+            Self::OneHour => return now + 60 * MINUTE,
+            Self::FourHours => return now + 240 * MINUTE,
+            Self::Tomorrow => 1,
+            Self::NextWeek => {
+                let today = chrono::Local
+                    .timestamp_millis_opt(i64::try_from(now).unwrap_or_default())
+                    .single()
+                    .map_or(0, |now| now.weekday().num_days_from_monday());
+                7 - u64::from(today)
+            }
+        };
+        let day = chrono::Local
+            .timestamp_millis_opt(i64::try_from(now).unwrap_or_default())
+            .single()
+            .map(|now| now.date_naive() + chrono::Days::new(days));
+        day.and_then(|day| day.and_hms_opt(9, 0, 0))
+            .and_then(|at| chrono::Local.from_local_datetime(&at).earliest())
+            .and_then(|at| u64::try_from(at.timestamp_millis()).ok())
+            .unwrap_or(now + days * 24 * 60 * MINUTE)
+    }
+}
+
+/// What's done to a message's reminder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReminderAction {
+    /// Remind Me, Edit Reminder or Snooze Reminder: `item`'s reminder at
+    /// one of Discord's times.
+    Set {
+        item: String,
+        choice: ReminderChoice,
+    },
+    /// Mark Complete: the reminder taken away.
+    Complete(String),
+    /// Custom...: Set Custom Reminder's dialog for `item`, and what's
+    /// typed in it, and its Set Reminder and Cancel.
+    Custom(String),
+    CustomDate(String),
+    CustomTime(String),
+    CustomSet,
+    CustomCancel,
+    /// Time passed: the reminders come due since tell of it.
+    Due,
 }
 
 impl AppState {
-    /// Whether the message `item` is bookmarked.
+    /// Whether the message `item` is bookmarked, without a reminder.
     pub fn bookmarked(&self, item: &str) -> bool {
         self.bookmarks
             .list
             .iter()
-            .any(|bookmark| bookmark.item == item)
+            .any(|bookmark| bookmark.item == item && bookmark.due_at.is_none())
     }
 
-    /// Whether a message's menu offers Bookmark Message: a sent message in
-    /// a Discord channel or DM, as Discord's client offers it.
+    /// The message `item`'s reminder, if it has one.
+    pub fn reminder(&self, item: &str) -> Option<&Bookmark> {
+        self.bookmarks
+            .list
+            .iter()
+            .find(|bookmark| bookmark.item == item && bookmark.due_at.is_some())
+    }
+
+    /// The inbox's Bookmarks, the newest first, or its Reminders, the
+    /// soonest due first.
+    pub fn saved_messages(&self, reminders: bool) -> Vec<&Bookmark> {
+        let mut list: Vec<&Bookmark> = self
+            .bookmarks
+            .list
+            .iter()
+            .filter(|bookmark| bookmark.due_at.is_some() == reminders)
+            .collect();
+        if reminders {
+            list.sort_by_key(|bookmark| bookmark.due_at);
+        }
+        list
+    }
+
+    /// Whether a reminder is still to come due, which the window's clock
+    /// then follows ([`ReminderAction::Due`]).
+    pub fn reminders_ahead(&self) -> bool {
+        let told = self.bookmarks.told;
+        self.bookmarks
+            .list
+            .iter()
+            .any(|bookmark| bookmark.due_at.is_some_and(|due| due > told))
+    }
+
+    /// Whether a message's menu offers Bookmark Message and Remind Me: a
+    /// sent message in a Discord channel or DM, as Discord's client offers
+    /// them.
     pub fn bookmarks_message(&self, item: &str) -> bool {
         self.message_link(item).is_some()
     }
@@ -59,18 +189,21 @@ impl Application {
         vec![Effect::Backend(Command::Discord(DiscordCommand::Bookmarks))]
     }
 
-    /// Bookmarks the message `item`, or takes its bookmark away: at once
-    /// here, and undone if Discord says no. A bookmark the inbox lists
-    /// knows its room, even with the message no longer there.
+    /// Bookmarks the message `item`, or takes its bookmark away.
     pub(super) fn bookmark(&mut self, item: String, saved: bool) -> Vec<Effect> {
-        let listed = self
-            .state
-            .bookmarks
-            .list
-            .iter()
-            .position(|bookmark| bookmark.item == item);
+        self.save_message(item, saved, None)
+    }
+
+    /// Saves the message `item` as a bookmark, or with `due_at` (Unix
+    /// milliseconds) a reminder, or takes it away (`saved` false): at once
+    /// here, and undone if Discord says no. One saved already becomes the
+    /// other, as Discord keeps one save a message. A saved message the
+    /// inbox lists knows its room, even with the message no longer there.
+    fn save_message(&mut self, item: String, saved: bool, due_at: Option<u64>) -> Vec<Effect> {
+        let list = &mut self.state.bookmarks.list;
+        let listed = list.iter().position(|bookmark| bookmark.item == item);
         let room = match listed {
-            Some(at) => self.state.bookmarks.list[at].room.clone(),
+            Some(at) => list[at].room.clone(),
             None if saved && self.state.bookmarks_message(&item) => {
                 match self.state.room_of(&item) {
                     Some(room) => room.clone(),
@@ -91,9 +224,13 @@ impl Application {
                         room: room.clone(),
                         item: item.clone(),
                         saved_at: crate::clock::now_ms(),
+                        due_at,
                         message,
                     },
                 );
+            }
+            (true, Some(at)) if self.state.bookmarks.list[at].due_at != due_at => {
+                self.state.bookmarks.list[at].due_at = due_at;
             }
             (false, Some(at)) => {
                 self.state.bookmarks.list.remove(at);
@@ -104,11 +241,133 @@ impl Application {
             return vec![];
         }
         vec![Effect::Backend(Command::Discord(
-            DiscordCommand::Bookmark { room, item, saved },
+            DiscordCommand::Bookmark {
+                room,
+                item,
+                saved,
+                due_at,
+            },
         ))]
     }
 
-    /// Discord's bookmarks came, or a bookmark changed, or didn't.
+    /// Remind Me and what follows it: a reminder set, moved, completed, or
+    /// set at a time of one's own; or its coming due.
+    pub(super) fn reminder_action(&mut self, action: ReminderAction) -> Vec<Effect> {
+        let now = crate::clock::now_ms();
+        match action {
+            ReminderAction::Set { item, choice } => {
+                self.save_message(item, true, Some(choice.due(now)))
+            }
+            ReminderAction::Complete(item) => match self.state.reminder(&item) {
+                Some(_) => self.save_message(item, false, None),
+                None => vec![],
+            },
+            ReminderAction::Custom(item) => {
+                if self.state.reminder(&item).is_some() || self.state.bookmarks_message(&item) {
+                    let at = self
+                        .state
+                        .reminder(&item)
+                        .and_then(|reminder| reminder.due_at)
+                        .unwrap_or(ReminderChoice::OneHour.due(now));
+                    let (date, time) = server_events::local_date_time(
+                        i64::try_from(at / 1000).unwrap_or_default(),
+                    );
+                    self.state.bookmarks.custom = Some(CustomReminder {
+                        item,
+                        date,
+                        time,
+                        error: None,
+                    });
+                }
+                vec![]
+            }
+            ReminderAction::CustomDate(date) => {
+                if let Some(custom) = &mut self.state.bookmarks.custom {
+                    custom.date = date;
+                    custom.error = None;
+                }
+                vec![]
+            }
+            ReminderAction::CustomTime(time) => {
+                if let Some(custom) = &mut self.state.bookmarks.custom {
+                    custom.time = time;
+                    custom.error = None;
+                }
+                vec![]
+            }
+            ReminderAction::CustomSet => {
+                let Some(custom) = &mut self.state.bookmarks.custom else {
+                    return vec![];
+                };
+                let due = server_events::local_seconds(&custom.date, &custom.time)
+                    .and_then(|seconds| u64::try_from(seconds).ok())
+                    .map(|seconds| seconds * 1000);
+                match due {
+                    None => {
+                        custom.error = Some("Enter a date as YYYY-MM-DD and a time as HH:MM.");
+                        vec![]
+                    }
+                    Some(due) if due <= now => {
+                        custom.error = Some("Pick a time in the future.");
+                        vec![]
+                    }
+                    Some(due) => {
+                        let item = std::mem::take(&mut custom.item);
+                        self.state.bookmarks.custom = None;
+                        self.save_message(item, true, Some(due))
+                    }
+                }
+            }
+            ReminderAction::CustomCancel => {
+                self.state.bookmarks.custom = None;
+                vec![]
+            }
+            ReminderAction::Due => self.reminders_due(now),
+        }
+    }
+
+    /// Tells of each reminder come due since last asked, by `now`, unless
+    /// Do Not Disturb holds them back; it stays in the inbox's Reminders.
+    fn reminders_due(&mut self, now: u64) -> Vec<Effect> {
+        let told = std::mem::replace(&mut self.state.bookmarks.told, now);
+        if told == 0 || self.state.do_not_disturb() {
+            return vec![];
+        }
+        self.state
+            .bookmarks
+            .list
+            .iter()
+            .filter(|bookmark| bookmark.due_at.is_some_and(|due| due > told && due <= now))
+            .map(|reminder| {
+                let (body, english_body) = match &reminder.message {
+                    Some(message) => (
+                        chat::notification_text(&format!("{}: {}", message.author, message.text)),
+                        false,
+                    ),
+                    None => (
+                        "A message you set a reminder for could not be found.".to_owned(),
+                        true,
+                    ),
+                };
+                Effect::Notify(chat::Alert {
+                    room: reminder.room.clone(),
+                    title: "Reminder Due".into(),
+                    body,
+                    picture: None,
+                    call: false,
+                    mention: false,
+                    relationship: false,
+                    friend: None,
+                    event: false,
+                    notice: Some(chat::OwnNotice::Reminder),
+                    english_body,
+                })
+            })
+            .collect()
+    }
+
+    /// Discord's bookmarks came, or one changed here or elsewhere, or
+    /// didn't.
     pub(super) fn bookmarks_event(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Bookmarks(result) => {
@@ -118,20 +377,43 @@ impl Application {
                     Ok(list) => {
                         bookmarks.list = list;
                         bookmarks.error = None;
+                        if bookmarks.told == 0 {
+                            bookmarks.told = crate::clock::now_ms();
+                        }
                     }
                     Err(error) => bookmarks.error = Some(error),
+                }
+                vec![]
+            }
+            Event::SavedMessage { item, saved } => {
+                let list = &mut self.state.bookmarks.list;
+                let listed = list.iter().position(|bookmark| bookmark.item == item);
+                match (saved, listed) {
+                    (Some(mut saved), Some(at)) => {
+                        // What Discord sends of a deleted message is none.
+                        if saved.message.is_none() {
+                            saved.message = list[at].message.take();
+                        }
+                        list[at] = saved;
+                    }
+                    (Some(saved), None) => list.insert(0, saved),
+                    (None, Some(at)) => {
+                        list.remove(at);
+                    }
+                    (None, None) => {}
                 }
                 vec![]
             }
             Event::Bookmarked {
                 item,
                 saved,
+                due_at,
                 result: Err(_),
             } => {
-                self.state.notice = Some(if saved {
-                    "Couldn't bookmark the message. Try again.".into()
-                } else {
-                    "Couldn't remove the bookmark. Try again.".into()
+                self.state.notice = Some(match (saved, due_at) {
+                    (true, Some(_)) => "Couldn't set the reminder. Try again.".into(),
+                    (true, None) => "Couldn't bookmark the message. Try again.".into(),
+                    (false, _) => "Couldn't remove the bookmark. Try again.".into(),
                 });
                 // What Discord keeps, as it is: `item`'s bookmark and any other.
                 tracing::debug!(item, saved, "the bookmark didn't change");
