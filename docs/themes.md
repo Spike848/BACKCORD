@@ -322,9 +322,10 @@ redraws: no message and no rebuild of the view, and only while it shows.
 iced has no way to redraw one widget alone: each redraw draws the
 window's whole widget tree (the view itself isn't built again), and the
 software renderer then repaints only the areas that changed. It holds its
-last frame, and asks for none, while moving pictures don't play
-(Messages' Animate set to never, nobody using BACKCORD for 15 s, Game
-Mode) or the window isn't in front, as when it's minimized. The dock's row
+last frame, and asks for none, while Messages' Animate is set to never
+or the window isn't in front (as when it's minimized, or in Game Mode);
+in front it burns on in a loop, even with nobody using BACKCORD
+(`pictures::flames_move`). The dock's row
 stands 4 px lower and the account's name 2 px further from its buttons
 while it's on, so the fire reaches no text at rest (`flames::REACH`).
 

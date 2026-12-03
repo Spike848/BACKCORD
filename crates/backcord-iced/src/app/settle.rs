@@ -30,7 +30,7 @@ impl App {
                 .prefs
                 .flaming_buttons
                 .unwrap_or(true)
-                .then(|| crate::pictures::plays(self) && self.shell.focused),
+                .then(|| crate::pictures::flames_move(self)),
             layout: &self.layout,
             themes: &self.themes,
             account: &self.account,

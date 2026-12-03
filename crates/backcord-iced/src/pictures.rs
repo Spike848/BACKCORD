@@ -470,6 +470,15 @@ pub fn plays(app: &App) -> bool {
     }
 }
 
+/// Whether the flaming buttons' fire moves: in a loop for as long as the
+/// window is in front, even with nobody using it, unless Animate is Never
+/// (or Game Mode, which only holds a window that isn't in front).
+pub fn flames_move(app: &App) -> bool {
+    app.shell.focused
+        && !game_mode(app)
+        && app.layout.prefs.animate != crate::layout::Animate::Never
+}
+
 /// Whether Game Mode holds BACKCORD back, as Phoenix's does: it's on (as
 /// it is unless turned off), this account shows a game it plays, which
 /// BACKCORD found running or a game's Rich Presence set, and the window
