@@ -182,6 +182,7 @@ pub fn command(
         | Command::Send { room, .. }
         | Command::Edit { room, .. }
         | Command::React { room, .. }
+        | Command::SuperReact { room, .. }
         | Command::Reactors { room, .. }
         | Command::Vote { room, .. }
         | Command::EndPoll { room, .. }
@@ -355,7 +356,8 @@ pub fn command(
                 });
             }
         }
-        Command::React { item, key, .. } => channel.react(discord, done, &item, &key),
+        Command::React { item, key, .. } => channel.react(discord, done, &item, &key, false),
+        Command::SuperReact { item, key, .. } => channel.react(discord, done, &item, &key, true),
         Command::Reactors {
             item,
             key,

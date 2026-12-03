@@ -604,6 +604,41 @@ impl<'a> View<'a> {
             .into()
     }
 
+    /// Discord's Super Reaction toggle beside the search, for a reaction: lit
+    /// while on. Without Nitro it's greyed and its tooltip offers Nitro.
+    fn super_view(&self, on: bool) -> Element<'a, Message> {
+        use backcord_iced_kit::i18n::tr;
+        let theme = self.cx.look.theme;
+        let nitro = self.cx.app.discord_nitro();
+        let on = on && nitro;
+        let tint = if on { theme.accent } else { theme.secondary };
+        let glyph = self.cx.look.glyph(Icon::Gem, 20, tint);
+        let toggle = button(container(glyph).center(32.0))
+            .padding(0)
+            .on_press_maybe(nitro.then_some(Message::Picker(Event::SuperReactions)))
+            .style(lit_style(
+                on.then_some(theme.accent_soft),
+                theme.wash(0.12),
+                6.0,
+            ));
+        let tip = if !nitro {
+            tr("Want to start the hype train? Get Nitro to add a Super Reaction.")
+        } else if on {
+            tr("Super Reactions enabled")
+        } else {
+            tr("Enable Super Reactions")
+        };
+        let toggle = iced::widget::tooltip(
+            toggle,
+            backcord_iced_kit::controls::tip(theme, tip),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6);
+        container(toggle)
+            .padding(iced::Padding::ZERO.right(4).top(4))
+            .into()
+    }
+
     /// An emoji as the grid, rail or foot draws it, `size` across.
     fn face_view(
         &self,
@@ -817,7 +852,11 @@ impl<'a> View<'a> {
                 theme,
             ),
         };
-        let field = row![field, self.tones_view(tab, picker.tones)].align_y(Alignment::Center);
+        let mut field = row![field].align_y(Alignment::Center);
+        if matches!(picker.target, Target::React(..)) {
+            field = field.push(self.super_view(picker.super_react));
+        }
+        let field = field.push(self.tones_view(tab, picker.tones));
         let view = column![
             field,
             row![rail, grid].height(Length::Fill),

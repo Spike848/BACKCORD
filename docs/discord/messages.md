@@ -281,6 +281,22 @@ BACKCORD is back, rather than showing an error.
   nicknames, as Discord's client shows them. A moderator removes someone's
   reaction with `DELETE …/reactions/{emoji}/0/{user}?location=Message&burst=false`.
   Super reactions aren't listed apart yet.
+- Super reactions (Discord's burst) are with Nitro. The reaction picker has
+  Discord's Super Reaction toggle beside its search (Enable Super Reactions;
+  without Nitro it's greyed, its tooltip offering Nitro); with it on, a pick
+  sends `PUT …/reactions/{emoji}/@me?location=Message&type=1`, and taking one
+  back `DELETE …/reactions/{emoji}/1/@me?location=Message&burst=true`. A
+  message's reactions carry `count_details` (`normal`, `burst`),
+  `me_burst` and `burst_colors`; MESSAGE_REACTION_ADD and _REMOVE say
+  `type: 1` (and `burst_colors`) for a super reaction. The plain `count` and
+  the super count are kept apart, and a super reaction shows as a chip of its
+  own after the emoji's plain one, edged and glowing in the first burst
+  colour, with its own count; a click on it adds or takes back this
+  account's. There are no burst credits to count: Discord's own help says
+  Nitro makes Super Reactions unlimited, and no endpoint of the user API
+  (docs.discord.food) gives credits, so BACKCORD has no "no Super
+  Reactions left" message. Who gave a super reaction (`type=1` in the
+  reactors list) isn't asked for yet, nor is the chip animated.
 - A moderator (Manage Messages) clears a message's reactions as Discord's
   menu does, each asked first in Discord's words: Remove Reactions, a
   submenu of its reactions, sends `DELETE …/reactions/{emoji}`, and Remove

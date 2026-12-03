@@ -98,6 +98,8 @@ pub enum Event {
     /// chosen, 0 none to 5 dark.
     Tones,
     Tone(u8),
+    /// The Super Reaction toggle beside the search, for a reaction.
+    SuperReactions,
     /// A Soundmoji picked: its tag, for the composer.
     Sound(String),
 }
@@ -133,6 +135,8 @@ pub struct Picker {
     widen_from: Option<f32>,
     /// The emoji's skin tones, open beside the search.
     tones: bool,
+    /// A reaction picked goes as a super reaction (Nitro).
+    super_react: bool,
 }
 
 impl Picker {
@@ -194,6 +198,7 @@ impl Picker {
             width,
             widen_from: None,
             tones: false,
+            super_react: false,
         };
         let query = open_tab(tab, cx);
         picker.show(tab, &query);
@@ -283,6 +288,10 @@ impl Picker {
             Event::Tab(tab) => self.switch_tab(tab, cx),
             Event::Tones => {
                 self.tones = !self.tones;
+                Task::none()
+            }
+            Event::SuperReactions => {
+                self.super_react = !self.super_react;
                 Task::none()
             }
             Event::Tone(tone) => {
@@ -438,6 +447,7 @@ impl Picker {
         cx.request(Request::PlaceEmoji {
             target: self.target.clone(),
             key,
+            burst: self.super_react,
         });
         if matches!(self.target, Target::Composer | Target::Edit) {
             return Task::none();
@@ -651,13 +661,17 @@ pub fn emoji_text(app: &App, key: &str) -> String {
 /// An emoji picked goes where the picker was opened for: the
 /// composer's text, the edit's, a reaction, the custom status or a
 /// poll's answer.
-pub fn place_emoji(app: &mut App, target: Target, key: String) -> Task<Message> {
+pub fn place_emoji(app: &mut App, target: Target, key: String, burst: bool) -> Task<Message> {
     let text = emoji_text(app, &key);
     match target {
         Target::Composer => crate::composer::insert(app, Writing::Draft, &text),
         Target::Edit => crate::composer::insert(app, Writing::Edit, &text),
         Target::React(item, _) => {
-            app.client.dispatch(Action::React { item, key });
+            app.client.dispatch(if burst {
+                Action::SuperReact { item, key }
+            } else {
+                Action::React { item, key }
+            });
             app.dirty = true;
         }
         Target::Status(_) => app.status.emoji(key),

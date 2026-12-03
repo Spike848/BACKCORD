@@ -178,6 +178,7 @@ fn a_server_profile_is_edited_as_discords_per_server_profile_editor_does() {
         mime: "image/png",
         data: Arc::from(&b"png"[..]),
         preview: Arc::default(),
+        studio: None,
     };
     app.apply(Event::ProfilePicture {
         kind: ProfilePicture::Avatar,
@@ -316,6 +317,7 @@ fn the_main_profile_is_edited_as_discords_profile_editor_does() {
         mime: "image/gif",
         data: Arc::from(&b"gif"[..]),
         preview: Arc::default(),
+        studio: None,
     };
     let read = |app: &mut Application, picked: &PickedPicture| {
         assert_eq!(

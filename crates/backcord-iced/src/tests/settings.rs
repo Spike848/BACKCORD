@@ -2243,6 +2243,7 @@ fn messages_hide_reactions_and_show_spoilers_as_chosen() {
             key: "👍".into(),
             count: 42,
             mine: false,
+            ..Default::default()
         }],
         attachments: vec![Attachment {
             name: "plot.png".into(),

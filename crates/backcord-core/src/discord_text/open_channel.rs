@@ -1134,6 +1134,7 @@ impl OpenChannel {
         done: &UnboundedSender<Done>,
         item: &str,
         key: &str,
+        burst: bool,
     ) {
         let Some(message) =
             sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
@@ -1149,15 +1150,29 @@ impl OpenChannel {
         let emoji = known
             .map_or(key, |reaction| reaction.emoji.as_str())
             .to_owned();
-        let add = !known.is_some_and(|reaction| reaction.me);
-        let pending = (message.id.clone(), emoji.clone());
+        let add = !known.is_some_and(|reaction| {
+            if burst {
+                reaction.me_burst
+            } else {
+                reaction.me
+            }
+        });
+        // A super reaction and a plain one of the same emoji go apart.
+        let pending = (
+            message.id.clone(),
+            format!("{}{emoji}", if burst { "+" } else { "" }),
+        );
         if !self.reacting.lock().unwrap().insert(pending.clone()) {
             return;
         }
         let (discord, done, reacting) = (discord.clone(), done.clone(), self.reacting.clone());
         let (room, channel, id) = (self.room.clone(), self.channel.clone(), message.id.clone());
         tokio::spawn(async move {
-            let result = discord.react(&channel, &id, &emoji, add).await;
+            let result = if burst {
+                discord.super_react(&channel, &id, &emoji, add).await
+            } else {
+                discord.react(&channel, &id, &emoji, add).await
+            };
             reacting.lock().unwrap().remove(&pending);
             if let Err(error) = result {
                 let _ = done.send(Done::Failed {
@@ -2277,6 +2292,15 @@ impl OpenChannel {
                     key: reaction.key.clone(),
                     count: reaction.count,
                     mine: reaction.me,
+                    burst: reaction.burst,
+                    burst_mine: reaction.me_burst,
+                    burst_colors: reaction
+                        .burst_colors
+                        .iter()
+                        .filter_map(|color| {
+                            u32::from_str_radix(color.trim_start_matches('#'), 16).ok()
+                        })
+                        .collect(),
                 })
                 .collect(),
             attachments,
@@ -2521,11 +2545,12 @@ fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) ->
             animated,
             me,
             added,
+            burst,
         } if id == channel => {
             let order = message.parse().unwrap_or_default();
             messages
                 .get_mut(&order)?
-                .react(key, emoji, *animated, *me, *added);
+                .react(key, emoji, *animated, *me, *added, burst.as_deref());
             Some(order)
         }
         Live::ReactionsCleared {

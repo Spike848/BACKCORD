@@ -34,6 +34,8 @@ pub(super) fn live_events(
             animated: data["emoji"]["animated"].as_bool().unwrap_or(false),
             me: data["user_id"] == me,
             added,
+            burst: (data["type"].as_u64() == Some(1) || data["burst"].as_bool() == Some(true))
+                .then(|| message::colors(&data["burst_colors"])),
         })
     };
     // Discord sends an answer's id as a number, but takes either.
@@ -214,6 +216,7 @@ pub(super) fn live_events(
                         animated,
                         me: *user == me,
                         added: true,
+                        burst: None,
                     })
                 })
                 .collect()
@@ -346,6 +349,39 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_super_reaction_brings_its_colours() {
+        let data = json!({
+            "channel_id": "10", "message_id": "20", "user_id": "2", "type": 1,
+            "burst": true, "burst_colors": ["#f0ca59"],
+            "emoji": {"id": null, "name": "🎉"},
+        });
+        let names = RwLock::default();
+        let live = live_events("3", None, &names, &Event::MessageReactionAdd, &data, None);
+        assert!(matches!(
+            &live[..],
+            [Live::Reaction { burst: Some(colors), added: true, me: false, .. }] if colors == &["#f0ca59"]
+        ));
+        let plain = json!({"channel_id": "10", "message_id": "20", "user_id": "2", "type": 0,
+            "emoji": {"id": null, "name": "🎉"}});
+        let live = live_events(
+            "3",
+            None,
+            &names,
+            &Event::MessageReactionRemove,
+            &plain,
+            None,
+        );
+        assert!(matches!(
+            &live[..],
+            [Live::Reaction {
+                burst: None,
+                added: false,
+                ..
+            }]
+        ));
+    }
 
     #[test]
     fn a_burst_of_reactions_adds_one_for_each_person() {

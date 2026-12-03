@@ -2121,11 +2121,19 @@ pub fn named_emoji(text: &str) -> (String, Vec<CustomEmoji>) {
     (out, emoji)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reaction {
     pub key: String,
+    /// How many gave it as an ordinary reaction.
     pub count: usize,
     pub mine: bool,
+    /// How many gave it as a super reaction (Discord's burst), which shows
+    /// as a chip of its own with a glow.
+    pub burst: usize,
+    /// This account gave it as a super reaction.
+    pub burst_mine: bool,
+    /// The colours that glow, as `0xRRGGBB`; empty for Discord's default.
+    pub burst_colors: Vec<u32>,
 }
 
 /// Someone who reacted to a message, as a list of them shows them.
@@ -3156,6 +3164,12 @@ pub enum Command {
         silent: bool,
     },
     React {
+        room: String,
+        item: String,
+        key: String,
+    },
+    /// Adds this account's super reaction to an item, or takes it back.
+    SuperReact {
         room: String,
         item: String,
         key: String,
@@ -4963,6 +4977,9 @@ pub enum EmojiAction {
     Upload {
         name: String,
         picture: PickedPicture,
+        /// How Emoji Studio cuts a moving picture, whose frames are cut as
+        /// it's sent.
+        framing: crate::emoji_studio::Framing,
     },
     Rename {
         id: String,
@@ -6676,6 +6693,9 @@ pub struct PickedPicture {
     pub mime: &'static str,
     pub data: Arc<[u8]>,
     pub preview: Arc<Picture>,
+    /// For a new emoji, what its dialog crops, zooms and turns (Emoji
+    /// Studio); `data` and `preview` are its first cut.
+    pub studio: Option<Arc<crate::emoji_studio::EmojiSource>>,
 }
 
 /// What changes in this account's profile: each field that does, a
@@ -6784,6 +6804,7 @@ impl Command {
             Command::Send { room, .. }
             | Command::Edit { room, .. }
             | Command::React { room, .. }
+            | Command::SuperReact { room, .. }
             | Command::Reactors { room, .. }
             | Command::Vote { room, .. }
             | Command::SendPoll { room, .. }

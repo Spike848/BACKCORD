@@ -103,6 +103,86 @@ impl<M: Clone> Hooks<M> for Scrub<'_, M> {
 }
 
 // ---------------------------------------------------------------------------
+// A picture dragged within its frame
+
+/// Its child, which the pointer drags: each move with the button down
+/// says how far it went since the last, as fractions of the child's width
+/// and height, with `dragged`: Emoji Studio's picture in its square.
+pub struct Pan<'a, M> {
+    dragged: Box<dyn Fn(f32, f32) -> M + 'a>,
+}
+
+impl<'a, M: Clone> Pan<'a, M> {
+    pub fn new(
+        child: impl Into<Element<'a, M>>,
+        dragged: impl Fn(f32, f32) -> M + 'a,
+    ) -> Wrap<'a, Self, M> {
+        Wrap::new(
+            child,
+            Self {
+                dragged: Box::new(dragged),
+            },
+        )
+    }
+}
+
+/// Where the pointer was last, while the button is down on it.
+#[derive(Default)]
+pub struct PanState {
+    from: Option<Point>,
+}
+
+impl<M: Clone> Hooks<M> for Pan<'_, M> {
+    type State = PanState;
+
+    fn update(
+        &mut self,
+        state: &mut PanState,
+        event: &iced::Event,
+        at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        child.update(shell);
+        let bounds = at.bounds;
+        if let Some(from) = state.from
+            && let Some(position) = moved_to(event, at.cursor)
+        {
+            state.from = Some(position);
+            let (dx, dy) = (position.x - from.x, position.y - from.y);
+            if dx != 0.0 || dy != 0.0 {
+                shell.publish((self.dragged)(
+                    dx / bounds.width.max(1.0),
+                    dy / bounds.height.max(1.0),
+                ));
+            }
+        }
+        match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                if let Some(position) = at.cursor.position_over(bounds) {
+                    state.from = Some(position);
+                    shell.capture_event();
+                }
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                state.from = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn interaction(&self, state: &PanState, at: At, _: mouse::Interaction) -> mouse::Interaction {
+        if state.from.is_some() {
+            mouse::Interaction::Grabbing
+        } else if at.cursor.is_over(at.bounds) {
+            mouse::Interaction::Grab
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // An edge dragged to resize
 
 /// The edge between two panels, which a drag moves: 2 px wide, drawn as a

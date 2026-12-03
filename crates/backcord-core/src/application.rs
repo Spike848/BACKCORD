@@ -2163,6 +2163,11 @@ pub enum Action {
         item: String,
         key: String,
     },
+    /// A super reaction in place of an ordinary one; with Nitro.
+    SuperReact {
+        item: String,
+        key: String,
+    },
     RequestDelete(String),
     /// Several messages, picked together: one question deletes those this
     /// account may delete.
@@ -4788,6 +4793,7 @@ impl Application {
                 vec![]
             }
             Action::React { item, key } => self.react(item, key),
+            Action::SuperReact { item, key } => self.super_react(item, key),
             Action::RequestDelete(item) => self.request_delete(item),
             Action::RequestDeleteMany(items) => self.request_delete_many(items),
             Action::DeleteNow(item) => self.delete_now(item),

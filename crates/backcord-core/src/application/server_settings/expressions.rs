@@ -6,9 +6,10 @@
 
 use super::*;
 use crate::chat::{
-    EmojiAction, GuildSettings, PickedPicture, ServerEmoji, ServerSticker, StickerAction,
-    StickerForm,
+    EmojiAction, GuildSettings, PickedPicture, Picture, Pixels, ServerEmoji, ServerSticker,
+    StickerAction, StickerForm,
 };
+use crate::emoji_studio::{EmojiSource, Framing};
 
 /// Each kind's emoji slots without boosts, and with `MORE_EMOJI`.
 pub const EMOJI_SLOTS: usize = 50;
@@ -40,6 +41,16 @@ pub enum EmojiInput {
     Delete(String),
     /// The new emoji's name, as typed.
     Name(String),
+    /// Emoji Studio: the picture dragged, by thousandths of the square shown
+    /// across and down.
+    Pan(i32, i32),
+    /// Emoji Studio's zoom, in thousandths (1000 fits the picture's smaller
+    /// side), and zoomed in or out by that many.
+    Zoom(u32),
+    ZoomBy(i32),
+    /// Emoji Studio's Rotate, a quarter turn clockwise, and Flip.
+    Rotate,
+    Flip,
     Finish,
     Cancel,
 }
@@ -62,6 +73,8 @@ pub enum StickerInput {
 #[derive(Clone, Debug, Default)]
 pub struct EmojiUpload {
     pub picture: Option<PickedPicture>,
+    /// How Emoji Studio cuts `picture`'s source.
+    pub framing: Framing,
     pub name: String,
     pub saving: bool,
     pub error: Option<String>,
@@ -72,6 +85,45 @@ impl EmojiUpload {
         self.picture
             .as_ref()
             .is_some_and(|picture| picture.mime == "image/gif")
+    }
+
+    /// Emoji Studio's picture to cut, with what the dialog shows of it.
+    pub fn source(&self) -> Option<&EmojiSource> {
+        self.picture.as_ref()?.studio.as_deref()
+    }
+
+    /// Changes how the picture is cut and cuts it again for the preview.
+    fn reframe(&mut self, change: impl FnOnce(&EmojiSource, Framing) -> Framing) {
+        let Some(picture) = self.picture.as_mut() else {
+            return;
+        };
+        let Some(source) = picture.studio.clone() else {
+            return;
+        };
+        let framing = change(&source, self.framing);
+        if framing == self.framing {
+            return;
+        }
+        self.framing = framing;
+        let cut = source.cut(&framing);
+        picture.preview = Arc::new(Picture {
+            width: cut.width(),
+            height: cut.height(),
+            rgba: Pixels::new(cut.width(), cut.height(), cut.into_raw()),
+            animation: None,
+        });
+    }
+
+    /// The zoom, 0 to 100 along its range, for the slider.
+    pub fn zoom_percent(&self) -> u32 {
+        let Some(source) = self.source() else {
+            return 0;
+        };
+        let least = source.min_zoom();
+        let span = (crate::emoji_studio::MAX_ZOOM - least).max(f32::EPSILON);
+        (((self.framing.zoom - least) / span) * 100.0)
+            .round()
+            .clamp(0.0, 100.0) as u32
     }
 }
 
@@ -370,6 +422,44 @@ impl Application {
                 }
                 return vec![];
             }
+            EmojiInput::Pan(dx, dy) => {
+                if let Some(upload) = page.upload.as_mut().filter(|upload| !upload.saving) {
+                    let (dx, dy) = (dx as f32 / 1000.0, dy as f32 / 1000.0);
+                    upload.reframe(|source, framing| source.pan(framing, dx, dy));
+                }
+                return vec![];
+            }
+            EmojiInput::Zoom(zoom) => {
+                if let Some(upload) = page.upload.as_mut().filter(|upload| !upload.saving) {
+                    let zoom = zoom as f32 / 1000.0;
+                    upload.reframe(|source, framing| source.settled(Framing { zoom, ..framing }));
+                }
+                return vec![];
+            }
+            EmojiInput::ZoomBy(by) => {
+                if let Some(upload) = page.upload.as_mut().filter(|upload| !upload.saving) {
+                    let by = by as f32 / 1000.0;
+                    upload.reframe(|source, framing| {
+                        source.settled(Framing {
+                            zoom: framing.zoom + by,
+                            ..framing
+                        })
+                    });
+                }
+                return vec![];
+            }
+            EmojiInput::Rotate => {
+                if let Some(upload) = page.upload.as_mut().filter(|upload| !upload.saving) {
+                    upload.reframe(|source, framing| source.rotate(framing));
+                }
+                return vec![];
+            }
+            EmojiInput::Flip => {
+                if let Some(upload) = page.upload.as_mut().filter(|upload| !upload.saving) {
+                    upload.reframe(|source, framing| source.flip(framing));
+                }
+                return vec![];
+            }
             EmojiInput::Cancel => {
                 if page.upload.as_ref().is_some_and(|upload| !upload.saving) {
                     page.upload = None;
@@ -388,12 +478,26 @@ impl Application {
                 else {
                     return vec![];
                 };
-                let Some(picture) = upload.picture.clone() else {
+                let Some(mut picture) = upload.picture.clone() else {
                     return vec![];
                 };
                 if free == Some(0) {
                     upload.error = Some(NO_SLOTS.to_owned());
                     return vec![];
+                }
+                // A still picture goes as the square the dialog shows; a
+                // moving one is cut as it's sent.
+                if let Some(source) = picture.studio.clone().filter(|source| !source.animated()) {
+                    match crate::emoji_studio::png(&source.cut(&upload.framing)) {
+                        Ok(data) => {
+                            picture.data = data.into();
+                            picture.mime = "image/png";
+                        }
+                        Err(why) => {
+                            upload.error = Some(why);
+                            return vec![];
+                        }
+                    }
                 }
                 upload.name = emoji_name(&upload.name);
                 upload.saving = true;
@@ -401,6 +505,7 @@ impl Application {
                 EmojiAction::Upload {
                     name: upload.name.clone(),
                     picture,
+                    framing: upload.framing,
                 }
             }
         };

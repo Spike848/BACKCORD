@@ -652,6 +652,16 @@ pub struct Reaction {
     /// kept before this was known have none.
     #[serde(default)]
     pub animated: bool,
+    /// How many gave it as a super reaction, which Discord keeps apart from
+    /// `count`, the plain ones.
+    #[serde(default)]
+    pub burst: usize,
+    /// This account gave it as a super reaction.
+    #[serde(default)]
+    pub me_burst: bool,
+    /// The colours Discord has the super reactions glow in, as hex.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub burst_colors: Vec<String>,
 }
 
 impl Message {
@@ -703,8 +713,17 @@ impl Message {
     /// Adds or removes this account's or someone else's reaction. This
     /// account's reaction counts once: adding it again, or removing it when
     /// it isn't there, changes nothing, as clicks faster than the gateway
-    /// can bring such events.
-    pub fn react(&mut self, key: &str, emoji: &str, animated: bool, me: bool, added: bool) {
+    /// can bring such events. `burst` is the colours of a super reaction,
+    /// which counts apart from the plain ones.
+    pub fn react(
+        &mut self,
+        key: &str,
+        emoji: &str,
+        animated: bool,
+        me: bool,
+        added: bool,
+        burst: Option<&[String]>,
+    ) {
         match self
             .reactions
             .iter()
@@ -713,26 +732,45 @@ impl Message {
             Some(index) => {
                 let reaction = &mut self.reactions[index];
                 reaction.animated |= animated;
-                if me && reaction.me == added {
-                    return;
-                }
-                if added {
-                    reaction.count += 1;
-                    reaction.me |= me;
-                } else {
-                    reaction.count = reaction.count.saturating_sub(1);
-                    reaction.me &= !me;
-                    if reaction.count == 0 {
-                        self.reactions.remove(index);
+                if let Some(colors) = burst {
+                    if me && reaction.me_burst == added {
+                        return;
                     }
+                    if added {
+                        reaction.burst += 1;
+                        reaction.me_burst |= me;
+                        if !colors.is_empty() {
+                            colors.clone_into(&mut reaction.burst_colors);
+                        }
+                    } else {
+                        reaction.burst = reaction.burst.saturating_sub(1);
+                        reaction.me_burst &= !me;
+                    }
+                } else {
+                    if me && reaction.me == added {
+                        return;
+                    }
+                    if added {
+                        reaction.count += 1;
+                        reaction.me |= me;
+                    } else {
+                        reaction.count = reaction.count.saturating_sub(1);
+                        reaction.me &= !me;
+                    }
+                }
+                if reaction.count == 0 && reaction.burst == 0 {
+                    self.reactions.remove(index);
                 }
             }
             None if added => self.reactions.push(Reaction {
                 key: key.to_owned(),
                 emoji: emoji.to_owned(),
-                count: 1,
-                me,
+                count: usize::from(burst.is_none()),
+                me: me && burst.is_none(),
                 animated,
+                burst: usize::from(burst.is_some()),
+                me_burst: me && burst.is_some(),
+                burst_colors: burst.map(<[String]>::to_vec).unwrap_or_default(),
             }),
             None => {}
         }
@@ -979,12 +1017,22 @@ pub fn parse(value: &Value) -> Option<Message> {
         .flatten()
         .filter_map(|reaction| {
             let (key, emoji) = emoji(&reaction["emoji"])?;
+            // `count` totals both kinds; `count_details` splits them.
+            let details = &reaction["count_details"];
+            let total = reaction["count"].as_u64().unwrap_or(1) as usize;
+            let burst = details["burst"].as_u64().unwrap_or(0) as usize;
+            let count = details["normal"]
+                .as_u64()
+                .map_or(total.saturating_sub(burst), |normal| normal as usize);
             Some(Reaction {
                 key,
                 emoji,
-                count: reaction["count"].as_u64().unwrap_or(1) as usize,
+                count,
                 me: reaction["me"].as_bool().unwrap_or(false),
                 animated: reaction["emoji"]["animated"].as_bool().unwrap_or(false),
+                burst,
+                me_burst: reaction["me_burst"].as_bool().unwrap_or(false),
+                burst_colors: colors(&reaction["burst_colors"]),
             })
         })
         .collect();
@@ -1351,6 +1399,16 @@ pub fn emoji(emoji: &Value) -> Option<(String, String)> {
         Some(id) => (format!(":{name}:"), format!("{name}:{id}")),
         None => (name.to_owned(), name.to_owned()),
     })
+}
+
+/// A reaction's `burst_colors`: hex strings such as `#f0ca59`.
+pub fn colors(colors: &Value) -> Vec<String> {
+    colors
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|color| color.as_str().map(str::to_owned))
+        .collect()
 }
 
 /// The name a message shows for its author: the server nickname it carries,
@@ -3020,6 +3078,53 @@ mod tests {
     }
 
     #[test]
+    fn super_reactions_count_apart_from_plain_ones() {
+        let mut message = parse(&json!({
+            "id": "1300000000000000000",
+            "channel_id": "11",
+            "type": 0,
+            "content": "pop",
+            "author": {"id": "1", "username": "me"},
+            "reactions": [{
+                "emoji": {"id": null, "name": "🎉"},
+                "count": 5,
+                "count_details": {"normal": 3, "burst": 2},
+                "me": true,
+                "me_burst": false,
+                "burst_colors": ["#f0ca59", "#4c704f"],
+            }],
+        }))
+        .unwrap();
+        let reaction = &message.reactions[0];
+        assert_eq!((reaction.count, reaction.burst), (3, 2));
+        assert_eq!(reaction.burst_colors, ["#f0ca59", "#4c704f"]);
+        // This account's super reaction counts once; the plain ones stay.
+        let colors = ["#ff0000".to_owned()];
+        message.react("🎉", "🎉", false, true, true, Some(&colors));
+        message.react("🎉", "🎉", false, true, true, Some(&colors));
+        let reaction = &message.reactions[0];
+        assert_eq!(
+            (reaction.count, reaction.burst, reaction.me_burst),
+            (3, 3, true)
+        );
+        assert_eq!(reaction.burst_colors, colors);
+        // Taking back the last of one kind leaves the other.
+        for _ in 0..3 {
+            message.react("🎉", "🎉", false, false, false, Some(&[]));
+        }
+        message.react("🎉", "🎉", false, true, false, Some(&[]));
+        assert_eq!(
+            (message.reactions[0].count, message.reactions[0].burst),
+            (3, 0)
+        );
+        for _ in 0..2 {
+            message.react("🎉", "🎉", false, false, false, None);
+        }
+        message.react("🎉", "🎉", false, true, false, None);
+        assert!(message.reactions.is_empty());
+    }
+
+    #[test]
     fn parses_replies_attachments_and_reactions() {
         let message = parse(&json!({
             "id": "1300000000000000000",
@@ -3076,31 +3181,31 @@ mod tests {
         assert_eq!(message.timestamp(), 1_730_014_552);
 
         let mut message = message;
-        message.react("👍", "👍", false, true, false);
+        message.react("👍", "👍", false, true, false, None);
         assert_eq!(
             (message.reactions[0].count, message.reactions[0].me),
             (1, false)
         );
-        message.react("pog", "pog:5", false, false, false);
-        message.react(":pog:", "pog:5", false, false, false);
+        message.react("pog", "pog:5", false, false, false, None);
+        message.react(":pog:", "pog:5", false, false, false, None);
         assert_eq!(message.reactions.len(), 1);
 
         // This account's reaction counts once, however often the gateway
         // says it was added or removed.
-        message.react("👍", "👍", false, true, true);
-        message.react("👍", "👍", false, true, true);
+        message.react("👍", "👍", false, true, true, None);
+        message.react("👍", "👍", false, true, true, None);
         assert_eq!(
             (message.reactions[0].count, message.reactions[0].me),
             (2, true)
         );
-        message.react("👍", "👍", false, true, false);
-        message.react("👍", "👍", false, true, false);
+        message.react("👍", "👍", false, true, false, None);
+        message.react("👍", "👍", false, true, false, None);
         assert_eq!(
             (message.reactions[0].count, message.reactions[0].me),
             (1, false)
         );
         // Others' still count each time.
-        message.react("👍", "👍", false, false, true);
+        message.react("👍", "👍", false, false, true, None);
         assert_eq!(message.reactions[0].count, 2);
 
         assert!(parse(&json!({"id": "1", "type": 8, "author": {"id": "1"}})).is_none());

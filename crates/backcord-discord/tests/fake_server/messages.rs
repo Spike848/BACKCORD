@@ -1046,6 +1046,79 @@ async fn lists_who_reacted_as_discords_client_does() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn super_reactions_need_nitro_and_arrive_with_their_colours() {
+    let fixture = Fixture::start("super_reactions_need_nitro_and_arrive_with_their_colours").await;
+    let discord = &fixture.discord;
+    let server = fixture.server;
+    let (guild, general) = (fixture.guild.as_str(), fixture.general.as_str());
+    let nonce = backcord_discord::message::nonce();
+    let sent = discord
+        .send(guild, general, "make it pop", sending(&nonce, None), vec![])
+        .await
+        .unwrap();
+    let mut live = discord.live();
+    // Discord turns it down without Nitro.
+    assert!(
+        discord
+            .super_react(general, &sent.id, "🎉", true)
+            .await
+            .is_err()
+    );
+    post_control(server, "/_control/nitro", "");
+    discord
+        .super_react(general, &sent.id, "🎉", true)
+        .await
+        .unwrap();
+    let colors = live_where(&mut live, |event| match event {
+        Live::Reaction {
+            me: true,
+            added: true,
+            burst: Some(colors),
+            ..
+        } => Some(colors),
+        _ => None,
+    })
+    .await;
+    assert_eq!(colors, ["#f0ca59", "#e07f45"]);
+    // Carol's, on the newest message, arrives the same way.
+    post_control(server, "/_control/react?burst", "");
+    live_where(&mut live, |event| match event {
+        Live::Reaction {
+            me: false,
+            added: true,
+            burst: Some(_),
+            ..
+        } => Some(()),
+        _ => None,
+    })
+    .await;
+    discord
+        .super_react(general, &sent.id, "🎉", false)
+        .await
+        .unwrap();
+    live_where(&mut live, |event| match event {
+        Live::Reaction {
+            me: true,
+            added: false,
+            burst: Some(_),
+            ..
+        } => Some(()),
+        _ => None,
+    })
+    .await;
+    let sent_burst = self::control(server, "GET", "/_control/burst-reactions", "");
+    assert!(
+        sent_burst.contains(&format!("add {} 🎉", sent.id)),
+        "{sent_burst}"
+    );
+    assert!(
+        sent_burst.contains(&format!("remove {} 🎉", sent.id)),
+        "{sent_burst}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn moderators_clear_reactions_and_remove_embeds() {
     let fixture = Fixture::start("moderators_clear_reactions_and_remove_embeds").await;
     let discord = &fixture.discord;

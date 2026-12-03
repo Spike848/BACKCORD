@@ -483,6 +483,7 @@ fn the_bios_emoji_button_puts_an_emoji_in_the_bio() {
         &mut app,
         crate::picker::Target::Bio(iced::Point::ORIGIN),
         "😀".into(),
+        false,
     );
     assert_eq!(bio(&app), "hi 😀");
     assert!(writing_bio(&app), "still editing");

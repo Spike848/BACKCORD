@@ -261,6 +261,14 @@ fn deletion_needs_confirmation_and_queue_actions_need_a_pending_message() {
         app.dispatch(Action::React { item: "e:$bob".into(), key: "👍".into() }).as_slice(),
         [Effect::Backend(Command::React { key, .. })] if key == "👍"
     ));
+    // A super reaction needs a Discord account with Nitro.
+    assert!(
+        app.dispatch(Action::SuperReact {
+            item: "e:$bob".into(),
+            key: "👍".into()
+        })
+        .is_empty()
+    );
     app.state.trusted = false;
     assert!(
         app.dispatch(Action::React {
@@ -581,6 +589,7 @@ fn a_reactions_tooltip_and_window_ask_for_who_reacted() {
         key: key.into(),
         count,
         mine: false,
+        ..Default::default()
     };
     reacted.reactions = vec![reaction("👍", 2), reaction("🎉", 5)];
     app.apply(Event::Timeline {

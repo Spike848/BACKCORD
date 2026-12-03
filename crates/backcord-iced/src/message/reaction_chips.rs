@@ -77,6 +77,31 @@ pub(super) fn reactions<'a>(
     let clicks = message.can_react && reacts(ctx, index) != Reacts::None;
     let mut chips = Vec::with_capacity(message.reactions.len());
     for reaction in &message.reactions {
+        // A custom emoji's picture, as the message's own emoji have it,
+        // playing when it moves.
+        let custom = message
+            .emoji
+            .iter()
+            .find(|emoji| emoji.text == reaction.key);
+        let face = || -> Element<'a, Message> {
+            if let Some(playing) = custom.and_then(|emoji| {
+                ctx.playing_emoji(&emoji.picture, REACTION_EMOJI, &ctx.pictures.players)
+            }) {
+                playing.into()
+            } else if let Some(picture) = custom.and_then(|emoji| {
+                ctx.picture(&emoji.picture, REACTION_EMOJI, REACTION_EMOJI, false)
+            }) {
+                Pic::square(picture, REACTION_EMOJI as f32).into()
+            } else {
+                text(reaction.key.as_str()).color(theme.text).into()
+            }
+        };
+        if reaction.burst > 0 {
+            chips.push(super_chip(ctx, message, reaction, face(), clicks));
+        }
+        if reaction.count == 0 && reaction.burst > 0 {
+            continue;
+        }
         // The accent's wash and edge when this account reacted.
         let (ground, edge, count) = if reaction.mine {
             (
@@ -90,27 +115,9 @@ pub(super) fn reactions<'a>(
         } else {
             (theme.raised, Color::TRANSPARENT, theme.secondary)
         };
-        // A custom emoji's picture, as the message's own emoji have it,
-        // playing when it moves.
-        let custom = message
-            .emoji
-            .iter()
-            .find(|emoji| emoji.text == reaction.key);
-        let playing = custom.and_then(|emoji| {
-            ctx.playing_emoji(&emoji.picture, REACTION_EMOJI, &ctx.pictures.players)
-        });
-        let face: Element<'a, Message> = if let Some(playing) = playing {
-            playing.into()
-        } else if let Some(picture) = custom
-            .and_then(|emoji| ctx.picture(&emoji.picture, REACTION_EMOJI, REACTION_EMOJI, false))
-        {
-            Pic::square(picture, REACTION_EMOJI as f32).into()
-        } else {
-            text(reaction.key.as_str()).color(theme.text).into()
-        };
         let chip = container(
             row![
-                face,
+                face(),
                 text(reaction.count.to_string()).font(BOLD).color(count)
             ]
             .spacing(4)
@@ -158,6 +165,85 @@ pub(super) fn reactions<'a>(
         .spacing(4)
         .wrap()
         .vertical_spacing(4)
+        .into()
+}
+
+/// Discord's default glow for a super reaction that names no colours.
+const BURST_DEFAULT: u32 = 0xF0CA59;
+
+/// A colour as `0xRRGGBB`.
+fn rgb(color: u32) -> Color {
+    Color::from_rgb8((color >> 16) as u8, (color >> 8) as u8, color as u8)
+}
+
+/// A super reaction's chip: Discord's burst colours as its edge and a soft
+/// glow round it, its count in the first colour. A click adds this
+/// account's super reaction (Nitro) or takes it back; the glow is a
+/// shadow, so it costs nothing as it's drawn.
+fn super_chip<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    message: &'a ChatMessage,
+    reaction: &'a backcord_core::chat::Reaction,
+    face: Element<'a, Message>,
+    clicks: bool,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let first = rgb(reaction
+        .burst_colors
+        .first()
+        .copied()
+        .unwrap_or(BURST_DEFAULT));
+    let (ground, edge) = (
+        Color {
+            a: if reaction.burst_mine { 0.28 } else { 0.14 },
+            ..first
+        },
+        Color { a: 0.9, ..first },
+    );
+    let glow = Color { a: 0.55, ..first };
+    let chip = container(
+        row![
+            face,
+            text(reaction.burst.to_string()).font(BOLD).color(first)
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
+    .padding([0, 8])
+    .height(CHIP_HEIGHT)
+    .align_y(Alignment::Center)
+    .style(move |_| {
+        crate::style::outlined(crate::style::blend(theme.raised, ground), edge, 8.0).shadow(
+            iced::Shadow {
+                color: glow,
+                offset: iced::Vector::ZERO,
+                blur_radius: 8.0,
+            },
+        )
+    });
+    let nitro = ctx.app.discord_nitro();
+    let mut chip = mouse_area(chip);
+    if clicks && (nitro || reaction.burst_mine) {
+        chip = chip
+            .on_press(Message::Menu(crate::menus::Event::SuperReact(
+                message.item.clone(),
+                reaction.key.clone(),
+            )))
+            .interaction(iced::mouse::Interaction::Pointer);
+    }
+    let words = if reaction.burst_mine {
+        backcord_iced_kit::i18n::tr("You've sent this Super Reaction")
+    } else if nitro {
+        backcord_iced_kit::i18n::tr("Add Super Reaction")
+    } else {
+        backcord_iced_kit::i18n::tr(
+            "Want to start the hype train? Get Nitro to add a Super Reaction.",
+        )
+    };
+    tooltip(chip, controls::tip(theme, words), tooltip::Position::Top)
+        .gap(6)
+        .delay(Duration::from_millis(500))
+        .style(|_| container::Style::default())
         .into()
 }
 
