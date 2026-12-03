@@ -456,13 +456,12 @@ mod windows {
                     NOTIFY_ICON_MESSAGE, NOTIFYICONDATAW, Shell_NotifyIconW,
                 },
                 WindowsAndMessaging::{
-                    AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-                    DestroyIcon, DestroyMenu, DestroyWindow, GetCursorPos, GetSystemMetrics, HICON,
-                    MF_CHECKED, MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassW,
-                    RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem,
-                    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
-                    WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_USER, WNDCLASSW,
-                    WS_OVERLAPPED,
+                    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+                    DestroyMenu, DestroyWindow, GetCursorPos, GetSystemMetrics, HICON, MF_CHECKED,
+                    MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassW, RegisterWindowMessageW,
+                    SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem, TPM_NONOTIFY,
+                    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU,
+                    WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_OVERLAPPED,
                 },
             },
         },
@@ -603,32 +602,9 @@ mod windows {
         unsafe { Shell_NotifyIconW(message, data) != 0 }
     }
 
-    /// The logo as an icon with an alpha channel: colour as BGRA, and an empty
-    /// mask, which the alpha replaces.
+    /// The logo with its badge as an icon.
     fn icon(size: u32, badge: super::Badge) -> HICON {
-        let Some(pixels) = super::logo(size, badge) else {
-            return std::ptr::null_mut();
-        };
-        let colour: Vec<u8> = pixels
-            .pixels
-            .chunks_exact(4)
-            .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
-            .collect();
-        let (width, height) = (pixels.width, pixels.height);
-        // Rows of the 1-bit mask are padded to 16 bits.
-        let mask = vec![0u8; width.div_ceil(16) as usize * 2 * height as usize];
-        // SAFETY: both buffers hold `height` rows of `width` pixels.
-        unsafe {
-            CreateIcon(
-                GetModuleHandleW(std::ptr::null()),
-                width as i32,
-                height as i32,
-                1,
-                32,
-                mask.as_ptr(),
-                colour.as_ptr(),
-            )
-        }
+        super::logo(size, badge).map_or(std::ptr::null_mut(), |pixels| crate::icon::hicon(&pixels))
     }
 
     unsafe extern "system" fn procedure(

@@ -257,6 +257,9 @@ pub trait Desktop: Send + Sync {
     fn tray_token(&self) -> Option<String> {
         None
     }
+    /// The number on BACKCORD's taskbar or dock icon, as Discord's badge:
+    /// the mentions and unread DMs waiting; 0 takes it away.
+    fn taskbar_badge(&self, _count: u64) {}
     fn notifier(&self, _root: &Path, _tell: Tell) -> Option<Box<dyn Notifier>> {
         None
     }

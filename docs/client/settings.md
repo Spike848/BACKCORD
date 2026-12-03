@@ -176,8 +176,9 @@ recording. Each change is kept at once in
   folding, boost gems in the member list, sharing that this account types
   (off, the core's typing commands go nowhere), mentioning those replied
   to and tracking taken out of links.
-- Notifications (desktop notifications on or off, in-app notifications
-  and Focus Mode, see [the window](window.md); with Discord linked,
+- Notifications (desktop notifications on or off, in-app notifications,
+  Discord's Enable Unread Message Badge and Enable Taskbar Flashing, and
+  Focus Mode, see [the window](window.md); with Discord linked,
   Phoenix's Friend Gaming Activity (`friend_games`, off unless turned on: a
   friend starting a game notifies) and Discord's "Someone reacts to my
   messages": All Messages, Only Direct Messages or Never, and the Email

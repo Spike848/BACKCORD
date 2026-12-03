@@ -352,6 +352,12 @@ pub struct Prefs {
     /// that notifies while BACKCORD is in front on another conversation,
     /// shown unless turned off.
     pub in_app_notifications: Option<bool>,
+    /// Discord's "Enable Unread Message Badge" and "Enable Taskbar
+    /// Flashing": the count of mentions and unread DMs on BACKCORD's
+    /// taskbar or dock icon, and its taskbar button flashing for a message
+    /// that notifies while it isn't in front; each on unless turned off.
+    pub unread_badge: Option<bool>,
+    pub taskbar_flashing: Option<bool>,
     /// Phoenix's Focus Mode: no desktop or in-app notifications and no
     /// message sounds, as Do Not Disturb, whatever the status; off unless
     /// turned on.

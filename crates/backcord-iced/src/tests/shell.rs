@@ -172,6 +172,42 @@ fn the_tray_shows_the_dot_for_a_mention_or_an_unread_dm_not_a_channel() {
 }
 
 #[test]
+fn the_taskbar_badge_counts_mentions_and_unread_dms_unless_turned_off() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        for room in state.rooms.iter_mut().map(Arc::make_mut) {
+            room.unread = 0;
+            room.mentions = 0;
+        }
+    });
+    assert_eq!(app.shell.badge, Some(0));
+    unread(&mut app, "games", 0);
+    assert_eq!(app.shell.badge, Some(0), "an unread channel isn't counted");
+    unread(&mut app, "games", 2);
+    assert_eq!(app.shell.badge, Some(2), "its mentions are");
+    change(&mut app, |state| {
+        let riley = state
+            .rooms
+            .iter_mut()
+            .map(Arc::make_mut)
+            .find(|room| room.id == "riley")
+            .expect("the DM");
+        riley.unread = 3;
+    });
+    assert_eq!(app.shell.badge, Some(5), "and a DM's unread messages");
+    let _ = app.open_settings(Section::Notifications);
+    interact(&mut app, |ui| {
+        ui.click("Enable Unread Message Badge").expect("the switch");
+    });
+    assert_eq!(app.layout.prefs.unread_badge, Some(false));
+    assert_eq!(app.shell.badge, Some(0), "turned off");
+    interact(&mut app, |ui| {
+        ui.click("Enable Taskbar Flashing").expect("the switch");
+    });
+    assert_eq!(app.layout.prefs.taskbar_flashing, Some(false));
+}
+
+#[test]
 fn a_notification_click_opens_its_conversation_over_settings() {
     let (mut app, _folder) = preview();
     let before = editing_a_theme(&mut app);

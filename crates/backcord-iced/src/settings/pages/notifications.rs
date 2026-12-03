@@ -1,4 +1,5 @@
-//! Notifications: desktop notifications on or off, and BACKCORD's sounds:
+//! Notifications: desktop and in-app notifications on or off, the taskbar's
+//! unread badge and flashing, Focus Mode, and BACKCORD's sounds:
 //! Disable All Notification Sounds, their volume, the preset playing, and
 //! each sound's own volume and file.
 
@@ -120,6 +121,30 @@ impl<'a> Page<'a> {
                 )
                 .description(tr(
                     "While BACKCORD is in front on another conversation, a message that notifies shows in a card in the window's corner. Clicking it opens the conversation.",
+                ))
+                .view(self.cx.look)
+            },
+            {
+                let badge = prefs.unread_badge.unwrap_or(true);
+                switch(
+                    tr("Enable Unread Message Badge"),
+                    badge,
+                    Some(pref(Pref::UnreadBadge(!badge))),
+                )
+                .description(tr(
+                    "Shows a red badge on the app icon when you have unread messages.",
+                ))
+                .view(self.cx.look)
+            },
+            {
+                let flashing = prefs.taskbar_flashing.unwrap_or(true);
+                switch(
+                    tr("Enable Taskbar Flashing"),
+                    flashing,
+                    Some(pref(Pref::TaskbarFlashing(!flashing))),
+                )
+                .description(tr(
+                    "Flashes the app in your taskbar when you have new notifications.",
                 ))
                 .view(self.cx.look)
             },
