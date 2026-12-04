@@ -35,11 +35,6 @@ cifrata.
 
 - **Corretta una chiusura improvvisa su Windows** ("failed to allocate intermediate buffer ... OutOfMemory"): le immagini vengono caricate sulla scheda video senza creare ogni volta memoria in più, i pulsanti fiammeggianti caricano molte meno immagini, le immagini enormi vengono rimpicciolite a 4096 pixel e gli errori della scheda video finiscono nel log invece di chiudere BACKCORD.
 
-## Novità della 1.7.8
-
-- **Meno chiusure improvvise su Windows**: BACKCORD ha più memoria per le schermate complesse (si chiudeva di colpo senza messaggi) e non si blocca più su immagini, sfondi, clip o dispositivi audio con dimensioni a zero.
-- **Rapporto degli arresti anomali**: se BACKCORD si chiude da solo, alla riapertura lo dice e offre "Apri cartella" e "Copia rapporto" da mandare a chi lo sviluppa. Il rapporto resta sul tuo computer, non viene inviato a nessuno e non contiene token o password.
-
 ## Cosa fa
 
 - Server, canali, messaggi diretti, thread, forum, sondaggi, reazioni, emoji e GIF,
