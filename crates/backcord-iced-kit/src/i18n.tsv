@@ -1346,6 +1346,10 @@ Trending GIFs	GIF di tendenza
 Try adding authorType: user to your search.	Prova ad aggiungere authorType: user alla ricerca.
 Try the layout with sample conversations. Nothing leaves this computer.	Prova il layout con conversazioni di esempio. Niente esce da questo computer.
 Turn on camera	Attiva la fotocamera
+Ready to video chat?	Pronto per la videochat?
+Turn On Camera	Attiva la fotocamera
+Always preview video	Mostra sempre l'anteprima video
+Pops up preview modal every time you turn on video	Mostra una finestra di anteprima ogni volta che attivi il video
 Turn on noise suppression	Attiva la riduzione del rumore
 Turn on your microphone when you join a call	Attiva il microfono quando entri in una chiamata
 Type a name to find people you know on Discord, or a full Matrix id such as @name:example.org.	Scrivi un nome per trovare persone che conosci su Discord, o un ID Matrix completo come @nome:example.org.
@@ -5980,6 +5984,9 @@ Media	Media
 Moderation	Moderazione
 Disable Video	Disattiva video
 Enable Video	Attiva video
+Show My Own Camera	Mostra la mia fotocamera
+Show Non-Video Participants	Mostra i partecipanti senza video
+Hide Names	Nascondi nomi
 Video connected	Video connesso
 Banner Color	Colore del banner
 Add Connection	Aggiungi collegamento

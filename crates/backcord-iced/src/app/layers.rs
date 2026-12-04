@@ -73,6 +73,8 @@ pub enum Layer {
     ChannelSettings,
     Forwarding,
     SwitchVoice,
+    /// "Ready to video chat?", before the camera goes on in a call.
+    CameraPreview,
     PersonDialog,
     Reactions,
     AddFriend,
@@ -106,7 +108,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 58] = [
+const LAYERS: [Layer; 59] = [
     Layer::CustomReminder,
     Layer::Inbox,
     Layer::Mfa,
@@ -141,6 +143,7 @@ const LAYERS: [Layer; 58] = [
     Layer::ChannelSettings,
     Layer::Forwarding,
     Layer::SwitchVoice,
+    Layer::CameraPreview,
     Layer::PersonDialog,
     Layer::Reactions,
     Layer::AddFriend,
@@ -254,6 +257,7 @@ impl Layer {
                 | Layer::ChannelSettings
                 | Layer::Forwarding
                 | Layer::SwitchVoice
+                | Layer::CameraPreview
                 | Layer::PersonDialog
                 | Layer::Reactions
                 | Layer::AddFriend
@@ -316,7 +320,11 @@ impl Layer {
     /// those that take only Escape, the menu, and the switch-voice prompt,
     /// which no field is in.
     fn closes_on_escape(self) -> bool {
-        !self.takes_keys() || matches!(self, Layer::Menu | Layer::SwitchVoice)
+        !self.takes_keys()
+            || matches!(
+                self,
+                Layer::Menu | Layer::SwitchVoice | Layer::CameraPreview
+            )
     }
 
     /// Whether a field in it keeps Escape to itself, only letting go of the
@@ -392,6 +400,7 @@ impl App {
             Layer::ChannelSettings => self.channel_screen.is_open(),
             Layer::Forwarding => state.forwarding.is_some(),
             Layer::SwitchVoice => state.switch_voice.is_some(),
+            Layer::CameraPreview => crate::call::camera_preview::view_open(self),
             Layer::PersonDialog => state.person_dialog.is_some(),
             Layer::Reactions => state.reactions.is_some(),
             Layer::AddFriend => state.add_friend.is_some(),
@@ -524,6 +533,14 @@ impl App {
         layer: iced::Element<'a, Message>,
     ) -> iced::Element<'a, Message> {
         self.popup(Popup::Layer(Layer::SwitchVoice), layer)
+    }
+
+    /// "Ready to video chat?", opening as a popup.
+    pub fn camera_preview_popup<'a>(
+        &'a self,
+        layer: iced::Element<'a, Message>,
+    ) -> iced::Element<'a, Message> {
+        self.popup(Popup::Layer(Layer::CameraPreview), layer)
     }
 
     /// `layer`, opening or closing as `popup` does ([`Popup`]).
@@ -667,6 +684,10 @@ impl App {
             (Layer::SwitchVoice, Some(key::Named::Enter)) => {
                 crate::call::update(self, crate::call::Event::Switch(true))
             }
+            (Layer::CameraPreview, Some(key::Named::Enter)) => crate::call::update(
+                self,
+                crate::call::Event::CameraPreview(crate::call::camera_preview::Event::Confirm),
+            ),
             (Layer::Leaving, Some(key::Named::Enter)) => crate::dialogs::leave(self, true),
             (Layer::TooLong, Some(key::Named::Enter)) => {
                 crate::composer::update(self, crate::composer::Event::TooLong(true))
@@ -786,6 +807,10 @@ impl App {
                 self.forward.update(crate::forward::Event::Close, &mut cx)
             }
             Layer::SwitchVoice => crate::call::update(self, crate::call::Event::Switch(false)),
+            Layer::CameraPreview => crate::call::update(
+                self,
+                crate::call::Event::CameraPreview(crate::call::camera_preview::Event::Cancel),
+            ),
             Layer::Reactions => {
                 let mut cx = crate::ctx::cx!(self);
                 self.reactions

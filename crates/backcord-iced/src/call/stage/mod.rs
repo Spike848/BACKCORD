@@ -147,12 +147,24 @@ pub fn stage_size(app: &App) -> Size {
 /// The stage's tiles, the one shown large, where each goes, and how tall
 /// they are together.
 pub fn stage(app: &App) -> (Vec<Slot>, Option<usize>, Vec<Rectangle>, f32) {
-    let voice = &app.client.state().voice;
-    let stage = Stage::of(voice).video_off(&app.layout.voice.video_off_people);
+    let stage = staged(app);
     let slots = stage.slots();
     let focused = app.call.focus.as_ref().and_then(|focus| stage.slot(focus));
     let (tiles, content) = tiles(slots.len(), focused, stage_size(app), full_shown(app));
     (slots, focused, tiles, content)
+}
+
+/// The call's tiles as this account shows them: the cameras it turned off
+/// as their picture, and without what the grid's choices hide (Show My
+/// Own Camera, Show Non-Video Participants).
+pub fn staged(app: &App) -> Stage<'_> {
+    let voice = &app.layout.voice;
+    Stage::of(&app.client.state().voice)
+        .video_off(&voice.video_off_people)
+        .hiding(
+            !voice.show_self_video.unwrap_or(true),
+            !voice.show_non_video.unwrap_or(true),
+        )
 }
 
 /// What the corner picture shows while the call is off screen.
@@ -167,9 +179,7 @@ pub fn corner(app: &App) -> Pip {
     {
         return Pip::None;
     }
-    Stage::of(voice)
-        .video_off(&app.layout.voice.video_off_people)
-        .pip(app.call.focus.as_ref(), corner_watched(app))
+    staged(app).pip(app.call.focus.as_ref(), corner_watched(app))
 }
 
 /// Which of the streams watched the corner shows: the one shown large,
@@ -189,17 +199,13 @@ pub fn corner_watched(app: &App) -> Option<&str> {
 
 /// The corner's tile, by its place on the stage.
 pub fn corner_place(app: &App) -> Option<usize> {
-    let voice = &app.client.state().voice;
-    Stage::of(voice)
-        .video_off(&app.layout.voice.video_off_people)
-        .pip_slot(corner(app), corner_watched(app))
+    staged(app).pip_slot(corner(app), corner_watched(app))
 }
 
 /// A tile shown large that's gone (its stream ended, they left) shows
 /// none.
 pub fn keep_focus(app: &mut App) {
-    let voice = &app.client.state().voice;
-    let stage = Stage::of(voice).video_off(&app.layout.voice.video_off_people);
+    let stage = staged(app);
     if app
         .call
         .focus
@@ -239,6 +245,17 @@ pub fn place_videos(app: &mut App) {
         sources
             .feeds
             .push((crate::settings::voice::CAMERA_TEST.to_owned(), feed.clone()));
+    }
+    // The camera "Ready to video chat?" previews.
+    if let Some(feed) = app
+        .call
+        .camera_preview
+        .as_ref()
+        .and_then(crate::call::camera_preview::CameraPreview::feed)
+    {
+        sources
+            .feeds
+            .push((crate::call::camera_preview::KEY.to_owned(), feed.clone()));
     }
     // In the window's pixels.
     let scale = app.device_scale();
@@ -344,12 +361,7 @@ pub fn frames_found(app: &mut App, clip_time: Option<u64>) {
 /// A tile was clicked, by its place, and is shown large; or beside the
 /// tiles, and none is.
 pub fn focus_tile(app: &mut App, place: Option<usize>) {
-    let voice = &app.client.state().voice;
-    app.call.focus = place.and_then(|place| {
-        Stage::of(voice)
-            .video_off(&app.layout.voice.video_off_people)
-            .focus_at(place)
-    });
+    app.call.focus = place.and_then(|place| staged(app).focus_at(place));
     if app.call.focus.is_none() {
         app.call.full = false;
     }
@@ -990,7 +1002,8 @@ fn stage_tile(
             if let Some((top, bottom)) = theme_colours {
                 tile = tile.gradient(top, bottom);
             }
-            if !zoomed {
+            // Hide Names takes it off, the grid's choice.
+            if !zoomed && !app.layout.voice.hide_tile_names {
                 // Their name in their display name style's font, then what
                 // they're playing in a pill of its own, as Phoenix's.
                 let (name, font) = tile_name(app, person);

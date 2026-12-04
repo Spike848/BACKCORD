@@ -54,6 +54,10 @@ pub struct Stage<'a> {
     /// Those whose cameras this account doesn't show, by their
     /// [`Participant::person`].
     pub video_off: Option<&'a std::collections::BTreeSet<String>>,
+    /// The grid without this account's own tile while it films, and
+    /// without those whose camera doesn't show.
+    pub hide_own: bool,
+    pub hide_unfilmed: bool,
 }
 
 impl<'a> Stage<'a> {
@@ -73,6 +77,8 @@ impl<'a> Stage<'a> {
             },
             sharing: voice.sharing.is_some(),
             video_off: None,
+            hide_own: false,
+            hide_unfilmed: false,
         }
     }
 
@@ -101,8 +107,33 @@ impl<'a> Stage<'a> {
             .then_some(Slot::OwnScreen)
             .into_iter()
             .chain(self.streams().map(Slot::Stream))
-            .chain((0..self.participants.len()).map(Slot::Person))
+            .chain(self.people().into_iter().map(Slot::Person))
             .collect()
+    }
+
+    /// The participants with a tile of their own, in order: without those
+    /// the grid hides, unless that would leave the stage with none.
+    pub fn people(&self) -> Vec<usize> {
+        let all = 0..self.participants.len();
+        let kept: Vec<usize> = all
+            .clone()
+            .filter(|index| {
+                let person = &self.participants[*index];
+                let filmed = self.filmed(person);
+                !(self.hide_own && person.local && filmed) && !(self.hide_unfilmed && !filmed)
+            })
+            .collect();
+        if kept.is_empty() && self.before() == 0 {
+            all.collect()
+        } else {
+            kept
+        }
+    }
+
+    /// The place of participant `index`'s tile, while it has one.
+    fn person_slot(&self, index: usize) -> Option<usize> {
+        let at = self.people().iter().position(|each| *each == index)?;
+        Some(self.before() + at)
     }
 
     /// Where `focus` is: a stream without a tile of its own shows in its
@@ -110,14 +141,15 @@ impl<'a> Stage<'a> {
     pub fn slot(&self, focus: &Focus) -> Option<usize> {
         match focus {
             Focus::OwnScreen => self.sharing.then_some(0),
-            Focus::Person(id) => Some(self.before() + self.index(id)?),
+            Focus::Person(id) => self.person_slot(self.index(id)?),
             Focus::Stream(id) => {
                 let person = self.index(id)?;
                 match self.streams().position(|stream| stream == person) {
                     Some(stream) => Some(usize::from(self.sharing) + stream),
                     None => (self.participants[person].streaming
                         && !self.participants[person].local)
-                        .then(|| self.before() + person),
+                        .then(|| self.person_slot(person))
+                        .flatten(),
                 }
             }
         }
@@ -134,7 +166,7 @@ impl<'a> Stage<'a> {
             let person = self.streams().nth(slot - sharing)?;
             return Some(Focus::Stream(self.participants[person].id.clone()));
         }
-        let person = self.participants.get(slot - before)?;
+        let person = &self.participants[*self.people().get(slot - before)?];
         let id = person.id.clone();
         Some(
             if person.local && person.streaming && person.video.is_none() && self.sharing {
@@ -143,6 +175,15 @@ impl<'a> Stage<'a> {
                 Focus::Person(id)
             },
         )
+    }
+
+    /// Without this account's own tile while it films (Show My Own Camera
+    /// off), and without those whose camera doesn't show (Show Non-Video
+    /// Participants off).
+    pub fn hiding(mut self, own: bool, unfilmed: bool) -> Self {
+        self.hide_own = own;
+        self.hide_unfilmed = unfilmed;
+        self
     }
 
     /// Without the cameras of `people`, as this account turned them off.
@@ -192,7 +233,7 @@ impl<'a> Stage<'a> {
             Pip::None => None,
             Pip::Watched => self.slot(&Focus::Stream(watching?.to_owned())),
             Pip::Shared => self.slot(&Focus::OwnScreen),
-            Pip::Camera(person) => Some(self.before() + person),
+            Pip::Camera(person) => self.person_slot(person),
         }
     }
 }
@@ -481,6 +522,8 @@ mod tests {
             participants: &people,
             sharing: true,
             video_off: None,
+            hide_own: false,
+            hide_unfilmed: false,
         };
         assert_eq!(stage.streams().collect::<Vec<_>>(), [1, 2]);
         assert_eq!(stage.before(), 3);
@@ -524,6 +567,8 @@ mod tests {
             participants: &people,
             sharing: false,
             video_off: None,
+            hide_own: false,
+            hide_unfilmed: false,
         };
         let cy = Focus::Person("cy".into());
         assert_eq!(stage.pip(Some(&cy), Some("ana")), Pip::Camera(2));
@@ -552,5 +597,58 @@ mod tests {
         let stage = stage.video_off(&off);
         assert!(!stage.filmed(&people[2]));
         assert_eq!(stage.pip(Some(&cy), None), Pip::None);
+    }
+
+    #[test]
+    fn the_grid_hides_your_own_camera_and_those_without_one() {
+        let people = [
+            person("me", true, false, true),
+            person("ana", false, true, false),
+            person("bo", false, false, false),
+            person("cy", false, false, true),
+        ];
+        let all = Stage {
+            participants: &people,
+            sharing: false,
+            video_off: None,
+            hide_own: false,
+            hide_unfilmed: false,
+        };
+        // Show My Own Camera off: this account's tile goes while it films.
+        let own = all.hiding(true, false);
+        assert_eq!(own.people(), [1, 2, 3]);
+        assert_eq!(own.slot(&Focus::Person("me".into())), None);
+        assert_eq!(own.slot(&Focus::Person("cy".into())), Some(3));
+        assert_eq!(own.pip_slot(Pip::Camera(3), None), Some(3));
+        // Show Non-Video Participants off: only cameras, Ana's stream
+        // keeping its own tile.
+        let filmed = all.hiding(false, true);
+        assert_eq!(
+            filmed.slots(),
+            [Slot::Stream(1), Slot::Person(0), Slot::Person(3)]
+        );
+        assert_eq!(filmed.slot(&Focus::Stream("ana".into())), Some(0));
+        assert_eq!(filmed.slot(&Focus::Person("bo".into())), None);
+        for slot in 0..3 {
+            let focus = filmed.focus_at(slot).unwrap();
+            assert_eq!(filmed.slot(&focus), Some(slot), "{focus:?}");
+        }
+        // Both: Cy alone; a camera turned off here counts as none.
+        let off = std::collections::BTreeSet::from(["cy".to_owned()]);
+        let both = all.hiding(true, true);
+        assert_eq!(both.people(), [3]);
+        // With nothing left the grid shows everyone rather than nothing.
+        let none = [
+            person("me", true, false, false),
+            person("bo", false, false, false),
+        ];
+        let empty = Stage {
+            participants: &none,
+            ..both
+        };
+        assert_eq!(empty.people(), [0, 1]);
+        let alone = both.video_off(&off);
+        assert!(alone.people().is_empty());
+        assert_eq!(alone.slots(), [Slot::Stream(1)], "Ana's stream stays");
     }
 }

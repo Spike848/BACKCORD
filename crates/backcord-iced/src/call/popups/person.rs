@@ -262,6 +262,41 @@ pub(in crate::call) fn open_voice_menu(
             });
         }
     }
+    // The call's grid, from any tile in it, as Phoenix's call menus have
+    // it: one's own Show My Own Camera, then Show Non-Video Participants
+    // and Hide Names.
+    if in_call.is_some() {
+        let grid = &app.layout.voice;
+        let choices = [
+            (
+                GRID_OWN,
+                backcord_iced_kit::i18n::tr("Show My Own Camera"),
+                grid.show_self_video.unwrap_or(true),
+            ),
+            (
+                GRID_NON_VIDEO,
+                backcord_iced_kit::i18n::tr("Show Non-Video Participants"),
+                grid.show_non_video.unwrap_or(true),
+            ),
+            (
+                GRID_NAMES,
+                backcord_iced_kit::i18n::tr("Hide Names"),
+                grid.hide_tile_names,
+            ),
+        ];
+        let mut first = true;
+        for (key, label, ticked) in choices {
+            if key == GRID_OWN && !local {
+                continue;
+            }
+            rows.push(MenuRow {
+                key: key.to_owned(),
+                separated: std::mem::take(&mut first),
+                check: Check::Box(ticked),
+                ..MenuRow::plain(MenuAct::Grid, label)
+            });
+        }
+    }
     if rows.is_empty() && volumes.is_none() {
         return Task::none();
     }
@@ -275,6 +310,40 @@ pub(in crate::call) fn open_voice_menu(
     });
     crate::menu_folds::refold(app);
     operation::focus(NOBODY)
+}
+
+/// The call grid's choices in a voice menu, by their rows' keys.
+const GRID_OWN: &str = "own";
+const GRID_NON_VIDEO: &str = "non_video";
+const GRID_NAMES: &str = "names";
+
+/// One of the call grid's choices from a voice menu, `on` or flipped,
+/// kept in `layout.json`: this account's own tile while it films, those
+/// without a camera showing, the names on people's tiles.
+pub fn grid_choice(app: &mut App, key: &str, on: Option<bool>) {
+    let root = app.client.root().to_owned();
+    let grid = &mut app.layout.voice;
+    match key {
+        GRID_OWN => {
+            let on = on.unwrap_or(!grid.show_self_video.unwrap_or(true));
+            grid.show_self_video = Some(on);
+            crate::layout::store(&root, "show_self_video", on);
+        }
+        GRID_NON_VIDEO => {
+            let on = on.unwrap_or(!grid.show_non_video.unwrap_or(true));
+            grid.show_non_video = Some(on);
+            crate::layout::store(&root, "show_non_video", on);
+        }
+        GRID_NAMES => {
+            let on = on.unwrap_or(!grid.hide_tile_names);
+            grid.hide_tile_names = on;
+            crate::layout::store(&root, "hide_tile_names", on);
+        }
+        _ => return,
+    }
+    // A tile gone that was large gives the grid back.
+    crate::call::stage::keep_focus(app);
+    crate::call::stage::place_videos(app);
 }
 
 /// A row's icon, where Enable Video shows the camera on.

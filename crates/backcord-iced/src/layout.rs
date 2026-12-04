@@ -702,6 +702,15 @@ pub struct Voice {
     pub soundboard_muted_people: BTreeSet<String>,
     /// Those whose cameras this account doesn't show or ask for.
     pub video_off_people: BTreeSet<String>,
+    /// The call's grid: this account's own tile while it films, and those
+    /// without a camera showing, each shown unless turned off; the names
+    /// on people's tiles, hidden once chosen.
+    pub show_self_video: Option<bool>,
+    pub show_non_video: Option<bool>,
+    pub hide_tile_names: bool,
+    /// Turning the camera on in a call asks first, with its preview
+    /// (Always preview video); on unless turned off.
+    pub camera_preview: Option<bool>,
     /// Those whose streams' sound is muted.
     pub stream_muted_people: BTreeSet<String>,
     /// Encoding a shared screen on the GPU; on unless turned off.

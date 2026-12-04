@@ -98,7 +98,9 @@ recording. Each change is kept at once in
   while it runs (see [Voice](../voice.md#microphone-test)); the camera's
   preview, filmed only while Test video
   is on (`camera:settings` among the window's video sources, at 400 by
-  225); under the microphone's volume, in its column beside the speakers',
+  225), and under the camera Always preview video, whether turning the
+  camera on in a call asks first with its preview (see
+  [calls](calls.md)); under the microphone's volume, in its column beside the speakers',
   the input mode and, for Discord calls, studio mode, noise suppression
   and its strength, and echo reduction, the last two applying in studio
   mode too; under the mic test either the gate's sensitivity
