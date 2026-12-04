@@ -490,7 +490,7 @@ pub const NEON_ICONS: u8 = 60;
 /// How strong the neon glow of the account card's and the call bar's
 /// icons and text is, 0 while Themes' Neon icons and text is off.
 pub fn neon(prefs: &crate::layout::Prefs) -> u8 {
-    if prefs.neon_icons.unwrap_or(true) {
+    if prefs.neon_icons.unwrap_or(false) {
         prefs.neon_icons_glow.unwrap_or(NEON_ICONS).min(100)
     } else {
         0

@@ -1989,7 +1989,7 @@ fn flaming_buttons_burn_hold_still_and_keep_their_states() {
     const WIDTH: f32 = 300.0;
     const ROOM: f32 = 320.0;
     let (mut app, _folder, _) = in_call();
-    app.layout.prefs.flaming_buttons = None;
+    app.layout.prefs.flaming_buttons = Some(true);
     assert_eq!(app.ctx().flames, Some(true), "on unless turned off, moving");
     app.shell.focused = false;
     assert_eq!(app.ctx().flames, Some(false), "still out of focus");
@@ -3659,7 +3659,7 @@ fn backy_burns_beside_noise_suppression_and_takes_no_click() {
     let (mut app, _folder, _) = in_call();
     // The call in a Discord server's voice channel, where the toggle shows.
     app.client.app.state.voice.room = Some(backcord_core::discord::room_id("10", "20"));
-    app.layout.prefs.flaming_buttons = None;
+    app.layout.prefs.flaming_buttons = Some(true);
     app.shell.focused = true;
     fn card(app: &App) -> iced_test::Simulator<'_, Message> {
         iced_test::Simulator::with_size(
@@ -3758,7 +3758,7 @@ fn neon_icons_glow_round_the_cards_icons_and_leave_its_layout_be() {
     const WIDTH: f32 = 300.0;
     const ROOM: f32 = 320.0;
     let (mut app, _folder, _) = in_call();
-    app.layout.prefs.neon_icons = None;
+    app.layout.prefs.neon_icons = Some(true);
     assert_eq!(
         crate::pictures::neon(&app.layout.prefs),
         crate::pictures::NEON_ICONS
@@ -4049,6 +4049,7 @@ fn avatar_neon_glows_round_a_tiles_avatar_in_its_own_colours_or_one() {
     }
     app.layout.prefs.avatar_neon = Some(false);
     assert_eq!(sides(&drawn(&app).0).0, 0, "off, none");
+}
 
 /// Turning the camera on asks "Ready to video chat?" first, its preview
 /// over the window: Cancel leaves it off, Turn On Camera turns it on, and

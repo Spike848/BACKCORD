@@ -197,7 +197,7 @@ The sections:
   buttons**, **Neon icons and text** and **Avatar neon** (described
   below). Reset puts the theme's own neon back, Phoenix animations on,
   Speaking lights in profile colours off, Flaming buttons and Neon icons
-  and text on in their own colours, and Avatar neon off, from the
+  and text off (in their own colours), and Avatar neon off, from the
   avatar, at its default, and both neon colours back to the accent.
 - **Window**: on Windows, **Window corner roundness** (the preview's own
   frame takes it), a radius of 0 to 16 px. While BACKCORD draws its own
@@ -283,7 +283,7 @@ shape stays as they start and stop.
 
 ### Flaming buttons
 
-**Flaming buttons** (on unless turned off, in every theme, kept as
+**Flaming buttons** (off unless turned on, in every theme, kept as
 `flaming_buttons` in `layout.json`) sets the buttons at the bottom left
 in pixel-art fire: the call dock's row (camera, Go Live, the received
 quality limit, the soundboard, Save Clip and Save Screenshot) and the
@@ -353,7 +353,7 @@ the flames do, and takes no pointer.
 
 ### Neon icons and text
 
-**Neon icons and text** (on unless turned off, in every theme, kept as
+**Neon icons and text** (off unless turned on, in every theme, kept as
 `neon_icons` in `layout.json`, with **Neon icon intensity** under it
 while it's on, 1 to 100, 60 unless set, kept as `neon_icons_glow`) lights
 the bottom left's card and the call's control bar like neon, with a soft

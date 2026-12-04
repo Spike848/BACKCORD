@@ -2118,7 +2118,7 @@ impl<'a> Page<'a> {
     /// Themes' "Flaming buttons", last in Glow and motion: the call dock's
     /// and the account's buttons in pixel-art fire (`widgets::flames`).
     fn flaming_switch(self) -> Element<'a, Message> {
-        let on = self.cx.layout.prefs.flaming_buttons.unwrap_or(true);
+        let on = self.cx.layout.prefs.flaming_buttons.unwrap_or(false);
         switch(
             backcord_iced_kit::i18n::tr("Flaming buttons"),
             on,
@@ -2136,7 +2136,7 @@ impl<'a> Page<'a> {
     /// it's on.
     fn neon_icons_switch(self) -> Element<'a, Message> {
         let prefs = &self.cx.layout.prefs;
-        let on = prefs.neon_icons.unwrap_or(true);
+        let on = prefs.neon_icons.unwrap_or(false);
         let toggle = switch(
             backcord_iced_kit::i18n::tr("Neon icons and text"),
             on,

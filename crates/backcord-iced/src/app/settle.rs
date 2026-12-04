@@ -29,7 +29,7 @@ impl App {
                 .layout
                 .prefs
                 .flaming_buttons
-                .unwrap_or(true)
+                .unwrap_or(false)
                 .then(|| crate::pictures::flames_move(self)),
             layout: &self.layout,
             themes: &self.themes,

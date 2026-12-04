@@ -747,14 +747,14 @@ fn closing_settings_lets_go_of_an_edited_theme() {
     assert_eq!(app.theme.id, "backdoor", "the theme from before");
 }
 
-/// Themes' Flaming buttons, last in Glow and motion: on as BACKCORD
-/// starts (the window's tests start with it off), switched off and on and
-/// kept; Glow and motion's Reset puts it back on. A search finds Themes.
+/// Themes' Flaming buttons, last in Glow and motion: off as BACKCORD
+/// starts, switched on and off and kept; Glow and motion's Reset puts it
+/// back off. A search finds Themes.
 #[test]
 fn flaming_buttons_switch_in_glow_and_motion() {
     let (mut app, folder) = preview();
     app.layout.prefs.flaming_buttons = None;
-    assert!(app.ctx().flames.is_some(), "on unless turned off");
+    assert!(app.ctx().flames.is_none(), "off unless turned on");
     open(&mut app, Section::Appearance);
     assert!(shows(&app, "Flaming buttons"));
     let top = |app: &App, label: &str| {
@@ -770,22 +770,22 @@ fn flaming_buttons_switch_in_glow_and_motion() {
     interact(&mut app, |ui| {
         ui.click("Flaming buttons").expect("the switch");
     });
-    assert_eq!(app.layout.prefs.flaming_buttons, Some(false));
-    assert_eq!(stored(&folder)["flaming_buttons"], false);
-    assert_eq!(app.ctx().flames, None);
-    interact(&mut app, |ui| {
-        ui.click("Flaming buttons").expect("the switch");
-    });
     assert_eq!(app.layout.prefs.flaming_buttons, Some(true));
     assert_eq!(stored(&folder)["flaming_buttons"], true);
     assert!(app.ctx().flames.is_some());
-    app.layout.prefs.flaming_buttons = Some(false);
+    interact(&mut app, |ui| {
+        ui.click("Flaming buttons").expect("the switch");
+    });
+    assert_eq!(app.layout.prefs.flaming_buttons, Some(false));
+    assert_eq!(stored(&folder)["flaming_buttons"], false);
+    assert_eq!(app.ctx().flames, None);
+    app.layout.prefs.flaming_buttons = Some(true);
     let _ = app.update(Message::Settings(Event::Theme(
         crate::settings::appearance::Event::Reset(crate::settings::appearance::Part::Glow),
     )));
     assert_eq!(
         app.layout.prefs.flaming_buttons, None,
-        "Reset puts it back on"
+        "Reset puts it back off"
     );
     let _ = app.update(Message::Settings(Event::Search("flaming".into())));
     assert!(present(&app, "Themes"), "a search finds it");
@@ -2826,7 +2826,7 @@ fn the_game_overlay_is_off_by_default_and_its_options_are_kept() {
 }
 
 /// Themes' Neon icons and text, after Flaming buttons in Glow and motion:
-/// on unless turned off, its strength's slider under it while it's on,
+/// off unless turned on, its strength's slider under it while it's on,
 /// both kept; Reset puts it back; a search finds it.
 #[test]
 fn neon_icons_switch_and_its_intensity_in_glow_and_motion() {
@@ -2834,6 +2834,11 @@ fn neon_icons_switch_and_its_intensity_in_glow_and_motion() {
     app.layout.prefs.neon_icons = None;
     open(&mut app, Section::Appearance);
     assert!(present(&app, "Neon icons and text"));
+    assert!(!present(&app, "Neon icon intensity"), "off at first");
+    let _ = app.update(Message::Settings(Event::Pref(
+        crate::settings::Pref::NeonIcons(true),
+    )));
+    assert_eq!(stored(&folder)["neon_icons"], true);
     assert!(present(&app, "Neon icon intensity"), "its slider while on");
     let _ = app.update(Message::Settings(Event::Pref(
         crate::settings::Pref::NeonIconsGlow(80, true),
@@ -2850,7 +2855,7 @@ fn neon_icons_switch_and_its_intensity_in_glow_and_motion() {
     let _ = app.update(Message::Settings(Event::Theme(
         crate::settings::appearance::Event::Reset(crate::settings::appearance::Part::Glow),
     )));
-    assert_eq!(app.layout.prefs.neon_icons, None, "Reset puts it back on");
+    assert_eq!(app.layout.prefs.neon_icons, None, "Reset puts it back off");
     assert_eq!(app.layout.prefs.neon_icons_glow, None);
     let _ = app.update(Message::Settings(Event::Search("neon icons".into())));
     assert!(present(&app, "Themes"), "a search finds it");
@@ -2863,7 +2868,7 @@ fn neon_icons_switch_and_its_intensity_in_glow_and_motion() {
 fn neon_colours_by_swatch_or_hex_kept_and_reset() {
     let (mut app, folder) = preview();
     app.layout.prefs.avatar_neon = Some(true);
-    app.layout.prefs.neon_icons = None;
+    app.layout.prefs.neon_icons = Some(true);
     open(&mut app, Section::Appearance);
     let pref = |pref| Message::Settings(Event::Pref(pref));
     assert!(!present(&app, "Avatar neon colour"), "none from the avatar");

@@ -304,11 +304,11 @@ pub struct Prefs {
     /// unless set.
     pub phoenix_animations: Option<bool>,
     /// Themes' Flaming buttons: the call dock's and the account's buttons
-    /// in pixel-art fire (`widgets::flames`); on unless set.
+    /// in pixel-art fire (`widgets::flames`); off unless set.
     pub flaming_buttons: Option<bool>,
     /// Themes' Neon icons and text: the account card's and the call bar's
     /// icons, and the call's status, in a soft static neon glow of their
-    /// own colours (`pictures::neon`); on unless set.
+    /// own colours (`pictures::neon`); off unless set.
     pub neon_icons: Option<bool>,
     /// How strong that glow is, 1 to 100; [`crate::pictures::NEON_ICONS`]
     /// unless set.
