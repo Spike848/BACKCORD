@@ -807,6 +807,17 @@ impl Session<'_> {
         });
     }
 
+    /// New Server Settings: sets those chosen in a server just joined.
+    fn new_server_settings(&self, guild: String, body: Value) {
+        tracing::info!("New Server Settings: setting a joined server's notifications");
+        let api = self.shared.api.clone();
+        tokio::spawn(async move {
+            if let Err(error) = api.guild_settings(&guild, &body).await {
+                tracing::warn!(%error, "New Server Settings: could not set them");
+            }
+        });
+    }
+
     /// Takes in a dispatched event; an error ends the session.
     async fn event(&mut self, mut dispatch: Dispatch) -> Result<()> {
         self.place_ephemeral(&mut dispatch);
@@ -822,6 +833,16 @@ impl Session<'_> {
         // Anti Nickname Change: this account's nickname in the server before
         // a change to its member takes it in.
         let nick_before = self.nick_before(event, data);
+        // New Server Settings: a server just joined, before the tracker
+        // knows it.
+        let new_server = (*event == Event::GuildCreate)
+            .then(|| {
+                let id = data["id"].as_str()?;
+                let known = self.tracker.servers.iter().any(|server| server.id == id);
+                let body = super::new_servers::body_for(data, known, &self.tracker.me, now_ms())?;
+                Some((id.to_owned(), body))
+            })
+            .flatten();
         // Whether the tracker already took this event in, and changed.
         let mut applied = None;
         match event {
@@ -953,6 +974,9 @@ impl Session<'_> {
         }
         if let Some(before) = nick_before {
             self.keep_nickname(data, before);
+        }
+        if let Some((guild, body)) = new_server {
+            self.new_server_settings(guild, body);
         }
         if *event == Event::MessageCreate {
             super::auto_delete::note(data, &self.tracker.me);

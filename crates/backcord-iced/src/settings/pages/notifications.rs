@@ -3,7 +3,7 @@
 //! Disable All Notification Sounds, their volume, the preset playing, and
 //! each sound's own volume and file.
 
-use backcord_core::sounds::Sound;
+use backcord_core::{extras::NewServerSettings, sounds::Sound};
 use backcord_iced_kit::i18n::tr;
 use iced::{
     Alignment, Element, Length,
@@ -39,6 +39,46 @@ pub(super) const SOUND_NAMES: [&str; 12] = [
 ];
 
 impl<'a> Page<'a> {
+    /// New Server Settings: Discord's notification switches to set in each
+    /// server this account joins.
+    fn new_server_parts(self) -> Vec<Element<'a, Message>> {
+        let chosen = self.cx.layout.prefs.new_servers;
+        let theme = self.cx.look.theme;
+        let toggle = |label: &'static str, on: bool, change: fn(&mut NewServerSettings)| {
+            let mut next = chosen;
+            change(&mut next);
+            switch(tr(label), on, Some(pref(Pref::NewServers(next)))).view(self.cx.look)
+        };
+        vec![
+            form::heading(theme, tr("NEW SERVERS")),
+            form::note(
+                theme,
+                tr(
+                    "Set in each server you join from now on, as soon as you join it. Servers you're already in, and those you create, keep their own.",
+                ),
+            ),
+            toggle("Mute Server", chosen.mute, |next| next.mute = !next.mute),
+            toggle(
+                "Suppress @everyone and @here",
+                chosen.suppress_everyone,
+                |next| next.suppress_everyone = !next.suppress_everyone,
+            ),
+            toggle(
+                "Suppress All Role @mentions",
+                chosen.suppress_roles,
+                |next| next.suppress_roles = !next.suppress_roles,
+            ),
+            toggle("Mute New Events", chosen.mute_events, |next| {
+                next.mute_events = !next.mute_events;
+            }),
+            toggle(
+                "Mobile Push Notifications",
+                !chosen.no_mobile_push,
+                |next| next.no_mobile_push = !next.no_mobile_push,
+            ),
+        ]
+    }
+
     pub(in crate::settings) fn notifications_page(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let prefs = &self.cx.layout.prefs;
@@ -180,6 +220,7 @@ impl<'a> Page<'a> {
                     |index| pref(Pref::ReactionNotifications(index as u8)),
                 ),
             ]));
+            parts.extend(self.new_server_parts());
             parts.extend(self.email_parts());
         }
         let silent = prefs.disable_all_sounds;

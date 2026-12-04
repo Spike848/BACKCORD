@@ -1579,6 +1579,23 @@ Discord's do, built alike in `crates/backcord-iced/src/place_menus.rs`
   (`Application::category_of`); an empty category's heading names the
   category itself.
 
+### New Server Settings
+
+Settings' Notifications, with Discord linked, offers New Servers: Mute
+Server, Suppress @everyone and @here, Suppress All Role @mentions, Mute New
+Events and Mobile Push Notifications (`new_servers` in `layout.json`,
+nothing chosen at first, Mobile Push Notifications showing on). Each one
+chosen is set in a server this account joins, by invite or from any other
+client, with one `PATCH /users/@me/guilds/{guild}/settings` as soon as its
+GUILD_CREATE comes (`backcord_discord::service::set_new_server_settings`,
+`service/new_servers.rs`): the mute for good, as Notification Settings
+sends it, `suppress_everyone`, `suppress_roles`, `mute_scheduled_events`
+and `mobile_push` false; what isn't chosen stays as Discord has it. Only a
+server just joined counts: one the session didn't know yet, whose
+`joined_at` is under ten minutes old and that this account doesn't own.
+The servers READY lists, at startup or on reconnecting, one back from an
+outage, and one this account made keep their settings.
+
 ## Reaction notifications
 
 Notifications offer Discord's "Someone reacts to my messages": All

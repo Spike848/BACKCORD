@@ -691,6 +691,7 @@ Multi-Factor Authentication	Autenticazione a più fattori
 Mute	Silenzia
 Mute Soundboard	Silenzia soundboard
 Mute server	Silenzia server
+Mute Server	Silenzia server
 Muted. Nothing you say is sent.	Silenziato. Niente di quello che dici viene inviato.
 My Permissions	I miei permessi
 My account	Il mio account
@@ -1179,6 +1180,8 @@ Show boost gems	Mostra le gemme dei boost
 Show channels you can't access	Mostra i canali a cui non hai accesso
 Show desktop notifications	Mostra le notifiche sul desktop
 Friend Gaming Activity	Attività di gioco degli amici
+NEW SERVERS	NUOVI SERVER
+Set in each server you join from now on, as soon as you join it. Servers you're already in, and those you create, keep their own.	Impostate in ogni server in cui entri da ora in poi, appena entri. I server in cui sei già, e quelli che crei, tengono le loro.
 A notification when a friend starts playing a game, such as "Sam started playing Minecraft!"	Una notifica quando un amico inizia a giocare, come "Sam ha iniziato a giocare a Minecraft!"
 Somebody Playin'	Qualcuno sta giocando
 {} started playing {}!	{} ha iniziato a giocare a {}!

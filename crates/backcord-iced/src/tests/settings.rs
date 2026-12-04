@@ -354,6 +354,30 @@ fn reaction_notifications_show_for_the_discord_account() {
     assert!(shows(&app, "Only Direct Messages"));
 }
 
+/// New Server Settings, once Discord is linked: each switch chosen is kept
+/// across a restart, and Mobile Push Notifications shows on until turned off.
+#[test]
+fn new_server_settings_are_chosen_and_kept() {
+    let (mut app, folder) = preview();
+    app.client.app.state.discord_linked = true;
+    open(&mut app, Section::Notifications);
+    assert!(shows(&app, "NEW SERVERS"));
+    assert_eq!(app.layout.prefs.new_servers, Default::default());
+    interact(&mut app, |ui| {
+        ui.click("Suppress @everyone and @here")
+            .expect("the switch");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Mobile Push Notifications").expect("the switch");
+    });
+    let chosen = app.layout.prefs.new_servers;
+    assert!(chosen.suppress_everyone && chosen.no_mobile_push);
+    assert!(!chosen.mute && !chosen.suppress_roles && !chosen.mute_events);
+    assert_eq!(stored(&folder)["new_servers"]["suppress_everyone"], true);
+    let again = start(&folder, true);
+    assert_eq!(again.layout.prefs.new_servers, chosen);
+}
+
 /// Disable All Notification Sounds, in Notifications and in the tray's
 /// menu, silences every sound and is kept; each sound's own volume stays.
 #[test]

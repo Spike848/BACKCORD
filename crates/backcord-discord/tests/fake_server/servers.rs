@@ -243,6 +243,88 @@ async fn changes_notification_settings() {
     snapshot_where(&discord, |snapshot| !general_muted(snapshot)).await;
 }
 
+/// New Server Settings: a server joined gets those chosen, set with its
+/// GUILD_CREATE; one READY already lists keeps its own.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn sets_new_server_settings_in_a_server_joined() {
+    use backcord_discord::service::{NewServerSettings, set_new_server_settings};
+    /// Nothing chosen again however the test ends.
+    struct Chosen;
+    impl Drop for Chosen {
+        fn drop(&mut self) {
+            set_new_server_settings(NewServerSettings::default());
+        }
+    }
+    let _chosen = Chosen;
+    set_new_server_settings(NewServerSettings {
+        mute: true,
+        suppress_everyone: true,
+        suppress_roles: true,
+        mute_events: true,
+        no_mobile_push: true,
+    });
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        guild,
+        ..
+    } = Fixture::start("sets_new_server_settings_in_a_server_joined").await;
+    let ours = |snapshot: &Snapshot| {
+        snapshot
+            .servers
+            .iter()
+            .find(|known| known.id == guild)
+            .map(|known| known.marks.clone())
+    };
+    // READY's server, as it was; a change Discord confirms comes after
+    // anything sent on connecting.
+    discord
+        .change_notifications(&guild, None, Change::HideMutedChannels(true))
+        .await
+        .unwrap();
+    let ready = snapshot_where(&discord, |snapshot| {
+        ours(snapshot).is_some_and(|marks| marks.notifications.hide_muted_channels)
+    })
+    .await;
+    let marks = ours(&ready).unwrap();
+    assert!(!marks.muted && !marks.notifications.suppress_everyone);
+    assert!(marks.notifications.mobile_push);
+    discord
+        .change_notifications(&guild, None, Change::HideMutedChannels(false))
+        .await
+        .unwrap();
+    // Left and joined again: each switch chosen is set.
+    discord.leave_server(&guild).await.unwrap();
+    snapshot_where(&discord, |snapshot| ours(snapshot).is_none()).await;
+    post_control(server, "/_control/rejoin", "");
+    let joined = snapshot_where(&discord, |snapshot| {
+        ours(snapshot).is_some_and(|marks| marks.muted && !marks.notifications.mobile_push)
+    })
+    .await;
+    let settings = ours(&joined).unwrap().notifications.clone();
+    assert!(settings.mute.muted && settings.mute.until.is_none());
+    assert!(settings.suppress_everyone && settings.suppress_roles && settings.mute_events);
+    assert!(!settings.hide_muted_channels, "the rest as it was");
+    // As it was, for what follows.
+    for change in [
+        Change::Mute {
+            muted: false,
+            seconds: None,
+        },
+        Change::SuppressEveryone(false),
+        Change::SuppressRoles(false),
+        Change::MuteEvents(false),
+        Change::MobilePush(true),
+    ] {
+        discord
+            .change_notifications(&guild, None, change)
+            .await
+            .unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn follows_the_topic() {

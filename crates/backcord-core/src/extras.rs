@@ -78,6 +78,11 @@ pub fn set_keep_nickname(on: bool) {
     backcord_discord::service::set_keep_nickname(on);
 }
 
+/// New Server Settings: the notification settings set in each server this
+/// account joins; see `backcord_discord::service::set_new_server_settings`.
+#[cfg(feature = "discord")]
+pub use backcord_discord::service::{NewServerSettings, set_new_server_settings};
+
 /// Split Long Messages: a message over Discord's limit is sent as several
 /// ([`crate::split`]) instead of refused.
 pub fn set_split_long(on: bool) {
