@@ -402,6 +402,60 @@ fn jumping_shows_a_loaded_message_or_a_window_of_the_messages_around_it() {
 }
 
 #[test]
+fn jumping_to_a_date_shows_that_days_first_message() {
+    let mut app = connected();
+    assert!(
+        !app.state.may_jump_to_date("dm"),
+        "Matrix has no Jump to Date"
+    );
+    assert!(app.dispatch(Action::JumpToDate(1_700_000_000)).is_empty());
+    for room in &mut app.state.rooms {
+        if room.id == "dm" {
+            Arc::make_mut(room).network = Network::Discord;
+        }
+    }
+    assert!(app.state.may_jump_to_date("dm"));
+    let show = |app: &mut Application, messages: &[(&str, u64)]| {
+        let messages = messages
+            .iter()
+            .map(|(item, timestamp)| ChatMessage {
+                id: (*item).into(),
+                item: (*item).into(),
+                timestamp: *timestamp,
+                ..Default::default()
+            })
+            .collect();
+        app.apply(Event::Timeline {
+            room: "dm".into(),
+            messages: timeline(messages),
+        })
+    };
+    show(
+        &mut app,
+        &[("d:20", 1_700_000_000), ("d:30", 1_700_000_100)],
+    );
+    // A day the loaded messages hold shows its first message at once.
+    assert!(app.dispatch(Action::JumpToDate(1_700_000_050)).is_empty());
+    assert_eq!(app.state.jump, Some(("d:30".into(), 0)));
+    // One after the newest shows the newest.
+    assert!(app.dispatch(Action::JumpToDate(1_800_000_000)).is_empty());
+    assert_eq!(app.state.jump, Some(("d:30".into(), 1)));
+    // One before them loads the messages around its first snowflake.
+    let since = 1_600_000_000;
+    let snowflake = (since * 1000 - 1_420_070_400_000) << 22;
+    let effects = app.dispatch(Action::JumpToDate(since));
+    assert!(matches!(
+        &effects[..],
+        [Effect::Backend(Command::Around { room, item })]
+            if room == "dm" && *item == format!("d:{snowflake}")
+    ));
+    app.apply(window("dm", chat::Direction::Around, false));
+    show(&mut app, &[("d:5", 1_599_999_000), ("d:6", 1_600_000_500)]);
+    assert_eq!(app.state.jump, Some(("d:6".into(), 2)));
+    assert!(app.state.notice.is_none(), "no message is missing");
+}
+
+#[test]
 fn jumping_into_another_room_opens_it_on_the_message() {
     let mut app = connected();
     let effects = app.dispatch(Action::JumpInRoom {

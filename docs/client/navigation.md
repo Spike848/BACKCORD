@@ -126,8 +126,8 @@ sections as [the kit](kit.md) says: a server's keeps Mark as read and
 Invite to server on top and Leave server at its foot, with Notifications
 (mute, notification settings, Show all and Hide muted channels), Server
 (Server settings, Edit server profile, Create channel and category) and
-More (Permissions Viewer, Cancella tutto, Export Chat, View Icon and
-Banner, Copy link and ID) folded between. A server's
+More (Permissions Viewer, Cancella tutto, Jump to Date and Export Chat
+for a channel or DM, View Icon and Banner, Copy link and ID) folded between. A server's
 menu mutes it (for a time, in a submenu, or until it's turned back on
 with a click on the row itself) or unmutes it, saying until when; its
 Notification settings' submenu picks the level (@mentions + Unreads

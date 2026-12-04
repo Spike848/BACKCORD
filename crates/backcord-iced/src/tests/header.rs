@@ -245,6 +245,72 @@ fn escape_in_the_search_box_clears_it_keeping_the_keys_then_lets_go() {
     );
 }
 
+/// Jump to Date: a channel's menu offers it, and so does the empty box's
+/// popout; its calendar's day asks Discord for the messages around that
+/// day's first snowflake, and the popout goes.
+#[test]
+fn jump_to_date_shows_a_calendar_whose_day_loads_the_messages_around_it() {
+    use crate::search_popout::{self, PopoutEvent, Shown};
+    use backcord_core::chat::Command;
+    let (mut app, _folder) = in_general();
+    let _ = crate::place_menus::open_place_menu(
+        &mut app,
+        "discord:10:11",
+        iced::Point::new(80.0, 120.0),
+        false,
+    );
+    crate::menu_folds::unfold_all(&mut app);
+    let at = app
+        .win
+        .menu
+        .as_ref()
+        .expect("a menu")
+        .rows
+        .iter()
+        .position(|row| row.label == "Jump to Date")
+        .expect("a channel's menu offers it");
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(at)));
+    assert!(app.searching.jumping);
+    app.searching.focused = true;
+    // The popout opens under the box once the box was drawn.
+    {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let _ = super::drawn(&mut ui);
+    }
+    assert!(matches!(
+        search_popout::shown(&app.searching, app.client.state(), &[]),
+        Some(Shown::Jump)
+    ));
+    assert!(shows(&app, "Jump to Date"));
+    // Escape goes back to the popout's rows, which offer it again.
+    let _ = app.update(Message::Search(crate::search::Event::Escape));
+    assert!(!app.searching.jumping);
+    assert!(shows(&app, "Jump to Date"), "the empty box's row");
+    app.searching.jumping = true;
+    app.client.sent.clear();
+    let day = chrono::NaiveDate::from_ymd_opt(2020, 9, 13).unwrap();
+    let _ = app.update(Message::Search(crate::search::Event::Popout(
+        PopoutEvent::Day(day),
+    )));
+    assert!(!app.searching.jumping && app.searching.hidden);
+    let since = day
+        .and_hms_opt(0, 0, 0)
+        .and_then(|midnight| {
+            chrono::TimeZone::from_local_datetime(&chrono::Local, &midnight).earliest()
+        })
+        .unwrap()
+        .timestamp() as u64;
+    let item = backcord_core::discord::item_at(since);
+    assert!(
+        app.client.sent.iter().any(|command| matches!(
+            command,
+            Command::Around { room, item: asked } if room == "discord:10:11" && *asked == item
+        )),
+        "Discord is asked around the day's start"
+    );
+}
+
 /// Clicks the header's search box, does `keys` in it, and hands the app
 /// what came of them.
 fn in_search_box(app: &mut crate::app::App, keys: &dyn Fn(&mut iced_test::Simulator<'_, Message>)) {

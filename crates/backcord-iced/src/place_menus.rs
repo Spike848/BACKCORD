@@ -103,8 +103,23 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
             .unwrap_or(choices.len());
         choices.insert(at_end, MenuChoice::MyPermissions);
     }
-    // Export Chat: a channel's, a DM's or a group's, before View Icons and
-    // copying.
+    // Jump to Date, then Export Chat: a channel's, a DM's or a group's,
+    // before View Icons and copying.
+    if !header && core.state.may_jump_to_date(id) {
+        let at_end = choices
+            .iter()
+            .position(|choice| {
+                matches!(
+                    choice,
+                    MenuChoice::ViewIcon
+                        | MenuChoice::ViewBanner
+                        | MenuChoice::CopyLink
+                        | MenuChoice::CopyId
+                )
+            })
+            .unwrap_or(choices.len());
+        choices.insert(at_end, MenuChoice::JumpToDate);
+    }
     if !header && core.state.may_export_chat(id) {
         let at_end = choices
             .iter()
@@ -385,6 +400,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         MenuChoice::DeleteAll => Action::AskDeleteAll(place),
         MenuChoice::StopDeleteAll => Action::StopDeleteAll(place),
         MenuChoice::ExportChat => Action::AskExportChat(place),
+        MenuChoice::JumpToDate => return crate::search_popout::jump_to_date(app, place),
         MenuChoice::EditServerProfile => Action::EditServerProfile(place),
         MenuChoice::ServerSettings => Action::OpenServerSettings(place),
         MenuChoice::ServerNotifications => Action::OpenNotificationSettings(place),
@@ -922,7 +938,8 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::Permissions
         | MenuChoice::ModView
         | MenuChoice::MoveTo
-        | MenuChoice::ExportChat => 4,
+        | MenuChoice::ExportChat
+        | MenuChoice::JumpToDate => 4,
         MenuChoice::Apps => 10,
         MenuChoice::LocalMute
         | MenuChoice::SoundboardMute
@@ -973,6 +990,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::MarkRead => Icon::Check,
         C::DeleteAll | C::StopDeleteAll => Icon::Trash,
         C::ExportChat => Icon::Download,
+        C::JumpToDate => Icon::Calendar,
         C::JoinVoice | C::Call => Icon::Phone,
         C::JoinQuietly => Icon::VolumeOff,
         C::OpenChat => Icon::ForumPost,
@@ -1079,6 +1097,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::DeleteAll => backcord_iced_kit::i18n::tr("Delete all"),
         MenuChoice::StopDeleteAll => backcord_iced_kit::i18n::tr("Stop deleting"),
         MenuChoice::ExportChat => backcord_iced_kit::i18n::tr("Export chat…"),
+        MenuChoice::JumpToDate => backcord_iced_kit::i18n::tr("Jump to Date"),
         MenuChoice::InviteToServer => backcord_iced_kit::i18n::tr("Invite to server"),
         MenuChoice::AddToGroup => backcord_iced_kit::i18n::tr("Add to group"),
         MenuChoice::Apps => backcord_iced_kit::i18n::tr("Apps"),

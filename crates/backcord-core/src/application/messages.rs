@@ -939,6 +939,7 @@ impl Application {
         self.seeking = Some(Seeking {
             item: item.clone(),
             unread,
+            since: None,
         });
         if self.state.preview
             || self
@@ -947,6 +948,35 @@ impl Application {
                 .iter()
                 .any(|message| message.item == item)
         {
+            return self.seek();
+        }
+        self.focus(item)
+    }
+
+    /// Jump to Date: brings the selected room's first message from `since`
+    /// on into view. When the messages loaded hold that moment, or in the
+    /// preview, it's among them; else a Discord channel loads those around
+    /// the snowflake of `since`, which Discord answers whether or not a
+    /// message has it.
+    pub(super) fn jump_to_date(&mut self, since: u64) -> Vec<Effect> {
+        let Some(room) = self.state.selected.clone() else {
+            return vec![];
+        };
+        if !self.state.may_jump_to_date(&room) {
+            return vec![];
+        }
+        let item = discord::item_at(since);
+        self.seeking = Some(Seeking {
+            item: item.clone(),
+            unread: false,
+            since: Some(since),
+        });
+        let messages = &self.state.messages;
+        let held = messages
+            .first()
+            .is_some_and(|first| first.timestamp != 0 && first.timestamp < since)
+            && (!self.state.detached || messages.iter().any(|message| message.timestamp >= since));
+        if self.state.preview || held {
             return self.seek();
         }
         self.focus(item)
@@ -1105,9 +1135,22 @@ impl Application {
         if self.focusing {
             return vec![];
         }
-        let Some(seeking) = self.seeking.take() else {
+        let Some(mut seeking) = self.seeking.take() else {
             return vec![];
         };
+        // A day's messages start at its first from then on, else at the
+        // last before it.
+        if let Some(since) = seeking.since {
+            let messages = &self.state.messages;
+            let found = messages
+                .iter()
+                .find(|message| message.timestamp >= since)
+                .or(messages.last());
+            let Some(found) = found else {
+                return vec![];
+            };
+            seeking.item.clone_from(&found.item);
+        }
         if self
             .state
             .messages
@@ -1230,5 +1273,19 @@ impl Application {
             None => self.read_marker = Some((marker, asked)),
         }
         vec![]
+    }
+}
+
+impl AppState {
+    /// Whether a conversation offers Jump to Date: a Discord channel, DM or
+    /// group with messages that this account can read, or in the preview
+    /// any conversation, whose sample messages are all loaded.
+    pub fn may_jump_to_date(&self, id: &str) -> bool {
+        self.rooms.iter().any(|room| {
+            room.id == id
+                && room.has_text()
+                && !room.locked
+                && (room.network == Network::Discord || self.preview)
+        })
     }
 }

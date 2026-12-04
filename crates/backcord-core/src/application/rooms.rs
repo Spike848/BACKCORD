@@ -55,6 +55,10 @@ pub enum MenuChoice {
     /// Export Chat: save a Discord channel's, DM's or group's history to a
     /// file. The window adds it to their menus; see `chat_export.rs`.
     ExportChat,
+    /// Jump to Date: a calendar under the search box, whose day shows the
+    /// conversation from that day's first message. The window adds it to
+    /// the menus [`AppState::may_jump_to_date`] allows.
+    JumpToDate,
     /// Send someone an invite to one of this account's Discord servers, in
     /// a submenu of them; see `places.rs`.
     InviteToServer,
