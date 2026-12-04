@@ -54,6 +54,8 @@ fn menu(app: &mut App, place: &str) {
         place.to_owned(),
         Point::new(200.0, 200.0),
     )));
+    // A long menu folds its rows under More; open every fold.
+    crate::menu_folds::unfold_all(app);
 }
 
 fn listed(app: &App) -> Vec<String> {
