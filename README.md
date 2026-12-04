@@ -33,83 +33,73 @@ cifrata.
 
 ## Novità della 1.7.7
 
-- **Overlay di gioco trasparente e sopra i giochi**: niente più rettangolo nero dietro i nomi; resta sopra i giochi in finestra senza bordi, non prende i clic e non finisce nelle catture. Con i giochi a schermo intero esclusivo non si può: Impostazioni → Overlay lo dice.
-- **Avviso per un nuovo dispositivo audio**: quando colleghi cuffie o un microfono, BACKCORD chiede se passare l'audio lì (ingresso, uscita o entrambi), con "Non suggerire più".
-- **Perché il microfono non si sente**: il test del microfono dice se è silenziato o a volume 0 in Windows (con il link alle impostazioni) o spento dal tasto della cuffia.
-- **Preferiti**: tasto destro su un canale o un DM → "Aggiungi ai preferiti"; la stella in cima alla barra dei server li raccoglie, anche da server diversi, con le tue categorie. Si sincronizzano con Discord.
-- **Canali con limite d'età**: prima di aprirli chiede conferma, come Discord (una volta per server).
-- **Domande di benvenuto dei server complete**: ora si vedono e si compilano tutte, con quello che ogni risposta ti dà (canali e ruoli).
-- **Eccezioni di AutoMod**: nelle regole scegli i ruoli e i canali a cui non si applicano.
-- **Vista moderatore**: dal menu di un membro, una scheda con quando è entrato e come, ruoli, permessi da moderatore, messaggi recenti e azioni rapide (timeout, espelli, banna, soprannome).
-- **Lista amici ordinabile e gruppi di amici**: per attività, alfabetica o per gioco, chi è nello stesso vocale insieme, sezioni che si chiudono, e gruppi di amici tuoi.
-- **Disattiva tutti i suoni**: un interruttore in Notifiche (e nel menu dell'icona vicino all'orologio) che spegne tutti i suoni di BACKCORD.
-- **App e bot del server**: in Impostazioni del server → Integrazioni ci sono le schede "Canali seguiti" (con "Smetti di seguire") e "Bot e app" (chi li ha aggiunti, permessi, "Rimuovi app").
-- **Link d'invito personalizzato**: nei server di livello 3 si sceglie il proprio discord.gg/nome da Vantaggi dei Boost, con il numero di usi.
-- **Tag del server**: chi gestisce il server sceglie nome (2-4 lettere), simbolo e colori del tag.
-- **I tuoi Boost e i regali**: nuova sezione Fatturazione con i server che potenzi, sposta un Boost su un altro server, annulla o ripristina; l'inventario dei regali con "Genera link", copia e revoca, e il riscatto di un codice.
-- **Qualità delle clip**: risoluzione, fotogrammi al secondo e qualità delle clip si scelgono in Impostazioni → Clip.
-- **Togli un messaggio fissato dal pannello**: una X sul messaggio, con la conferma di Discord (Maiusc la salta).
-- **Chiudi, blocca e riapri thread e post**: dal menu del thread, per i moderatori (chi l'ha aperto può chiuderlo), con gli avvisi sopra la barra di scrittura.
-- **Ruoli dal profilo**: "+" per dare un ruolo e X per toglierlo, se hai il permesso.
-- **Il vocale nel profilo**: il profilo dice in che vocale, chiamata o Stage è la persona, con Entra o Apri.
-- **Copia i link del profilo**: link al profilo, all'avatar e al banner dal menu della persona.
-- **Messaggi più completi**: le bozze restano anche dopo il riavvio; gli orari `<t:...>` mostrano la data completa e si aggiornano da soli; passando sull'ora di un messaggio vedi giorno e ora; icone di autore e piè di pagina negli embed; i comandi citati (/help) si cliccano.
-- **Immagini e video**: più immagini si dispongono a mosaico come su Discord; il lettore video ha velocità e salti di 10 secondi, si mette in pausa quando riduci la finestra e spiega perché un video non parte.
-- **Scrittura**: barra di avanzamento mentre i file salgono, "Cancellare il messaggio?" prima di un comando, spiegazione di cosa è disattivato nel canale, Inoltra che mostra in grigio dove non si può e trova anche amici senza DM, "Condividi con chi ti segue" nei canali annunci, e il dado con /roll-dice.
-- **Attività**: la scheda dell'attività in chat, i volti di chi partecipa sotto il canale vocale, l'invito a un'attività e messaggi chiari quando non si può usare.
-- **Stage**: avviso a @everyone all'avvio, Stage "In diretta" nella lista canali con Ascolta, ricerca nel pubblico e richieste in attesa, etichette su chi chiede di parlare, invito agli amici, distintivo da moderatore, benvenuto la prima volta e limite del video.
-- **Eventi**: Aggiungi al calendario (Google, Yahoo, .ics), modifica o annulla una sola data di un evento ricorrente, invito agli amici, creazione in tre passi con anteprima e conferme come Discord.
-- **Soundboard e vocale**: reazioni emoji in chiamata, "Entra senza suono d'ingresso", da dove viene un suono, suggeriti sincronizzati con gli altri dispositivi, carica e modifica suoni direttamente dalla chiamata.
-- **Notifiche di Windows**: Rispondi e Rifiuta sulla chiamata, "Segna come letto", "Silenzia 1 ora", una sola notifica per chat che sparisce quando leggi, avviso di messaggio non inviato, "X ha iniziato a giocare a Y" (spento di base).
-- **Finestra e account**: notifiche dentro l'app, Modalità Concentrazione, Modalità gioco, icona del tray per muto e cuffie mute, uscita dalla chiamata se resti solo, "Entra come" negli inviti con più account, avvio con --account.
-- **App esterne**: "Apri nell'app" dal sito di Discord, app come Streamkit, Stream Deck e OBS (con la tua autorizzazione) e inviti dei giochi dal Rich Presence.
-- **Inviti ai giochi**: gli inviti di un gioco in chat hanno il pulsante Entra, che ti porta nella partita se il gioco è aperto; nel profilo di un amico c'è "Chiedi di unirti" quando la sua partita lo permette.
-- **"Apri nell'app" sempre disponibile**: i link dal sito di Discord arrivano a BACKCORD anche con la condivisione dell'attività spenta (si può disattivare in Avanzate).
-- **Ospiti nei vocali**: chi è entrato con un invito da ospite ha "(Ospite)" accanto al nome e "Visitatore (non membro)" quando chiede di parlare in uno Stage.
-- **Suoni più usati nel server**: nuova sezione nella soundboard della chiamata.
-- **Sondaggi**: se non hai finito la verifica di un server, il sondaggio dice perché non puoi votare.
-- **Negozio (Shop)**: nella lista dei DM, sotto Amici. Decorazioni dell'avatar, effetti del profilo, targhette e pacchetti con anteprima sul tuo profilo, prezzi in euro e in Orb, ricerca e filtri. Compri con un metodo di pagamento già salvato (con prezzo, tasse e totale mostrati prima, e un solo addebito per clic), con gli Orb o come regalo per un amico; la conferma della banca e l'aggiunta di carte si fanno nel browser. "Usa ora" per quello che hai già.
-- **Video in chat nel lettore integrato**: ora partono anche i video dell'iPhone (HEVC), gli mp4/mov/webm/mkv senza tipo, i video senza anteprima, i messaggi che sono solo un link a un .mp4 e le gifv di Imgur. Tasti: spazio, frecce, M per il muto, F per lo schermo intero; se un video proprio non si può riprodurre, ci sono Scarica e Apri nel browser.
-- **Negozio più fluido**: le immagini si caricano subito e restano anche cambiando filtro, senza sfarfallii; la pagina d'acquisto tiene tutti i testi dentro i bordi anche con la finestra stretta.
-- **Clip, seconda parte**: la modalità Manuale oppure Auto & Manuale con le regole vere: 3 voci per 1,5 s, la traccia della tua voce se la attivi e gli screenshot con "Salva screenshot". L'editor delle clip permette di tagliare, ritagliare, aggiungere testo e immagini e scegliere le tracce audio.
-- **Spotify "Ascolta insieme"**: dal profilo di un amico ascolti con lui (serve Premium) e parte dal punto in cui è lui; dal menu + c'è "Invita ad ascoltare".
-- **Richiedi tutti i miei dati**: in Privacy scegli cosa includere e chiedi i tuoi dati a Discord; BACKCORD mostra l'attesa e il link per scaricarli entro 30 giorni.
-- **Consensi sull'uso dei dati**: personalizzazione di Discord e miglioramento del servizio si danno e si tolgono dalle impostazioni.
-- **Preferenze email**: nella pagina Notifiche scegli quali email ricevere da Discord.
-- **Segnala messaggio, utente o profilo**: dal tasto destro, guidata dal menu di Discord passo dopo passo; alla fine "Grazie per la segnalazione" con Blocca, Ignora ed Elimina messaggio.
-- **Accesso da un posto nuovo**: Discord chiede la verifica via email, incolli il link o il token nella schermata di accesso (SMS per chi ha il telefono).
-- **Recupero dell'account dentro l'app**: password dimenticata e link di accesso una tantum, "annulla le modifiche all'account" dal link ricevuto, e per l'account sospeso la richiesta di riesame.
-- **Studio emoji**: caricando un'emoji la ritagli, ingrandisci, ruoti e specchi; le GIF animate vengono ritagliate fotogramma per fotogramma.
-- **Super reazioni**: con Nitro, una reazione speciale in un riquadro a parte con l'alone nel colore di Discord.
-- **Messaggi ufficiali del server**: nelle impostazioni del server la pagina Messaggi ufficiali (con il colore) e lo stile dei messaggi ufficiali in chat.
-- **Permessi dei comandi delle app**: per ogni comando di un'app scegli ruoli, utenti e canali che possono usarlo.
-- **DM con una persona bloccata**: una barra "hai bloccato questa persona" sopra la scrittura.
-- **Anteprima del canale vocale**: guardi chi c'è e cosa succede in un canale vocale senza entrare.
-- **Suggerimenti sulla schermata di caricamento**: mentre BACKCORD si avvia compare un suggerimento utile.
-- **Animazione delle super reazioni**: quando arriva una super reazione (o ci passi sopra) l'emoji esplode con scintille nei colori della reazione; segue l'impostazione delle animazioni e non rallenta la chat.
-- **Password dimenticata con la verifica in due passaggi**: il reset ora chiede il codice dell'app di autenticazione, via SMS o di backup e poi ti fa entrare; i link di reset di Discord si aprono direttamente in BACKCORD.
-- **Numero dei non letti sull'icona della barra delle applicazioni**: un pallino rosso con il numero di menzioni e DM, e il lampeggio della barra; tutti e due si spengono in Notifiche.
-- **Comandi integrati di Discord**: /shrug, /me, /tableflip, /unflip, /spoiler, /nick e /tts nell'elenco dei comandi, sotto "Integrati".
-- **Backup delle impostazioni**: in Avanzate esporti tutte le impostazioni in un file e le reimporti vedendo prima cosa cambia; dentro non finiscono mai login, password o token.
-- **Ctrl+K più completo**: incolli un link a un messaggio o un invito e ti porta lì; a ricerca vuota mostra Bozze, Menzioni e Non letti.
-- **Ricordamelo**: dal menu di un messaggio scegli tra 30 minuti, 1 ora, 4 ore, domani, lunedì o un'ora a piacere; i promemoria stanno nella Posta in arrivo con Posticipa e Fatto, arriva una notifica quando scadono e sono sincronizzati con Discord.
-- **Messaggi di sistema che mancavano**: boost e livelli del server, chiamate perse con la durata, aggiunte, uscite e cambi del gruppo, avvisi di AutoMod, Stage, azioni di sicurezza, canali seguiti e altri, con le frasi di Discord.
-- **Registro messaggi completo**: tiene i messaggi cancellati e modificati di tutti i canali anche dopo il riavvio (cifrati), salva su disco le immagini cancellate, ha una finestra per cercarli e sfogliarli, esclusioni per bot, utenti, canali e server, e avvisa dei ghost ping.
+**Aspetto**
+- **Pulsanti fiammeggianti** (spenti di base, si accendono in Temi → Bagliore e movimento): i pulsanti della chiamata e del tuo account in basso a sinistra diventano crepati e consumati e ardono di un fuoco in pixel art animato, più alto sotto il puntatore. Microfono silenziato, cuffie disattivate e camera accesa restano riconoscibili dal colore. Il fuoco si ferma con animazioni ridotte, in Modalità gioco o con la finestra in secondo piano.
+- **Backy, la nostra mascotte**: con i pulsanti fiammeggianti accesi, in chiamata brucia in loop accanto al pulsante della riduzione rumore.
+- **Icone e testi al neon** (spenti di base, Temi → Bagliore e movimento): un bagliore neon morbido e fermo intorno alla scritta "Vocale connessa", alle icone del pannello in basso a sinistra, ai pulsanti della chiamata e dei riquadri, agli indicatori di microfono e cuffie e all'icona del canale vocale in cui sei. Ogni elemento brilla del suo colore oppure di un colore a scelta, con la sua intensità.
+- **Neon degli avatar** (spento di base, Temi → Bagliore e movimento): un bagliore intorno agli avatar nei riquadri della chiamata, di un solo colore a scelta oppure con i colori dell'avatar lungo il bordo, con la sua intensità.
+- **Animazione delle super reazioni**: quando arriva una super reazione (o ci passi sopra) l'emoji esplode con scintille nei suoi colori.
+- **Suggerimenti sulla schermata di caricamento** mentre BACKCORD si avvia.
+
+**Chat e messaggi**
+- **Ricordamelo**: dal menu di un messaggio scegli tra 30 minuti, 1 ora, 4 ore, domani, lunedì o un'ora a piacere. I promemoria stanno nella Posta in arrivo con Posticipa e Fatto, arriva una notifica quando scadono e sono sincronizzati con Discord.
+- **Vai a una data**: dal menu del canale o dalla ricerca un calendario porta ai messaggi di quel giorno; scorrendo, in alto compare la data dei messaggi che stai guardando.
 - **Traduci messaggi**: "Traduci" nel menu del messaggio con il servizio che scegli tu (LibreTranslate, DeepL o Google con la tua chiave); a scelta traduce anche quello che scrivi prima dell'invio. Finché non scegli un servizio non viene mandato niente a nessuno.
-- **Pulsanti fiammeggianti**: i pulsanti della chiamata e del tuo account in basso a sinistra sono crepati e consumati e ardono di un fuoco in pixel art animato a 60 fotogrammi al secondo, più alto sotto il puntatore; microfono silenziato, cuffie disattivate e camera accesa restano riconoscibili dal colore. Si spengono in Temi → Bagliore e movimento e restano ferme con animazioni ridotte, Modalità gioco o finestra non in primo piano; con la finestra in primo piano ardono di continuo, e in chiamata accanto al pulsante della riduzione rumore brucia in loop Backy, la nostra mascotte, col suo ciclo d'animazione completo.
-- **Icone e testi al neon**: in basso a sinistra la scritta "Vocale connessa" con la sua icona e tutte le icone del pannello, e nella vista della chiamata le icone della barra dei controlli e il pulsante rosso per riagganciare, i pulsanti in alto nella vista della chiamata, i pulsanti e gli indicatori di microfono e cuffie sui riquadri, e nella lista dei canali l'icona del canale vocale in cui sei e gli indicatori delle persone, hanno un bagliore neon morbido e fermo del loro stesso colore. Si regola in Temi → Bagliore e movimento, con l'intensità.
-- **Neon degli avatar**: un bagliore neon morbido intorno agli avatar rotondi nei riquadri della chiamata, di un solo colore oppure con i colori dell'avatar stesso lungo il bordo (un avatar blu a sinistra e rosso a destra brilla blu a sinistra e rosso a destra), con la sua intensità separata; è spento di base e si accende in Temi → Bagliore e movimento. Sia il neon degli avatar sia quello di icone e testi possono avere un colore a scelta (colori pronti o codice esadecimale).
+- **Registro messaggi completo**: tiene i messaggi cancellati e modificati di tutti i canali anche dopo il riavvio (cifrati), salva le immagini cancellate, ha una finestra per cercarli, esclusioni per bot, utenti, canali e server, e avvisa dei ghost ping.
+- **Messaggi più completi**: le bozze restano dopo il riavvio; gli orari `<t:...>` mostrano la data completa e si aggiornano da soli; passando sull'ora vedi giorno e ora; icone di autore e piè di pagina negli embed; i comandi citati (/help) si cliccano.
+- **Messaggi di sistema che mancavano**: boost e livelli del server, chiamate perse con la durata, cambi del gruppo, avvisi di AutoMod, Stage, azioni di sicurezza, canali seguiti e altri, con le frasi di Discord.
+- **Immagini e video**: più immagini a mosaico come su Discord. Il lettore integrato apre anche i video dell'iPhone (HEVC), gli mp4/mov/webm/mkv, i link diretti a un .mp4 e le gifv di Imgur, con velocità, salti di 10 secondi e tasti (spazio, frecce, M, F); si mette in pausa quando riduci la finestra e, se un video non si può riprodurre, offre Scarica e Apri nel browser.
+- **Scrittura**: barra di avanzamento mentre i file salgono, "Cancellare il messaggio?" prima di un comando, spiegazione di cosa è disattivato nel canale, Inoltra che trova anche amici senza DM, "Condividi con chi ti segue" nei canali annunci e il dado con /roll-dice.
+- **Comandi integrati di Discord**: /shrug, /me, /tableflip, /unflip, /spoiler, /nick e /tts sotto "Integrati".
+- **Super reazioni**: con Nitro, una reazione speciale con l'alone nel colore di Discord.
+- **Togli un messaggio fissato dal pannello**: una X sul messaggio, con la conferma di Discord (Maiusc la salta).
+- **Thread e post**: chiudi, blocca e riapri dal menu del thread, con gli avvisi sopra la barra di scrittura.
+- **Sondaggi**: se non hai finito la verifica di un server, il sondaggio dice perché non puoi votare.
+- **DM con una persona bloccata**: una barra "hai bloccato questa persona" sopra la scrittura.
+- **Ctrl+K più completo**: incolli un link a un messaggio o un invito e ti porta lì; a ricerca vuota mostra Bozze, Menzioni e Non letti.
 
-## Novità della 1.7.6
+**Voce, video e chiamate**
+- **Griglia della chiamata come su Discord**: dal tasto destro su un riquadro nascondi la tua camera, chi non ha il video o i nomi; prima di accendere la camera compare l'anteprima "Pronto per la videochiamata?".
+- **Anteprima del canale vocale**: guardi chi c'è e cosa succede senza entrare.
+- **Avviso per un nuovo dispositivo audio**: quando colleghi cuffie o un microfono BACKCORD chiede se passare l'audio lì, con "Non suggerire più".
+- **Perché il microfono non si sente**: il test del microfono dice se è silenziato o a volume 0 in Windows o spento dal tasto della cuffia.
+- **Overlay di gioco trasparente e sopra i giochi**: niente rettangolo nero dietro i nomi; resta sopra i giochi in finestra senza bordi, non prende i clic e non finisce nelle catture.
+- **Soundboard**: reazioni emoji in chiamata, "Entra senza suono d'ingresso", da dove viene un suono, suoni più usati nel server, suggeriti sincronizzati, e carica o modifica i suoni dalla chiamata.
+- **Clip**: risoluzione, fotogrammi e qualità in Impostazioni → Clip; modalità Manuale o Auto & Manuale, la traccia della tua voce, "Salva screenshot" e un editor per tagliare, ritagliare, aggiungere testo e immagini e scegliere le tracce audio.
+- **Stage**: avviso a @everyone all'avvio, Stage "In diretta" nella lista canali con Ascolta, ricerca nel pubblico e richieste in attesa, invito agli amici, distintivo da moderatore e limite del video.
+- **Ospiti nei vocali**: "(Ospite)" accanto al nome di chi è entrato con un invito da ospite.
+- **Attività**: la scheda dell'attività in chat, i volti di chi partecipa sotto il canale vocale e l'invito a un'attività.
+- **Spotify "Ascolta insieme"**: dal profilo di un amico ascolti con lui (serve Premium); dal menu + c'è "Invita ad ascoltare".
 
-- **Volume nel player audio**: i file audio nei messaggi hanno il pulsante del volume come su Discord (clic per silenziare, passa sopra per il cursore); il volume resta anche dopo il riavvio.
-- **Video di YouTube, TikTok e Instagram dentro BACKCORD**, come su Discord: premi play sull'anteprima e il video parte nel messaggio con il player del sito (controlli, volume, schermo intero), senza programmi esterni. Su Windows; si spegne in Funzioni aggiuntive → "Riproduci i video nei messaggi" e allora si aprono nel browser.
-- **Luce neon sfumata**: il bagliore di chi parla nei riquadri della chiamata ora sfuma piano, senza tagli netti ai bordi o sui riquadri vicini.
-- **Le dirette non si chiudono più quando Discord perde la connessione**: chi trasmette e chi guarda si ricollegano da soli in pochi secondi, come su Discord; l'errore lungo con il link di rustls non compare più.
-- **Riquadri della chiamata disposti come su Discord Phoenix**: tutti uguali in una griglia che riempie lo spazio, dirette comprese, con avatar grandi al centro; "Guarda in diretta" apre la diretta in grande.
-- **"Imposta uno stato del canale"** sotto il canale vocale in cui sei, se hai il permesso: clic per scriverlo (Invio salva, Esc annulla).
-- **Luci di chi parla nei colori del profilo** (Temi → Bagliore e movimento, spento di base): il cerchio e il bordo verdi di chi parla, nella lista della vocale e nei riquadri della chiamata, e il tuo cerchio in basso a sinistra mentre parli, prendono la sfumatura o la tinta unita del profilo, con luce neon.
-- **Auto-bump** in Funzioni aggiuntive (spento di base): manda /bump di DISBOARD da solo ogni 2 ore nel canale scelto con il suo ID. Attenzione: automatizzare comandi da un account utente va contro le regole di Discord e DISBOARD.
+**Server e moderazione**
+- **Notifiche dei server nuovi**: i server in cui entri prendono subito le impostazioni di notifica che hai scelto.
+- **Preferiti**: tasto destro su un canale o un DM → "Aggiungi ai preferiti"; la stella in cima alla barra dei server li raccoglie con le tue categorie, sincronizzati con Discord.
+- **Domande di benvenuto complete**, **canali con limite d'età** con la conferma come Discord, ed **eccezioni di AutoMod** per ruoli e canali.
+- **Vista moderatore**: dal menu di un membro, quando è entrato e come, ruoli, permessi, messaggi recenti e azioni rapide.
+- **Impostazioni del server**: "Canali seguiti" e "Bot e app" in Integrazioni, link d'invito personalizzato nei server di livello 3, tag del server, pagina Messaggi ufficiali e permessi dei comandi delle app per ruoli, utenti e canali.
+- **Eventi**: Aggiungi al calendario (Google, Yahoo, .ics), modifica o annulla una sola data di un evento ricorrente, invito agli amici e creazione in tre passi come Discord.
+
+**Profilo, amici e account**
+- **Lista amici ordinabile e gruppi di amici**: per attività, alfabetica o per gioco, chi è nello stesso vocale insieme e sezioni che si chiudono.
+- **Profilo**: ruoli da dare e togliere con "+" e X, il vocale in cui è la persona con Entra o Apri, e i link a profilo, avatar e banner da copiare.
+- **Inviti ai giochi**: il pulsante Entra sugli inviti di un gioco in chat e "Chiedi di unirti" nel profilo di un amico.
+- **Negozio (Shop)**: nella lista dei DM, sotto Amici. Decorazioni, effetti del profilo, targhette e pacchetti con anteprima sul tuo profilo, prezzi in euro e in Orb, ricerca e filtri. Compri con un metodo di pagamento già salvato (prezzo, tasse e totale mostrati prima), con gli Orb o come regalo; le immagini si caricano subito e la pagina d'acquisto tiene tutti i testi nei bordi.
+- **I tuoi Boost e i regali**: in Fatturazione sposti, annulli o ripristini un Boost, gestisci l'inventario dei regali e riscatti un codice.
+- **Accesso e recupero dell'account dentro l'app**: verifica via email da un posto nuovo, password dimenticata (anche con la verifica in due passaggi, con codice dell'app, SMS o di backup), link di accesso una tantum, "annulla le modifiche all'account" e richiesta di riesame per l'account sospeso.
+- **Privacy**: richiedi tutti i tuoi dati a Discord, dai o togli i consensi sull'uso dei dati e scegli quali email ricevere.
+- **Segnala messaggio, utente o profilo**: dal tasto destro, guidata come su Discord, con Blocca, Ignora ed Elimina messaggio alla fine.
+- **Studio emoji**: caricando un'emoji la ritagli, ingrandisci, ruoti e specchi, anche le GIF animate.
+
+**Notifiche e finestra**
+- **Notifiche di Windows**: Rispondi e Rifiuta sulla chiamata, "Segna come letto", "Silenzia 1 ora", una sola notifica per chat che sparisce quando leggi, avviso di messaggio non inviato e "X ha iniziato a giocare a Y" (spento di base).
+- **Numero dei non letti sull'icona della barra delle applicazioni** e lampeggio della barra, che si spengono in Notifiche.
+- **Disattiva tutti i suoni**: un interruttore in Notifiche e nel menu dell'icona vicino all'orologio.
+- **Finestra e account**: notifiche dentro l'app, Modalità Concentrazione, Modalità gioco, icona del tray per muto e cuffie mute, uscita dalla chiamata se resti solo, "Entra come" negli inviti con più account e avvio con --account.
+- **App esterne**: "Apri nell'app" dal sito di Discord sempre disponibile, Streamkit, Stream Deck e OBS (con la tua autorizzazione) e inviti dei giochi dal Rich Presence.
+- **Backup delle impostazioni**: in Avanzate esporti tutte le impostazioni in un file e le reimporti vedendo prima cosa cambia; dentro non finiscono mai login, password o token.
+
+**Tolto**
+- Le soundmoji: chi usa Discord normale non le vede e non le sente.
 
 ## Cosa fa
 
