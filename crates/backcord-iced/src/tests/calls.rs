@@ -3983,7 +3983,7 @@ fn avatar_neon_glows_round_a_tiles_avatar_in_its_own_colours_or_one() {
         };
         (changed.len(), mean(true), mean(false))
     };
-    app.layout.prefs.avatar_neon = None;
+    app.layout.prefs.avatar_neon = Some(true);
     let (count, left, right) = sides(&drawn(&app).0);
     assert!(count > 200, "it glows: {count}");
     assert!(left[2] > left[0] + 10.0, "blue on the left: {left:?}");

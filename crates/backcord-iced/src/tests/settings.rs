@@ -2832,7 +2832,7 @@ fn neon_icons_switch_and_its_intensity_in_glow_and_motion() {
     assert!(present(&app, "Themes"), "a search finds it");
 }
 
-/// Themes' Avatar neon, after Neon icons and text: on unless turned off,
+/// Themes' Avatar neon, after Neon icons and text: off unless turned on,
 /// its colour (from the avatar or one) and its own intensity under it
 /// while it's on, all kept; Reset puts it back; a search finds it.
 #[test]
@@ -2841,6 +2841,11 @@ fn avatar_neon_switch_its_colour_and_its_own_intensity() {
     app.layout.prefs.avatar_neon = None;
     open(&mut app, Section::Appearance);
     assert!(present(&app, "Avatar neon"));
+    assert!(!present(&app, "Avatar neon intensity"), "off at first");
+    let _ = app.update(Message::Settings(Event::Pref(
+        crate::settings::Pref::AvatarNeon(true),
+    )));
+    assert_eq!(stored(&folder)["avatar_neon"], true);
     assert!(present(&app, "From the avatar") && present(&app, "Monochrome"));
     assert!(present(&app, "Avatar neon intensity"));
     let pref = |pref| Message::Settings(Event::Pref(pref));
@@ -2860,7 +2865,7 @@ fn avatar_neon_switch_its_colour_and_its_own_intensity() {
     let _ = app.update(Message::Settings(Event::Theme(
         crate::settings::appearance::Event::Reset(crate::settings::appearance::Part::Glow),
     )));
-    assert_eq!(app.layout.prefs.avatar_neon, None, "Reset puts it back on");
+    assert_eq!(app.layout.prefs.avatar_neon, None, "Reset puts it back off");
     assert_eq!(app.layout.prefs.avatar_neon_mono, None);
     assert_eq!(app.layout.prefs.avatar_neon_glow, None);
     let _ = app.update(Message::Settings(Event::Search("avatar neon".into())));

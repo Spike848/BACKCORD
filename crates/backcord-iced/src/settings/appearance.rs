@@ -2168,7 +2168,7 @@ impl<'a> Page<'a> {
     /// intensity under it.
     fn avatar_neon_switch(self) -> Element<'a, Message> {
         let prefs = &self.cx.layout.prefs;
-        let on = prefs.avatar_neon.unwrap_or(true);
+        let on = prefs.avatar_neon.unwrap_or(false);
         let toggle = switch(
             backcord_iced_kit::i18n::tr("Avatar neon"),
             on,

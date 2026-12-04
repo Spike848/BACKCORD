@@ -1052,7 +1052,7 @@ impl<'a> crate::ctx::Ctx<'a> {
     /// round its edge, made once and kept with the picture.
     pub fn avatar_halo(self, url: &str, size: f32) -> Option<(Handle, f32)> {
         let prefs = &self.layout.prefs;
-        if !prefs.avatar_neon.unwrap_or(true) {
+        if !prefs.avatar_neon.unwrap_or(false) {
             return None;
         }
         let percent = prefs

@@ -196,8 +196,8 @@ The sections:
   **Speaking lights in profile colours** (described below), then **Flaming
   buttons**, **Neon icons and text** and **Avatar neon** (described
   below). Reset puts the theme's own neon back, Phoenix animations on,
-  Speaking lights in profile colours off, and Flaming buttons, Neon icons
-  and text and Avatar neon on, from the avatar, at its default.
+  Speaking lights in profile colours off, Flaming buttons and Neon icons
+  and text on, and Avatar neon off, from the avatar, at its default.
 - **Window**: on Windows, **Window corner roundness** (the preview's own
   frame takes it), a radius of 0 to 16 px. While BACKCORD draws its own
   title bar the window's corners are cut to it by a window region
@@ -397,7 +397,7 @@ search none. The rest of the window's icons have none.
 
 ### Avatar neon
 
-**Avatar neon** (on unless turned off, kept as `avatar_neon` in
+**Avatar neon** (off unless turned on, kept as `avatar_neon` in
 `layout.json`) sets a soft neon halo round the round avatar on each of
 the call's tiles without a camera, always on and still. While it's on,
 its colour is chosen under it, **From the avatar** (unless set) or

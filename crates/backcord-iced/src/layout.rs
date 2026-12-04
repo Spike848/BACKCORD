@@ -314,7 +314,7 @@ pub struct Prefs {
     /// unless set.
     pub neon_icons_glow: Option<u8>,
     /// Themes' Avatar neon: a soft still halo round the call tiles' round
-    /// avatars (`avatar_neon`); on unless set.
+    /// avatars (`avatar_neon`); off unless set.
     pub avatar_neon: Option<bool>,
     /// Its colour: the theme's accent while true, else the avatar's own
     /// round its edge (unless set).
