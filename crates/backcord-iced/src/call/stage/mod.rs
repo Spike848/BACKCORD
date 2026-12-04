@@ -1569,12 +1569,12 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
     let voice = &app.client.state().voice;
     // Its icons in Neon icons and text's glow, the red buttons in a red one.
     let neon = crate::pictures::neon(&app.layout.prefs);
-    let look = app.look().neon(neon);
+    let look = crate::pictures::neon_on(app.look(), &app.layout.prefs);
     let red_glow = move |style: iced::widget::button::Style| iced::widget::button::Style {
         shadow: if neon > 0 {
             let strength = f32::from(neon) / 100.0;
             iced::Shadow {
-                color: faded(theme.danger, 0.25 + 0.45 * strength),
+                color: faded(look.neon_ink(theme.danger), 0.25 + 0.45 * strength),
                 offset: iced::Vector::ZERO,
                 blur_radius: 6.0 + 8.0 * strength,
             }

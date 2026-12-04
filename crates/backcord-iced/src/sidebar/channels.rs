@@ -1014,9 +1014,7 @@ impl<'a> super::View<'a> {
             };
             // Only that channel's in Neon icons and text's glow.
             let look = if joined {
-                self.cx
-                    .look
-                    .neon(crate::pictures::neon(&self.cx.layout.prefs))
+                crate::pictures::neon_on(self.cx.look, &self.cx.layout.prefs)
             } else {
                 self.cx.look
             };

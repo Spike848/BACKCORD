@@ -47,6 +47,8 @@ pub struct Elide<'a> {
     reserve: f32,
     /// A neon glow round its letters in its colour, 0 for none to 1.
     glow: f32,
+    /// The glow's own colour, if not the text's.
+    glow_ink: Option<Color>,
 }
 
 /// One line of `content`, cut to its room: its line breaks show as spaces.
@@ -62,6 +64,7 @@ pub fn elide<'a>(content: impl Into<Cow<'a, str>>) -> Elide<'a> {
         shade: None,
         reserve: 0.0,
         glow: 0.0,
+        glow_ink: None,
     }
 }
 
@@ -114,6 +117,12 @@ impl<'a> Elide<'a> {
     /// drawn with it, so it costs nothing while nothing changes.
     pub fn glow(mut self, strength: f32) -> Self {
         self.glow = strength.clamp(0.0, 1.0);
+        self
+    }
+
+    /// The glow in `ink` rather than the text's own colour.
+    pub fn glow_ink(mut self, ink: Color) -> Self {
+        self.glow_ink = Some(ink);
         self
     }
 
@@ -319,9 +328,10 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
                 ..clip
             };
             for (reach, alpha) in [(2.0, 0.06), (1.0, 0.13)] {
+                let ink = self.glow_ink.unwrap_or(self.color);
                 let color = Color {
                     a: self.color.a * alpha * (0.4 + 0.6 * self.glow),
-                    ..self.color
+                    ..ink
                 };
                 for step in 0..8 {
                     let turn = step as f32 * std::f32::consts::FRAC_PI_4;

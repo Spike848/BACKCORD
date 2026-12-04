@@ -134,6 +134,15 @@ pub enum Pref {
     AvatarNeonMono(bool),
     /// Avatar neon's own strength, and whether the slider was let go.
     AvatarNeonGlow(u32, bool),
+    /// Avatar neon's colour in Monochrome; none for the theme's accent.
+    AvatarNeonColour(Option<u32>),
+    /// Neon icons and text in one colour, or each icon's own.
+    NeonIconsMono(bool),
+    /// Neon icons and text's one colour; none for the theme's accent.
+    NeonIconsColour(Option<u32>),
+    /// A neon colour's hex field as typed: Avatar neon's (true) or Neon
+    /// icons and text's; taken once it's a colour.
+    NeonHex(bool, String),
     AvatarGlow(bool),
     /// The interface's language, by its place in `i18n::Language::ALL`.
     Language(usize),
@@ -572,6 +581,32 @@ impl Settings {
             Pref::AvatarNeonMono(mono) => {
                 prefs.avatar_neon_mono = Some(mono);
                 cx.keep("avatar_neon_mono", mono);
+            }
+            Pref::AvatarNeonColour(colour) => {
+                prefs.avatar_neon_colour = colour;
+                self.neon_hex = None;
+                cx.keep("avatar_neon_colour", colour);
+            }
+            Pref::NeonIconsMono(mono) => {
+                prefs.neon_icons_mono = Some(mono);
+                cx.keep("neon_icons_mono", mono);
+            }
+            Pref::NeonIconsColour(colour) => {
+                prefs.neon_icons_colour = colour;
+                self.neon_hex = None;
+                cx.keep("neon_icons_colour", colour);
+            }
+            Pref::NeonHex(avatar, typed) => {
+                if let Some(colour) = super::appearance::hex_colour(&typed) {
+                    if avatar {
+                        prefs.avatar_neon_colour = Some(colour);
+                        cx.keep("avatar_neon_colour", colour);
+                    } else {
+                        prefs.neon_icons_colour = Some(colour);
+                        cx.keep("neon_icons_colour", colour);
+                    }
+                }
+                self.neon_hex = Some((avatar, typed));
             }
             Pref::AvatarNeonGlow(value, done) => {
                 let percent = value.clamp(1, 100) as u8;

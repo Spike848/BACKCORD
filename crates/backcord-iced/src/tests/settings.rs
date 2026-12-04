@@ -2836,6 +2836,64 @@ fn neon_icons_switch_and_its_intensity_in_glow_and_motion() {
 /// its colour (from the avatar or one) and its own intensity under it
 /// while it's on, all kept; Reset puts it back; a search finds it.
 #[test]
+fn neon_colours_by_swatch_or_hex_kept_and_reset() {
+    let (mut app, folder) = preview();
+    app.layout.prefs.avatar_neon = Some(true);
+    app.layout.prefs.neon_icons = None;
+    open(&mut app, Section::Appearance);
+    let pref = |pref| Message::Settings(Event::Pref(pref));
+    assert!(!present(&app, "Avatar neon colour"), "none from the avatar");
+    let _ = app.update(pref(crate::settings::Pref::AvatarNeonMono(true)));
+    assert!(present(&app, "Avatar neon colour") && present(&app, "Hex colour"));
+    let accent = crate::theme::rgb(app.look().theme.accent);
+    assert!(
+        present(&app, &format!("#{accent:06X}")),
+        "the accent's at first"
+    );
+    let _ = app.update(pref(crate::settings::Pref::AvatarNeonColour(Some(
+        0xFF3B3B,
+    ))));
+    assert_eq!(stored(&folder)["avatar_neon_colour"], 0xFF3B3B);
+    assert!(present(&app, "#FF3B3B"));
+    // Typed: kept once it's a colour, shown as typed till then.
+    let _ = app.update(pref(crate::settings::Pref::NeonHex(true, "#12ab3".into())));
+    assert_eq!(app.layout.prefs.avatar_neon_colour, Some(0xFF3B3B));
+    assert!(present(&app, "#12ab3"));
+    let _ = app.update(pref(crate::settings::Pref::NeonHex(true, "#12ab34".into())));
+    assert_eq!(app.layout.prefs.avatar_neon_colour, Some(0x12AB34));
+    assert_eq!(stored(&folder)["avatar_neon_colour"], 0x12AB34);
+    // Neon icons and text: each icon's own colours unless one is chosen.
+    assert!(present(&app, "Own colours") && present(&app, "One colour"));
+    assert!(!present(&app, "Neon icon colour"));
+    let tint =
+        |app: &crate::app::App| crate::pictures::neon_tint(&app.layout.prefs, app.look().theme);
+    assert_eq!(tint(&app), None);
+    let _ = app.update(pref(crate::settings::Pref::NeonIconsMono(true)));
+    assert_eq!(stored(&folder)["neon_icons_mono"], true);
+    assert!(present(&app, "Neon icon colour"));
+    assert_eq!(tint(&app), Some(accent));
+    let _ = app.update(pref(crate::settings::Pref::NeonIconsColour(Some(0x1FE8FF))));
+    assert_eq!(tint(&app), Some(0x1FE8FF));
+    assert_eq!(stored(&folder)["neon_icons_colour"], 0x1FE8FF);
+    let _ = app.update(Message::Settings(Event::Theme(
+        crate::settings::appearance::Event::Reset(crate::settings::appearance::Part::Glow),
+    )));
+    let prefs = &app.layout.prefs;
+    assert_eq!(
+        (
+            prefs.avatar_neon_colour,
+            prefs.neon_icons_mono,
+            prefs.neon_icons_colour
+        ),
+        (None, None, None),
+        "Reset clears them"
+    );
+    assert!(stored(&folder)["avatar_neon_colour"].is_null());
+    let _ = app.update(Message::Settings(Event::Search("neon colour".into())));
+    assert!(present(&app, "Themes"), "a search finds them");
+}
+
+#[test]
 fn avatar_neon_switch_its_colour_and_its_own_intensity() {
     let (mut app, folder) = preview();
     app.layout.prefs.avatar_neon = None;

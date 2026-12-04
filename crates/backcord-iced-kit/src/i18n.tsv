@@ -1411,6 +1411,11 @@ A soft neon glow round the avatars on the call's tiles, in one colour or in the 
 From the avatar	Dall'avatar
 Monochrome	Monocromatico
 Avatar neon intensity	Intensità neon degli avatar
+Avatar neon colour	Colore del neon degli avatar
+Neon icon colour	Colore delle icone neon
+Own colours	Colori propri
+One colour	Un solo colore
+Hex colour	Colore esadecimale
 Popups, Settings and the server list's pill move with the timings of Discord's Phoenix client. Off, BACKCORD's own. Not shown in the preview.	Popup, Impostazioni e la pillola della lista dei server si muovono con i tempi del client Phoenix di Discord. Disattivate, quelli di BACKCORD. Non si vedono nell'anteprima.
 Use your authenticator app	Usa la tua app di autenticazione
 Use your existing Matrix account.	Usa il tuo account Matrix esistente.

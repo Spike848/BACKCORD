@@ -3777,8 +3777,30 @@ fn neon_icons_glow_round_the_cards_icons_and_leave_its_layout_be() {
             "and darkens little ({flames:?}): {darker}"
         );
     }
-    // The microphone still mutes, where it was.
+    // In one colour chosen, red, the glow is red, not the icons' own.
     app.layout.prefs.flaming_buttons = Some(false);
+    app.layout.prefs.neon_icons = Some(false);
+    let plain = super::drawn(&mut card(&app)).2;
+    app.layout.prefs.neon_icons = Some(true);
+    app.layout.prefs.neon_icons_mono = Some(true);
+    app.layout.prefs.neon_icons_colour = Some(0xFF0000);
+    let red = super::drawn(&mut card(&app)).2;
+    let (mut reds, mut others) = (0, 0);
+    for (lit, plain) in red.chunks_exact(4).zip(plain.chunks_exact(4)) {
+        let delta = [0, 1, 2].map(|i| i32::from(lit[i]) - i32::from(plain[i]));
+        if delta.iter().any(|delta| *delta > 12) {
+            if delta[0] > delta[1] + 8 && delta[0] > delta[2] + 8 {
+                reds += 1;
+            } else {
+                others += 1;
+            }
+        }
+    }
+    assert!(reds > 200, "a red glow: {reds}");
+    assert!(others * 4 < reds, "little else: {others} of {reds}");
+    app.layout.prefs.neon_icons_mono = None;
+    app.layout.prefs.neon_icons_colour = None;
+    // The microphone still mutes, where it was.
     let row = ROOM - crate::account::INSET - 1.0 - crate::account::ROW / 2.0;
     let muted = app.client.state().voice.muted;
     let click = |app: &App, at: Point| -> Vec<Message> {
@@ -3995,6 +4017,16 @@ fn avatar_neon_glows_round_a_tiles_avatar_in_its_own_colours_or_one() {
         assert!(
             (left[i] - right[i]).abs() < 12.0,
             "one colour: {left:?} {right:?}"
+        );
+    }
+    // In the colour chosen rather than the accent: green.
+    app.layout.prefs.avatar_neon_colour = Some(0x39FF6A);
+    let (count, left, right) = sides(&drawn(&app).0);
+    assert!(count > 200, "it glows: {count}");
+    for side in [left, right] {
+        assert!(
+            side[1] > side[0] + 10.0 && side[1] > side[2] + 10.0,
+            "green: {side:?}"
         );
     }
     app.layout.prefs.avatar_neon = Some(false);

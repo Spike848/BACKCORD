@@ -497,11 +497,30 @@ pub fn neon(prefs: &crate::layout::Prefs) -> u8 {
     }
 }
 
+/// The one colour Neon icons and text glows in, when one is chosen: the
+/// colour picked, or the theme's accent; none for each icon's own.
+pub fn neon_tint(prefs: &crate::layout::Prefs, theme: &crate::theme::Theme) -> Option<u32> {
+    prefs.neon_icons_mono.unwrap_or(false).then(|| {
+        prefs
+            .neon_icons_colour
+            .unwrap_or(crate::theme::rgb(theme.accent))
+    })
+}
+
+/// `look` in Neon icons and text's glow, its strength and its colour.
+pub fn neon_on<'a>(
+    look: crate::look::Look<'a>,
+    prefs: &crate::layout::Prefs,
+) -> crate::look::Look<'a> {
+    look.neon(neon(prefs))
+        .neon_tint(neon_tint(prefs, look.theme))
+}
+
 /// `ctx` with its icons in their neon glow, as the account's card and the
 /// call bar draw them.
 pub fn lit(ctx: crate::ctx::Ctx<'_>) -> crate::ctx::Ctx<'_> {
     crate::ctx::Ctx {
-        look: ctx.look.neon(neon(&ctx.layout.prefs)),
+        look: neon_on(ctx.look, &ctx.layout.prefs),
         ..ctx
     }
 }
@@ -510,7 +529,7 @@ pub fn lit(ctx: crate::ctx::Ctx<'_>) -> crate::ctx::Ctx<'_> {
 /// call's view draws its bar, its tiles' buttons and its full screen
 /// button.
 pub fn neon_look(app: &App) -> crate::look::Look<'_> {
-    app.look().neon(neon(&app.layout.prefs))
+    neon_on(app.look(), &app.layout.prefs)
 }
 
 /// Whether the flaming buttons' fire moves: in a loop for as long as the
@@ -1062,10 +1081,11 @@ impl<'a> crate::ctx::Ctx<'a> {
             return None;
         }
         let level = percent.div_ceil(10).clamp(1, 10);
-        let mono = prefs
-            .avatar_neon_mono
-            .unwrap_or(false)
-            .then(|| crate::theme::rgb(self.look.theme.accent));
+        let mono = prefs.avatar_neon_mono.unwrap_or(false).then(|| {
+            prefs
+                .avatar_neon_colour
+                .unwrap_or_else(|| crate::theme::rgb(self.look.theme.accent))
+        });
         let picture = match self.state.pictures.get(url) {
             Some(picture) => picture,
             None => self.state.pictures.get(&sharper(url)?)?,

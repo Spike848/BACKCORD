@@ -611,6 +611,7 @@ fn count_text<'a>(
         .color(ink)
         .shrink()
         .glow(f32::from(ctx.look.neon) / 100.0)
+        .glow_ink(ctx.look.neon_ink(ink))
         .into()
 }
 

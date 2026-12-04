@@ -612,6 +612,9 @@ impl Settings {
                 prefs.avatar_neon = None;
                 prefs.avatar_neon_mono = None;
                 prefs.avatar_neon_glow = None;
+                prefs.avatar_neon_colour = None;
+                prefs.neon_icons_mono = None;
+                prefs.neon_icons_colour = None;
                 backcord_iced_kit::style::set_glow(
                     look.neon_glow
                         .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW),
@@ -626,6 +629,9 @@ impl Settings {
                 cx.keep("avatar_neon", serde_json::Value::Null);
                 cx.keep("avatar_neon_mono", serde_json::Value::Null);
                 cx.keep("avatar_neon_glow", serde_json::Value::Null);
+                cx.keep("avatar_neon_colour", serde_json::Value::Null);
+                cx.keep("neon_icons_mono", serde_json::Value::Null);
+                cx.keep("neon_icons_colour", serde_json::Value::Null);
             }
             Part::Window => reset_window(cx),
         }
@@ -1278,7 +1284,10 @@ impl<'a> Page<'a> {
             || prefs.neon_icons_glow.is_some()
             || prefs.avatar_neon.is_some()
             || prefs.avatar_neon_mono.is_some()
-            || prefs.avatar_neon_glow.is_some();
+            || prefs.avatar_neon_glow.is_some()
+            || prefs.avatar_neon_colour.is_some()
+            || prefs.neon_icons_mono.is_some()
+            || prefs.neon_icons_colour.is_some();
         self.section(
             backcord_iced_kit::i18n::tr("Glow and motion"),
             backcord_iced_kit::i18n::tr(
@@ -2146,8 +2155,28 @@ impl<'a> Page<'a> {
                 value, done,
             )))
         };
-        column![
+        let mono = prefs.neon_icons_mono.unwrap_or(false);
+        let mut rows = column![
             toggle,
+            crate::controls::choices(
+                self.cx.look.theme,
+                &[
+                    backcord_iced_kit::i18n::tr("Own colours"),
+                    backcord_iced_kit::i18n::tr("One colour"),
+                ],
+                usize::from(mono),
+                |chosen| {
+                    Message::Settings(SettingsEvent::Pref(super::pages::Pref::NeonIconsMono(
+                        chosen == 1,
+                    )))
+                },
+            ),
+        ]
+        .spacing(12);
+        if mono {
+            rows = rows.push(self.neon_colour(false, prefs.neon_icons_colour));
+        }
+        rows.push(
             crate::controls::slider(
                 backcord_iced_kit::i18n::tr("Neon icon intensity"),
                 value,
@@ -2157,8 +2186,73 @@ impl<'a> Page<'a> {
             .on_release(pref(value, true))
             .typed(move |value| pref(value, true))
             .view(self.cx.look.theme),
+        )
+        .into()
+    }
+
+    /// A neon glow's colour, under its Monochrome or One colour: the
+    /// theme's accent, then each of [`NEON_COLOURS`], the one chosen
+    /// ringed, and its hex, which takes any colour. Avatar neon's (`avatar`)
+    /// or Neon icons and text's.
+    fn neon_colour(self, avatar: bool, chosen: Option<u32>) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let pick = move |colour| {
+            Message::Settings(SettingsEvent::Pref(if avatar {
+                super::pages::Pref::AvatarNeonColour(colour)
+            } else {
+                super::pages::Pref::NeonIconsColour(colour)
+            }))
+        };
+        let shown = match &self.s.neon_hex {
+            Some((which, typed)) if *which == avatar => typed.clone(),
+            _ => format!(
+                "#{:06X}",
+                chosen.unwrap_or_else(|| crate::theme::rgb(theme.accent))
+            ),
+        };
+        let wrong = hex_colour(&shown).is_none();
+        let ground = if wrong {
+            Color {
+                a: 0.16,
+                ..theme.danger
+            }
+        } else {
+            theme.sunken
+        };
+        let field = iced::widget::text_input("#RRGGBB", &shown)
+            .on_input(move |typed| {
+                Message::Settings(SettingsEvent::Pref(super::pages::Pref::NeonHex(
+                    avatar, typed,
+                )))
+            })
+            .size(14)
+            .padding(8)
+            .width(116)
+            .style(crate::controls::field_style(theme, ground, true));
+        column![
+            swatches(
+                theme,
+                backcord_iced_kit::i18n::tr(if avatar {
+                    "Avatar neon colour"
+                } else {
+                    "Neon icon colour"
+                }),
+                theme.accent,
+                &NEON_COLOURS,
+                // A colour typed that's also a swatch rings it.
+                chosen,
+                pick,
+            ),
+            row![
+                text(backcord_iced_kit::i18n::tr("Hex colour"))
+                    .size(14)
+                    .color(theme.secondary),
+                field
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
         ]
-        .spacing(12)
+        .spacing(8)
         .into()
     }
 
@@ -2193,7 +2287,7 @@ impl<'a> Page<'a> {
                 value, done,
             )))
         };
-        column![
+        let mut rows = column![
             toggle,
             crate::controls::choices(
                 theme,
@@ -2208,6 +2302,12 @@ impl<'a> Page<'a> {
                     )))
                 },
             ),
+        ]
+        .spacing(12);
+        if mono {
+            rows = rows.push(self.neon_colour(true, prefs.avatar_neon_colour));
+        }
+        rows.push(
             crate::controls::slider(
                 backcord_iced_kit::i18n::tr("Avatar neon intensity"),
                 value,
@@ -2217,8 +2317,7 @@ impl<'a> Page<'a> {
             .on_release(pref(value, true))
             .typed(move |value| pref(value, true))
             .view(theme),
-        ]
-        .spacing(12)
+        )
         .into()
     }
 
@@ -2237,6 +2336,23 @@ impl<'a> Page<'a> {
         .description(backcord_iced_kit::i18n::tr("Your desktop draws the window's title bar and buttons, as on its other windows. Off, BACKCORD draws its own."))
         .view(self.cx.look)
     }
+}
+
+/// The colours a neon glow offers after the theme's accent: red, orange,
+/// yellow, green, cyan, blue, purple, pink and white (0xRRGGBB).
+pub(super) const NEON_COLOURS: [u32; 9] = [
+    0xFF3B3B, 0xFF8A1F, 0xFFE01F, 0x39FF6A, 0x1FE8FF, 0x2F7BFF, 0xA83BFF, 0xFF3BC4, 0xFFFFFF,
+];
+
+/// A colour as a hex field has it, `#RRGGBB` or `RRGGBB`; none for
+/// anything else.
+pub(super) fn hex_colour(typed: &str) -> Option<u32> {
+    let digits = typed.trim();
+    let digits = digits.strip_prefix('#').unwrap_or(digits);
+    if digits.len() != 6 || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok()
 }
 
 /// A row of colours to choose from, under its label: `first`, which is none

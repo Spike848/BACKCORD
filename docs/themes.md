@@ -197,7 +197,8 @@ The sections:
   buttons**, **Neon icons and text** and **Avatar neon** (described
   below). Reset puts the theme's own neon back, Phoenix animations on,
   Speaking lights in profile colours off, Flaming buttons and Neon icons
-  and text on, and Avatar neon off, from the avatar, at its default.
+  and text on in their own colours, and Avatar neon off, from the
+  avatar, at its default, and both neon colours back to the accent.
 - **Window**: on Windows, **Window corner roundness** (the preview's own
   frame takes it), a radius of 0 to 16 px. While BACKCORD draws its own
   title bar the window's corners are cut to it by a window region
@@ -375,6 +376,13 @@ beside the people listed under any voice channel (those a server's
 moderator set, red). Each glow takes the colour of what
 glows: white gives a faint white halo, red a red one, green a green one.
 
+Under the switch, while it's on, **Own colours** (unless set, the
+above) or **One colour** (`neon_icons_mono`): every glow, the icons',
+the status's and the count's text and the red buttons', then takes one
+colour, the icons and text themselves keeping theirs. That colour is
+chosen under it, **Neon icon colour**, as Avatar neon's is (below): the
+theme's accent (unless set), a swatch or a hex (`neon_icons_colour`).
+
 An icon's glow is its own shape blurred soft (three box blurs, near a
 Gaussian's) in its colour, a little stronger with the intensity, on a
 picture a few px wider each side than the icon (`icons::halo_pad`: 30%
@@ -387,7 +395,8 @@ text a px and two round it, in its colour (`Elide::glow`); the red
 buttons' is a shadow of their ground's red. Nothing of it asks for a
 frame: it's drawn with what it glows round, as still as it is. The
 card's views and the call view's header take it from `pictures::lit`,
-which sets the look's `neon` (`Look::neon`, with which `Look::glyph`
+which sets the look's `neon` and its one colour, if chosen
+(`pictures::neon_on`: `Look::neon` and `Look::neon_tint`, with which `Look::glyph`
 and `lively` draw the halo), the call's bar, its tiles' buttons and its
 full screen button from `pictures::neon_look`, and the channel list's
 row sets it for the joined voice channel's speaker alone (and for its
@@ -413,7 +422,13 @@ neighbour's; they're smoothed with their neighbours and lit up as neon
 (more saturated, at full brightness, a dark or grey one near white), and
 the halo blends from arc to arc. So an avatar blue on its left and red
 on its right glows blue on the left and red on the right. Monochrome, it
-glows in the theme's accent alike all round.
+glows in one colour alike all round, chosen under it with **Avatar neon
+colour**: the theme's accent (the first swatch, unless set), red,
+orange, yellow, green, cyan, blue, purple, pink or white, or any colour
+typed as its hex in **Hex colour** (`#RRGGBB`, the `#` optional),
+kept as `avatar_neon_colour` (0xRRGGBB) once it's a colour; while
+it isn't, the field is tinted red and the colour stays as it was. A
+swatch that's the colour chosen is ringed.
 
 The halo is brightest at the circle's edge and fades to nothing a sixth
 of the avatar's size out (6 to 16 px), none inside the circle, which the

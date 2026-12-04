@@ -169,8 +169,10 @@ and the app uses them with its one `Message`, so nothing is mapped:
   `Pic::boxed`
   centres it (or any picture) in a square, for a button's face or a badge;
   with `Look::neon` set (Themes' Neon icons and text) it comes in a soft
-  halo of its colour, `Icons::halo`, drawn once and laid under it out of
-  the layout (`Pic::halo`);
+  halo of its colour (or `Look::neon_tint`'s one colour, which
+  `Look::neon_ink` gives other glows, as `Elide::glow_ink`),
+  `Icons::halo`, drawn once and laid under it out of the layout
+  (`Pic::halo`);
   `Look::icon_button` is the icon button.
 - `Ctx::avatar` and `Ctx::face`: an avatar, with its decoration and
   presence dot (`paint::status_dot`, offline's and invisible's a faint

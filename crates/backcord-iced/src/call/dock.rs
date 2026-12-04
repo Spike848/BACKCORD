@@ -117,7 +117,8 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         .line_height(18.0)
         .font(SEMIBOLD)
         .color(tone)
-        .glow(f32::from(ctx.look.neon) / 100.0);
+        .glow(f32::from(ctx.look.neon) / 100.0)
+        .glow_ink(ctx.look.neon_ink(tone));
     // The status, as the signal, opens the connection's details.
     let mut words = column![crate::call::details::link_touch(ctx, head, false)];
     if active {

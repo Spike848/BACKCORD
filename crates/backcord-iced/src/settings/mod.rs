@@ -243,6 +243,8 @@ impl Section {
                 "Flaming buttons",
                 "Neon icons and text",
                 "Avatar neon",
+                "Avatar neon colour",
+                "Neon icon colour",
             ],
             Section::Privacy => &[
                 "Direct Messages",
@@ -360,6 +362,9 @@ pub struct Settings {
     pub editor: Option<Editor>,
     /// Themes' colours: the one whose palette is open, and its pad.
     pub quick: Option<(usize, crate::widgets::Hsv, String)>,
+    /// A neon colour's hex as typed while it isn't one yet: Avatar neon's
+    /// (true) or Neon icons and text's.
+    pub neon_hex: Option<(bool, String)>,
     /// How the last theme import or export went, under the themes.
     pub theme_note: Option<String>,
     /// Advanced's Settings Backup: how the last export or import went, and

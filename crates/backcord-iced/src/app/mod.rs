@@ -262,6 +262,7 @@ impl App {
             icons: &self.win.icons,
             window: self.window,
             neon: 0,
+            neon_tint: None,
         }
     }
 
