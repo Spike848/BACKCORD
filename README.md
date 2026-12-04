@@ -31,6 +31,11 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
+## Novità della 1.7.8
+
+- **Meno chiusure improvvise su Windows**: BACKCORD ha più memoria per le schermate complesse (si chiudeva di colpo senza messaggi) e non si blocca più su immagini, sfondi, clip o dispositivi audio con dimensioni a zero.
+- **Rapporto degli arresti anomali**: se BACKCORD si chiude da solo, alla riapertura lo dice e offre "Apri cartella" e "Copia rapporto" da mandare a chi lo sviluppa. Il rapporto resta sul tuo computer, non viene inviato a nessuno e non contiene token o password.
+
 ## Novità della 1.7.7
 
 **Aspetto**
