@@ -535,6 +535,7 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     // That the GPU failed to start shows here too, above the card.
     let body = column![]
         .push(crate::banners::gpu_banner(cx))
+        .push(crate::banners::crash_banner(cx))
         .push(card)
         .spacing(16)
         .max_width(760);
@@ -718,19 +719,26 @@ fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         theme.rail,
         crate::theme::mix(theme.rail, theme.accent, 0.78),
     );
-    container(stack![page, column![crate::banners::gpu_banner(cx), top]])
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| {
-            let linear = gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_4 * 3.0))
-                .add_stop(0.0, from)
-                .add_stop(1.0, to);
-            container::Style {
-                background: Some(Background::Gradient(Gradient::Linear(linear))),
-                ..Default::default()
-            }
-        })
-        .into()
+    container(stack![
+        page,
+        column![
+            crate::banners::gpu_banner(cx),
+            crate::banners::crash_banner(cx),
+            top
+        ]
+    ])
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(move |_| {
+        let linear = gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_4 * 3.0))
+            .add_stop(0.0, from)
+            .add_stop(1.0, to);
+        container::Style {
+            background: Some(Background::Gradient(Gradient::Linear(linear))),
+            ..Default::default()
+        }
+    })
+    .into()
 }
 
 /// How tall the card and what's under it likely are, for the room above

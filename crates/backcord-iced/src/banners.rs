@@ -27,6 +27,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Me
     [
         preview_banner(ctx),
         gpu_banner(ctx),
+        crash_banner(ctx),
         crate::signin::verify_banner(ctx),
         update_banner(ctx),
         view_as_banner(ctx),
@@ -43,6 +44,7 @@ pub fn height(ctx: crate::ctx::Ctx<'_>) -> f32 {
     let preview = if ctx.state.preview { 34.0 } else { 0.0 };
     let others = [
         gpu_banner(ctx).is_some(),
+        crash_banner(ctx).is_some(),
         crate::signin::verify_banner(ctx).is_some(),
         update_banner(ctx).is_some(),
         view_as_banner(ctx).is_some(),
@@ -64,6 +66,90 @@ pub fn gpu_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> 
             Message::Shell(crate::shell::Event::DismissGpuNotice),
         )
     })
+}
+
+/// What the banner that BACKCORD closed unexpectedly says.
+pub const CRASHED: &str = "BACKCORD closed unexpectedly last time.";
+
+/// That BACKCORD closed unexpectedly last time, as a crash report in the
+/// data folder says (`main`'s `crash`), until dismissed: Open folder shows
+/// the report, Copy report copies it, to send to whoever can fix it.
+/// Nothing is sent anywhere.
+pub fn crash_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    ctx.crash_report?;
+    let theme = ctx.look.theme;
+    let raised = theme.raised;
+    let act = |act| Some(Message::Shell(crate::shell::Event::CrashReport(act)));
+    Some(
+        container(
+            row![
+                ctx.look.glyph(Icon::TriangleAlert, 18, theme.accent),
+                text(backcord_iced_kit::i18n::tr(CRASHED))
+                    .size(16)
+                    .color(theme.text)
+                    .width(Length::Fill),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Open folder"),
+                    Kind::Plain,
+                    act(crate::shell::CrashReport::OpenFolder),
+                )
+                .small(),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Copy report"),
+                    Kind::Primary,
+                    act(crate::shell::CrashReport::Copy),
+                )
+                .small(),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Dismiss"),
+                    Kind::Ghost,
+                    act(crate::shell::CrashReport::Dismiss),
+                )
+                .small(),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        )
+        .padding(iced::Padding {
+            top: 6.0,
+            bottom: 6.0,
+            left: 16.0,
+            right: 8.0,
+        })
+        .width(Length::Fill)
+        .style(move |_| fill(raised))
+        .into(),
+    )
+}
+
+/// The crash banner's buttons: the report's folder opened, the report
+/// copied (as it is, read now), or the banner gone.
+pub fn crash_report(app: &mut App, act: crate::shell::CrashReport) -> iced::Task<Message> {
+    let Some(path) = app.shell.crash_report.clone() else {
+        return iced::Task::none();
+    };
+    match act {
+        crate::shell::CrashReport::OpenFolder => {
+            if let Some(folder) = path.parent() {
+                crate::browser::open_folder(folder);
+            }
+            iced::Task::none()
+        }
+        crate::shell::CrashReport::Copy => match std::fs::read_to_string(&path) {
+            Ok(report) => iced::clipboard::write(report),
+            Err(error) => {
+                tracing::warn!(%error, "could not read the crash report to copy it");
+                iced::Task::none()
+            }
+        },
+        crate::shell::CrashReport::Dismiss => {
+            app.shell.crash_report = None;
+            iced::Task::none()
+        }
+    }
 }
 
 /// A newer BACKCORD is out: Update opens About, where it installs, until

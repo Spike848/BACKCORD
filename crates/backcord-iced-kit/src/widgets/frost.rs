@@ -247,7 +247,12 @@ impl<M> Frost<'_, M> {
             return;
         };
         let bounds = layout.bounds();
-        if window.width <= 0.0 || window.height <= 0.0 || bounds.width < 1.0 || bounds.height < 1.0
+        if window.width <= 0.0
+            || window.height <= 0.0
+            || bounds.width < 1.0
+            || bounds.height < 1.0
+            || glass.width == 0
+            || glass.height == 0
         {
             return;
         }

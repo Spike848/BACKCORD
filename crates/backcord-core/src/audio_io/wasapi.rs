@@ -495,9 +495,8 @@ impl Output {
             return Ok(());
         }
         self.stream.start()?;
-        let deadline = Instant::now()
-            + Duration::from_secs_f64(f64::from(self.queue) / f64::from(self.stream.format.rate))
-            + Duration::from_secs(1);
+        let deadline =
+            Instant::now() + seconds(self.queue, self.stream.format.rate) + Duration::from_secs(1);
         while self.stream.padding()? > 0 {
             ensure!(Instant::now() < deadline, "the speakers stopped playing");
             self.stream.wait()?;
@@ -518,8 +517,7 @@ impl Output {
         let queued = self.stream.padding().unwrap_or(0);
         // SAFETY: an initialized client.
         let engine = unsafe { self.stream.client.GetStreamLatency() }.unwrap_or(0);
-        Duration::from_secs_f64(f64::from(queued) / f64::from(self.stream.format.rate))
-            + Duration::from_nanos(engine.max(0) as u64 * 100)
+        seconds(queued, self.stream.format.rate) + Duration::from_nanos(engine.max(0) as u64 * 100)
     }
 }
 
@@ -1438,4 +1436,11 @@ mod others {
         };
         parent.unwrap_or(own)
     }
+}
+
+/// How long `frames` at `rate` play; none at a rate of none, which a
+/// device that reports no format would give (and `Duration::from_secs_f64`
+/// panics on what dividing by it makes).
+fn seconds(frames: u32, rate: u32) -> Duration {
+    Duration::from_secs_f64(f64::from(frames) / f64::from(rate.max(1)))
 }

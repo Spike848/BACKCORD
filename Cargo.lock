@@ -494,6 +494,7 @@ dependencies = [
  "arboard",
  "backcord-core",
  "backcord-iced",
+ "chrono",
  "futures-util",
  "image",
  "ksni",

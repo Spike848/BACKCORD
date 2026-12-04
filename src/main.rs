@@ -10,6 +10,8 @@ mod build_info;
 #[cfg(feature = "desktop")]
 mod copy;
 #[cfg(feature = "desktop")]
+mod crash;
+#[cfg(feature = "desktop")]
 mod desktop;
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 mod desktop_entry;
@@ -117,6 +119,12 @@ fn main() -> Result<()> {
     }
     #[cfg(not(all(windows, feature = "desktop")))]
     logging::init();
+    // Next, so a panic from here on says what and where, in the log and,
+    // when it ends BACKCORD, in a report in the data folder.
+    #[cfg(feature = "desktop")]
+    if let Some(directory) = data_directory(&arguments) {
+        crash::install(&directory, build_info::current().summary());
+    }
     if let Err(refused) = handed {
         tracing::warn!(
             refused,
@@ -225,8 +233,9 @@ fn has_console() -> bool {
     }
 }
 
-/// The folder BACKCORD keeps its files in, which holds the log without a console.
-#[cfg(all(windows, feature = "desktop"))]
+/// The folder BACKCORD keeps its files in, which holds the log without a
+/// console, and the crash reports.
+#[cfg(feature = "desktop")]
 fn data_directory(arguments: &[String]) -> Option<std::path::PathBuf> {
     match arguments
         .iter()
@@ -427,6 +436,8 @@ fn launch(
     backcord_core::keep_discord_files(&root);
     let runtime = std::sync::Arc::new(runtime);
     let shell = desktop::Shell::new(runtime.clone(), preview, instance);
+    // The last start's crash report, unless a start has told of it.
+    let crash_report = if preview { None } else { crash::unseen(&root) };
     let ran = backcord_iced::run(
         runtime,
         root,
@@ -434,6 +445,7 @@ fn launch(
             preview,
             renderer: start.renderer.map(|renderer| renderer == "gpu"),
             gpu_failure: std::env::var(GPU_FALLBACK_REASON).ok(),
+            crash_report,
             background: start.background,
             open_link: start.open_link.clone(),
             desktop: shell.clone(),

@@ -127,7 +127,10 @@ impl<T> Lasting<T> {
 
 /// How long `samples` of interleaved `channels` at `rate` take to play.
 fn length(samples: usize, channels: u16, rate: u32) -> Duration {
-    Duration::from_secs_f64(samples as f64 / f64::from(channels) / f64::from(rate))
+    // A format of no channels or no rate plays nothing, rather than
+    // panicking on what dividing by none makes.
+    Duration::try_from_secs_f64(samples as f64 / f64::from(channels) / f64::from(rate))
+        .unwrap_or_default()
 }
 
 /// Speakers that outlast their device; see the [module](self).
@@ -218,6 +221,17 @@ impl<S: Sample> LastingInput<S> {
 
 #[cfg(test)]
 mod tests {
+    /// A format of no channels or no rate plays for no time, never a
+    /// panic.
+    #[test]
+    fn a_format_of_nothing_lasts_no_time() {
+        use std::time::Duration;
+        assert_eq!(super::length(480, 0, 48_000), Duration::ZERO);
+        assert_eq!(super::length(480, 2, 0), Duration::ZERO);
+        assert_eq!(super::length(0, 0, 0), Duration::ZERO);
+        assert_eq!(super::length(96_000, 2, 48_000), Duration::from_secs(1));
+    }
+
     use std::sync::Mutex;
 
     use anyhow::bail;

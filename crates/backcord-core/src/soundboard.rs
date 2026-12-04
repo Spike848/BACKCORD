@@ -466,13 +466,20 @@ static QUIET_JOIN: Mutex<Option<String>> = Mutex::new(None);
 
 /// The next call into `channel` plays no join sound.
 pub fn join_quietly(channel: &str) {
-    *QUIET_JOIN.lock().unwrap() = Some(channel.to_owned());
+    *quiet_join() = Some(channel.to_owned());
 }
 
 /// Whether the call into `channel` starting now was joined without its
 /// join sound; it asks once.
 pub(crate) fn joined_quietly(channel: &str) -> bool {
-    QUIET_JOIN.lock().unwrap().take().as_deref() == Some(channel)
+    quiet_join().take().as_deref() == Some(channel)
+}
+
+/// [`QUIET_JOIN`], held even after a panic elsewhere while it was.
+fn quiet_join() -> std::sync::MutexGuard<'static, Option<String>> {
+    QUIET_JOIN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Where a sound of the server `guild` is from, none for Discord's own,

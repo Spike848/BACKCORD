@@ -59,6 +59,32 @@ end it, `destroy` drops the window without giving its memory back,
 chooses a theme and keeps it, and `stage`, `stage-aside` and `pick` go to
 the core.
 
+### Crash reports
+
+A Windows release has no console and its panics would end it without a
+word. `main` installs a panic hook (`src/crash.rs`) right after the log
+starts: every panic, on any thread, goes to `backcord.log` with its
+message, file and line, its thread, a backtrace
+(`Backtrace::force_capture`) and the build's line (`build_info`, as
+`--version` prints it). A panic on the window's thread, the main thread,
+which ends BACKCORD, is also written as a report of its own in the data
+folder, `crash-YYYYMMDD-HHMMSS.txt` (local time), of which the newest five
+are kept. Before it's written, anything shaped like a secret is replaced
+by `[hidden]` (`crash::scrub`): a Discord token, a long run mixing
+capitals, small letters and digits, and the word after `token`,
+`password`, `secret`, `authorization`, `cookie` or `ticket` (after a
+`Bearer`, `Bot` or `Basic` too). A commit's hash stays.
+
+The next start (not the preview) tells of the newest report no start has
+told of yet (`crash::unseen`, which notes its name in `crash-told`): a
+banner says "BACKCORD closed unexpectedly last time." over the
+conversation, the call, and the sign-in screen's card, with Open folder,
+Copy report (the report's text, read as it's pressed) and Dismiss
+(`banners::crash_banner`). Nothing is sent anywhere; whoever had it sends
+it themselves. A stack overflow ends the program before any hook runs, so
+it leaves none; the [larger stack](../building.md#windows) keeps the
+window's thread from running out.
+
 ## The window and the desktop
 
 The client runs as an iced daemon (`lib.rs`, `shell.rs`): it lives without

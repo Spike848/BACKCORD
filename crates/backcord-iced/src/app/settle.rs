@@ -42,6 +42,7 @@ impl App {
             stream_proof: self.stream_proof.active,
             stream_hidden: self.stream_hidden(),
             gpu_notice: self.shell.gpu_notice,
+            crash_report: self.shell.crash_report.as_deref(),
             tray: self
                 .shell
                 .tray

@@ -69,6 +69,16 @@ pub fn status_dot(presence: Presence, ring: u32, inks: [u32; 4]) -> Option<Canva
 /// to the edges (a decoration's).
 pub fn fitted(source: &[u8], from: (u32, u32), to: (u32, u32), cover: bool) -> Vec<u8> {
     let ((source_width, source_height), (width, height)) = (from, to);
+    // Nothing to fit, or nothing to fit it in: see-through, never a panic
+    // on a picture or a box with no size.
+    if width == 0
+        || height == 0
+        || source_width == 0
+        || source_height == 0
+        || source.len() < source_width as usize * source_height as usize * 4
+    {
+        return vec![0; width as usize * height as usize * 4];
+    }
     if !cover {
         let scale = f32::min(
             width as f32 / source_width as f32,
@@ -808,6 +818,19 @@ fn averaged(source: &[u8], from: (u32, u32), whole: u32, straight: bool) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture or a box with no size fits as see-through, never a panic.
+    #[test]
+    fn nothing_fits_in_nothing_without_a_panic() {
+        let two = [255u8; 2 * 2 * 4];
+        for cover in [false, true] {
+            assert_eq!(fitted(&[], (0, 0), (3, 2), cover), vec![0; 3 * 2 * 4]);
+            assert!(fitted(&two, (2, 2), (0, 5), cover).is_empty());
+            assert!(fitted(&two, (2, 2), (0, 0), cover).is_empty());
+            assert_eq!(fitted(&two, (9, 9), (1, 1), cover), vec![0; 4], "short");
+            assert_eq!(fitted(&two, (2, 2), (1, 1), cover).len(), 4);
+        }
+    }
 
     #[test]
     fn a_picture_made_a_little_smaller_keeps_its_edges() {

@@ -3990,6 +3990,9 @@ fn avatar_neon_glows_round_a_tiles_avatar_in_its_own_colours_or_one() {
         (rgba, wide as usize)
     };
     app.layout.prefs.avatar_neon = Some(false);
+    // Drawn once first: what the first frame makes (the avatar's copies at
+    // its sizes) is in place for every one compared.
+    let _ = drawn(&app);
     let (plain, wide) = drawn(&app);
     // How much the halo added to each channel, on the mean, left and
     // right of its middle, as `[r, g, b]`, and how many pixels it changed.
@@ -4024,7 +4027,15 @@ fn avatar_neon_glows_round_a_tiles_avatar_in_its_own_colours_or_one() {
         (changed.len(), mean(true), mean(false))
     };
     app.layout.prefs.avatar_neon = Some(true);
-    let (count, left, right) = sides(&drawn(&app).0);
+    let lit = drawn(&app).0;
+    // Where the halo glows, which turned off must leave as it was; the
+    // tile's name pill elsewhere may change as the call goes on.
+    let halo: Vec<bool> = lit
+        .chunks_exact(4)
+        .zip(plain.chunks_exact(4))
+        .map(|(lit, plain)| lit != plain)
+        .collect();
+    let (count, left, right) = sides(&lit);
     assert!(count > 200, "it glows: {count}");
     assert!(left[2] > left[0] + 10.0, "blue on the left: {left:?}");
     assert!(right[0] > right[2] + 10.0, "red on the right: {right:?}");
@@ -4048,7 +4059,14 @@ fn avatar_neon_glows_round_a_tiles_avatar_in_its_own_colours_or_one() {
         );
     }
     app.layout.prefs.avatar_neon = Some(false);
-    assert_eq!(sides(&drawn(&app).0).0, 0, "off, none");
+    let off = drawn(&app).0;
+    let left_lit = off
+        .chunks_exact(4)
+        .zip(plain.chunks_exact(4))
+        .zip(&halo)
+        .filter(|((off, plain), halo)| **halo && off != plain)
+        .count();
+    assert_eq!(left_lit, 0, "off, none");
 }
 
 /// Turning the camera on asks "Ready to video chat?" first, its preview

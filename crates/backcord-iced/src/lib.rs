@@ -198,6 +198,9 @@ pub struct Options {
     /// failed (`Exit::UseSoftware`): it draws on the CPU, says so, and
     /// turns the GPU setting off.
     pub gpu_failure: Option<String>,
+    /// The report of the last start's crash, which no start has told of
+    /// yet: the window says BACKCORD closed unexpectedly, with the report.
+    pub crash_report: Option<PathBuf>,
     /// Which build this is, as Settings shows it.
     pub build: settings::Build,
     /// `--background`: start in the tray with a saved session, as starting
@@ -285,6 +288,7 @@ pub fn run(
             && options.open_link.is_none(),
         link: options.open_link.filter(|_| !options.preview),
         gpu_failed: plan.failed,
+        crash_report: options.crash_report.filter(|_| !options.preview),
         fixed_size: test_size.is_some(),
     };
     let client = RefCell::new(Some((client, start)));

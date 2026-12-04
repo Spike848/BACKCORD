@@ -63,7 +63,7 @@ discord = ["backcord-core/discord", "backcord-core/default"]
 # links, starting at sign-in, updates, the icon, pasted and copied pictures
 # and keybinds. Without it the program has only the commands that need no
 # window.
-desktop = ["discord", "dep:backcord-iced", "dep:raw-window-handle", "dep:resvg", "dep:ksni", "dep:zbus", "dep:windows-sys", "dep:windows", "dep:reqwest", "dep:rustls", "dep:sha2", "dep:minisign-verify", "dep:zip", "dep:wayland-client", "dep:wayland-backend", "dep:wayland-protocols", "dep:arboard", "dep:image", "dep:tempfile", "dep:wl-clipboard-rs", "dep:x11rb", "dep:futures-util", "dep:winit", "dep:wry", "dep:webview2-com"]
+desktop = ["discord", "dep:backcord-iced", "dep:raw-window-handle", "dep:resvg", "dep:ksni", "dep:zbus", "dep:windows-sys", "dep:windows", "dep:reqwest", "dep:rustls", "dep:sha2", "dep:minisign-verify", "dep:zip", "dep:wayland-client", "dep:wayland-backend", "dep:wayland-protocols", "dep:arboard", "dep:image", "dep:tempfile", "dep:wl-clipboard-rs", "dep:x11rb", "dep:futures-util", "dep:winit", "dep:wry", "dep:webview2-com", "dep:chrono"]
 
 [dependencies]
 anyhow.workspace = true
@@ -78,6 +78,8 @@ arboard = { version = "3.6", default-features = false, features = ["image-data",
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"], optional = true }
 tempfile = { workspace = true, optional = true }
 tracing.workspace = true
+# The local time a crash report is named and stamped with.
+chrono = { workspace = true, optional = true }
 # The About page's one request, for the list of releases; the same TLS as the
 # Discord connection, which is already in the tree.
 reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider"], optional = true }

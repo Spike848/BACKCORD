@@ -1,6 +1,7 @@
 //! Gives the Windows executable its icon: compiles packaging/windows/backcord.rc
-//! with the available resource compiler and links the result. Tells the
-//! program which build it is.
+//! with the available resource compiler and links the result, and gives its
+//! main thread an 8 MiB stack, as Linux's. Tells the program which build it
+//! is.
 
 use std::{env, fs, path::PathBuf, process::Command};
 
@@ -9,6 +10,22 @@ fn main() {
     build_info();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         windows_icon();
+        windows_stack();
+    }
+}
+
+/// The stack the program's main thread reserves on Windows, 8 MiB, as
+/// Linux gives it: Windows' own 1 MiB was too little for the window's
+/// deepest widget trees, and running out of stack ends a program at once,
+/// without a word (docs/building.md).
+const WINDOWS_STACK: u32 = 8 * 1024 * 1024;
+
+fn windows_stack() {
+    match env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+        // link.exe and lld-link, which cargo-xwin's cross builds use.
+        Ok("msvc") => println!("cargo:rustc-link-arg-bins=/STACK:{WINDOWS_STACK}"),
+        Ok("gnu") => println!("cargo:rustc-link-arg-bins=-Wl,--stack,{WINDOWS_STACK}"),
+        _ => {}
     }
 }
 

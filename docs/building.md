@@ -421,6 +421,16 @@ cargo build --release
 
 The downloadable package needs none of these tools to run.
 
+The executable reserves an 8 MiB stack for its main thread, as Linux gives
+one, where Windows' own default is 1 MiB: the window builds and lays out its
+widget trees on that thread, and the deepest of them (Settings' pages, long
+menus, the call's view) could run past 1 MiB, which ends a program at once
+and without a word. `build.rs` passes `/STACK:8388608` to the MSVC linker
+(`lld-link` in the cross-build, `link.exe` natively) for the binaries,
+`-Wl,--stack` for a GNU target; a built executable's PE header says so in
+its `SizeOfStackReserve` (`objdump -p`, or Python reading the optional
+header).
+
 Before accepting the Windows build, check text entry, selection, copy/paste,
 keyboard focus, navigation, both renderers, resizing, normal close, and reopen
 on the tester's actual GPU.
@@ -434,6 +444,12 @@ debug logs (`crates/backcord-core/src/logging.rs`).
 Typed text never enters the log. Future errors must use fixed event
 names and safe classifications rather than raw protocol responses or SDK Debug
 output.
+
+A panic is logged too, with its message, where it happened, its thread, a
+backtrace and the build's line (as `--version` prints it); see [crash
+reports](client/window.md#crash-reports). A release's executable carries no
+symbols, so its backtrace's frames are addresses, but the panic's message
+and its source line say where it was.
 
 ## Initial resource measurement
 

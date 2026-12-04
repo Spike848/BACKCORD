@@ -116,6 +116,13 @@ fn crops() -> [Crop; 3] {
     [Crop::Original, Crop::Ratio(16, 9), Crop::Ratio(9, 16)]
 }
 
+/// Where a clip trimmed to end at `tenths` ends, in ms: a step after its
+/// start at least, and never past the clip, which ends where it does even
+/// when it's shorter than a step.
+fn trimmed_end(tenths: u32, start: u64, length: u64) -> u64 {
+    (u64::from(tenths) * STEP).max(start + STEP).min(length)
+}
+
 fn editor_message(event: EditorEvent) -> Message {
     Message::Settings(Event::Clips(super::ClipsEvent::Editor(event)))
 }
@@ -267,7 +274,7 @@ impl Settings {
                 editor.start = (u64::from(tenths) * STEP).min(editor.end.saturating_sub(STEP));
             }
             EditorEvent::End(tenths) => {
-                editor.end = (u64::from(tenths) * STEP).clamp(editor.start + STEP, editor.length);
+                editor.end = trimmed_end(tenths, editor.start, editor.length);
             }
             EditorEvent::Released => return editor.refresh(),
             EditorEvent::Track(index) => {
@@ -780,5 +787,20 @@ impl<'a> Page<'a> {
             parts.push(form::error(theme, why.clone()).into());
         }
         form::group(parts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The end goes no nearer the start than a step and no further than
+    /// the clip, a clip shorter than a step too, never a panic.
+    #[test]
+    fn a_trimmed_end_stays_after_the_start_and_inside_the_clip() {
+        assert_eq!(trimmed_end(50, 1_000, 9_000), 5_000);
+        assert_eq!(trimmed_end(5, 1_000, 9_000), 1_100);
+        assert_eq!(trimmed_end(500, 1_000, 9_000), 9_000);
+        assert_eq!(trimmed_end(3, 0, 40), 40, "shorter than a step");
     }
 }

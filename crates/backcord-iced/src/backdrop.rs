@@ -423,6 +423,10 @@ fn pass(
     radius: usize,
     line: &mut Vec<u8>,
 ) {
+    // A picture with no rows or no columns has nothing to blur.
+    if count == 0 {
+        return;
+    }
     line.clear();
     line.extend((0..count).flat_map(|i| {
         let at = start + i * step;
@@ -459,8 +463,8 @@ fn crop(width: u32, height: u32, size: Size, focus: (f32, f32)) -> Rectangle<u32
     Rectangle {
         x: x.round() as u32,
         y: y.round() as u32,
-        width: (cut_w.round() as u32).clamp(1, width),
-        height: (cut_h.round() as u32).clamp(1, height),
+        width: (cut_w.round() as u32).clamp(1, width.max(1)),
+        height: (cut_h.round() as u32).clamp(1, height.max(1)),
     }
 }
 
@@ -1419,6 +1423,16 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A background with no rows or no columns blurs and crops to
+    /// nothing, never a panic.
+    #[test]
+    fn a_background_of_no_size_blurs_and_crops_without_a_panic() {
+        assert!(blurred(500, 0, &[], 100).is_empty());
+        assert!(blurred(0, 500, &[], 100).is_empty());
+        let cut = crop(0, 0, Size::new(100.0, 50.0), (0.5, 0.5));
+        assert_eq!((cut.width, cut.height), (1, 1));
+    }
 
     #[test]
     fn the_cut_fills_the_box_round_its_focus() {

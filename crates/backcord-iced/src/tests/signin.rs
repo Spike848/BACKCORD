@@ -320,6 +320,36 @@ fn the_sign_in_screen_lets_go_of_the_timelines_pictures() {
 }
 
 #[test]
+fn the_window_says_backcord_closed_unexpectedly_with_its_report_until_dismissed() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    assert!(!shows(&app, crate::banners::CRASHED));
+    let report = folder.path().join("crash-20261204-120000.txt");
+    std::fs::write(&report, "BACKCORD closed unexpectedly.\nPanic: boom").expect("a report");
+    app.shell.crash_report = Some(report);
+    assert!(
+        shows(&app, crate::banners::CRASHED),
+        "over the sign-in card"
+    );
+    assert!(shows(&app, "Open folder") && shows(&app, "Copy report"));
+    // Copying reads the report; opening its folder opens nothing here.
+    for act in [
+        crate::shell::CrashReport::Copy,
+        crate::shell::CrashReport::OpenFolder,
+    ] {
+        let _ = app.update(crate::app::Message::Shell(
+            crate::shell::Event::CrashReport(act),
+        ));
+        assert!(shows(&app, crate::banners::CRASHED), "still there");
+    }
+    interact(&mut app, |ui| {
+        ui.click("Dismiss").expect("Dismiss");
+    });
+    assert!(!shows(&app, crate::banners::CRASHED));
+    assert_eq!(app.shell.crash_report, None);
+}
+
+#[test]
 fn the_sign_in_screen_says_the_gpu_failed_until_dismissed() {
     let folder = tempfile::tempdir_in(local()).expect("test folder");
     let mut app = start(&folder, false);

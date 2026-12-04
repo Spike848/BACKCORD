@@ -354,6 +354,16 @@ fn blaze_after(mut blaze: Blaze, fire: &Fire, time: Option<f32>) -> Blaze {
     blaze
 }
 
+/// How many cells a button's side of `length` px takes: none for no
+/// size (or one that's not a number), and at most [`MOST_CELLS`], so a
+/// button stretched without end makes no grid too big to hold.
+fn cells(length: f32) -> i32 {
+    (length / CELL).ceil().clamp(0.0, MOST_CELLS as f32) as i32
+}
+
+/// The most cells a side of a button's fire takes: 4096 px.
+const MOST_CELLS: i32 = 2048;
+
 /// A small integer hash, the same on every machine.
 fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
@@ -500,8 +510,8 @@ impl Fire {
             lit,
             seed: hash(flame.seed.wrapping_add(7)),
             alpha: if flame.enabled { 1.0 } else { 0.5 },
-            columns: (bounds.width / CELL).ceil() as i32,
-            rows: (bounds.height / CELL).ceil() as i32,
+            columns: cells(bounds.width),
+            rows: cells(bounds.height),
         }
     }
 
@@ -884,6 +894,31 @@ mod tests {
                     .any(|x| fire_colour(blaze.heat[(y * blaze.width + x) as usize]).is_some())
             })
             .map_or(0, |y| MARGIN - y)
+    }
+
+    /// A button with no size, one not a number, or one stretched without
+    /// end, has a fire and wear that fit, never a panic or a grid too big.
+    #[test]
+    fn a_button_of_any_size_burns_without_a_panic() {
+        assert_eq!(cells(f32::NAN), 0);
+        assert_eq!(cells(-12.0), 0);
+        assert_eq!(cells(f32::INFINITY), MOST_CELLS);
+        for (width, height) in [
+            (0.0, 0.0),
+            (f32::NAN, 32.0),
+            (-5.0, 10.0),
+            (1.0, 1.0),
+            (f32::INFINITY, 2.0),
+        ] {
+            let fire = Fire::new(
+                Rectangle::new(Point::ORIGIN, Size::new(width, height)),
+                Flame::new(Tone::Rest, true).seed(1),
+                true,
+            );
+            let blaze = blaze_after(Blaze::new(&fire, 0.0), &fire, Some(0.5));
+            assert_eq!(blaze.heat.len(), (blaze.width * blaze.height) as usize);
+            let _ = fire.make_wear();
+        }
     }
 
     #[test]

@@ -50,8 +50,18 @@ pub struct Start {
     pub link: Option<String>,
     /// This start replaced one whose GPU failed to start.
     pub gpu_failed: bool,
+    /// The last start's crash report, not told of yet.
+    pub crash_report: Option<std::path::PathBuf>,
     /// The window's size is the test display's, whatever the last was.
     pub fixed_size: bool,
+}
+
+/// What the crash banner's buttons do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrashReport {
+    OpenFolder,
+    Copy,
+    Dismiss,
 }
 
 /// The window while it's open, and what stays without it.
@@ -113,6 +123,8 @@ pub struct Shell {
     pub own_title_bar: bool,
     /// That the GPU failed to start, until the banner is dismissed.
     pub gpu_notice: bool,
+    /// The last start's crash report, while its banner shows.
+    pub crash_report: Option<std::path::PathBuf>,
     /// The in-app notifications' cards showing.
     pub notices: crate::notices::Notices,
     /// Since when this account has been alone in its call, by the count
@@ -154,6 +166,9 @@ pub enum Event {
     MonitorScaled(window::Id, Option<f32>),
     /// The banner that the GPU failed to start, dismissed.
     DismissGpuNotice,
+    /// The banner that BACKCORD closed unexpectedly last time: its folder
+    /// opened, its report copied, or it dismissed.
+    CrashReport(CrashReport),
     /// The window took another size, or opened at one.
     Resized(Size),
     /// A window, by its id, took another size or opened at one: the
@@ -182,6 +197,7 @@ impl App {
         self.shell.tell = Some(tell);
         self.shell.pending_link = start.link;
         self.shell.gpu_notice = start.gpu_failed;
+        self.shell.crash_report = start.crash_report;
         self.shell.fixed_size = start.fixed_size;
         self.place_as_kept();
         self.show_tray();
@@ -269,6 +285,7 @@ impl App {
                 self.shell.gpu_notice = false;
                 Task::none()
             }
+            Event::CrashReport(act) => crate::banners::crash_report(self, act),
             Event::Notice(event) => crate::notices::update(self, event),
             Event::AloneWarning(count)
                 if self.shell.alone == Some(count) && self.layout.prefs.leave_alone_after > 1 =>
