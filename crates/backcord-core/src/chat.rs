@@ -8026,6 +8026,12 @@ pub(crate) fn decode_view(data: &[u8]) -> Option<Picture> {
     decode_picture(data, VIEW_WIDTH, VIEW_HEIGHT)
 }
 
+/// The longest side a decoded picture has, whatever size it's asked at:
+/// 4096 px, which every GPU BACKCORD draws with takes as a texture (wgpu's
+/// least `max_texture_dimension_2d` is 8192) and which no view of a
+/// picture is larger than (`VIEW_WIDTH` by `VIEW_HEIGHT`).
+pub const MAX_PICTURE_SIDE: u32 = 4096;
+
 /// Decode an image with dimension and allocation limits, shrunk to fit `width`
 /// by `height`. A smaller image keeps its size: enlarging it would blur it
 /// and cost memory, and the viewer sizes images from their own dimensions.
@@ -8086,6 +8092,9 @@ fn decode_kept_picture(
     height: u32,
     kept: Option<&std::path::Path>,
 ) -> Option<Picture> {
+    // Never larger than the GPU takes in one piece with room to spare,
+    // whatever size is asked for: a picture is held as it's drawn.
+    let (width, height) = (width.min(MAX_PICTURE_SIDE), height.min(MAX_PICTURE_SIDE));
     #[cfg(feature = "discord")]
     if crate::video::is_video(data) {
         return crate::video::decode_kept_animation(data, width, height, kept);
@@ -8991,6 +9000,24 @@ mod tests {
     /// An animated GIF of `count` frames of one colour each, 50 ms apiece.
     fn gif(side: u32, count: u8) -> Vec<u8> {
         gif_sized(side, side, count)
+    }
+
+    /// A picture asked for larger than any GPU takes comfortably comes no
+    /// larger than `MAX_PICTURE_SIDE`, keeping its shape.
+    #[test]
+    fn a_huge_picture_is_shrunk_to_the_largest_side_drawn() {
+        let mut data = Vec::new();
+        image::RgbaImage::from_pixel(5000, 50, image::Rgba([200, 30, 40, 255]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut data),
+                image::ImageFormat::Png,
+            )
+            .expect("a PNG");
+        let picture = decode_picture(&data, u32::MAX, u32::MAX).expect("decoded");
+        assert_eq!(picture.width, MAX_PICTURE_SIDE);
+        assert!((40..=41).contains(&picture.height), "{}", picture.height);
+        let small = decode_picture(&data, 500, 500).expect("decoded");
+        assert_eq!(small.width, 500);
     }
 
     fn gif_sized(width: u32, height: u32, count: u8) -> Vec<u8> {

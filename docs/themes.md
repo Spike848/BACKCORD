@@ -324,7 +324,11 @@ many steps as the time since its last frame holds, on the window's
 redraws: no message and no rebuild of the view, and only while it shows.
 iced has no way to redraw one widget alone: each redraw draws the
 window's whole widget tree (the view itself isn't built again), and the
-software renderer then repaints only the areas that changed. It holds its
+software renderer then repaints only the areas that changed. Its heat's
+picture is made anew only once the fire has moved on two steps, 30
+pictures a second, or changed its tone or strength; between, and while
+it holds still, the one made is drawn again, so the GPU uploads no new
+picture each frame (the sparks, drawn as squares, move every frame). It holds its
 last frame, and asks for none, while Messages' Animate is set to never
 or the window isn't in front (as when it's minimized, or in Game Mode);
 in front it burns on in a loop, even with nobody using BACKCORD

@@ -14,6 +14,17 @@ Changes, marked `BACKCORD port` in the source:
 - `src/shader/image.wgsl`: the offset passed to `rounded_box_sdf` negated,
   as the quad shader does. Stock, each corner took the opposite corner's
   radius, so a banner round at the top was round at the bottom.
+- `src/image/atlas.rs` `upload_allocation`: each picture's pixels start in
+  the staging belt at a multiple of 512 bytes (`UPLOAD_ALIGNMENT`), where
+  DX12 copies a buffer to a texture from. Stock, at a multiple of 32, wgpu-hal
+  made a new GPU buffer to copy each picture through, and panicked when it
+  couldn't ("failed to allocate intermediate buffer for offset alignment:
+  OutOfMemory"), which ended BACKCORD on Windows.
+- `src/errors.rs` (new), `src/window/compositor.rs` `request`, `src/lib.rs`
+  `Headless::new`: the device's uncaught errors and its loss go to the app's
+  log (`set_error_report`; the first ten, then one in a thousand) rather than
+  wgpu's default, a panic: the frame an error spoiled is dropped and the next
+  one drawn.
 - `src/image/cache.rs`: pictures up to 4K (`MAX_SYNC_SIZE`) are uploaded in
   the frame that draws them. A 1080p video frame comes as a new handle each
   frame; uploaded on the worker, it was never ready before the next one

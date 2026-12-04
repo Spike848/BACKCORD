@@ -121,7 +121,11 @@ dependency in Cargo.toml:
   the quad shader puts them, each corner's own radius, and pictures up to 4K
   uploaded in the frame that draws them, so a stream's frames show; and on
   Windows DX12 before Vulkan, presenting through DirectComposition with
-  premultiplied alpha, so a transparent window (the game overlay) is.
+  premultiplied alpha, so a transparent window (the game overlay) is;
+  pictures staged for upload at 512-byte offsets, where DX12 copies from
+  without a buffer of its own (each picture's upload made one, and running
+  out of memory for it ended BACKCORD); and the device's errors logged, not
+  a panic.
 - `cosmic-text`: cosmic-text 0.15.0, the text shaper, telling
   the client which characters no loaded font has, so it can load a system
   font that covers them.

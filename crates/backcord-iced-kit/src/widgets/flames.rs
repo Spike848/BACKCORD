@@ -277,7 +277,20 @@ struct Blaze {
     steps: u32,
     /// The time of its last step.
     at: f32,
+    /// Its picture as last made, and of what: drawn again as it is until
+    /// the fire has moved on, so a still fire uploads nothing more and a
+    /// moving one a picture each [`STEPS_PER_PICTURE`] steps, not each frame.
+    picture: Option<(PictureKey, Option<Handle>)>,
 }
+
+/// What a fire's picture shows: its steps, a picture's worth at a time,
+/// its tone and its alpha's bits.
+type PictureKey = (u32, Tone, u32);
+
+/// How many of the fire's steps (at [`STEPS_PER_SECOND`]) each picture of
+/// it shows: 30 pictures a second. The sparks, drawn as quads, move each
+/// frame all the same.
+const STEPS_PER_PICTURE: u32 = 2;
 
 /// When the fire's clock started: every button's time counts from it.
 fn epoch() -> Instant {
@@ -329,8 +342,8 @@ impl<M> Hooks<M> for Flames {
             Some(blaze) if blaze.fits(&fire) => blaze,
             _ => Blaze::new(&fire, time.unwrap_or(0.0)),
         };
-        let blaze = blaze_after(blaze, &fire, time);
-        fire.burn(renderer, &blaze);
+        let mut blaze = blaze_after(blaze, &fire, time);
+        fire.burn(renderer, &mut blaze);
         *kept.blaze.borrow_mut() = Some(blaze);
     }
 }
@@ -363,6 +376,10 @@ fn cells(length: f32) -> i32 {
 
 /// The most cells a side of a button's fire takes: 4096 px.
 const MOST_CELLS: i32 = 2048;
+
+/// How many fire pictures were made, for the tests.
+#[cfg(test)]
+static PICTURES_MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// A small integer hash, the same on every machine.
 fn hash(mut x: u32) -> u32 {
@@ -703,6 +720,7 @@ impl Blaze {
             sparks: Vec::new(),
             roll: hash(fire.seed ^ (time * STEPS_PER_SECOND) as u32) | 1,
             steps: 0,
+            picture: None,
             at: time,
         };
         for _ in 0..40 {
@@ -815,8 +833,20 @@ impl Blaze {
 impl Fire {
     /// The fire as one picture, a pixel a cell, scaled up without
     /// smoothing, and its sparks.
-    fn burn(&self, renderer: &mut Renderer, blaze: &Blaze) {
-        use iced::advanced::{Renderer as _, image::Renderer as _};
+    /// The fire's picture, straight RGBA on the GPU, BGRA on the CPU: made
+    /// anew only once the fire has moved on a picture's worth, or changed
+    /// its look; none while nothing burns.
+    fn picture(&self, blaze: &mut Blaze) -> Option<Handle> {
+        let key = (
+            blaze.steps / STEPS_PER_PICTURE,
+            self.flame.tone,
+            self.alpha.to_bits(),
+        );
+        if let Some((made, picture)) = &blaze.picture
+            && *made == key
+        {
+            return picture.clone();
+        }
         let tone = self.flame.tone;
         let mut pixels = vec![0u8; blaze.heat.len() * 4];
         let mut any = false;
@@ -827,18 +857,29 @@ impl Fire {
                 any = true;
             }
         }
+        let picture = any.then(|| {
+            // On the GPU the renderer wants straight RGBA, not BGRA.
+            crate::canvas::finish(&mut pixels);
+            #[cfg(test)]
+            PICTURES_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Handle::from_rgba(blaze.width as u32, blaze.height as u32, pixels)
+        });
+        blaze.picture = Some((key, picture.clone()));
+        picture
+    }
+
+    fn burn(&self, renderer: &mut Renderer, blaze: &mut Blaze) {
+        use iced::advanced::{Renderer as _, image::Renderer as _};
         let origin = self.origin();
         let margin = MARGIN as f32 * CELL;
-        if any {
+        if let Some(handle) = self.picture(blaze) {
             let bounds = Rectangle::new(
                 Point::new(origin.x - margin, origin.y - margin),
                 Size::new(blaze.width as f32 * CELL, blaze.height as f32 * CELL),
             );
-            // On the GPU the renderer wants straight RGBA, not BGRA.
-            crate::canvas::finish(&mut pixels);
             renderer.draw_image(
                 raster::Image {
-                    handle: Handle::from_rgba(blaze.width as u32, blaze.height as u32, pixels),
+                    handle,
                     filter_method: raster::FilterMethod::Nearest,
                     rotation: Radians(0.0),
                     border_radius: iced::border::Radius::default(),
@@ -919,6 +960,39 @@ mod tests {
             assert_eq!(blaze.heat.len(), (blaze.width * blaze.height) as usize);
             let _ = fire.make_wear();
         }
+    }
+
+    /// A still fire's picture is made once however often it's drawn, and
+    /// a moving one's once a picture's worth of steps, not every frame:
+    /// each picture made is a new image the GPU uploads.
+    #[test]
+    fn a_fire_makes_a_picture_only_when_it_has_moved_on() {
+        let fire = fire(true);
+        let mut blaze = Blaze::new(&fire, 0.0);
+        let made = || PICTURES_MADE.load(std::sync::atomic::Ordering::Relaxed);
+        let first = fire.picture(&mut blaze).expect("it burns");
+        let before = made();
+        for _ in 0..100 {
+            let again = fire.picture(&mut blaze).expect("it burns");
+            assert_eq!(again.id(), first.id(), "the same picture");
+        }
+        assert_eq!(made(), before, "none made while still");
+        // A second of frames, the fire moving at its own pace.
+        let mut ids = std::collections::HashSet::new();
+        let mut time = blaze.at;
+        for _ in 0..60 {
+            time += 1.0 / STEPS_PER_SECOND;
+            blaze = blaze_after(blaze, &fire, Some(time));
+            if let Some(picture) = fire.picture(&mut blaze) {
+                ids.insert(picture.id());
+            }
+        }
+        let pictures = ids.len() as u32;
+        assert!(
+            pictures <= 60 / STEPS_PER_PICTURE + 1,
+            "{pictures} pictures in 60 frames"
+        );
+        assert!(pictures >= 2, "it still moves");
     }
 
     #[test]

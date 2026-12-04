@@ -29,6 +29,10 @@ pub mod window;
 // BACKCORD port: whether this renderer may start.
 mod enabled;
 pub use enabled::set_enabled;
+
+// BACKCORD port: the device's errors to the app's log.
+mod errors;
+pub use errors::set_error_report;
 // BACKCORD port: Appearance's corner roundness.
 mod corners;
 pub use corners::{set_corner_scale, set_round_scale};
@@ -961,6 +965,8 @@ impl renderer::Headless for Renderer {
             })
             .await
             .ok()?;
+        // BACKCORD port: its errors logged, not a panic.
+        crate::errors::watch(&device);
 
         let engine = Engine::new(
             &adapter,

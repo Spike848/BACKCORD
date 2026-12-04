@@ -11,6 +11,16 @@ pub use layer::Layer;
 use allocator::Allocator;
 
 pub const DEFAULT_SIZE: u32 = 2048;
+
+/// BACKCORD port: where each picture's pixels start in the staging belt, in
+/// bytes. DX12 copies a buffer to a texture only from a multiple of 512
+/// (`D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT`); stock, iced asked for 32, and
+/// for each copy from anywhere else wgpu-hal made a new GPU buffer to copy
+/// through, and panicked when it couldn't ("failed to allocate intermediate
+/// buffer for offset alignment: OutOfMemory"). A power of two, as the belt
+/// asks, and a multiple of every backend's own alignment (wgpu's
+/// `MAP_ALIGNMENT`, 8, and the texel size, 4).
+pub const UPLOAD_ALIGNMENT: u64 = 512;
 pub const MAX_SIZE: u32 = 2048;
 
 use crate::core::Size;
@@ -333,7 +343,7 @@ impl Atlas {
 
         let buffer_slice = belt.allocate(
             wgpu::BufferSize::new(total_bytes as u64).unwrap(),
-            wgpu::BufferSize::new(8 * 4).unwrap(),
+            wgpu::BufferSize::new(UPLOAD_ALIGNMENT).unwrap(),
             device,
         );
 
@@ -538,5 +548,25 @@ impl Atlas {
                     ),
                 }],
             }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BACKCORD port: every upload starts where DX12 copies from without
+    /// a buffer of its own, and where the belt and the other backends can.
+    #[test]
+    fn uploads_start_where_dx12_copies_from() {
+        assert!(UPLOAD_ALIGNMENT.is_power_of_two());
+        assert_eq!(
+            UPLOAD_ALIGNMENT % 512,
+            0,
+            "D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT"
+        );
+        assert_eq!(UPLOAD_ALIGNMENT % wgpu::MAP_ALIGNMENT, 0);
+        assert_eq!(UPLOAD_ALIGNMENT % 4, 0);
+        assert_eq!(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) % 256, 0);
     }
 }

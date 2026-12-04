@@ -212,6 +212,8 @@ impl Compositor {
 
             match result {
                 Ok((device, queue)) => {
+                    // BACKCORD port: its errors logged, not a panic.
+                    crate::errors::watch(&device);
                     let engine = Engine::new(
                         &adapter,
                         device,
