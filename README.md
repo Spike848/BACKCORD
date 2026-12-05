@@ -31,9 +31,9 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.7.9
+## Novità della 1.8
 
-- **Corretta una chiusura improvvisa su Windows** ("failed to allocate intermediate buffer ... OutOfMemory"): le immagini vengono caricate sulla scheda video senza creare ogni volta memoria in più, i pulsanti fiammeggianti caricano molte meno immagini, le immagini enormi vengono rimpicciolite a 4096 pixel e gli errori della scheda video finiscono nel log invece di chiudere BACKCORD.
+- **Corretta una chiusura improvvisa** ("Downcast on stateless state"): BACKCORD si chiudeva di colpo quando partiva l'animazione di una super reazione, sia quando qualcuno la aggiungeva sia passandoci sopra col mouse.
 
 ## Cosa fa
 
