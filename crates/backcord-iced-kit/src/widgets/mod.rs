@@ -265,6 +265,14 @@ pub struct Wrap<'a, H, M> {
 
 impl<'a, H: Hooks<M>, M> Wrap<'a, H, M> {
     pub fn new(child: impl Into<Element<'a, M>>, hooks: H) -> Self {
+        // `()` has iced's stateless tag: a tree a stateless widget left
+        // there would be kept as this one's, with no state, and the first
+        // event would panic on it. Hooks that keep none use [`Stateless`].
+        debug_assert_ne!(
+            std::any::TypeId::of::<H::State>(),
+            std::any::TypeId::of::<()>(),
+            "Hooks::State is (): use Stateless"
+        );
         Self {
             child: child.into(),
             hooks,
