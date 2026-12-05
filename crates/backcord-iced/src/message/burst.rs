@@ -180,11 +180,11 @@ struct Play {
 }
 
 impl Hooks<Message> for Play {
-    type State = ();
+    type State = crate::widgets::Stateless;
 
     fn update(
         &mut self,
-        _state: &mut (),
+        _state: &mut crate::widgets::Stateless,
         event: &iced::Event,
         _at: At,
         shell: &mut Shell<'_, Message>,
@@ -200,7 +200,7 @@ impl Hooks<Message> for Play {
 
     fn draw(
         &self,
-        _state: &(),
+        _state: &crate::widgets::Stateless,
         renderer: &mut Renderer,
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
@@ -421,6 +421,27 @@ fn noise(seed: u32, index: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chip that starts bursting where the same chip was drawn still,
+    /// so the tree iced kept is a stateless widget's: it must take the
+    /// burst's own state, not keep none (that crashed on the next event).
+    #[test]
+    fn a_chip_starting_to_burst_takes_the_bursts_state() {
+        use iced::advanced::widget::{Tree, tree};
+        let chip = || -> Element<'static, Message> {
+            iced::widget::container(iced::widget::row![iced::widget::text("x")]).into()
+        };
+        let still = chip();
+        let mut kept = Tree::new(&still);
+        assert_eq!(kept.tag, tree::Tag::stateless());
+        let bursting = play(chip(), Instant::now(), &[DEFAULT], 8.0, "seed");
+        kept.diff(&bursting);
+        assert_eq!(kept.tag, bursting.as_widget().tag());
+        assert!(
+            !matches!(kept.state, tree::State::None),
+            "it keeps the burst's state"
+        );
+    }
 
     #[test]
     fn a_burst_asks_for_frames_only_while_it_plays() {
