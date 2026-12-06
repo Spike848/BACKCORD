@@ -12,6 +12,16 @@ use tokio::sync::watch;
 
 type Activity = Option<Arc<Value>>;
 
+/// The Discord Activity open in BACKCORD's window, as it says it's played
+/// (`SET_ACTIVITY`), shown as Rich Presence is.
+static EMBEDDED: std::sync::LazyLock<watch::Sender<Activity>> =
+    std::sync::LazyLock::new(|| watch::channel(None).0);
+
+/// Shows the Activity open as the game played, or none once it closes.
+pub fn set_embedded(activity: Option<Value>) {
+    EMBEDDED.send_replace(activity.map(Arc::new));
+}
+
 /// Whether discord.com's pages may open their links here over the local
 /// RPC server's WebSocket, as Settings' "Allow discord.com to open links
 /// in BACKCORD" says: on unless turned off.
@@ -69,8 +79,9 @@ pub(crate) fn start(
             if *shown.borrow_and_update() {
                 let detected = crate::game_detection::start(api.clone());
                 let custom = crate::custom_activity::start(api.clone());
+                let embedded = EMBEDDED.subscribe();
                 tokio::select! {
-                    () = combine(custom, rpc.clone(), detected, activity.clone()) => return,
+                    () = combine(custom, embedded, rpc.clone(), detected, activity.clone()) => return,
                     () = hidden(&mut shown) => {}
                 }
                 activity.send_replace(None);
@@ -98,17 +109,20 @@ async fn hidden(shown: &mut watch::Receiver<bool>) {
 
 async fn combine(
     mut custom: watch::Receiver<Activity>,
+    mut embedded: watch::Receiver<Activity>,
     mut rpc: watch::Receiver<Activity>,
     mut detected: watch::Receiver<Activity>,
     shown: watch::Sender<Activity>,
 ) {
     let mut custom_open = true;
+    let mut embedded_open = true;
     let mut rpc_open = true;
     let mut detection_open = true;
     loop {
         let next = custom_open
             .then(|| custom.borrow().clone())
             .flatten()
+            .or_else(|| embedded_open.then(|| embedded.borrow().clone()).flatten())
             .or_else(|| rpc_open.then(|| rpc.borrow().clone()).flatten())
             .or_else(|| detection_open.then(|| detected.borrow().clone()).flatten());
         shown.send_if_modified(|old| {
@@ -122,6 +136,7 @@ async fn combine(
         tokio::select! {
             () = shown.closed() => return,
             result = custom.changed(), if custom_open => custom_open = result.is_ok(),
+            result = embedded.changed(), if embedded_open => embedded_open = result.is_ok(),
             result = rpc.changed(), if rpc_open => rpc_open = result.is_ok(),
             result = detected.changed(), if detection_open => detection_open = result.is_ok(),
         }
@@ -149,7 +164,13 @@ mod tests {
         let (detected, detected_rx) = watch::channel(None);
         let (shown, mut receiver) = watch::channel(None);
         let (custom, custom_rx) = watch::channel(None);
-        let worker = tokio::spawn(combine(custom_rx, rpc_rx, detected_rx, shown));
+        let worker = tokio::spawn(combine(
+            custom_rx,
+            watch::channel(None).1,
+            rpc_rx,
+            detected_rx,
+            shown,
+        ));
         let game = Arc::new(json!({"type":0,"name":"Game"}));
         detected.send_replace(Some(game.clone()));
         receiver.changed().await.unwrap();

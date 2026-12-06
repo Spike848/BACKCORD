@@ -1403,6 +1403,7 @@ impl Api {
         state: Option<&str>,
         challenge: Option<(&str, &str)>,
         context: &Value,
+        install: &Value,
     ) -> Result<Value> {
         let mut path = format!(
             "/oauth2/authorize?client_id={}&response_type=code&scope={}",
@@ -1419,21 +1420,45 @@ impl Api {
             path.push_str("&code_challenge_method=");
             path.push_str(&encode(method));
         }
-        self.json(with_json(
-            self.request(Method::POST, &path),
-            &json!({"authorize": true, "location_context": context}),
-        ))
+        self.json(with_json(self.request(Method::POST, &path), &{
+            let mut body = json!({"authorize": true, "location_context": context});
+            // How it's installed (for the account, or in a server), as
+            // `applications.commands` wants one or the other.
+            if let (Some(body), Some(install)) = (body.as_object_mut(), install.as_object()) {
+                body.extend(install.clone());
+            }
+            body
+        }))
         .await
     }
 
     /// What an Activity's OAuth2 access token is for: `{application,
     /// scopes, expires, user}`, asked with that token, not the account's.
+    ///
+    /// Sent straight, past the account's refusals: Discord refusing an
+    /// Activity's token says nothing of the account's login, so it mustn't
+    /// stop the account's requests.
     pub async fn activity_token_owner(&self, access_token: &str) -> Result<Value> {
-        self.json(
-            self.unsigned(Method::GET, "/oauth2/@me")
-                .header(header::AUTHORIZATION, format!("Bearer {access_token}")),
-        )
-        .await
+        let response = self
+            .unsigned(Method::GET, "/oauth2/@me")
+            .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+            .send()
+            .await
+            .context("Can't reach Discord.")?;
+        let status = response.status();
+        let body: Value = response
+            .bytes()
+            .await
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(Value::Null);
+        if !status.is_success() {
+            bail!(
+                "Discord didn't take the Activity's token ({status}): {}",
+                body["message"].as_str().unwrap_or_default()
+            );
+        }
+        Ok(body)
     }
 
     /// Discord's media proxy's names for images a game's Rich Presence gives

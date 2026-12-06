@@ -33,9 +33,11 @@ cifrata.
 
 ## Novità della 1.8.2
 
-**Attività di Discord più veloci e affidabili**
-- Le Attività si avviano sempre: BACKCORD riconosce la tua sessione invece di indovinare, e aspetta fino a 15 secondi che Discord le prepari.
-- Molto più reattive: connessione a Discord tenuta aperta, elenco delle attività ricordato per server, risposte immediate ai comandi più frequenti, finestra con accelerazione GPU e senza rallentamenti quando non è in primo piano.
+**Attività di Discord: ora funzionano davvero**
+- Non si chiudono più da sole: l'autorizzazione dell'app passa anche per le attività che chiedono i comandi (prima Discord rispondeva "Please select a server"), il login dell'attività viene verificato una volta sola e nel modo giusto, e i giochi che girano in un riquadro interno ricevono le risposte.
+- **Entra nell'attività** (sotto il canale vocale o nella scheda in chat) apre la partita già in corso dentro BACKCORD invece del sito, entrando prima nel canale vocale se serve.
+- Mentre giochi, il tuo profilo mostra **"Sta giocando a …"** con il tempo trascorso (segue l'impostazione "Mostra a cosa stai giocando").
+- Si avviano sempre e sono molto più reattive: connessione a Discord tenuta aperta, elenco delle attività ricordato per server, risposte immediate ai comandi frequenti, finestra con accelerazione GPU.
 
 **Colori dei ruoli in vocale**
 - Con **Colori dei ruoli ovunque** attivo, i nomi nei canali vocali e sulle schede della chiamata prendono il colore del ruolo più alto, come in chat.

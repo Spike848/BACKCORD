@@ -51,6 +51,9 @@ pub enum Event {
     /// Looks again for the Activity started, this many times more.
     Look(u32),
     DismissError,
+    /// Waits to be in the voice channel (the room) to join its Activity of
+    /// this application, this many times more.
+    JoinWhenIn(String, String, u32),
     Search(String),
 }
 
@@ -142,6 +145,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 None => look_again(left - 1),
             }
         }
+        Event::JoinWhenIn(room, application, left) => {
+            let here = app.client.state().voice.room.as_deref() == Some(room.as_str());
+            match (here, left) {
+                // In the channel a moment: Discord knows this account is there.
+                (true, left) if left <= JOIN_SETTLED => update(app, Event::Start(application)),
+                (true, left) => wait_to_join(room, application, JOIN_SETTLED.min(left - 1)),
+                (false, 0) => {
+                    app.call.activities.error =
+                        Some(tr("Couldn't join the voice channel of the Activity.").to_owned());
+                    app.sync()
+                }
+                (false, left) => wait_to_join(room, application, left - 1),
+            }
+        }
         Event::DismissError => {
             app.call.activities.error = None;
             app.sync()
@@ -151,6 +168,49 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
     }
+}
+
+/// How many looks (`LOOK` apart) joining waits once in the channel, and
+/// at most to get in.
+const JOIN_SETTLED: u32 = 8;
+const JOIN_WAIT: u32 = 150;
+
+/// Joins the Activity going on in `room` (a voice channel's room id) here,
+/// in its window, joining the channel first if this account isn't in it:
+/// starting the same Activity there joins the one going on. Where it can't
+/// run here, as Join Activity did before: Discord in the browser.
+pub fn join(app: &mut App, room: String) -> Task<Message> {
+    let application = app
+        .client
+        .state()
+        .rooms
+        .iter()
+        .find(|known| known.id == room)
+        .and_then(|known| known.voice_activities.first())
+        .map(|activity| activity.application.to_string());
+    let here = crate::desktop::desktop().activities()
+        && backcord_core::discord::parse_room(&room).is_some()
+        && app.client.app.activity_refusal(&room).is_none();
+    let Some(application) = application.filter(|_| here) else {
+        app.client
+            .dispatch(backcord_core::application::Action::JoinActivity(room));
+        return app.sync();
+    };
+    app.call.activities.error = None;
+    if app.client.state().voice.room.as_deref() == Some(room.as_str()) {
+        return update(app, Event::Start(application));
+    }
+    app.client
+        .dispatch(backcord_core::application::Action::Voice(
+            backcord_core::voice::Command::Join(room.clone()),
+        ));
+    Task::batch([app.sync(), wait_to_join(room, application, JOIN_WAIT)])
+}
+
+fn wait_to_join(room: String, application: String, left: u32) -> Task<Message> {
+    Task::perform(tokio::time::sleep(LOOK), move |()| {
+        call_event(Event::JoinWhenIn(room, application, left))
+    })
 }
 
 fn look_again(left: u32) -> Task<Message> {

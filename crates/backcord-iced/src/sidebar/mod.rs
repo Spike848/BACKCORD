@@ -610,7 +610,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             text: "\u{1F44B}".to_owned(),
         }),
         Event::OpenChat(room) => app.client.dispatch(Action::OpenChat(room)),
-        Event::JoinActivity(room) => app.client.dispatch(Action::JoinActivity(room)),
+        Event::JoinActivity(room) => return crate::call::activities::join(app, room),
         Event::InviteToActivity(room, application) => {
             app.client
                 .dispatch(Action::InviteToActivity { room, application });

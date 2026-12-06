@@ -32,22 +32,88 @@ pub const SCRIPT: &str = r#"(() => {
     if (window.chrome && window.chrome.webview) return window.chrome.webview.postMessage(text);
   };
   Object.defineProperty(window, "__backcord", {
-    value: Object.freeze({ deliver: (message) => own(message, window.location.origin) }),
+    // To the page, and to the frames in it of its origin: an Activity whose
+    // game runs in a frame of its own has its SDK there, posting to this
+    // page as its parent and listening for the answers in that frame.
+    value: Object.freeze({
+      deliver: (message) => {
+        const origin = window.location.origin;
+        own(message, origin);
+        const walk = (parent, depth) => {
+          if (depth > 3) return;
+          for (let i = 0; i < parent.frames.length; i++) {
+            const frame = parent.frames[i];
+            try { frame.postMessage(message, origin); } catch (_) {}
+            try { walk(frame, depth + 1); } catch (_) {}
+          }
+        };
+        try { walk(window, 0); } catch (_) {}
+      },
+    }),
   });
   // Answered here, without a trip to BACKCORD: what the SDK asks often
   // (a line for each of the page's console lines) and needs nothing for.
   const local = {
-    CAPTURE_LOG: () => null,
     ENCOURAGE_HW_ACCELERATION: () => ({ enabled: true }),
     GET_PLATFORM_BEHAVIORS: () => ({}),
     SET_ORIENTATION_LOCK_STATE: () => null,
     SET_CONFIG: (args) => args,
+    SEND_ANALYTICS_EVENT: () => null,
+  };
+  // What goes wrong in the page, to BACKCORD's log: errors with their
+  // stack, and the page's own requests refused (where, how, a little of
+  // why), as a page's sign-in fails there.
+  const report = (line) => {
+    try { toHost(JSON.stringify([1, { cmd: "CAPTURE_LOG", args: { level: "error", message: String(line).slice(0, 600) }, nonce: null }])); } catch (_) {}
+  };
+  const describe = (value) => {
+    if (value instanceof Error) return value.name + ": " + value.message + " " + (value.stack || "");
+    if (typeof value === "string") return value;
+    try { return JSON.stringify(value); } catch (_) { return String(value); }
+  };
+  window.addEventListener("error", (event) => report("error: " + describe(event.error || event.message)));
+  window.addEventListener("unhandledrejection", (event) => report("rejection: " + describe(event.reason)));
+  const consoleError = console.error.bind(console);
+  console.error = (...values) => { report("console: " + values.map(describe).join(" ")); consoleError(...values); };
+  // The frames the page made, once it has had time to: where an
+  // Activity's game runs.
+  setTimeout(() => {
+    try {
+      const frames = Array.from(document.querySelectorAll("iframe")).map((frame) => String(frame.src).split("?")[0]);
+      report("frames: " + frames.length + " " + frames.join(" "));
+    } catch (_) {}
+  }, 8000);
+  const ownFetch = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const where = String(args[0] && args[0].url ? args[0].url : args[0]).split("?")[0];
+    let response;
+    try { response = await ownFetch(...args); } catch (error) { report("fetch failed " + where + " " + describe(error)); throw error; }
+    if (!response.ok) {
+      response.clone().text().then((body) => report("fetch " + response.status + " " + where + " " + body.slice(0, 300))).catch(() => {});
+    }
+    return response;
   };
   const origin = window.location.origin;
+  const seen = new Set();
   window.postMessage = function (message, target, transfer) {
     if (Array.isArray(message) && message.length === 2 && typeof message[0] === "number"
         && message[1] !== null && typeof message[1] === "object") {
       const frame = message[1];
+      // Each command once: one posted twice would be answered, and done,
+      // twice (two sign-ins, the second undoing the first).
+      if (message[0] === 1 && frame.nonce != null) {
+        if (seen.has(frame.nonce)) return;
+        seen.add(frame.nonce);
+        if (seen.size > 512) seen.delete(seen.values().next().value);
+      }
+      // The page's console lines: answered here, its errors also go to
+      // BACKCORD's log.
+      if (message[0] === 1 && frame.cmd === "CAPTURE_LOG") {
+        queueMicrotask(() => own([1, { cmd: frame.cmd, data: null, evt: null, nonce: frame.nonce }], origin));
+        if (!frame.args || frame.args.level !== "error") return;
+        try { toHost(JSON.stringify([1, { cmd: "CAPTURE_LOG", args: frame.args, nonce: null }])); } catch (_) {}
+        return;
+      }
       if (message[0] === 1 && Object.prototype.hasOwnProperty.call(local, frame.cmd)) {
         const data = local[frame.cmd](frame.args);
         queueMicrotask(() => own([1, { cmd: frame.cmd, data, evt: null, nonce: frame.nonce }], origin));
@@ -287,15 +353,24 @@ pub struct Bridge {
     launch: Launch,
     frame: String,
     subscribed: Mutex<HashSet<String>>,
+    /// When it opened, in Unix milliseconds: since when it's played.
+    started: u64,
 }
 
 impl Bridge {
     pub fn new(launch: Launch) -> Arc<Self> {
-        Arc::new(Self {
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as u64);
+        let bridge = Arc::new(Self {
             launch,
             frame: uuid::Uuid::new_v4().to_string(),
             subscribed: Mutex::default(),
-        })
+            started,
+        });
+        // Played from the moment it opens, as in Discord's client.
+        backcord_discord::own_activity::set_embedded(Some(bridge.playing()));
+        bridge
     }
 
     /// Its page's address, as Discord's client frames it.
@@ -318,6 +393,16 @@ impl Bridge {
             url.push_str(guild);
         }
         url
+    }
+
+    /// What the account shows it plays while the Activity is open.
+    fn playing(&self) -> Value {
+        json!({
+            "type": 0,
+            "name": self.launch.name,
+            "application_id": self.launch.application,
+            "timestamps": {"start": self.started},
+        })
     }
 
     /// The page's own origin: where it may go in the web view.
@@ -398,7 +483,15 @@ impl Bridge {
             }
             1 => self.command(payload, deliver, open),
             // The page asks to close.
-            2 => deliver(None),
+            2 => {
+                tracing::info!(
+                    application = %self.launch.application,
+                    code = %payload["code"],
+                    message = %payload["message"],
+                    "an Activity asked to close"
+                );
+                deliver(None);
+            }
             _ => {}
         }
     }
@@ -429,13 +522,28 @@ impl Bridge {
             json!([1, {"cmd": "DISPATCH", "evt": evt, "nonce": null, "data": data}]).to_string()
         };
         let launch = &self.launch;
+        // The page's console errors, which SCRIPT already answered.
+        if cmd == "CAPTURE_LOG" && payload["nonce"].is_null() {
+            let line: String = args["message"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(400)
+                .collect();
+            tracing::info!(application = %launch.application, %line, "an Activity's console");
+            return;
+        }
+        tracing::info!(application = %launch.application, command = %cmd, "an Activity asked");
         let answer = match cmd.as_str() {
             "AUTHORIZE" => {
                 let deliver = deliver.clone();
                 let bridge = self.clone();
                 std::thread::spawn(move || {
                     let answer = match bridge.authorize(&args) {
-                        Ok(code) => ok(json!({"code": code})),
+                        Ok(code) => {
+                            tracing::info!("an Activity was authorized");
+                            ok(json!({"code": code}))
+                        }
                         Err(error) => {
                             tracing::warn!(%error, "an Activity could not be authorized");
                             fail(5000, &error)
@@ -449,18 +557,31 @@ impl Bridge {
                 let deliver = deliver.clone();
                 std::thread::spawn(move || {
                     let token = args["access_token"].as_str().unwrap_or_default().to_owned();
-                    let answer = api()
-                        .and_then(|api| {
+                    let check = || {
+                        api().and_then(|api| {
                             block_on(api.activity_token_owner(&token))?
                                 .map_err(|error| error.to_string())
                         })
-                        .map(|mut owner| {
-                            owner["access_token"] = json!(token);
-                            owner
-                        });
+                    };
+                    // A token just made may not be known everywhere yet: once
+                    // more, a moment after.
+                    let answer = check().or_else(|_| {
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                        check()
+                    });
+                    let answer = answer.map(|mut owner| {
+                        owner["access_token"] = json!(token);
+                        owner
+                    });
                     deliver(Some(match answer {
-                        Ok(owner) => ok(owner),
-                        Err(error) => fail(4009, &error),
+                        Ok(owner) => {
+                            tracing::info!("an Activity's sign-in was checked");
+                            ok(owner)
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "an Activity's sign-in didn't check out");
+                            fail(4009, &error)
+                        }
                     }));
                 });
                 return;
@@ -532,12 +653,29 @@ impl Bridge {
                 ok(json!({"evt": evt}))
             }
             "SET_ACTIVITY" => {
-                let mut activity = args["activity"].clone();
-                if activity.is_object() {
-                    activity["name"] = json!(launch.name);
-                    activity["application_id"] = json!(launch.application);
+                // As Discord's client takes it: a game played (type 0 unless
+                // it says), under the Activity's name, shown on the profile
+                // as Rich Presence is; its pictures' keys mean nothing here.
+                let given = &args["activity"];
+                if given.is_null() {
+                    backcord_discord::own_activity::set_embedded(Some(self.playing()));
+                    ok(Value::Null)
+                } else {
+                    let mut activity = self.playing();
+                    for key in ["details", "state", "timestamps", "party"] {
+                        if !given[key].is_null() {
+                            activity[key] = given[key].clone();
+                        }
+                    }
+                    if let Some(kind) = given["type"]
+                        .as_u64()
+                        .filter(|kind| matches!(kind, 0 | 2 | 3 | 5))
+                    {
+                        activity["type"] = json!(kind);
+                    }
+                    backcord_discord::own_activity::set_embedded(Some(activity.clone()));
+                    ok(activity)
                 }
-                ok(activity)
             }
             "ENCOURAGE_HW_ACCELERATION" => ok(json!({"enabled": true})),
             "CAPTURE_LOG" | "SET_ORIENTATION_LOCK_STATE" => ok(Value::Null),
@@ -571,12 +709,29 @@ impl Bridge {
                     None => fail(4010, "Invalid user"),
                 }
             }
+            // What it sells and what this account owns of it: nothing bought
+            // here; an Activity takes empty lists and plays on.
+            "GET_SKUS_EMBEDDED" | "GET_SKUS" => ok(json!({"skus": []})),
+            "GET_ENTITLEMENTS_EMBEDDED" | "GET_ENTITLEMENTS" => ok(json!({"entitlements": []})),
+            "GET_RELATIONSHIPS" => ok(json!({"relationships": []})),
+            "GET_QUEST_ENROLLMENT_STATUS" => ok(json!({"enrolled": false})),
+            "OPEN_INVITE_DIALOG" | "OPEN_SHARE_MOMENT_DIALOG" | "QUEST_START_TIMER" => {
+                ok(Value::Null)
+            }
+            "SHARE_LINK" => {
+                ok(json!({"success": false, "didCopyLink": false, "didSendMessage": false}))
+            }
+            "SET_USER_VOICE_SETTINGS" | "SET_USER_VOICE_SETTINGS_2" => ok(args),
+            "START_PURCHASE" | "INITIATE_IMAGE_UPLOAD" => fail(4000, "Not available in BACKCORD"),
             "GET_CONTEXT" => ok(json!({
                 "surface": {"type": 1, "channel_id": launch.channel, "guild_id": launch.guild},
                 "launch": {},
                 "platform": "desktop",
             })),
-            _ => fail(4002, "Invalid command"),
+            other => {
+                tracing::info!(application = %launch.application, command = other, "an Activity asked for a command BACKCORD doesn't know");
+                fail(4002, "Invalid command")
+            }
         };
         deliver(Some(answer));
     }
@@ -603,14 +758,46 @@ impl Bridge {
             "channel_type": if self.launch.guild.is_some() { 2 } else { 1 },
         });
         let api = api()?;
-        let answer = block_on(api.authorize_activity(
-            &self.launch.application,
-            &scopes,
-            args["state"].as_str(),
-            challenge,
-            &context,
-        ))?
-        .map_err(|error| error.to_string())?;
+        // Installed for the account first, which needs no server; then in
+        // the call's server; then without `applications.commands`, which
+        // only that installing needs and an Activity plays without.
+        let mut tries = vec![(scopes.clone(), json!({"integration_type": 1}))];
+        if let Some(guild) = &self.launch.guild {
+            tries.push((
+                scopes.clone(),
+                json!({"integration_type": 0, "guild_id": guild, "permissions": "0"}),
+            ));
+        }
+        let fewer = scopes
+            .split(' ')
+            .filter(|scope| *scope != "applications.commands")
+            .collect::<Vec<_>>()
+            .join(" ");
+        if fewer != scopes {
+            tries.push((fewer, json!({})));
+        }
+        let mut last = String::from("Discord gave no code.");
+        let mut answer = None;
+        for (scopes, install) in tries {
+            match block_on(api.authorize_activity(
+                &self.launch.application,
+                &scopes,
+                args["state"].as_str(),
+                challenge,
+                &context,
+                &install,
+            ))? {
+                Ok(given) => {
+                    answer = Some(given);
+                    break;
+                }
+                Err(error) => {
+                    tracing::debug!(%error, %install, "an Activity's authorizing was refused; trying another way");
+                    last = error.to_string();
+                }
+            }
+        }
+        let answer = answer.ok_or(last)?;
         answer["location"]
             .as_str()
             .or_else(|| answer["url"].as_str())
@@ -622,6 +809,7 @@ impl Bridge {
 impl Drop for Bridge {
     /// Its window closed: this account leaves the Activity.
     fn drop(&mut self) {
+        backcord_discord::own_activity::set_embedded(None);
         let launch = std::mem::take(&mut self.launch);
         let Some(location) = location_of(&launch.instance).map(str::to_owned) else {
             return;

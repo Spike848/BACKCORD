@@ -297,6 +297,7 @@ unsafe extern "system" fn procedure(
             0
         }
         WM_CLOSE | GO => {
+            tracing::info!(target: LOG, asked = message == GO, "an Activity's window closes");
             let ours =
                 OPEN.with_borrow(|open| open.as_ref().is_some_and(|open| open.window.0 == window));
             if ours {
