@@ -92,6 +92,7 @@ pub mod security;
 pub use backcord_discord::platforms;
 #[cfg(feature = "discord")]
 pub mod activity_host;
+pub mod local_media;
 pub mod narrator;
 #[cfg(feature = "discord")]
 pub mod pitch;

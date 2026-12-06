@@ -1,6 +1,7 @@
 //! The Dynamic Island: a pill at the top of the window, off unless
 //! Appearance turns it on. It shows while this account is in a call, or
-//! while a Spotify linked to its Discord plays something (paused too), and
+//! while Spotify plays something (paused too): the one linked to its
+//! Discord, else the one on this PC, as Windows' media controls tell, and
 //! nothing otherwise. Its tabs, which a
 //! click on its dots or the mouse wheel over it moves between: Spotify's
 //! player (the cover, the song and its artists, like, back, play or pause,
@@ -69,6 +70,8 @@ pub enum Event {
     /// The wheel over it, in lines.
     Scroll(f32),
     Spotify(SpotifyControl),
+    /// A second passed: what the local Spotify plays may have changed.
+    Tick,
 }
 
 /// How it looks, as Appearance sets it.
@@ -129,13 +132,44 @@ impl Look {
 pub fn tabs(app: &App) -> Vec<Tab> {
     let state = app.client.state();
     let mut tabs = Vec::new();
-    if state.spotify_linked && state.spotify.is_some() {
+    if linked_playing(app) || backcord_core::local_media::now().is_some() {
         tabs.push(Tab::Player);
     }
     if state.voice.active() && state.voice.room.is_some() {
         tabs.extend([Tab::Controls, Tab::Status]);
     }
     tabs
+}
+
+/// Whether the Spotify linked to Discord plays something.
+fn linked_playing(app: &App) -> bool {
+    let state = app.client.state();
+    state.spotify_linked && state.spotify.is_some()
+}
+
+/// The local Spotify's cover as a picture, 64 pixels square as the linked
+/// one's, made once for each cover.
+fn cover_handle(bytes: &std::sync::Arc<Vec<u8>>) -> Option<iced::widget::image::Handle> {
+    thread_local! {
+        static KEPT: std::cell::RefCell<Option<(usize, iced::widget::image::Handle)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    let key = std::sync::Arc::as_ptr(bytes) as usize;
+    KEPT.with_borrow_mut(|kept| {
+        if let Some((known, handle)) = kept.as_ref()
+            && *known == key
+        {
+            return Some(handle.clone());
+        }
+        let picture = backcord_core::chat::decode_picture(bytes, 64, 64)?;
+        let handle = iced::widget::image::Handle::from_rgba(
+            picture.width,
+            picture.height,
+            picture.rgba.to_vec(),
+        );
+        *kept = Some((key, handle.clone()));
+        Some(handle)
+    })
 }
 
 /// Whether it shows: turned on, and a tab to show, a call's without a
@@ -177,10 +211,24 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             Task::none()
         }
+        // The linked Spotify's through Discord; else the one on this PC,
+        // through Windows' media controls.
+        Event::Spotify(control) if !linked_playing(app) => {
+            use backcord_core::local_media::{Control, control as send};
+            match control {
+                SpotifyControl::Play => send(Control::Play),
+                SpotifyControl::Pause => send(Control::Pause),
+                SpotifyControl::Next => send(Control::Next),
+                SpotifyControl::Previous => send(Control::Previous),
+                SpotifyControl::Like(_) => {}
+            }
+            Task::none()
+        }
         Event::Spotify(control) => {
             app.client.dispatch(Action::Spotify(control));
             app.sync()
         }
+        Event::Tick => Task::none(),
     }
 }
 
@@ -284,13 +332,38 @@ fn spotify(control: SpotifyControl) -> Message {
 /// Spotify's player: the cover, the song and its artists, like, back,
 /// play or pause, on.
 fn player<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Message>> {
-    let now = ctx.state.spotify.as_ref()?;
-    let ink = look.ink;
-    let cover: Element<'a, Message> = match now
-        .cover
-        .as_deref()
-        .and_then(|url| ctx.picture(url, 64, 64, true))
+    // The linked Spotify's, else the one playing on this PC.
+    let local;
+    let (now, handle) = match ctx
+        .state
+        .spotify
+        .as_ref()
+        .filter(|_| ctx.state.spotify_linked)
     {
+        Some(now) => (
+            std::borrow::Cow::Borrowed(now),
+            now.cover
+                .as_deref()
+                .and_then(|url| ctx.picture(url, 64, 64, true)),
+        ),
+        None => {
+            local = backcord_core::local_media::now()?;
+            let handle = local.cover.as_ref().and_then(cover_handle);
+            (
+                std::borrow::Cow::Owned(backcord_core::chat::NowPlaying {
+                    title: local.title.clone(),
+                    artists: local.artists.clone(),
+                    cover: None,
+                    playing: local.playing,
+                    likeable: false,
+                    liked: None,
+                }),
+                handle,
+            )
+        }
+    };
+    let ink = look.ink;
+    let cover: Element<'a, Message> = match handle {
         Some(handle) => Pic::square(handle, COVER).radius(6.0).into(),
         None => container(ctx.look.glyph(Icon::Music, 16, ink))
             .center(COVER)
@@ -302,11 +375,11 @@ fn player<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Messag
             .into(),
     };
     let words = column![
-        backcord_iced_kit::elide::elide(now.title.as_str())
+        backcord_iced_kit::elide::elide(now.title.clone())
             .size(14)
             .font(BOLD)
             .color(ink),
-        backcord_iced_kit::elide::elide(now.artists.as_str())
+        backcord_iced_kit::elide::elide(now.artists.clone())
             .size(12)
             .font(MEDIUM)
             .color(Color { a: 0.6, ..ink }),

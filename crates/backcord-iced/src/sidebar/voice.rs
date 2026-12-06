@@ -88,10 +88,18 @@ impl<'a> super::View<'a> {
             1.0
         };
         let speaking = live.is_some_and(crate::call::speaking);
-        let ink = if speaking {
-            theme.text
-        } else if live.is_some_and(|live| !live.connected) {
+        // Role Colors Everywhere: their highest coloured role's, unless
+        // they've lost their connection.
+        let role = person
+            .color
+            .filter(|_| backcord_core::extras::role_colors_everywhere())
+            .map(role_ink);
+        let ink = if live.is_some_and(|live| !live.connected) {
             theme.muted
+        } else if let Some(role) = role {
+            role
+        } else if speaking {
+            theme.text
         } else {
             theme.secondary
         };
@@ -328,4 +336,9 @@ pub(crate) fn person_marks(
         person.server_deafened,
     )
     .map(move |(icon, server, label)| (icon, if server { danger } else { grey }, label))
+}
+
+/// A role's colour, `0xRRGGBB`, as a name is drawn in it.
+pub(crate) fn role_ink(color: u32) -> iced::Color {
+    iced::Color::from_rgb8((color >> 16) as u8, (color >> 8) as u8, color as u8)
 }

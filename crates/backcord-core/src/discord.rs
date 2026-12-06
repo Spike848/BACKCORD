@@ -536,6 +536,7 @@ fn voice_person(member: &backcord_discord::service::VoiceMember) -> VoicePerson 
         style: member
             .style
             .map(|style| std::sync::Arc::new(chat::NameStyle::from(style))),
+        color: member.color,
     }
 }
 
@@ -2937,6 +2938,7 @@ mod tests {
             server_deafened: false,
             suppressed: false,
             requested_to_speak: None,
+            color: None,
         };
         let first = Snapshot {
             servers: vec![server("10", "11", "12"), server("20", "21", "22")],
@@ -3113,6 +3115,7 @@ mod tests {
                 style: None,
                 suppressed: false,
                 requested_to_speak: None,
+                color: None,
             }],
         );
         assert!(kept.update_into(&call, false, &mut rooms, &mut servers));
@@ -3211,6 +3214,7 @@ mod tests {
             style: None,
             suppressed: false,
             requested_to_speak: None,
+            color: None,
         };
         let snapshot = Snapshot {
             servers: vec![MarkedServer::marked(
@@ -3299,6 +3303,7 @@ mod tests {
                     server_deafened: false,
                     suppressed: false,
                     requested_to_speak: None,
+                    color: None,
                 }],
             )]
             .into(),

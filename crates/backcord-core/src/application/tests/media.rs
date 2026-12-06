@@ -480,6 +480,7 @@ fn asks_once_for_the_pictures_on_screen() {
                 server_deafened: false,
                 suppressed: false,
                 requested_to_speak: None,
+                color: None,
             }],
         )]
         .into(),

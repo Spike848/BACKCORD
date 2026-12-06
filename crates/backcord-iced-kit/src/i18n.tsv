@@ -6882,7 +6882,6 @@ Wear any avatar decoration from the Shop for free, seen only by you in BACKCORD:
 Wear Locally	Indossa solo per me
 Remove Local Decoration	Togli decorazione locale
 Role Colors Everywhere	Colori dei ruoli ovunque
-Mentions of people in messages take the colour of their highest role, as their names do. Applies to messages shown from now on.	Le menzioni delle persone nei messaggi prendono il colore del loro ruolo più alto, come i loro nomi. Vale per i messaggi mostrati da ora in poi.
 PORTABLE MODE	MODALITÀ PORTATILE
 Make Portable	Rendi portatile
 BACKCORD is portable: its data is in the BACKCORD-data folder beside the program, so it runs from a USB stick. Delete that folder to go back to AppData.	BACKCORD è portatile: i dati sono nella cartella BACKCORD-data accanto al programma, così funziona da chiavetta USB. Elimina quella cartella per tornare ad AppData.
@@ -6939,3 +6938,4 @@ Going on — choose to join	In corso — scegli per unirti
 Not connected to Discord yet.	Non ancora connesso a Discord.
 Search Activities	Cerca attività
 No Activities match "{}"	Nessuna attività corrisponde a "{}"
+Mentions of people in messages, and names in voice channels and on call tiles, take the colour of their highest role, as their names in chat do.	Le menzioni nei messaggi e i nomi nei canali vocali e nei riquadri della chiamata prendono il colore del ruolo più alto, come i nomi in chat.

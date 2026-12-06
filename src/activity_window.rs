@@ -36,6 +36,11 @@ use wry::{
 
 /// The log's name for these.
 const LOG: &str = "backcord::activity";
+/// WebView2's switches: wry's own, then the GPU's and no throttling.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --enable-gpu-rasterization --enable-zero-copy \
+    --disable-background-timer-throttling --disable-renderer-backgrounding \
+    --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required";
 /// Answers are waiting for the page.
 const ANSWERS: u32 = WM_APP + 0x4143;
 /// The window goes, outside what asked.
@@ -111,6 +116,9 @@ pub fn open(_owner: &dyn backcord_iced::Window, page: ActivityPage) -> bool {
         .with_initialization_script(page.script)
         .with_ipc_handler(move |request| heard(request.body().as_str(), reply.clone()))
         .with_autoplay(true)
+        // As Discord's own Chromium runs Activities: drawn on the GPU, and
+        // never slowed while the window is behind another or unfocused.
+        .with_additional_browser_args(BROWSER_ARGS)
         .with_background_color((0, 0, 0, 255))
         .with_bounds(Rect {
             position: PhysicalPosition::new(0, 0).into(),
@@ -260,18 +268,24 @@ unsafe extern "system" fn procedure(
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner()),
                 );
+                // All of them in one script, one trip to the page.
+                let mut script =
+                    String::from("(() => { const b = window.__backcord; if (!b) return; ");
+                let mut any = false;
                 for answer in answers {
                     match answer {
                         Some(answer) => {
-                            let script = format!(
-                                "window.__backcord && window.__backcord.deliver({answer});"
-                            );
-                            if let Err(error) = open.view.evaluate_script(&script) {
-                                tracing::debug!(target: LOG, %error, "an answer didn't reach the Activity");
-                            }
+                            script.push_str("b.deliver(");
+                            script.push_str(&answer);
+                            script.push_str("); ");
+                            any = true;
                         }
                         None => closing = true,
                     }
+                }
+                script.push_str("})();");
+                if any && let Err(error) = open.view.evaluate_script(&script) {
+                    tracing::debug!(target: LOG, %error, "answers didn't reach the Activity");
                 }
             });
             if closing {

@@ -647,6 +647,19 @@ pub fn chip<'a, M: Clone + 'a>(
     live: bool,
     note: Option<&'a str>,
 ) -> Element<'a, M> {
+    tinted_chip(look, marks, name, font, live, note, None)
+}
+
+/// [`chip`] with the name in `ink` (a role's colour), white without.
+pub fn tinted_chip<'a, M: Clone + 'a>(
+    look: Look<'a>,
+    marks: Vec<(Icon, Color, Option<&'a str>)>,
+    name: impl Into<std::borrow::Cow<'a, str>>,
+    font: iced::Font,
+    live: bool,
+    note: Option<&'a str>,
+    ink: Option<Color>,
+) -> Element<'a, M> {
     let theme = look.theme;
     let mut face = row![]
         .spacing(6)
@@ -672,7 +685,7 @@ pub fn chip<'a, M: Clone + 'a>(
         crate::elide::elide(name)
             .size(14)
             .font(font)
-            .color(Color::WHITE)
+            .color(ink.unwrap_or(Color::WHITE))
             .reserve(reserve),
     );
     if live {

@@ -120,6 +120,7 @@ pub fn member_server(alice: &[&str]) -> Application {
                     style: None,
                     suppressed: false,
                     requested_to_speak: None,
+                    color: None,
                 },
                 backcord_discord::service::VoiceMember {
                     user_id: "1".into(),
@@ -136,6 +137,7 @@ pub fn member_server(alice: &[&str]) -> Application {
                     style: None,
                     suppressed: false,
                     requested_to_speak: None,
+                    color: None,
                 },
             ],
         )]

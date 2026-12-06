@@ -370,6 +370,7 @@ impl Tracker {
         unreads: Unreads,
     ) -> Self {
         crate::local_look::set_me(&me);
+        crate::plugin_feed::set_me(&me);
         crate::activity::set_gateway_session(ready["session_id"].as_str());
         let mut tracker = Self {
             me,
@@ -1431,6 +1432,7 @@ impl Tracker {
     /// An Activity started, changed who is in it, or ended, as an embedded
     /// activity instance says; one with nobody in it has ended.
     fn activity_instance(&mut self, data: &Value) -> bool {
+        activity::note_instance(data);
         let Some((channel, found)) = activity::voice_activity(data) else {
             return false;
         };
@@ -2263,6 +2265,7 @@ impl Tracker {
                 elsewhere: false,
                 tag: names.server_tag(user).cloned(),
                 style: names.style(None, user),
+                color: None,
             })
             .collect();
         let preview = private
@@ -2435,6 +2438,11 @@ impl Tracker {
                     elsewhere: *user == self.me && self.elsewhere(entry),
                     tag: names.server_tag(user).cloned(),
                     style: names.style(server(guild), user),
+                    color: self
+                        .servers
+                        .iter()
+                        .find(|server| server.id == *guild)
+                        .and_then(|server| server.color(names.roles(guild, user))),
                 });
         }
         for members in voice.values_mut() {

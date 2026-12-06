@@ -512,6 +512,79 @@ impl VoiceActivity {
     }
 }
 
+/// An Activity's instance as Discord last told of it, for knowing at once
+/// the one this account just started: its ids, who is in it and with which
+/// gateway sessions, and when it was heard.
+#[derive(Clone, Debug)]
+pub struct Instance {
+    pub instance: String,
+    pub id: String,
+    pub users: Vec<String>,
+    pub sessions: Vec<String>,
+    pub heard: std::time::Instant,
+}
+
+/// The instances heard, by channel and application.
+static INSTANCES: LazyLock<Mutex<HashMap<(String, String), Instance>>> =
+    LazyLock::new(Default::default);
+
+/// Keeps an instance from `activity_instances` or EMBEDDED_ACTIVITY_UPDATE_V2;
+/// one with nobody left goes.
+pub(crate) fn note_instance(data: &Value) {
+    let (Some(channel), Some(application)) = (
+        data["location"]["channel_id"].as_str(),
+        data["application_id"].as_str(),
+    ) else {
+        return;
+    };
+    let Some(instance) = data["composite_instance_id"]
+        .as_str()
+        .or_else(|| data["instance_id"].as_str())
+    else {
+        return;
+    };
+    let participants = data["participants"].as_array().cloned().unwrap_or_default();
+    let key = (channel.to_owned(), application.to_owned());
+    let mut instances = INSTANCES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if participants.is_empty() {
+        instances.remove(&key);
+        return;
+    }
+    instances.insert(
+        key,
+        Instance {
+            instance: instance.to_owned(),
+            id: data["instance_id"].as_str().unwrap_or_default().to_owned(),
+            users: participants
+                .iter()
+                .filter_map(|p| p["user_id"].as_str().map(str::to_owned))
+                .collect(),
+            sessions: participants
+                .iter()
+                .filter_map(|p| p["session_id"].as_str().map(str::to_owned))
+                .collect(),
+            heard: std::time::Instant::now(),
+        },
+    );
+}
+
+/// The instance of `application` in `channel` this account is in (by its
+/// gateway session), or else one heard since `since`, as launching it
+/// joins that one.
+pub fn launched(channel: &str, application: &str, since: std::time::Instant) -> Option<Instance> {
+    let session = gateway_session();
+    let instances = INSTANCES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let found = instances.get(&(channel.to_owned(), application.to_owned()))?;
+    let mine = session
+        .as_ref()
+        .is_some_and(|session| found.sessions.iter().any(|s| s == session));
+    (mine || (found.sessions.is_empty() && found.heard >= since)).then(|| found.clone())
+}
+
 /// This account's gateway session, as READY named it: what starting an
 /// Activity and leaving it go with.
 static GATEWAY_SESSION: Mutex<Option<String>> = Mutex::new(None);

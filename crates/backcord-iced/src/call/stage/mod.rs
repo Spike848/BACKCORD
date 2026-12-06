@@ -883,13 +883,14 @@ fn stage_tile(
                 base
             } else {
                 let (name, font) = tile_name(app, person);
-                base.chip(tile::chip(
+                base.chip(tile::tinted_chip(
                     app.look(),
                     vec![(Icon::ScreenShare, tile::MARK, None)],
                     name,
                     font,
                     true,
                     None,
+                    tile_color(app, person),
                 ))
             }
         }
@@ -1008,13 +1009,14 @@ fn stage_tile(
                 // they're playing in a pill of its own, as Phoenix's.
                 let (name, font) = tile_name(app, person);
                 // Its marks in Neon icons and text's glow.
-                let chip = tile::chip(
+                let chip = tile::tinted_chip(
                     crate::pictures::neon_look(app),
                     marks,
                     name,
                     font,
                     live,
                     note,
+                    tile_color(app, person),
                 );
                 tile = tile.chip(match playing(app, person) {
                     Some(game) => row![chip, game]
@@ -1235,6 +1237,25 @@ fn tile_name<'a>(
             std::borrow::Cow::Owned(format!("{name} {}", backcord_iced_kit::i18n::tr("(Guest)")));
     }
     (name, crate::fonts::style_font(styled, 500))
+}
+
+/// Role Colors Everywhere: someone's name on their tile in their highest
+/// coloured role's colour.
+fn tile_color(app: &App, person: &voice::Participant) -> Option<Color> {
+    if !backcord_core::extras::role_colors_everywhere() {
+        return None;
+    }
+    let state = app.client.state();
+    let room = state.voice.room.as_deref()?;
+    state
+        .rooms
+        .iter()
+        .find(|listed| listed.id == room)?
+        .people
+        .iter()
+        .find(|listed| listed.id == person.id || listed.id == person.person)?
+        .color
+        .map(crate::sidebar::voice::role_ink)
 }
 
 /// The marks before someone's name on their tile: muted and deafened as

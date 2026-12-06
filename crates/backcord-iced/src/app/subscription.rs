@@ -83,6 +83,15 @@ impl App {
                     .map(|_| Message::Updates(crate::updates::Event::Due)),
             );
         }
+        // The Dynamic Island follows the Spotify on this PC while it's on.
+        let island = self.layout.prefs.island == Some(true);
+        backcord_core::local_media::watch(island);
+        if island {
+            subscriptions.push(
+                iced::time::every(Duration::from_secs(1))
+                    .map(|_| Message::Island(crate::island::Event::Tick)),
+            );
+        }
         // Custom plug-ins' notifications, while one runs.
         if backcord_core::plugins::running() {
             subscriptions.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Plugins));

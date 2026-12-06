@@ -15,7 +15,7 @@
 
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use backcord_discord::api::Api;
@@ -34,9 +34,25 @@ pub const SCRIPT: &str = r#"(() => {
   Object.defineProperty(window, "__backcord", {
     value: Object.freeze({ deliver: (message) => own(message, window.location.origin) }),
   });
+  // Answered here, without a trip to BACKCORD: what the SDK asks often
+  // (a line for each of the page's console lines) and needs nothing for.
+  const local = {
+    CAPTURE_LOG: () => null,
+    ENCOURAGE_HW_ACCELERATION: () => ({ enabled: true }),
+    GET_PLATFORM_BEHAVIORS: () => ({}),
+    SET_ORIENTATION_LOCK_STATE: () => null,
+    SET_CONFIG: (args) => args,
+  };
+  const origin = window.location.origin;
   window.postMessage = function (message, target, transfer) {
     if (Array.isArray(message) && message.length === 2 && typeof message[0] === "number"
         && message[1] !== null && typeof message[1] === "object") {
+      const frame = message[1];
+      if (message[0] === 1 && Object.prototype.hasOwnProperty.call(local, frame.cmd)) {
+        const data = local[frame.cmd](frame.args);
+        queueMicrotask(() => own([1, { cmd: frame.cmd, data, evt: null, nonce: frame.nonce }], origin));
+        return;
+      }
       try { toHost(JSON.stringify(message)); } catch (_) {}
       return;
     }
@@ -91,30 +107,66 @@ pub struct Launch {
 /// What a page is answered with: a message to post to it, or None to close.
 pub type Deliver = Arc<dyn Fn(Option<String>) + Send + Sync>;
 
-fn api() -> Result<Api, String> {
-    let token = backcord_discord::token::load().map_err(|error| error.to_string())?;
-    Api::new(token).map_err(|error| error.to_string())
-}
-
-/// Runs `work` on a runtime of its own, off the caller's thread.
-fn block_on<T>(work: impl std::future::Future<Output = T>) -> Result<T, String> {
-    tokio::runtime::Builder::new_current_thread()
+/// The runtime Activities' requests go on, kept for the run: its
+/// connection to Discord stays open between them, as a browser's does.
+static RUNTIME: LazyLock<Option<tokio::runtime::Runtime>> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("backcord-activities")
         .enable_all()
         .build()
-        .map(|runtime| runtime.block_on(work))
-        .map_err(|error| error.to_string())
+        .ok()
+});
+
+/// The API they ask with, made again only when the login changes.
+static API: Mutex<Option<(String, Arc<Api>)>> = Mutex::new(None);
+
+fn api() -> Result<Arc<Api>, String> {
+    let token = backcord_discord::token::load().map_err(|error| error.to_string())?;
+    let mut kept = API.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((known, api)) = kept.as_ref()
+        && *known == token
+    {
+        return Ok(api.clone());
+    }
+    let api = Arc::new(Api::new(token.clone()).map_err(|error| error.to_string())?);
+    *kept = Some((token, api.clone()));
+    Ok(api)
+}
+
+fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
+    RUNTIME
+        .as_ref()
+        .ok_or_else(|| "could not start the Activities' runtime".to_owned())
+}
+
+/// Runs `work` on the Activities' runtime, from a thread outside any.
+fn block_on<T>(work: impl std::future::Future<Output = T>) -> Result<T, String> {
+    Ok(runtime()?.block_on(work))
+}
+
+/// Runs `work` on the Activities' runtime, from any async code.
+async fn on_runtime<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    runtime()?
+        .spawn(work)
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// The Activities Discord offers in `guild` (or a DM's call), as its shelf
 /// lists them, in its order.
 pub async fn shelf(guild: Option<String>) -> Result<Vec<Listed>, String> {
-    tokio::task::spawn_blocking(move || {
+    on_runtime(async move {
         let api = api()?;
-        let shelf = block_on(api.activity_shelf(guild.as_deref()))?.map_err(|e| e.to_string())?;
+        let shelf = api
+            .activity_shelf(guild.as_deref())
+            .await
+            .map_err(|error| error.to_string())?;
         Ok(listed(&shelf))
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 /// The shelf's Activities, each with its application's name and icon,
@@ -174,15 +226,15 @@ pub fn listed(shelf: &Value) -> Vec<Listed> {
 /// Starts `application`'s Activity in the voice `channel`, or joins the one
 /// going on there.
 pub async fn launch(channel: String, application: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
+    on_runtime(async move {
         let session = backcord_discord::activity::gateway_session()
             .ok_or_else(|| "Not connected to Discord yet.".to_owned())?;
         let api = api()?;
-        block_on(api.launch_activity(&channel, &application, &session))?
+        api.launch_activity(&channel, &application, &session)
+            .await
             .map_err(|error| error.to_string())
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 /// The location in a `composite_instance_id`: `gc-{guild}-{channel}` or

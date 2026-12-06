@@ -690,6 +690,7 @@ fn a_voice_channel_made_or_deleted_shows_or_goes_with_the_next_snapshot() {
             elsewhere: false,
             tag: None,
             style: None,
+            color: None,
         }],
     );
     Arc::make_mut(&mut snapshot.voice_status).insert("15".into(), Arc::from("Chilling"));

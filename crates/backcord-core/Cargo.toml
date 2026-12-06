@@ -118,6 +118,12 @@ libpulse-simple-binding = { version = "2", default-features = false }
 # BACKCORD's own sound goes through WASAPI. sysinfo already builds this
 # version of the crate for Windows.
 windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media",
+    "Media_Control",
+    "Storage",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Media_Audio",
@@ -138,6 +144,8 @@ windows = { version = "0.62", features = [
 ] }
 # What `#[implement]` expands to names it.
 windows-core = "0.62"
+# Waiting on Windows' media controls' answers (`IAsyncOperation::join`).
+windows-future = "0.3"
 
 [dev-dependencies]
 # Animated PNGs to read frame timings from, the version the image crate uses.

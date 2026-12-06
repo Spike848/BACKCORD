@@ -610,6 +610,9 @@ pub struct VoicePerson {
     pub tag: Option<ServerTag>,
     /// The display name style they draw their name with, on Discord.
     pub style: Option<Arc<NameStyle>>,
+    /// Their name's colour on the server, their highest coloured role's,
+    /// which Role Colors Everywhere shows.
+    pub color: Option<u32>,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Hash)]

@@ -97,6 +97,9 @@ pub struct VoiceMember {
     pub tag: Option<crate::message::Tag>,
     /// The display name style they draw their name with, if they have one.
     pub style: Option<crate::collectibles::Style>,
+    /// Their name's colour on the server, their highest coloured role's,
+    /// once their roles are known.
+    pub color: Option<u32>,
 }
 
 /// The linked account, as Discord shows it outside any server.

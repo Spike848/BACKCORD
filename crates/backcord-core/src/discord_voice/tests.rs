@@ -38,6 +38,7 @@ fn the_audience_and_the_invited_are_silenced() {
         elsewhere: false,
         tag: None,
         style: None,
+        color: None,
     };
     let mut snapshot = Snapshot::default();
     let silent = |snapshot: &mut Snapshot, me: VoiceMember| {

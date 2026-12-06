@@ -31,32 +31,17 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.8.1
+## Novità della 1.8.2
 
-Un mega aggiornamento: sicurezza, plug-in, chiamate, palchi e Attività di Discord.
+**Attività di Discord più veloci e affidabili**
+- Le Attività si avviano sempre: BACKCORD riconosce la tua sessione invece di indovinare, e aspetta fino a 15 secondi che Discord le prepari.
+- Molto più reattive: connessione a Discord tenuta aperta, elenco delle attività ricordato per server, risposte immediate ai comandi più frequenti, finestra con accelerazione GPU e senza rallentamenti quando non è in primo piano.
 
-**Attività di Discord**
-- Nuovo pulsante **Attività** (joystick) nel dock della chiamata: Putt Party, Watch Together e le altre attività ufficiali, con ricerca. Si avviano o ci si unisce a quelle in corso, e si aprono in una finestra loro.
+**Colori dei ruoli in vocale**
+- Con **Colori dei ruoli ovunque** attivo, i nomi nei canali vocali e sulle schede della chiamata prendono il colore del ruolo più alto, come in chat.
 
-**Palchi e chiamate**
-- I palchi mostrano di nuovo le cam e gli stream degli speaker anche quando sei nel pubblico; titoli, nomi del pubblico e la scheda "Live" non strabordano più.
-- La barra della chiamata a schermo intero ha il **limite di qualità ricevuta** accanto alla soundboard (microfono e cuffie restano nel dock).
-- **Narratore vocale**: dice chi entra ed esce dal canale con la voce **Loquendo Roberto** integrata (velocità 1.5x), legge i nickname senza caratteri strani, si abbassa da solo quando qualcuno parla e tace durante i cambi di canale.
-- Avviso quando qualcuno avvia uno stream, chiamate silenziose, bitrate del microfono (fino a 510 kbit/s) e dello stream (fino a 20 Mbit/s), anteprima dello stream personalizzata, SoundPad, Stream Peek, statistiche del tempo in vocale.
-
-**Plug-in personali**
-- Sistema di plug-in in **Luau**: carica i tuoi plug-in (plugin.toml + main.lua o ZIP) da Impostazioni → Plug-in. Ognuno chiede i suoi permessi; console per gli errori; comandi `/` personalizzati. Guida in `docs/PLUGINS.md`, guida per convertire i plugin Testcord in `docs/CONVERTI-TESTCORD.md`.
-
-**Sicurezza e privacy**
-- Messaggi cifrati (AES-256-GCM) tra utenti BACKCORD, blocco dell'app con password, segnalibri privati, archivi ZIP cifrati, upload cifrati con Anon.li Drop.
-- Rimozione dei metadati dalle immagini e nomi file anonimi, rimozione dei caratteri invisibili, OpSec Autocorrect.
-- Avvisi su file sospetti e link di truffa, Controlla link (redirect, certificato, domini sosia), link mascherati rivelati.
-- **Cancellazione pulita** ora attiva di default: prima di cancellare un tuo messaggio lo modifica in un punto.
-
-**Plug-in inclusi e altro**
-- Immagini originali, ricerca inversa delle immagini, salva tutti gli allegati, anteprima ZIP e PDF, Auto ZIP, divisione dei file grandi, upload esterni (Catbox/Litterbox), riordino degli allegati, anteprima del messaggio, messaggi a tempo, messaggi lunghi come file, citazione come immagine, Picture in Picture per i video, coda di invio, rotazione dello stato, amici che ti stanno scrivendo, colori dei ruoli ovunque, decorazione locale.
-- Modalità portatile (dati accanto al programma), finestre per più account, icona dell'app personalizzata, GPU a basso consumo, riduci animazioni, memoria liberata quando sei via, log dettagliati.
-- Più log per capire i problemi del login con il codice QR.
+**Dynamic Island con Spotify sul PC**
+- La Dynamic Island mostra Spotify anche se non è collegato al tuo account Discord: brano, artista, copertina e play/pausa, avanti e indietro, letti dai controlli multimediali di Windows. Se Spotify è collegato a Discord, ha la precedenza come prima.
 
 ## Cosa fa
 

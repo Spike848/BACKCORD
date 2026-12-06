@@ -22,19 +22,22 @@ use backcord_iced_kit::i18n::{t, tr};
 
 /// The menu's width.
 pub const WIDTH: f32 = 300.0;
-/// How long a started Activity is waited for, as Discord tells of it.
-const WAIT: u32 = 40;
+/// How many looks a started Activity is waited for (15 s), as Discord
+/// tells of it.
+const WAIT: u32 = 150;
 /// The menu's search field.
 pub const SEARCH: &str = "activities-search";
 /// Between looks for it.
-const LOOK: Duration = Duration::from_millis(250);
+const LOOK: Duration = Duration::from_millis(100);
 
 /// What the menu's shelf holds, and an Activity being started.
 #[derive(Debug, Default)]
 pub struct Activities {
     pub shelf: Option<Result<Vec<Listed>, String>>,
-    /// The application started, by id, and its name.
-    pub starting: Option<(String, String)>,
+    /// The server the shelf is for (none for a DM's call).
+    pub shelf_for: Option<Option<String>>,
+    /// The application started, by id, its name, and when.
+    pub starting: Option<(String, String, std::time::Instant)>,
     pub error: Option<String>,
     /// What's typed in its search.
     pub query: String,
@@ -74,11 +77,15 @@ pub fn offered(room: Option<&str>) -> bool {
 pub fn opened(app: &mut App) -> Task<Message> {
     app.call.activities.error = None;
     app.call.activities.query.clear();
-    if matches!(app.call.activities.shelf, Some(Ok(_))) {
+    let guild = channel(app).and_then(|(_, guild)| guild);
+    // Kept for the run, for each server: it opens at once the next time.
+    if matches!(app.call.activities.shelf, Some(Ok(_)))
+        && app.call.activities.shelf_for.as_ref() == Some(&guild)
+    {
         return Task::none();
     }
     app.call.activities.shelf = None;
-    let guild = channel(app).and_then(|(_, guild)| guild);
+    app.call.activities.shelf_for = Some(guild.clone());
     Task::perform(activity_host::shelf(guild), |shelf| {
         call_event(Event::Shelf(shelf))
     })
@@ -98,7 +105,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             };
             let name = listed_name(app, &application);
-            app.call.activities.starting = Some((application.clone(), name));
+            app.call.activities.starting =
+                Some((application.clone(), name, std::time::Instant::now()));
             app.call.activities.error = None;
             Task::batch([
                 app.sync(),
@@ -107,7 +115,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 }),
             ])
         }
-        Event::Launched(Ok(())) => look_again(WAIT),
+        // Discord may have told of it already, as the answer came.
+        Event::Launched(Ok(())) => update(app, Event::Look(WAIT)),
         Event::Launched(Err(error)) => {
             tracing::warn!(%error, "could not start an Activity");
             app.call.activities.starting = None;
@@ -115,10 +124,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
         Event::Look(left) => {
-            let Some((application, name)) = app.call.activities.starting.clone() else {
+            let Some((application, name, since)) = app.call.activities.starting.clone() else {
                 return Task::none();
             };
-            match found(app, &application, &name) {
+            match found(app, &application, &name, since) {
                 Some(launch) => {
                     app.call.activities.starting = None;
                     crate::call::popups::close_popup(app);
@@ -187,36 +196,43 @@ fn user(id: &str, name: &str, avatar: Option<&str>) -> Value {
 }
 
 /// The Activity started, once Discord tells of it in the call's channel
-/// with this account in it.
-fn found(app: &App, application: &str, name: &str) -> Option<Launch> {
+/// with this account's session in it.
+fn found(app: &App, application: &str, name: &str, since: std::time::Instant) -> Option<Launch> {
     let (channel, guild) = channel(app)?;
+    let instance =
+        backcord_core::backcord_discord::activity::launched(&channel, application, since)?;
     let state = app.client.state();
     let voice = &state.voice;
-    let mine = voice.participants.iter().find(|person| person.local)?;
-    let me = mine.person.as_str();
+    let mine = voice.participants.iter().find(|person| person.local);
     let room = state
         .rooms
         .iter()
-        .find(|room| Some(room.id.as_str()) == voice.room.as_deref())?;
-    let activity = room.voice_activities.iter().find(|activity| {
-        &*activity.application == application && activity.users.iter().any(|user| &**user == me)
-    })?;
-    let people = room
-        .people
-        .iter()
+        .find(|room| Some(room.id.as_str()) == voice.room.as_deref());
+    let people: Vec<Value> = room
+        .map(|room| {
+            room.people
+                .iter()
+                .map(|person| user(&person.id, &person.name, person.avatar.as_deref()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let me_id = backcord_core::backcord_discord::plugin_feed::me();
+    let me = room
+        .and_then(|room| room.people.iter().find(|person| person.id == me_id))
         .map(|person| user(&person.id, &person.name, person.avatar.as_deref()))
-        .collect();
+        .or_else(|| mine.map(|mine| user(&me_id, &mine.user, mine.avatar.as_deref())))
+        .unwrap_or_else(|| user(&me_id, "", None));
     Some(Launch {
         application: application.to_owned(),
         name: name.to_owned(),
         channel,
-        channel_name: room.name.clone(),
+        channel_name: room.map(|room| room.name.clone()).unwrap_or_default(),
         guild,
-        instance: activity.instance.to_string(),
-        launch_id: activity.id.to_string(),
-        me: user(me, &mine.user, mine.avatar.as_deref()),
+        instance: instance.instance,
+        launch_id: instance.id,
+        me,
         people,
-        players: activity.users.iter().map(ToString::to_string).collect(),
+        players: instance.users,
         locale: match backcord_iced_kit::i18n::language() {
             backcord_iced_kit::i18n::Language::Italian => "it",
             backcord_iced_kit::i18n::Language::English => "en-US",
@@ -297,7 +313,7 @@ pub fn menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .padding([4, 8]),
         );
     }
-    if let Some((_, name)) = &state.starting {
+    if let Some((_, name, _)) = &state.starting {
         rows = rows.push(
             container(
                 backcord_iced_kit::elide::elide(t(format!("Starting {name}…")))

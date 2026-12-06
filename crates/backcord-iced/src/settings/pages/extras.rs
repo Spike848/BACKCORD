@@ -774,7 +774,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Role Colors Everywhere"),
-                tr("Mentions of people in messages take the colour of their highest role, as their names do. Applies to messages shown from now on."),
+                tr("Mentions of people in messages, and names in voice channels and on call tiles, take the colour of their highest role, as their names in chat do."),
                 role_colors,
                 Pref::RoleColorsEverywhere(!role_colors),
                 None,
