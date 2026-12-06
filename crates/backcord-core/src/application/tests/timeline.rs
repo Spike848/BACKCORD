@@ -209,6 +209,61 @@ fn only_an_answer_only_this_account_sees_is_dismissed() {
 }
 
 #[test]
+fn deleted_messages_go_from_a_room_on_screen_only_when_it_shows_some() {
+    let mut app = connected();
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![message("d:4", false)]),
+    });
+    assert!(!app.state.shows_deleted("dm"));
+    assert!(app.dispatch(Action::DismissDeleted("dm".into())).is_empty());
+    let mut deleted = message("d:5", false);
+    deleted.deleted = true;
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![message("d:4", false), deleted]),
+    });
+    assert!(app.state.shows_deleted("dm"));
+    assert!(!app.state.shows_deleted("elsewhere"));
+    assert!(
+        app.dispatch(Action::DismissDeleted("elsewhere".into()))
+            .is_empty()
+    );
+    assert!(matches!(
+        app.dispatch(Action::DismissDeleted("dm".into())).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::DismissDeleted { room }))]
+            if room == "dm"
+    ));
+}
+
+/// Clean Delete scrubs one's own messages before deleting them: those this
+/// account may edit, only while it's on.
+#[test]
+fn clean_delete_scrubs_only_ones_own_messages() {
+    let mut app = connected();
+    let mut mine = message("e:$mine", true);
+    mine.can_edit = true;
+    let mut theirs = message("e:$theirs", true);
+    theirs.can_edit = false;
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![mine, theirs]),
+    });
+    let scrubbed = |app: &mut Application, item: &str| match app
+        .dispatch(Action::DeleteNow(item.into()))
+        .as_slice()
+    {
+        [Effect::Backend(Command::Delete { scrub, .. })] => *scrub,
+        _ => panic!("no deletion"),
+    };
+    assert!(!scrubbed(&mut app, "e:$mine"), "off unless turned on");
+    crate::security::test_clean_delete(true);
+    assert!(scrubbed(&mut app, "e:$mine"));
+    assert!(!scrubbed(&mut app, "e:$theirs"));
+    crate::security::test_clean_delete(false);
+}
+
+#[test]
 fn deletion_needs_confirmation_and_queue_actions_need_a_pending_message() {
     let mut app = connected();
     let mut pending = message("t:txn", true);

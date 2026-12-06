@@ -49,7 +49,7 @@ mod tracker;
 mod voice_join;
 
 pub(crate) use auto_delete::Waiting as AutoDeleteWaiting;
-pub use auto_delete::set_auto_delete;
+pub use auto_delete::{arm_timed, set_auto_delete};
 pub use client_state::ClientState;
 pub use keep_nick::set_keep_nickname;
 pub use new_servers::{NewServerSettings, set_new_server_settings};

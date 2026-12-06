@@ -65,13 +65,19 @@ impl<'a> Stage<'a> {
         Self {
             // On a Discord stage, its speakers alone, who come before its
             // audience: the audience shows under the tiles.
+            // This account comes first, so in the audience it's before the
+            // speakers: they're the run that starts at the first of them.
             participants: if voice.active() {
-                let speakers = voice
-                    .participants
+                let people = &voice.participants;
+                let first = people
+                    .iter()
+                    .position(|person| !person.audience)
+                    .unwrap_or(people.len());
+                let speakers = people[first..]
                     .iter()
                     .take_while(|person| !person.audience)
                     .count();
-                &voice.participants[..speakers]
+                &people[first..first + speakers]
             } else {
                 &[]
             },

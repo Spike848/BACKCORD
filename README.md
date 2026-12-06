@@ -31,9 +31,32 @@ dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
 
-## Novità della 1.8
+## Novità della 1.8.1
 
-- **Corretta una chiusura improvvisa** ("Downcast on stateless state"): BACKCORD si chiudeva di colpo quando partiva l'animazione di una super reazione, sia quando qualcuno la aggiungeva sia passandoci sopra col mouse.
+Un mega aggiornamento: sicurezza, plug-in, chiamate, palchi e Attività di Discord.
+
+**Attività di Discord**
+- Nuovo pulsante **Attività** (joystick) nel dock della chiamata: Putt Party, Watch Together e le altre attività ufficiali, con ricerca. Si avviano o ci si unisce a quelle in corso, e si aprono in una finestra loro.
+
+**Palchi e chiamate**
+- I palchi mostrano di nuovo le cam e gli stream degli speaker anche quando sei nel pubblico; titoli, nomi del pubblico e la scheda "Live" non strabordano più.
+- La barra della chiamata a schermo intero ha il **limite di qualità ricevuta** accanto alla soundboard (microfono e cuffie restano nel dock).
+- **Narratore vocale**: dice chi entra ed esce dal canale con la voce **Loquendo Roberto** integrata (velocità 1.5x), legge i nickname senza caratteri strani, si abbassa da solo quando qualcuno parla e tace durante i cambi di canale.
+- Avviso quando qualcuno avvia uno stream, chiamate silenziose, bitrate del microfono (fino a 510 kbit/s) e dello stream (fino a 20 Mbit/s), anteprima dello stream personalizzata, SoundPad, Stream Peek, statistiche del tempo in vocale.
+
+**Plug-in personali**
+- Sistema di plug-in in **Luau**: carica i tuoi plug-in (plugin.toml + main.lua o ZIP) da Impostazioni → Plug-in. Ognuno chiede i suoi permessi; console per gli errori; comandi `/` personalizzati. Guida in `docs/PLUGINS.md`, guida per convertire i plugin Testcord in `docs/CONVERTI-TESTCORD.md`.
+
+**Sicurezza e privacy**
+- Messaggi cifrati (AES-256-GCM) tra utenti BACKCORD, blocco dell'app con password, segnalibri privati, archivi ZIP cifrati, upload cifrati con Anon.li Drop.
+- Rimozione dei metadati dalle immagini e nomi file anonimi, rimozione dei caratteri invisibili, OpSec Autocorrect.
+- Avvisi su file sospetti e link di truffa, Controlla link (redirect, certificato, domini sosia), link mascherati rivelati.
+- **Cancellazione pulita** ora attiva di default: prima di cancellare un tuo messaggio lo modifica in un punto.
+
+**Plug-in inclusi e altro**
+- Immagini originali, ricerca inversa delle immagini, salva tutti gli allegati, anteprima ZIP e PDF, Auto ZIP, divisione dei file grandi, upload esterni (Catbox/Litterbox), riordino degli allegati, anteprima del messaggio, messaggi a tempo, messaggi lunghi come file, citazione come immagine, Picture in Picture per i video, coda di invio, rotazione dello stato, amici che ti stanno scrivendo, colori dei ruoli ovunque, decorazione locale.
+- Modalità portatile (dati accanto al programma), finestre per più account, icona dell'app personalizzata, GPU a basso consumo, riduci animazioni, memoria liberata quando sei via, log dettagliati.
+- Più log per capire i problemi del login con il codice QR.
 
 ## Cosa fa
 
@@ -94,6 +117,10 @@ BACKCORD **non è affiliato, approvato o supportato da Discord**. È un client
 non ufficiale: i Termini di Servizio di Discord non consentono i client di
 terze parti, quindi usarlo comporta il rischio di provvedimenti sull'account.
 Lo usi a tuo rischio.
+
+## Crediti
+
+Il Narratore vocale parla con **Loquendo TTS** e la voce **Roberto**, © Loquendo S.p.A. (oggi Nuance), inclusi nelle build di BACKCORD su licenza. I file di Loquendo non sono in questo repository: la build Windows li prende da un archivio indicato da `BACKCORD_LOQUENDO`; senza, il Narratore usa le voci di Windows.
 
 ## Compilare dal sorgente
 

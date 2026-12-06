@@ -140,6 +140,11 @@ impl Client {
         self.alerts.push(alert);
     }
 
+    /// A notification of the window's own, as a custom plug-in's.
+    pub fn notify(&mut self, alert: backcord_core::chat::Alert) {
+        self.alerts.push(alert);
+    }
+
     pub fn take_alerts(&mut self) -> Vec<backcord_core::chat::Alert> {
         std::mem::take(&mut self.alerts)
     }

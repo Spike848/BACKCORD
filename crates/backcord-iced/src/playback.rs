@@ -64,6 +64,8 @@ pub struct Playback {
     /// A card's YouTube, TikTok or Instagram video playing in its place
     /// (`web_video.rs`).
     pub web: Option<crate::web_video::Playing>,
+    /// Picture in Picture's window, while the video plays in it.
+    pub pip: Option<crate::pip::Pip>,
 }
 
 /// What a voice message's card asks for.
@@ -115,6 +117,8 @@ pub enum Clip {
     Speed,
     /// Whether the window is minimized, as asked when it moved or resized.
     Minimized(Option<bool>),
+    /// Picture in Picture: into its window, or back.
+    Pip(bool),
 }
 
 /// The speeds a video's speed button goes through, from its own.
@@ -408,6 +412,8 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
             app.client
                 .dispatch(Action::Video(VideoCommand::Speed(SPEEDS[at])));
         }
+        Clip::Pip(true) => return crate::pip::open(app),
+        Clip::Pip(false) => return crate::pip::close(app),
         Clip::Minimized(Some(true)) => hide(app),
         Clip::Minimized(_) => return Task::none(),
     }
@@ -439,7 +445,8 @@ pub fn hide(app: &mut App) {
         .video
         .as_ref()
         .is_some_and(|video| video.playing);
-    if playing {
+    // In Picture in Picture's window, it plays on.
+    if playing && app.playback.pip.is_none() {
         app.playback.clip_hidden = true;
         app.client.dispatch(Action::Video(VideoCommand::Pause));
     }
@@ -1267,6 +1274,13 @@ pub fn clip_controls<'a>(
     } else {
         (Icon::Maximize, backcord_iced_kit::i18n::tr("Full screen"))
     };
+    if !full && backcord_core::extras::picture_in_picture() {
+        bar = bar.push(button(
+            Icon::Monitor,
+            backcord_iced_kit::i18n::tr("Picture in Picture"),
+            Message::Clip(Clip::Pip(true)),
+        ));
+    }
     bar = bar.push(button(icon, label, Message::Clip(Clip::Full(!full))));
     // Between the controls, a click leaves the video be.
     mouse_area(container(bar).width(Length::Fill).style(move |_| {

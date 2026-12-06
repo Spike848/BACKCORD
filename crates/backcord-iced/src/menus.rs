@@ -222,6 +222,8 @@ pub enum MenuAct {
     DeleteNow,
     /// Message Logger: a deleted message kept in the chat goes from it.
     Forget,
+    /// Message Logger: every deleted message the chat kept goes from it.
+    ForgetDeleted,
     /// A moderator's Remove Reactions (a submenu of the message's
     /// reactions, each by its key) and Remove All Reactions, each asked
     /// first.
@@ -233,6 +235,10 @@ pub enum MenuAct {
     /// The composer's + menu; its "Upload your message as a file".
     Upload,
     UploadText,
+    /// Anon.li Drop's upload, from the composer's +.
+    AnonLi,
+    /// External Upload: a file to Catbox or Litterbox.
+    FileHost,
     /// Create Thread, from the composer's + or a message; View Thread.
     NewThread,
     ViewThread,
@@ -276,6 +282,15 @@ pub enum MenuAct {
     SaveMedia,
     CopyMediaLink,
     OpenMediaLink,
+    /// Reverse Image Search: the picture searched with the engine at this
+    /// place of `image_viewer::IMAGE_SEARCHES`.
+    SearchImage(u8),
+    /// Save All Attachments: every file of the message, in a folder.
+    SaveAllAttachments,
+    /// Quote as Image: a picture of the message, staged to send.
+    QuoteImage,
+    /// Link Check: where the message's links go.
+    CheckLinks,
     /// A link in the message's text, its address in the row's `key`:
     /// copied or opened.
     CopyTextLink,
@@ -497,6 +512,14 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
                 Icon::Trash,
             )
         });
+        rows.push(MenuRow {
+            danger: true,
+            ..MenuRow::new(
+                MenuAct::ForgetDeleted,
+                backcord_iced_kit::i18n::tr("Remove deleted messages"),
+                Icon::Trash,
+            )
+        });
         app.win.menu = Some(Menu {
             item: Some(message.item.clone()),
             ..Menu::new(at, rows)
@@ -658,7 +681,11 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
         } else {
             row(
                 MenuAct::Bookmark,
-                backcord_iced_kit::i18n::tr("Bookmark Message"),
+                if backcord_core::security::private_bookmarks() {
+                    backcord_iced_kit::i18n::tr("Bookmark Privately")
+                } else {
+                    backcord_iced_kit::i18n::tr("Bookmark Message")
+                },
                 Icon::Bookmark,
             )
         });
@@ -734,6 +761,30 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
                 Icon::Flag,
             )
         });
+    }
+    if backcord_core::extras::save_all_attachments()
+        && !state.preview
+        && message.attachments.len() > 1
+    {
+        rows.push(row(
+            MenuAct::SaveAllAttachments,
+            backcord_iced_kit::i18n::tr("Save All Attachments"),
+            Icon::Download,
+        ));
+    }
+    if !state.preview && backcord_core::extras::quote_image() && !message.body.trim().is_empty() {
+        rows.push(row(
+            MenuAct::QuoteImage,
+            backcord_iced_kit::i18n::tr("Quote as Image"),
+            Icon::Image,
+        ));
+    }
+    if !state.preview && crate::link_check::offered(&message.body) {
+        rows.push(row(
+            MenuAct::CheckLinks,
+            backcord_iced_kit::i18n::tr("Check Links"),
+            Icon::Link,
+        ));
     }
     // Last, as Discord's client puts it.
     if link.is_some() {
@@ -985,7 +1036,8 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::CopyImage
         | MenuAct::SaveMedia
         | MenuAct::CopyMediaLink
-        | MenuAct::OpenMediaLink => {
+        | MenuAct::OpenMediaLink
+        | MenuAct::SearchImage(_) => {
             let item = menu.item.clone().unwrap_or_default();
             let index = row.key.parse().unwrap_or_default();
             Task::batch([
@@ -1164,6 +1216,12 @@ pub fn act(
             app.client.dispatch(Action::DismissEphemeral(item));
             Task::batch([app.sync(), focus])
         }
+        MenuAct::ForgetDeleted => {
+            if let Some(room) = app.client.state().room_of(&item).cloned() {
+                app.client.dispatch(Action::DismissDeleted(room));
+            }
+            Task::batch([app.sync(), focus])
+        }
         MenuAct::Forward => {
             app.client.dispatch(Action::StartForward(item));
             Task::batch([app.sync(), app.forward.open(app.client.state())])
@@ -1207,9 +1265,26 @@ pub fn act(
             let copied = if act == MenuAct::CopyLink { link } else { id };
             Task::batch([iced::clipboard::write(copied), focus])
         }
+        MenuAct::CheckLinks => Task::batch([
+            focus,
+            crate::link_check::update(app, crate::link_check::Event::Open(item)),
+        ]),
+        MenuAct::QuoteImage => Task::batch([focus, crate::quote::quote(app, &item)]),
+        MenuAct::SaveAllAttachments => Task::batch([
+            focus,
+            crate::image_viewer::save_all(item, app.client.state()),
+        ]),
         MenuAct::Field(which, edit) => crate::composer::field_menu(app, which, edit),
         MenuAct::Upload => Task::batch([focus, crate::uploads::attach(app)]),
         MenuAct::UploadText => crate::composer::upload_draft_as_file(app),
+        MenuAct::FileHost => Task::batch([
+            focus,
+            crate::file_hosts::update(app, crate::file_hosts::Event::Choose),
+        ]),
+        MenuAct::AnonLi => Task::batch([
+            focus,
+            crate::anonli::update(app, crate::anonli::Event::Choose),
+        ]),
         MenuAct::NewThread if item.is_empty() => {
             app.client
                 .dispatch(crate::thread::start_from(ThreadFrom::PlusButton));
@@ -1290,6 +1365,7 @@ pub fn act(
         | MenuAct::SaveMedia
         | MenuAct::CopyMediaLink
         | MenuAct::OpenMediaLink
+        | MenuAct::SearchImage(_)
         | MenuAct::CopyTextLink
         | MenuAct::OpenTextLink
         | MenuAct::CopyWords

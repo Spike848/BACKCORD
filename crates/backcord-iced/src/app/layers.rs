@@ -53,6 +53,10 @@ pub enum Layer {
     Combos,
     /// Modify Attachment, for a file waiting to go.
     ModifyAttachment,
+    /// Link Check's report on a message's links.
+    LinkCheck,
+    /// Encrypted Messages' password for a chat.
+    SecretChat,
     /// A search's Filters dialog.
     SearchFilters,
     /// The badge directory, over the profile whose badge opened it.
@@ -108,7 +112,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 59] = [
+const LAYERS: [Layer; 61] = [
     Layer::CustomReminder,
     Layer::Inbox,
     Layer::Mfa,
@@ -129,6 +133,8 @@ const LAYERS: [Layer; 59] = [
     Layer::MessageLog,
     Layer::Combos,
     Layer::ModifyAttachment,
+    Layer::LinkCheck,
+    Layer::SecretChat,
     Layer::SearchFilters,
     Layer::Badges,
     Layer::Shop,
@@ -244,6 +250,8 @@ impl Layer {
                 | Layer::MessageLog
                 | Layer::Combos
                 | Layer::ModifyAttachment
+                | Layer::LinkCheck
+                | Layer::SecretChat
                 | Layer::SearchFilters
                 | Layer::Badges
                 | Layer::Shop
@@ -351,6 +359,8 @@ impl Layer {
                 | Layer::FolderColour
                 | Layer::MessageLog
                 | Layer::ModifyAttachment
+                | Layer::LinkCheck
+                | Layer::SecretChat
                 | Layer::LinkDialog
                 | Layer::SearchFilters
                 | Layer::HeaderPopover
@@ -387,6 +397,8 @@ impl App {
             Layer::MessageLog => self.message_log.is_some(),
             Layer::Combos => self.combos,
             Layer::ModifyAttachment => self.modify_attachment.is_some(),
+            Layer::LinkCheck => self.link_check.is_some(),
+            Layer::SecretChat => self.secret_chat.is_some(),
             Layer::StatusEditor => state.status_editor.is_some(),
             Layer::AccountPopover => self.status.popover.is_some(),
             Layer::HeaderPopover => crate::header_popovers::popover_open(self),
@@ -740,6 +752,8 @@ impl App {
             Layer::ModifyAttachment => {
                 crate::modify_attachment::update(self, crate::modify_attachment::Event::Close)
             }
+            Layer::LinkCheck => crate::link_check::update(self, crate::link_check::Event::Close),
+            Layer::SecretChat => crate::secret_chat::update(self, crate::secret_chat::Event::Close),
             Layer::FolderColour => {
                 self.folder_colour = None;
                 Task::none()

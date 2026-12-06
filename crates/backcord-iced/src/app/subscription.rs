@@ -83,6 +83,10 @@ impl App {
                     .map(|_| Message::Updates(crate::updates::Event::Due)),
             );
         }
+        // Custom plug-ins' notifications, while one runs.
+        if backcord_core::plugins::running() {
+            subscriptions.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Plugins));
+        }
         if crate::updates::updates_installing(self) {
             subscriptions.push(iced::time::every(Duration::from_millis(200)).map(|_| {
                 Message::Shell(crate::shell::Event::Heard(crate::desktop::Heard::Updates))
@@ -255,8 +259,11 @@ impl App {
                     .map(|_| Message::Dialog(crate::dialogs::Event::RemindersDue)),
             );
         }
-        // A slowmode's countdown, a second at a time while one runs.
-        if !self.composer.slow_until.is_empty() {
+        // A slowmode's countdown, or Send Queue's, a second at a time while
+        // one runs.
+        if !self.composer.slow_until.is_empty()
+            || crate::composer::queued_in(&self.client.state().messages).is_some()
+        {
             subscriptions.push(
                 iced::time::every(std::time::Duration::from_secs(1))
                     .map(|_| Message::Write(crate::composer::Event::SlowTick)),
@@ -264,6 +271,8 @@ impl App {
         }
         subscriptions.extend(crate::voice_note::subscription(self));
         subscriptions.push(crate::away::away_subscription(self));
+        subscriptions.extend(crate::app_lock::subscription(self));
+        subscriptions.extend(crate::status_cycler::subscription(self));
         subscriptions.push(crate::keybinds::window_talk_keys());
         if self.call.grab.is_some() {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {

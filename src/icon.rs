@@ -48,7 +48,22 @@ pub fn rasterize(svg: &[u8], size: u32) -> Option<Rgba> {
 /// The window's icon on Linux, at the size packaging/icon.svg is drawn at.
 #[cfg(target_os = "linux")]
 pub fn window_icon() -> Option<Rgba> {
-    rasterize(include_bytes!("../packaging/icon.svg"), 64)
+    custom(64).or_else(|| rasterize(include_bytes!("../packaging/icon.svg"), 64))
+}
+
+/// Custom App Icon's picture, `size` pixels square, when one is chosen.
+#[cfg(any(windows, target_os = "linux"))]
+pub fn custom(size: u32) -> Option<Rgba> {
+    let icon = backcord_iced::custom_icon()?;
+    let picture = image::RgbaImage::from_raw(icon.side, icon.side, icon.pixels.clone())?;
+    let pixels =
+        image::imageops::resize(&picture, size, size, image::imageops::FilterType::Lanczos3)
+            .into_raw();
+    Some(Rgba {
+        width: size,
+        height: size,
+        pixels,
+    })
 }
 
 /// A picture as an icon with an alpha channel: colour as BGRA, and an empty
@@ -103,6 +118,14 @@ pub fn set_on(hwnd: isize) {
         let module = GetModuleHandleW(std::ptr::null());
         for (which, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
             let side = GetSystemMetrics(metric);
+            // Custom App Icon's picture first, when one is chosen.
+            if let Some(picture) = custom(side.max(16) as u32) {
+                let icon = hicon(&picture);
+                if !icon.is_null() {
+                    SendMessageW(hwnd as _, WM_SETICON, which as usize, icon as isize);
+                    continue;
+                }
+            }
             let icon = LoadImageW(
                 module,
                 RESOURCE as usize as *const u16,

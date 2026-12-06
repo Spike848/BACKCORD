@@ -4346,7 +4346,7 @@ async function accountSecurity(req: Request, method: string, path: string): Prom
 // report_type), `elements` (name to a list of strings, only the submitting
 // elements of the nodes passed, as the menu allows), the menu's `name`,
 // `version`, `variant` and `language`, and the reported thing: `channel_id` and
-// `message_id` of a message not Alice's, or `reported_user_id` of someone else.
+// `message_id` of a message not Alice's, or `user_id` of someone else.
 // A body with any other field, or one the menu wouldn't allow, is 400. It
 // answers {report_id}. GET /_control/reports lists the reports taken.
 const reportsTaken: Record<string, unknown>[] = [];
@@ -4411,7 +4411,7 @@ function reportMenu(kind: string) {
 function reportRefused(kind: string, sent: Record<string, any>): string | null {
   const menu = reportMenu(kind)!;
   const nodes = menu.nodes as Record<string, ReportNode>;
-  const known = new Set(["version", "variant", "name", "language", "breadcrumbs", "elements", ...(kind === "message" ? ["channel_id", "message_id"] : ["reported_user_id"])]);
+  const known = new Set(["version", "variant", "name", "language", "breadcrumbs", "elements", ...(kind === "message" ? ["channel_id", "message_id"] : ["user_id", "reported_user_id"])]);
   for (const field of Object.keys(sent)) if (!known.has(field)) return `Unknown field ${field}.`;
   if (sent.name !== kind || sent.version !== menu.version || sent.variant !== menu.variant || typeof sent.language !== "string") return "The menu's name, version, variant and language must come back.";
   const path = sent.breadcrumbs;
@@ -4450,8 +4450,11 @@ function reportRefused(kind: string, sent: Record<string, any>): string | null {
     if (!found) return "Unknown message.";
     if (found.author.id === ALICE) return "You can't report your own message.";
   } else {
-    if (!snowflake(sent.reported_user_id) || !Object.values(users).some((one) => one.id === sent.reported_user_id)) return "Unknown user.";
-    if (sent.reported_user_id === ALICE) return "You can't report yourself.";
+    // Discord's own check: "1 validation error for UserProfileReportSubmission user_id none is not an allowed value".
+    if (sent.user_id == null) return "Validation error: 1 validation error for UserProfileReportSubmission\nuser_id\n  none is not an allowed value (type=type_error.none.not_allowed)";
+    if (sent.reported_user_id !== undefined && sent.reported_user_id !== sent.user_id) return "reported_user_id and user_id name the same person.";
+    if (!snowflake(sent.user_id) || !Object.values(users).some((one) => one.id === sent.user_id)) return "Unknown user.";
+    if (sent.user_id === ALICE) return "You can't report yourself.";
   }
   reportsTaken.push({ ...sent });
   return null;

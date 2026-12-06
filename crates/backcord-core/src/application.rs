@@ -2110,6 +2110,16 @@ pub enum Action {
     /// Hides an ephemeral message, the item, as Discord's "Dismiss message"
     /// does: only here, with no request. Phase 1d; application/ephemeral.rs.
     DismissEphemeral(String),
+    /// Message Logger: takes every deleted message the room on screen
+    /// still shows out of its chat, only here. application/ephemeral.rs.
+    DismissDeleted(String),
+    /// Encrypted Messages: sets a room's chat password and whether what's
+    /// sent there goes encrypted; no password forgets them.
+    SecretChat {
+        room: String,
+        password: Option<String>,
+        send: bool,
+    },
     /// Download these pictures into the cache on disk, without showing
     /// them, so they show at once when asked for: View Icons' large ones.
     PrefetchPictures(Vec<String>),
@@ -2167,6 +2177,9 @@ pub enum Action {
     StartDm(Contact),
     CloseNewDm,
     Send,
+    /// [`Action::Send`] held back until then by Send Queue: written during
+    /// a slowmode, it goes when the slowmode ends.
+    SendHeld(std::time::SystemTime),
     Reply(String),
     /// Open this message of this account's for editing in place.
     Edit(String),
@@ -2274,6 +2287,14 @@ pub enum Action {
     Stage(Vec<PathBuf>),
     /// Take the file at this index out of the next message.
     Unstage(usize),
+    /// Reorder Attachments: the file at `index` of the next message
+    /// (`aside`: the thread beside's) swaps with the one after it
+    /// (`later`) or before it.
+    MoveStaged {
+        aside: bool,
+        index: usize,
+        later: bool,
+    },
     /// Mark the file at this index of the next message as a spoiler, or not.
     ToggleSpoiler(usize),
     /// Modify Attachment's Save, for the file at `index` of the next
@@ -2285,6 +2306,14 @@ pub enum Action {
         name: String,
         description: String,
         spoiler: bool,
+    },
+    /// Encrypted Archives: the file at `index` of the next message packed
+    /// in a ZIP encrypted with AES-256 under `password`, which goes in
+    /// its place.
+    ZipStaged {
+        aside: bool,
+        index: usize,
+        password: String,
     },
     /// Save the attachment at `index` of an item.
     SaveAttachment {
@@ -3132,6 +3161,9 @@ pub enum Action {
     },
     ClearCustomStatus,
     CloseStatusEditor,
+    /// Status Cycler's next status: this text as the custom status, its
+    /// emoji none, staying until the next.
+    CycleStatus(String),
     /// Set the Discord status: `online`, `idle`, `dnd` or `invisible`.
     SetStatus(String),
     /// Set the Discord status for a number of minutes, as Discord's "For 1
@@ -3566,6 +3598,8 @@ pub struct Application {
     /// The composer text of the message being sent, which `Event::SendResult` clears
     /// once sent; the backend has it with its mentions in the network's form.
     sent_draft: Option<String>,
+    /// Until when [`Action::SendHeld`] holds back the message it sends.
+    send_hold: Option<std::time::SystemTime>,
     /// How many parts of it are still to be answered for: more than one
     /// when Split Long Messages sent it in parts, and the composer clears
     /// as the last is sent.
@@ -4693,6 +4727,24 @@ impl Application {
             | Action::FocusCommandOption(_)
             | Action::CloseCommand(_) => self.command_action(action),
             Action::DismissEphemeral(item) => self.dismiss_ephemeral(item),
+            Action::DismissDeleted(room) => self.dismiss_deleted(room),
+            Action::SecretChat {
+                room,
+                password,
+                send,
+            } => {
+                if self.state.preview || Network::of(&room) != Network::Discord {
+                    vec![]
+                } else {
+                    vec![Effect::Backend(Command::Discord(
+                        DiscordCommand::SecretChat {
+                            room,
+                            password: password.filter(|password| !password.is_empty()),
+                            send,
+                        },
+                    ))]
+                }
+            }
             Action::PrefetchPictures(urls) => {
                 if self.state.preview || urls.is_empty() {
                     vec![]
@@ -4827,6 +4879,12 @@ impl Application {
             Action::MentionQuery(query) => self.mention_query(query),
             Action::SetDraft(body) => self.set_draft(body),
             Action::Send => self.send(),
+            Action::SendHeld(until) => {
+                self.send_hold = Some(until);
+                let effects = self.send();
+                self.send_hold = None;
+                effects
+            }
             Action::Reply(item) => self.reply(item),
             Action::Edit(item) => self.begin_edit(item),
             Action::SetEditText(text) => self.set_edit_text(text),
@@ -4907,6 +4965,31 @@ impl Application {
                 vec![]
             }
             Action::Unstage(index) => self.unstage(index),
+            Action::MoveStaged {
+                aside,
+                index,
+                later,
+            } => {
+                let room = if aside {
+                    self.state.aside.as_ref().map(|aside| aside.room.clone())
+                } else {
+                    self.state.selected.clone()
+                };
+                if let Some(staged) = room.and_then(|room| self.state.staged.get_mut(&room)) {
+                    let other = if later {
+                        index.checked_add(1)
+                    } else {
+                        index.checked_sub(1)
+                    };
+                    if let Some(other) = other
+                        && index < staged.len()
+                        && other < staged.len()
+                    {
+                        staged.swap(index, other);
+                    }
+                }
+                vec![]
+            }
             Action::ToggleSpoiler(index) => self.toggle_spoiler(index),
             Action::ModifyStaged {
                 aside,
@@ -4924,6 +5007,21 @@ impl Application {
                     Some(room) => self.modify_staged_in(room, index, &name, description, spoiler),
                     None => vec![],
                 }
+            }
+            Action::ZipStaged {
+                aside,
+                index,
+                password,
+            } => {
+                let room = if aside {
+                    self.state.aside.as_ref().map(|aside| aside.room.clone())
+                } else {
+                    self.state.selected.clone()
+                };
+                if let Some(room) = room {
+                    self.zip_staged_in(&room, index, &password);
+                }
+                vec![]
             }
             Action::SaveAttachment { item, index, path } => self.save_attachment(item, index, path),
             Action::CopyAttachment { item, index } => self.copy_attachment(item, index),
@@ -5614,6 +5712,17 @@ impl Application {
                 clear_after,
             } => self.set_custom_status(emoji, text, clear_after),
             Action::ClearCustomStatus => self.save_status(None),
+            Action::CycleStatus(text) => {
+                if self.state.discord_user.is_none() || self.state.preview {
+                    return vec![];
+                }
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::SetCustomStatus(Some(chat::CustomStatus {
+                        text,
+                        ..chat::CustomStatus::default()
+                    })),
+                ))]
+            }
             Action::CloseStatusEditor => {
                 self.state.status_editor = None;
                 vec![]
@@ -6127,6 +6236,28 @@ impl Application {
             | Event::AutocompleteChoices { .. } => return self.command_event(event),
             Event::Voice(state) => {
                 let sounds = call_sounds(&self.state.voice, &state);
+                if crate::extras::voice_narrator() {
+                    // Quieter while anyone in the call is speaking.
+                    let talked_over = state
+                        .participants
+                        .iter()
+                        .any(|person| person.speaking && person.connected);
+                    for sentence in calls::narration(&self.state.voice, &state) {
+                        crate::narrator::say(sentence, talked_over);
+                    }
+                }
+                // Voice Stats: the call this account is in, by room.
+                let in_room = matches!(
+                    state.phase,
+                    voice::Phase::Connected | voice::Phase::Reconnecting
+                )
+                .then_some(())
+                .and(state.room.as_deref());
+                let room_name = in_room
+                    .and_then(|room| self.state.rooms.iter().find(|known| known.id == room))
+                    .map(|known| known.name.clone())
+                    .unwrap_or_default();
+                crate::voice_stats::in_call(in_room.map(|room| (room, room_name.as_str())));
                 // A call that got connected and ended with an error, not
                 // left: someone disconnected this account, or the connection
                 // dropped. It leaves on its way out, so the error comes after
@@ -6971,6 +7102,15 @@ impl Application {
                 if let Some(preview) = self.state.file_previews.get_mut(&key) {
                     *preview = match text {
                         Ok((text, cut)) => FilePreview::Shown(text.into(), cut),
+                        Err(why) => FilePreview::Failed(why),
+                    };
+                }
+            }
+            Event::FilePages { item, index, pages } => {
+                let key = file_preview_key(&item, index);
+                if let Some(preview) = self.state.file_previews.get_mut(&key) {
+                    *preview = match pages {
+                        Ok((pages, total)) => FilePreview::Pages(pages, total),
                         Err(why) => FilePreview::Failed(why),
                     };
                 }

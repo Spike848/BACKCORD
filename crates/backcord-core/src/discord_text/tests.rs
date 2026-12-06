@@ -142,6 +142,8 @@ fn live_events_echoes_and_failed_sends() {
             options: Default::default(),
             files: vec![],
             failed: false,
+            queued: None,
+            stop: Arc::default(),
             refused: None,
             upload: None,
         });
@@ -156,6 +158,63 @@ fn live_events_echoes_and_failed_sends() {
     assert!(open.pending.is_empty());
     assert_eq!(sent_id("d:9"), Some("9"));
     assert_eq!(sent_id("n:101"), None);
+}
+
+#[test]
+fn send_queue_waits_as_discord_asks_and_a_queued_send_can_be_cancelled() {
+    use std::time::{Duration, SystemTime};
+    let secs = Duration::from_secs;
+    assert_eq!(queue_wait(true, 0, Some(secs(90))), Some(secs(90)));
+    assert_eq!(queue_wait(false, 0, Some(secs(90))), None, "Send Queue off");
+    assert_eq!(
+        queue_wait(true, 0, None),
+        None,
+        "Discord didn't ask to wait"
+    );
+    assert_eq!(
+        queue_wait(true, QUEUE_TRIES, Some(secs(5))),
+        None,
+        "waited enough times"
+    );
+    assert_eq!(
+        queue_wait(true, 0, Some(QUEUE_LONGEST + secs(1))),
+        None,
+        "longer than Send Queue waits"
+    );
+
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.sent.insert("200".into());
+    open.pending.push(Pending {
+        nonce: "200".into(),
+        body: "hi".into(),
+        reply: None,
+        options: Default::default(),
+        files: vec![],
+        failed: false,
+        queued: None,
+        stop: Arc::default(),
+        refused: None,
+        upload: None,
+    });
+    assert!(!open.cancel("n:200"), "still sending");
+    let until = SystemTime::now() + secs(30);
+    assert!(open.queued("200", Some(until)));
+    assert!(!open.queued("200", Some(until)), "nothing changed");
+    let stop = open.pending[0].stop.clone();
+    assert!(open.cancel("n:200"), "a queued send can be cancelled");
+    assert!(open.pending.is_empty());
+    // Its send, waiting, wakes and gives up.
+    let woke = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async { tokio::time::timeout(secs(5), stop.notified()).await });
+    assert!(woke.is_ok());
+    assert_eq!(
+        open.sent("200", Err("held back".into())),
+        None,
+        "a cancelled send tells of no failure"
+    );
 }
 
 fn ids(open: &OpenChannel) -> Vec<u64> {
@@ -534,6 +593,8 @@ fn messages_render_again_once_what_they_show_changes() {
         may_forward: false,
         deletes: Deletes::Own,
         publishes: Publishes::None,
+        scams: 0,
+        secrets: 0,
     };
     let shown = rendering(1, server("general", false));
     assert!(
@@ -2481,6 +2542,26 @@ fn message_logger_keeps_deleted_messages_and_what_edited_ones_said() {
         id: "5".into()
     }));
     assert!(!open.shown.messages.contains_key(&5));
+}
+
+#[test]
+fn every_deleted_message_message_logger_kept_goes_from_the_chat_at_once() {
+    crate::extras::test_message_logger(true);
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(1..=4)));
+    assert!(!open.dismiss_deleted(), "nothing deleted, nothing goes");
+    for id in ["2", "4"] {
+        open.live(&Live::Deleted {
+            channel: "11".into(),
+            id: id.into(),
+        });
+    }
+    assert!(open.dismiss_deleted());
+    assert!(open.shown.messages.keys().eq(&[1, 3]));
+    // A page asked for before doesn't bring them back.
+    open.loaded(Load::Latest, shown(page(1..=4)));
+    assert!(open.shown.messages.keys().eq(&[1, 3]));
+    crate::extras::test_message_logger(false);
 }
 
 #[test]

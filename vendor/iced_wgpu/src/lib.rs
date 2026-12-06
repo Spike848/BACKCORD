@@ -22,6 +22,10 @@
 )]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![allow(missing_docs)]
+/// BACKCORD port: whether the window asks for the low-power (integrated)
+/// GPU rather than the fastest, set before the first window opens.
+pub static LOW_POWER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub mod layer;
 pub mod primitive;
 pub mod settings;

@@ -55,6 +55,15 @@ pub enum MenuChoice {
     /// Export Chat: save a Discord channel's, DM's or group's history to a
     /// file. The window adds it to their menus; see `chat_export.rs`.
     ExportChat,
+    /// Message Logger: take every deleted message the room on screen still
+    /// shows out of its chat, here only. The window adds it to the menu of
+    /// a channel, DM or group on screen, greyed while it shows none; see
+    /// `ephemeral.rs`.
+    RemoveDeleted,
+    /// Encrypted Messages: the chat's password, in a dialog of the
+    /// window's. Added to a Discord channel's, DM's or group's menu while
+    /// it's on.
+    EncryptionPassword,
     /// Jump to Date: a calendar under the search box, whose day shows the
     /// conversation from that day's first message. The window adds it to
     /// the menus [`AppState::may_jump_to_date`] allows.

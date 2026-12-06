@@ -42,7 +42,10 @@ pub use pages::SecurityEvent;
 /// What the tests change Translate Messages with.
 #[cfg(test)]
 pub(crate) use pages::Translation;
+pub use pages::apply_av;
+pub use pages::apply_local_decoration;
 pub use pages::message_size;
+pub use pages::timed_messages;
 pub use pages::{
     app_pictures, auto_bump, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
     emulate_platform, fake_nitro, language, network, relationship_notifier,
@@ -196,7 +199,7 @@ impl Section {
             Section::Keybinds => backcord_iced_kit::i18n::tr("Keybinds"),
             Section::Language => backcord_iced_kit::i18n::tr("Language"),
             Section::About => backcord_iced_kit::i18n::tr("Updates"),
-            Section::Extras => backcord_iced_kit::i18n::tr("Extra Features"),
+            Section::Extras => backcord_iced_kit::i18n::tr("Plugins"),
             Section::Connections => backcord_iced_kit::i18n::tr("Connections"),
             Section::AuthorizedApps => backcord_iced_kit::i18n::tr("Authorized Apps"),
             Section::ServerBoost => backcord_iced_kit::i18n::tr("Server Boost"),
@@ -329,7 +332,7 @@ const GROUPS: [(&str, &[Section]); 6] = [
             Section::About,
         ],
     ),
-    ("EXTRA FEATURES", &[Section::Extras]),
+    ("PLUGINS", &[Section::Extras]),
     (LINKED, &LINKED_PAGES),
 ];
 
@@ -395,6 +398,10 @@ pub struct Settings {
     pub record: Option<keybinds::Recording>,
     /// How many people blocked the Discord page lists.
     pub blocked_shown: usize,
+    /// Security's App Lock: a new password as it's typed.
+    pub lock_password: String,
+    /// Status Cycler's field for the next status.
+    pub status_draft: String,
     /// Extra Features: the feature whose settings' dialog is open.
     extra: Option<pages::Extra>,
     /// Auto Voice Status's status as it's written in its dialog, and as it
@@ -421,6 +428,12 @@ pub struct Settings {
     qr: std::cell::RefCell<Option<(String, iced::advanced::image::Handle, f32)>>,
     /// Server Boost's search for the server a boost goes to.
     pub boost_search: String,
+    /// Plugins' search, by name and what each does.
+    pub plugin_search: String,
+    /// The plugin whose card shows what it does, by its name.
+    pub plugin_info: Option<String>,
+    /// Load Plugin's outcome: the plug-in's id, or why it didn't load.
+    pub plugin_note: Option<Result<String, String>>,
     /// Gift Inventory's code as typed, and whether Redeem found no code in
     /// it.
     pub redeem: String,
@@ -498,6 +511,18 @@ pub enum Event {
     /// Choosing a file for a sound, by its place in `Sound::ALL`, and
     /// the file chosen, copied in (none when the dialog was closed).
     PickSound(usize),
+    /// Custom Stream Preview's picture: the file dialog, and what it chose.
+    PickStreamPreview,
+    /// Custom App Icon's picture: the file dialog, and what it chose.
+    PickAppIcon,
+    AppIconPicked(Option<std::path::PathBuf>),
+    StreamPreviewPicked(Option<std::path::PathBuf>),
+    /// SoundPad: the file dialog for sounds and what it chose, a sound
+    /// played by its place, and Stop.
+    PickSoundPad,
+    SoundPadPicked(Vec<std::path::PathBuf>),
+    SoundPadPlay(usize),
+    SoundPadStop,
     SoundPicked(usize, Option<Result<crate::layout::ChosenSound, String>>),
     /// My Account's and the Discord page's buttons.
     Account(pages::AccountEvent),
@@ -537,6 +562,20 @@ pub enum Event {
     Inventory(InventoryInput),
     /// Server Boost's search for a server, as typed.
     BoostSearch(String),
+    /// Plugins' search typed; a card's info button, by the plugin's name.
+    PluginSearch(String),
+    PluginInfo(String),
+    /// Custom plug-ins: Load Plugin's file, and what came of it; the
+    /// folder; looking again; a plug-in on or off, reloaded or removed;
+    /// the console cleared.
+    PickPlugin,
+    PluginPicked(Option<Result<String, String>>),
+    PluginFolder,
+    PluginsRescan,
+    PluginEnable(String, bool),
+    PluginReload(String),
+    PluginRemove(String),
+    PluginConsoleClear,
     /// Gift Inventory's code as typed, and Redeem, which opens it as a
     /// gift link's dialog.
     RedeemTyped(String),
@@ -857,6 +896,48 @@ impl Settings {
                 }
             }
             Event::BoostSearch(query) => self.boost_search = query,
+            Event::PluginSearch(query) => self.plugin_search = query,
+            Event::PickPlugin => {
+                return Task::perform(
+                    async move {
+                        let file = rfd::AsyncFileDialog::new()
+                            .set_title(backcord_iced_kit::i18n::tr("Load Plugin"))
+                            .add_filter("plugin.toml, ZIP", &["toml", "zip"])
+                            .pick_file()
+                            .await?;
+                        let path = file.path().to_owned();
+                        Some(
+                            tokio::task::spawn_blocking(move || {
+                                backcord_core::plugins::install(&path)
+                            })
+                            .await
+                            .unwrap_or_else(|error| Err(error.to_string())),
+                        )
+                    },
+                    |done| Message::Settings(Event::PluginPicked(done)),
+                );
+            }
+            Event::PluginPicked(None) => {}
+            Event::PluginPicked(Some(done)) => self.plugin_note = Some(done),
+            Event::PluginFolder => {
+                if let Some(folder) = backcord_core::plugins::folder() {
+                    if let Err(error) = std::fs::create_dir_all(&folder) {
+                        tracing::warn!(%error, "could not make the plug-ins' folder");
+                    }
+                    crate::browser::open_folder(&folder);
+                }
+            }
+            Event::PluginsRescan => backcord_core::plugins::rescan(),
+            Event::PluginEnable(id, on) => backcord_core::plugins::set_enabled(&id, on),
+            Event::PluginReload(id) => backcord_core::plugins::reload(&id),
+            Event::PluginRemove(id) => {
+                self.plugin_note = backcord_core::plugins::remove(&id).err().map(Err);
+            }
+            Event::PluginConsoleClear => backcord_core::plugins::clear_console(),
+            Event::PluginInfo(name) => {
+                self.plugin_info =
+                    (self.plugin_info.as_deref() != Some(name.as_str())).then_some(name);
+            }
             Event::RedeemTyped(typed) => {
                 self.redeem = typed;
                 self.redeem_invalid = false;
@@ -901,6 +982,83 @@ impl Settings {
                     move |picked| Message::Settings(Event::SoundPicked(index, picked)),
                 );
             }
+            Event::PickStreamPreview => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(backcord_iced_kit::i18n::tr("Choose a Picture"))
+                            .add_filter(
+                                "PNG, JPEG, GIF, WebP",
+                                &["png", "jpg", "jpeg", "gif", "webp"],
+                            )
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    |path| Message::Settings(Event::StreamPreviewPicked(path)),
+                );
+            }
+            Event::PickAppIcon => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(backcord_iced_kit::i18n::tr("Choose a Picture"))
+                            .add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    |path| Message::Settings(Event::AppIconPicked(path)),
+                );
+            }
+            Event::AppIconPicked(None) => {}
+            Event::AppIconPicked(Some(path)) => match crate::custom_icon::read(&path) {
+                Ok(_) => self.pref(
+                    pages::Pref::CustomIcon(Some(path.to_string_lossy().into_owned())),
+                    cx,
+                ),
+                Err(why) => {
+                    cx.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
+                }
+            },
+            Event::StreamPreviewPicked(None) => {}
+            Event::StreamPreviewPicked(Some(path)) => {
+                self.pref(
+                    pages::Pref::StreamPreview(Some(path.to_string_lossy().into_owned())),
+                    cx,
+                );
+            }
+            Event::PickSoundPad => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(backcord_iced_kit::i18n::tr("Add Sounds"))
+                            .add_filter("MP3, Ogg, WAV", &["mp3", "ogg", "wav"])
+                            .pick_files()
+                            .await
+                            .map(|files| files.iter().map(|file| file.path().to_owned()).collect())
+                            .unwrap_or_default()
+                    },
+                    |paths| Message::Settings(Event::SoundPadPicked(paths)),
+                );
+            }
+            Event::SoundPadPicked(paths) => {
+                if !paths.is_empty() {
+                    self.pref(pages::Pref::SoundPadAdd(paths), cx);
+                }
+            }
+            Event::SoundPadPlay(index) => {
+                let prefs = &cx.layout.prefs;
+                if let Some(path) = prefs
+                    .soundpad_sounds
+                    .as_ref()
+                    .and_then(|sounds| sounds.get(index))
+                    .filter(|_| prefs.soundpad.unwrap_or(false))
+                {
+                    backcord_core::sounds::soundpad(path.into(), 1.0, 0.5, None);
+                }
+            }
+            Event::SoundPadStop => backcord_core::backcord_discord::soundpad::stop(),
             Event::SoundPicked(_, None) => {}
             Event::SoundPicked(index, Some(picked)) => self.sound_picked(index, picked, cx),
             Event::Account(event) => self.account_event(event, cx),

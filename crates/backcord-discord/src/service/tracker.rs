@@ -369,6 +369,8 @@ impl Tracker {
         servers: Vec<Server>,
         unreads: Unreads,
     ) -> Self {
+        crate::local_look::set_me(&me);
+        crate::activity::set_gateway_session(ready["session_id"].as_str());
         let mut tracker = Self {
             me,
             session: ready["session_id"].as_str().map(str::to_owned),
@@ -2243,7 +2245,12 @@ impl Tracker {
             .flatten()
             .map(|user| VoiceMember {
                 user_id: user.clone(),
-                name: name(user).to_owned(),
+                name: {
+                    if let Some(username) = names.username(user) {
+                        crate::voice_names::remember(user, username);
+                    }
+                    name(user).to_owned()
+                },
                 avatar: names.avatar(None, user),
                 muted: false,
                 deafened: false,
@@ -2410,7 +2417,12 @@ impl Tracker {
                 .or_default()
                 .push(VoiceMember {
                     user_id: user.clone(),
-                    name: names.name(guild, user).unwrap_or("Discord user").to_owned(),
+                    name: {
+                        if let Some(username) = names.username(user) {
+                            crate::voice_names::remember(user, username);
+                        }
+                        names.name(guild, user).unwrap_or("Discord user").to_owned()
+                    },
                     avatar: names.avatar(server(guild), user),
                     muted: entry.muted || entry.server_muted,
                     deafened: entry.deafened || entry.server_deafened,

@@ -91,7 +91,29 @@ fn schedule(
 /// The most bit/s a stream of `height` lines may take, as Discord's client
 /// decides it: 3.5 Mbit/s up to 720p, 9 Mbit/s above. Op 12 announces it.
 pub fn max_bitrate(height: u32) -> u32 {
-    if height > 720 { 9_000_000 } else { 3_500_000 }
+    match STREAM_BITRATE.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => {
+            if height > 720 {
+                9_000_000
+            } else {
+                3_500_000
+            }
+        }
+        chosen => chosen,
+    }
+}
+
+/// Stream Bitrate, in Extra Features: the most bit/s a stream takes, none
+/// for Discord's client's own.
+static STREAM_BITRATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The caps Stream Bitrate offers, in Mbit/s.
+pub const STREAM_BITRATES: [u32; 5] = [2, 5, 10, 15, 20];
+
+/// Sets the stream's bit rate cap, in Mbit/s, or Discord's own with none.
+pub fn set_stream_bitrate(mbps: Option<u32>) {
+    let bps = mbps.map_or(0, |mbps| mbps.clamp(1, 50) * 1_000_000);
+    STREAM_BITRATE.store(bps, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Op 5's speaking flags for a stream's sound: shared sound, not a

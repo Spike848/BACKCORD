@@ -187,7 +187,14 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     // the screen, what's received (where its Activities are) and the
     // soundboard.
     let can_clip = crate::clips::can_clip(ctx);
-    if active && (voice.can_film || can_share || sharing || voice.soundboard.is_some() || can_clip)
+    let activities_offered = crate::call::activities::offered(voice.room.as_deref());
+    if active
+        && (voice.can_film
+            || can_share
+            || sharing
+            || voice.soundboard.is_some()
+            || can_clip
+            || activities_offered)
     {
         let mut buttons = row![].spacing(8);
         let when = |message: Message| ready.then_some(message);
@@ -262,17 +269,17 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 flame(Tone::Rest, 2),
             )));
         }
-        // The limit on the cameras and streams received, lit while one is
-        // set.
-        if voice.can_film || !voice.participants.is_empty() {
-            let limited = !ctx.layout.voice.receive_limit().is_none();
+        // Discord's Activities, started in the call's channel. The
+        // received quality's limit is in the call's own controls.
+        if activities_offered {
+            let open = ctx.call.popup == Some(Popup::Activities);
             buttons = buttons.push(ctx.spot(controls::dock_button(
-                face(Icon::Tv, limited),
-                backcord_iced_kit::i18n::tr("Received quality limit"),
-                limited,
+                face(Icon::Gamepad, open),
+                backcord_iced_kit::i18n::tr("Activities"),
+                open,
                 theme,
-                Some(Message::Call(Event::Open(Popup::Limit))),
-                flame(tone(limited), 3),
+                when(Message::Call(Event::Open(Popup::Activities))),
+                flame(tone(open), 3),
             )));
         }
         if voice.soundboard.is_some() {

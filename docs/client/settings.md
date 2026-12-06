@@ -210,13 +210,25 @@ recording. Each change is kept at once in
   RPC](../discord/people.md#local-rpc-for-sites-and-apps); games and apps on
   this computer reach it either way), saying where
   there's no tray, and the renderer's switch: while it differs from the
-  renderer drawing, when it takes effect and Restart BACKCORD. After
+  renderer drawing, when it takes effect and Restart BACKCORD. Prefer the
+  power-saving GPU (`gpu_low_power`, off) asks wgpu for the low-power
+  adapter from the next start (`iced_wgpu::LOW_POWER`, a patch in
+  vendor/iced_wgpu); Trim memory when away (`trim_memory`, off) hands
+  memory back after five quiet minutes (`backcord_core::memory::trim`: the
+  working set on Windows, `malloc_trim` on Linux). Detailed logs
+  (`detailed_logs`, off) adds BACKCORD's own debug lines to its log at once,
+  as `BACKCORD_LOG=debug` does; other crates' stay out. Themes' Glow and
+  motion has Reduce motion (`reduce_motion`, off): every animation shows at
+  once (`motion::set_reduce_motion`), before Phoenix animations. After
   Developer Mode, the picture cache: what the pictures and previews kept
   on disk take, read from the cache's index as the page draws; a row of the
   sizes it may take, 256 MB to 4 GB, the chosen one lit, which the cache
   keeps beside its files rather than in `layout.json`, as it reads it before
   the window's settings; and Clear cache (see
-  [messages](../discord/messages.md)). Then Folders, as Discord's: Open data
+  [messages](../discord/messages.md)). Then App Icon (`custom_icon`,
+  `custom_icon.rs`): Choose a Picture, checked as it's chosen, and Use
+  BACKCORD's Icon; from the next start the window, the taskbar and the tray
+  show it, cut square and kept at 256 px. Then Folders, as Discord's: Open data
   folder (the data folder), Open cache folder (its `discord-media`) and, on
   Windows, Open logs folder (where `backcord.log` is), each made if missing
   and opened in the file manager (`xdg-open`, Explorer). Last, Settings
@@ -305,6 +317,74 @@ recording. Each change is kept at once in
 - Updates (Aggiornamento in Italian; the About page in the code): the build with Copy version, the update switches, the releases
   (Updates in [the window](window.md#the-window-and-the-desktop)), and
   the links.
+- Security (`pages/security.rs`): a proxy and encrypted DNS for every
+  connection (`backcord-discord/src/net.rs`), which take effect on the next
+  start; then PROTECTIONS, each off unless turned on and acting at once,
+  switched in the core's `security.rs`:
+  - Invisible Characters (`invisible_chars`): what's sent and edited loses
+    its zero-width, direction-changing and other invisible characters
+    (`without_invisible`, before anything else reads the text), but the
+    zero-width joiners inside an emoji sequence, which would split it.
+  - Suspicious Files (`suspicious_files`): an attachment's card says, in
+    red with a red edge, when its name is a program's (`.exe`, `.scr`,
+    `.bat`, `.js`, `.lnk`, `.apk`...), a program's behind a harmless
+    extension (`photo.jpg.exe`), or hides invisible or direction
+    characters, and shows the name without them. Names alone are checked.
+  - Scam Links (`scam_links`): the Discord AntiScam project's list of scam
+    domains (`backcord-discord/src/scam_links.rs`), read from GitHub, kept
+    in `scam-links.txt` and read again after 12 hours, held as one block of
+    text and the sorted starts of its lines. A message whose text or embed
+    links go to a listed domain, or one under it, has a red warning under
+    it (`ChatMessage::scam_links`); a new list renders the channels' messages
+    again the next time they show.
+  - Encrypted Messages (`encrypted_messages`): a Discord channel's, DM's
+    or group's menu has Encryption Password… (`secret_chat.rs`): a password
+    of 8 characters or more, shown or hidden, and Encrypt the messages I
+    send here (on). The passwords are kept by channel id in
+    `discord-secret-chats.json`, encrypted for the login as the drafts are.
+    A message sent where it's on goes as `🔒bkc1:` and, in URL-safe base64,
+    a random 12-byte nonce and the text sealed with AES-256-GCM, its channel
+    id as associated data, under a key made from the password and the
+    channel id by PBKDF2-HMAC-SHA256 in 600,000 rounds, made once and kept
+    in memory (`backcord-discord/src/secret.rs`). Each part of a long
+    message is sealed on its own and holds less, so it fits Discord's limit
+    once sealed; an edit is sealed too. One that comes is opened before
+    anything else reads it and shows with a small lock, or as "Encrypted
+    message" when the chat's password doesn't open it
+    (`ChatMessage::sealed`). Encrypted messages ping no one, and Discord's
+    search doesn't find them.
+  - App Lock (`app_lock`, `app_lock_password_hash`, `app_lock_after`),
+    under LOCK (`app_lock.rs`): a password of 8 characters or more, kept
+    only as `pbkdf2-sha256$600000$salt$hash` (`secret::lock_hash`, compared
+    in constant time); BACKCORD starts locked, and locks again after the time
+    chosen with nobody using it (never, 1, 5 or 15 minutes, an hour; 5 by
+    default, checked every 15 seconds) or with Lock Now. Locked, the window
+    shows only the password field, and notifications say "New message" with
+    no picture. Settings Backup leaves the hash out.
+  - Private Bookmarks (`private_bookmarks`): Bookmark Privately keeps the
+    message in `discord-private-bookmarks.json`, encrypted for the login,
+    rather than in Discord's saved messages; they list among Discord's, newest
+    first. A reminder set on one moves it to Discord, which keeps reminders.
+  - OpSec Autocorrect (`opsec`, `backcord_core::opsec`): before a message
+    goes, its own English and Italian lists put back accents and
+    apostrophes and fix common typos and shorthand; spaces, repeated
+    `!!`/`??`/`,,` and sentence capitals are evened out. Code, links,
+    `<...>`, mentions, `:emoji:` and slash commands stay as they are.
+  - Clean Delete (`clean_delete`): deleting one of this account's
+    messages (one it may edit) edits it to `.` first, its files kept, then
+    deletes it (`Command::Delete::scrub`), so other clients' loggers keep a
+    dot. Deleting goes on if the edit fails.
+  - Encrypted Archives (`encrypted_archives`): Modify Attachment has
+    ENCRYPTED ZIP, a password and Encrypt as ZIP, which replaces the file
+    waiting with a ZIP of it encrypted with AES-256 (`security::encrypted_zip`,
+    Deflate under 32 MiB), written in the temporary folder's
+    `backcord-encrypted-zips`.
+  - Anon.li Drop (`anonli`, `anonli_api_key`, `anonli_days`), under FILES:
+    the composer's + menu has Upload with Anon.li Drop, which encrypts the
+    file here with AES-256-GCM in 50 MiB chunks and uploads it to anon.li
+    with the account's API key (`ak_...`), kept 1, 3, 7 or 30 days; the
+    link, with the key after its `#`, goes into the draft
+    (`backcord-discord/src/anonli.rs`). Settings Backup leaves the key out.
 
 A setting that came with an update has a NEW tag after its name, and its
 page's row in the list one too, until Settings leaves that page; what was
@@ -376,7 +456,8 @@ See [Server Boosts and gifts](../discord/README.md#server-boosts-and-gifts).
 Extra Features (`pages/extras.rs`), under its own group at the foot of the
 column, has a card for each feature, its switch with what it does and its
 own choices under it while it's on, each kept in `layout.json`. All of
-them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Anti Nickname Change, Anti Group Call, Room mode, Auto Delete, Auto-bump, Fake Nitro and Badge Spoofer start on, Message Logger with Log my own
+them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Anti Nickname Change, Anti Group Call, Room mode, Auto Delete, Auto-bump, Fake Nitro, Badge Spoofer and the ones listed
+last, from Screen Share Alert on, start on, Message Logger with Log my own
 messages, Silent Typing (not sharing this account's typing) and No Push To
 Talk included, and Stream Proof's button sits in the header bar, with
 Local Blur and Auto Stream Proof on:
@@ -455,7 +536,11 @@ Local Blur and Auto Stream Proof on:
   account's Go Live.
 - Message Logger (`message_logger`, the core's `extras.rs`): a deleted
   message stays in a loaded channel, red, with "(deleted)", and an edited
-  one shows what it said before each edit above its text. Each deleted or
+  one shows what it said before each edit above its text. Its menu has
+  Remove from chat, for it, and Remove deleted messages, for every one the
+  chat kept; a channel's, DM's or group's menu has Remove deleted messages
+  too while it's on screen, greyed while it shows none
+  (`Action::DismissDeleted`). They go only here, not from the log. Each deleted or
   edited message it catches, in any channel, goes in its log (the core's
   `message_log.rs`, filled by `discord_text/logger.rs`): those of the
   loaded channels and the newest 1,000 that came live, up to 5,000
@@ -517,3 +602,26 @@ Local Blur and Auto Stream Proof on:
   and boost level in rows of choices, and scrolls in a short window. They
   reach the core as `Action::SpoofBadges` (`Prefs::badge_spoofer`), at
   start too; see [Badge Spoofer](../discord/people.md#badge-spoofer).
+- Screen Share Alert (`screen_share_alert`): a notification when someone
+  in this account's call starts sharing their screen (`call_sounds`).
+  Silent Calls (`silent_calls`): starting a DM or group call rings no one.
+- Microphone Bitrate (`mic_bitrate_on`, `mic_bitrate`): its dialog
+  chooses 32, 64, 96, 128 (by default), 256 or 510 kbit/s; the microphone's
+  encoder takes it at once (`opus::set_mic_bitrate`), Studio mode's before
+  it. Stream Bitrate (`stream_bitrate_on`, `stream_bitrate`): 2, 5, 10 (by
+  default), 15 or 20 Mbit/s as the most a stream's video may use, from the
+  next stream (`stream_connection::set_stream_bitrate`).
+- Custom Stream Preview (`custom_stream_preview_on`,
+  `custom_stream_preview`): its dialog's picture, as a JPEG up to 1280 by
+  720 (`extras::set_custom_stream_preview`), is the preview Discord gets of
+  this account's stream in place of a frame of it.
+- SoundPad (`soundpad`, `soundpad_sounds`, up to 24 files): its dialog
+  lists MP3, Ogg and WAV files, each with Play and a bin, and Add Sounds and
+  Stop. Play decodes up to two minutes, mixes it into what the microphone
+  sends (`backcord-discord/src/soundpad.rs`, 20 ms a frame, not while
+  muted) and plays it here at half volume.
+- Status Cycler (`status_cycler`, `status_cycler_statuses`, up to 20,
+  `status_cycler_minutes`): every 1, 2, 5 (by default), 10 or 30 minutes the
+  custom status becomes the next one listed (`Action::CycleStatus`), round
+  and round. Typing Friends (`typing_friends`): the Friends list says
+  "Typing to you…" for a friend typing in your DM, in place of their status.

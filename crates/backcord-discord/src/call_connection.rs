@@ -333,8 +333,9 @@ struct Media {
     /// and whether the last packet sent was stereo, to say when it changes.
     stereo: bool,
     sent_stereo: Option<bool>,
-    /// Whether the encoder is tuned for studio mode.
+    /// Whether the encoder is tuned for studio mode, and its bit rate.
     studio: bool,
+    bitrate: i32,
     /// One frame of the microphone, in both channels, and its Opus packet.
     pcm: Vec<f32>,
     packet: Vec<u8>,
@@ -506,6 +507,7 @@ impl Media {
             stereo: false,
             sent_stereo: None,
             studio: false,
+            bitrate: BITRATE,
             pcm: vec![0.0; FRAME * 2],
             packet: vec![0; 1500],
             sequence: rand::random(),
@@ -804,7 +806,9 @@ impl Media {
                     let mut buffer = lock(&sending.buffer);
                     let dropped = sending.dropped.swap(0, Ordering::Relaxed);
                     self.diagnostics.microphone(buffer.len(), dropped);
-                    Some(take_frame(&mut buffer, &mut self.pcm))
+                    let heard = take_frame(&mut buffer, &mut self.pcm);
+                    // SoundPad's sound, with the microphone or alone.
+                    Some(crate::soundpad::mix(&mut self.pcm, heard) || heard)
                 }
                 _ => None,
             }
@@ -851,10 +855,15 @@ impl Media {
         }
         if playing {
             let studio = opus::studio();
-            if studio != self.studio {
+            let bitrate = if studio {
+                STUDIO_BITRATE
+            } else {
+                opus::mic_bitrate().unwrap_or(BITRATE)
+            };
+            if studio != self.studio || bitrate != self.bitrate {
                 self.studio = studio;
-                self.encoder
-                    .tune(studio, if studio { STUDIO_BITRATE } else { BITRATE });
+                self.bitrate = bitrate;
+                self.encoder.tune(studio, bitrate);
             }
             // Widened or panned, the ears must stay apart all the way to
             // the listeners: Opus would otherwise fold a quiet side into one.

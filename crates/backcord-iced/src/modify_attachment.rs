@@ -24,6 +24,9 @@ use crate::{
 const WIDTH: f32 = 440.0;
 const NAME_FIELD: &str = "attachment-name";
 const DESCRIPTION_FIELD: &str = "attachment-description";
+const ZIP_FIELD: &str = "attachment-zip-password";
+/// Encrypted Archives' shortest password.
+pub const ZIP_SHORTEST: usize = 8;
 /// The longest description Discord takes.
 pub const DESCRIPTION_MOST: usize = 1024;
 
@@ -38,6 +41,8 @@ pub struct Shown {
     pub spoiler: bool,
     /// A picture, which takes a description.
     image: bool,
+    /// Encrypted Archives' password, as it's typed.
+    pub zip_password: String,
 }
 
 #[derive(Clone, Debug)]
@@ -50,6 +55,9 @@ pub enum Event {
     Description(String),
     Spoiler(bool),
     Save,
+    /// Encrypted Archives: the password typed, and Encrypt as ZIP.
+    ZipPassword(String),
+    Zip,
 }
 
 fn message(event: Event) -> Message {
@@ -75,6 +83,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 description: file.description.clone(),
                 spoiler: file.spoiler,
                 image: file.image,
+                zip_password: String::new(),
             });
             operation::focus(NAME_FIELD)
         }
@@ -106,6 +115,26 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 shown.description = description.chars().take(DESCRIPTION_MOST).collect();
             }
             Task::none()
+        }
+        Event::ZipPassword(password) => {
+            if let Some(shown) = &mut app.modify_attachment {
+                shown.zip_password = password;
+            }
+            Task::none()
+        }
+        Event::Zip => {
+            let Some(shown) = app
+                .modify_attachment
+                .take_if(|shown| shown.zip_password.chars().count() >= ZIP_SHORTEST)
+            else {
+                return Task::none();
+            };
+            app.client.dispatch(Action::ZipStaged {
+                aside: shown.aside,
+                index: shown.index,
+                password: shown.zip_password,
+            });
+            Task::batch([app.sync(), crate::composer::refocus(app)])
         }
         Event::Spoiler(on) => {
             if let Some(shown) = &mut app.modify_attachment {
@@ -166,6 +195,35 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
                 Some(message(Event::Spoiler(!shown.spoiler))),
             )
             .view(ctx.look),
+        );
+    }
+    // Encrypted Archives, in Settings › Security.
+    if backcord_core::security::encrypted_archives() {
+        let short = shown.zip_password.chars().count() < ZIP_SHORTEST;
+        body.push(form::heading(theme, tr("ENCRYPTED ZIP")));
+        body.push(form::beside(
+            form::field(
+                theme,
+                ZIP_FIELD,
+                tr("Password, at least 8 characters"),
+                &shown.zip_password,
+            )
+            .secure(true)
+            .padding([8.0, 10.0])
+            .on_input(|password| message(Event::ZipPassword(password)))
+            .on_submit(message(Event::Zip)),
+            action(
+                theme,
+                tr("Encrypt as ZIP"),
+                Kind::Plain,
+                (!short).then(|| message(Event::Zip)),
+            ),
+        ));
+        body.push(
+            text(tr("The file goes as a ZIP encrypted with AES-256, which 7-Zip and WinRAR open with the password. Give the password another way, not in the same chat."))
+                .size(12)
+                .color(theme.muted)
+                .into(),
         );
     }
     body.push(buttons([

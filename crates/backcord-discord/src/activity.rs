@@ -512,6 +512,25 @@ impl VoiceActivity {
     }
 }
 
+/// This account's gateway session, as READY named it: what starting an
+/// Activity and leaving it go with.
+static GATEWAY_SESSION: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keeps the gateway session READY named.
+pub(crate) fn set_gateway_session(session: Option<&str>) {
+    *GATEWAY_SESSION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = session.map(str::to_owned);
+}
+
+/// This account's gateway session, once READY came.
+pub fn gateway_session() -> Option<String> {
+    GATEWAY_SESSION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
 /// Applications' names, by id, as Discord gave them with their icons:
 /// what an Activity in a voice channel is called once its icon came.
 static NAMES: LazyLock<Mutex<HashMap<Box<str>, Box<str>>>> = LazyLock::new(Default::default);

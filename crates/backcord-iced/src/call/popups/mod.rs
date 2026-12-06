@@ -104,6 +104,14 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
             return Task::none();
         }
         Popup::Live | Popup::Limit => app.call.popup = Some(popup),
+        Popup::Activities => {
+            app.call.popup = Some(popup);
+            return Task::batch([
+                crate::call::activities::opened(app),
+                app.sync(),
+                operation::focus(crate::call::activities::SEARCH),
+            ]);
+        }
         Popup::Room => {
             room::place_newcomers(app);
             app.call.popup = Some(popup);
@@ -183,6 +191,10 @@ pub fn call_popup_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
             limit::LIMIT_WIDTH,
         ),
         Popup::Room => (room::room_menu(ctx), room::ROOM_WIDTH),
+        Popup::Activities => (
+            crate::call::activities::menu(ctx),
+            crate::call::activities::WIDTH,
+        ),
         Popup::Soundboard => (
             crate::call::popups::soundboard::soundboard(ctx),
             SOUNDBOARD_SPAN,

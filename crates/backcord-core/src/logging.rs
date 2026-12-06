@@ -1,6 +1,17 @@
 use std::{fs::File, path::Path, process::Stdio, sync::OnceLock};
 
-use tracing_subscriber::{filter::LevelFilter, filter::Targets, prelude::*};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tracing_subscriber::{filter::LevelFilter, prelude::*};
+
+/// Advanced's Detailed Logs: BACKCORD's own debug lines too.
+static DETAILED: AtomicBool = AtomicBool::new(false);
+
+/// Detailed Logs turned on or off, from now on.
+pub fn set_detailed(on: bool) {
+    DETAILED.store(on, Ordering::Relaxed);
+    tracing::callsite::rebuild_interest_cache();
+}
 
 pub fn init() {
     // Several tests in one process may call this; the first subscriber stays.
@@ -74,20 +85,40 @@ const LOG_FILE_SIZE: u64 = 4 << 20;
 
 // Dependency debug logs can contain tokens or message content. Keep them off.
 // `BACKCORD_LOG=debug` shows BACKCORD's own, such as what Go Live's servers say.
-fn filter() -> Targets {
-    let level = if std::env::var("BACKCORD_LOG").is_ok_and(|level| level == "debug") {
-        LevelFilter::DEBUG
-    } else {
-        LevelFilter::INFO
-    };
-    Targets::new()
-        .with_target("backcord", level)
-        .with_target("backcord_core", level)
+// Detailed Logs does the same from Settings, without a restart.
+fn filter() -> tracing_subscriber::filter::FilterFn<impl Fn(&tracing::Metadata<'_>) -> bool> {
+    let asked = std::env::var("BACKCORD_LOG").is_ok_and(|level| level == "debug");
+    tracing_subscriber::filter::filter_fn(move |meta| {
+        let level = if asked || DETAILED.load(Ordering::Relaxed) {
+            LevelFilter::DEBUG
+        } else {
+            LevelFilter::INFO
+        };
+        ours(meta.target()) && *meta.level() <= level
+    })
+}
+
+/// Whether `target` is BACKCORD's own: `backcord`, `backcord_core` and
+/// their modules, as `Targets` matched them.
+fn ours(target: &str) -> bool {
+    ["backcord", "backcord_core"].iter().any(|crate_name| {
+        target
+            .strip_prefix(crate_name)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::io::Write;
+
+    #[test]
+    fn only_backcords_own_lines_are_logged() {
+        assert!(super::ours("backcord"));
+        assert!(super::ours("backcord_core::voice"));
+        assert!(!super::ours("backcord_discord::api"));
+        assert!(!super::ours("reqwest::connect"));
+    }
 
     #[test]
     fn a_full_log_starts_over_and_takes_what_comes_after() {

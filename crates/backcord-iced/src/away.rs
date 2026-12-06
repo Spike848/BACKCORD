@@ -24,6 +24,9 @@ use crate::app::{App, Message};
 /// AFK timeout that matters is a minute; its timeouts count from the last
 /// input, not from this.
 pub const QUIET: Duration = Duration::from_secs(15);
+/// How long nobody uses BACKCORD before Trim Memory When Away hands its
+/// memory back.
+const TRIM_AFTER: Duration = Duration::from_secs(5 * 60);
 
 /// When someone last used the window, in Unix milliseconds.
 pub(crate) static LAST_USE: AtomicU64 = AtomicU64::new(0);
@@ -34,12 +37,19 @@ pub enum Event {
     Check,
     /// Someone used the window after it went quiet.
     Used,
+    /// Trim Memory When Away's timer.
+    Trim,
 }
 
 /// Whether Discord heard nobody is using BACKCORD.
 #[derive(Default)]
 pub struct Away {
     pub inactive: bool,
+}
+
+/// Now, in Unix milliseconds, as [`LAST_USE`] counts.
+pub(crate) fn now_ms() -> u64 {
+    now()
 }
 
 fn now() -> u64 {
@@ -78,6 +88,21 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             app.away.inactive = true;
             tell_away(app);
+            // Trim Memory When Away, once it has been quiet long enough.
+            if app.layout.prefs.trim_memory == Some(true) {
+                return crate::after(TRIM_AFTER - QUIET, Message::Away(Event::Trim));
+            }
+            Task::none()
+        }
+        Event::Trim => {
+            let quiet =
+                Duration::from_millis(now().saturating_sub(LAST_USE.load(Ordering::Relaxed)));
+            if app.away.inactive
+                && quiet >= TRIM_AFTER
+                && app.layout.prefs.trim_memory == Some(true)
+            {
+                backcord_core::memory::trim();
+            }
             Task::none()
         }
         Event::Used => {

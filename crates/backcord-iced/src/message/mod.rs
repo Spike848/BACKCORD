@@ -257,6 +257,23 @@ pub fn message_content<'a>(
         theme.text
     };
     let editing = ctx.composer.editing.as_deref() == Some(message.item.as_str());
+    if message.sealed == chat::Sealed::Locked && !editing {
+        content = content.push(
+            row![
+                ctx.look.glyph(Icon::Lock, 14, theme.muted),
+                text(backcord_iced_kit::i18n::tr(
+                    "Encrypted message. Set this chat's password to read it."
+                ))
+                .size(14)
+                .font(ITALIC)
+                .color(theme.muted)
+                .width(Length::Fill)
+                .wrapping(text::Wrapping::WordOrGlyph)
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    }
     if editing {
         content = content.push(crate::edit::inline_edit(ctx));
     } else if !look.body.parts.is_empty() && !look.body.plain().is_empty() {
@@ -291,6 +308,23 @@ pub fn message_content<'a>(
                 .size(10)
                 .color(theme.muted),
         );
+    }
+    // Encrypted Messages: a small lock under one its password opened.
+    if message.sealed == chat::Sealed::Opened {
+        content = content.push(
+            row![
+                ctx.look.glyph(Icon::Lock, 10, theme.muted),
+                text(backcord_iced_kit::i18n::tr("encrypted"))
+                    .size(10)
+                    .color(theme.muted)
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        );
+    }
+    // Link Scams, in Settings › Security: a red line naming the domains.
+    if !message.scam_links.is_empty() {
+        content = content.push(scam_warning(ctx, &message.scam_links));
     }
     if !editing && let Some(translation) = crate::translate::under(ctx, &message.item) {
         content = content.push(translation);
@@ -1152,6 +1186,14 @@ fn delivery_line<'a>(
         chat::Delivery::Sent => return None,
         chat::Delivery::Sending if message.attachments.is_empty() => return None,
         chat::Delivery::Sending => (upload_words(message), false, true),
+        chat::Delivery::Queued(until) => (
+            backcord_iced_kit::i18n::t(format!(
+                "Queued. Discord asked to wait; it goes by itself in {}.",
+                crate::composer::time_left(until)
+            )),
+            false,
+            true,
+        ),
         chat::Delivery::Waiting => (
             backcord_iced_kit::i18n::tr(
                 "Not sent yet. BACKCORD sends it when the connection returns.",
@@ -1321,6 +1363,27 @@ fn ephemeral_line<'a>(ctx: crate::ctx::Ctx<'a>, message: &ChatMessage) -> Elemen
 pub fn content_width_of(ctx: crate::ctx::Ctx<'_>, row: usize) -> f32 {
     let (lane, _) = ctx.lane_place(row);
     (lane.width - GUTTER - END_PAD).max(0.0)
+}
+
+/// Link Scams' warning under a message: the listed scam domains its links
+/// go to, in the danger's ink, wrapped to the message's width.
+fn scam_warning<'a>(ctx: crate::ctx::Ctx<'a>, domains: &[String]) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let words = backcord_iced_kit::i18n::t(format!(
+        "Known scam link: {}. Don't open it or sign in there.",
+        domains.join(", ")
+    ));
+    row![
+        ctx.look.glyph(Icon::TriangleAlert, 16, theme.danger),
+        text(words)
+            .size(14)
+            .color(theme.danger)
+            .width(Length::Fill)
+            .wrapping(text::Wrapping::WordOrGlyph)
+    ]
+    .spacing(6)
+    .align_y(Alignment::Start)
+    .into()
 }
 
 #[cfg(test)]

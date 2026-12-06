@@ -53,6 +53,8 @@ pub enum Event {
     Input(ShopInput),
     /// Copy a gift's link.
     Copy(String),
+    /// Local Decoration: wear this decoration's SKU here alone, or none.
+    WearLocally(Option<String>),
 }
 
 fn input(input: ShopInput) -> Message {
@@ -66,6 +68,13 @@ pub fn update(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
             Task::none()
         }
         Event::Copy(text) => iced::clipboard::write(text),
+        Event::WearLocally(sku) => {
+            let prefs = &mut cx.layout.prefs;
+            prefs.local_decoration.clone_from(&sku);
+            crate::settings::apply_local_decoration(prefs);
+            cx.keep("local_decoration", sku);
+            Task::none()
+        }
     }
 }
 
@@ -820,6 +829,25 @@ fn details_view<'a>(
             tr("Buy Gift"),
             Kind::Plain,
             Some(checkout(ShopPay::Money, true)),
+        ));
+    }
+    // Local Decoration: worn here alone, free.
+    if product.kind == ShopKind::Decoration && ctx.layout.prefs.local_decoration_on.unwrap_or(false)
+    {
+        let sku = product
+            .items
+            .first()
+            .map_or_else(|| product.sku.clone(), |item| item.sku.clone());
+        let worn = ctx.layout.prefs.local_decoration.as_deref() == Some(sku.as_str());
+        buttons = buttons.push(controls::action(
+            theme,
+            if worn {
+                tr("Remove Local Decoration")
+            } else {
+                tr("Wear Locally")
+            },
+            Kind::Plain,
+            Some(Message::Shop(Event::WearLocally((!worn).then_some(sku)))),
         ));
     }
     part = part.push(buttons.wrap().vertical_spacing(8));

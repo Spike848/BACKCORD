@@ -659,8 +659,14 @@ async fn run(progress: impl Fn(Progress)) {
     progress(match linked.and_then(|login| token::store(&login)) {
         Ok(()) => Progress::Linked,
         Err(error) => match error.downcast_ref::<Stopped>() {
-            Some(Stopped::Expired) => Progress::Expired,
-            Some(stopped) => Progress::Failed(stopped.to_string()),
+            Some(Stopped::Expired) => {
+                tracing::warn!("the QR code to link Discord expired or was dropped");
+                Progress::Expired
+            }
+            Some(stopped) => {
+                tracing::warn!(%stopped, "linking Discord by QR code stopped");
+                Progress::Failed(stopped.to_string())
+            }
             None => {
                 tracing::warn!(error = format!("{error:#}"), "could not link Discord");
                 Progress::Failed(format!("BACKCORD couldn't link Discord: {error}"))

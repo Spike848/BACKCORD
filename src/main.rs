@@ -39,6 +39,8 @@ pub const APP_ID: &str = "io.github.spike848.BACKCORD";
 #[cfg(not(windows))]
 pub const APP_ID: &str = "io.github.spike848.BACKCORD";
 #[cfg(all(windows, feature = "desktop"))]
+mod activity_window;
+#[cfg(all(windows, feature = "desktop"))]
 mod overlay_window;
 #[cfg(feature = "desktop")]
 mod taskbar_badge;
@@ -411,8 +413,24 @@ fn launch(
     };
     // Only once this start is the folder's BACKCORD, so a running one
     // never has its login swapped under it.
+    // A window of its own for a saved account: pinned to it, the linked
+    // account left as it is.
     #[cfg(feature = "discord")]
-    if let Some(account) = start.account.as_deref().filter(|_| !preview) {
+    let window_account = std::env::var(backcord_core::backcord_discord::token::WINDOW_ACCOUNT)
+        .ok()
+        .filter(|id| !id.is_empty());
+    #[cfg(feature = "discord")]
+    if let Some(id) = window_account.as_deref()
+        && let Err(error) = backcord_core::backcord_discord::token::pin(id)
+    {
+        tracing::warn!(%error, "could not start with the account of this window");
+    }
+    #[cfg(feature = "discord")]
+    if let Some(account) = start
+        .account
+        .as_deref()
+        .filter(|_| !preview && window_account.is_none())
+    {
         match backcord_core::backcord_discord::token::link_at_start(account) {
             Ok(switched) => {
                 tracing::info!(switched, "starting with the account --account names");

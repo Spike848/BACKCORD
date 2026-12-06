@@ -1501,6 +1501,34 @@ pub(super) fn bio_view<'a>(
     .into()
 }
 
+/// How old the Discord account with the id `id` is, from the time in its
+/// snowflake: years, else months, else days.
+fn account_age(id: &str) -> Option<String> {
+    let snowflake: u64 = id.parse().ok()?;
+    let made_ms = (snowflake >> 22) + 1_420_070_400_000;
+    let now_ms = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_millis(),
+    )
+    .ok()?;
+    Some(age_text(now_ms.checked_sub(made_ms)? / 86_400_000))
+}
+
+/// `days` as an age: "3 years", "5 months", "12 days".
+fn age_text(days: u64) -> String {
+    use backcord_iced_kit::i18n::tr;
+    let (count, one, many) = if days >= 365 {
+        (days / 365, "year", "years")
+    } else if days >= 30 {
+        (days / 30, "month", "months")
+    } else {
+        (days, "day", "days")
+    };
+    format!("{count} {}", tr(if count == 1 { one } else { many }))
+}
+
 /// Member Since's dates in one row, as Discord's: the Discord logo and
 /// the account's date, then a bullet, the server's icon and the date of
 /// joining it.
@@ -1522,6 +1550,10 @@ pub(super) fn member_since<'a>(
                 .size(14)
                 .color(ink),
         );
+        // The account's age, from when its id was made.
+        if let Some(age) = account_age(&profile.id) {
+            line = line.push(text(format!("({age})")).size(14).color(ink));
+        }
     }
     if profile.created.is_some() && profile.joined.is_some() {
         line = line.push(text("\u{2022}").size(14).color(ink));

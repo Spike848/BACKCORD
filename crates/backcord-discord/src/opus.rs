@@ -72,6 +72,24 @@ pub fn studio() -> bool {
     STUDIO.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Microphone Bitrate, in Extra Features: the microphone's bit/s, none for
+/// BACKCORD's own. Studio mode's goes before it.
+static MIC_BITRATE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The bit rates Microphone Bitrate offers, in kbit/s.
+pub const MIC_BITRATES: [i32; 6] = [32, 64, 96, 128, 256, 510];
+
+/// Sets the microphone's bit rate, in kbit/s, or BACKCORD's own with none.
+pub fn set_mic_bitrate(kbps: Option<i32>) {
+    let bps = kbps.map_or(0, |kbps| kbps.clamp(6, 510) * 1000);
+    MIC_BITRATE.store(bps, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The microphone's bit rate as chosen, if one is.
+pub fn mic_bitrate() -> Option<i32> {
+    Some(MIC_BITRATE.load(std::sync::atomic::Ordering::Relaxed)).filter(|bps| *bps > 0)
+}
+
 /// What an encoder is tuned for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Application {

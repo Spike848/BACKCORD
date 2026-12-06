@@ -211,6 +211,16 @@ pub struct App {
     pub last_server: Option<String>,
     /// Modify Attachment's dialog, while a waiting file's is open.
     pub modify_attachment: Option<crate::modify_attachment::Shown>,
+    /// Encrypted Messages' dialog, while a chat's is open.
+    pub secret_chat: Option<crate::secret_chat::Shown>,
+    /// App Lock: shut, or what's typed to open it.
+    pub lock: crate::app_lock::Lock,
+    /// Anon.li Drop: the file uploading, if one is.
+    pub anonli_uploading: Option<String>,
+    /// The file External Upload is sending, while it goes.
+    pub file_host_uploading: Option<String>,
+    /// Link Check's dialog, while it's open.
+    pub link_check: Option<crate::link_check::Shown>,
     /// View Icons: the large pictures already downloaded ahead, once each.
     pub icons_ahead: std::collections::HashSet<String>,
     /// Stream Proof, while on.
@@ -305,11 +315,74 @@ impl App {
         backcord_iced_kit::widgets::motion::set_phoenix(
             layout.prefs.phoenix_animations.unwrap_or(true),
         );
+        backcord_iced_kit::widgets::motion::set_reduce_motion(
+            layout.prefs.reduce_motion.unwrap_or(false),
+        );
+        if layout.prefs.detailed_logs == Some(true) {
+            backcord_core::logging::set_detailed(true);
+        }
         backcord_core::discord::set_custom_games(&layout.prefs.game_executables);
         backcord_core::discord::allow_discord_pages(layout.prefs.discord_pages.unwrap_or(true));
         client.share_typing = layout.prefs.share_typing.unwrap_or(false);
         backcord_core::extras::set_message_logger(layout.prefs.message_logger.unwrap_or(true));
         backcord_core::extras::set_split_long(layout.prefs.split_long_messages.unwrap_or(true));
+        backcord_core::security::set_strip_invisible(layout.prefs.invisible_chars.unwrap_or(false));
+        backcord_core::security::set_file_warnings(layout.prefs.suspicious_files.unwrap_or(false));
+        backcord_core::security::set_strip_metadata(layout.prefs.strip_metadata.unwrap_or(false));
+        backcord_core::security::set_anonymous_names(layout.prefs.anonymous_names.unwrap_or(false));
+        backcord_core::security::set_scam_links(layout.prefs.scam_links.unwrap_or(false));
+        backcord_core::security::set_opsec(layout.prefs.opsec.unwrap_or(false));
+        backcord_core::security::set_clean_delete(layout.prefs.clean_delete.unwrap_or(true));
+        crate::settings::apply_av(&layout.prefs);
+        crate::settings::apply_local_decoration(&layout.prefs);
+        crate::settings::timed_messages(&layout.prefs);
+        backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
+        backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
+        backcord_core::extras::set_long_as_file(layout.prefs.long_as_file.unwrap_or(false));
+        backcord_core::extras::set_stream_peek(layout.prefs.stream_peek.unwrap_or(false));
+        backcord_core::extras::set_quote_image(layout.prefs.quote_image.unwrap_or(false));
+        backcord_core::extras::set_role_colors_everywhere(
+            layout.prefs.role_colors_everywhere.unwrap_or(false),
+        );
+        backcord_core::security::set_encrypted_archives(
+            layout.prefs.encrypted_archives.unwrap_or(false),
+        );
+        backcord_core::security::set_private_bookmarks(
+            layout.prefs.private_bookmarks.unwrap_or(false),
+        );
+        backcord_core::security::set_encrypted_messages(
+            layout.prefs.encrypted_messages.unwrap_or(false),
+        );
+        backcord_core::extras::set_send_queue(layout.prefs.send_queue.unwrap_or(false));
+        backcord_core::extras::set_original_images(layout.prefs.original_images.unwrap_or(false));
+        backcord_core::extras::set_reverse_image_search(
+            layout.prefs.reverse_image_search.unwrap_or(false),
+        );
+        backcord_core::extras::set_save_all_attachments(
+            layout.prefs.save_all_attachments.unwrap_or(false),
+        );
+        backcord_core::extras::set_zip_preview(layout.prefs.zip_preview.unwrap_or(false));
+        backcord_core::extras::set_pdf_preview(layout.prefs.pdf_preview.unwrap_or(false));
+        backcord_core::extras::set_link_check(layout.prefs.link_check.unwrap_or(false));
+        backcord_core::extras::set_picture_in_picture(
+            layout.prefs.picture_in_picture.unwrap_or(false),
+        );
+        backcord_core::extras::set_split_files(layout.prefs.split_files.unwrap_or(false));
+        backcord_core::extras::set_message_preview(layout.prefs.message_preview.unwrap_or(true));
+        backcord_core::extras::set_voice_narrator(layout.prefs.voice_narrator.unwrap_or(false));
+        if layout.prefs.voice_narrator.unwrap_or(false) {
+            backcord_core::narrator::ensure_loquendo(client.root().to_owned(), false);
+        }
+        backcord_core::plugins::start(client.root().to_owned());
+        backcord_core::extras::set_voice_stats(layout.prefs.voice_stats.unwrap_or(false));
+        backcord_core::extras::set_auto_zip(
+            layout.prefs.auto_zip.unwrap_or(false),
+            layout
+                .prefs
+                .auto_zip_types
+                .as_deref()
+                .unwrap_or(backcord_core::extras::AUTO_ZIP_DEFAULT),
+        );
         backcord_core::extras::set_log_own(layout.prefs.message_logger_own.unwrap_or(true));
         crate::message_log::apply(&layout.prefs);
         crate::settings::relationship_notifier(&layout.prefs);
@@ -413,6 +486,11 @@ impl App {
             combos: false,
             last_server: None,
             modify_attachment: None,
+            secret_chat: None,
+            lock: Default::default(),
+            anonli_uploading: None,
+            file_host_uploading: None,
+            link_check: None,
             stream_proof: Default::default(),
             icons_ahead: Default::default(),
             aside: None,
@@ -461,10 +539,12 @@ impl App {
             Task::none()
         };
         let away = crate::away::watch_away();
+        // App Lock: with a password, BACKCORD starts locked.
+        let lock = crate::app_lock::shut(&mut app);
         let backdrop = crate::backdrop::load(&app);
         (
             app,
-            Task::batch([sync, frames, focus, away, talk, backdrop]),
+            Task::batch([sync, frames, focus, away, talk, backdrop, lock]),
         )
     }
 
@@ -632,6 +712,12 @@ impl App {
                 Task::none()
             }
             Message::ModifyAttachment(event) => crate::modify_attachment::update(self, event),
+            Message::SecretChat(event) => crate::secret_chat::update(self, event),
+            Message::AppLock(event) => crate::app_lock::update(self, event),
+            Message::AnonLi(event) => crate::anonli::update(self, event),
+            Message::FileHost(event) => crate::file_hosts::update(self, event),
+            Message::LinkCheck(event) => crate::link_check::update(self, event),
+            Message::StatusCycler(event) => crate::status_cycler::update(self, event),
             Message::StreamProof(event) => self.stream_proof_event(event),
             Message::Thread(event) => crate::thread::update(self, event),
             Message::Popover(event) => crate::header_popovers::popover_event(self, event),
@@ -736,6 +822,24 @@ impl App {
             Message::Status(event) => self.status_event(event),
             Message::Switcher(event) => self.switcher_event(event),
             Message::Shell(event) => self.shell_event(event),
+            Message::Plugins => {
+                for (title, body) in backcord_core::plugins::take_alerts() {
+                    self.client.notify(backcord_core::chat::Alert {
+                        room: String::new(),
+                        title,
+                        body,
+                        picture: None,
+                        call: false,
+                        mention: false,
+                        relationship: false,
+                        friend: None,
+                        event: true,
+                        notice: None,
+                        english_body: false,
+                    });
+                }
+                self.shell_sync()
+            }
             Message::Bar(event) => crate::window_bar::update(self, event),
         }
     }

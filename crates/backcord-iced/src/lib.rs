@@ -41,6 +41,7 @@ mod bot_select;
 mod browse_channels;
 mod browser;
 mod call;
+mod quote;
 use backcord_iced_kit::canvas;
 mod channel_settings;
 mod chat_export;
@@ -66,15 +67,23 @@ use backcord_iced_kit::elide;
 use backcord_iced_kit::field;
 use backcord_iced_kit::fonts;
 use backcord_iced_kit::form;
+mod anonli;
+mod app_lock;
+mod custom_icon;
+mod file_hosts;
 mod folder_colour;
 mod format;
 mod forum;
 mod forward;
 mod found;
 mod frame;
+mod link_check;
 mod message_log;
 mod mod_view;
 mod modify_attachment;
+mod pip;
+mod secret_chat;
+mod status_cycler;
 use backcord_iced_kit::frames;
 mod friends;
 mod graphics;
@@ -178,10 +187,11 @@ use crate::{app::App, client::Client};
 /// Labels in the language BACKCORD shows, for the desktop's own menus and
 /// notifications.
 pub use backcord_iced_kit::i18n::{t, tr};
+pub use custom_icon::{Icon as CustomIcon, custom_icon};
 pub use desktop::{
-    Desktop, Drag, Heard, Notifier, Offered, PasteReader, PointerAt, Tell, Toggled, Tray,
-    TrayChoice, TrayShown, TrayStatus, UpdateChoices, UpdateStatus, Updates, UpdatesShown, WebPage,
-    WebPlace,
+    ActivityPage, ActivityReply, Desktop, Drag, Heard, Notifier, Offered, PasteReader, PointerAt,
+    Tell, Toggled, Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices, UpdateStatus, Updates,
+    UpdatesShown, WebPage, WebPlace,
 };
 /// The window the desktop's parts act on, by its handles.
 pub use iced::window::Window;
@@ -257,6 +267,7 @@ pub fn run(
 ) -> anyhow::Result<Exit> {
     // The renderer first: each picture is made in its format.
     let plan = graphics::plan(&root, options.renderer, options.gpu_failure);
+    custom_icon::load(&root);
     renderer::choose(plan.gpu);
     BUILD.set(options.build).ok();
     desktop::install(options.desktop);

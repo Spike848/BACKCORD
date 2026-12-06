@@ -1,0 +1,6 @@
+name = "Promemoria"
+author = "BACKCORD"
+version = "1.0"
+description = "/ricorda <minuti> <testo>: una notifica dopo quei minuti. /promemoria li elenca."
+api = 1
+permissions = []

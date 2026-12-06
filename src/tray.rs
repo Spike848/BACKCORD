@@ -167,6 +167,13 @@ fn logo(size: u32, badge: Badge) -> Option<crate::icon::Rgba> {
     static SOURCE: OnceLock<Option<image::RgbaImage>> = OnceLock::new();
     let source = SOURCE
         .get_or_init(|| {
+            // Custom App Icon's picture, when one is chosen.
+            if let Some(icon) = backcord_iced::custom_icon()
+                && let Some(picture) =
+                    image::RgbaImage::from_raw(icon.side, icon.side, icon.pixels.clone())
+            {
+                return Some(picture);
+            }
             image::load_from_memory(include_bytes!("../packaging/backcord-logo.png"))
                 .ok()
                 .map(|picture| picture.to_rgba8())

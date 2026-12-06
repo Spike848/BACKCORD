@@ -2958,3 +2958,70 @@ fn avatar_neon_switch_its_colour_and_its_own_intensity() {
     let _ = app.update(Message::Settings(Event::Search("avatar neon".into())));
     assert!(present(&app, "Themes"), "a search finds it");
 }
+
+/// The audio and video extras start off, and Microphone Bitrate keeps the
+/// bit rate chosen in its dialog and its switch across a restart.
+#[test]
+fn audio_and_video_extras_start_off_and_keep_their_choices() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Extras);
+    let prefs = &app.layout.prefs;
+    assert_eq!(
+        (
+            prefs.screen_share_alert,
+            prefs.silent_calls,
+            prefs.mic_bitrate_on,
+            prefs.stream_bitrate_on,
+            prefs.custom_stream_preview_on,
+            prefs.soundpad
+        ),
+        (None, None, None, None, None, None),
+        "off unless turned on"
+    );
+    let _ = app.update(Message::Settings(Event::Extra(Some(
+        crate::settings::Extra::MicBitrate,
+    ))));
+    assert!(shows(&app, "BIT RATE"));
+    interact(&mut app, |ui| {
+        ui.click("256 kbit/s").expect("the bit rate");
+    });
+    assert_eq!(app.layout.prefs.mic_bitrate, Some(256));
+    let _ = app.update(Message::Settings(Event::Pref(
+        crate::settings::Pref::MicBitrateOn(true),
+    )));
+    let again = start(&folder, true);
+    assert_eq!(again.layout.prefs.mic_bitrate_on, Some(true));
+    assert_eq!(stored(&folder)["mic_bitrate"], 256);
+}
+
+/// Status Cycler starts off; its dialog adds statuses, which are kept
+/// across a restart, and removes them.
+#[test]
+fn status_cycler_keeps_the_statuses_added() {
+    use crate::status_cycler::Event as Cycle;
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Extras);
+    assert_eq!(app.layout.prefs.status_cycler, None, "off unless turned on");
+    let _ = app.update(Message::Settings(Event::Extra(Some(
+        crate::settings::Extra::StatusCycler,
+    ))));
+    assert!(shows(&app, "STATUSES"));
+    for status in ["  Studying  ", "Gaming"] {
+        let _ = app.update(Message::StatusCycler(Cycle::Draft(status.into())));
+        let _ = app.update(Message::StatusCycler(Cycle::Add));
+    }
+    // Nothing typed adds nothing.
+    let _ = app.update(Message::StatusCycler(Cycle::Add));
+    assert_eq!(
+        app.layout.prefs.status_cycler_statuses.as_deref(),
+        Some(&["Studying".to_owned(), "Gaming".to_owned()][..])
+    );
+    let _ = app.update(Message::Settings(Event::Pref(
+        crate::settings::Pref::StatusCyclerRemove(0),
+    )));
+    let again = start(&folder, true);
+    assert_eq!(
+        again.layout.prefs.status_cycler_statuses,
+        Some(vec!["Gaming".to_owned()])
+    );
+}

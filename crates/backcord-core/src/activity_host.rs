@@ -1,0 +1,672 @@
+//! Discord's Activities (Putt Party, Watch Together, ...) run in BACKCORD as
+//! Discord's desktop client runs them: the shelf lists them, starting one
+//! asks Discord to launch it in the voice channel, and its page from
+//! `{application}.discordsays.com` opens in a web view of the desktop's.
+//!
+//! The page holds Discord's Embedded App SDK, which talks to the client
+//! that frames it by `postMessage`. Here the page is the web view's own,
+//! not framed: [`SCRIPT`], run in it before its own scripts, takes what the
+//! SDK posts to its parent (the page itself) to BACKCORD, and posts
+//! BACKCORD's answers to the page from its own origin, which the SDK
+//! trusts. [`Bridge`] answers: the handshake, the commands an Activity
+//! needs (authorizing it for its own sign-in, the channel, who plays) and
+//! the events it subscribes to. The account's token never reaches the page:
+//! an authorization asks Discord here and hands the page only its code.
+
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
+
+use backcord_discord::api::Api;
+use serde_json::{Value, json};
+
+/// What runs in an Activity's page before its own scripts: the SDK's posts
+/// to its parent go to BACKCORD (wry's `ipc`), and `__backcord.deliver`
+/// posts BACKCORD's answers to the page from its own origin.
+pub const SCRIPT: &str = r#"(() => {
+  if (window.__backcord || window.top !== window) return;
+  const own = window.postMessage.bind(window);
+  const toHost = (text) => {
+    if (window.ipc && window.ipc.postMessage) return window.ipc.postMessage(text);
+    if (window.chrome && window.chrome.webview) return window.chrome.webview.postMessage(text);
+  };
+  Object.defineProperty(window, "__backcord", {
+    value: Object.freeze({ deliver: (message) => own(message, window.location.origin) }),
+  });
+  window.postMessage = function (message, target, transfer) {
+    if (Array.isArray(message) && message.length === 2 && typeof message[0] === "number"
+        && message[1] !== null && typeof message[1] === "object") {
+      try { toHost(JSON.stringify(message)); } catch (_) {}
+      return;
+    }
+    return own(message, target, transfer);
+  };
+})();"#;
+
+/// The scopes an Activity may be authorized for here: its sign-in, and
+/// what it reads of the call. Any other it asks for is left out.
+const SCOPES: &[&str] = &[
+    "identify",
+    "guilds",
+    "guilds.members.read",
+    "rpc.voice.read",
+    "rpc.activities.write",
+    "applications.commands",
+    "applications.entitlements",
+];
+
+/// An Activity on the shelf.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub application: String,
+    pub name: String,
+    pub description: String,
+    pub icon: Option<String>,
+    /// Whether Discord marks it as only for those of age.
+    pub age_gated: bool,
+}
+
+/// What an Activity opened in BACKCORD is and where: its application, the
+/// voice channel and its server, the instance Discord launched, this
+/// account and those in the channel, as the SDK's users (`{id, username,
+/// discriminator, global_name, avatar}`), and those of them in it.
+#[derive(Clone, Debug, Default)]
+pub struct Launch {
+    pub application: String,
+    pub name: String,
+    pub channel: String,
+    pub channel_name: String,
+    pub guild: Option<String>,
+    /// The `composite_instance_id`, `i-{instance}-{location}`.
+    pub instance: String,
+    /// The `instance_id`.
+    pub launch_id: String,
+    pub me: Value,
+    pub people: Vec<Value>,
+    pub players: Vec<String>,
+    pub locale: String,
+}
+
+/// What a page is answered with: a message to post to it, or None to close.
+pub type Deliver = Arc<dyn Fn(Option<String>) + Send + Sync>;
+
+fn api() -> Result<Api, String> {
+    let token = backcord_discord::token::load().map_err(|error| error.to_string())?;
+    Api::new(token).map_err(|error| error.to_string())
+}
+
+/// Runs `work` on a runtime of its own, off the caller's thread.
+fn block_on<T>(work: impl std::future::Future<Output = T>) -> Result<T, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map(|runtime| runtime.block_on(work))
+        .map_err(|error| error.to_string())
+}
+
+/// The Activities Discord offers in `guild` (or a DM's call), as its shelf
+/// lists them, in its order.
+pub async fn shelf(guild: Option<String>) -> Result<Vec<Listed>, String> {
+    tokio::task::spawn_blocking(move || {
+        let api = api()?;
+        let shelf = block_on(api.activity_shelf(guild.as_deref()))?.map_err(|e| e.to_string())?;
+        Ok(listed(&shelf))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// The shelf's Activities, each with its application's name and icon,
+/// those Discord hasn't launched for everyone left out.
+pub fn listed(shelf: &Value) -> Vec<Listed> {
+    let applications = shelf["applications"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let mut activities: Vec<&Value> = shelf["activities"]
+        .as_array()
+        .map(|list| list.iter().collect())
+        .unwrap_or_default();
+    activities.sort_by_key(|activity| activity["shelf_rank"].as_i64().unwrap_or(i64::MAX));
+    activities
+        .into_iter()
+        .filter(|activity| {
+            activity["client_platform_config"]["web"]["release_phase"]
+                .as_str()
+                .is_none_or(|phase| {
+                    matches!(
+                        phase,
+                        "global_launch" | "soft_launch" | "soft_launch_multi_geo"
+                    )
+                })
+        })
+        .filter_map(|activity| {
+            let id = activity["application_id"].as_str()?;
+            let application = applications
+                .iter()
+                .find(|app| app["id"].as_str() == Some(id));
+            let name = application
+                .and_then(|app| app["name"].as_str())
+                .unwrap_or(id)
+                .trim()
+                .to_owned();
+            let icon = application
+                .and_then(|app| app["icon"].as_str())
+                .map(|icon| {
+                    format!("https://cdn.discordapp.com/app-icons/{id}/{icon}.png?size=64")
+                });
+            Some(Listed {
+                application: id.to_owned(),
+                name,
+                description: application
+                    .and_then(|app| app["description"].as_str())
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                icon,
+                age_gated: activity["requires_age_gate"].as_bool().unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// Starts `application`'s Activity in the voice `channel`, or joins the one
+/// going on there.
+pub async fn launch(channel: String, application: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let session = backcord_discord::activity::gateway_session()
+            .ok_or_else(|| "Not connected to Discord yet.".to_owned())?;
+        let api = api()?;
+        block_on(api.launch_activity(&channel, &application, &session))?
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// The location in a `composite_instance_id`: `gc-{guild}-{channel}` or
+/// `pc-{channel}` after `i-{instance}-`.
+pub fn location_of(instance: &str) -> Option<&str> {
+    let rest = instance.strip_prefix("i-")?;
+    let (_, location) = rest.split_once('-')?;
+    (location.starts_with("gc-") || location.starts_with("pc-")).then_some(location)
+}
+
+/// The code in the address an authorization sent back.
+fn code_in(address: &str) -> Option<String> {
+    let query = address.split_once('?')?.1;
+    let query = query.split('#').next().unwrap_or(query);
+    query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("code="))
+        .filter(|code| !code.is_empty())
+        .map(str::to_owned)
+}
+
+/// The scopes asked for (a list or one string, spaces between), those
+/// allowed here, joined with spaces.
+fn allowed_scopes(args: &Value) -> String {
+    let asked: Vec<String> = match args.get("scope").or_else(|| args.get("scopes")) {
+        Some(Value::Array(list)) => list
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        Some(Value::String(text)) => text.split_whitespace().map(str::to_owned).collect(),
+        _ => Vec::new(),
+    };
+    let mut kept: Vec<&str> = Vec::new();
+    for scope in &asked {
+        if let Some(allowed) = SCOPES.iter().find(|allowed| **allowed == scope.as_str())
+            && !kept.contains(allowed)
+        {
+            kept.push(allowed);
+        }
+    }
+    if kept.is_empty() {
+        kept.push("identify");
+    }
+    kept.join(" ")
+}
+
+/// The page's side of an Activity open in BACKCORD.
+pub struct Bridge {
+    launch: Launch,
+    frame: String,
+    subscribed: Mutex<HashSet<String>>,
+}
+
+impl Bridge {
+    pub fn new(launch: Launch) -> Arc<Self> {
+        Arc::new(Self {
+            launch,
+            frame: uuid::Uuid::new_v4().to_string(),
+            subscribed: Mutex::default(),
+        })
+    }
+
+    /// Its page's address, as Discord's client frames it.
+    pub fn url(&self) -> String {
+        let launch = &self.launch;
+        let mut url = format!(
+            "https://{}.discordsays.com/?instance_id={}&channel_id={}&frame_id={}&platform=desktop",
+            launch.application, launch.instance, launch.channel, self.frame
+        );
+        if let Some(location) = location_of(&launch.instance) {
+            url.push_str("&location_id=");
+            url.push_str(location);
+        }
+        if !launch.launch_id.is_empty() {
+            url.push_str("&launch_id=");
+            url.push_str(&launch.launch_id);
+        }
+        if let Some(guild) = &launch.guild {
+            url.push_str("&guild_id=");
+            url.push_str(guild);
+        }
+        url
+    }
+
+    /// The page's own origin: where it may go in the web view.
+    pub fn origin(&self) -> String {
+        format!("https://{}.discordsays.com", self.launch.application)
+    }
+
+    pub fn title(&self) -> &str {
+        &self.launch.name
+    }
+
+    fn players(&self) -> Vec<Value> {
+        let mut players: Vec<Value> = self
+            .launch
+            .people
+            .iter()
+            .filter(|person| {
+                person["id"]
+                    .as_str()
+                    .is_some_and(|id| self.launch.players.iter().any(|player| player == id))
+            })
+            .cloned()
+            .collect();
+        let me = self.launch.me["id"].as_str();
+        if !players.iter().any(|person| person["id"].as_str() == me) {
+            players.push(self.launch.me.clone());
+        }
+        players
+            .into_iter()
+            .map(|mut person| {
+                for (key, value) in [
+                    ("flags", json!(0)),
+                    ("public_flags", json!(0)),
+                    ("bot", json!(false)),
+                    ("avatar_decoration_data", Value::Null),
+                ] {
+                    if person.get(key).is_none() {
+                        person[key] = value;
+                    }
+                }
+                person
+            })
+            .collect()
+    }
+
+    /// What the page posted, `[opcode, payload]`, answered through
+    /// `deliver`; `open` opens a link it asks for in the browser.
+    pub fn hear(self: &Arc<Self>, message: &str, deliver: &Deliver, open: fn(&str)) {
+        let Ok(Value::Array(parts)) = serde_json::from_str::<Value>(message) else {
+            return;
+        };
+        let (Some(opcode), Some(payload)) = (parts.first().and_then(Value::as_u64), parts.get(1))
+        else {
+            return;
+        };
+        let send = |value: Value| deliver(Some(value.to_string()));
+        match opcode {
+            // The handshake: READY, or closing it on another's.
+            0 => {
+                if payload["client_id"].as_str() != Some(self.launch.application.as_str()) {
+                    send(json!([2, {"code": 4000, "message": "Invalid client ID"}]));
+                    return;
+                }
+                send(json!([1, {
+                    "cmd": "DISPATCH",
+                    "evt": "READY",
+                    "nonce": null,
+                    "data": {
+                        "v": 1,
+                        "config": {
+                            "cdn_host": "cdn.discordapp.com",
+                            "api_endpoint": "//discord.com/api",
+                            "environment": "production",
+                        },
+                        "user": self.launch.me,
+                    },
+                }]));
+            }
+            1 => self.command(payload, deliver, open),
+            // The page asks to close.
+            2 => deliver(None),
+            _ => {}
+        }
+    }
+
+    fn command(self: &Arc<Self>, payload: &Value, deliver: &Deliver, open: fn(&str)) {
+        let cmd = payload["cmd"].as_str().unwrap_or_default().to_owned();
+        let nonce = payload["nonce"].clone();
+        let args = payload["args"].clone();
+        let ok = {
+            let (cmd, nonce) = (cmd.clone(), nonce.clone());
+            move |data: Value| {
+                json!([1, {"cmd": cmd, "data": data, "evt": null, "nonce": nonce}]).to_string()
+            }
+        };
+        let fail = {
+            let (cmd, nonce) = (cmd.clone(), nonce);
+            move |code: u32, message: &str| {
+                json!([1, {
+                    "cmd": cmd,
+                    "evt": "ERROR",
+                    "nonce": nonce,
+                    "data": {"code": code, "message": message},
+                }])
+                .to_string()
+            }
+        };
+        let dispatch = |evt: &str, data: Value| {
+            json!([1, {"cmd": "DISPATCH", "evt": evt, "nonce": null, "data": data}]).to_string()
+        };
+        let launch = &self.launch;
+        let answer = match cmd.as_str() {
+            "AUTHORIZE" => {
+                let deliver = deliver.clone();
+                let bridge = self.clone();
+                std::thread::spawn(move || {
+                    let answer = match bridge.authorize(&args) {
+                        Ok(code) => ok(json!({"code": code})),
+                        Err(error) => {
+                            tracing::warn!(%error, "an Activity could not be authorized");
+                            fail(5000, &error)
+                        }
+                    };
+                    deliver(Some(answer));
+                });
+                return;
+            }
+            "AUTHENTICATE" => {
+                let deliver = deliver.clone();
+                std::thread::spawn(move || {
+                    let token = args["access_token"].as_str().unwrap_or_default().to_owned();
+                    let answer = api()
+                        .and_then(|api| {
+                            block_on(api.activity_token_owner(&token))?
+                                .map_err(|error| error.to_string())
+                        })
+                        .map(|mut owner| {
+                            owner["access_token"] = json!(token);
+                            owner
+                        });
+                    deliver(Some(match answer {
+                        Ok(owner) => ok(owner),
+                        Err(error) => fail(4009, &error),
+                    }));
+                });
+                return;
+            }
+            "GET_CHANNEL" => {
+                if args["channel_id"].as_str() == Some(launch.channel.as_str()) {
+                    let states: Vec<Value> = launch
+                        .people
+                        .iter()
+                        .map(|person| {
+                            json!({
+                                "mute": false,
+                                "nick": person["global_name"].as_str().or(person["username"].as_str()),
+                                "user": person,
+                                "voice_state": {
+                                    "mute": false, "deaf": false, "self_mute": false,
+                                    "self_deaf": false, "suppress": false,
+                                },
+                                "volume": 100,
+                            })
+                        })
+                        .collect();
+                    ok(json!({
+                        "id": launch.channel,
+                        "type": if launch.guild.is_some() { 2 } else { 1 },
+                        "guild_id": launch.guild,
+                        "name": launch.channel_name,
+                        "topic": "",
+                        "bitrate": 64000,
+                        "user_limit": 0,
+                        "position": 0,
+                        "voice_states": states,
+                        "messages": [],
+                    }))
+                } else {
+                    fail(4005, "Invalid channel")
+                }
+            }
+            "GET_ACTIVITY_INSTANCE_CONNECTED_PARTICIPANTS" => {
+                ok(json!({"participants": self.players()}))
+            }
+            "SUBSCRIBE" => {
+                let evt = payload["evt"].as_str().unwrap_or_default().to_owned();
+                self.subscribed
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(evt.clone());
+                deliver(Some(ok(json!({"evt": evt}))));
+                // What it subscribed to as it is now, as Discord sends it.
+                let now = match evt.as_str() {
+                    "ACTIVITY_INSTANCE_PARTICIPANTS_UPDATE" => {
+                        Some(json!({"participants": self.players()}))
+                    }
+                    "ACTIVITY_LAYOUT_MODE_UPDATE" => Some(json!({"layout_mode": 0})),
+                    "CURRENT_USER_UPDATE" => Some(launch.me.clone()),
+                    _ => None,
+                };
+                if let Some(now) = now {
+                    deliver(Some(dispatch(&evt, now)));
+                }
+                return;
+            }
+            "UNSUBSCRIBE" => {
+                let evt = payload["evt"].as_str().unwrap_or_default().to_owned();
+                self.subscribed
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&evt);
+                ok(json!({"evt": evt}))
+            }
+            "SET_ACTIVITY" => {
+                let mut activity = args["activity"].clone();
+                if activity.is_object() {
+                    activity["name"] = json!(launch.name);
+                    activity["application_id"] = json!(launch.application);
+                }
+                ok(activity)
+            }
+            "ENCOURAGE_HW_ACCELERATION" => ok(json!({"enabled": true})),
+            "CAPTURE_LOG" | "SET_ORIENTATION_LOCK_STATE" => ok(Value::Null),
+            "SET_CONFIG" => ok(args),
+            "GET_PLATFORM_BEHAVIORS" => ok(json!({})),
+            "OPEN_EXTERNAL_LINK" => {
+                let url = args["url"].as_str().unwrap_or_default();
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    open(url);
+                    ok(json!({"opened": true}))
+                } else {
+                    ok(json!({"opened": false}))
+                }
+            }
+            "USER_SETTINGS_GET_LOCALE" => ok(json!({"locale": launch.locale})),
+            "GET_CHANNEL_PERMISSIONS" => {
+                // View, connect, speak, video and use Activities.
+                let permissions: u64 = (1 << 10) | (1 << 20) | (1 << 21) | (1 << 9) | (1 << 39);
+                ok(json!({"permissions": permissions.to_string()}))
+            }
+            "GET_CURRENT_USER" => ok(launch.me.clone()),
+            "GET_USER" => {
+                let id = args["id"].as_str();
+                match launch
+                    .people
+                    .iter()
+                    .chain(std::iter::once(&launch.me))
+                    .find(|person| person["id"].as_str() == id)
+                {
+                    Some(person) => ok(person.clone()),
+                    None => fail(4010, "Invalid user"),
+                }
+            }
+            "GET_CONTEXT" => ok(json!({
+                "surface": {"type": 1, "channel_id": launch.channel, "guild_id": launch.guild},
+                "launch": {},
+                "platform": "desktop",
+            })),
+            _ => fail(4002, "Invalid command"),
+        };
+        deliver(Some(answer));
+    }
+
+    /// Authorizes the Activity's application for the scopes allowed of
+    /// those it asked: the code Discord gave.
+    fn authorize(&self, args: &Value) -> Result<String, String> {
+        if args["client_id"]
+            .as_str()
+            .is_some_and(|id| id != self.launch.application)
+        {
+            return Err("Invalid client ID".to_owned());
+        }
+        let scopes = allowed_scopes(args);
+        let challenge = args["code_challenge"].as_str().map(|challenge| {
+            (
+                challenge,
+                args["code_challenge_method"].as_str().unwrap_or("S256"),
+            )
+        });
+        let context = json!({
+            "guild_id": self.launch.guild,
+            "channel_id": self.launch.channel,
+            "channel_type": if self.launch.guild.is_some() { 2 } else { 1 },
+        });
+        let api = api()?;
+        let answer = block_on(api.authorize_activity(
+            &self.launch.application,
+            &scopes,
+            args["state"].as_str(),
+            challenge,
+            &context,
+        ))?
+        .map_err(|error| error.to_string())?;
+        answer["location"]
+            .as_str()
+            .or_else(|| answer["url"].as_str())
+            .and_then(code_in)
+            .ok_or_else(|| "Discord gave no code.".to_owned())
+    }
+}
+
+impl Drop for Bridge {
+    /// Its window closed: this account leaves the Activity.
+    fn drop(&mut self) {
+        let launch = std::mem::take(&mut self.launch);
+        let Some(location) = location_of(&launch.instance).map(str::to_owned) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let Some(session) = backcord_discord::activity::gateway_session() else {
+                return;
+            };
+            let id = if launch.launch_id.is_empty() {
+                launch
+                    .instance
+                    .strip_prefix("i-")
+                    .and_then(|rest| rest.split_once('-'))
+                    .map(|(id, _)| id.to_owned())
+                    .unwrap_or_default()
+            } else {
+                launch.launch_id.clone()
+            };
+            let left = api().and_then(|api| {
+                block_on(api.leave_activity(&launch.application, &location, &id, &session))?
+                    .map_err(|error| error.to_string())
+            });
+            if let Err(error) = left {
+                tracing::warn!(%error, "could not leave an Activity");
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_location_and_the_code() {
+        assert_eq!(
+            location_of("i-1420621242070732950-gc-11-22"),
+            Some("gc-11-22")
+        );
+        assert_eq!(location_of("i-5-pc-9"), Some("pc-9"));
+        assert_eq!(location_of("nonsense"), None);
+        assert_eq!(
+            code_in("https://discord.com/oauth2/authorized?code=abc123&state=x").as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(
+            allowed_scopes(&json!({"scope": ["identify", "email", "guilds"]})),
+            "identify guilds"
+        );
+    }
+
+    #[test]
+    fn answers_the_handshake_and_commands() {
+        let bridge = Bridge::new(Launch {
+            application: "77".into(),
+            name: "Putt Party".into(),
+            channel: "9".into(),
+            instance: "i-5-gc-1-9".into(),
+            me: json!({"id": "1", "username": "me"}),
+            people: vec![
+                json!({"id": "1", "username": "me"}),
+                json!({"id": "2", "username": "you"}),
+            ],
+            players: vec!["2".into()],
+            locale: "it".into(),
+            ..Launch::default()
+        });
+        assert!(bridge.url().contains("instance_id=i-5-gc-1-9"));
+        assert!(bridge.url().contains("location_id=gc-1-9"));
+        let heard: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+        let kept = heard.clone();
+        let deliver: Deliver = Arc::new(move |message| kept.lock().unwrap().push(message));
+        bridge.hear(
+            r#"[0,{"v":1,"client_id":"77","frame_id":"x"}]"#,
+            &deliver,
+            |_| {},
+        );
+        bridge.hear(
+            r#"[1,{"cmd":"GET_ACTIVITY_INSTANCE_CONNECTED_PARTICIPANTS","nonce":"n1","args":{}}]"#,
+            &deliver,
+            |_| {},
+        );
+        bridge.hear(
+            r#"[1,{"cmd":"NOPE","nonce":"n2","args":{}}]"#,
+            &deliver,
+            |_| {},
+        );
+        bridge.hear(r#"[2,{"code":1000}]"#, &deliver, |_| {});
+        let heard = heard.lock().unwrap().clone();
+        assert!(heard[0].as_deref().unwrap().contains("\"READY\""));
+        let players: Value = serde_json::from_str(heard[1].as_deref().unwrap()).unwrap();
+        assert_eq!(players[1]["nonce"], "n1");
+        assert_eq!(
+            players[1]["data"]["participants"].as_array().unwrap().len(),
+            2
+        );
+        assert!(heard[2].as_deref().unwrap().contains("4002"));
+        assert_eq!(heard[3], None);
+    }
+}

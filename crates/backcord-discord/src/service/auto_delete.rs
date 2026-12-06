@@ -21,6 +21,37 @@ static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
 /// Wakes the deleter: a message came, or the setting changed.
 static WAKE: Notify = Notify::const_new();
 
+/// Timed Messages: the next message this account sends in a channel goes
+/// this long after it's sent: (channel, after, until when the arming holds),
+/// in ms.
+static ARMED: Mutex<Vec<(String, u64, u64)>> = Mutex::new(Vec::new());
+/// How long an armed channel waits for its message.
+const ARMED_FOR_MS: u64 = 120_000;
+
+/// Timed Messages: the next message this account sends in `channel` is
+/// deleted `after_ms` after it's sent, whether Auto Delete is on or not.
+pub fn arm_timed(channel: &str, after_ms: u64) {
+    let until = super::now_ms().saturating_add(ARMED_FOR_MS);
+    ARMED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push((channel.to_owned(), after_ms, until));
+}
+
+/// The arming of the channel a message of this account came in, taken.
+fn take_armed(data: &Value, me: &str, now: u64) -> Option<u64> {
+    if me.is_empty() || data["author"]["id"].as_str() != Some(me) {
+        return None;
+    }
+    let channel = data["channel_id"].as_str()?;
+    let mut armed = ARMED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    armed.retain(|(_, _, until)| *until > now);
+    let at = armed.iter().position(|(armed, ..)| armed == channel)?;
+    Some(armed.remove(at).1)
+}
+
 /// A failed delete is tried again this much later, and given up after
 /// [`TRIES`].
 const RETRY_MS: u64 = 60_000;
@@ -32,8 +63,9 @@ pub fn set_auto_delete(after_ms: u64) {
     AFTER.store(after_ms, Ordering::Relaxed);
     if after_ms == 0 {
         let mut queue = queue();
-        if queue.loaded && !queue.waiting.is_empty() {
-            queue.waiting.clear();
+        if queue.loaded && queue.waiting.iter().any(|waiting| !waiting.timed) {
+            // Timed Messages' own still go.
+            queue.waiting.retain(|waiting| waiting.timed);
             queue.changed = true;
         }
     }
@@ -49,6 +81,9 @@ pub(crate) struct Waiting {
     pub due: u64,
     #[serde(default)]
     pub tries: u8,
+    /// Timed Messages' own, which goes even with Auto Delete off.
+    #[serde(default)]
+    pub timed: bool,
 }
 
 struct Queue {
@@ -94,15 +129,19 @@ pub(super) fn waiting_for(data: &Value, me: &str, after_ms: u64, now: u64) -> Op
         message: data["id"].as_str()?.to_owned(),
         due: now.saturating_add(after_ms),
         tries: 0,
+        timed: false,
     })
 }
 
 /// Takes in a MESSAGE_CREATE, as the session sees it.
 pub(super) fn note(data: &Value, me: &str) {
-    let after = AFTER.load(Ordering::Relaxed);
-    let Some(waiting) = waiting_for(data, me, after, super::now_ms()) else {
+    let now = super::now_ms();
+    let timed = take_armed(data, me, now);
+    let after = timed.unwrap_or_else(|| AFTER.load(Ordering::Relaxed));
+    let Some(mut waiting) = waiting_for(data, me, after, now) else {
         return;
     };
+    waiting.timed = timed.is_some();
     let mut queue = queue();
     if !queue
         .waiting
@@ -133,8 +172,10 @@ pub(super) async fn run(api: Arc<Api>) {
         .unwrap_or_default();
     {
         let mut queue = queue();
-        if AFTER.load(Ordering::Relaxed) != 0 {
-            for waiting in kept {
+        let on = AFTER.load(Ordering::Relaxed) != 0;
+        {
+            // With Auto Delete off, only Timed Messages' own still go.
+            for waiting in kept.into_iter().filter(|waiting| on || waiting.timed) {
                 if !queue
                     .waiting
                     .iter()
@@ -143,9 +184,9 @@ pub(super) async fn run(api: Arc<Api>) {
                     queue.waiting.push(waiting);
                 }
             }
-        } else {
-            // Turned off since: nothing more goes.
-            queue.changed = true;
+            if !on {
+                queue.changed = true;
+            }
         }
         queue.loaded = true;
     }
@@ -154,7 +195,7 @@ pub(super) async fn run(api: Arc<Api>) {
         for mut waiting in due {
             if let Err(error) = api.delete(&waiting.channel, &waiting.message).await {
                 waiting.tries += 1;
-                if waiting.tries < TRIES && AFTER.load(Ordering::Relaxed) != 0 {
+                if waiting.tries < TRIES && (AFTER.load(Ordering::Relaxed) != 0 || waiting.timed) {
                     tracing::warn!(%error, "Auto Delete: could not delete a message; trying again later");
                     waiting.due = super::now_ms() + RETRY_MS;
                     queue().waiting.push(waiting);
@@ -206,7 +247,8 @@ mod tests {
                 channel: "5".into(),
                 message: "9".into(),
                 due: 31_000,
-                tries: 0
+                tries: 0,
+                timed: false
             })
         );
         assert!(
@@ -235,6 +277,7 @@ mod tests {
             message: message.into(),
             due,
             tries: 0,
+            timed: false,
         };
         let mut queue = vec![waiting("a", 10), waiting("b", 30), waiting("c", 20)];
         let due = take_due(&mut queue, 20);

@@ -604,6 +604,12 @@ pub fn stores(app: &App) -> Vec<(&'static str, Vec<(&'static str, String)>)> {
         kept_lines.push(("Memory in use:", size(memory)));
     }
     sections.push(("DevTools and memory", kept_lines));
+    // How long the window's work took over its last two busy seconds.
+    let mut performance = crate::perf::last();
+    if performance.is_empty() {
+        performance.push(("Measured:", "not yet".to_owned()));
+    }
+    sections.insert(0, ("Performance", performance));
     sections
 }
 

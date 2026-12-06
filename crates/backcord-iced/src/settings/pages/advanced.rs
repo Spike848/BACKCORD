@@ -63,6 +63,18 @@ impl<'a> Page<'a> {
                 prefs.gpu_rendering.unwrap_or(true),
                 Pref::GpuRendering,
             ),
+            self.flip(
+                backcord_iced_kit::i18n::tr("Prefer the power-saving GPU"),
+                backcord_iced_kit::i18n::tr("On a computer with two graphics cards, BACKCORD draws on the integrated one, which uses less power, from its next start. Off, it takes the fastest."),
+                prefs.gpu_low_power.unwrap_or(false),
+                Pref::GpuLowPower,
+            ),
+            self.flip(
+                backcord_iced_kit::i18n::tr("Trim memory when away"),
+                backcord_iced_kit::i18n::tr("After five minutes nobody uses BACKCORD, it hands the memory it isn't using back to the system. Coming back may take a moment longer."),
+                prefs.trim_memory.unwrap_or(false),
+                Pref::TrimMemory,
+            ),
         ]);
         parts.extend(self.restart_row());
         parts.extend([
@@ -73,12 +85,19 @@ impl<'a> Page<'a> {
                 Pref::GpuEncoding,
             ),
             self.flip(
+                backcord_iced_kit::i18n::tr("Detailed logs"),
+                backcord_iced_kit::i18n::tr("BACKCORD's log file also keeps its debug lines, which help find a problem. Other libraries' stay out, as they can hold tokens or messages."),
+                self.cx.layout.prefs.detailed_logs.unwrap_or(false),
+                Pref::DetailedLogs,
+            ),
+            self.flip(
                 backcord_iced_kit::i18n::tr("Developer Mode"),
                 backcord_iced_kit::i18n::tr("Menus offer Copy ID for servers, channels and people, which helps when you write apps that use the Discord API."),
                 self.cx.layout.developer_mode,
                 Pref::DeveloperMode,
             ),
             self.media_cache(),
+            self.app_icon(),
             self.folders(),
             crate::settings::backup::view(theme, &self.s.backup),
             text(backcord_iced_kit::i18n::tr("Icons from Solar by 480 Design (CC BY 4.0), many of them adapted, and from Lucide (ISC)."))
@@ -137,6 +156,57 @@ impl<'a> Page<'a> {
 
     /// Folders: BACKCORD's data, cache and (on Windows) logs, each opened in
     /// the file manager, as Discord's Folders.
+    /// Custom App Icon: the picture chosen, Choose a Picture, and back to
+    /// BACKCORD's logo, each from the next start.
+    fn app_icon(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let chosen = self
+            .cx
+            .layout
+            .prefs
+            .custom_icon
+            .as_deref()
+            .and_then(|path| std::path::Path::new(path).file_name())
+            .map(|name| name.to_string_lossy().into_owned());
+        let mut buttons = vec![
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Choose a Picture"),
+                Kind::Plain,
+                Some(Message::Settings(Event::PickAppIcon)),
+            )
+            .small()
+            .into(),
+        ];
+        if chosen.is_some() {
+            buttons.push(
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Use BACKCORD's Icon"),
+                    Kind::Plain,
+                    Some(Message::Settings(Event::Pref(Pref::CustomIcon(None)))),
+                )
+                .small()
+                .into(),
+            );
+        }
+        let about = match chosen {
+            Some(name) => backcord_iced_kit::i18n::t(format!(
+                "The window, the taskbar and the tray show {name} from BACKCORD's next start."
+            )),
+            None => backcord_iced_kit::i18n::tr("Show a picture of yours in place of BACKCORD's logo on the window, the taskbar and the tray, from BACKCORD's next start.").to_owned(),
+        };
+        form::group([
+            form::heading(theme, backcord_iced_kit::i18n::tr("APP ICON")),
+            text(about)
+                .size(14)
+                .color(theme.muted)
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .into(),
+            form::buttons(buttons),
+        ])
+    }
+
     fn folders(self) -> Element<'a, Message> {
         use crate::settings::Folder;
         let theme = self.cx.look.theme;
@@ -166,9 +236,41 @@ impl<'a> Page<'a> {
             .small()
             .into()
         });
+        // Portable mode: the data folder beside the program.
+        let portable = backcord_core::portable_directory();
+        let running_portable =
+            portable.is_some() && portable.as_deref() == backcord_core::data_root();
+        let about = if running_portable {
+            backcord_iced_kit::i18n::tr(
+                "BACKCORD is portable: its data is in the BACKCORD-data folder beside the program, so it runs from a USB stick. Delete that folder to go back to AppData.",
+            )
+        } else if portable.is_some() {
+            backcord_iced_kit::i18n::tr("BACKCORD becomes portable from its next start.")
+        } else {
+            backcord_iced_kit::i18n::tr(
+                "Keep BACKCORD's data in a BACKCORD-data folder beside the program instead of AppData, to carry it on a USB stick. Your settings are copied there and work from the next start; logins stay in Windows' credential store, so on another PC you sign in again.",
+            )
+        };
+        let make = (portable.is_none()).then(|| {
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Make Portable"),
+                Kind::Plain,
+                Some(Message::Settings(Event::Pref(Pref::MakePortable))),
+            )
+            .small()
+            .into()
+        });
         form::group([
             form::heading(theme, backcord_iced_kit::i18n::tr("FOLDERS")),
             form::buttons(buttons),
+            form::heading(theme, backcord_iced_kit::i18n::tr("PORTABLE MODE")),
+            text(about)
+                .size(14)
+                .color(theme.muted)
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .into(),
+            form::buttons(make),
         ])
     }
 

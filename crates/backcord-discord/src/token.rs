@@ -44,6 +44,31 @@ pub struct Saved {
     pub avatar: Option<String>,
 }
 
+/// One More Window: this BACKCORD's own account, pinned for as long as it
+/// runs, so another window's login never takes its place; none in the
+/// usual window, which uses the linked account.
+static PINNED: Mutex<Option<String>> = Mutex::new(None);
+static PIN_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The environment variable a window of its own for an account is started
+/// with, naming the saved account's id.
+pub const WINDOW_ACCOUNT: &str = "BACKCORD_WINDOW_ACCOUNT";
+
+/// Pins this BACKCORD to the saved account `id` for as long as it runs:
+/// the linked account in the credential store stays as it is.
+pub fn pin(id: &str) -> Result<()> {
+    let kept = kept(id)?.ok_or_else(|| anyhow!("BACKCORD keeps no login for account {id}"))?;
+    PIN_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
+    *PINNED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(kept.token);
+    Ok(())
+}
+
+fn pinned() -> bool {
+    PIN_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// With the test server, what the credential store would keep, while
 /// BACKCORD runs.
 fn test_store() -> &'static Mutex<std::collections::HashMap<String, String>> {
@@ -221,6 +246,12 @@ pub fn forget_saved(id: &str) -> Result<()> {
 /// The linked login and the cache, but not the saved accounts.
 fn forget_linked() -> Result<()> {
     crate::cache::forget();
+    if pinned() {
+        *PINNED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        return Ok(());
+    }
     if crate::client::test_server().is_some() {
         *test_link()
             .lock()
@@ -270,6 +301,12 @@ impl std::error::Error for NotLinked {}
 
 pub fn store(token: &str) -> Result<()> {
     let token = clean(token)?;
+    if pinned() {
+        *PINNED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(token);
+        return Ok(());
+    }
     if crate::client::test_server().is_some() {
         *test_link()
             .lock()
@@ -282,6 +319,13 @@ pub fn store(token: &str) -> Result<()> {
 }
 
 pub fn load() -> Result<String> {
+    if pinned() {
+        return PINNED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            .ok_or_else(|| NotLinked.into());
+    }
     if crate::client::test_server().is_some() {
         return test_link()
             .lock()

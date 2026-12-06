@@ -376,7 +376,13 @@ impl Application {
             });
             vec![]
         } else {
-            vec![Effect::Backend(Command::Delete { room, item })]
+            // Clean Delete scrubs only one's own messages, which one may edit.
+            let scrub = crate::security::clean_delete()
+                && self
+                    .state
+                    .message(&item)
+                    .is_some_and(|message| message.can_edit);
+            vec![Effect::Backend(Command::Delete { room, item, scrub })]
         }
     }
 

@@ -24,7 +24,12 @@ pub const NOTICE: &str = "GPU rendering failed to start, so BACKCORD is using so
 /// The renderer `requested` (`--renderer`) or kept in `layout.json`; after
 /// a GPU failure (`failure`), the CPU, with the setting turned off.
 pub fn plan(root: &Path, requested: Option<bool>, failure: Option<String>) -> Plan {
-    let saved = Layout::read(root).prefs.gpu_rendering.unwrap_or(true);
+    let prefs = Layout::read(root).prefs;
+    let saved = prefs.gpu_rendering.unwrap_or(true);
+    iced_wgpu::LOW_POWER.store(
+        prefs.gpu_low_power.unwrap_or(false),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let plan = choose(requested, saved, failure.is_some());
     if let Some(reason) = failure {
         tracing::warn!(%reason, "started on the CPU after the GPU failed");

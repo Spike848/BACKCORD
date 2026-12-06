@@ -50,6 +50,37 @@ pub fn command(
         }
         return;
     }
+    if let Command::Discord(DiscordCommand::SecretChat {
+        room,
+        password,
+        send,
+    }) = &command
+    {
+        if let Some((_, channel)) = discord::parse_room(room) {
+            let chat = password
+                .clone()
+                .map(|password| backcord_discord::secret::Chat {
+                    password,
+                    send: *send,
+                });
+            backcord_discord::secret::set(channel, chat);
+            // The key is made now, off the window's thread, not as the
+            // first message goes.
+            let _ = backcord_discord::secret::key(channel);
+        }
+        if let (Ok(discord), Some(channel)) = (discord, channels.shown_mut(room)) {
+            publish(channel, discord, done, events);
+        }
+        return;
+    }
+    if let Command::Discord(DiscordCommand::DismissDeleted { room }) = &command {
+        if let (Ok(discord), Some(channel)) = (discord, channels.shown_mut(room))
+            && channel.dismiss_deleted()
+        {
+            publish(channel, discord, done, events);
+        }
+        return;
+    }
     if let Command::MarkRead { room, sync } = &command {
         if let (Ok(discord), Some((guild, channel))) = (discord, discord::parse_room(room)) {
             discord.mark_read(guild, channel, *sync);
@@ -388,7 +419,7 @@ pub fn command(
             channel.remove_reactions(discord, done, &item, key.as_deref());
         }
         Command::SuppressEmbeds { item, .. } => channel.suppress_embeds(discord, done, &item),
-        Command::Delete { item, .. } => channel.delete(discord, done, &item),
+        Command::Delete { item, scrub, .. } => channel.delete(discord, done, &item, scrub),
         Command::Pin { item, pinned, .. } => channel.pin(discord, done, &item, pinned),
         Command::Retry { item, .. } => {
             channel.retry(discord, done, &item);
@@ -538,6 +569,7 @@ pub fn finished(
         | Done::Original { room, .. }
         | Done::Source { room, .. }
         | Done::Sent { room, .. }
+        | Done::Queued { room, .. }
         | Done::Uploading { room, .. }
         | Done::Edited { room, .. }
         | Done::Deleted { room, .. }
@@ -547,6 +579,7 @@ pub fn finished(
         | Done::Saved { room, .. }
         | Done::Copied { room, .. }
         | Done::FileText { room, .. }
+        | Done::FilePages { room, .. }
         | Done::Failed { room, .. } => room.clone(),
         Done::Typing { room } => {
             channels.typing_changed(room, events);
@@ -600,6 +633,14 @@ pub fn finished(
             _,
         ) => {
             let _ = events.send(Event::FilePreview { item, index, text });
+        }
+        (
+            Done::FilePages {
+                item, index, pages, ..
+            },
+            _,
+        ) => {
+            let _ = events.send(Event::FilePages { item, index, pages });
         }
         (
             Done::Image {
@@ -692,6 +733,9 @@ pub fn finished(
         }
         (Done::Uploading { nonce, stage, .. }, Some(channel)) => {
             changed = channel.uploading(&nonce, stage);
+        }
+        (Done::Queued { nonce, until, .. }, Some(channel)) => {
+            changed = channel.queued(&nonce, until);
         }
         (Done::Deleted { id, result, .. }, Some(channel)) => match result {
             Ok(()) => {

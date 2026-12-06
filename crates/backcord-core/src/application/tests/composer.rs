@@ -86,9 +86,36 @@ fn a_reply_mentions_its_author_unless_switched_off() {
         crate::chat::SendOptions {
             quiet_reply: true,
             silent: false,
-            tts: false
+            tts: false,
+            not_before: None,
         }
     );
+}
+
+#[test]
+fn a_message_held_for_a_slowmode_goes_with_when_it_may() {
+    let mut app = connected();
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![message("e:$bob", false)]),
+    });
+    let until = std::time::SystemTime::now() + std::time::Duration::from_secs(40);
+    app.dispatch(Action::SetDraft("later".into()));
+    let Command::Send { options, .. } = send_command(app.dispatch(Action::SendHeld(until))) else {
+        unreachable!()
+    };
+    assert_eq!(options.not_before, Some(until));
+    // A message sent as usual, in a composer not sending one, doesn't wait.
+    let mut app = connected();
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![message("e:$bob", false)]),
+    });
+    app.dispatch(Action::SetDraft("now".into()));
+    let Command::Send { options, .. } = send_command(app.dispatch(Action::Send)) else {
+        unreachable!()
+    };
+    assert_eq!(options.not_before, None, "only the held message waits");
 }
 
 #[test]
@@ -565,6 +592,47 @@ fn uploads_name_their_destination_as_discord_does() {
     assert_eq!(app.state.upload_destination(), "#Sam");
     room(&mut app).parent = Some("general".into());
     assert_eq!(app.state.upload_destination(), "\"Sam\"", "a thread");
+}
+
+#[cfg(feature = "discord")]
+#[test]
+fn a_chat_with_a_password_sends_encrypted_parts_that_fit() {
+    use backcord_discord::secret;
+    let mut app = discord_server();
+    let room = "discord:10:11".to_owned();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom(room.clone()));
+    app.state.room_ready = true;
+    secret::set(
+        "11",
+        Some(secret::Chat {
+            password: "correct horse battery".into(),
+            send: true,
+        }),
+    );
+    crate::security::test_encrypted_messages(true);
+    crate::extras::test_split_long(true);
+    app.state.drafts.insert(room, "parola ".repeat(400));
+    let sends: Vec<String> = app
+        .dispatch(Action::Send)
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Backend(Command::Send { body, .. }) => Some(body),
+            _ => None,
+        })
+        .collect();
+    crate::extras::test_split_long(false);
+    crate::security::test_encrypted_messages(false);
+    let key = secret::key("11").expect("its key");
+    secret::set("11", None);
+    assert!(sends.len() >= 2, "{} parts", sends.len());
+    assert!(sends.iter().all(|part| part.chars().count() <= 2000));
+    assert!(sends.iter().all(|part| secret::is_sealed(part)));
+    let opened: Vec<String> = sends
+        .iter()
+        .map(|part| secret::open(&key, "11", part).expect("it opens"))
+        .collect();
+    assert_eq!(opened.join(" ").split_whitespace().count(), 400);
 }
 
 #[cfg(feature = "discord")]

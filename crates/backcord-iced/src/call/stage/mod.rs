@@ -1604,7 +1604,9 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
     let sharing = voice.sharing.is_some();
     // Room mode's square, while it's on.
     let room = app.layout.prefs.room_mode.unwrap_or(false);
-    let rounds = 2
+    // The received quality's limit, beside the soundboard.
+    let limit_offered = voice.can_film || !voice.participants.is_empty();
+    let rounds = usize::from(limit_offered)
         + usize::from(room)
         + usize::from(voice.soundboard.is_some())
         + usize::from(effects_offered(voice))
@@ -1635,38 +1637,10 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
     let wide = if tight >= 2 { ROUND } else { 76.0 };
     let ready = voice_ready(voice);
     let when = |message: Message| ready.then_some(message);
-    let alert = faded(theme.danger, 0.18);
     let face = |icon| look.lively(icon, ROUND_GLYPH, theme.text);
-    let mut controls = row![
-        controls::round_button(
-            face(if voice.muted { Icon::MicOff } else { Icon::Mic }),
-            if voice.muted {
-                backcord_iced_kit::i18n::tr("Unmute")
-            } else {
-                backcord_iced_kit::i18n::tr("Mute")
-            },
-            if voice.muted { alert } else { theme.raised },
-            theme,
-            when(Message::Call(Event::Mute)),
-        ),
-        controls::round_button(
-            face(if voice.deafened {
-                Icon::HeadphoneOff
-            } else {
-                Icon::Headphones
-            }),
-            if voice.deafened {
-                backcord_iced_kit::i18n::tr("Undeafen")
-            } else {
-                backcord_iced_kit::i18n::tr("Deafen")
-            },
-            if voice.deafened { alert } else { theme.raised },
-            theme,
-            when(Message::Call(Event::Deafen)),
-        ),
-    ]
-    .spacing(gap)
-    .align_y(Alignment::Center);
+    // Mute and Deafen stay in the dock and on their keys; the bar starts
+    // at the soundboard.
+    let mut controls = row![].spacing(gap).align_y(Alignment::Center);
     if voice.soundboard.is_some() {
         controls = controls.push(app.ctx().spot(controls::round_button(
             face(Icon::Soundboard),
@@ -1674,6 +1648,21 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
             theme.raised,
             theme,
             when(Message::Call(Event::Open(Popup::QuickSounds))),
+        )));
+    }
+    // The limit on the cameras and streams received, lit while one is set.
+    if limit_offered {
+        let limited = !app.layout.voice.receive_limit().is_none();
+        controls = controls.push(app.ctx().spot(controls::round_button(
+            face(Icon::Tv),
+            backcord_iced_kit::i18n::tr("Received quality limit"),
+            if limited {
+                faded(theme.accent, 0.3)
+            } else {
+                theme.raised
+            },
+            theme,
+            Some(Message::Call(Event::Open(Popup::Limit))),
         )));
     }
     // An emoji for everyone in the call, as Discord's voice channel

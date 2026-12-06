@@ -55,6 +55,8 @@ pub enum Event {
     Chosen(Vec<PathBuf>),
     Unstage(usize),
     Spoiler(usize),
+    /// Reorder Attachments: (aside, index, later).
+    Move(bool, usize, bool),
     /// A paste found files or a picture, or nothing to attach (text).
     Clipboard(Option<Vec<PathBuf>>),
     /// The same for the thread beside the channel's message.
@@ -78,6 +80,9 @@ pub enum Event {
     Left,
     /// The refusal's Got It, or a click on it.
     Understood,
+    /// Split Large Files cut the files chosen: all of them, parts in place
+    /// of the large ones, or why it couldn't.
+    Split(Result<Vec<PathBuf>, String>),
 }
 
 /// The platform's pointer over the window, while files hover over it.
@@ -160,10 +165,68 @@ fn follow_drop(app: &mut App) {
     }
 }
 
+/// Split Large Files: the files larger than the open room takes, cut in
+/// parts off the window's thread, then chosen as the others are; none
+/// when nothing needs it.
+fn split_first(app: &mut App, files: &[std::path::PathBuf]) -> Option<Task<Message>> {
+    if !backcord_core::extras::split_files() {
+        return None;
+    }
+    let state = app.client.state();
+    let limit = state
+        .selected
+        .as_ref()
+        .and_then(|id| state.rooms.iter().find(|room| &room.id == id))
+        .map(|room| room.upload_limit)?;
+    let large = move |path: &std::path::PathBuf| {
+        std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > limit)
+    };
+    if !files.iter().any(large) {
+        return None;
+    }
+    app.client.app.state.notice =
+        Some(backcord_iced_kit::i18n::tr("Splitting the large files…").to_owned());
+    let files = files.to_vec();
+    let folder = std::env::temp_dir().join("backcord-split");
+    Some(Task::batch([
+        app.sync(),
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let mut out = Vec::new();
+                    for path in files {
+                        if large(&path) {
+                            out.extend(backcord_core::chat::split_file(&path, limit, &folder)?);
+                        } else {
+                            out.push(path);
+                        }
+                    }
+                    Ok::<_, String>(out)
+                })
+                .await
+                .unwrap_or_else(|_| Err("BACKCORD couldn't split the file.".into()))
+            },
+            |split| Message::Write(Write::Uploads(Event::Split(split))),
+        ),
+    ]))
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Attach => attach(app),
+        Event::Split(Ok(files)) => {
+            app.client.app.state.notice = None;
+            app.client.dispatch(Action::Stage(files));
+            Task::batch([app.sync(), crate::composer::refocus(app)])
+        }
+        Event::Split(Err(why)) => {
+            app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
+            app.sync()
+        }
         Event::Chosen(files) => {
+            if let Some(task) = split_first(app, &files) {
+                return task;
+            }
             app.client.dispatch(Action::Stage(files));
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
@@ -175,7 +238,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::ToggleSpoiler(index));
             app.sync()
         }
+        Event::Move(aside, index, later) => {
+            app.client.dispatch(Action::MoveStaged {
+                aside,
+                index,
+                later,
+            });
+            app.sync()
+        }
         Event::Clipboard(Some(files)) => {
+            if let Some(task) = split_first(app, &files) {
+                return task;
+            }
             app.client.dispatch(Action::Stage(files));
             app.sync()
         }
@@ -278,6 +352,9 @@ fn dropped(app: &mut App) -> Task<Message> {
     if !can_attach {
         app.client.dispatch(stage(paths));
         return app.sync();
+    }
+    if !aside && let Some(task) = split_first(app, &paths) {
+        return task;
     }
     if let Some(refusal) = refusal {
         app.uploads.drop.refusal = Some((refusal.title().to_owned(), refusal.help()));
@@ -421,7 +498,14 @@ fn tray_of<'a>(
     }
     let mut tiles = row![].spacing(8);
     for (index, file) in staged.iter().enumerate() {
-        tiles = tiles.push(staged_tile(ctx, index, file, can_spoil, aside));
+        tiles = tiles.push(staged_tile(
+            ctx,
+            index,
+            staged.len(),
+            file,
+            can_spoil,
+            aside,
+        ));
     }
     Some(
         scroll_view(container(tiles).padding(Padding {
@@ -442,6 +526,7 @@ fn tray_of<'a>(
 fn staged_tile<'a>(
     ctx: crate::ctx::Ctx<'a>,
     index: usize,
+    count: usize,
     file: &'a chat::Staged,
     can_spoil: bool,
     aside: bool,
@@ -498,6 +583,25 @@ fn staged_tile<'a>(
         .height(TILE.height)
         .style(move |_| rounded(ground, 8));
     let mut buttons = row![].spacing(4);
+    // Earlier and later: the files go in the order they show.
+    if count > 1 {
+        if index > 0 {
+            buttons = buttons.push(disc_button(
+                ctx,
+                Icon::ChevronLeft,
+                backcord_iced_kit::i18n::tr("Move Earlier").to_owned(),
+                Message::Write(Write::Uploads(Event::Move(aside, index, false))),
+            ));
+        }
+        if index + 1 < count {
+            buttons = buttons.push(disc_button(
+                ctx,
+                Icon::ChevronRight,
+                backcord_iced_kit::i18n::tr("Move Later").to_owned(),
+                Message::Write(Write::Uploads(Event::Move(aside, index, true))),
+            ));
+        }
+    }
     // Discord's Modify Attachment: its name, description and spoiler.
     buttons = buttons.push(disc_button(
         ctx,

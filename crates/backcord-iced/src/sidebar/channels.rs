@@ -909,21 +909,23 @@ impl<'a> super::View<'a> {
             ]
             .spacing(4)
             .align_y(Alignment::Center),
-            text(live.topic.as_str())
+            backcord_iced_kit::elide::elide(live.topic.as_str())
                 .size(14)
                 .font(backcord_iced_kit::fonts::BOLD)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None),
+                .color(theme.text),
             row![
-                text(format!(
-                    "{} · {}",
-                    t(format!("{} speaking", live.speakers)),
-                    t(format!("{} in audience", live.audience)),
-                ))
-                .size(12)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None)
-                .width(Length::Fill),
+                // Cut short with "…" where Listen In needs the room.
+                container(
+                    backcord_iced_kit::elide::elide(format!(
+                        "{} · {}",
+                        t(format!("{} speaking", live.speakers)),
+                        t(format!("{} in audience", live.audience)),
+                    ))
+                    .size(12)
+                    .color(theme.muted)
+                )
+                .width(Length::Fill)
+                .clip(true),
                 crate::controls::action(
                     theme,
                     tr("Listen In"),

@@ -1,0 +1,936 @@
+//! Settings' Security features the core does itself, each switched by the
+//! window as its preferences say: atomics, read where they act, each off
+//! until the window turns it on.
+
+use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Invisible Characters: zero-width and direction characters, which can
+/// mark a text to tell who copied it, go from what this account sends.
+static STRIP_INVISIBLE: AtomicBool = AtomicBool::new(false);
+
+/// Suspicious Files: an attachment whose name says it runs, hides what it
+/// is behind a second extension or hidden characters, says so on its card.
+static FILE_WARNINGS: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    /// A test's own Invisible Characters: off unless the test turns it on.
+    static TEST_STRIP_INVISIBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A test's own Encrypted Messages: off unless the test turns it on.
+    static TEST_ENCRYPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A test's own Private Bookmarks: off unless the test turns it on.
+    static TEST_PRIVATE_BOOKMARKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A test's own OpSec Autocorrect: off unless the test turns it on.
+    static TEST_OPSEC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TEST_CLEAN_DELETE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Link Scams: messages with links to domains listed as scams say so.
+static SCAM_LINKS: AtomicBool = AtomicBool::new(false);
+
+/// Turns Link Scams on or off; on, its list starts loading, once.
+pub fn set_scam_links(on: bool) {
+    SCAM_LINKS.store(on, Ordering::Relaxed);
+    #[cfg(feature = "discord")]
+    if on {
+        backcord_discord::scam_links::start();
+    }
+}
+
+pub fn scam_links() -> bool {
+    SCAM_LINKS.load(Ordering::Relaxed)
+}
+
+/// What messages rendered with Link Scams show: nothing while it's off,
+/// else the list taken in, so a new one renders them again.
+#[cfg(feature = "discord")]
+pub fn scam_version() -> u32 {
+    if scam_links() {
+        backcord_discord::scam_links::version().wrapping_add(1)
+    } else {
+        0
+    }
+}
+
+/// Encrypted Messages: chats with a password read their encrypted
+/// messages, and send theirs encrypted where asked.
+static ENCRYPTED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_encrypted_messages(on: bool) {
+    ENCRYPTED.store(on, Ordering::Relaxed);
+}
+
+pub fn encrypted_messages() -> bool {
+    #[cfg(test)]
+    return TEST_ENCRYPTED.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    ENCRYPTED.load(Ordering::Relaxed)
+}
+
+/// Turns this test's Encrypted Messages on or off.
+#[cfg(test)]
+pub fn test_encrypted_messages(on: bool) {
+    TEST_ENCRYPTED.with(|encrypted| encrypted.set(on));
+}
+
+/// A chat's password and whether what's sent there goes encrypted, by its
+/// room id; none for a room without one or that isn't Discord's.
+pub fn secret_chat(room: &str) -> Option<(String, bool)> {
+    #[cfg(feature = "discord")]
+    {
+        let (_, channel) = crate::discord::parse_room(room)?;
+        backcord_discord::secret::chat(channel).map(|chat| (chat.password, chat.send))
+    }
+    #[cfg(not(feature = "discord"))]
+    {
+        let _ = room;
+        None
+    }
+}
+
+/// What messages rendered with Encrypted Messages show: nothing while it's
+/// off, else the passwords as last changed, so a change renders them again.
+#[cfg(feature = "discord")]
+pub fn secret_version() -> u32 {
+    if encrypted_messages() {
+        backcord_discord::secret::version().wrapping_add(1)
+    } else {
+        0
+    }
+}
+
+/// How what's sent in a room is encrypted, while Encrypted Messages is on
+/// and the room's chat sends encrypted.
+#[cfg(feature = "discord")]
+pub struct Sealing {
+    channel: String,
+    key: std::sync::Arc<backcord_discord::secret::Key>,
+}
+
+#[cfg(feature = "discord")]
+impl Sealing {
+    pub fn of(room: &str) -> Option<Self> {
+        if !encrypted_messages() {
+            return None;
+        }
+        let (_, channel) = crate::discord::parse_room(room)?;
+        if !backcord_discord::secret::chat(channel)?.send {
+            return None;
+        }
+        Some(Self {
+            channel: channel.to_owned(),
+            key: backcord_discord::secret::key(channel)?,
+        })
+    }
+
+    pub fn seal(&self, text: &str) -> String {
+        backcord_discord::secret::seal(&self.key, &self.channel, text)
+    }
+
+    /// The longest text that fits in `limit` characters once encrypted.
+    pub fn limit(text: &str, limit: usize) -> usize {
+        let widest = text.chars().map(char::len_utf8).max().unwrap_or(1);
+        backcord_discord::secret::plain_limit(limit, widest)
+    }
+}
+
+/// `message` as Encrypted Messages shows it: an encrypted one opened with
+/// its channel's password, or emptied when it can't be, and which it was.
+/// None for any other, and while it's off.
+#[cfg(feature = "discord")]
+pub fn opened_message(
+    message: &backcord_discord::message::Message,
+    channel: &str,
+) -> (
+    Option<backcord_discord::message::Message>,
+    crate::chat::Sealed,
+) {
+    use crate::chat::Sealed;
+    if !encrypted_messages() || !backcord_discord::secret::is_sealed(&message.content) {
+        return (None, Sealed::No);
+    }
+    let opened = backcord_discord::secret::key(channel)
+        .and_then(|key| backcord_discord::secret::open(&key, channel, &message.content));
+    let sealed = if opened.is_some() {
+        Sealed::Opened
+    } else {
+        Sealed::Locked
+    };
+    let shown = backcord_discord::message::Message {
+        content: opened.unwrap_or_default(),
+        ..message.clone()
+    };
+    (Some(shown), sealed)
+}
+
+/// OpSec Autocorrect: what's sent is written the same tidy way
+/// (`crate::opsec`).
+static OPSEC: AtomicBool = AtomicBool::new(false);
+
+pub fn set_opsec(on: bool) {
+    OPSEC.store(on, Ordering::Relaxed);
+}
+
+pub fn opsec() -> bool {
+    #[cfg(test)]
+    return TEST_OPSEC.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    OPSEC.load(Ordering::Relaxed)
+}
+
+/// Turns this test's OpSec Autocorrect on or off.
+#[cfg(test)]
+pub fn test_opsec(on: bool) {
+    TEST_OPSEC.with(|opsec| opsec.set(on));
+}
+
+/// Clean Delete: one's own messages are edited to a dot before they're
+/// deleted, so what logs deleted messages, in other clients, keeps a dot.
+static CLEAN_DELETE: AtomicBool = AtomicBool::new(true);
+
+pub fn set_clean_delete(on: bool) {
+    CLEAN_DELETE.store(on, Ordering::Relaxed);
+}
+
+pub fn clean_delete() -> bool {
+    #[cfg(test)]
+    return TEST_CLEAN_DELETE.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    CLEAN_DELETE.load(Ordering::Relaxed)
+}
+
+/// Turns this test's Clean Delete on or off.
+#[cfg(test)]
+pub fn test_clean_delete(on: bool) {
+    TEST_CLEAN_DELETE.with(|clean| clean.set(on));
+}
+
+/// Encrypted Archives: Modify Attachment offers to pack a waiting file in a
+/// ZIP encrypted with AES-256.
+static ENCRYPTED_ARCHIVES: AtomicBool = AtomicBool::new(false);
+
+pub fn set_encrypted_archives(on: bool) {
+    ENCRYPTED_ARCHIVES.store(on, Ordering::Relaxed);
+}
+
+pub fn encrypted_archives() -> bool {
+    ENCRYPTED_ARCHIVES.load(Ordering::Relaxed)
+}
+
+/// Files smaller than this are compressed in their archive; larger ones are
+/// only encrypted, which is much faster.
+const COMPRESS_UNDER: u64 = 32 * 1024 * 1024;
+
+/// `path` packed as `name` in a ZIP encrypted with AES-256 under
+/// `password`, written in `folder`: the archive's path.
+pub fn encrypted_zip(
+    path: &std::path::Path,
+    name: &str,
+    password: &str,
+    folder: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    use std::io::Write as _;
+    let why = format!("BACKCORD couldn't pack {name} in an encrypted ZIP.");
+    let failed = |_: std::io::Error| why.clone();
+    let zip_failed = |_: zip::result::ZipError| why.clone();
+    std::fs::create_dir_all(folder).map_err(failed)?;
+    let mut input = std::fs::File::open(path).map_err(failed)?;
+    let size = input.metadata().map_err(failed)?.len();
+    let stem = std::path::Path::new(name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("files");
+    // A fresh folder each time, so two archives of one name don't meet.
+    let folder = folder.join(format!("{:x}", crate::clock::now_ms()));
+    std::fs::create_dir_all(&folder).map_err(failed)?;
+    let archive = folder.join(format!("{stem}.zip"));
+    let output = std::fs::File::create(&archive).map_err(failed)?;
+    let mut zip = zip::ZipWriter::new(output);
+    let method = if size < COMPRESS_UNDER {
+        zip::CompressionMethod::Deflated
+    } else {
+        zip::CompressionMethod::Stored
+    };
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(method)
+        .with_aes_encryption(zip::AesMode::Aes256, password);
+    zip.start_file(name, options).map_err(zip_failed)?;
+    std::io::copy(&mut input, &mut zip).map_err(failed)?;
+    zip.flush().map_err(failed)?;
+    zip.finish().map_err(zip_failed)?;
+    Ok(archive)
+}
+
+/// Private Bookmarks: Bookmark Message keeps the message on this computer,
+/// encrypted, instead of on Discord.
+static PRIVATE_BOOKMARKS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_private_bookmarks(on: bool) {
+    PRIVATE_BOOKMARKS.store(on, Ordering::Relaxed);
+}
+
+pub fn private_bookmarks() -> bool {
+    #[cfg(test)]
+    return TEST_PRIVATE_BOOKMARKS.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    PRIVATE_BOOKMARKS.load(Ordering::Relaxed)
+}
+
+/// Turns this test's Private Bookmarks on or off.
+#[cfg(test)]
+pub fn test_private_bookmarks(on: bool) {
+    TEST_PRIVATE_BOOKMARKS.with(|private| private.set(on));
+}
+
+/// App Lock's password as kept, salted and hashed; none in a build
+/// without Discord, which has no lock.
+pub fn lock_hash(password: &str) -> Option<String> {
+    #[cfg(feature = "discord")]
+    return Some(backcord_discord::secret::lock_hash(password));
+    #[cfg(not(feature = "discord"))]
+    {
+        let _ = password;
+        None
+    }
+}
+
+/// Whether `password` is App Lock's, kept as `kept`.
+pub fn lock_matches(password: &str, kept: &str) -> bool {
+    #[cfg(feature = "discord")]
+    return backcord_discord::secret::lock_matches(password, kept);
+    #[cfg(not(feature = "discord"))]
+    {
+        let _ = (password, kept);
+        false
+    }
+}
+
+pub fn set_file_warnings(on: bool) {
+    FILE_WARNINGS.store(on, Ordering::Relaxed);
+}
+
+pub fn file_warnings() -> bool {
+    FILE_WARNINGS.load(Ordering::Relaxed)
+}
+
+/// Why Suspicious Files warns of an attachment, by its name alone: its
+/// contents are never looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileWarning {
+    /// A program or script, which runs when opened.
+    Runs,
+    /// A program behind a harmless-looking extension, as `photo.jpg.exe`.
+    Disguised,
+    /// Hidden or direction characters in its name, which can show
+    /// `invoice` + U+202E + `fdp.exe` as `invoiceexe.pdf`.
+    HiddenCharacters,
+}
+
+/// Extensions of files that run, or install or open what runs, when
+/// opened on Windows, macOS, Linux or Android.
+const RUNS: [&str; 52] = [
+    "exe",
+    "scr",
+    "bat",
+    "cmd",
+    "com",
+    "pif",
+    "msi",
+    "msp",
+    "msix",
+    "appx",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "ps1",
+    "psm1",
+    "hta",
+    "cpl",
+    "jar",
+    "lnk",
+    "reg",
+    "dll",
+    "sys",
+    "apk",
+    "app",
+    "dmg",
+    "pkg",
+    "deb",
+    "rpm",
+    "sh",
+    "run",
+    "bin",
+    "appimage",
+    "iso",
+    "img",
+    "vhd",
+    "vhdx",
+    "xll",
+    "docm",
+    "xlsm",
+    "pptm",
+    "chm",
+    "inf",
+    "gadget",
+    "application",
+    "url",
+    "scf",
+    "py",
+    "pyw",
+    "command",
+];
+
+/// Extensions a disguised program hides behind: documents, pictures,
+/// sounds, videos and archives.
+const HARMLESS: [&str; 28] = [
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "odt", "jpg", "jpeg", "png",
+    "gif", "webp", "bmp", "mp3", "wav", "ogg", "mp4", "mov", "avi", "mkv", "webm", "zip", "rar",
+    "7z", "csv",
+];
+
+/// What Suspicious Files says of an attachment named `name`, if anything.
+pub fn file_warning(name: &str) -> Option<FileWarning> {
+    if name.chars().any(invisible) {
+        return Some(FileWarning::HiddenCharacters);
+    }
+    let lower = name.trim_end_matches([' ', '.']).to_lowercase();
+    let mut parts = lower.rsplit('.');
+    let last = parts.next()?;
+    if !lower.contains('.') || !RUNS.contains(&last) {
+        return None;
+    }
+    let before = parts.next().filter(|_| lower.matches('.').count() >= 2);
+    Some(match before {
+        Some(before) if HARMLESS.contains(&before.trim()) => FileWarning::Disguised,
+        _ => FileWarning::Runs,
+    })
+}
+
+pub fn set_strip_invisible(on: bool) {
+    STRIP_INVISIBLE.store(on, Ordering::Relaxed);
+}
+
+pub fn strip_invisible() -> bool {
+    #[cfg(test)]
+    return TEST_STRIP_INVISIBLE.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    STRIP_INVISIBLE.load(Ordering::Relaxed)
+}
+
+/// Turns this test's Invisible Characters on or off.
+#[cfg(test)]
+pub fn test_strip_invisible(on: bool) {
+    TEST_STRIP_INVISIBLE.with(|strip| strip.set(on));
+}
+
+/// The characters Invisible Characters takes out: zero-width ones, the
+/// marks and overrides of writing direction, word joiners and invisible
+/// operators, the byte order mark and the soft hyphen.
+fn invisible(character: char) -> bool {
+    matches!(
+        character,
+        '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{206A}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{00AD}'
+    )
+}
+
+/// Whether `character` is part of an emoji, which a zero-width joiner
+/// between two of them joins into one (a family, a flag, a skin tone).
+fn emoji_part(character: char) -> bool {
+    matches!(
+        character,
+        '\u{1F000}'..='\u{1FAFF}'
+            | '\u{2600}'..='\u{27BF}'
+            | '\u{2B00}'..='\u{2BFF}'
+            | '\u{2300}'..='\u{23FF}'
+            | '\u{FE0F}'
+            | '\u{E0020}'..='\u{E007F}'
+    )
+}
+
+/// `text` without its invisible characters, but for the zero-width joiners
+/// that join emoji, which would split apart without them.
+pub fn without_invisible(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(invisible) {
+        return Cow::Borrowed(text);
+    }
+    let characters: Vec<char> = text.chars().collect();
+    let mut kept = String::with_capacity(text.len());
+    for (at, character) in characters.iter().enumerate() {
+        let joins_emoji = *character == '\u{200D}'
+            && at
+                .checked_sub(1)
+                .and_then(|before| characters.get(before))
+                .is_some_and(|before| emoji_part(*before))
+            && characters
+                .get(at + 1)
+                .is_some_and(|after| emoji_part(*after));
+        if joins_emoji || !invisible(*character) {
+            kept.push(*character);
+        }
+    }
+    Cow::Owned(kept)
+}
+
+/// Image Metadata: images sent lose their EXIF, XMP, IPTC and comments.
+static STRIP_METADATA: AtomicBool = AtomicBool::new(false);
+
+/// Anonymous File Names: files sent go with a random name.
+static ANON_NAMES: AtomicBool = AtomicBool::new(false);
+
+pub fn set_strip_metadata(on: bool) {
+    STRIP_METADATA.store(on, Ordering::Relaxed);
+}
+
+pub fn strip_metadata() -> bool {
+    STRIP_METADATA.load(Ordering::Relaxed)
+}
+
+pub fn set_anonymous_names(on: bool) {
+    ANON_NAMES.store(on, Ordering::Relaxed);
+}
+
+pub fn anonymous_names() -> bool {
+    ANON_NAMES.load(Ordering::Relaxed)
+}
+
+/// A file about to be sent as these features have it: its name, and its
+/// bytes without metadata when it's an image and Image Metadata is on.
+pub fn outgoing_file(name: &str, data: Vec<u8>) -> (String, Vec<u8>) {
+    let data = if strip_metadata() {
+        without_metadata(&data).unwrap_or(data)
+    } else {
+        data
+    };
+    let (name, data) = if crate::extras::auto_zips(name) {
+        match zipped(name, &data) {
+            Some(archive) => (zip_name(name), archive),
+            None => (name.to_owned(), data),
+        }
+    } else {
+        (name.to_owned(), data)
+    };
+    let name = if anonymous_names() {
+        anonymous_name(&name)
+    } else {
+        name
+    };
+    (name, data)
+}
+
+/// A file's name as Auto ZIP sends it: its own, with .zip after.
+fn zip_name(name: &str) -> String {
+    format!("{name}.zip")
+}
+
+/// `data` packed as `name` in a ZIP, compressed.
+pub fn zipped(name: &str, data: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Write as _;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .large_file(data.len() as u64 >= u64::from(u32::MAX));
+    zip.start_file(name, options).ok()?;
+    zip.write_all(data).ok()?;
+    Some(zip.finish().ok()?.into_inner())
+}
+
+/// A random name for a file, keeping a plain extension.
+pub fn anonymous_name(name: &str) -> String {
+    let random = uuid::Uuid::new_v4().simple().to_string();
+    let extension = std::path::Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .filter(|extension| {
+            !extension.is_empty()
+                && extension.len() <= 8
+                && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+        .map(|extension| format!(".{}", extension.to_ascii_lowercase()))
+        .unwrap_or_default();
+    format!("{}{extension}", &random[..12])
+}
+
+/// A JPEG, PNG or WebP without its metadata, the picture's bytes as they
+/// were; none for other files, or ones it can't read through.
+pub fn without_metadata(data: &[u8]) -> Option<Vec<u8>> {
+    if data.starts_with(&[0xFF, 0xD8]) {
+        jpeg_without_metadata(data)
+    } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        png_without_metadata(data)
+    } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        webp_without_metadata(data)
+    } else {
+        None
+    }
+}
+
+/// A JPEG's segments but EXIF/XMP (APP1), vendor APPs, IPTC and comments;
+/// JFIF, the colour profile and Adobe's stay. A photo turned by its EXIF
+/// gets an EXIF with only that turn.
+fn jpeg_without_metadata(data: &[u8]) -> Option<Vec<u8>> {
+    let mut out = vec![0xFF, 0xD8];
+    let mut exif_at = 2;
+    let mut orientation = None;
+    let mut at = 2;
+    loop {
+        if at + 2 > data.len() || data[at] != 0xFF {
+            return None;
+        }
+        let marker = data[at + 1];
+        if marker == 0xFF {
+            at += 1;
+            continue;
+        }
+        if marker == 0xDA || marker == 0xD9 {
+            out.extend_from_slice(&data[at..]);
+            break;
+        }
+        if (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+            out.extend_from_slice(&data[at..at + 2]);
+            at += 2;
+            continue;
+        }
+        if at + 4 > data.len() {
+            return None;
+        }
+        let length = usize::from(u16::from_be_bytes([data[at + 2], data[at + 3]]));
+        if length < 2 || at + 2 + length > data.len() {
+            return None;
+        }
+        let body = &data[at + 4..at + 2 + length];
+        let dropped = match marker {
+            0xE1 => {
+                if let Some(tiff) = body.strip_prefix(b"Exif\0\0") {
+                    orientation = orientation.or_else(|| exif_orientation(tiff));
+                }
+                true
+            }
+            0xE3..=0xED | 0xEF | 0xFE => true,
+            _ => false,
+        };
+        if !dropped {
+            out.extend_from_slice(&data[at..at + 2 + length]);
+            if marker == 0xE0 && exif_at == 2 {
+                exif_at = out.len();
+            }
+        }
+        at += 2 + length;
+    }
+    if let Some(orientation) = orientation {
+        let mut exif = vec![0xFF, 0xE1, 0, 34];
+        exif.extend_from_slice(b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01");
+        exif.extend_from_slice(&orientation.to_be_bytes());
+        exif.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        out.splice(exif_at..exif_at, exif);
+    }
+    Some(out)
+}
+
+/// How an EXIF block says the photo is turned, when it is.
+fn exif_orientation(tiff: &[u8]) -> Option<u16> {
+    let big = match tiff.get(..2)? {
+        b"MM" => true,
+        b"II" => false,
+        _ => return None,
+    };
+    let u16_at = |at: usize| {
+        let bytes = [*tiff.get(at)?, *tiff.get(at + 1)?];
+        Some(if big {
+            u16::from_be_bytes(bytes)
+        } else {
+            u16::from_le_bytes(bytes)
+        })
+    };
+    let u32_at = |at: usize| {
+        let bytes: [u8; 4] = tiff.get(at..at + 4)?.try_into().ok()?;
+        Some(if big {
+            u32::from_be_bytes(bytes)
+        } else {
+            u32::from_le_bytes(bytes)
+        })
+    };
+    let ifd = usize::try_from(u32_at(4)?).ok()?;
+    let count = usize::from(u16_at(ifd)?);
+    (0..count.min(512))
+        .map(|entry| ifd + 2 + entry * 12)
+        .find(|&entry| u16_at(entry) == Some(0x0112))
+        .and_then(|entry| u16_at(entry + 8))
+        .filter(|turn| (2..=8).contains(turn))
+}
+
+/// A PNG's chunks but its text, EXIF and time.
+fn png_without_metadata(data: &[u8]) -> Option<Vec<u8>> {
+    let mut out = data[..8].to_vec();
+    let mut at = 8;
+    while at + 12 <= data.len() {
+        let length = usize::try_from(u32::from_be_bytes(data[at..at + 4].try_into().ok()?)).ok()?;
+        let end = at.checked_add(12)?.checked_add(length)?;
+        if end > data.len() {
+            return None;
+        }
+        let kind = &data[at + 4..at + 8];
+        if !matches!(kind, b"eXIf" | b"tEXt" | b"zTXt" | b"iTXt" | b"tIME") {
+            out.extend_from_slice(&data[at..end]);
+        }
+        at = end;
+        if kind == b"IEND" {
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// A WebP's chunks but EXIF and XMP, its VP8X flags saying so.
+fn webp_without_metadata(data: &[u8]) -> Option<Vec<u8>> {
+    let mut out = data[..12].to_vec();
+    let mut at = 12;
+    while at + 8 <= data.len() {
+        let length =
+            usize::try_from(u32::from_le_bytes(data[at + 4..at + 8].try_into().ok()?)).ok()?;
+        let end = at
+            .checked_add(8)?
+            .checked_add(length)?
+            .checked_add(length % 2)?;
+        if end > data.len() {
+            return None;
+        }
+        match &data[at..at + 4] {
+            b"EXIF" | b"XMP " => {}
+            b"VP8X" if length >= 1 => {
+                let flags = out.len() + 8;
+                out.extend_from_slice(&data[at..end]);
+                out[flags] &= !0x0C;
+            }
+            _ => out.extend_from_slice(&data[at..end]),
+        }
+        at = end;
+    }
+    let size = u32::try_from(out.len() - 8).ok()?;
+    out[4..8].copy_from_slice(&size.to_le_bytes());
+    Some(out)
+}
+
+#[cfg(test)]
+mod file_privacy_tests {
+    use super::*;
+
+    fn segment(marker: u8, body: &[u8]) -> Vec<u8> {
+        let mut segment = vec![0xFF, marker];
+        segment.extend_from_slice(&u16::try_from(body.len() + 2).unwrap().to_be_bytes());
+        segment.extend_from_slice(body);
+        segment
+    }
+
+    #[test]
+    fn a_jpeg_loses_its_exif_and_comments_but_keeps_its_turn_and_picture() {
+        let mut tiff = b"II\x2a\0\x08\0\0\0\x02\0".to_vec();
+        tiff.extend_from_slice(&[0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0]);
+        tiff.extend_from_slice(&[0x25, 0x88, 4, 0, 1, 0, 0, 0, 0x99, 0, 0, 0]);
+        let mut exif = b"Exif\0\0".to_vec();
+        exif.extend_from_slice(&tiff);
+        let mut jpeg = vec![0xFF, 0xD8];
+        jpeg.extend(segment(0xE0, b"JFIF\0\x01\x01"));
+        jpeg.extend(segment(0xE1, &exif));
+        jpeg.extend(segment(0xFE, b"Canon EOS, Via Roma 1"));
+        jpeg.extend(segment(0xE2, b"ICC_PROFILE\0"));
+        jpeg.extend(segment(0xDA, b"\x01\x02"));
+        jpeg.extend_from_slice(&[0x12, 0x34, 0xFF, 0xD9]);
+        let clean = without_metadata(&jpeg).unwrap();
+        assert!(!clean.windows(5).any(|bytes| bytes == b"Canon"));
+        assert!(!clean.windows(4).any(|bytes| bytes == [0x25, 0x88, 4, 0]));
+        assert!(clean.windows(11).any(|bytes| bytes == b"ICC_PROFILE"));
+        assert!(clean.ends_with(&[0x12, 0x34, 0xFF, 0xD9]));
+        let at = clean.windows(4).position(|bytes| bytes == b"Exif").unwrap();
+        assert_eq!(exif_orientation(&clean[at + 6..]), Some(6));
+        // The new EXIF comes after JFIF.
+        assert!(clean.windows(4).position(|bytes| bytes == b"JFIF").unwrap() < at);
+    }
+
+    #[test]
+    fn a_png_and_a_webp_lose_their_text_and_exif() {
+        let chunk = |kind: &[u8], body: &[u8]| {
+            let mut chunk = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
+            chunk.extend_from_slice(kind);
+            chunk.extend_from_slice(body);
+            chunk.extend_from_slice(&[0; 4]);
+            chunk
+        };
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(chunk(b"IHDR", &[0; 13]));
+        png.extend(chunk(b"tEXt", b"Author\0Mario"));
+        png.extend(chunk(b"eXIf", b"MM"));
+        png.extend(chunk(b"IDAT", b"pixels"));
+        png.extend(chunk(b"IEND", b""));
+        let clean = without_metadata(&png).unwrap();
+        assert!(!clean.windows(5).any(|bytes| bytes == b"Mario"));
+        assert!(!clean.windows(4).any(|bytes| bytes == b"eXIf"));
+        assert!(clean.windows(6).any(|bytes| bytes == b"pixels"));
+
+        let riff = |kind: &[u8], body: &[u8]| {
+            let mut chunk = kind.to_vec();
+            chunk.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+            chunk.extend_from_slice(body);
+            if body.len() % 2 == 1 {
+                chunk.push(0);
+            }
+            chunk
+        };
+        let mut body = b"WEBP".to_vec();
+        body.extend(riff(b"VP8X", &[0x0C, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        body.extend(riff(b"VP8 ", b"frame"));
+        body.extend(riff(b"EXIF", b"GPS here"));
+        body.extend(riff(b"XMP ", b"<x/>"));
+        let mut webp = b"RIFF".to_vec();
+        webp.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+        webp.extend(body);
+        let clean = without_metadata(&webp).unwrap();
+        assert!(!clean.windows(3).any(|bytes| bytes == b"GPS"));
+        assert!(clean.windows(5).any(|bytes| bytes == b"frame"));
+        assert_eq!(clean[20] & 0x0C, 0);
+        assert_eq!(
+            u32::from_le_bytes(clean[4..8].try_into().unwrap()) as usize,
+            clean.len() - 8
+        );
+        assert_eq!(without_metadata(b"plain text"), None);
+    }
+
+    #[test]
+    fn a_zipped_file_opens_back_as_it_was() {
+        let archive = zipped("setup.exe", b"MZ program").unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
+        let mut file = zip.by_name("setup.exe").unwrap();
+        let mut back = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut back).unwrap();
+        assert_eq!(back, b"MZ program");
+        assert_eq!(zip_name("setup.exe"), "setup.exe.zip");
+    }
+
+    #[test]
+    fn anonymous_names_are_random_and_keep_a_plain_extension() {
+        let one = anonymous_name("Mario Rossi - passaporto.JPG");
+        assert_eq!(one.len(), 16);
+        assert!(one.ends_with(".jpg") && !one.contains("Mario"));
+        assert_ne!(one, anonymous_name("Mario Rossi - passaporto.JPG"));
+        assert_eq!(anonymous_name("notes").len(), 12);
+        assert_eq!(anonymous_name("a.<script>").len(), 12);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(feature = "discord")]
+    #[test]
+    fn an_encrypted_message_opens_with_its_chats_password_or_stays_locked() {
+        use crate::chat::Sealed;
+        use backcord_discord::{message::Message, secret};
+        let channel = "424242";
+        let key = secret::derive("a shared secret", channel);
+        let message = Message {
+            content: secret::seal(&key, channel, "meet at nine"),
+            ..Message::default()
+        };
+        // Off, it's left as it came.
+        assert_eq!(opened_message(&message, channel).1, Sealed::No);
+        test_encrypted_messages(true);
+        let (shown, sealed) = opened_message(&message, channel);
+        assert_eq!(sealed, Sealed::Locked);
+        assert_eq!(shown.map(|shown| shown.content).as_deref(), Some(""));
+        secret::set(
+            channel,
+            Some(secret::Chat {
+                password: "a shared secret".into(),
+                send: false,
+            }),
+        );
+        let (shown, sealed) = opened_message(&message, channel);
+        secret::set(channel, None);
+        test_encrypted_messages(false);
+        assert_eq!(sealed, Sealed::Opened);
+        assert_eq!(
+            shown.map(|shown| shown.content).as_deref(),
+            Some("meet at nine")
+        );
+        // A plain message is never touched.
+        let plain = Message {
+            content: "hello".into(),
+            ..Message::default()
+        };
+        assert_eq!(opened_message(&plain, channel).1, Sealed::No);
+    }
+
+    #[test]
+    fn an_encrypted_zip_opens_only_with_its_password() {
+        let folder = std::env::temp_dir().join(format!("backcord-zip-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("notes.txt");
+        std::fs::write(&file, b"meet at nine").unwrap();
+        let archive = encrypted_zip(&file, "notes.txt", "a long password", &folder).unwrap();
+        assert_eq!(
+            archive.file_name().and_then(|n| n.to_str()),
+            Some("notes.zip")
+        );
+        let bytes = std::fs::read(&archive).unwrap();
+        assert!(
+            !bytes.windows(12).any(|w| w == b"meet at nine"),
+            "encrypted"
+        );
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert!(zip.by_name_decrypt("notes.txt", b"wrong").is_err());
+        let mut opened = String::new();
+        std::io::Read::read_to_string(
+            &mut zip
+                .by_name_decrypt("notes.txt", b"a long password")
+                .unwrap(),
+            &mut opened,
+        )
+        .unwrap();
+        assert_eq!(opened, "meet at nine");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_file_that_runs_hides_or_is_disguised_is_told_of() {
+        assert_eq!(file_warning("notes.txt"), None);
+        assert_eq!(file_warning("photo.jpg"), None);
+        assert_eq!(file_warning("README"), None);
+        assert_eq!(file_warning("exe"), None);
+        assert_eq!(file_warning("setup.EXE"), Some(FileWarning::Runs));
+        assert_eq!(file_warning("my.game.v2.exe"), Some(FileWarning::Runs));
+        assert_eq!(file_warning("photo.jpg.exe"), Some(FileWarning::Disguised));
+        assert_eq!(
+            file_warning("Invoice.PDF .scr"),
+            Some(FileWarning::Disguised)
+        );
+        assert_eq!(file_warning("setup.exe. "), Some(FileWarning::Runs));
+        assert_eq!(
+            file_warning("invoice\u{202E}fdp.exe"),
+            Some(FileWarning::HiddenCharacters)
+        );
+    }
+
+    #[test]
+    fn invisible_characters_go_but_emoji_stay_joined() {
+        assert!(matches!(without_invisible("plain text"), Cow::Borrowed(_)));
+        assert_eq!(without_invisible("hel\u{200B}lo\u{FEFF}"), "hello");
+        assert_eq!(without_invisible("a\u{202E}b\u{2060}c\u{00AD}d"), "abcd");
+        // A family and a rainbow flag keep their joiners.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(without_invisible(family), family);
+        let flag = "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}";
+        assert_eq!(without_invisible(flag), flag);
+        // A joiner between letters goes.
+        assert_eq!(without_invisible("a\u{200D}b"), "ab");
+    }
+}

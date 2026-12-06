@@ -458,6 +458,31 @@ impl backcord_iced::Desktop for Shell {
         crate::web_video::close();
     }
 
+    fn activities(&self) -> bool {
+        cfg!(windows)
+    }
+
+    fn open_activity(
+        &self,
+        window: &dyn backcord_iced::Window,
+        page: backcord_iced::ActivityPage,
+    ) -> bool {
+        #[cfg(windows)]
+        {
+            crate::activity_window::open(window, page)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (window, page);
+            false
+        }
+    }
+
+    fn close_activity(&self) {
+        #[cfg(windows)]
+        crate::activity_window::close();
+    }
+
     fn web_video_pointed(&self) -> bool {
         #[cfg(windows)]
         {

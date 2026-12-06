@@ -26,6 +26,7 @@ rand = "0.9"
 # client's RSA key, OAEP with SHA-256.
 rsa = { version = "0.9", features = ["getrandom"] }
 sha2 = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 anyhow.workspace = true
 base64 = "0.22"
 # A message's files go as counted bodies, to show how far they went.

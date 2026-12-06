@@ -82,6 +82,16 @@ thread_local! {
     static PHOENIX: Cell<bool> = const { Cell::new(false) };
 }
 
+thread_local! {
+    /// Reduce Motion: every animation shows at once.
+    static STILL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Reduce Motion turned on or off.
+pub fn set_reduce_motion(on: bool) {
+    STILL.set(on);
+}
+
 /// Performance's Phoenix animations turned on or off.
 pub fn set_phoenix(on: bool) {
     PHOENIX.set(on);
@@ -104,6 +114,9 @@ impl Kind {
             dim_open: open,
             dim_close: close,
         };
+        if STILL.get() {
+            return even(Duration::ZERO, Duration::ZERO, 1.0);
+        }
         match (self, phoenix()) {
             (Kind::Popup | Kind::Screen, false) => even(DURATION, DURATION, FROM),
             // Phoenix's profile and dialogs: in over 190 ms from 94% of
@@ -925,5 +938,25 @@ mod tests {
         let again = reopened(closing, now, Kind::Popup);
         assert!((shown(again, now, timing.open) - open).abs() < 1e-3);
         set_phoenix(false);
+    }
+
+    #[test]
+    fn reduce_motion_shows_everything_at_once() {
+        set_reduce_motion(true);
+        for kind in [
+            Kind::Popup,
+            Kind::Screen,
+            Kind::Pill,
+            Kind::Wheel,
+            Kind::Panel,
+        ] {
+            let timing = kind.timing();
+            assert_eq!(
+                (timing.open, timing.close),
+                (Duration::ZERO, Duration::ZERO)
+            );
+        }
+        set_reduce_motion(false);
+        assert_eq!(Kind::Popup.timing().open, DURATION);
     }
 }

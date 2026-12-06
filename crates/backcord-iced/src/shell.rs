@@ -238,6 +238,7 @@ impl App {
             Event::CloseRequested(id) if crate::call::popout::is_popout(self, id) => {
                 crate::call::popout::pop_in(self)
             }
+            Event::CloseRequested(id) if crate::pip::is_pip(self, id) => crate::pip::close(self),
             Event::CloseRequested(id) if crate::overlay::is_overlay(self, id) => {
                 self.overlay = Default::default();
                 window::close(id)
@@ -272,6 +273,7 @@ impl App {
                     return self.forget_window(crate::app::Keep::default());
                 }
                 crate::call::popout::closed(self, id);
+                crate::pip::closed(self, id);
                 if crate::overlay::is_overlay(self, id) {
                     self.overlay = Default::default();
                 }
@@ -353,6 +355,10 @@ impl App {
             }
             Event::ResizedIn(id, size) if crate::call::popout::is_popout(self, id) => {
                 crate::call::popout::resized(self, size);
+                Task::none()
+            }
+            Event::ResizedIn(id, size) if crate::pip::is_pip(self, id) => {
+                crate::pip::resized(self, size);
                 Task::none()
             }
             Event::ResizedIn(id, _) if crate::overlay::is_overlay(self, id) => Task::none(),
@@ -901,13 +907,19 @@ impl App {
         backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
         let mut tasks = vec![self.follow_alone()];
         for alert in self.client.take_alerts() {
+            // App Lock: while shut, only that something came.
+            let alert = if self.lock.locked {
+                crate::app_lock::hidden(alert)
+            } else {
+                alert
+            };
             // A friend's game tells only where Friend Gaming Activity is on.
             if alert.notice == Some(OwnNotice::Game) && !self.layout.prefs.friend_games {
                 continue;
             }
             // Messages show on the game overlay too; calls ring in the
             // window.
-            if !alert.call && !alert.relationship && alert.friend.is_none() {
+            if !alert.call && !alert.relationship && alert.friend.is_none() && !self.lock.locked {
                 tasks.push(crate::overlay::noted(self, &alert.title, &alert.body));
             }
             tasks.push(self.alert(alert));
@@ -1148,6 +1160,9 @@ impl App {
         if crate::overlay::is_overlay(self, id) {
             return crate::overlay::view(self);
         }
+        if crate::pip::is_pip(self, id) {
+            return crate::pip::view(self);
+        }
         if self.shell.window == Some(id) {
             let start = std::time::Instant::now();
             let view = self.view();
@@ -1166,6 +1181,9 @@ impl App {
         }
         if crate::overlay::is_overlay(self, id) {
             return backcord_iced_kit::i18n::tr("BACKCORD Overlay").to_owned();
+        }
+        if crate::pip::is_pip(self, id) {
+            return crate::pip::title();
         }
         let waiting: u64 = self
             .client

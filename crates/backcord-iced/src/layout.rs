@@ -303,6 +303,10 @@ pub struct Prefs {
     /// timings of Discord's Phoenix client (`widgets::motion::Kind`); off
     /// unless set.
     pub phoenix_animations: Option<bool>,
+    /// Reduce Motion: every animation shows at once.
+    pub reduce_motion: Option<bool>,
+    /// Detailed Logs: BACKCORD's own debug lines in its log.
+    pub detailed_logs: Option<bool>,
     /// Themes' Flaming buttons: the call dock's and the account's buttons
     /// in pixel-art fire (`widgets::flames`); off unless set.
     pub flaming_buttons: Option<bool>,
@@ -417,6 +421,12 @@ pub struct Prefs {
     /// turned off, or a GPU that failed turned it off), closing to the
     /// tray, starting another BACKCORD rather than showing this one.
     pub gpu_rendering: Option<bool>,
+    /// Prefer the integrated GPU over the fastest one, from the next start.
+    pub gpu_low_power: Option<bool>,
+    /// Trim Memory When Away: after five quiet minutes, memory goes back.
+    pub trim_memory: Option<bool>,
+    /// Custom App Icon: the picture's path, from the next start.
+    pub custom_icon: Option<String>,
     pub close_to_tray: Option<bool>,
     pub multiple_windows: bool,
     /// Advanced: discord.com's pages may open their links here, through the
@@ -445,9 +455,100 @@ pub struct Prefs {
     pub hide_others_typing: Option<bool>,
     pub no_push_to_talk: Option<bool>,
     pub message_logger: Option<bool>,
+    /// Security: Invisible Characters takes zero-width and direction
+    /// characters out of what's sent (off unless turned on).
+    pub invisible_chars: Option<bool>,
+    /// Security: Suspicious Files warns of attachments that run or hide
+    /// what they are (off unless turned on).
+    pub suspicious_files: Option<bool>,
+    /// Security: Image Metadata takes EXIF, XMP and the like out of the
+    /// images sent (off unless turned on).
+    pub strip_metadata: Option<bool>,
+    /// Security: Anonymous File Names sends files with a random name (off
+    /// unless turned on).
+    pub anonymous_names: Option<bool>,
+    /// Security: Link Scams marks messages with links to listed scam
+    /// domains (off unless turned on).
+    pub scam_links: Option<bool>,
+    /// Security: Encrypted Messages reads and sends chats' encrypted
+    /// messages with their passwords (off unless turned on).
+    pub encrypted_messages: Option<bool>,
+    /// Security: App Lock (off unless turned on), its password salted and
+    /// hashed, and how long without use before it locks again, by
+    /// `app_lock::AFTER`'s index.
+    pub app_lock: Option<bool>,
+    /// Security: Private Bookmarks, kept on this computer, encrypted.
+    pub private_bookmarks: Option<bool>,
+    /// Security: OpSec Autocorrect, for what's sent.
+    pub opsec: Option<bool>,
+    /// Security: Encrypted Archives, in Modify Attachment.
+    pub encrypted_archives: Option<bool>,
+    /// Security: Anon.li Drop, its API key, and how long drops last, by
+    /// `anonli::EXPIRY_DAYS`'s index.
+    pub anonli: Option<bool>,
+    /// Security's Clean Delete: one's own messages edited to a dot first.
+    pub clean_delete: Option<bool>,
+    /// Extra Features' audio and video: Screen Share Alert, Silent Calls,
+    /// Microphone Bitrate (kbit/s, none for BACKCORD's own), Stream Bitrate
+    /// (Mbit/s, none for Discord's), Custom Stream Preview (the picture's
+    /// path) and SoundPad (its sounds' paths), each off unless turned on.
+    pub screen_share_alert: Option<bool>,
+    pub silent_calls: Option<bool>,
+    pub mic_bitrate_on: Option<bool>,
+    pub mic_bitrate: Option<i32>,
+    pub stream_bitrate_on: Option<bool>,
+    pub stream_bitrate: Option<u32>,
+    pub custom_stream_preview_on: Option<bool>,
+    pub custom_stream_preview: Option<String>,
+    pub soundpad: Option<bool>,
+    pub soundpad_sounds: Option<Vec<String>>,
+    /// Status Cycler: on, its statuses, and every how many minutes.
+    pub status_cycler: Option<bool>,
+    /// Typing Friends: the Friends list shows who's typing to you.
+    pub typing_friends: Option<bool>,
+    pub status_cycler_statuses: Option<Vec<String>>,
+    pub status_cycler_minutes: Option<u64>,
+    pub anonli_api_key: Option<String>,
+    pub anonli_days: Option<usize>,
+    pub app_lock_password_hash: Option<String>,
+    pub app_lock_after: Option<usize>,
     /// Split Long Messages: a message over Discord's limit goes in parts
     /// (on unless turned off).
     pub split_long_messages: Option<bool>,
+    /// Send Queue: a message Discord holds back waits and goes again by
+    /// itself (off unless turned on).
+    pub send_queue: Option<bool>,
+    /// Plugins: Original Images, Reverse Image Search and Save All
+    /// Attachments (each off unless turned on).
+    pub original_images: Option<bool>,
+    pub reverse_image_search: Option<bool>,
+    pub save_all_attachments: Option<bool>,
+    /// Plugins: ZIP Preview, Split Large Files, Auto ZIP with its
+    /// extensions, External Upload with its host (`file_hosts::HOSTS`).
+    pub zip_preview: Option<bool>,
+    pub pdf_preview: Option<bool>,
+    pub link_check: Option<bool>,
+    pub picture_in_picture: Option<bool>,
+    pub split_files: Option<bool>,
+    pub account_windows: Option<bool>,
+    pub reveal_links: Option<bool>,
+    pub long_as_file: Option<bool>,
+    pub stream_peek: Option<bool>,
+    pub quote_image: Option<bool>,
+    pub timed_messages: Option<bool>,
+    /// Timed Messages' time, a place in its choices.
+    pub timed_after: Option<usize>,
+    pub local_decoration_on: Option<bool>,
+    /// Local Decoration's SKU.
+    pub local_decoration: Option<String>,
+    pub role_colors_everywhere: Option<bool>,
+    pub message_preview: Option<bool>,
+    pub voice_narrator: Option<bool>,
+    pub voice_stats: Option<bool>,
+    pub auto_zip: Option<bool>,
+    pub auto_zip_types: Option<String>,
+    pub file_hosts: Option<bool>,
+    pub file_host: Option<usize>,
     /// Message Logger keeps one's own messages too.
     pub message_logger_own: Option<bool>,
     /// Message Logger's log: kept after a restart, deleted messages' files

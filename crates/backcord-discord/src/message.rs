@@ -2609,6 +2609,10 @@ impl Names {
     pub fn decoration_sku(&self, guild: Option<&str>, user: &str) -> Option<Id> {
         let user_id = id(user)?;
         self.touch(user_id);
+        // Local Decoration, which only this window shows.
+        if let Some(sku) = crate::local_look::decoration_for(user_id) {
+            return Some(sku);
+        }
         guild
             .and_then(|guild| member_key(guild, user))
             .and_then(|key| self.member_decorations.get(&key))

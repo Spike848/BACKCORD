@@ -2285,7 +2285,7 @@ async fn reports_a_message_and_a_user_through_the_menus() {
     let user_menu = discord.report_menu("user").await.unwrap();
     let spam = json!({
         "version": user_menu["version"], "variant": user_menu["variant"], "name": "user", "language": "en",
-        "breadcrumbs": [1, 3], "elements": {}, "reported_user_id": fixture.bob,
+        "breadcrumbs": [1, 3], "elements": {}, "user_id": fixture.bob, "reported_user_id": fixture.bob,
     });
     discord
         .submit_report(user_menu["postback_url"].as_str().unwrap(), "user", &spam)
@@ -2296,5 +2296,5 @@ async fn reports_a_message_and_a_user_through_the_menus() {
     assert_eq!(taken.as_array().unwrap().len(), 2);
     assert_eq!(taken[0]["breadcrumbs"], json!([1, 2, 5]));
     assert_eq!(taken[0]["message_id"], bobs.id);
-    assert_eq!(taken[1]["reported_user_id"], fixture.bob);
+    assert_eq!(taken[1]["user_id"], fixture.bob);
 }

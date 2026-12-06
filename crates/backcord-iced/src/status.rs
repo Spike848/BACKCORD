@@ -84,6 +84,8 @@ pub enum Event {
     AddAccount,
     /// Forgets a saved account, by its id.
     ForgetAccount(String),
+    /// Account Windows: a saved account, by its id, in a window of its own.
+    OpenWindow(String),
     /// Focus Mode's row: on, or off.
     FocusMode,
     /// The question turning Focus Mode on in Do Not Disturb asks: Okay
@@ -205,6 +207,11 @@ impl Status {
                 cx.dispatch(Action::SwitchAccount(None));
             }
             Event::ForgetAccount(id) => cx.dispatch(Action::ForgetAccount(id)),
+            Event::OpenWindow(id) => {
+                self.popover = None;
+                open_window(cx.client.root(), &id);
+                return Task::none();
+            }
             Event::FocusMode => {
                 let on = !cx.layout.prefs.focus_mode;
                 if on
@@ -700,6 +707,20 @@ impl<'a> View<'a> {
             .padding(4)
             .on_press(message(Event::ForgetAccount(saved.id.clone())))
             .style(controls::lit_style(None, theme.active, 4.0));
+        // Account Windows: this account in a window of its own, beside.
+        let window = backcord_core::extras::account_windows().then(|| {
+            iced::widget::tooltip(
+                button(self.cx.look.glyph(Icon::Plus, 14, theme.muted))
+                    .padding(4)
+                    .on_press(message(Event::OpenWindow(saved.id.clone())))
+                    .style(controls::lit_style(None, theme.active, 4.0)),
+                controls::tip(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Open in Another Window").to_owned(),
+                ),
+                iced::widget::tooltip::Position::Top,
+            )
+        });
         let line = row![
             self.cx.face(crate::pictures::Face::new(
                 saved.avatar.as_deref(),
@@ -711,10 +732,12 @@ impl<'a> View<'a> {
                 .color(theme.secondary)
                 .wrapping(text::Wrapping::None)
                 .width(Length::Fill),
-            forget,
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
+        ];
+        let mut line = line;
+        if let Some(window) = window {
+            line = line.push(window);
+        }
+        let line = line.push(forget).spacing(10).align_y(Alignment::Center);
         let active = theme.active;
         button(line)
             .padding([6, 8])
@@ -996,5 +1019,21 @@ fn played_for(elapsed_ms: u64) -> String {
         (0, minutes) => format!("{minutes} min"),
         (hours, 0) => format!("{hours} hr"),
         (hours, minutes) => format!("{hours} hr {minutes} min"),
+    }
+}
+
+/// Account Windows: starts another BACKCORD for the saved account `id`,
+/// pinned to it, on a data folder of its own beside this one's.
+fn open_window(root: &std::path::Path, id: &str) {
+    let folder = root.join("windows").join(id);
+    let started = std::env::current_exe().and_then(|program| {
+        std::process::Command::new(program)
+            .arg("--data-dir")
+            .arg(&folder)
+            .env(backcord_core::backcord_discord::token::WINDOW_ACCOUNT, id)
+            .spawn()
+    });
+    if let Err(error) = started {
+        tracing::warn!(%error, "could not open the account in another window");
     }
 }

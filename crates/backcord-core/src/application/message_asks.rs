@@ -188,6 +188,8 @@ pub enum FilePreview {
     Loading,
     /// Its start, and whether the file goes on past it.
     Shown(Arc<str>, bool),
+    /// PDF Preview: its first pages, and how many it has.
+    Pages(Vec<Arc<crate::chat::Picture>>, usize),
     Failed(&'static str),
 }
 
@@ -212,10 +214,8 @@ impl Application {
         else {
             return vec![];
         };
-        if !crate::chat::is_text_file(&attachment.name)
-            || attachment
-                .size
-                .is_some_and(|size| size > crate::chat::FILE_PREVIEW_LIMIT)
+        if !crate::chat::preview_limit(&attachment.name)
+            .is_some_and(|most| attachment.size.is_none_or(|size| size <= most))
         {
             return vec![];
         }

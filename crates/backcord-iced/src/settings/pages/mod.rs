@@ -25,8 +25,9 @@ mod discord;
 pub use discord::blocked_pictures;
 mod extras;
 pub use extras::{
-    AUTO_STATUS_FIELD, Extra, auto_bump, auto_delete, auto_voice_status, custom_activity,
-    emulate_platform, fake_nitro, relationship_notifier,
+    AUTO_STATUS_FIELD, Extra, apply_av, apply_local_decoration, auto_bump, auto_delete,
+    auto_voice_status, custom_activity, emulate_platform, fake_nitro, relationship_notifier,
+    timed_messages,
 };
 mod clip_editor;
 pub use clip_editor::{ClipEditor, EditorEvent};
@@ -108,6 +109,9 @@ pub enum Pref {
     /// it plays Discord's again.
     ClearSound(usize),
     GpuRendering(bool),
+    GpuLowPower(bool),
+    TrimMemory(bool),
+    CustomIcon(Option<String>),
     GpuEncoding(bool),
     CloseToTray(bool),
     MultipleWindows(bool),
@@ -127,6 +131,8 @@ pub enum Pref {
     StartOnSignIn(bool),
     SystemTitleBar(bool),
     PhoenixAnimations(bool),
+    ReduceMotion(bool),
+    DetailedLogs(bool),
     FlamingButtons(bool),
     NeonIcons(bool),
     /// Neon icons and text's strength, and whether the slider was let go.
@@ -173,6 +179,57 @@ pub enum Pref {
     NoPushToTalk(bool),
     MessageLogger(bool),
     SplitLongMessages(bool),
+    /// Security's Invisible Characters.
+    InvisibleChars(bool),
+    /// Security's Suspicious Files.
+    SuspiciousFiles(bool),
+    StripMetadata(bool),
+    AnonymousNames(bool),
+    /// Security's Link Scams.
+    ScamLinks(bool),
+    /// Security's Encrypted Messages.
+    EncryptedMessages(bool),
+    /// Security's App Lock, and how long without use before it locks.
+    AppLock(bool),
+    /// Security's Private Bookmarks.
+    PrivateBookmarks(bool),
+    /// Security's OpSec Autocorrect.
+    Opsec(bool),
+    CleanDelete(bool),
+    /// Security's Encrypted Archives.
+    EncryptedArchives(bool),
+    /// Security's Anon.li Drop, its key and its drops' days.
+    AnonLi(bool),
+    AnonLiKey(String),
+    AnonLiDays(usize),
+    AppLockAfter(usize),
+    SendQueue(bool),
+    OriginalImages(bool),
+    ReverseImageSearch(bool),
+    SaveAllAttachments(bool),
+    ZipPreview(bool),
+    PdfPreview(bool),
+    LinkCheck(bool),
+    PictureInPicture(bool),
+    SplitFiles(bool),
+    AccountWindows(bool),
+    RevealLinks(bool),
+    LongAsFile(bool),
+    StreamPeek(bool),
+    QuoteImage(bool),
+    TimedMessages(bool),
+    TimedAfter(usize),
+    /// Portable mode: the data folder beside the program, from the next start.
+    MakePortable,
+    LocalDecoration(bool),
+    RoleColorsEverywhere(bool),
+    MessagePreview(bool),
+    VoiceNarrator(bool),
+    VoiceStats(bool),
+    AutoZip(bool),
+    AutoZipTypes(String),
+    FileHosts(bool),
+    FileHost(usize),
     MessageLoggerOwn(bool),
     /// One of Message Logger's log's settings.
     MessageLog(crate::message_log::Setting),
@@ -185,6 +242,22 @@ pub enum Pref {
     AutoUnmute(bool),
     KeepNickname(bool),
     AntiGroupCall(bool),
+    /// Extra Features' audio and video.
+    ScreenShareAlert(bool),
+    SilentCalls(bool),
+    MicBitrateOn(bool),
+    MicBitrate(i32),
+    StreamBitrateOn(bool),
+    StreamBitrate(u32),
+    StreamPreviewOn(bool),
+    StreamPreview(Option<String>),
+    SoundPad(bool),
+    StatusCycler(bool),
+    TypingFriends(bool),
+    StatusCyclerMinutes(u64),
+    StatusCyclerRemove(usize),
+    SoundPadAdd(Vec<std::path::PathBuf>),
+    SoundPadRemove(usize),
     RoomMode(bool),
     AutoDelete(bool),
     /// How long after sending Auto Delete deletes, by its place in its
@@ -500,6 +573,18 @@ impl Settings {
                     try_sound(cx, sound);
                 }
             }
+            Pref::CustomIcon(path) => {
+                prefs.custom_icon.clone_from(&path);
+                cx.keep("custom_icon", path);
+            }
+            Pref::TrimMemory(on) => {
+                prefs.trim_memory = Some(on);
+                cx.keep("trim_memory", on);
+            }
+            Pref::GpuLowPower(on) => {
+                prefs.gpu_low_power = Some(on);
+                cx.keep("gpu_low_power", on);
+            }
             Pref::GpuRendering(on) => {
                 prefs.gpu_rendering = Some(on);
                 cx.keep("gpu_rendering", on);
@@ -567,6 +652,16 @@ impl Settings {
             Pref::Translation(change) => {
                 self.open = None;
                 language::translation(change, cx);
+            }
+            Pref::ReduceMotion(on) => {
+                prefs.reduce_motion = Some(on);
+                backcord_iced_kit::widgets::motion::set_reduce_motion(on);
+                cx.keep("reduce_motion", on);
+            }
+            Pref::DetailedLogs(on) => {
+                prefs.detailed_logs = Some(on);
+                backcord_core::logging::set_detailed(on);
+                cx.keep("detailed_logs", on);
             }
             Pref::PhoenixAnimations(on) => {
                 prefs.phoenix_animations = Some(on);
@@ -768,10 +863,221 @@ impl Settings {
                 prefs.permissions_viewer = Some(on);
                 cx.keep("permissions_viewer", on);
             }
+            Pref::AnonLi(on) => {
+                prefs.anonli = Some(on);
+                cx.keep("anonli", on);
+            }
+            Pref::AnonLiKey(key) => {
+                prefs.anonli_api_key = Some(key.clone());
+                cx.keep("anonli_api_key", key);
+            }
+            Pref::AnonLiDays(index) => {
+                prefs.anonli_days = Some(index);
+                cx.keep("anonli_days", index);
+            }
+            Pref::EncryptedArchives(on) => {
+                prefs.encrypted_archives = Some(on);
+                backcord_core::security::set_encrypted_archives(on);
+                cx.keep("encrypted_archives", on);
+            }
+            Pref::CleanDelete(on) => {
+                prefs.clean_delete = Some(on);
+                backcord_core::security::set_clean_delete(on);
+                cx.keep("clean_delete", on);
+            }
+            Pref::Opsec(on) => {
+                prefs.opsec = Some(on);
+                backcord_core::security::set_opsec(on);
+                cx.keep("opsec", on);
+            }
+            Pref::PrivateBookmarks(on) => {
+                prefs.private_bookmarks = Some(on);
+                backcord_core::security::set_private_bookmarks(on);
+                cx.keep("private_bookmarks", on);
+            }
+            Pref::AppLock(on) => {
+                prefs.app_lock = Some(on);
+                cx.keep("app_lock", on);
+            }
+            Pref::AppLockAfter(index) => {
+                prefs.app_lock_after = Some(index);
+                cx.keep("app_lock_after", index);
+            }
+            Pref::EncryptedMessages(on) => {
+                prefs.encrypted_messages = Some(on);
+                backcord_core::security::set_encrypted_messages(on);
+                cx.keep("encrypted_messages", on);
+            }
+            Pref::ScamLinks(on) => {
+                prefs.scam_links = Some(on);
+                backcord_core::security::set_scam_links(on);
+                cx.keep("scam_links", on);
+            }
+            Pref::SuspiciousFiles(on) => {
+                prefs.suspicious_files = Some(on);
+                backcord_core::security::set_file_warnings(on);
+                cx.keep("suspicious_files", on);
+            }
+            Pref::StripMetadata(on) => {
+                prefs.strip_metadata = Some(on);
+                backcord_core::security::set_strip_metadata(on);
+                cx.keep("strip_metadata", on);
+            }
+            Pref::AnonymousNames(on) => {
+                prefs.anonymous_names = Some(on);
+                backcord_core::security::set_anonymous_names(on);
+                cx.keep("anonymous_names", on);
+            }
+            Pref::InvisibleChars(on) => {
+                prefs.invisible_chars = Some(on);
+                backcord_core::security::set_strip_invisible(on);
+                cx.keep("invisible_chars", on);
+            }
             Pref::SplitLongMessages(on) => {
                 prefs.split_long_messages = Some(on);
                 backcord_core::extras::set_split_long(on);
                 cx.keep("split_long_messages", on);
+            }
+            Pref::OriginalImages(on) => {
+                prefs.original_images = Some(on);
+                backcord_core::extras::set_original_images(on);
+                cx.keep("original_images", on);
+            }
+            Pref::ReverseImageSearch(on) => {
+                prefs.reverse_image_search = Some(on);
+                backcord_core::extras::set_reverse_image_search(on);
+                cx.keep("reverse_image_search", on);
+            }
+            Pref::SaveAllAttachments(on) => {
+                prefs.save_all_attachments = Some(on);
+                backcord_core::extras::set_save_all_attachments(on);
+                cx.keep("save_all_attachments", on);
+            }
+            Pref::ZipPreview(on) => {
+                prefs.zip_preview = Some(on);
+                backcord_core::extras::set_zip_preview(on);
+                cx.keep("zip_preview", on);
+            }
+            Pref::PictureInPicture(on) => {
+                prefs.picture_in_picture = Some(on);
+                backcord_core::extras::set_picture_in_picture(on);
+                cx.keep("picture_in_picture", on);
+            }
+            Pref::LinkCheck(on) => {
+                prefs.link_check = Some(on);
+                backcord_core::extras::set_link_check(on);
+                cx.keep("link_check", on);
+            }
+            Pref::PdfPreview(on) => {
+                prefs.pdf_preview = Some(on);
+                backcord_core::extras::set_pdf_preview(on);
+                cx.keep("pdf_preview", on);
+            }
+            Pref::MessagePreview(on) => {
+                prefs.message_preview = Some(on);
+                backcord_core::extras::set_message_preview(on);
+                cx.keep("message_preview", on);
+            }
+            Pref::VoiceNarrator(on) => {
+                prefs.voice_narrator = Some(on);
+                backcord_core::extras::set_voice_narrator(on);
+                if on {
+                    backcord_core::narrator::ensure_loquendo(cx.client.root().to_owned(), true);
+                }
+                cx.keep("voice_narrator", on);
+            }
+            Pref::VoiceStats(on) => {
+                prefs.voice_stats = Some(on);
+                backcord_core::extras::set_voice_stats(on);
+                cx.keep("voice_stats", on);
+            }
+            Pref::LocalDecoration(on) => {
+                prefs.local_decoration_on = Some(on);
+                apply_local_decoration(prefs);
+                cx.keep("local_decoration_on", on);
+            }
+            Pref::RoleColorsEverywhere(on) => {
+                prefs.role_colors_everywhere = Some(on);
+                backcord_core::extras::set_role_colors_everywhere(on);
+                cx.keep("role_colors_everywhere", on);
+            }
+            Pref::MakePortable => match backcord_core::make_portable(cx.client.root()) {
+                Ok(folder) => {
+                    tracing::info!(folder = %folder.display(), "BACKCORD is portable from its next start");
+                }
+                Err(error) => tracing::warn!(
+                    error = format!("{error:#}"),
+                    "could not make BACKCORD portable"
+                ),
+            },
+            Pref::AccountWindows(on) => {
+                prefs.account_windows = Some(on);
+                backcord_core::extras::set_account_windows(on);
+                cx.keep("account_windows", on);
+            }
+            Pref::RevealLinks(on) => {
+                prefs.reveal_links = Some(on);
+                backcord_core::extras::set_reveal_links(on);
+                cx.keep("reveal_links", on);
+            }
+            Pref::LongAsFile(on) => {
+                prefs.long_as_file = Some(on);
+                backcord_core::extras::set_long_as_file(on);
+                cx.keep("long_as_file", on);
+            }
+            Pref::StreamPeek(on) => {
+                prefs.stream_peek = Some(on);
+                backcord_core::extras::set_stream_peek(on);
+                cx.keep("stream_peek", on);
+            }
+            Pref::QuoteImage(on) => {
+                prefs.quote_image = Some(on);
+                backcord_core::extras::set_quote_image(on);
+                cx.keep("quote_image", on);
+            }
+            Pref::TimedMessages(on) => {
+                prefs.timed_messages = Some(on);
+                timed_messages(prefs);
+                cx.keep("timed_messages", on);
+            }
+            Pref::TimedAfter(index) => {
+                prefs.timed_after = Some(index);
+                timed_messages(prefs);
+                cx.keep("timed_after", index);
+            }
+            Pref::SplitFiles(on) => {
+                prefs.split_files = Some(on);
+                backcord_core::extras::set_split_files(on);
+                cx.keep("split_files", on);
+            }
+            Pref::AutoZip(on) => {
+                prefs.auto_zip = Some(on);
+                backcord_core::extras::set_auto_zip(
+                    on,
+                    prefs
+                        .auto_zip_types
+                        .as_deref()
+                        .unwrap_or(backcord_core::extras::AUTO_ZIP_DEFAULT),
+                );
+                cx.keep("auto_zip", on);
+            }
+            Pref::AutoZipTypes(list) => {
+                backcord_core::extras::set_auto_zip(prefs.auto_zip.unwrap_or(false), &list);
+                prefs.auto_zip_types = Some(list.clone());
+                cx.keep("auto_zip_types", list);
+            }
+            Pref::FileHosts(on) => {
+                prefs.file_hosts = Some(on);
+                cx.keep("file_hosts", on);
+            }
+            Pref::FileHost(index) => {
+                prefs.file_host = Some(index);
+                cx.keep("file_host", index);
+            }
+            Pref::SendQueue(on) => {
+                prefs.send_queue = Some(on);
+                backcord_core::extras::set_send_queue(on);
+                cx.keep("send_queue", on);
             }
             Pref::MessageLogger(on) => {
                 prefs.message_logger = Some(on);
@@ -821,6 +1127,95 @@ impl Settings {
                 prefs.room_mode = Some(on);
                 backcord_core::room::set_on(on);
                 cx.keep("room_mode", on);
+            }
+            Pref::ScreenShareAlert(on) => {
+                prefs.screen_share_alert = Some(on);
+                apply_av(prefs);
+                cx.keep("screen_share_alert", on);
+            }
+            Pref::SilentCalls(on) => {
+                prefs.silent_calls = Some(on);
+                apply_av(prefs);
+                cx.keep("silent_calls", on);
+            }
+            Pref::MicBitrateOn(on) => {
+                prefs.mic_bitrate_on = Some(on);
+                prefs.mic_bitrate.get_or_insert(128);
+                apply_av(prefs);
+                cx.keep("mic_bitrate_on", on);
+            }
+            Pref::MicBitrate(kbps) => {
+                prefs.mic_bitrate = Some(kbps);
+                apply_av(prefs);
+                cx.keep("mic_bitrate", kbps);
+            }
+            Pref::StreamBitrateOn(on) => {
+                prefs.stream_bitrate_on = Some(on);
+                prefs.stream_bitrate.get_or_insert(10);
+                apply_av(prefs);
+                cx.keep("stream_bitrate_on", on);
+            }
+            Pref::StreamBitrate(mbps) => {
+                prefs.stream_bitrate = Some(mbps);
+                apply_av(prefs);
+                cx.keep("stream_bitrate", mbps);
+            }
+            Pref::StreamPreviewOn(on) => {
+                prefs.custom_stream_preview_on = Some(on);
+                apply_av(prefs);
+                cx.keep("custom_stream_preview_on", on);
+            }
+            Pref::StreamPreview(path) => {
+                prefs.custom_stream_preview.clone_from(&path);
+                apply_av(prefs);
+                cx.keep("custom_stream_preview", path);
+            }
+            Pref::TypingFriends(on) => {
+                prefs.typing_friends = Some(on);
+                apply_av(prefs);
+                cx.keep("typing_friends", on);
+            }
+            Pref::StatusCycler(on) => {
+                prefs.status_cycler = Some(on);
+                cx.keep("status_cycler", on);
+            }
+            Pref::StatusCyclerMinutes(minutes) => {
+                prefs.status_cycler_minutes = Some(minutes.max(1));
+                cx.keep("status_cycler_minutes", minutes.max(1));
+            }
+            Pref::StatusCyclerRemove(index) => {
+                let statuses = prefs.status_cycler_statuses.get_or_insert_with(Vec::new);
+                if index < statuses.len() {
+                    statuses.remove(index);
+                }
+                let statuses = statuses.clone();
+                cx.keep("status_cycler_statuses", statuses);
+            }
+            Pref::SoundPad(on) => {
+                prefs.soundpad = Some(on);
+                if !on {
+                    backcord_core::backcord_discord::soundpad::stop();
+                }
+                cx.keep("soundpad", on);
+            }
+            Pref::SoundPadAdd(paths) => {
+                let sounds = prefs.soundpad_sounds.get_or_insert_with(Vec::new);
+                for path in paths {
+                    let path = path.to_string_lossy().into_owned();
+                    if !sounds.contains(&path) && sounds.len() < 24 {
+                        sounds.push(path);
+                    }
+                }
+                let sounds = sounds.clone();
+                cx.keep("soundpad_sounds", sounds);
+            }
+            Pref::SoundPadRemove(index) => {
+                let sounds = prefs.soundpad_sounds.get_or_insert_with(Vec::new);
+                if index < sounds.len() {
+                    sounds.remove(index);
+                }
+                let sounds = sounds.clone();
+                cx.keep("soundpad_sounds", sounds);
             }
             Pref::AntiGroupCall(on) => {
                 prefs.anti_group_call = Some(on);

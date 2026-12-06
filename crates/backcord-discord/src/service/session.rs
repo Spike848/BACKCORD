@@ -981,6 +981,9 @@ impl Session<'_> {
         if *event == Event::MessageCreate {
             super::auto_delete::note(data, &self.tracker.me);
         }
+        // Custom plug-ins hear each event as it came.
+        crate::plugin_feed::set_me(&self.tracker.me);
+        crate::plugin_feed::push(event.name(), data);
         if *event == Event::UserUpdate {
             self.shared.lists.user_changed(&self.tracker, data);
             let _ = self.shared.live.send(Live::Names);

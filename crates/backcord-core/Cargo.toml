@@ -19,7 +19,7 @@ default = ["discord"]
 # Matrix: sign-in, encrypted rooms and MatrixRTC voice.
 matrix = ["dep:keyring", "dep:matrix-sdk", "dep:matrix-sdk-ui", "dep:matrix-sdk-crypto", "dep:matrix-rtc-livekit", "dep:matrix-rtc-core", "dep:matrix-rtc-media", "dep:mime", "dep:url"]
 # Discord through the account linked on this device; see docs/discord/README.md.
-discord = ["dep:backcord-discord", "dep:rand", "dep:base64", "dep:nnnoiseless", "dep:deep_filter", "dep:ndarray", "dep:x264-src", "dep:ffmpeg-src", "dep:thorvg-sys"]
+discord = ["dep:mlua", "dep:toml", "dep:reqwest", "dep:backcord-discord", "dep:rand", "dep:base64", "dep:nnnoiseless", "dep:deep_filter", "dep:ndarray", "dep:x264-src", "dep:ffmpeg-src", "dep:thorvg-sys"]
 # Sample states other crates' tests start from, such as a Discord server
 # whose member menu they check; and meters that open no microphone, so the
 # window's tests never read the one of whoever runs them.
@@ -57,6 +57,9 @@ nnnoiseless = { version = "0.5.2", default-features = false, optional = true }
 rand = { version = "0.9", optional = true }
 # The stream worker hands video frames to the UI through a shared mapping.
 memmap2 = "0.9"
+# Encrypted Archives, in Security: a file packed in a ZIP encrypted with
+# AES-256 (WinZip's AE-2), which 7-Zip and WinRAR open.
+zip = { version = "9", default-features = false, features = ["aes-crypto", "deflate"] }
 matrix-sdk = { workspace = true, optional = true }
 matrix-sdk-ui = { workspace = true, optional = true }
 matrix-sdk-crypto = { workspace = true, optional = true }
@@ -64,6 +67,11 @@ matrix-rtc-livekit = { workspace = true, optional = true }
 matrix-rtc-core = { workspace = true, optional = true }
 matrix-rtc-media = { workspace = true, optional = true }
 mime = { version = "0.3", optional = true }
+# Custom plug-ins: Luau, Roblox's sandboxed Lua, built from source.
+mlua = { version = "0.11", features = ["luau", "send", "serialize"], optional = true }
+# A custom plug-in's plugin.toml, and the internet for one with Full Access.
+toml = { version = "1", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider"], optional = true }
 # Plain-text reply snippets from Markdown; the SDK already uses it to format messages.
 pulldown-cmark = { version = "0.13", default-features = false }
 rustls.workspace = true
@@ -90,6 +98,7 @@ url = { workspace = true, optional = true }
 webrtc-sys = "=0.3.35"
 # Holds the camera's video source from those bindings.
 cxx = "1"
+hayro = "0.9.0"
 
 [build-dependencies]
 # The Go Live codec shims compile against the libvpx, OpenH264 and FFmpeg

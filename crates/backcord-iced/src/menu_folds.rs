@@ -201,6 +201,8 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Field(..)
         | MenuAct::Upload
         | MenuAct::UploadText
+        | MenuAct::AnonLi
+        | MenuAct::FileHost
         | MenuAct::NewPoll
         | MenuAct::InviteListenAlong
         | MenuAct::MuteStream
@@ -218,12 +220,17 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         MenuAct::CopyImage
         | MenuAct::SaveMedia
         | MenuAct::CopyMediaLink
-        | MenuAct::OpenMediaLink => Fold::Media,
+        | MenuAct::OpenMediaLink
+        | MenuAct::SearchImage(_)
+        | MenuAct::SaveAllAttachments
+        | MenuAct::QuoteImage
+        | MenuAct::CheckLinks => Fold::Media,
         MenuAct::CopyTextLink | MenuAct::OpenTextLink => Fold::Link,
         MenuAct::CopyLink | MenuAct::CopyId => Fold::Copy,
         MenuAct::Delete
         | MenuAct::DeleteNow
         | MenuAct::Forget
+        | MenuAct::ForgetDeleted
         | MenuAct::RemoveReactions
         | MenuAct::RemoveAllReactions => Fold::Bottom,
         _ => Fold::More,

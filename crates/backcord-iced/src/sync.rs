@@ -422,6 +422,7 @@ impl App {
                 self.composer.draft.reset(&self.composer.draft_known);
             }
         }
+        crate::composer::refresh_preview(self);
         let seen = {
             let state = self.client.state();
             let (staged, aside) = (state.staged(), state.aside_staged());
@@ -488,6 +489,7 @@ impl App {
         self.win.pictures.prune();
         crate::call::call_sync(self);
         tasks.push(crate::call::popout::popout_sync(self));
+        tasks.push(crate::pip::sync(self));
         tasks.push(crate::overlay::sync(self));
         {
             let mut cx = crate::ctx::cx!(self);
@@ -932,6 +934,12 @@ impl App {
                     .any(|watching| watching.user == person.id)
             {
                 want(state.stream_previews.get(&person.id).map(String::as_str));
+            }
+        }
+        // Stream Peek: the previews asked for from the voice channels' lists.
+        if backcord_core::extras::stream_peek() {
+            for url in state.stream_previews.values() {
+                want(Some(url.as_str()));
             }
         }
         // The custom emoji of voice channels' statuses.

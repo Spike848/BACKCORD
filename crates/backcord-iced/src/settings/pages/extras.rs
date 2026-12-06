@@ -1,6 +1,6 @@
-//! Extra features: a card for each, two to
-//! a row, with its name, what it does, a gear for those with settings and
-//! its switch. The gear opens the feature's settings in a dialog over
+//! Plugins (extra features): a search over them, then a card for each, two
+//! to a row, with its name, an info button that shows what it does, a gear
+//! for those with settings and its switch. The gear opens the feature's settings in a dialog over
 //! Settings, which Escape, Close or a click outside closes.
 
 use iced::{
@@ -12,7 +12,7 @@ use super::{Pref, pref};
 use crate::settings::{Event, Page};
 use crate::{
     app::Message,
-    controls::{choices, choices_within},
+    controls::{Kind, action, choices, choices_within},
     fonts::BOLD,
     form::{self, switch},
     icon_viewer::{DEFAULT_SIZE, FORMATS, SIZE_NAMES},
@@ -35,6 +35,54 @@ pub enum Extra {
     AutoBump,
     AutoVoiceStatus,
     CustomActivity,
+    MicBitrate,
+    StreamBitrate,
+    StreamPreview,
+    SoundPad,
+    StatusCycler,
+    AutoZip,
+    FileHost,
+    VoiceStats,
+    TimedMessages,
+    /// Custom plug-ins' console.
+    PluginConsole,
+}
+
+/// Hands the core and Discord's side the audio and video extras as
+/// `prefs` has them, each off unless turned on.
+pub fn apply_av(prefs: &crate::layout::Prefs) {
+    use backcord_core::backcord_discord::{opus, stream_connection};
+    backcord_core::extras::set_screen_share_alert(prefs.screen_share_alert.unwrap_or(false));
+    backcord_core::extras::set_silent_calls(prefs.silent_calls.unwrap_or(false));
+    backcord_core::extras::set_typing_friends(prefs.typing_friends.unwrap_or(false));
+    opus::set_mic_bitrate(
+        prefs
+            .mic_bitrate
+            .filter(|_| prefs.mic_bitrate_on.unwrap_or(false)),
+    );
+    stream_connection::set_stream_bitrate(
+        prefs
+            .stream_bitrate
+            .filter(|_| prefs.stream_bitrate_on.unwrap_or(false)),
+    );
+    let picture = prefs
+        .custom_stream_preview
+        .as_deref()
+        .filter(|_| prefs.custom_stream_preview_on.unwrap_or(false))
+        .map(std::path::Path::new);
+    if let Err(why) = backcord_core::extras::set_custom_stream_preview(picture) {
+        tracing::warn!(why, "Custom Stream Preview's picture wasn't taken");
+    }
+}
+
+/// Hands Discord's side Local Decoration's SKU: none while it's off.
+pub fn apply_local_decoration(prefs: &crate::layout::Prefs) {
+    let sku = prefs
+        .local_decoration
+        .as_deref()
+        .filter(|_| prefs.local_decoration_on.unwrap_or(false))
+        .and_then(|sku| sku.parse().ok());
+    backcord_core::backcord_discord::local_look::set_decoration(sku);
 }
 
 /// Message Logger's space for files, as `message_log::FILE_BUDGETS_MB`.
@@ -267,6 +315,37 @@ pub fn auto_delete(prefs: &crate::layout::Prefs) {
     backcord_core::extras::set_auto_delete(after);
 }
 
+/// Timed Messages' times: each choice's label and milliseconds.
+const TIMED_AFTER: [(&str, u64); 8] = [
+    ("5 seconds", 5_000),
+    ("10 seconds", 10_000),
+    ("30 seconds", 30_000),
+    ("1 minute", 60_000),
+    ("5 minutes", 300_000),
+    ("1 hour", 3_600_000),
+    ("1 day", 86_400_000),
+    ("7 days", 604_800_000),
+];
+/// Thirty seconds, unless chosen.
+const TIMED_DEFAULT: usize = 2;
+
+fn timed_after(prefs: &crate::layout::Prefs) -> usize {
+    prefs
+        .timed_after
+        .filter(|index| *index < TIMED_AFTER.len())
+        .unwrap_or(TIMED_DEFAULT)
+}
+
+/// Hands the core Timed Messages' time: none while it's off.
+pub fn timed_messages(prefs: &crate::layout::Prefs) {
+    let after = if prefs.timed_messages.unwrap_or(false) {
+        TIMED_AFTER[timed_after(prefs)].1
+    } else {
+        0
+    };
+    backcord_core::extras::set_timed_messages(after);
+}
+
 /// Auto-bump's field's id.
 pub const AUTO_BUMP_FIELD: &str = "auto-bump-channel";
 
@@ -413,6 +492,18 @@ fn level_rows<'a>(
         .collect()
 }
 
+/// The plugins' search field's id.
+pub const PLUGIN_SEARCH: &str = "plugin-search";
+
+/// Whether Plugins' search `query` finds a plugin, by its name or what it
+/// does, as shown; every plugin for an empty one.
+pub fn plugin_found(query: &str, name: &str, description: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty()
+        || name.to_lowercase().contains(&query)
+        || description.to_lowercase().contains(&query)
+}
+
 fn show(extra: Option<Extra>) -> Message {
     Message::Settings(Event::Extra(extra))
 }
@@ -428,6 +519,27 @@ impl<'a> Page<'a> {
         let proof = prefs.stream_proof.unwrap_or(true);
         let logger = prefs.message_logger.unwrap_or(true);
         let split_long = prefs.split_long_messages.unwrap_or(true);
+        let send_queue = prefs.send_queue.unwrap_or(false);
+        let original_images = prefs.original_images.unwrap_or(false);
+        let reverse_image_search = prefs.reverse_image_search.unwrap_or(false);
+        let save_all_attachments = prefs.save_all_attachments.unwrap_or(false);
+        let zip_preview = prefs.zip_preview.unwrap_or(false);
+        let split_files = prefs.split_files.unwrap_or(false);
+        let account_windows = prefs.account_windows.unwrap_or(false);
+        let reveal_links = prefs.reveal_links.unwrap_or(false);
+        let long_as_file = prefs.long_as_file.unwrap_or(false);
+        let stream_peek = prefs.stream_peek.unwrap_or(false);
+        let quote_image = prefs.quote_image.unwrap_or(false);
+        let timed = prefs.timed_messages.unwrap_or(false);
+        let local_decoration = prefs.local_decoration_on.unwrap_or(false);
+        let role_colors = prefs.role_colors_everywhere.unwrap_or(false);
+        let voice_narrator = prefs.voice_narrator.unwrap_or(false);
+        let voice_stats = prefs.voice_stats.unwrap_or(false);
+        let auto_zip = prefs.auto_zip.unwrap_or(false);
+        let file_hosts = prefs.file_hosts.unwrap_or(false);
+        let pdf_preview = prefs.pdf_preview.unwrap_or(false);
+        let link_check = prefs.link_check.unwrap_or(false);
+        let picture_in_picture = prefs.picture_in_picture.unwrap_or(false);
         let silent = !prefs.share_typing.unwrap_or(false);
         let no_ptt = prefs.no_push_to_talk.unwrap_or(true);
         let platforms = prefs.platform_indicators.unwrap_or(true);
@@ -448,7 +560,15 @@ impl<'a> Page<'a> {
         let relationships = prefs.relationship_notifier.unwrap_or(true);
         let fake_nitro = prefs.fake_nitro.unwrap_or(false);
         let badge_spoofer = prefs.badge_spoofer.unwrap_or(false);
-        let cards = vec![
+        let share_alert = prefs.screen_share_alert.unwrap_or(false);
+        let silent_calls = prefs.silent_calls.unwrap_or(false);
+        let mic_bitrate = prefs.mic_bitrate_on.unwrap_or(false);
+        let stream_bitrate = prefs.stream_bitrate_on.unwrap_or(false);
+        let stream_preview = prefs.custom_stream_preview_on.unwrap_or(false);
+        let soundpad = prefs.soundpad.unwrap_or(false);
+        let status_cycler = prefs.status_cycler.unwrap_or(false);
+        let typing_friends = prefs.typing_friends.unwrap_or(false);
+        let cards: Vec<Element<'a, Message>> = [
             self.plugin(
                 tr("Emulate Platforms"),
                 tr("Shows the platforms people are online on beside their names, coloured by their status, and chooses the platform Discord sees you on."),
@@ -576,6 +696,153 @@ impl<'a> Page<'a> {
                 None,
             ),
             self.plugin(
+                tr("Send Queue"),
+                tr("When Discord asks to slow down, a message waits as long as Discord asks and goes again by itself, in order, instead of failing. During a slowmode, Enter queues the message and it goes when the slowmode ends. The message box shows how many are waiting; each can be cancelled under it."),
+                send_queue,
+                Pref::SendQueue(!send_queue),
+                None,
+            ),
+            self.plugin(
+                tr("Original Images"),
+                tr("The image viewer shows pictures as they were sent, at full quality, instead of the smaller copy Discord makes. Large pictures take longer to open."),
+                original_images,
+                Pref::OriginalImages(!original_images),
+                None,
+            ),
+            self.plugin(
+                tr("Reverse Image Search"),
+                tr("A picture's menu gets Search Image, which looks it up with Google Lens, Bing, Yandex or TinEye in your browser."),
+                reverse_image_search,
+                Pref::ReverseImageSearch(!reverse_image_search),
+                None,
+            ),
+            self.plugin(
+                tr("Save All Attachments"),
+                tr("A message with several files gets Save All Attachments in its menu: pick a folder and they're all saved there, each with its own name."),
+                save_all_attachments,
+                Pref::SaveAllAttachments(!save_all_attachments),
+                None,
+            ),
+            self.plugin(
+                tr("ZIP Preview"),
+                tr("A ZIP's card gets the arrow text files have: it lists the files inside with their sizes, without unpacking anything. Up to 64 MB."),
+                zip_preview,
+                Pref::ZipPreview(!zip_preview),
+                None,
+            ),
+            self.plugin(
+                tr("Picture in Picture"),
+                tr("A video playing in a message gets a button in its controls that moves it to a small window floating above other apps, which keeps playing while BACKCORD is minimized. Click it to pause; Return to BACKCORD puts it back."),
+                picture_in_picture,
+                Pref::PictureInPicture(!picture_in_picture),
+                None,
+            ),
+            self.plugin(
+                tr("Link Check"),
+                tr("A message with links gets Check Links in its menu: each link is followed redirect by redirect without opening it, showing where it really ends, whether it's encrypted with a valid certificate, lookalike domains, and whether the AntiScam list names it."),
+                link_check,
+                Pref::LinkCheck(!link_check),
+                None,
+            ),
+            self.plugin(
+                tr("PDF Preview"),
+                tr("A PDF's card gets the arrow text files have: it shows the first three pages, drawn on this computer. Up to 32 MB; encrypted PDFs aren't shown."),
+                pdf_preview,
+                Pref::PdfPreview(!pdf_preview),
+                None,
+            ),
+            self.plugin(
+                tr("Auto ZIP"),
+                tr("Files of the types you list are sent packed in a ZIP, as name.zip. Discord can't block or scan what's inside, and people open it with any archive manager."),
+                auto_zip,
+                Pref::AutoZip(!auto_zip),
+                Some(Extra::AutoZip),
+            ),
+            self.plugin(
+                tr("Split Large Files"),
+                tr("A file larger than the channel takes is cut in parts that fit (name.001, name.002…), up to 10, sent in one message. 7-Zip opens the first part and joins them; on Windows, copy /b also does."),
+                split_files,
+                Pref::SplitFiles(!split_files),
+                None,
+            ),
+            self.plugin(
+                tr("Local Decoration"),
+                tr("Wear any avatar decoration from the Shop for free, seen only by you in BACKCORD: open a decoration in the Shop and choose Wear Locally. Others still see your real one."),
+                local_decoration,
+                Pref::LocalDecoration(!local_decoration),
+                None,
+            ),
+            self.plugin(
+                tr("Role Colors Everywhere"),
+                tr("Mentions of people in messages take the colour of their highest role, as their names do. Applies to messages shown from now on."),
+                role_colors,
+                Pref::RoleColorsEverywhere(!role_colors),
+                None,
+            ),
+            self.plugin(
+                tr("Account Windows"),
+                tr("Switch Accounts shows a + beside each saved account that opens it in a window of its own, beside this one, each with its own account at the same time."),
+                account_windows,
+                Pref::AccountWindows(!account_windows),
+                None,
+            ),
+            self.plugin(
+                tr("Quote as Image"),
+                tr("A message's menu offers Quote as Image: a picture of it, with the avatar, the name and the text, ready to send in the composer."),
+                quote_image,
+                Pref::QuoteImage(!quote_image),
+                None,
+            ),
+            self.plugin(
+                tr("Timed Messages"),
+                tr("A clock beside the composer: while it's lit, each message you send is deleted after the time you choose, even with BACKCORD closed meanwhile (it goes when it next connects)."),
+                timed,
+                Pref::TimedMessages(!timed),
+                Some(Extra::TimedMessages),
+            ),
+            self.plugin(
+                tr("Reveal Links"),
+                tr("A masked link, whose text hides its address, shows the site it really goes to beside it, so a link that says one site and opens another shows."),
+                reveal_links,
+                Pref::RevealLinks(!reveal_links),
+                None,
+            ),
+            self.plugin(
+                tr("Long Messages as Files"),
+                tr("A message you type past Discord's limit goes as message.txt instead of being refused, as a long paste already does."),
+                long_as_file,
+                Pref::LongAsFile(!long_as_file),
+                None,
+            ),
+            self.plugin(
+                tr("Stream Peek"),
+                tr("Hovering someone streaming in a voice channel's list shows their stream's preview, without joining the call."),
+                stream_peek,
+                Pref::StreamPeek(!stream_peek),
+                None,
+            ),
+            self.plugin(
+                tr("Voice Narrator"),
+                tr("A voice says aloud who joins and who leaves the voice channel you're in: Loquendo's Roberto, built into BACKCORD (Windows asks once to set it up), else Windows' own."),
+                voice_narrator,
+                Pref::VoiceNarrator(!voice_narrator),
+                None,
+            ),
+            self.plugin(
+                tr("Voice Stats"),
+                tr("Counts how long you spend in voice, by channel and by day, only on this PC. Its panel shows today, the last 7 days, the total and your top channels."),
+                voice_stats,
+                Pref::VoiceStats(!voice_stats),
+                Some(Extra::VoiceStats),
+            ),
+            self.plugin(
+                tr("External Upload"),
+                tr("The + in the composer offers Upload to the host you choose: the file goes there and its link goes in your message. Catbox keeps files up to 200 MB; Litterbox takes up to 1 GB and deletes them after the time chosen. No account needed; anyone with the link can download it."),
+                file_hosts,
+                Pref::FileHosts(!file_hosts),
+                Some(Extra::FileHost),
+            ),
+            self.plugin(
                 tr("Silent Typing"),
                 tr("Hide that you are typing."),
                 silent,
@@ -631,7 +898,74 @@ impl<'a> Page<'a> {
                 Pref::BadgeSpoofer(!badge_spoofer),
                 Some(Extra::BadgeSpoofer),
             ),
-        ];
+            self.plugin(
+                tr("Screen Share Alert"),
+                tr("A notification tells you when someone in your call starts sharing their screen."),
+                share_alert,
+                Pref::ScreenShareAlert(!share_alert),
+                None,
+            ),
+            self.plugin(
+                tr("Silent Calls"),
+                tr("Starting a call in a DM or a group doesn't ring anyone: they see the call and join when they like."),
+                silent_calls,
+                Pref::SilentCalls(!silent_calls),
+                None,
+            ),
+            self.plugin(
+                tr("Microphone Bitrate"),
+                tr("Sends your microphone at the bit rate you choose, from 32 to 510 kbit/s. Studio mode goes before it."),
+                mic_bitrate,
+                Pref::MicBitrateOn(!mic_bitrate),
+                Some(Extra::MicBitrate),
+            ),
+            self.plugin(
+                tr("Stream Bitrate"),
+                tr("Lets your screen share use up to the bit rate you choose, from 2 to 20 Mbit/s. Your connection still sets the limit."),
+                stream_bitrate,
+                Pref::StreamBitrateOn(!stream_bitrate),
+                Some(Extra::StreamBitrate),
+            ),
+            self.plugin(
+                tr("Custom Stream Preview"),
+                tr("The preview others see of your stream is a picture you choose, not your screen."),
+                stream_preview,
+                Pref::StreamPreviewOn(!stream_preview),
+                Some(Extra::StreamPreview),
+            ),
+            self.plugin(
+                tr("SoundPad"),
+                tr("Plays sound files of yours into the call through your microphone, from this feature's settings."),
+                soundpad,
+                Pref::SoundPad(!soundpad),
+                Some(Extra::SoundPad),
+            ),
+            self.plugin(
+                tr("Status Cycler"),
+                tr("Your custom status changes to the next of the statuses you list, every few minutes, round and round."),
+                status_cycler,
+                Pref::StatusCycler(!status_cycler),
+                Some(Extra::StatusCycler),
+            ),
+            self.plugin(
+                tr("Typing Friends"),
+                tr("The Friends list shows who's typing to you in your DM, in place of their status."),
+                typing_friends,
+                Pref::TypingFriends(!typing_friends),
+                None,
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let search = form::field(
+            theme,
+            PLUGIN_SEARCH,
+            tr("Search plugins"),
+            &self.s.plugin_search,
+        )
+        .on_input(|query| Message::Settings(Event::PluginSearch(query)));
+        let none_found = cards.is_empty();
         let mut grid = column![].spacing(12);
         let mut cards = cards.into_iter();
         while let Some(first) = cards.next() {
@@ -640,11 +974,198 @@ impl<'a> Page<'a> {
                 .unwrap_or_else(|| Space::new().width(Length::Fill).into());
             grid = grid.push(row![first, second].spacing(12));
         }
-        form::page([form::title(theme, tr("Extra Features")), grid.into()])
+        if none_found {
+            grid = grid.push(
+                text(tr("No plugins found."))
+                    .size(14)
+                    .color(theme.secondary),
+            );
+        }
+        let mut parts = vec![
+            form::title(theme, tr("Plugins")),
+            search.into(),
+            grid.into(),
+        ];
+        parts.extend(self.custom_plugins());
+        form::page(parts)
     }
 
-    /// A feature's card: its name, its gear when it has settings and its
-    /// switch on top, what it does under them.
+    /// Custom Plugins: Load Plugin, the folder, the console, and a card for
+    /// each plug-in loaded.
+    fn custom_plugins(self) -> Vec<Element<'a, Message>> {
+        let theme = self.cx.look.theme;
+        let tr = backcord_iced_kit::i18n::tr;
+        let t = backcord_iced_kit::i18n::t;
+        let settings = |event| Some(Message::Settings(event));
+        let mut parts: Vec<Element<'a, Message>> = vec![
+            form::title(theme, tr("Custom Plugins")),
+            form::note(
+                theme,
+                tr(
+                    "Plugins you write or are given, in Luau: a folder with its plugin.toml and main.lua, or a ZIP of it. They start off: turn on only those you trust, after reading what they ask for.",
+                ),
+            ),
+            form::buttons([
+                action(
+                    theme,
+                    tr("Load Plugin…"),
+                    Kind::Primary,
+                    settings(Event::PickPlugin),
+                )
+                .into(),
+                action(
+                    theme,
+                    tr("Open Plugins Folder"),
+                    Kind::Plain,
+                    settings(Event::PluginFolder),
+                )
+                .into(),
+                action(
+                    theme,
+                    tr("Console"),
+                    Kind::Plain,
+                    Some(show(Some(Extra::PluginConsole))),
+                )
+                .into(),
+                action(
+                    theme,
+                    tr("Look Again"),
+                    Kind::Plain,
+                    settings(Event::PluginsRescan),
+                )
+                .into(),
+            ]),
+        ];
+        if let Some(note) = &self.s.plugin_note {
+            let (words, colour) = match note {
+                Ok(id) => (
+                    t(format!("Loaded {id}: turn it on below.")),
+                    theme.secondary,
+                ),
+                Err(error) => (error.clone(), theme.danger),
+            };
+            parts.push(text(words).size(14).color(colour).into());
+        }
+        let plugins = backcord_core::plugins::list();
+        if plugins.is_empty() {
+            parts.push(form::note(
+                theme,
+                tr("No custom plugins yet. Open Plugins Folder shows where they go."),
+            ));
+        }
+        for plugin in plugins {
+            parts.push(self.custom_card(plugin));
+        }
+        parts
+    }
+
+    /// A custom plug-in's card: its name, version and author, its switch,
+    /// what it does, asks and offers, why it isn't running, Reload and
+    /// Remove.
+    fn custom_card(self, plugin: backcord_core::plugins::Plugin) -> Element<'a, Message> {
+        use backcord_core::plugins::Permission;
+        let theme = self.cx.look.theme;
+        let tr = backcord_iced_kit::i18n::tr;
+        let t = backcord_iced_kit::i18n::t;
+        let manifest = &plugin.manifest;
+        let name = if manifest.name.is_empty() {
+            plugin.id.clone()
+        } else {
+            manifest.name.clone()
+        };
+        let mut byline = Vec::new();
+        if !manifest.version.is_empty() {
+            byline.push(format!("v{}", manifest.version));
+        }
+        if !manifest.author.is_empty() {
+            byline.push(t(format!("by {}", manifest.author)));
+        }
+        if plugin.running {
+            byline.push(tr("running").to_owned());
+        }
+        let toggle = form::toggle(
+            theme,
+            plugin.enabled,
+            Some(Message::Settings(Event::PluginEnable(
+                plugin.id.clone(),
+                !plugin.enabled,
+            ))),
+        );
+        let top = row![
+            column![
+                text(name).size(16).font(BOLD).color(theme.text),
+                text(byline.join(" · ")).size(13).color(theme.muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            toggle,
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let mut card = column![top].spacing(8);
+        if !manifest.description.is_empty() {
+            card = card.push(
+                text(manifest.description.clone())
+                    .size(14)
+                    .color(theme.secondary),
+            );
+        }
+        for permission in &plugin.permissions {
+            let colour = if *permission == Permission::FullAccess {
+                theme.danger
+            } else {
+                theme.muted
+            };
+            card = card.push(
+                text(format!("• {}", tr(permission.describe())))
+                    .size(13)
+                    .color(colour),
+            );
+        }
+        if !plugin.commands.is_empty() {
+            let commands: Vec<String> = plugin
+                .commands
+                .iter()
+                .map(|(command, about)| {
+                    if about.is_empty() {
+                        format!("/{command}")
+                    } else {
+                        format!("/{command} — {about}")
+                    }
+                })
+                .collect();
+            card = card.push(text(commands.join("\n")).size(13).color(theme.secondary));
+        }
+        if let Some(error) = &plugin.error {
+            card = card.push(text(error.clone()).size(13).color(theme.danger));
+        }
+        card = card.push(form::buttons([
+            action(
+                theme,
+                tr("Reload"),
+                Kind::Plain,
+                Some(Message::Settings(Event::PluginReload(plugin.id.clone()))),
+            )
+            .into(),
+            action(
+                theme,
+                tr("Remove"),
+                Kind::Danger,
+                Some(Message::Settings(Event::PluginRemove(plugin.id.clone()))),
+            )
+            .into(),
+        ]));
+        let ground = theme.sidebar;
+        container(card)
+            .padding(16)
+            .width(Length::Fill)
+            .style(move |_| crate::style::rounded(ground, 8))
+            .into()
+    }
+
+    /// A plugin's card, if the search finds it: its name, its info button,
+    /// its gear when it has settings and its switch on top, and what it does
+    /// under them while its info is open.
     fn plugin(
         self,
         name: &'a str,
@@ -652,8 +1173,12 @@ impl<'a> Page<'a> {
         on: bool,
         flip: Pref,
         settings: Option<Extra>,
-    ) -> Element<'a, Message> {
+    ) -> Option<Element<'a, Message>> {
+        if !plugin_found(&self.s.plugin_search, name, description) {
+            return None;
+        }
         let theme = self.cx.look.theme;
+        let open = self.s.plugin_info.as_deref() == Some(name);
         let mut top = row![
             text(name)
                 .size(16)
@@ -663,6 +1188,16 @@ impl<'a> Page<'a> {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
+        top = top.push(
+            self.cx
+                .look
+                .icon_button(
+                    Icon::CircleInfoFilled,
+                    backcord_iced_kit::i18n::tr("What it does"),
+                    Message::Settings(Event::PluginInfo(name.to_owned())),
+                )
+                .size(32.0, 20),
+        );
         if let Some(extra) = settings {
             top = top.push(
                 self.cx
@@ -677,21 +1212,22 @@ impl<'a> Page<'a> {
         }
         top = top.push(form::toggle(theme, on, Some(pref(flip))));
         let ground = theme.sidebar;
-        container(
-            column![
-                top,
+        let mut card = column![top].spacing(10);
+        if open {
+            card = card.push(
                 text(description)
                     .size(14)
                     .color(theme.secondary)
-                    .width(Length::Fill)
-            ]
-            .spacing(10),
+                    .width(Length::Fill),
+            );
+        }
+        Some(
+            container(card)
+                .padding(16)
+                .width(Length::Fill)
+                .style(move |_| crate::style::rounded(ground, 8))
+                .into(),
         )
-        .padding(16)
-        .width(Length::Fill)
-        .height(132)
-        .style(move |_| crate::style::rounded(ground, 8))
-        .into()
     }
 
     /// A feature's settings, in a dialog over Settings: its name and Close,
@@ -1151,6 +1687,364 @@ impl<'a> Page<'a> {
                     options,
                 )
             }
+            Extra::MicBitrate => {
+                use backcord_core::backcord_discord::opus::MIC_BITRATES;
+                let names = MIC_BITRATES.map(|kbps| match kbps {
+                    32 => "32 kbit/s",
+                    64 => "64 kbit/s",
+                    96 => "96 kbit/s",
+                    128 => "128 kbit/s",
+                    256 => "256 kbit/s",
+                    _ => "510 kbit/s",
+                });
+                let chosen = prefs.mic_bitrate.unwrap_or(128);
+                let current = MIC_BITRATES
+                    .iter()
+                    .position(|kbps| *kbps == chosen)
+                    .unwrap_or(3);
+                (
+                    tr("Microphone Bitrate"),
+                    tr(
+                        "Sends your microphone at the bit rate you choose, from 32 to 510 kbit/s. Studio mode goes before it.",
+                    ),
+                    vec![
+                        form::heading(theme, tr("BIT RATE")),
+                        choices_within(theme, &names, current, 480.0, |at| {
+                            pref(Pref::MicBitrate(MIC_BITRATES[at]))
+                        }),
+                        form::note(
+                            theme,
+                            tr(
+                                "BACKCORD's own is 128 kbit/s. More sounds better on a good connection; Discord's servers may lower it.",
+                            ),
+                        ),
+                    ],
+                )
+            }
+            Extra::StreamBitrate => {
+                use backcord_core::backcord_discord::stream_connection::STREAM_BITRATES;
+                let names = STREAM_BITRATES.map(|mbps| match mbps {
+                    2 => "2 Mbit/s",
+                    5 => "5 Mbit/s",
+                    10 => "10 Mbit/s",
+                    15 => "15 Mbit/s",
+                    _ => "20 Mbit/s",
+                });
+                let chosen = prefs.stream_bitrate.unwrap_or(10);
+                let current = STREAM_BITRATES
+                    .iter()
+                    .position(|mbps| *mbps == chosen)
+                    .unwrap_or(2);
+                (
+                    tr("Stream Bitrate"),
+                    tr(
+                        "Lets your screen share use up to the bit rate you choose, from 2 to 20 Mbit/s. Your connection still sets the limit.",
+                    ),
+                    vec![
+                        form::heading(theme, tr("MOST BIT RATE")),
+                        choices_within(theme, &names, current, 480.0, |at| {
+                            pref(Pref::StreamBitrate(STREAM_BITRATES[at]))
+                        }),
+                        form::note(
+                            theme,
+                            tr(
+                                "Discord's client uses 3.5 Mbit/s up to 720p and 9 Mbit/s above. It takes effect from the next stream.",
+                            ),
+                        ),
+                    ],
+                )
+            }
+            Extra::StreamPreview => {
+                let picture = prefs
+                    .custom_stream_preview
+                    .as_deref()
+                    .and_then(|path| std::path::Path::new(path).file_name())
+                    .map(|name| name.to_string_lossy().into_owned());
+                let mut options = vec![form::heading(theme, tr("PICTURE"))];
+                options.push(
+                    text(picture.unwrap_or_else(|| tr("None chosen").to_owned()))
+                        .size(14)
+                        .color(theme.text)
+                        .width(Length::Fill)
+                        .wrapping(text::Wrapping::WordOrGlyph)
+                        .into(),
+                );
+                let mut buttons = row![action(
+                    theme,
+                    tr("Choose a Picture"),
+                    Kind::Plain,
+                    Some(Message::Settings(Event::PickStreamPreview)),
+                )]
+                .spacing(8);
+                if prefs.custom_stream_preview.is_some() {
+                    buttons = buttons.push(action(
+                        theme,
+                        tr("Remove"),
+                        Kind::Danger,
+                        Some(pref(Pref::StreamPreview(None))),
+                    ));
+                }
+                options.push(buttons.into());
+                options.push(form::note(
+                    theme,
+                    tr("PNG, JPEG, GIF or WebP, shown at up to 1280 by 720. It doesn't show while your stream previews are hidden."),
+                ));
+                (
+                    tr("Custom Stream Preview"),
+                    tr(
+                        "The preview others see of your stream is a picture you choose, not your screen.",
+                    ),
+                    options,
+                )
+            }
+            Extra::SoundPad => {
+                let sounds = prefs.soundpad_sounds.clone().unwrap_or_default();
+                let mut options = vec![
+                    form::heading(theme, tr("SOUNDS")),
+                    form::note(
+                        theme,
+                        tr(
+                            "Play sends one into your call, mixed with your microphone, and plays it here too. Nothing goes while you're muted.",
+                        ),
+                    ),
+                ];
+                for (index, path) in sounds.iter().enumerate() {
+                    let name = std::path::Path::new(path)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.clone());
+                    options.push(
+                        row![
+                            text(name)
+                                .size(14)
+                                .color(theme.text)
+                                .width(Length::Fill)
+                                .wrapping(text::Wrapping::WordOrGlyph),
+                            action(
+                                theme,
+                                tr("Play"),
+                                Kind::Primary,
+                                Some(Message::Settings(Event::SoundPadPlay(index))),
+                            ),
+                            look.icon_button(
+                                Icon::Trash,
+                                tr("Remove"),
+                                pref(Pref::SoundPadRemove(index))
+                            )
+                            .size(32.0, 18),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .into(),
+                    );
+                }
+                options.push(
+                    row![
+                        action(
+                            theme,
+                            tr("Add Sounds"),
+                            Kind::Plain,
+                            Some(Message::Settings(Event::PickSoundPad)),
+                        ),
+                        action(
+                            theme,
+                            tr("Stop"),
+                            Kind::Plain,
+                            Some(Message::Settings(Event::SoundPadStop)),
+                        ),
+                    ]
+                    .spacing(8)
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("MP3, Ogg or WAV, up to two minutes each."),
+                ));
+                (
+                    tr("SoundPad"),
+                    tr(
+                        "Plays sound files of yours into the call through your microphone, from this feature's settings.",
+                    ),
+                    options,
+                )
+            }
+            Extra::PluginConsole => {
+                let lines = backcord_core::plugins::console();
+                let shown = if lines.is_empty() {
+                    tr("Nothing yet: what plugins print, and their errors, show here.").to_owned()
+                } else {
+                    lines[lines.len().saturating_sub(200)..].join("\n")
+                };
+                (
+                    tr("Plugin Console"),
+                    tr("What custom plugins print, and their errors, newest last."),
+                    vec![
+                        text(shown).size(13).color(theme.text).into(),
+                        form::buttons([action(
+                            theme,
+                            tr("Clear"),
+                            Kind::Plain,
+                            Some(Message::Settings(Event::PluginConsoleClear)),
+                        )
+                        .into()]),
+                    ],
+                )
+            }
+            Extra::TimedMessages => {
+                let chosen = timed_after(prefs);
+                let row = |from: usize| {
+                    let labels: [&str; 4] = std::array::from_fn(|at| tr(TIMED_AFTER[from + at].0));
+                    let current = chosen
+                        .checked_sub(from)
+                        .filter(|at| *at < 4)
+                        .unwrap_or(usize::MAX);
+                    choices_within(theme, &labels, current, 480.0, move |at| {
+                        pref(Pref::TimedAfter(from + at))
+                    })
+                };
+                (
+                    tr("Timed Messages"),
+                    tr(
+                        "While the clock beside the composer is lit, each message you send is deleted after this time.",
+                    ),
+                    vec![form::heading(theme, tr("DELETE AFTER")), row(0), row(4)],
+                )
+            }
+            Extra::VoiceStats => {
+                let summary = backcord_core::voice_stats::summary();
+                let duration = backcord_core::voice_stats::duration;
+                let mut rows: Vec<Element<'a, Message>> = vec![
+                    form::heading(theme, tr("TIME IN VOICE")),
+                    form::note(
+                        theme,
+                        format!(
+                            "{}: {}  ·  {}: {}  ·  {}: {}",
+                            tr("Today"),
+                            duration(summary.today),
+                            tr("Last 7 days"),
+                            duration(summary.week),
+                            tr("Total"),
+                            duration(summary.total)
+                        ),
+                    ),
+                ];
+                if !summary.top.is_empty() {
+                    rows.push(form::heading(theme, tr("TOP CHANNELS")));
+                    for (name, seconds) in summary.top {
+                        rows.push(form::note(theme, format!("{name}: {}", duration(seconds))));
+                    }
+                }
+                (
+                    tr("Voice Stats"),
+                    tr(
+                        "Counted while the plug-in is on, kept only on this PC in voice-stats.json.",
+                    ),
+                    rows,
+                )
+            }
+            Extra::AutoZip => {
+                let list: &'a str = prefs
+                    .auto_zip_types
+                    .as_deref()
+                    .unwrap_or(backcord_core::extras::AUTO_ZIP_DEFAULT);
+                (
+                    tr("Auto ZIP"),
+                    tr(
+                        "Files of the types you list are sent packed in a ZIP, as name.zip. Discord can't block or scan what's inside, and people open it with any archive manager.",
+                    ),
+                    vec![
+                        form::heading(theme, tr("FILE TYPES")),
+                        form::field(theme, "auto-zip-types", "exe, psd, blend", list)
+                            .on_input(|typed| pref(Pref::AutoZipTypes(typed)))
+                            .into(),
+                        form::note(theme, tr("Extensions separated by commas.")),
+                    ],
+                )
+            }
+            Extra::FileHost => {
+                use backcord_core::backcord_discord::file_hosts::HOSTS;
+                let names = HOSTS.map(|(name, _, _)| name);
+                (
+                    tr("External Upload"),
+                    tr(
+                        "The + in the composer offers Upload to the host you choose: the file goes there and its link goes in your message. Catbox keeps files up to 200 MB; Litterbox takes up to 1 GB and deletes them after the time chosen. No account needed; anyone with the link can download it.",
+                    ),
+                    vec![
+                        form::heading(theme, tr("HOST")),
+                        choices_within(
+                            theme,
+                            &names,
+                            crate::file_hosts::host(prefs),
+                            480.0,
+                            |at| pref(Pref::FileHost(at)),
+                        ),
+                    ],
+                )
+            }
+            Extra::StatusCycler => {
+                use crate::status_cycler::{Event as Cycle, MINUTES, MOST};
+                let cycle = |event| Message::StatusCycler(event);
+                let statuses = prefs.status_cycler_statuses.clone().unwrap_or_default();
+                let full = statuses.len() >= MOST;
+                let draft: &'a str = &self.s.status_draft;
+                let mut options = vec![form::heading(theme, tr("STATUSES"))];
+                for (index, status) in statuses.iter().enumerate() {
+                    options.push(
+                        row![
+                            text(status.clone())
+                                .size(14)
+                                .color(theme.text)
+                                .width(Length::Fill)
+                                .wrapping(text::Wrapping::WordOrGlyph),
+                            look.icon_button(
+                                Icon::Trash,
+                                tr("Remove"),
+                                pref(Pref::StatusCyclerRemove(index))
+                            )
+                            .size(32.0, 18),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .into(),
+                    );
+                }
+                let adding = !full && !draft.trim().is_empty();
+                options.push(form::beside(
+                    form::field(theme, "status-cycler-draft", tr("A status to add"), draft)
+                        .on_input(move |typed| cycle(Cycle::Draft(typed)))
+                        .on_submit(cycle(Cycle::Add)),
+                    action(
+                        theme,
+                        tr("Add"),
+                        Kind::Primary,
+                        adding.then(|| cycle(Cycle::Add)),
+                    ),
+                ));
+                let names = MINUTES.map(|minutes| match minutes {
+                    1 => tr("1 minute"),
+                    2 => tr("2 minutes"),
+                    5 => tr("5 minutes"),
+                    10 => tr("10 minutes"),
+                    _ => tr("30 minutes"),
+                });
+                let chosen = prefs.status_cycler_minutes.unwrap_or(5);
+                let current = MINUTES.iter().position(|m| *m == chosen).unwrap_or(2);
+                options.push(form::heading(theme, tr("CHANGES EVERY")));
+                options.push(choices_within(theme, &names, current, 480.0, |at| {
+                    pref(Pref::StatusCyclerMinutes(MINUTES[at]))
+                }));
+                options.push(form::note(
+                    theme,
+                    tr("Up to 20 statuses. The status goes through Discord, so everyone sees it change; a minute is the shortest wait, as faster looks like a selfbot."),
+                ));
+                (
+                    tr("Status Cycler"),
+                    tr(
+                        "Your custom status changes to the next of the statuses you list, every few minutes, round and round.",
+                    ),
+                    options,
+                )
+            }
             Extra::AutoVoiceStatus => {
                 let colors = crate::field::Colors {
                     ground: iced::Color::TRANSPARENT,
@@ -1435,5 +2329,19 @@ impl<'a> Page<'a> {
                 .align_x(Alignment::Center)
                 .align_y(Alignment::Center)
         ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plugin_found;
+
+    #[test]
+    fn plugins_are_found_by_name_or_what_they_do_whatever_the_case() {
+        let (name, does) = ("Coda di invio", "Quando Discord chiede di rallentare");
+        assert!(plugin_found("", name, does), "an empty search finds all");
+        assert!(plugin_found("  CODA ", name, does));
+        assert!(plugin_found("rallentare", name, does));
+        assert!(!plugin_found("nitro", name, does));
     }
 }

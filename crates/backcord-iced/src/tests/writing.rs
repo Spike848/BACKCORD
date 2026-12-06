@@ -999,6 +999,77 @@ fn slowmode_shows_and_counts_down_after_a_message() {
     );
 }
 
+/// App Lock: with a password set, the window locks, a wrong password keeps
+/// it locked, the right one opens it.
+#[test]
+fn app_lock_opens_only_with_its_password() {
+    use crate::app_lock::Event;
+    let (mut app, _folder) = in_general(0);
+    app.layout.prefs.app_lock = Some(true);
+    app.layout.prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    let _ = app.update(Message::AppLock(Event::LockNow));
+    assert!(app.lock.locked);
+    assert!(shows(&app, "BACKCORD is locked"));
+    let _ = app.update(Message::AppLock(Event::Typed("wrong one".into())));
+    let _ = app.update(Message::AppLock(Event::Unlock));
+    assert!(app.lock.locked);
+    assert!(shows(&app, "Wrong password."));
+    let _ = app.update(Message::AppLock(Event::Typed("open sesame".into())));
+    let _ = app.update(Message::AppLock(Event::Unlock));
+    assert!(!app.lock.locked);
+}
+
+/// Encryption Password's dialog takes a password of 8 characters or more,
+/// and closes on Save; a short one keeps it open and says why.
+#[test]
+fn encryption_password_asks_for_a_long_enough_password() {
+    use crate::secret_chat::Event;
+    let (mut app, _folder) = in_general(0);
+    let room = app.client.state().selected.clone().expect("a channel");
+    let _ = app.update(Message::SecretChat(Event::Open(room)));
+    assert!(shows(&app, "Encryption Password"));
+    assert!(shows(&app, "Encrypt the messages I send here"));
+    let _ = app.update(Message::SecretChat(Event::Password("short".into())));
+    assert!(shows(&app, "Use at least 8 characters."));
+    let _ = app.update(Message::SecretChat(Event::Save));
+    assert!(app.secret_chat.is_some(), "a short password isn't saved");
+    let _ = app.update(Message::SecretChat(Event::Password(
+        "long enough now".into(),
+    )));
+    assert!(!shows(&app, "Use at least 8 characters."));
+    let _ = app.update(Message::SecretChat(Event::Save));
+    assert!(app.secret_chat.is_none(), "closed");
+}
+
+/// Encrypted Archives: Modify Attachment packs a waiting file in an
+/// encrypted ZIP, which goes in its place.
+#[test]
+fn encrypt_as_zip_replaces_a_waiting_file_with_its_archive() {
+    use crate::modify_attachment::Event;
+    let (mut app, folder) =
+        in_general(backcord_core::backcord_discord::ready::permission::ATTACH_FILES);
+    let notes = folder.path().join("notes.txt");
+    std::fs::write(&notes, b"meet at nine").expect("written");
+    let _ = app.update(Message::Write(crate::composer::Event::Uploads(
+        crate::uploads::Event::Chosen(vec![notes]),
+    )));
+    backcord_core::security::set_encrypted_archives(true);
+    let _ = app.update(Message::ModifyAttachment(Event::Open(false, 0)));
+    assert!(shows(&app, "Encrypt as ZIP"));
+    for event in [Event::ZipPassword("a long password".into()), Event::Zip] {
+        let _ = app.update(Message::ModifyAttachment(event));
+    }
+    backcord_core::security::set_encrypted_archives(false);
+    assert!(app.modify_attachment.is_none(), "closed");
+    let file = &app.client.state().staged()[0];
+    assert_eq!(file.name, "notes.zip");
+    assert!(
+        std::fs::read(&file.path)
+            .expect("its archive")
+            .starts_with(b"PK")
+    );
+}
+
 /// A waiting file's pencil opens Modify Attachment, whose Save renames it,
 /// describes it and marks it as a spoiler.
 #[test]

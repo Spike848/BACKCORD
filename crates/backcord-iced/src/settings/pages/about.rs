@@ -75,6 +75,17 @@ impl<'a> Page<'a> {
             card,
         ];
         parts.extend(self.updates_card());
+        if backcord_core::narrator::loquendo_built_in() {
+            parts.push(form::title(theme, backcord_iced_kit::i18n::tr("Credits")));
+            parts.push(form::card(
+                theme,
+                text(backcord_iced_kit::i18n::tr(
+                    "Voice Narrator speaks with Loquendo TTS and its voice Roberto, © Loquendo S.p.A. (now Nuance), included in BACKCORD under license.",
+                ))
+                .size(14)
+                .color(theme.secondary),
+            ));
+        }
         parts.push(form::buttons([github]));
         form::page(parts)
     }

@@ -331,6 +331,9 @@ pub enum Event {
     Boxed(Rectangle, bool),
     /// The pointer came onto a row or left it, by its key.
     Point(String, bool),
+    /// Stream Peek: the pointer went over someone's LIVE in a voice
+    /// channel (room, user), whose preview is asked for.
+    Peek(String, String),
     /// The sidebar's edge was dragged this far from where it was pressed,
     /// let go, or double-clicked, which gives it its own width back.
     Resize(f32),
@@ -453,6 +456,22 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.layout.sidebar_width = None;
             crate::layout::store(app.client.root(), "sidebar_width", None::<f32>);
             return app.ask();
+        }
+        Event::Peek(room, user) => {
+            // Asked again once a minute at most.
+            let due = app
+                .call
+                .previews_asked
+                .get(&user)
+                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(60));
+            if due {
+                app.call
+                    .previews_asked
+                    .insert(user.clone(), std::time::Instant::now());
+                app.client
+                    .dispatch(backcord_core::application::Action::StreamPreview { room, user });
+            }
+            return Task::none();
         }
         Event::Point(id, entered) => {
             if !entered {

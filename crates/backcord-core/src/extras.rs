@@ -9,6 +9,9 @@ use crate::relationship_alerts::Kinds;
 static MESSAGE_LOGGER: AtomicBool = AtomicBool::new(false);
 /// Split Long Messages: a message over Discord's limit goes as several.
 static SPLIT_LONG: AtomicBool = AtomicBool::new(false);
+/// Send Queue: a Discord message Discord asks to hold back waits and goes
+/// again by itself.
+static SEND_QUEUE: AtomicBool = AtomicBool::new(false);
 /// Message Logger keeps this account's own messages too.
 static LOG_OWN: AtomicBool = AtomicBool::new(false);
 /// This account's Discord user id, as the channels last said.
@@ -57,6 +60,95 @@ pub use backcord_discord::auto_bump::channel_id as auto_bump_channel_id;
 /// (see [`crate::application::Action::AntiGroupCall`], which sets this).
 static ANTI_GROUP_CALL: AtomicBool = AtomicBool::new(false);
 
+/// Typing Friends: the Friends list says who's typing in your DM with them.
+static TYPING_FRIENDS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_typing_friends(on: bool) {
+    TYPING_FRIENDS.store(on, Ordering::Relaxed);
+}
+
+pub fn typing_friends() -> bool {
+    TYPING_FRIENDS.load(Ordering::Relaxed)
+}
+
+/// Custom Stream Preview: the picture Discord shows of this account's
+/// stream, as a JPEG data URI, in place of what the stream shows.
+static STREAM_PREVIEW: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Sets Custom Stream Preview's picture from the file at `path`, or none.
+#[cfg(feature = "discord")]
+pub fn set_custom_stream_preview(path: Option<&std::path::Path>) -> Result<(), String> {
+    use base64::Engine;
+    let uri = match path {
+        None => None,
+        Some(path) => {
+            let picture = image::open(path)
+                .map_err(|_| "BACKCORD couldn't read that picture.".to_owned())?
+                // As Discord's client makes a stream's preview: 512 by 288
+                // at most, a JPEG.
+                .resize(512, 288, image::imageops::FilterType::Triangle)
+                .into_rgb8();
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 92)
+                .encode_image(&picture)
+                .map_err(|_| "BACKCORD couldn't use that picture.".to_owned())?;
+            Some(format!(
+                "data:image/jpeg;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(jpeg)
+            ))
+        }
+    };
+    *STREAM_PREVIEW
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = uri;
+    Ok(())
+}
+
+/// Custom Stream Preview's picture, while one is set.
+pub fn custom_stream_preview() -> Option<String> {
+    STREAM_PREVIEW
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Silent Calls: starting a call in a DM or group doesn't ring anyone.
+static SILENT_CALLS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_silent_calls(on: bool) {
+    SILENT_CALLS.store(on, Ordering::Relaxed);
+}
+
+pub fn silent_calls() -> bool {
+    SILENT_CALLS.load(Ordering::Relaxed)
+}
+
+/// Screen Share Alert: a notification when someone in the call starts
+/// sharing their screen.
+static SCREEN_SHARE_ALERT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_screen_share_alert(on: bool) {
+    SCREEN_SHARE_ALERT.store(on, Ordering::Relaxed);
+}
+
+pub fn screen_share_alert() -> bool {
+    #[cfg(test)]
+    return TEST_SCREEN_SHARE_ALERT.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    SCREEN_SHARE_ALERT.load(Ordering::Relaxed)
+}
+
+/// Turns this test's Screen Share Alert on or off.
+#[cfg(test)]
+pub fn test_screen_share_alert(on: bool) {
+    TEST_SCREEN_SHARE_ALERT.with(|alert| alert.set(on));
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SCREEN_SHARE_ALERT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub fn set_anti_group_call(on: bool) {
     ANTI_GROUP_CALL.store(on, Ordering::Relaxed);
 }
@@ -100,6 +192,141 @@ pub fn split_long() -> bool {
 #[cfg(test)]
 pub fn test_split_long(on: bool) {
     TEST_SPLIT_LONG.with(|split| split.set(on));
+}
+
+/// Send Queue: a Discord message refused with a 429, or held back longer
+/// than BACKCORD waits on its own, waits as long as Discord asks and goes
+/// again by itself, in order, instead of failing; see
+/// `crate::discord_text::open_channel`. Read when a message starts to go.
+pub fn set_send_queue(on: bool) {
+    SEND_QUEUE.store(on, Ordering::Relaxed);
+}
+
+pub fn send_queue() -> bool {
+    SEND_QUEUE.load(Ordering::Relaxed)
+}
+
+static ORIGINAL_IMAGES: AtomicBool = AtomicBool::new(false);
+static ZIP_PREVIEW: AtomicBool = AtomicBool::new(false);
+static SPLIT_FILES: AtomicBool = AtomicBool::new(false);
+static PDF_PREVIEW: AtomicBool = AtomicBool::new(false);
+static LINK_CHECK: AtomicBool = AtomicBool::new(false);
+static PICTURE_IN_PICTURE: AtomicBool = AtomicBool::new(false);
+
+/// Picture in Picture: a message's video can play in a window of its own
+/// above other apps.
+pub fn set_picture_in_picture(on: bool) {
+    PICTURE_IN_PICTURE.store(on, Ordering::Relaxed);
+}
+
+pub fn picture_in_picture() -> bool {
+    PICTURE_IN_PICTURE.load(Ordering::Relaxed)
+}
+
+/// Link Check: a message's menu follows its links to show where they go.
+pub fn set_link_check(on: bool) {
+    LINK_CHECK.store(on, Ordering::Relaxed);
+}
+
+pub fn link_check() -> bool {
+    LINK_CHECK.load(Ordering::Relaxed)
+}
+
+/// PDF Preview: a PDF's card shows its first pages.
+pub fn set_pdf_preview(on: bool) {
+    PDF_PREVIEW.store(on, Ordering::Relaxed);
+}
+
+pub fn pdf_preview() -> bool {
+    PDF_PREVIEW.load(Ordering::Relaxed)
+}
+static AUTO_ZIP: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// The extensions Auto ZIP packs when none are chosen.
+pub const AUTO_ZIP_DEFAULT: &str = "exe, dll, bat, cmd, msi, ps1, scr, apk, jar, psd, blend";
+
+/// Auto ZIP: files with these extensions go packed in a ZIP; off with
+/// none. `list` is as Settings has it, separated by commas or spaces.
+pub fn set_auto_zip(on: bool, list: &str) {
+    let extensions = if on {
+        list.split([',', ' ', ';'])
+            .map(|extension| {
+                extension
+                    .trim()
+                    .trim_start_matches('.')
+                    .to_ascii_lowercase()
+            })
+            .filter(|extension| !extension.is_empty())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    *AUTO_ZIP
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = extensions;
+}
+
+/// Whether Auto ZIP packs a file of this name.
+pub fn auto_zips(name: &str) -> bool {
+    let Some((_, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    AUTO_ZIP
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|listed| listed.eq_ignore_ascii_case(extension))
+}
+
+/// Split Large Files: a file larger than the room takes is cut in parts
+/// that each fit, sent together.
+pub fn set_split_files(on: bool) {
+    SPLIT_FILES.store(on, Ordering::Relaxed);
+}
+
+pub fn split_files() -> bool {
+    SPLIT_FILES.load(Ordering::Relaxed)
+}
+
+/// ZIP Preview: a ZIP's card lists what's in it, as a text file's shows
+/// its start.
+pub fn set_zip_preview(on: bool) {
+    ZIP_PREVIEW.store(on, Ordering::Relaxed);
+}
+
+pub fn zip_preview() -> bool {
+    ZIP_PREVIEW.load(Ordering::Relaxed)
+}
+static REVERSE_IMAGE_SEARCH: AtomicBool = AtomicBool::new(false);
+static SAVE_ALL_ATTACHMENTS: AtomicBool = AtomicBool::new(false);
+
+/// Original Images: the viewer fetches a picture as it was sent, not the
+/// smaller copy Discord's proxy makes.
+pub fn set_original_images(on: bool) {
+    ORIGINAL_IMAGES.store(on, Ordering::Relaxed);
+}
+
+pub fn original_images() -> bool {
+    ORIGINAL_IMAGES.load(Ordering::Relaxed)
+}
+
+/// Reverse Image Search: a picture's menu searches it on the web.
+pub fn set_reverse_image_search(on: bool) {
+    REVERSE_IMAGE_SEARCH.store(on, Ordering::Relaxed);
+}
+
+pub fn reverse_image_search() -> bool {
+    REVERSE_IMAGE_SEARCH.load(Ordering::Relaxed)
+}
+
+/// Save All Attachments: a message with several files saves them all in a
+/// folder, from its menu.
+pub fn set_save_all_attachments(on: bool) {
+    SAVE_ALL_ATTACHMENTS.store(on, Ordering::Relaxed);
+}
+
+pub fn save_all_attachments() -> bool {
+    SAVE_ALL_ATTACHMENTS.load(Ordering::Relaxed)
 }
 
 /// Message Logger: deleted messages stay in a loaded channel, marked, and
@@ -236,4 +463,124 @@ pub fn fake_nitro() -> FakeNitro {
 #[cfg(test)]
 pub(crate) fn test_fake_nitro(settings: FakeNitro) {
     TEST_FAKE_NITRO.with(|fake| fake.set(settings));
+}
+
+/// Message Preview: the composer's text shows above it as it'll look sent;
+/// on unless turned off in Messages.
+static MESSAGE_PREVIEW: AtomicBool = AtomicBool::new(true);
+
+pub fn set_message_preview(on: bool) {
+    MESSAGE_PREVIEW.store(on, Ordering::Relaxed);
+}
+
+pub fn message_preview() -> bool {
+    MESSAGE_PREVIEW.load(Ordering::Relaxed)
+}
+
+/// Voice Narrator: Windows' voice says who joins and leaves your call.
+static VOICE_NARRATOR: AtomicBool = AtomicBool::new(false);
+
+pub fn set_voice_narrator(on: bool) {
+    VOICE_NARRATOR.store(on, Ordering::Relaxed);
+}
+
+pub fn voice_narrator() -> bool {
+    VOICE_NARRATOR.load(Ordering::Relaxed)
+}
+
+/// Voice Stats: how long this account spends in each voice channel, a day.
+static VOICE_STATS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_voice_stats(on: bool) {
+    VOICE_STATS.store(on, Ordering::Relaxed);
+}
+
+pub fn voice_stats() -> bool {
+    VOICE_STATS.load(Ordering::Relaxed)
+}
+
+/// Role Colors Everywhere: members' mentions take the colour of their role.
+static ROLE_COLORS_EVERYWHERE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_role_colors_everywhere(on: bool) {
+    ROLE_COLORS_EVERYWHERE.store(on, Ordering::Relaxed);
+}
+
+pub fn role_colors_everywhere() -> bool {
+    ROLE_COLORS_EVERYWHERE.load(Ordering::Relaxed)
+}
+
+/// Account Windows: Switch Accounts opens a saved account in a window of its own.
+static ACCOUNT_WINDOWS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_account_windows(on: bool) {
+    ACCOUNT_WINDOWS.store(on, Ordering::Relaxed);
+}
+
+pub fn account_windows() -> bool {
+    ACCOUNT_WINDOWS.load(Ordering::Relaxed)
+}
+
+/// Reveal Links: a masked link shows the site it really goes to.
+static REVEAL_LINKS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_reveal_links(on: bool) {
+    REVEAL_LINKS.store(on, Ordering::Relaxed);
+}
+
+pub fn reveal_links() -> bool {
+    REVEAL_LINKS.load(Ordering::Relaxed)
+}
+
+/// Long Messages as Files: a draft past Discord's limit goes as message.txt.
+static LONG_AS_FILE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_long_as_file(on: bool) {
+    LONG_AS_FILE.store(on, Ordering::Relaxed);
+}
+
+pub fn long_as_file() -> bool {
+    LONG_AS_FILE.load(Ordering::Relaxed)
+}
+
+/// Stream Peek: hovering someone streaming in a voice channel shows their stream's preview.
+static STREAM_PEEK: AtomicBool = AtomicBool::new(false);
+
+pub fn set_stream_peek(on: bool) {
+    STREAM_PEEK.store(on, Ordering::Relaxed);
+}
+
+pub fn stream_peek() -> bool {
+    STREAM_PEEK.load(Ordering::Relaxed)
+}
+
+/// Quote as Image: a message's menu makes a picture of it.
+static QUOTE_IMAGE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_quote_image(on: bool) {
+    QUOTE_IMAGE.store(on, Ordering::Relaxed);
+}
+
+pub fn quote_image() -> bool {
+    QUOTE_IMAGE.load(Ordering::Relaxed)
+}
+
+/// Timed Messages: how long after sending a timed message goes, in ms; 0
+/// while the plug-in is off.
+static TIMED_AFTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_timed_messages(after_ms: u64) {
+    TIMED_AFTER.store(after_ms, Ordering::Relaxed);
+}
+
+/// Timed Messages' time, while it's on.
+pub fn timed_messages() -> Option<u64> {
+    Some(TIMED_AFTER.load(Ordering::Relaxed)).filter(|after| *after > 0)
+}
+
+/// Timed Messages: the next message this account sends in Discord's
+/// `channel` is deleted `after_ms` after it's sent.
+#[cfg(feature = "discord")]
+pub fn arm_timed(channel: &str, after_ms: u64) {
+    backcord_discord::service::arm_timed(channel, after_ms);
 }

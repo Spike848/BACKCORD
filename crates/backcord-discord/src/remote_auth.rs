@@ -145,16 +145,28 @@ pub async fn link(mut step: impl FnMut(Step)) -> Result<String> {
         };
         let message = match message {
             Some(Ok(Message::Text(message))) => message,
-            Some(Ok(Message::Close(_))) | None => return Err(Stopped::Expired.into()),
+            Some(Ok(Message::Close(frame))) => {
+                tracing::warn!(
+                    ?frame,
+                    "Discord's login service closed the QR code's connection"
+                );
+                return Err(Stopped::Expired.into());
+            }
+            None => {
+                tracing::warn!("Discord's login service ended the QR code's connection");
+                return Err(Stopped::Expired.into());
+            }
             Some(Ok(_)) => continue,
             Some(Err(error)) => {
-                tracing::debug!(%error, "Discord's login service dropped the connection");
+                tracing::warn!(%error, "Discord's login service dropped the connection");
                 return Err(Stopped::Expired.into());
             }
         };
         let message: Value = serde_json::from_str(&message)
             .context("could not understand Discord's login service")?;
-        match message["op"].as_str().unwrap_or_default() {
+        let op = message["op"].as_str().unwrap_or_default();
+        tracing::info!(op, "Discord's login service");
+        match op {
             "hello" => {
                 if let Some(interval) = message["heartbeat_interval"].as_u64() {
                     let interval = Duration::from_millis(interval.max(1_000));

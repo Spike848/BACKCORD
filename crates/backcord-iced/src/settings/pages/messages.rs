@@ -95,6 +95,13 @@ impl<'a> Page<'a> {
                 )
                 .description(backcord_iced_kit::i18n::tr("Message times show them, as 21:41:05."))
                 .view(self.cx.look),
+                switch(
+                    backcord_iced_kit::i18n::tr("Message Preview"),
+                    prefs.message_preview.unwrap_or(true),
+                    Some(pref(Pref::MessagePreview(!prefs.message_preview.unwrap_or(true)))),
+                )
+                .description(backcord_iced_kit::i18n::tr("Above the composer, what you're writing shows as it'll look sent: bold, italics, code, quotes, headings, lists and spoilers already formatted."))
+                .view(self.cx.look),
                 form::heading(theme, backcord_iced_kit::i18n::tr("DATE FORMAT")),
                 choices(theme, &DATE_FORMATS.map(backcord_iced_kit::i18n::tr), date, |index| {
                     pref(Pref::DateFormat(index))

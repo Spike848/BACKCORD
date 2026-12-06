@@ -27,6 +27,9 @@ const EVENT_BATCH: usize = 64;
 #[derive(Clone)]
 pub enum Message {
     Events(Batch),
+    /// A look at what custom plug-ins asked the window for, each second
+    /// while one runs.
+    Plugins,
     /// Whether someone is using the window.
     Away(crate::away::Event),
     /// A backend's events ended: the number of the backend they came
@@ -184,6 +187,17 @@ pub enum Message {
     Combos(bool),
     /// Modify Attachment, for a file waiting to go (`modify_attachment.rs`).
     ModifyAttachment(crate::modify_attachment::Event),
+    /// Encrypted Messages' dialog for a chat (`secret_chat.rs`).
+    SecretChat(crate::secret_chat::Event),
+    /// App Lock's screen and settings (`app_lock.rs`).
+    AppLock(crate::app_lock::Event),
+    /// Anon.li Drop's upload (`anonli.rs`).
+    AnonLi(crate::anonli::Event),
+    /// External Upload's upload (`file_hosts.rs`).
+    FileHost(crate::file_hosts::Event),
+    /// Link Check's dialog (`link_check.rs`).
+    LinkCheck(crate::link_check::Event),
+    StatusCycler(crate::status_cycler::Event),
     /// Stream Proof's button (`stream_proof.rs`).
     StreamProof(crate::stream_proof::Event),
     /// The thread beside the channel, or the New Thread form (`thread.rs`).

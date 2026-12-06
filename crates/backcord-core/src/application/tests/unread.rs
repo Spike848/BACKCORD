@@ -788,6 +788,64 @@ fn bookmarks_are_fetched_as_discord_connects_and_change_at_once() {
 
 #[test]
 #[cfg(feature = "discord")]
+fn a_private_bookmark_stays_here_and_among_discords_bookmarks() {
+    let general = "discord:10:21";
+    let mut app = discord_server();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom(general.into()));
+    app.apply(window(general, chat::Direction::Latest, true));
+    app.apply(Event::Timeline {
+        room: general.into(),
+        messages: timeline(discord_messages(100..=105, &[])),
+    });
+    app.apply(Event::Bookmarks(Ok(vec![])));
+    crate::security::test_private_bookmarks(true);
+    // Discord hears nothing of it.
+    let effects = app.dispatch(Action::Bookmark {
+        item: "d:103".into(),
+        saved: true,
+    });
+    crate::security::test_private_bookmarks(false);
+    assert!(effects.is_empty(), "{} effects", effects.len());
+    assert!(app.state.bookmarked("d:103"));
+    assert!(app.state.bookmarks.private.contains("d:103"));
+    // Discord's list coming again keeps it, the newest first.
+    app.apply(Event::Bookmarks(Ok(vec![chat::Bookmark {
+        room: general.into(),
+        item: "d:42".into(),
+        saved_at: 1,
+        due_at: None,
+        message: None,
+    }])));
+    let items: Vec<&str> = app
+        .state
+        .bookmarks
+        .list
+        .iter()
+        .map(|b| b.item.as_str())
+        .collect();
+    assert_eq!(items, ["d:103", "d:42"]);
+    // Taken away here too, with the switch off since.
+    assert!(
+        app.dispatch(Action::Bookmark {
+            item: "d:103".into(),
+            saved: false
+        })
+        .is_empty()
+    );
+    assert!(!app.state.bookmarked("d:103"));
+    // Discord's own still goes to Discord.
+    assert!(
+        !app.dispatch(Action::Bookmark {
+            item: "d:42".into(),
+            saved: false
+        })
+        .is_empty()
+    );
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn reminders_are_set_followed_and_told_of_when_due() {
     use crate::application::{ReminderAction, ReminderChoice};
     let general = "discord:10:21";

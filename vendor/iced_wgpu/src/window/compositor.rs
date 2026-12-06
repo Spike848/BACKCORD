@@ -99,8 +99,13 @@ impl Compositor {
             .and_then(|window| instance.create_surface(window).ok());
 
         let adapter_options = wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::from_env()
-                .unwrap_or(wgpu::PowerPreference::HighPerformance),
+            // BACKCORD port: the integrated GPU when Settings asks for it.
+            power_preference: if crate::LOW_POWER.load(std::sync::atomic::Ordering::Relaxed) {
+                wgpu::PowerPreference::LowPower
+            } else {
+                wgpu::PowerPreference::from_env()
+                    .unwrap_or(wgpu::PowerPreference::HighPerformance)
+            },
             compatible_surface: compatible_surface.as_ref(),
             force_fallback_adapter: false,
         };

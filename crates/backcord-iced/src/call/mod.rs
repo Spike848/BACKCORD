@@ -24,6 +24,7 @@
 //! The tiles are the kit's [`crate::tile`]; a frame is drawn by
 //! [`crate::video`].
 
+pub mod activities;
 pub mod backy;
 pub mod camera_preview;
 pub mod corner;
@@ -155,6 +156,8 @@ pub struct Call {
     pub board_menu: Option<String>,
     /// What's typed in a stage's audience search.
     pub audience_search: String,
+    /// The Activities menu's shelf, and an Activity being started.
+    pub activities: activities::Activities,
     pub spot: Cell<Rectangle>,
     /// The device list open in a device menu.
     pub listing: bool,
@@ -248,6 +251,8 @@ pub enum Popup {
     QuickSounds,
     /// The connection's details, from the signal.
     Link,
+    /// The dock's Activities button's: Discord's Activities to start.
+    Activities,
 }
 
 /// What's done to the call, or in it.
@@ -257,6 +262,8 @@ pub enum Event {
     Join(String),
     /// Something done on the Discord stage the call is on.
     Stage(stage_channel::StageEvent),
+    /// Something done in the Activities menu.
+    Activities(activities::Event),
     Leave,
     Mute,
     Deafen,
@@ -424,6 +431,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let voice = &app.client.state().voice;
     let action = match event {
         Event::Stage(event) => return stage_channel::update(app, event),
+        Event::Activities(event) => return activities::update(app, event),
         Event::NewDevice(event) => {
             new_device::update(app, event);
             return app.sync();

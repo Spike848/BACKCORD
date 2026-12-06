@@ -1807,6 +1807,9 @@ pub enum Delivery {
     Waiting,
     /// The server refused it; it stays until the user retries or cancels it.
     Failed,
+    /// Discord asked to wait (a 429); Send Queue sends it again by itself
+    /// then, unless it's cancelled.
+    Queued(std::time::SystemTime),
 }
 
 /// Where a message's files are while they go, as Discord's client shows
@@ -2505,6 +2508,155 @@ pub struct VoiceMessage {
 pub const FILE_PREVIEW_LIMIT: u64 = 512 * 1024;
 pub const FILE_PREVIEW_KEPT: usize = 32 * 1024;
 
+/// Split Large Files: `path` cut in parts of at most `part` bytes, named
+/// as 7-Zip joins them (`name.001`, `name.002`…), written in a fresh
+/// folder under `folder`; their paths. At most [`MAX_FILES`] parts.
+pub fn split_file(
+    path: &std::path::Path,
+    part: u64,
+    folder: &std::path::Path,
+) -> Result<Vec<PathBuf>, String> {
+    use std::io::{Read as _, Write as _};
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    let failed = |_: std::io::Error| format!("BACKCORD couldn't split {name}.");
+    let size = std::fs::metadata(path).map_err(failed)?.len();
+    let part = part.max(1);
+    let parts = size.div_ceil(part).max(1);
+    if parts > MAX_FILES as u64 {
+        return Err(format!(
+            "{name} would need {parts} parts; a message carries up to {MAX_FILES} files."
+        ));
+    }
+    let folder = folder.join(format!("{:x}", crate::clock::now_ms()));
+    std::fs::create_dir_all(&folder).map_err(failed)?;
+    let mut input = std::fs::File::open(path).map_err(failed)?;
+    let mut written = Vec::new();
+    let mut buffer = vec![0; 1024 * 1024];
+    for number in 1..=parts {
+        let out = folder.join(format!("{name}.{number:03}"));
+        let mut output = std::fs::File::create(&out).map_err(failed)?;
+        let mut left = part;
+        while left > 0 {
+            let want = usize::try_from(left.min(buffer.len() as u64)).unwrap_or(buffer.len());
+            let read = input.read(&mut buffer[..want]).map_err(failed)?;
+            if read == 0 {
+                break;
+            }
+            output.write_all(&buffer[..read]).map_err(failed)?;
+            left -= read as u64;
+        }
+        written.push(out);
+    }
+    Ok(written)
+}
+
+/// The largest ZIP whose card lists what's in it, with ZIP Preview on.
+pub const ZIP_PREVIEW_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// How large a file's card downloads it, at most, to preview it: a text
+/// file, or a ZIP with ZIP Preview on; none for others.
+pub fn preview_limit(name: &str) -> Option<u64> {
+    if is_text_file(name) {
+        Some(FILE_PREVIEW_LIMIT)
+    } else if is_zip_file(name) && crate::extras::zip_preview() {
+        Some(ZIP_PREVIEW_LIMIT)
+    } else if is_pdf_file(name) && crate::extras::pdf_preview() {
+        Some(PDF_PREVIEW_LIMIT)
+    } else {
+        None
+    }
+}
+
+/// The largest PDF whose card shows its first pages, with PDF Preview on.
+pub const PDF_PREVIEW_LIMIT: u64 = 32 * 1024 * 1024;
+/// How many pages PDF Preview draws, and how wide.
+pub const PDF_PREVIEW_PAGES: usize = 3;
+const PDF_PAGE_WIDTH: f32 = 640.0;
+
+/// A PDF, by its name's extension.
+pub fn is_pdf_file(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("pdf"))
+}
+
+/// A PDF's first pages drawn on white, [`PDF_PAGE_WIDTH`] across, and how
+/// many pages it has; none when it doesn't read (or is encrypted).
+pub fn pdf_pages(bytes: Vec<u8>) -> Option<(Vec<Picture>, usize)> {
+    use hayro::hayro_syntax::Pdf;
+    let pdf = Pdf::new(bytes).ok()?;
+    let pages = pdf.pages();
+    let cache = hayro::RenderCache::new();
+    let interpreter = hayro::hayro_interpret::InterpreterSettings::default();
+    let settings = hayro::RenderSettings::default();
+    let mut drawn = Vec::new();
+    for page in pages.iter().take(PDF_PREVIEW_PAGES) {
+        let (width, height) = page.render_dimensions();
+        if width <= 0.0 || height <= 0.0 {
+            continue;
+        }
+        let scale = (PDF_PAGE_WIDTH / width).min(4000.0 / height).min(4.0);
+        let pixmap = hayro::render(
+            page,
+            &cache,
+            &interpreter,
+            &settings,
+            &hayro::PixmapSettings {
+                x_scale: scale,
+                y_scale: scale,
+                bg_color: hayro::vello_cpu::color::palette::css::WHITE,
+            },
+        );
+        let png = pixmap.into_png().ok()?;
+        drawn.push(decode_picture(&png, PDF_PAGE_WIDTH as u32 * 2, 8000)?);
+    }
+    (!drawn.is_empty()).then(|| (drawn, pages.len()))
+}
+
+/// A ZIP archive, by its name's extension.
+pub fn is_zip_file(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("zip"))
+}
+
+/// What a ZIP holds, as its preview lists it: a line of how many files and
+/// how large, then each file's size and path, the first 500; whether it
+/// was cut. Nothing is unpacked. None when it isn't a ZIP that reads.
+pub fn zip_listing(bytes: &[u8]) -> Option<(String, bool)> {
+    const MOST: usize = 500;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut lines = Vec::new();
+    let (mut files, mut total, mut locked) = (0usize, 0u64, false);
+    for index in 0..archive.len() {
+        let Ok(entry) = archive.by_index_raw(index) else {
+            continue;
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        files += 1;
+        total = total.saturating_add(entry.size());
+        locked |= entry.encrypted();
+        if lines.len() < MOST {
+            let mark = if entry.encrypted() { " 🔒" } else { "" };
+            lines.push(format!(
+                "{:>10}  {}{mark}",
+                file_size(entry.size()),
+                entry.name().unwrap_or_default()
+            ));
+        }
+    }
+    let mut text = format!(
+        "{files} file · {}{}\n\n",
+        file_size(total),
+        if locked { " · 🔒" } else { "" }
+    );
+    text.push_str(&lines.join("\n"));
+    Some((text, files > MOST))
+}
+
 /// A text or code file, by its name's extension, whose card can show its
 /// first lines, as Discord's client previews them.
 pub fn is_text_file(name: &str) -> bool {
@@ -2797,10 +2949,26 @@ pub struct ForwardedFrom {
     pub time: String,
 }
 
+/// Whether a message came encrypted (Encrypted Messages), and whether its
+/// chat's password opened it; a locked one's body is empty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sealed {
+    #[default]
+    No,
+    Opened,
+    Locked,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChatMessage {
     /// Stable row key across the local echo and its remote event.
     pub id: String,
+    /// Link Scams, in Settings › Security: the listed scam domains its
+    /// links go to; none while it's off.
+    pub scam_links: Vec<String>,
+    /// Encrypted Messages, in Settings › Security: whether it came
+    /// encrypted, and opened with its chat's password.
+    pub sealed: Sealed,
     /// The timeline item that actions apply to: `e:` event ID or `t:` transaction ID.
     pub item: String,
     /// The Discord app that owns interactive components, when one is known.
@@ -3169,6 +3337,9 @@ pub struct SendOptions {
     /// Read aloud to those viewing the channel, as Discord's `/tts` sends
     /// it.
     pub tts: bool,
+    /// Held back until then, with Send Queue: written during a slowmode,
+    /// it goes when the slowmode ends.
+    pub not_before: Option<std::time::SystemTime>,
 }
 
 /// What the UI asks of the networks and voice. [`Command::route`] decides
@@ -3286,6 +3457,9 @@ pub enum Command {
     Delete {
         room: String,
         item: String,
+        /// Clean Delete: one's own message is edited to a dot first, so
+        /// what logs deleted messages keeps nothing of it.
+        scrub: bool,
     },
     /// Pin a Discord message to its channel's pinned messages, or unpin it.
     Pin {
@@ -4008,6 +4182,18 @@ pub enum DiscordCommand {
     DismissEphemeral {
         room: String,
         item: String,
+    },
+    /// Takes every deleted message Message Logger kept out of `room`'s
+    /// chat: only here, with no request, for good.
+    DismissDeleted {
+        room: String,
+    },
+    /// Encrypted Messages: sets `room`'s chat password and whether what's
+    /// sent there goes encrypted, or with no password forgets them.
+    SecretChat {
+        room: String,
+        password: Option<String>,
+        send: bool,
     },
     /// Download `url` from Discord into `path`; [`Event::Saved`] follows,
     /// said in `room`.
@@ -7996,6 +8182,13 @@ pub enum Event {
         index: usize,
         text: Result<(String, bool), &'static str>,
     },
+    /// PDF Preview's pages of the file [`Command::PreviewFile`] downloaded,
+    /// and how many it has, or why there are none.
+    FilePages {
+        item: String,
+        index: usize,
+        pages: Result<(Vec<Arc<Picture>>, usize), &'static str>,
+    },
     Trust {
         trusted: bool,
         error: Option<&'static str>,
@@ -9342,5 +9535,34 @@ mod tests {
         );
         assert_eq!(plain_snippet("plain"), "plain");
         assert_eq!(plain_snippet(""), "");
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    #[test]
+    fn a_large_file_splits_in_parts_that_join_back() {
+        let folder =
+            std::env::temp_dir().join(format!("backcord-split-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("video.mp4");
+        let data: Vec<u8> = (0..2500u32).map(|n| (n % 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let parts = super::split_file(&path, 1000, &folder).unwrap();
+        let names: Vec<_> = parts
+            .iter()
+            .map(|part| part.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["video.mp4.001", "video.mp4.002", "video.mp4.003"]);
+        let joined: Vec<u8> = parts
+            .iter()
+            .flat_map(|part| std::fs::read(part).unwrap())
+            .collect();
+        assert_eq!(joined, data);
+        assert!(
+            super::split_file(&path, 100, &folder).is_err(),
+            "more than ten parts"
+        );
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

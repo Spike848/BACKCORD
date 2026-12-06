@@ -73,6 +73,98 @@ pub struct Composer {
     /// The draft translated before it's sent, with Translate before
     /// sending on (`translate.rs`).
     pub translation: Option<crate::translate::Outgoing>,
+    /// Message Preview: the draft it was laid out from, and how it shows.
+    pub preview: Option<(String, crate::markdown::Body)>,
+    /// Timed Messages' clock is lit: what's sent goes after its time.
+    pub timed: bool,
+}
+
+/// Message Preview: lays out the draft again when it changed, and lets go
+/// of it when the draft empties or the plug-in is off.
+pub fn refresh_preview(app: &mut App) {
+    let draft = &app.composer.draft_known;
+    if !backcord_core::extras::message_preview() || draft.trim().is_empty() {
+        app.composer.preview = None;
+        return;
+    }
+    if app
+        .composer
+        .preview
+        .as_ref()
+        .is_some_and(|(laid, _)| laid == draft)
+    {
+        return;
+    }
+    // Custom emoji go in as `:name:` with their pictures, as a sent
+    // message's do, so they show and play.
+    let found = backcord_core::backcord_discord::message::custom_emoji(draft);
+    let mut text = draft.clone();
+    let emoji: Vec<backcord_core::chat::CustomEmoji> = found
+        .into_iter()
+        .map(|emoji| {
+            let named = format!(":{}:", emoji.name);
+            for written in [
+                format!("<a:{}:{}>", emoji.name, emoji.id),
+                format!("<:{}:{}>", emoji.name, emoji.id),
+            ] {
+                text = text.replace(&written, &named);
+            }
+            backcord_core::chat::CustomEmoji {
+                text: named,
+                picture: backcord_core::backcord_discord::ready::custom_emoji(
+                    &emoji.id,
+                    emoji.animated,
+                    backcord_core::chat::EMOJI_PICTURE_SIZE,
+                ),
+                id: emoji.id,
+                animated: emoji.animated,
+                usable: true,
+            }
+        })
+        .collect();
+    let link = crate::theme::rgb(app.theme.mention);
+    let mut body = crate::markdown::parse(&text, &[], link, "preview", |_| true);
+    crate::markdown::with_emoji(&mut body, &emoji);
+    crate::markdown::link_emoji(&mut body, &emoji, crate::picker::drawn);
+    app.composer.preview = Some((draft.clone(), body));
+}
+
+/// Message Preview's box over the composer: the draft as it'll look sent.
+fn preview_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    let (laid, body) = ctx.composer.preview.as_ref()?;
+    if laid.as_str() != ctx.state.draft() {
+        return None;
+    }
+    let theme = ctx.look.theme;
+    let ground = theme.sidebar;
+    let look = crate::markdown::Look {
+        size: 16.0,
+        line_height: 22.0,
+        ink: theme.text,
+    };
+    let inside = column![
+        text(backcord_iced_kit::i18n::tr("Preview"))
+            .size(12)
+            .color(theme.muted),
+        ctx.body_view_of(body, usize::MAX, 0, look, None),
+    ]
+    .spacing(4);
+    Some(
+        container(
+            crate::widgets::scroll_view(container(inside).padding(Padding {
+                top: 8.0,
+                right: 14.0,
+                bottom: 8.0,
+                left: 14.0,
+            }))
+            .height(Length::Shrink)
+            .style(crate::style::scrollbar(theme)),
+        )
+        .max_height(200.0)
+        .width(Length::Fill)
+        .style(move |_| crate::style::rounded(ground, 8))
+        .into(),
+    )
 }
 
 impl Composer {
@@ -103,6 +195,8 @@ pub enum Writing {
 /// What the composer's parts send.
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// Timed Messages' clock, lit or not.
+    ToggleTimed,
     /// A field's keys and text.
     Field(Writing, field::Event),
     /// The clipboard's text, for a field's paste; with `true`, Paste as
@@ -176,6 +270,9 @@ pub struct Look {
     /// The channel's slowmode, where this account waits it out: the
     /// seconds between messages, and how long until it may send again.
     pub slow: Option<(u32, Option<std::time::Duration>)>,
+    /// The messages Send Queue holds back here: how many, and when the
+    /// first goes.
+    pub queued: Option<(usize, std::time::SystemTime)>,
 }
 
 /// The composer's character counter, as Discord's: shown from
@@ -260,6 +357,10 @@ pub fn composer_top(app: &App) -> f32 {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Field(which, event) => field_event(app, which, event),
+        Event::ToggleTimed => {
+            app.composer.timed = !app.composer.timed;
+            Task::none()
+        }
         Event::Pasted(which, pasted, plain) => {
             // A text past Discord's limit goes as message.txt, as
             // Discord's composer makes it, unless Split Long Messages
@@ -739,7 +840,9 @@ fn paste_plain(which: Writing) -> Task<Message> {
 fn plus(app: &mut App) -> Task<Message> {
     let look = composer_look(app.ctx());
     let too_long = look.count.is_some_and(Count::over);
-    if !look.plus && !too_long {
+    let anonli = crate::anonli::ready(&app.layout.prefs);
+    let file_hosts = app.layout.prefs.file_hosts.unwrap_or(false);
+    if !look.plus && !too_long && !anonli && !file_hosts {
         return crate::uploads::attach(app);
     }
     let mut rows = vec![MenuRow {
@@ -754,6 +857,29 @@ fn plus(app: &mut App) -> Task<Message> {
             Icon::File,
         )
     }];
+    // Anon.li Drop, in Settings › Security.
+    if anonli {
+        rows.push(MenuRow {
+            disabled: false,
+            subtitle: None,
+            check: crate::controls::Check::None,
+            ..MenuRow::new(
+                MenuAct::AnonLi,
+                backcord_iced_kit::i18n::tr("Upload with Anon.li Drop"),
+                Icon::Lock,
+            )
+        });
+    }
+    // External Upload, in Plugins.
+    if file_hosts {
+        rows.push(MenuRow {
+            disabled: false,
+            subtitle: None,
+            check: crate::controls::Check::None,
+            label: crate::file_hosts::label(&app.layout.prefs).into(),
+            ..MenuRow::new(MenuAct::FileHost, "", Icon::Link)
+        });
+    }
     // Past the limit, Discord's menu offers the text as a file.
     if too_long && look.attach {
         rows.push(MenuRow {
@@ -832,6 +958,17 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
     if app.client.state().selected.is_none() {
         return Task::none();
     }
+    // A custom plug-in's command runs here and goes nowhere.
+    let typed = app.composer.draft.text();
+    if typed.starts_with('/')
+        && let Some(room) = app.client.state().selected.clone()
+        && backcord_core::plugins::run_command(&typed, &room)
+    {
+        app.composer.draft.reset("");
+        app.client.dispatch(Action::SetDraft(String::new()));
+        app.composer.suggest.clear(&mut app.client);
+        return app.sync();
+    }
     if let Some(task) = crate::commands::command_enter(app) {
         return task;
     }
@@ -858,8 +995,25 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         if !backcord_core::extras::split_long()
             && let Some(limit) = draft_limit(app).filter(|limit| length > *limit)
         {
+            // Long Messages as Files: it goes as message.txt at once.
+            if backcord_core::extras::long_as_file() && app.client.state().can_attach() {
+                let text = app.client.state().draft().to_owned();
+                return stage_text(app, &text, true);
+            }
             app.composer.too_long = Some((length, limit));
             return operation::focus(NOBODY);
+        }
+        // Timed Messages: the message this sends goes after its time.
+        if app.composer.timed
+            && let Some(after) = backcord_core::extras::timed_messages()
+            && let Some((_, channel)) = app
+                .client
+                .state()
+                .selected
+                .as_deref()
+                .and_then(backcord_core::discord::parse_room)
+        {
+            backcord_core::extras::arm_timed(channel, after);
         }
     }
     // A slowmode this account waits out: nothing goes until its countdown
@@ -870,9 +1024,11 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         .selected_room()
         .filter(|room| room.slowmode > 0 && !commanding)
         .map(|room| (room.id.clone(), room.slowmode));
-    if let Some((room, _)) = &slowed
-        && app.composer.cooling(room).is_some()
-    {
+    // With Send Queue it goes in the queue, held until the countdown ends.
+    let hold = slowed
+        .as_ref()
+        .and_then(|(room, _)| app.composer.cooling(room));
+    if hold.is_some() && !backcord_core::extras::send_queue() {
         return Task::none();
     }
     // Sending goes to the newest message, as Discord does, so the sent
@@ -886,11 +1042,17 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
             to_end = crate::timeline::scroll::go_to_end(app);
         }
     }
-    app.client.dispatch(Action::Send);
+    app.client.dispatch(match hold {
+        Some(left) => Action::SendHeld(std::time::SystemTime::now() + left),
+        None => Action::Send,
+    });
     if let Some((room, every)) = slowed
         && app.client.state().sending.as_deref() == Some(room.as_str())
     {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(every.into());
+        // A held message starts the next countdown once it goes.
+        let until = std::time::Instant::now()
+            + hold.unwrap_or_default()
+            + std::time::Duration::from_secs(every.into());
         app.composer
             .slow_until
             .retain(|(slowed, _)| *slowed != room);
@@ -960,6 +1122,7 @@ pub(crate) fn keep_text(app: &mut App, which: Writing, text: String) {
             if app.composer.draft_known != text {
                 app.composer.draft.reset(&app.composer.draft_known);
             }
+            refresh_preview(app);
         }
         Writing::Draft => {}
         Writing::Aside => {
@@ -1084,7 +1247,8 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         backcord_iced_kit::i18n::tr("Unencrypted room. Reading only in this build.")
     }
     .to_owned();
-    // Discord's counter, near the limit and past it; not for a command.
+    // The counter, for any text: Discord's characters left near the limit
+    // and past it, the length out of the limit before; not for a command.
     let count = state
         .selected
         .as_deref()
@@ -1092,18 +1256,15 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         .and_then(|room| ctx.app.message_limit(room))
         .and_then(|limit| {
             let draft = state.draft();
-            // No need to count a draft too short to be near it.
-            if draft.len() + COUNT_FROM < limit {
-                return None;
-            }
             let length = draft.chars().count();
-            (length + COUNT_FROM >= limit).then_some(Count { length, limit })
+            (length > 0).then_some(Count { length, limit })
         });
     let slow = room
         .filter(|room| enabled && room.slowmode > 0)
         .map(|room| (room.slowmode, ctx.composer.cooling(&room.id)));
     Look {
         slow,
+        queued: queued_in(&state.messages),
         enabled,
         locked,
         blocked,
@@ -1164,6 +1325,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         if let Some(translation) = crate::translate::bar(ctx) {
             compose = compose.push(translation);
         }
+        if let Some(preview) = preview_bar(ctx) {
+            compose = compose.push(preview);
+        }
         // A moderator writes in a locked thread under Discord's notice; the
         // rest see it in the locked bar.
         if !look.locked
@@ -1180,32 +1344,38 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             composer_box(ctx, &look)
         });
     }
-    let foot: Element<'a, Message> =
-        if look.hint.is_empty() && look.count.is_none() && look.slow.is_none() {
-            Space::new().height(GUTTER).into()
-        } else {
-            let muted = ctx.look.theme.muted;
-            let mut line = row![].spacing(6).align_y(Alignment::Center);
-            if look.encrypted {
-                line = line.push(ctx.look.glyph(Icon::Lock, 12, muted));
-            }
-            line = line.push(
-                container(text(look.hint).size(14).color(muted))
-                    .width(Length::Fill)
-                    .clip(true),
-            );
-            if let Some(count) = look.count {
-                line = line.push(counter(ctx, count));
-            }
-            if let Some((every, left)) = look.slow {
-                line = line.push(slowmode(ctx, every, left));
-            }
-            container(line)
-                .height(HINT)
-                .padding(Padding::ZERO.left(4))
-                .align_y(Alignment::Center)
-                .into()
-        };
+    let foot: Element<'a, Message> = if look.hint.is_empty()
+        && look.count.is_none()
+        && look.slow.is_none()
+        && look.queued.is_none()
+    {
+        Space::new().height(GUTTER).into()
+    } else {
+        let muted = ctx.look.theme.muted;
+        let mut line = row![].spacing(6).align_y(Alignment::Center);
+        if look.encrypted {
+            line = line.push(ctx.look.glyph(Icon::Lock, 12, muted));
+        }
+        line = line.push(
+            container(text(look.hint).size(14).color(muted))
+                .width(Length::Fill)
+                .clip(true),
+        );
+        if let Some(count) = look.count {
+            line = line.push(counter(ctx, count));
+        }
+        if let Some((count, until)) = look.queued {
+            line = line.push(queue_mark(ctx, count, until));
+        }
+        if let Some((every, left)) = look.slow {
+            line = line.push(slowmode(ctx, every, left));
+        }
+        container(line)
+            .height(HINT)
+            .padding(Padding::ZERO.left(4))
+            .align_y(Alignment::Center)
+            .into()
+    };
     container(compose.push(foot))
         .padding(Padding::ZERO.left(GUTTER).right(GUTTER))
         .into()
@@ -1235,12 +1405,77 @@ fn counter<'a>(ctx: crate::ctx::Ctx<'a>, count: Count) -> Element<'a, Message> {
             backcord_iced_kit::i18n::tr("Message is too long").to_owned(),
         )
     };
+    // Far from the limit, the length out of it, as 12/2000.
+    let shown = if count.length + COUNT_FROM < count.limit {
+        format!("{}/{}", count.length, count.limit)
+    } else {
+        count.remaining().to_string()
+    };
     tooltip(
-        text(count.remaining().to_string())
-            .size(12)
-            .font(BOLD)
-            .color(ink),
+        text(shown).size(12).font(BOLD).color(ink),
         controls::tip(theme, tip),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
+/// The messages Send Queue holds back among `messages`: how many, and
+/// when the first goes.
+pub fn queued_in(
+    messages: &[std::sync::Arc<backcord_core::chat::ChatMessage>],
+) -> Option<(usize, std::time::SystemTime)> {
+    let untils = messages
+        .iter()
+        .filter_map(|message| match message.delivery {
+            backcord_core::chat::Delivery::Queued(until) => Some(until),
+            _ => None,
+        });
+    untils.fold(None, |found, until| match found {
+        None => Some((1, until)),
+        Some((count, first)) => Some((count + 1, first.min(until))),
+    })
+}
+
+/// How long until `until`, as minutes and seconds: "0:41".
+pub fn time_left(until: std::time::SystemTime) -> String {
+    let left = until
+        .duration_since(std::time::SystemTime::now())
+        .unwrap_or_default();
+    let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+/// Send Queue's mark: a clock, how many messages wait and how long until
+/// the first goes; the tooltip says why.
+fn queue_mark<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    count: usize,
+    until: std::time::SystemTime,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let ink = theme.muted;
+    let words = format!(
+        "{} · {}",
+        backcord_iced_kit::i18n::t(format!("{count} queued")),
+        time_left(until)
+    );
+    tooltip(
+        row![
+            ctx.look.glyph(Icon::Clock, 14, ink),
+            text(words)
+                .size(14)
+                .color(ink)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+        controls::tip(
+            theme,
+            backcord_iced_kit::i18n::tr(
+                "Discord asked BACKCORD to slow down. Queued messages go by themselves, in order.",
+            ),
+        ),
         tooltip::Position::Top,
     )
     .gap(6)
@@ -1256,12 +1491,31 @@ fn slowmode<'a>(
     left: Option<std::time::Duration>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
+    // With Send Queue, Enter during the countdown queues the message: the
+    // mark says so before it's sent.
+    let queue = left.is_some() && backcord_core::extras::send_queue();
     let words = match left {
         Some(left) => {
             let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
-            format!("{}:{:02}", secs / 60, secs % 60)
+            let time = format!("{}:{:02}", secs / 60, secs % 60);
+            if queue {
+                backcord_iced_kit::i18n::t(format!("Enter queues it · {time}"))
+            } else {
+                time
+            }
         }
         None => backcord_iced_kit::i18n::tr("Slowmode is enabled.").to_owned(),
+    };
+    let tip = if queue {
+        format!(
+            "{} {}",
+            slowmode_description(every),
+            backcord_iced_kit::i18n::tr(
+                "With Send Queue, a message sent now waits and goes by itself when the slowmode ends."
+            )
+        )
+    } else {
+        slowmode_description(every)
     };
     let ink = theme.muted;
     tooltip(
@@ -1274,7 +1528,7 @@ fn slowmode<'a>(
         ]
         .spacing(4)
         .align_y(Alignment::Center),
-        controls::tip(theme, slowmode_description(every)),
+        controls::tip(theme, tip),
         tooltip::Position::Top,
     )
     .gap(6)
@@ -1446,6 +1700,22 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
                 theme.secondary
             },
             Some(Message::StreamProof(crate::stream_proof::Event::Toggle)),
+        )));
+    }
+    // Timed Messages' clock: lit, what's sent is deleted after its time.
+    if look.enabled && backcord_core::extras::timed_messages().is_some() {
+        let lit = ctx.composer.timed;
+        buttons = buttons.push(lift(composer_button(
+            ctx,
+            Icon::Clock,
+            if lit {
+                backcord_iced_kit::i18n::tr("Stop timing messages")
+            } else {
+                backcord_iced_kit::i18n::tr("Time messages: they delete themselves")
+            },
+            22,
+            if lit { theme.accent } else { theme.secondary },
+            Some(Message::Write(Event::ToggleTimed)),
         )));
     }
     if let Some(mic) = crate::voice_note::button(ctx) {

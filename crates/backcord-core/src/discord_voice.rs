@@ -27,6 +27,10 @@ use crate::{
 
 /// How long the call's details show a shared screen's last report: the
 /// worker sends one each second while the stream is live.
+/// How often Custom Stream Preview's picture goes again while live, as
+/// Discord's client sends a stream's preview.
+const CUSTOM_PREVIEW_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
 const SENDING_STALE: Duration = Duration::from_secs(3);
 
 /// The clips asked for in this run, which number each one's note.
@@ -556,6 +560,8 @@ pub(crate) async fn call(
     let mut cameras = Cameras::start(call.video_frames());
     let mut share: Option<Share> = None;
     let mut starting: Starting = None;
+    // Custom Stream Preview: when its picture last went to Discord.
+    let mut custom_shown: Option<std::time::Instant> = None;
     let mut watches: Vec<Watch> = Vec::new();
     // Ringing the others while they haven't come, with the ringback heard meanwhile.
     let mut ringing: Ringing = None;
@@ -660,7 +666,11 @@ pub(crate) async fn call(
                 }
             }
         }));
-        if guild == PRIVATE && alone(&discord_states.borrow(), &channel, &me) {
+        // Silent Calls, in Extra Features: nobody is rung.
+        if guild == PRIVATE
+            && !crate::extras::silent_calls()
+            && alone(&discord_states.borrow(), &channel, &me)
+        {
             // Starting a DM call, rather than joining one, rings the others,
             // once Discord has the call: it rings only in one.
             let (discord, channel) = (discord.clone(), channel.clone());
@@ -1146,18 +1156,42 @@ pub(crate) async fn call(
                             if let Some(sharing) = state.sharing.as_mut() {
                                 sharing.phase = SharePhase::Live;
                             }
-                        }
-                        // None while the account hides its stream previews.
-                        Some(Report::Preview { thumbnail }) => {
+                            // Custom Stream Preview's picture goes at once,
+                            // whatever the screen shows.
+                            custom_shown = None;
                             if let Some(going) = share.as_mut()
-                                && !discord_states.borrow().stream_previews_hidden
+                                && let Some(custom) = crate::extras::custom_stream_preview()
                             {
-                                going.show_preview(discord, thumbnail);
+                                going.show_preview(discord, custom);
+                                custom_shown = Some(std::time::Instant::now());
+                            }
+                        }
+                        // None while the account hides its stream previews,
+                        // or the screen is black; Custom Stream Preview's
+                        // picture goes in its place, and goes even then.
+                        Some(Report::Preview { thumbnail }) => {
+                            if let Some(going) = share.as_mut() {
+                                if let Some(custom) = crate::extras::custom_stream_preview() {
+                                    going.show_preview(discord, custom);
+                                    custom_shown = Some(std::time::Instant::now());
+                                } else if !discord_states.borrow().stream_previews_hidden {
+                                    going.show_preview(discord, thumbnail);
+                                }
                             }
                         }
                         // For the call's details, which read it when they
                         // show; nothing else changed.
                         Some(Report::Sending(stats)) => {
+                            // Custom Stream Preview's picture, again every
+                            // few minutes as Discord's client sends one,
+                            // or as soon as it's set while live.
+                            if let Some(going) = share.as_mut()
+                                && let Some(custom) = crate::extras::custom_stream_preview()
+                                && custom_shown.is_none_or(|at| at.elapsed() >= CUSTOM_PREVIEW_EVERY)
+                            {
+                                going.show_preview(discord, custom);
+                                custom_shown = Some(std::time::Instant::now());
+                            }
                             *sending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
                                 Some((std::time::Instant::now(), stats));
                             continue;

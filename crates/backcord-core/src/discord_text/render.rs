@@ -701,7 +701,14 @@ pub(super) fn rendered(
             // client. A member's, like @everyone's and @here's, takes the
             // colour of mentions, not that of the member's highest role.
             let (target, color) = match mention.target {
-                MentionTarget::User(id) => (Target::User(id), None),
+                // Role Colors Everywhere: a member's mention in the colour
+                // of their highest coloured role.
+                MentionTarget::User(id) => {
+                    let color = server
+                        .filter(|_| crate::extras::role_colors_everywhere())
+                        .and_then(|server| discord.color(server, &id));
+                    (Target::User(id), color)
+                }
                 MentionTarget::Role(id) => {
                     let color = server
                         .and_then(|server| server.role_colors.get(&id))

@@ -74,6 +74,7 @@ mod matrix_media;
 mod matrix_video;
 #[cfg(feature = "matrix")]
 mod matrix_voice;
+pub mod memory;
 pub mod mention;
 #[cfg(feature = "discord")]
 pub mod message_log;
@@ -82,14 +83,21 @@ pub mod mic_gain;
 pub mod network;
 pub mod new_tags;
 pub mod noise;
+pub mod opsec;
 pub mod picture;
 pub mod picture_scale;
+pub mod security;
 /// Where each person is online; see `backcord_discord::platforms`.
 #[cfg(feature = "discord")]
 pub use backcord_discord::platforms;
 #[cfg(feature = "discord")]
+pub mod activity_host;
+pub mod narrator;
+#[cfg(feature = "discord")]
 pub mod pitch;
 pub mod playback;
+#[cfg(feature = "discord")]
+pub mod plugins;
 pub mod push_to_talk;
 #[cfg(feature = "discord")]
 pub mod recorder;
@@ -131,6 +139,7 @@ pub mod voice_limiter;
 #[cfg(feature = "discord")]
 mod voice_message;
 pub mod voice_roster;
+pub mod voice_stats;
 pub mod volume;
 pub mod web_video;
 pub mod zoom;
@@ -142,8 +151,59 @@ pub fn init_tls() -> anyhow::Result<()> {
         .map_err(|_| anyhow::anyhow!("could not initialize the TLS provider"))
 }
 
-/// Where BACKCORD keeps its sessions and local settings unless given --data-dir.
+/// The folder beside the program that makes BACKCORD portable: while it
+/// exists, BACKCORD keeps its data there instead of the user's AppData.
+pub const PORTABLE_FOLDER: &str = "BACKCORD-data";
+
+/// The data folder this BACKCORD runs on, once it started.
+static DATA_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// The data folder this BACKCORD runs on.
+pub fn data_root() -> Option<&'static std::path::Path> {
+    DATA_ROOT.get().map(std::path::PathBuf::as_path)
+}
+
+/// The portable data folder beside the program, while there is one.
+pub fn portable_directory() -> Option<std::path::PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    let folder = program.parent()?.join(PORTABLE_FOLDER);
+    folder.is_dir().then_some(folder)
+}
+
+/// Makes BACKCORD portable from its next start: the folder beside the
+/// program, with the settings and lists kept in `root` copied in. The
+/// caches stay behind and fill again; the logins stay in the system's
+/// credential store.
+pub fn make_portable(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    let program = std::env::current_exe().context("could not find BACKCORD's program")?;
+    let folder = program
+        .parent()
+        .context("BACKCORD's program is in no folder")?
+        .join(PORTABLE_FOLDER);
+    std::fs::create_dir_all(&folder).context("could not make the portable folder")?;
+    if folder != root {
+        for entry in std::fs::read_dir(root).context("could not read the data folder")? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let skipped = name.starts_with("instance.")
+                || name.starts_with("crash-")
+                || name.ends_with(".log");
+            if entry.file_type()?.is_file() && !skipped {
+                std::fs::copy(entry.path(), folder.join(entry.file_name()))
+                    .with_context(|| format!("could not copy {name}"))?;
+            }
+        }
+    }
+    Ok(folder)
+}
+
+/// Where BACKCORD keeps its sessions and local settings unless given
+/// --data-dir: the portable folder beside the program when there is one.
 pub fn default_directory() -> anyhow::Result<std::path::PathBuf> {
+    if let Some(folder) = portable_directory() {
+        return Ok(folder);
+    }
     let folder = directories::ProjectDirs::from("io.github", "Spike848", "BACKCORD")
         .map(|dirs| dirs.data_local_dir().to_owned())
         .context("could not find an application data directory; pass --data-dir")?;
@@ -156,6 +216,7 @@ pub fn default_directory() -> anyhow::Result<std::path::PathBuf> {
 /// would otherwise make it with the default permissions.
 #[cfg(feature = "discord")]
 pub fn keep_discord_files(root: &std::path::Path) {
+    let _ = DATA_ROOT.set(root.to_owned());
     let mut folder = std::fs::DirBuilder::new();
     folder.recursive(true);
     #[cfg(unix)]
@@ -166,6 +227,8 @@ pub fn keep_discord_files(root: &std::path::Path) {
     backcord_discord::cookies::keep_in(root.join("discord-cookies.json"));
     backcord_discord::cache::keep_in(root.join("discord-account.json"));
     backcord_discord::explore::keep_in(root.join("disboard-servers.json"));
+    backcord_discord::scam_links::keep_in(root.join("scam-links.txt"));
+    crate::voice_stats::keep_in(root.join("voice-stats.json"));
 }
 
 /// The pictures and previews Discord accounts keep on disk, as Settings ›

@@ -304,6 +304,30 @@ impl std::fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+/// Discord asked BACKCORD to wait this long before asking again: a 429, or
+/// a limit BACKCORD knew would hold the request longer than
+/// [`crate::limits::MAX_WAIT`]. [`slow_down`] finds it in an error's chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlowDown(pub std::time::Duration);
+
+impl std::fmt::Display for SlowDown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Discord asks BACKCORD to slow down. Try again in {} s.",
+            self.0.as_secs_f64().ceil()
+        )
+    }
+}
+
+impl std::error::Error for SlowDown {}
+
+/// How long Discord asked to wait before a failed request may go again,
+/// if it asked.
+pub fn slow_down(error: &anyhow::Error) -> Option<std::time::Duration> {
+    error.downcast_ref::<SlowDown>().map(|slow| slow.0)
+}
+
 impl Refused {
     /// Whether the host asked to be asked less.
     pub fn rate_limited(&self) -> bool {
@@ -1318,6 +1342,98 @@ impl Api {
         self.json(with_json(self.request(Method::POST, &path), &body))
             .await
             .map(drop)
+    }
+
+    /// The Activities Discord offers (its shelf), for a server or none:
+    /// `{activities: [{application_id, ...}], applications: [{id, name, icon,
+    /// description}], ...}`.
+    pub async fn activity_shelf(&self, guild: Option<&str>) -> Result<Value> {
+        let path = match guild {
+            Some(guild) => format!("/activities/shelf?guild_id={}", encode(guild)),
+            None => "/activities/shelf".to_owned(),
+        };
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Starts an application's Activity in a voice channel, or joins the one
+    /// going on there, for this account's gateway session: Discord answers
+    /// with nothing and tells of the instance on the gateway.
+    pub async fn launch_activity(
+        &self,
+        channel: &str,
+        application: &str,
+        session: &str,
+    ) -> Result<()> {
+        let path = format!("/activities/{}/{}", encode(channel), encode(application));
+        self.empty(with_json(
+            self.request(Method::POST, &path),
+            &json!({"session_id": session}),
+        ))
+        .await
+    }
+
+    /// Leaves an Activity's instance at `location` (`gc-...` or `pc-...`).
+    pub async fn leave_activity(
+        &self,
+        application: &str,
+        location: &str,
+        instance: &str,
+        session: &str,
+    ) -> Result<()> {
+        let path = format!(
+            "/applications/{}/activities/{}/instances/{}/leave",
+            encode(application),
+            encode(location),
+            encode(instance)
+        );
+        self.json_or_null(with_json(
+            self.request(Method::POST, &path),
+            &json!({"session_id": session}),
+        ))
+        .await
+        .map(drop)
+    }
+
+    /// Authorizes an Activity's application for `scopes`, as its consent
+    /// does: the address Discord sends back carries the code.
+    pub async fn authorize_activity(
+        &self,
+        application: &str,
+        scopes: &str,
+        state: Option<&str>,
+        challenge: Option<(&str, &str)>,
+        context: &Value,
+    ) -> Result<Value> {
+        let mut path = format!(
+            "/oauth2/authorize?client_id={}&response_type=code&scope={}",
+            encode(application),
+            encode(scopes)
+        );
+        if let Some(state) = state {
+            path.push_str("&state=");
+            path.push_str(&encode(state));
+        }
+        if let Some((challenge, method)) = challenge {
+            path.push_str("&code_challenge=");
+            path.push_str(&encode(challenge));
+            path.push_str("&code_challenge_method=");
+            path.push_str(&encode(method));
+        }
+        self.json(with_json(
+            self.request(Method::POST, &path),
+            &json!({"authorize": true, "location_context": context}),
+        ))
+        .await
+    }
+
+    /// What an Activity's OAuth2 access token is for: `{application,
+    /// scopes, expires, user}`, asked with that token, not the account's.
+    pub async fn activity_token_owner(&self, access_token: &str) -> Result<Value> {
+        self.json(
+            self.unsigned(Method::GET, "/oauth2/@me")
+                .header(header::AUTHORIZATION, format!("Bearer {access_token}")),
+        )
+        .await
     }
 
     /// Discord's media proxy's names for images a game's Rich Presence gives
@@ -4407,10 +4523,7 @@ impl Api {
                 ),
             }
             if let Err(wait) = self.limits.acquire(&route).await {
-                bail!(
-                    "Discord asks BACKCORD to slow down. Try again in {} s.",
-                    wait.as_secs()
-                );
+                return Err(anyhow::Error::new(SlowDown(wait)));
             }
             let again = if retried { None } else { request.try_clone() };
             let noted = crate::devtools::request(crate::devtools::Request {
@@ -4538,6 +4651,17 @@ fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
     // Discord's own words go in the error's chain, for logs: `{:#}` shows them.
     // The status stays at its root, for callers to tell refusals apart.
     let detail = anyhow::Error::new(Refused(status));
+    // How long a 429 asks to wait, for a caller that waits it out.
+    let detail = if status == StatusCode::TOO_MANY_REQUESTS {
+        let seconds = body["retry_after"].as_f64().unwrap_or(1.0);
+        detail.context(SlowDown(limits::sent_seconds(
+            seconds,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(24 * 3600),
+        )))
+    } else {
+        detail
+    };
     let detail = match (body["code"].as_u64(), body["message"].as_str()) {
         (Some(code), Some(message)) => detail.context(DiscordError {
             code,
@@ -5179,5 +5303,33 @@ mod tests {
         assert!(!Refused(StatusCode::FORBIDDEN).rate_limited());
         assert!(Refused(StatusCode::NOT_FOUND).gone());
         assert!(!Refused(StatusCode::TOO_MANY_REQUESTS).gone());
+    }
+
+    #[test]
+    fn a_429_says_how_long_to_wait_and_other_refusals_do_not() {
+        use super::{Refused, SlowDown, StatusCode, refusal, slow_down};
+        use std::time::Duration;
+        let limited = refusal(
+            StatusCode::TOO_MANY_REQUESTS,
+            &serde_json::json!({"retry_after": 2.5, "code": 20016, "message": "slowmode"}),
+        );
+        assert_eq!(slow_down(&limited), Some(Duration::from_millis(2500)));
+        assert!(
+            limited
+                .downcast_ref::<Refused>()
+                .is_some_and(Refused::rate_limited)
+        );
+        let refused = refusal(
+            StatusCode::FORBIDDEN,
+            &serde_json::json!({"code": 50013, "message": "Missing Permissions"}),
+        );
+        assert_eq!(slow_down(&refused), None);
+        // A limit BACKCORD would wait on too long says so as before.
+        let held = anyhow::Error::new(SlowDown(Duration::from_millis(61_200)));
+        assert_eq!(slow_down(&held), Some(Duration::from_millis(61_200)));
+        assert_eq!(
+            held.to_string(),
+            "Discord asks BACKCORD to slow down. Try again in 62 s."
+        );
     }
 }

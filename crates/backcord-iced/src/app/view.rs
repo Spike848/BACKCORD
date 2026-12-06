@@ -31,6 +31,10 @@ impl App {
         // The window's own parts in the theme as shown, see-through over a
         // custom background; what opens over them in the solid one.
         self.solid_look.set(false);
+        // App Lock: nothing but the lock while it's shut.
+        if self.lock.locked {
+            return self.frame_layers(crate::app_lock::view(self));
+        }
         if !crate::signin::workspace(self) {
             return self.frame_layers(crate::signin::view(self.ctx()));
         }
@@ -348,6 +352,12 @@ impl App {
             crate::modify_attachment::view(self.modify_attachment.as_ref(), self.ctx())
         {
             layers = layers.push(self.popup(L(Layer::ModifyAttachment), dialog));
+        }
+        if let Some(dialog) = crate::link_check::view(self.link_check.as_ref(), self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::LinkCheck), dialog));
+        }
+        if let Some(dialog) = crate::secret_chat::view(self.secret_chat.as_ref(), self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::SecretChat), dialog));
         }
         if let Some(modal) = crate::dialogs::delete_view(self.confirm_focus, self.ctx()) {
             layers = layers.push(modal);

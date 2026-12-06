@@ -226,8 +226,11 @@ The submit is a `POST` to the menu's `postback_url`, only to
 other path). Its body is `version`, `variant`, `name`, `language`,
 `breadcrumbs` (the node ids walked, the first included), `elements` (each
 answered element's name to an array of strings) and `channel_id` with
-`message_id`, or `reported_user_id`. Every field is from the menu response or
-from docs.discord.food and Discord's own client strings, which agree.
+`message_id`, or `user_id` with `reported_user_id`. Discord refuses a user
+report without `user_id` (its `UserProfileReportSubmission` says "none is
+not an allowed value"), though docs.discord.food names only
+`reported_user_id`; both carry the person's id. The other fields are from the
+menu response or from docs.discord.food and Discord's own client strings.
 
 After Discord takes it, the dialog shows the success node, and its
 block_users, ignore_users and delete_message elements as buttons: Block and
@@ -238,8 +241,8 @@ Not done, and why: mute_users, leave_guild, deauthorize_app and
 share_with_parents are not offered; free_text's `rows`, `pattern`,
 `require_all_options` and `default_selected` are ignored; a menu with a node
 or an element kind BACKCORD doesn't know shows what it can, and a report that
-needs one it can't answer says so instead of sending. No real Discord was
-asked: the dropdown and free text answers as one-element arrays, the
+needs one it can't answer says so instead of sending. Only the user report's
+`user_id` was checked against the real Discord: the dropdown and free text answers as one-element arrays, the
 breadcrumbs, and the `postback_url` form are read from the docs, and the
 fake (`testing/fake_discord.ts`, `GET /reporting/menu/…`, `/_control/reports`)
 only checks the body against what its own menu names.

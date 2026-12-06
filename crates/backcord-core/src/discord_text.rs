@@ -128,6 +128,13 @@ pub enum Done {
         nonce: String,
         result: Result<Message, String>,
     },
+    /// A message Send Queue holds back until then, as Discord asked; none
+    /// once it goes again.
+    Queued {
+        room: String,
+        nonce: String,
+        until: Option<std::time::SystemTime>,
+    },
     /// How far a message's files went, while they go.
     Uploading {
         room: String,
@@ -175,6 +182,13 @@ pub enum Done {
         item: String,
         index: usize,
         text: Result<(String, bool), &'static str>,
+    },
+    /// PDF Preview drew a PDF's first pages, of how many.
+    FilePages {
+        room: String,
+        item: String,
+        index: usize,
+        pages: Result<(Vec<Arc<crate::chat::Picture>>, usize), &'static str>,
     },
     /// An action failed; the reason is for the person.
     Failed { room: String, message: String },

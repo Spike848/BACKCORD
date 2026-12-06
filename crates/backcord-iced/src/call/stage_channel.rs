@@ -33,6 +33,8 @@ use crate::{
 /// The bar over the tiles, and the audience's row under them.
 pub const BAR: f32 = 56.0;
 pub const AUDIENCE: f32 = 156.0;
+/// How wide each of the audience is, their name cut to it.
+const FACE: f32 = 84.0;
 /// The topic's field, for focus and the tests.
 pub const TOPIC_FIELD: &str = "stage-topic";
 /// The audience's search field.
@@ -298,12 +300,11 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
     } else {
         let words: Element<'_, Message> = match &shown.topic {
             Some(topic) => column![
-                text(topic.clone())
+                backcord_iced_kit::elide::elide(topic.clone())
                     .size(16)
                     .font(BOLD)
-                    .color(ink)
-                    .wrapping(text::Wrapping::None),
-                text(format!(
+                    .color(ink),
+                backcord_iced_kit::elide::elide(format!(
                     "{} · {}",
                     tr("Live stage"),
                     speaking(speakers(app))
@@ -530,13 +531,20 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
         );
     }
     for person in people {
+        // Each as wide as the others, a long name cut with "…", so
+        // neighbours never run into each other.
         let mut face = column![ctx.avatar(person.avatar.as_deref(), &person.user, 32.0, 16.0, 1.0)]
             .spacing(4)
+            .width(FACE)
             .align_x(Alignment::Center);
         let marked = app.client.app.stage_person(&shown.room, &person.id);
-        let mut name = row![text(person.user.as_str()).size(12).color(theme.text)]
-            .spacing(4)
-            .align_y(Alignment::Center);
+        let mut name = row![
+            backcord_iced_kit::elide::elide(person.user.as_str())
+                .size(12)
+                .color(theme.text)
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
         if app.client.app.discord_guest(&shown.room, &person.id) {
             name = name.push(text(tr("(Guest)")).size(12).color(theme.muted));
         }
@@ -551,7 +559,12 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
             && person.requested_to_speak.is_some()
             && let Some(marked) = marked
         {
-            face = face.push(text(standing(marked.standing)).size(11).color(theme.muted));
+            face = face.push(
+                backcord_iced_kit::elide::elide(standing(marked.standing))
+                    .size(11)
+                    .color(theme.muted)
+                    .centred(),
+            );
         }
         if shown.moderator && !person.local {
             face = face.push(action(
@@ -576,7 +589,10 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
         for person in speakers {
             list = list.push(
                 column![
-                    text(person.user.as_str()).size(12).color(theme.muted),
+                    backcord_iced_kit::elide::elide(person.user.as_str())
+                        .size(12)
+                        .color(theme.muted)
+                        .centred(),
                     action(
                         theme,
                         tr("Move to Audience"),
@@ -585,6 +601,7 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
                     ),
                 ]
                 .spacing(4)
+                .width(FACE + 24.0)
                 .align_x(Alignment::Center),
             );
         }

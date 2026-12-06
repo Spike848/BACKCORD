@@ -411,7 +411,7 @@ fn a_person_is_reported_by_their_id_and_a_menu_of_another_kind_is_not_walked() {
         body,
         json!({
             "version": "1.0", "variant": "3", "name": "user", "language": "en",
-            "breadcrumbs": [1, 3], "elements": {}, "reported_user_id": "77",
+            "breadcrumbs": [1, 3], "elements": {}, "user_id": "77", "reported_user_id": "77",
         })
     );
     app.apply(Event::Report(ReportAnswer::Sent(Ok(()))));

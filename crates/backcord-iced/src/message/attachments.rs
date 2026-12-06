@@ -400,12 +400,38 @@ pub fn file_card<'a>(
         (_, _, Some(size)) => size,
         _ => String::new(),
     };
-    let mut words = column![
-        text(attachment.name.as_str())
+    // Suspicious Files, in Security: the name as it really reads, with no
+    // hidden characters turning it around, and why it may be harmful.
+    let warning = backcord_core::security::file_warnings()
+        .then(|| backcord_core::security::file_warning(&attachment.name))
+        .flatten();
+    let name: Element<'a, Message> = match warning {
+        Some(_) => text(backcord_core::security::without_invisible(&attachment.name).into_owned())
+            .font(MEDIUM)
+            .color(theme.danger)
+            .wrapping(text::Wrapping::None)
+            .into(),
+        None => text(attachment.name.as_str())
             .font(MEDIUM)
             .color(theme.text)
             .wrapping(text::Wrapping::None)
-    ];
+            .into(),
+    };
+    let mut words = column![name];
+    if let Some(warning) = warning {
+        use backcord_core::security::FileWarning;
+        let why = match warning {
+            FileWarning::Runs => "A program: it runs when opened.",
+            FileWarning::Disguised => "A program named to look like another file.",
+            FileWarning::HiddenCharacters => "Its name hides characters that change how it reads.",
+        };
+        words = words.push(
+            text(backcord_iced_kit::i18n::tr(why))
+                .size(12)
+                .color(theme.danger)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
+    }
     // A sound file sent on Discord plays in place: its button in the
     // icon's place, its bar and time in the size's.
     let sound = (attachment.url.is_some() && chat::is_audio_file(&attachment.name))
@@ -431,10 +457,8 @@ pub fn file_card<'a>(
         .file_previews
         .get(&backcord_core::application::file_preview_key(item, index));
     let previews = attachment.url.is_some()
-        && chat::is_text_file(&attachment.name)
-        && attachment
-            .size
-            .is_none_or(|size| size <= chat::FILE_PREVIEW_LIMIT);
+        && chat::preview_limit(&attachment.name)
+            .is_some_and(|most| attachment.size.is_none_or(|size| size <= most));
     let mut card = row![icon, container(words).width(Length::Fill).clip(true)]
         .spacing(12)
         .align_y(Alignment::Center)
@@ -470,7 +494,12 @@ pub fn file_card<'a>(
             .into(),
         None => card.into(),
     };
-    let (ground, edge) = (theme.sidebar, theme.edge);
+    let ground = theme.sidebar;
+    let edge = if warning.is_some() {
+        theme.danger
+    } else {
+        theme.edge
+    };
     container(card)
         .padding(Padding {
             top: 12.0,
@@ -510,6 +539,30 @@ fn file_preview<'a>(
                 .into();
         }
         FilePreview::Shown(text, cut) => (&**text, *cut),
+        FilePreview::Pages(pages, total) => {
+            let mut shown = column![].spacing(8);
+            for page in pages {
+                shown = shown.push(
+                    iced::widget::image(crate::pictures::shared(page))
+                        .width(Length::Fill)
+                        .content_fit(iced::ContentFit::ScaleDown),
+                );
+            }
+            let note = if *total > pages.len() {
+                backcord_iced_kit::i18n::t(format!(
+                    "Pages 1–{} of {total}: save it to read the rest.",
+                    pages.len()
+                ))
+            } else {
+                backcord_iced_kit::i18n::t(format!("{total} pages"))
+            };
+            return column![
+                iced::widget::scrollable(shown).height(520.0),
+                text(note).size(12).color(theme.muted),
+            ]
+            .spacing(6)
+            .into();
+        }
     };
     // Up to its hundredth line; the highlighter reads only those.
     let end = text_shown

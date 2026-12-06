@@ -70,6 +70,9 @@ pub enum Event {
     Menu(String, usize, bool),
     /// Where Save's dialog said to put the attachment.
     Saved(String, usize, Option<std::path::PathBuf>),
+    /// Save All Attachments: the folder picked for a message's files, and
+    /// where each goes in it, by its place.
+    SavedAll(String, Vec<(usize, std::path::PathBuf)>),
     /// A message's GIF's star: adds it to the favourite GIFs or takes it
     /// out.
     FavoriteGif(String, usize),
@@ -186,6 +189,15 @@ impl Viewed {
             Event::Saved(item, index, path) => {
                 if let Some(path) = path {
                     cx.dispatch(Action::SaveAttachment { item, index, path });
+                }
+            }
+            Event::SavedAll(item, files) => {
+                for (index, path) in files {
+                    cx.dispatch(Action::SaveAttachment {
+                        item: item.clone(),
+                        index,
+                        path,
+                    });
                 }
             }
             Event::Copy(item, index) => cx.dispatch(Action::CopyAttachment { item, index }),
@@ -330,6 +342,105 @@ pub fn save(item: String, index: usize, state: &AppState) -> Task<Message> {
         },
         move |path| Message::Image(Event::Saved(item.clone(), index, path)),
     )
+}
+
+/// Save All Attachments: asks for a folder and saves every file of the
+/// message there, each under its own name, numbered where two would meet
+/// or one is already there.
+pub fn save_all(item: String, state: &AppState) -> Task<Message> {
+    if state.preview {
+        return Task::none();
+    }
+    let names: Vec<String> = state
+        .message(&item)
+        .map(|message| {
+            message
+                .attachments
+                .iter()
+                .map(|attachment| suggested_name(&attachment.name))
+                .collect()
+        })
+        .unwrap_or_default();
+    if names.is_empty() {
+        return Task::none();
+    }
+    Task::perform(
+        async move {
+            let folder = rfd::AsyncFileDialog::new()
+                .set_title(backcord_iced_kit::i18n::tr("Save all attachments in"))
+                .pick_folder()
+                .await?;
+            let folder = folder.path().to_owned();
+            Some(
+                spread_names(&names, |name| folder.join(name).exists())
+                    .into_iter()
+                    .map(|name| folder.join(name))
+                    .enumerate()
+                    .collect::<Vec<_>>(),
+            )
+        },
+        move |files| match files {
+            Some(files) => Message::Image(Event::SavedAll(item, files)),
+            None => Message::Nothing,
+        },
+    )
+}
+
+/// Each name once: a name met before, or `taken`, gets " (2)", " (3)"…
+/// before its extension.
+fn spread_names(names: &[String], taken: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut used: Vec<String> = Vec::with_capacity(names.len());
+    for name in names {
+        let (stem, extension) = match name.rsplit_once('.') {
+            Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+            _ => (name.as_str(), String::new()),
+        };
+        let mut candidate = name.clone();
+        let mut number = 2;
+        while used
+            .iter()
+            .any(|seen| seen.eq_ignore_ascii_case(&candidate))
+            || taken(&candidate)
+        {
+            candidate = format!("{stem} ({number}){extension}");
+            number += 1;
+        }
+        used.push(candidate);
+    }
+    used
+}
+
+/// Reverse Image Search's engines, as its submenu lists them: the name and
+/// the address the picture's own goes after.
+pub const IMAGE_SEARCHES: [(&str, &str); 4] = [
+    ("Google Lens", "https://lens.google.com/uploadbyurl?url="),
+    (
+        "Bing",
+        "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:",
+    ),
+    (
+        "Yandex",
+        "https://yandex.com/images/search?rpt=imageview&url=",
+    ),
+    ("TinEye", "https://tineye.com/search?url="),
+];
+
+/// The page that searches the picture at `link` with the engine at
+/// `engine` of `IMAGE_SEARCHES`.
+pub fn image_search(engine: u8, link: &str) -> Option<String> {
+    let (_, address) = IMAGE_SEARCHES.get(usize::from(engine))?;
+    let mut encoded = String::with_capacity(link.len() * 3);
+    for byte in link.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            encoded.push('%');
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 15)]));
+        }
+    }
+    Some(format!("{address}{encoded}"))
 }
 
 /// The picture being viewed, over everything.
@@ -635,6 +746,12 @@ pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Tas
             crate::browser::open(&link);
             focus
         }
+        MenuAct::SearchImage(engine) => {
+            if let Some(page) = image_search(engine, &link) {
+                crate::browser::open(&page);
+            }
+            focus
+        }
         _ => focus,
     }
 }
@@ -675,6 +792,23 @@ pub fn media_rows(index: usize, video: bool, preview: bool, link: bool) -> Vec<M
             backcord_iced_kit::i18n::tr("Open Link"),
             Icon::Link,
         ));
+        if !video && !preview && backcord_core::extras::reverse_image_search() {
+            let engines = IMAGE_SEARCHES
+                .iter()
+                .enumerate()
+                .map(|(engine, (name, _))| {
+                    MenuRow::plain(MenuAct::SearchImage(engine as u8), *name).key(key.clone())
+                })
+                .collect();
+            rows.push(MenuRow {
+                submenu: engines,
+                ..row(
+                    MenuAct::SearchImage(0),
+                    backcord_iced_kit::i18n::tr("Search Image"),
+                    Icon::Search,
+                )
+            });
+        }
     }
     rows
 }
@@ -754,6 +888,35 @@ pub fn suggested_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_files_get_their_own_names_and_searches_carry_the_picture() {
+        let names = [
+            "cat.png",
+            "cat.png",
+            "CAT.PNG",
+            "notes",
+            "notes",
+            "taken.txt",
+        ]
+        .map(String::from);
+        assert_eq!(
+            super::spread_names(&names, |name| name == "taken.txt"),
+            [
+                "cat.png",
+                "cat (2).png",
+                "CAT (3).PNG",
+                "notes",
+                "notes (2)",
+                "taken (2).txt"
+            ]
+        );
+        assert_eq!(
+            super::image_search(3, "https://cdn.x/a b.png?ex=1&hm=2").as_deref(),
+            Some("https://tineye.com/search?url=https%3A%2F%2Fcdn.x%2Fa%20b.png%3Fex%3D1%26hm%3D2")
+        );
+        assert_eq!(super::image_search(9, "x"), None);
+    }
+
     use super::*;
 
     #[test]

@@ -1,0 +1,6 @@
+name = "Dado"
+author = "BACKCORD"
+version = "1.0"
+description = "/dado [facce] tira un dado e scrive il risultato nel canale."
+api = 1
+permissions = ["send"]

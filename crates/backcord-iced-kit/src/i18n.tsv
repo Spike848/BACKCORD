@@ -1946,6 +1946,7 @@ Turn Stream Proof on	Attiva la protezione stream
 Turn Stream Proof off	Disattiva la protezione stream
 Hidden by Stream Proof.	Nascosto dalla protezione stream.
 Remove from chat	Rimuovi dalla chat
+Remove deleted messages	Rimuovi messaggi eliminati
 Save picture	Salva immagine
 For still pictures. Moving ones always open animated.	Per le immagini ferme. Quelle animate si aprono sempre animate.
 Stop Watching	Smetti di guardare
@@ -2619,7 +2620,6 @@ Long Date/Time	Data e ora estese
 Relative Time	Tempo relativo
 Slowmode is enabled.	La modalità lenta è attiva.
 Slowmode is enabled. Members can send one message every {}.	La modalità lenta è attiva. I membri possono inviare un messaggio ogni {}.
-{} days	{} giorni
 {} weeks	{} settimane
 {}, {}, and 1 other	{}, {} e un altro
 {}, {}, and {} others	{}, {} e altri {}
@@ -6685,3 +6685,257 @@ No text color	Nessun colore del testo
 No background color	Nessun colore di sfondo
 No styling	Nessuno stile
 BACKCORD closed unexpectedly last time.	BACKCORD si è chiuso in modo imprevisto l'ultima volta.
+Invisible Characters	Caratteri invisibili
+Removes zero-width and hidden characters, which can mark who wrote a text, from what you send and edit. Emoji made of several keep theirs.	Toglie da ciò che invii e modifichi i caratteri invisibili, che possono marcare chi ha scritto un testo. Le emoji composte restano intere.
+PROTECTIONS	PROTEZIONI
+Suspicious Files	File sospetti
+Marks in red the attachments that are programs, are named to look like another file, or hide characters in their name. Only names are checked, never what's inside.	Segna in rosso gli allegati che sono programmi, hanno un nome che li fa sembrare altri file o nascondono caratteri nel nome. Controlla solo il nome, mai il contenuto.
+A program: it runs when opened.	Un programma: si avvia quando lo apri.
+A program named to look like another file.	Un programma con un nome che lo fa sembrare un altro file.
+Its name hides characters that change how it reads.	Il nome nasconde caratteri che cambiano come si legge.
+Scam Links	Link truffa
+Warns under a message when its links go to a site the Discord AntiScam list names as a scam. The list is downloaded from GitHub and read again twice a day.	Avvisa sotto un messaggio quando i suoi link portano a un sito che la lista Discord AntiScam indica come truffa. La lista viene scaricata da GitHub e aggiornata due volte al giorno.
+Known scam link: {}. Don't open it or sign in there.	Link truffa noto: {}. Non aprirlo e non accedere lì.
+Encrypted Messages	Messaggi cifrati
+Adds Encryption Password to the menus of chats and DMs. With the same password, people using BACKCORD read each other's messages, which Discord only sees encrypted (AES-256-GCM).	Aggiunge Password di cifratura ai menu di chat e DM. Con la stessa password, chi usa BACKCORD legge i messaggi degli altri, che Discord vede solo cifrati (AES-256-GCM).
+Encryption Password…	Password di cifratura…
+Encryption Password	Password di cifratura
+Everyone who should read this chat sets the same password in BACKCORD. Discord only sees the encrypted text; without the password nobody can read it, not even you.	Chi deve leggere questa chat imposta la stessa password in BACKCORD. Discord vede solo il testo cifrato; senza la password nessuno può leggerlo, nemmeno tu.
+At least 8 characters	Almeno 8 caratteri
+Use at least 8 characters.	Usa almeno 8 caratteri.
+Encrypt the messages I send here	Cifra i messaggi che invio qui
+Off, BACKCORD only reads the encrypted messages others send.	Se è spento, BACKCORD legge solo i messaggi cifrati inviati dagli altri.
+Encrypted messages don't ping anyone, and Discord's search can't find them.	I messaggi cifrati non menzionano nessuno e la ricerca di Discord non li trova.
+Remove Password	Rimuovi password
+Encrypted message. Set this chat's password to read it.	Messaggio cifrato. Imposta la password di questa chat per leggerlo.
+encrypted	cifrato
+App Lock	Blocco app
+BACKCORD asks for a password when it starts and after a while without use. Locked, notifications only say a message came.	BACKCORD chiede una password all'avvio e dopo un po' che non lo usi. Da bloccato, le notifiche dicono solo che è arrivato un messaggio.
+CHANGE PASSWORD	CAMBIA PASSWORD
+Set Password	Imposta password
+Set a password: until then BACKCORD doesn't lock.	Imposta una password: finché non c'è, BACKCORD non si blocca.
+Kept only as a salted hash. If you forget it, remove app_lock_password_hash from layout.json to take the lock away.	Viene salvata solo come hash con sale. Se la dimentichi, togli app_lock_password_hash da layout.json per rimuovere il blocco.
+LOCK AFTER	BLOCCA DOPO
+Lock Now	Blocca ora
+BACKCORD is locked	BACKCORD è bloccato
+Write your App Lock password to open it.	Scrivi la password del Blocco app per aprirlo.
+Wrong password.	Password errata.
+Private Bookmarks	Segnalibri privati
+Bookmark Message keeps the message on this computer only, encrypted, so Discord doesn't know what you saved. Reminders still go through Discord.	Aggiungi segnalibro salva il messaggio solo su questo computer, cifrato, così Discord non sa cosa hai salvato. I promemoria passano comunque da Discord.
+Bookmark Privately	Salva in privato
+OpSec Autocorrect	Correzione OpSec
+What you send is written the same tidy way: missing accents and apostrophes, common typos, repeated punctuation, extra spaces and sentence capitals are fixed, so your writing habits say less about you. Links, mentions, emoji and code stay as they are.	Quello che invii viene scritto sempre nello stesso modo ordinato: accenti e apostrofi mancanti, refusi comuni, punteggiatura ripetuta, spazi in più e maiuscole a inizio frase vengono corretti, così le tue abitudini di scrittura dicono meno di te. Link, menzioni, emoji e codice restano come sono.
+Encrypted Archives	Archivi cifrati
+Modify Attachment, from a waiting file's pencil, can pack the file in a ZIP encrypted with AES-256 and a password of yours. Discord and anyone without the password see only the archive.	Modifica allegato, dalla matita di un file in attesa, può mettere il file in uno ZIP cifrato con AES-256 e una tua password. Discord e chi non ha la password vedono solo l'archivio.
+ENCRYPTED ZIP	ZIP CIFRATO
+Password, at least 8 characters	Password, almeno 8 caratteri
+Encrypt as ZIP	Cifra in ZIP
+The file goes as a ZIP encrypted with AES-256, which 7-Zip and WinRAR open with the password. Give the password another way, not in the same chat.	Il file parte come ZIP cifrato con AES-256, che 7-Zip e WinRAR aprono con la password. Comunica la password in un altro modo, non nella stessa chat.
+An Anon.li upload is already going.	Un caricamento su Anon.li è già in corso.
+Upload with Anon.li Drop	Carica con Anon.li Drop
+Uploading {} to Anon.li…	Caricamento di {} su Anon.li…
+{} is on Anon.li; its link is in your message.	{} è su Anon.li; il link è nel tuo messaggio.
+{} didn't upload to Anon.li: {}	{} non è stato caricato su Anon.li: {}
+FILES	FILE
+Image Metadata	Metadati delle immagini
+Before an image is sent, the camera, place (GPS), date and program it was made with are taken out of it. The picture itself isn't touched, and photos keep their rotation.	Prima di inviare un'immagine ne vengono tolti fotocamera, luogo (GPS), data e programma con cui è stata fatta. L'immagine resta identica e le foto mantengono la rotazione.
+Anonymous File Names	Nomi file anonimi
+Files you send go with a random name, keeping their extension, so the name says nothing about you or your computer.	I file che invii partono con un nome casuale, con la stessa estensione, così il nome non dice nulla di te o del tuo computer.
+Anon.li Drop	Anon.li Drop
+The + in the composer offers Upload with Anon.li Drop: the file is encrypted on this computer and its link, with the key after #, goes in your message. Anon.li can't read it. Up to 250 GB.	Il + nel compositore offre Carica con Anon.li Drop: il file viene cifrato su questo computer e il suo link, con la chiave dopo #, va nel tuo messaggio. Anon.li non può leggerlo. Fino a 250 GB.
+ANON.LI API KEY	CHIAVE API DI ANON.LI
+An Anon.li API key starts with ak_.	Una chiave API di Anon.li inizia con ak_.
+Make one on anon.li, in Dashboard › Settings › Developer Access. It's kept in layout.json, and Settings Backup leaves it out.	Creala su anon.li, in Dashboard › Settings › Developer Access. Resta in layout.json e il backup delle impostazioni la esclude.
+DROPS LAST	I DROP DURANO
+LOCK	BLOCCO
+Screen Share Alert	Avviso condivisione schermo
+A notification tells you when someone in your call starts sharing their screen.	Una notifica ti avvisa quando qualcuno nella tua chiamata inizia a condividere lo schermo.
+{} started sharing their screen.	{} ha iniziato a condividere lo schermo.
+Silent Calls	Chiamate silenziose
+Starting a call in a DM or a group doesn't ring anyone: they see the call and join when they like.	Avviare una chiamata in un DM o in un gruppo non fa squillare nessuno: vedono la chiamata ed entrano quando vogliono.
+Microphone Bitrate	Bitrate del microfono
+Sends your microphone at the bit rate you choose, from 32 to 510 kbit/s. Studio mode goes before it.	Invia il microfono al bitrate che scegli, da 32 a 510 kbit/s. La modalità Studio ha la precedenza.
+Stream Bitrate	Bitrate della diretta
+Lets your screen share use up to the bit rate you choose, from 2 to 20 Mbit/s. Your connection still sets the limit.	La condivisione dello schermo può usare fino al bitrate che scegli, da 2 a 20 Mbit/s. Il limite resta la tua connessione.
+Custom Stream Preview	Anteprima diretta personalizzata
+The preview others see of your stream is a picture you choose, not your screen.	L'anteprima che gli altri vedono della tua diretta è un'immagine scelta da te, non il tuo schermo.
+SoundPad	SoundPad
+Plays sound files of yours into the call through your microphone, from this feature's settings.	Riproduce tuoi file audio nella chiamata attraverso il microfono, dalle impostazioni di questa funzione.
+BIT RATE	BITRATE
+BACKCORD's own is 128 kbit/s. More sounds better on a good connection; Discord's servers may lower it.	Quello di BACKCORD è 128 kbit/s. Di più suona meglio con una buona connessione; i server di Discord possono ridurlo.
+MOST BIT RATE	BITRATE MASSIMO
+Discord's client uses 3.5 Mbit/s up to 720p and 9 Mbit/s above. It takes effect from the next stream.	Il client di Discord usa 3,5 Mbit/s fino a 720p e 9 Mbit/s sopra. Vale dalla prossima diretta.
+PICTURE	IMMAGINE
+None chosen	Nessuna scelta
+Choose a Picture	Scegli un'immagine
+PNG, JPEG, GIF or WebP, shown at up to 1280 by 720. It doesn't show while your stream previews are hidden.	PNG, JPEG, GIF o WebP, mostrata fino a 1280 per 720. Non compare mentre le anteprime delle tue dirette sono nascoste.
+Play sends one into your call, mixed with your microphone, and plays it here too. Nothing goes while you're muted.	Riproduci lo manda nella chiamata, insieme al microfono, e lo fa sentire anche qui. Mentre sei mutato non parte niente.
+Add Sounds	Aggiungi suoni
+MP3, Ogg or WAV, up to two minutes each.	MP3, Ogg o WAV, fino a due minuti ciascuno.
+Prefer the power-saving GPU	Preferisci la GPU a risparmio energetico
+On a computer with two graphics cards, BACKCORD draws on the integrated one, which uses less power, from its next start. Off, it takes the fastest.	Su un computer con due schede grafiche, BACKCORD disegna con quella integrata, che consuma meno, dal prossimo avvio. Disattivata, usa la più veloce.
+Reduce motion	Riduci animazioni
+Popups, Settings, panels and scrolling show at once, with no animation. It goes before Phoenix animations.	Popup, Impostazioni, pannelli e scorrimento compaiono subito, senza animazioni. Ha la precedenza sulle animazioni Phoenix.
+Detailed logs	Log dettagliati
+BACKCORD's log file also keeps its debug lines, which help find a problem. Other libraries' stay out, as they can hold tokens or messages.	Il file di log di BACKCORD tiene anche le righe di debug, utili per trovare un problema. Quelle di altre librerie restano fuori, perché possono contenere token o messaggi.
+Trim memory when away	Libera memoria quando sei assente
+After five minutes nobody uses BACKCORD, it hands the memory it isn't using back to the system. Coming back may take a moment longer.	Dopo cinque minuti che nessuno usa BACKCORD, restituisce al sistema la memoria che non sta usando. Al ritorno potrebbe metterci un attimo in più.
+Use BACKCORD's Icon	Usa l'icona di BACKCORD
+The window, the taskbar and the tray show {} from BACKCORD's next start.	La finestra, la barra delle applicazioni e il tray mostrano {} dal prossimo avvio di BACKCORD.
+Show a picture of yours in place of BACKCORD's logo on the window, the taskbar and the tray, from BACKCORD's next start.	Mostra una tua immagine al posto del logo di BACKCORD sulla finestra, sulla barra delle applicazioni e nel tray, dal prossimo avvio di BACKCORD.
+APP ICON	ICONA DELL'APP
+BACKCORD couldn't read that picture.	BACKCORD non è riuscito a leggere quell'immagine.
+BACKCORD couldn't use that picture.	BACKCORD non è riuscito a usare quell'immagine.
+The picture is empty.	L'immagine è vuota.
+Clean Delete	Cancellazione pulita
+Before one of your messages is deleted, it's edited to a dot, so other clients that log deleted messages keep the dot rather than what you wrote. Discord's own records are unchanged.	Prima che un tuo messaggio venga cancellato, viene modificato in un punto: così gli altri client che registrano i messaggi cancellati conservano il punto invece di quello che avevi scritto. I registri di Discord restano invariati.
+Status Cycler	Ciclo stati
+Your custom status changes to the next of the statuses you list, every few minutes, round and round.	Il tuo stato personalizzato passa al successivo tra quelli che elenchi, ogni pochi minuti, a rotazione.
+STATUSES	STATI
+A status to add	Uno stato da aggiungere
+2 minutes	2 minuti
+CHANGES EVERY	CAMBIA OGNI
+Up to 20 statuses. The status goes through Discord, so everyone sees it change; a minute is the shortest wait, as faster looks like a selfbot.	Fino a 20 stati. Lo stato passa da Discord, quindi tutti lo vedono cambiare; l'attesa minima è un minuto, perché più veloce sembrerebbe un selfbot.
+Typing Friends	Amici che scrivono
+The Friends list shows who's typing to you in your DM, in place of their status.	La lista amici mostra chi ti sta scrivendo in DM, al posto del suo stato.
+Typing to you…	Ti sta scrivendo…
+Send Queue	Coda di invio
+Queued. Discord asked to wait; it goes by itself in {}.	In coda. Discord ha chiesto di aspettare; parte da solo tra {}.
+{} queued	{} in coda
+Discord asked BACKCORD to slow down. Queued messages go by themselves, in order.	Discord ha chiesto a BACKCORD di rallentare. I messaggi in coda partono da soli, in ordine.
+When Discord asks to slow down, a message waits as long as Discord asks and goes again by itself, in order, instead of failing. During a slowmode, Enter queues the message and it goes when the slowmode ends. The message box shows how many are waiting; each can be cancelled under it.	Quando Discord chiede di rallentare, il messaggio aspetta quanto chiede Discord e riparte da solo, in ordine, invece di fallire. Durante la modalità lenta, Invio mette il messaggio in coda e parte alla fine della modalità lenta. La casella dei messaggi mostra quanti sono in attesa; ognuno si può annullare sotto il messaggio.
+Enter queues it · {}	Invio lo mette in coda · {}
+With Send Queue, a message sent now waits and goes by itself when the slowmode ends.	Con la coda di invio, un messaggio inviato ora aspetta e parte da solo alla fine della modalità lenta.
+Plugins	Plug-in
+Search plugins	Cerca plug-in
+No plugins found.	Nessun plug-in trovato.
+What it does	Cosa fa
+PLUGINS	PLUG-IN
+Original Images	Immagini originali
+The image viewer shows pictures as they were sent, at full quality, instead of the smaller copy Discord makes. Large pictures take longer to open.	Il visualizzatore mostra le immagini come sono state inviate, a piena qualità, invece della copia ridotta che fa Discord. Le immagini grandi ci mettono di più ad aprirsi.
+Reverse Image Search	Ricerca inversa immagini
+A picture's menu gets Search Image, which looks it up with Google Lens, Bing, Yandex or TinEye in your browser.	Il menu di un'immagine ha Cerca immagine, che la cerca con Google Lens, Bing, Yandex o TinEye nel browser.
+Search Image	Cerca immagine
+Save All Attachments	Salva tutti gli allegati
+A message with several files gets Save All Attachments in its menu: pick a folder and they're all saved there, each with its own name.	Un messaggio con più file ha Salva tutti gli allegati nel menu: scegli una cartella e vengono salvati tutti lì, ognuno col suo nome.
+Save all attachments in	Salva tutti gli allegati in
+ZIP Preview	Anteprima ZIP
+A ZIP's card gets the arrow text files have: it lists the files inside with their sizes, without unpacking anything. Up to 64 MB.	La scheda di uno ZIP ha la freccia dei file di testo: elenca i file contenuti con le dimensioni, senza estrarre nulla. Fino a 64 MB.
+Auto ZIP	ZIP automatico
+Files of the types you list are sent packed in a ZIP, as name.zip. Discord can't block or scan what's inside, and people open it with any archive manager.	I file dei tipi che elenchi vengono inviati dentro uno ZIP, come nome.zip. Discord non può bloccarne o analizzarne il contenuto, e si aprono con qualsiasi programma per archivi.
+FILE TYPES	TIPI DI FILE
+Extensions separated by commas.	Estensioni separate da virgole.
+Split Large Files	Dividi file grandi
+A file larger than the channel takes is cut in parts that fit (name.001, name.002…), up to 10, sent in one message. 7-Zip opens the first part and joins them; on Windows, copy /b also does.	Un file più grande di quanto accetta il canale viene diviso in parti che ci stanno (nome.001, nome.002…), fino a 10, inviate in un messaggio. 7-Zip apre la prima parte e le riunisce; su Windows lo fa anche copy /b.
+Splitting the large files…	Divisione dei file grandi…
+External Upload	Caricamento esterno
+The + in the composer offers Upload to the host you choose: the file goes there and its link goes in your message. Catbox keeps files up to 200 MB; Litterbox takes up to 1 GB and deletes them after the time chosen. No account needed; anyone with the link can download it.	Il + nel composer offre Carica sul servizio scelto: il file va lì e il link finisce nel messaggio. Catbox tiene i file fino a 200 MB; Litterbox accetta fino a 1 GB e li cancella dopo il tempo scelto. Non serve un account; chiunque abbia il link può scaricarlo.
+HOST	SERVIZIO
+An upload is already going.	Un caricamento è già in corso.
+PDF Preview	Anteprima PDF
+A PDF's card gets the arrow text files have: it shows the first three pages, drawn on this computer. Up to 32 MB; encrypted PDFs aren't shown.	La scheda di un PDF ha la freccia dei file di testo: mostra le prime tre pagine, disegnate su questo computer. Fino a 32 MB; i PDF cifrati non vengono mostrati.
+BACKCORD can't draw this PDF. Save it to open it elsewhere.	BACKCORD non riesce a disegnare questo PDF. Salvalo per aprirlo altrove.
+Link Check	Controllo link
+A message with links gets Check Links in its menu: each link is followed redirect by redirect without opening it, showing where it really ends, whether it's encrypted with a valid certificate, lookalike domains, and whether the AntiScam list names it.	Un messaggio con link ha Controlla link nel menu: ogni link viene seguito redirect per redirect senza aprirlo, mostrando dove arriva davvero, se è cifrato con un certificato valido, i domini sosia e se la lista AntiScam lo segnala.
+Check Links	Controlla link
+Checking…	Controllo in corso…
+Nothing suspicious found.	Niente di sospetto.
+The links are followed without opening them; the sites see the check (through Security's proxy, if you set one).	I link vengono seguiti senza aprirli; i siti vedono il controllo (attraverso il proxy di Sicurezza, se ne hai impostato uno).
+Not encrypted (http).	Non cifrato (http).
+Goes to a bare IP address, not a domain.	Porta a un indirizzo IP, non a un dominio.
+The domain uses lookalike characters (punycode).	Il dominio usa caratteri sosia (punycode).
+The address hides a name before @, a common trick.	L'indirizzo nasconde un nome prima di @, un trucco comune.
+It goes through several redirects.	Passa per diversi redirect.
+This isn't a link that can be checked.	Questo link non si può controllare.
+BACKCORD couldn't start the check.	BACKCORD non è riuscito ad avviare il controllo.
+Its certificate isn't valid: the site may not be who it says.	Il certificato non è valido: il sito potrebbe non essere chi dice.
+The site didn't answer in time.	Il sito non ha risposto in tempo.
+The site couldn't be reached.	Il sito non è raggiungibile.
+It redirects nowhere.	Il redirect non porta da nessuna parte.
+Too many redirects.	Troppi redirect.
+Picture in Picture	Picture in Picture
+A video playing in a message gets a button in its controls that moves it to a small window floating above other apps, which keeps playing while BACKCORD is minimized. Click it to pause; Return to BACKCORD puts it back.	Un video in riproduzione in un messaggio ha un pulsante nei controlli che lo sposta in una finestrella sopra le altre app, che continua a suonare anche con BACKCORD ridotto a icona. Clic per mettere in pausa; Torna a BACKCORD lo rimette al suo posto.
+Paused	In pausa
+Move Earlier	Sposta prima
+Move Later	Sposta dopo
+Reorder Attachments	Riordina allegati
+Arrows on the files waiting to be sent move them earlier or later, so they go in the order you want.	Le frecce sui file in attesa di invio li spostano prima o dopo, così partono nell'ordine che vuoi.
+Message Preview	Anteprima messaggio
+Above the composer, what you're writing shows as it'll look sent: bold, italics, code, quotes, headings, lists and spoilers already formatted.	Sopra la casella di scrittura vedi il messaggio come apparirà una volta inviato: grassetto, corsivo, codice, citazioni, titoli, elenchi e spoiler già formattati.
+Voice Narrator	Narratore vocale
+Windows' voice says aloud who joins and who leaves the voice channel you're in.	La voce di Windows annuncia ad alta voce chi entra e chi esce dal canale vocale in cui sei.
+Voice Stats	Statistiche vocali
+Counts how long you spend in voice, by channel and by day, only on this PC. Its panel shows today, the last 7 days, the total and your top channels.	Conta quanto tempo passi in vocale, per canale e per giorno, solo su questo PC. Il pannello mostra oggi, gli ultimi 7 giorni, il totale e i canali più usati.
+TIME IN VOICE	TEMPO IN VOCALE
+TOP CHANNELS	CANALI PIÙ USATI
+Last 7 days	Ultimi 7 giorni
+Total	Totale
+Counted while the plug-in is on, kept only on this PC in voice-stats.json.	Conteggiato mentre il plug-in è attivo, salvato solo su questo PC in voice-stats.json.
+year	anno
+years	anni
+month	mese
+months	mesi
+day	giorno
+days	giorni
+Local Decoration	Decorazione locale
+Wear any avatar decoration from the Shop for free, seen only by you in BACKCORD: open a decoration in the Shop and choose Wear Locally. Others still see your real one.	Indossa gratis qualsiasi decorazione avatar del Negozio, visibile solo a te in BACKCORD: apri una decorazione nel Negozio e scegli Indossa solo per me. Gli altri continuano a vedere quella vera.
+Wear Locally	Indossa solo per me
+Remove Local Decoration	Togli decorazione locale
+Role Colors Everywhere	Colori dei ruoli ovunque
+Mentions of people in messages take the colour of their highest role, as their names do. Applies to messages shown from now on.	Le menzioni delle persone nei messaggi prendono il colore del loro ruolo più alto, come i loro nomi. Vale per i messaggi mostrati da ora in poi.
+PORTABLE MODE	MODALITÀ PORTATILE
+Make Portable	Rendi portatile
+BACKCORD is portable: its data is in the BACKCORD-data folder beside the program, so it runs from a USB stick. Delete that folder to go back to AppData.	BACKCORD è portatile: i dati sono nella cartella BACKCORD-data accanto al programma, così funziona da chiavetta USB. Elimina quella cartella per tornare ad AppData.
+BACKCORD becomes portable from its next start.	BACKCORD diventa portatile dal prossimo avvio.
+Keep BACKCORD's data in a BACKCORD-data folder beside the program instead of AppData, to carry it on a USB stick. Your settings are copied there and work from the next start; logins stay in Windows' credential store, so on another PC you sign in again.	Tieni i dati di BACKCORD in una cartella BACKCORD-data accanto al programma invece che in AppData, per portarlo su una chiavetta USB. Le impostazioni vengono copiate lì e valgono dal prossimo avvio; gli accessi restano nell'archivio credenziali di Windows, quindi su un altro PC dovrai accedere di nuovo.
+Open in Another Window	Apri in un'altra finestra
+Account Windows	Account in più finestre
+Switch Accounts shows a + beside each saved account that opens it in a window of its own, beside this one, each with its own account at the same time.	In Cambia account compare un + accanto a ogni account salvato: lo apre in una finestra separata, così usi più account contemporaneamente.
+Quote as Image	Citazione come immagine
+A message's menu offers Quote as Image: a picture of it, with the avatar, the name and the text, ready to send in the composer.	Il menu di un messaggio offre Citazione come immagine: un'immagine con avatar, nome e testo, pronta da inviare nella casella di scrittura.
+Timed Messages	Messaggi a tempo
+A clock beside the composer: while it's lit, each message you send is deleted after the time you choose, even with BACKCORD closed meanwhile (it goes when it next connects).	Un orologio accanto alla casella di scrittura: quando è acceso, ogni messaggio che invii si cancella dopo il tempo scelto, anche se nel frattempo chiudi BACKCORD (viene cancellato alla riconnessione).
+While the clock beside the composer is lit, each message you send is deleted after this time.	Mentre l'orologio accanto alla casella di scrittura è acceso, ogni messaggio che invii si cancella dopo questo tempo.
+5 seconds	5 secondi
+10 seconds	10 secondi
+Stop timing messages	Smetti di cancellare i messaggi
+Time messages: they delete themselves	Messaggi a tempo: si cancellano da soli
+Reveal Links	Mostra link nascosti
+A masked link, whose text hides its address, shows the site it really goes to beside it, so a link that says one site and opens another shows.	Accanto a un link mascherato, il cui testo nasconde l'indirizzo, compare il sito a cui porta davvero: così vedi subito un link che dice un sito e ne apre un altro.
+Long Messages as Files	Messaggi lunghi come file
+A message you type past Discord's limit goes as message.txt instead of being refused, as a long paste already does.	Un messaggio scritto oltre il limite di Discord parte come message.txt invece di essere rifiutato, come già succede quando incolli un testo lungo.
+Stream Peek	Sbircia stream
+Hovering someone streaming in a voice channel's list shows their stream's preview, without joining the call.	Passando sopra il LIVE di chi trasmette nell'elenco di un canale vocale vedi l'anteprima dello stream, senza entrare in chiamata.
+Loading the stream's preview…	Caricamento anteprima stream…
+Credits	Crediti
+Voice Narrator speaks with Loquendo TTS and its voice Roberto, © Loquendo S.p.A. (now Nuance), included in BACKCORD under license.	Il Narratore vocale parla con Loquendo TTS e la voce Roberto, © Loquendo S.p.A. (oggi Nuance), inclusi in BACKCORD su licenza.
+A voice says aloud who joins and who leaves the voice channel you're in: Loquendo's Roberto, built into BACKCORD (Windows asks once to set it up), else Windows' own.	Una voce dice ad alta voce chi entra e chi esce dal canale vocale in cui sei: Roberto di Loquendo, incluso in BACKCORD (Windows chiede una volta il permesso per attivarlo), altrimenti quella di Windows.
+Custom Plugins	Plug-in personali
+Plugins you write or are given, in Luau: a folder with its plugin.toml and main.lua, or a ZIP of it. They start off: turn on only those you trust, after reading what they ask for.	Plug-in scritti da te o da altri, in Luau: una cartella con plugin.toml e main.lua, o uno ZIP della cartella. Partono spenti: accendi solo quelli di cui ti fidi, dopo aver letto cosa chiedono.
+Load Plugin…	Carica plug-in…
+Load Plugin	Carica plug-in
+Open Plugins Folder	Apri cartella plug-in
+Look Again	Guarda di nuovo
+Loaded {}: turn it on below.	Caricato {}: accendilo qui sotto.
+No custom plugins yet. Open Plugins Folder shows where they go.	Ancora nessun plug-in personale. Apri cartella plug-in mostra dove vanno.
+running	attivo
+Reload	Ricarica
+Plugin Console	Console dei plug-in
+Nothing yet: what plugins print, and their errors, show here.	Ancora niente: qui compaiono i messaggi dei plug-in e i loro errori.
+What custom plugins print, and their errors, newest last.	Messaggi ed errori dei plug-in personali, i più recenti in fondo.
+Read messages and activity	Leggere messaggi e attività
+Send messages and reactions	Inviare messaggi e reazioni
+See every Discord event	Vedere ogni evento di Discord
+Full access: files, programs and the internet	Accesso completo: file, programmi e internet
+ACTIVITIES	ATTIVITÀ
+Discord didn't start the Activity. Try again.	Discord non ha avviato l'attività. Riprova.
+The Activity's window couldn't open.	Non è stato possibile aprire la finestra dell'attività.
+Starting {}…	Avvio di {}…
+Loading Activities…	Caricamento attività…
+Discord's Activities couldn't be listed.	Impossibile caricare le attività di Discord.
+No Activities are offered here.	Nessuna attività disponibile qui.
+Going on — choose to join	In corso — scegli per unirti
+18+	18+
+Not connected to Discord yet.	Non ancora connesso a Discord.
+Search Activities	Cerca attività
+No Activities match "{}"	Nessuna attività corrisponde a "{}"

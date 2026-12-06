@@ -1301,6 +1301,7 @@ impl<'a> Page<'a> {
                 self.flaming_switch(),
                 self.neon_icons_switch(),
                 self.avatar_neon_switch(),
+                self.reduce_motion_switch(),
             ],
             None,
         )
@@ -2096,6 +2097,20 @@ impl<'a> Page<'a> {
             ))),
         )
         .description(backcord_iced_kit::i18n::tr("Popups, Settings and the server list's pill move with the timings of Discord's Phoenix client. Off, BACKCORD's own. Not shown in the preview."))
+        .view(self.cx.look)
+    }
+
+    /// Glow and motion's "Reduce motion": every animation shows at once.
+    fn reduce_motion_switch(self) -> Element<'a, Message> {
+        let on = self.cx.layout.prefs.reduce_motion == Some(true);
+        switch(
+            backcord_iced_kit::i18n::tr("Reduce motion"),
+            on,
+            Some(Message::Settings(SettingsEvent::Pref(
+                super::pages::Pref::ReduceMotion(!on),
+            ))),
+        )
+        .description(backcord_iced_kit::i18n::tr("Popups, Settings, panels and scrolling show at once, with no animation. It goes before Phoenix animations."))
         .view(self.cx.look)
     }
 

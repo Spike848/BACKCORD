@@ -386,6 +386,76 @@ pub fn keep_drafts(drafts: &std::collections::HashMap<String, String>) {
     }
 }
 
+/// A message bookmarked on this computer only, with Private Bookmarks: what
+/// the inbox shows of it, kept even once it's gone from Discord.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct PrivateBookmark {
+    pub room: String,
+    pub item: String,
+    pub saved_at: u64,
+    pub id: String,
+    pub author: String,
+    pub author_id: String,
+    pub avatar: Option<String>,
+    pub at: u64,
+    pub text: String,
+    pub files: usize,
+}
+
+fn private_bookmarks_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-private-bookmarks.json"))
+}
+
+/// Private Bookmarks' messages for this login, as
+/// [`keep_private_bookmarks`] kept them.
+pub fn private_bookmarks() -> Vec<PrivateBookmark> {
+    private_bookmarks_file()
+        .and_then(|file| read_sealed(&file, "the private bookmarks"))
+        .unwrap_or_default()
+}
+
+/// Keeps Private Bookmarks' messages for this login, encrypted; none
+/// deletes the file.
+pub fn keep_private_bookmarks(bookmarks: &[PrivateBookmark]) {
+    let Some(file) = private_bookmarks_file() else {
+        return;
+    };
+    if bookmarks.is_empty() {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    if let Err(error) = write_sealed(&file, &bookmarks) {
+        tracing::warn!(%error, "could not keep the private bookmarks");
+    }
+}
+
+fn secret_chats_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-secret-chats.json"))
+}
+
+/// Encrypted Messages' passwords, by channel id, for this login, as
+/// [`keep_secret_chats`] kept them.
+pub fn secret_chats() -> std::collections::HashMap<String, crate::secret::Chat> {
+    secret_chats_file()
+        .and_then(|file| read_sealed(&file, "the encrypted chats"))
+        .unwrap_or_default()
+}
+
+/// Keeps Encrypted Messages' passwords for this login, encrypted; none
+/// deletes the file.
+pub fn keep_secret_chats(chats: &std::collections::HashMap<String, crate::secret::Chat>) {
+    let Some(file) = secret_chats_file() else {
+        return;
+    };
+    if chats.is_empty() {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    if let Err(error) = write_sealed(&file, chats) {
+        tracing::warn!(%error, "could not keep the encrypted chats");
+    }
+}
+
 fn message_log_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-message-log.json"))
 }

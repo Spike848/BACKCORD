@@ -986,7 +986,21 @@ fn friend_row<'a>(
         .font(BOLD)
         .color(theme.text);
     let status = Status::of(friend.activity.as_deref());
+    // Typing Friends: one typing in your DM says so in place of the status.
+    let typing = backcord_core::extras::typing_friends()
+        && ctx
+            .state
+            .rooms
+            .iter()
+            .find(|room| room.direct && room.person.as_deref() == Some(friend.id.as_str()))
+            .and_then(|room| ctx.state.typing.get(&room.id))
+            .is_some_and(|names| !names.is_empty());
     let sub: Element<'a, Message> = match (spot, status.is_empty()) {
+        _ if typing => text(backcord_iced_kit::i18n::tr("Typing to you…"))
+            .size(14)
+            .font(BOLD)
+            .color(theme.text)
+            .into(),
         (Some(spot), true) => ctx.voice_spot(spot, 13.0, false),
         (spot, false) => {
             let mut line = row![].spacing(4).align_y(Alignment::Center);

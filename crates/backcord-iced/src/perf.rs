@@ -59,6 +59,8 @@ struct Stats {
 }
 
 thread_local! {
+    /// The last summary, as DevTools' Performance section shows it.
+    static LAST: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
     static STATS: RefCell<Stats> = RefCell::new(Stats {
         since: Instant::now(),
         view: Phase::default(),
@@ -78,6 +80,21 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
             return;
         }
         let seconds = elapsed.as_secs_f64();
+        let late = NOT_READY.swap(0, Ordering::Relaxed);
+        LAST.with(|last| {
+            *last.borrow_mut() = vec![
+                (
+                    "Redraws a second:",
+                    format!("{:.0}", f64::from(stats.draw.count) / seconds),
+                ),
+                ("Building the view:", stats.view.said()),
+                ("Layout:", stats.layout.said()),
+                ("Updates:", stats.update.said()),
+                ("Drawing:", stats.draw.said()),
+                ("Pictures fitted:", stats.fit.said()),
+                ("Frames late:", late.to_string()),
+            ];
+        });
         tracing::debug!(
             "perf: {:.0} redraws/s | view {} | layout {} | update {} | draw {} | fits in view {} | frames late {}",
             f64::from(stats.draw.count) / seconds,
@@ -86,7 +103,7 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
             stats.update.said(),
             stats.draw.said(),
             stats.fit.said(),
-            NOT_READY.swap(0, Ordering::Relaxed),
+            late,
         );
         *stats = Stats {
             since: Instant::now(),
@@ -97,6 +114,12 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
             fit: Phase::default(),
         };
     });
+}
+
+/// The last two seconds' measurements the window took while it worked, for
+/// DevTools' Performance section: empty until it has worked that long.
+pub fn last() -> Vec<(&'static str, String)> {
+    LAST.with(|last| last.borrow().clone())
 }
 
 /// A picture was copied to another size while the view was built, taking

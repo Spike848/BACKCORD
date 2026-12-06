@@ -135,6 +135,44 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
             .unwrap_or(choices.len());
         choices.insert(at_end, MenuChoice::ExportChat);
     }
+    // Message Logger: a channel, DM or group on screen takes the deleted
+    // messages it kept out of its chat, after Export Chat; greyed while
+    // there are none.
+    if !header
+        && backcord_core::extras::message_logger()
+        && core.state.shows_room(id)
+        && core.state.may_export_chat(id)
+    {
+        let at_end = choices
+            .iter()
+            .position(|choice| {
+                matches!(
+                    choice,
+                    MenuChoice::ViewIcon
+                        | MenuChoice::ViewBanner
+                        | MenuChoice::CopyLink
+                        | MenuChoice::CopyId
+                )
+            })
+            .unwrap_or(choices.len());
+        choices.insert(at_end, MenuChoice::RemoveDeleted);
+    }
+    // Encrypted Messages: a Discord chat's password, after Export Chat.
+    if !header && backcord_core::security::encrypted_messages() && core.state.may_export_chat(id) {
+        let at_end = choices
+            .iter()
+            .position(|choice| {
+                matches!(
+                    choice,
+                    MenuChoice::ViewIcon
+                        | MenuChoice::ViewBanner
+                        | MenuChoice::CopyLink
+                        | MenuChoice::CopyId
+                )
+            })
+            .unwrap_or(choices.len());
+        choices.insert(at_end, MenuChoice::EncryptionPassword);
+    }
     // A DM out of any folder may start one, after Pin.
     if !header
         && let Some(pin) = choices
@@ -242,7 +280,8 @@ fn place_menu(
                 icon: Some(icon(choice)),
                 danger: crate::person_menu::danger(choice),
                 separated,
-                disabled: choice == MenuChoice::MarkRead && !unread,
+                disabled: (choice == MenuChoice::MarkRead && !unread)
+                    || (choice == MenuChoice::RemoveDeleted && !state.shows_deleted(id)),
                 ..MenuRow::plain(MenuAct::Place(choice), label)
             };
             match choice {
@@ -400,6 +439,10 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         MenuChoice::DeleteAll => Action::AskDeleteAll(place),
         MenuChoice::StopDeleteAll => Action::StopDeleteAll(place),
         MenuChoice::ExportChat => Action::AskExportChat(place),
+        MenuChoice::RemoveDeleted => Action::DismissDeleted(place),
+        MenuChoice::EncryptionPassword => {
+            return crate::secret_chat::update(app, crate::secret_chat::Event::Open(place));
+        }
         MenuChoice::JumpToDate => return crate::search_popout::jump_to_date(app, place),
         MenuChoice::EditServerProfile => Action::EditServerProfile(place),
         MenuChoice::ServerSettings => Action::OpenServerSettings(place),
@@ -939,6 +982,8 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::ModView
         | MenuChoice::MoveTo
         | MenuChoice::ExportChat
+        | MenuChoice::RemoveDeleted
+        | MenuChoice::EncryptionPassword
         | MenuChoice::JumpToDate => 4,
         MenuChoice::Apps => 10,
         MenuChoice::LocalMute
@@ -990,6 +1035,8 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::MarkRead => Icon::Check,
         C::DeleteAll | C::StopDeleteAll => Icon::Trash,
         C::ExportChat => Icon::Download,
+        C::RemoveDeleted => Icon::Trash,
+        C::EncryptionPassword => Icon::Lock,
         C::JumpToDate => Icon::Calendar,
         C::JoinVoice | C::Call => Icon::Phone,
         C::JoinQuietly => Icon::VolumeOff,
@@ -1097,6 +1144,8 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::DeleteAll => backcord_iced_kit::i18n::tr("Delete all"),
         MenuChoice::StopDeleteAll => backcord_iced_kit::i18n::tr("Stop deleting"),
         MenuChoice::ExportChat => backcord_iced_kit::i18n::tr("Export chat…"),
+        MenuChoice::RemoveDeleted => backcord_iced_kit::i18n::tr("Remove deleted messages"),
+        MenuChoice::EncryptionPassword => backcord_iced_kit::i18n::tr("Encryption Password…"),
         MenuChoice::JumpToDate => backcord_iced_kit::i18n::tr("Jump to Date"),
         MenuChoice::InviteToServer => backcord_iced_kit::i18n::tr("Invite to server"),
         MenuChoice::AddToGroup => backcord_iced_kit::i18n::tr("Add to group"),

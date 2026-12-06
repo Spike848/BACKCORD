@@ -390,7 +390,40 @@ pub trait Desktop: Send + Sync {
     }
     /// Lets the web view go.
     fn close_web_video(&self) {}
+    /// Whether a Discord Activity can open in a window of its own, in a web
+    /// view of the desktop's ([`Desktop::open_activity`]).
+    fn activities(&self) -> bool {
+        false
+    }
+    /// Opens an Activity's `page` in a window of its own beside `window`,
+    /// letting go of any other: whether it opened.
+    fn open_activity(&self, _window: &dyn iced::window::Window, _page: ActivityPage) -> bool {
+        false
+    }
+    /// Closes the Activity's window, if one is open.
+    fn close_activity(&self) {}
 }
+
+/// What an Activity's window opens: its page's address and its origin,
+/// where it may go (any other address opens with `open`, in the browser),
+/// its title, the script run in it before its own, the folder its web view
+/// keeps its data in, and what hears what its page posts, answering through
+/// the [`ActivityReply`] given with it.
+pub struct ActivityPage {
+    pub url: String,
+    pub origin: String,
+    pub title: String,
+    pub script: &'static str,
+    pub folder: PathBuf,
+    pub open: fn(&str),
+    pub heard: ActivityHeard,
+}
+
+/// Hears what an Activity's page posts, with what answers it.
+pub type ActivityHeard = Arc<dyn Fn(&str, ActivityReply) + Send + Sync>;
+
+/// Posts a message to an Activity's page, or closes its window (None).
+pub type ActivityReply = Arc<dyn Fn(Option<String>) + Send + Sync>;
 
 /// What a card's video's web view opens: the page holding its player
 /// (`backcord_core::web_video`), the folder the web view keeps its data in

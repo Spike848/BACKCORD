@@ -395,6 +395,57 @@ pub fn with_emoji(body: &mut Body, emoji: &[backcord_core::chat::CustomEmoji]) {
     body.jumbo = only_emoji(&body.plain().replace(EMOJI_MARK, "🙂"));
 }
 
+/// Reveal Links: after each masked link, whose text isn't its address,
+/// the site it really goes to, in the colour of a comment.
+pub fn reveal_links(body: &mut Body) {
+    for part in &mut body.parts {
+        let mut runs = Vec::with_capacity(part.runs.len());
+        let mut index = 0;
+        while index < part.runs.len() {
+            let link = part.runs[index].link.clone();
+            let mut end = index;
+            while end + 1 < part.runs.len() && part.runs[end + 1].link == link {
+                end += 1;
+            }
+            let group = &part.runs[index..=end];
+            runs.extend_from_slice(group);
+            if let Some(site) = link.as_deref().and_then(|url| masked_site(group, url)) {
+                runs.push(Run {
+                    text: format!(" ({site})"),
+                    link: None,
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    color: None,
+                    emoji: None,
+                    tint: Some(crate::highlight::Tint::Comment),
+                    ..group[end - index].clone()
+                });
+            }
+            index = end + 1;
+        }
+        part.runs = runs;
+    }
+}
+
+/// The site of `url` when the text of its runs doesn't show it: a masked
+/// link's.
+fn masked_site(runs: &[Run], url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let site = rest.split(['/', '?', '#']).next()?.to_lowercase();
+    let site = site.rsplit('@').next()?.to_owned();
+    let shown: String = runs.iter().map(|run| run.text.as_str()).collect();
+    let shown = shown.trim().to_lowercase();
+    let shown = shown
+        .strip_prefix("https://")
+        .or_else(|| shown.strip_prefix("http://"))
+        .unwrap_or(&shown);
+    let shown_site = shown.split(['/', '?', '#']).next().unwrap_or_default();
+    (!site.is_empty() && shown_site != site).then_some(site)
+}
+
 /// Each emoji in `body`'s text, out of code, links and spoilers, linked to
 /// its card: a custom one of `custom` ([`with_emoji`] put in runs of their
 /// own), and each Unicode one the client `drawn` in a run of its own. A
@@ -1255,6 +1306,26 @@ mod tests {
             .parts
             .remove(0)
             .runs
+    }
+
+    #[test]
+    fn masked_links_show_their_site() {
+        let run = |text: &str| Run {
+            text: text.to_owned(),
+            ..Run::default()
+        };
+        assert_eq!(
+            super::masked_site(&[run("Steam gift")], "https://steamcomrnunity.ru/x"),
+            Some("steamcomrnunity.ru".to_owned())
+        );
+        assert_eq!(
+            super::masked_site(&[run("https://example.com/a")], "https://example.com/a"),
+            None
+        );
+        assert_eq!(
+            super::masked_site(&[run("example.com")], "https://example.com/"),
+            None
+        );
     }
 
     #[test]

@@ -1,0 +1,6 @@
+name = "Saluti"
+author = "BACKCORD"
+version = "1.0"
+description = "Risponde con 👋 a chi scrive ciao."
+api = 1
+permissions = ["read", "send"]

@@ -222,6 +222,37 @@ fn download(path: &Path, sound: Sound) -> anyhow::Result<Vec<u8>> {
     Ok(data)
 }
 
+/// SoundPad: plays `file` into the call through the microphone at
+/// `volume`, and here on `speaker` at `here`, on a thread of its own.
+#[cfg(feature = "discord")]
+pub fn soundpad(file: PathBuf, volume: f32, here: f32, speaker: Option<&str>) {
+    let speaker: Option<Arc<str>> = speaker.map(Into::into);
+    let started = std::thread::Builder::new()
+        .name("backcord-soundpad".into())
+        .spawn(move || {
+            let samples = match std::fs::read(&file)
+                .map_err(anyhow::Error::from)
+                .and_then(|data| crate::soundboard::decode_up_to(&data, 120))
+            {
+                Ok(samples) => samples,
+                Err(error) => {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "SoundPad couldn't read a sound"
+                    );
+                    return;
+                }
+            };
+            backcord_discord::soundpad::play(&samples, volume);
+            if here > 0.0 && !silenced() {
+                let _ = play_samples(&samples, here, speaker.as_deref());
+            }
+        });
+    if let Err(error) = started {
+        tracing::warn!(%error, "could not start a SoundPad sound");
+    }
+}
+
 /// Plays interleaved stereo samples to the end, `volume` times as loud.
 #[cfg(feature = "discord")]
 fn play_samples(samples: &[i16], volume: f32, speaker: Option<&str>) -> anyhow::Result<()> {

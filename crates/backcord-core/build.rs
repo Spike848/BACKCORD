@@ -5,7 +5,25 @@
 
 use std::{env, path::PathBuf, process::Command};
 
+/// Loquendo's voice for Voice Narrator, built in when `BACKCORD_LOQUENDO`
+/// names its archive (kept outside the repository); an empty one else.
+fn loquendo() {
+    println!("cargo:rerun-if-env-changed=BACKCORD_LOQUENDO");
+    let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("loquendo.zip");
+    match env::var_os("BACKCORD_LOQUENDO")
+        .map(PathBuf::from)
+        .filter(|archive| archive.is_file())
+    {
+        Some(archive) => {
+            println!("cargo:rerun-if-changed={}", archive.display());
+            std::fs::copy(&archive, &out).expect("could not take Loquendo's archive");
+        }
+        None => std::fs::write(&out, []).expect("could not write an empty Loquendo archive"),
+    }
+}
+
 fn main() {
+    loquendo();
     for file in [
         "vp8.c",
         "h264.c",

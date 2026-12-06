@@ -494,7 +494,13 @@ impl Walk {
                 body["channel_id"] = json!(channel);
                 body["message_id"] = json!(message);
             }
-            ("user", ReportTarget::User { user, .. }) => body["reported_user_id"] = json!(user),
+            // Discord's UserProfileReportSubmission refuses a report without
+            // `user_id` ("none is not an allowed value"); docs.discord.food
+            // names only `reported_user_id`, which Discord takes as well.
+            ("user", ReportTarget::User { user, .. }) => {
+                body["user_id"] = json!(user);
+                body["reported_user_id"] = json!(user);
+            }
             _ => return Err(ReportProblem::Unsendable),
         }
         Ok(body)

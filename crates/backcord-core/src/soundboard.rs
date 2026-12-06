@@ -599,10 +599,15 @@ impl Files {
 
 /// A sound's file, MP3 or Ogg, as 48 kHz interleaved stereo.
 pub(crate) fn decode(data: &[u8]) -> Result<Vec<i16>> {
+    decode_up_to(data, LONGEST_SECONDS)
+}
+
+/// [`decode`], keeping up to `seconds` of the sound.
+pub(crate) fn decode_up_to(data: &[u8], seconds: usize) -> Result<Vec<i16>> {
     let mut file = Video::open_sound(Cursor::new(data)).context("not a sound BACKCORD can play")?;
     let (rate, channels) = file.sound.context("the file has no sound")?;
     let mut resampler = Resampler::new(rate, channels);
-    let longest = LONGEST_SECONDS * crate::audio_io::RATE as usize * 2;
+    let longest = seconds * crate::audio_io::RATE as usize * 2;
     let mut samples = Vec::new();
     while samples.len() < longest && file.decode_sound()?.is_some() {
         let sound = file.sound();

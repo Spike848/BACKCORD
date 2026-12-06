@@ -193,7 +193,44 @@ impl<'a> super::View<'a> {
                         person.id.clone(),
                     ))
                 });
-                face = face.push(controls::live_pill(theme, watch));
+                let pill = controls::live_pill(theme, watch);
+                // Stream Peek: the stream's preview over LIVE, asked for
+                // as the pointer comes.
+                if backcord_core::extras::stream_peek() && !local {
+                    let peek = mouse_area(pill).on_enter(Message::Side(Event::Peek(
+                        room.to_owned(),
+                        person.id.clone(),
+                    )));
+                    let preview: Element<'a, Message> = match self
+                        .cx
+                        .state
+                        .stream_previews
+                        .get(&person.id)
+                        .and_then(|url| self.cx.picture(url, 320, 180, true))
+                    {
+                        Some(picture) => {
+                            crate::widgets::Pic::new(picture, iced::Size::new(320.0, 180.0))
+                                .radius(6.0)
+                                .into()
+                        }
+                        None => text(backcord_iced_kit::i18n::tr("Loading the stream's preview…"))
+                            .size(12)
+                            .color(theme.muted)
+                            .into(),
+                    };
+                    face = face.push(
+                        tooltip(
+                            peek,
+                            container(preview)
+                                .padding(4)
+                                .style(controls::tip_style(theme)),
+                            tooltip::Position::Right,
+                        )
+                        .gap(8),
+                    );
+                } else {
+                    face = face.push(pill);
+                }
             }
             // Each mark as Discord's voice state says, so muted, deafened
             // and both tell apart, named in its tooltip.

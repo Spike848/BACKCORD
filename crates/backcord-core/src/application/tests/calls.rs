@@ -757,6 +757,61 @@ fn others_going_live_and_ending_sounds_but_not_as_anyone_comes_or_goes_streaming
 }
 
 #[test]
+fn screen_share_alert_tells_who_started_sharing() {
+    let mut app = connected();
+    let person = |id: &str, local: bool, streaming: bool| voice::Participant {
+        id: id.into(),
+        user: id.into(),
+        person: id.into(),
+        local,
+        muted: false,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        speaking: false,
+        connected: true,
+        problem: None,
+        streaming,
+        video: None,
+        avatar: None,
+        audience: false,
+        requested_to_speak: None,
+    };
+    let call = |people: &[(&str, bool)]| voice::State {
+        phase: Phase::Connected,
+        room: Some("lounge".into()),
+        name: "Lounge".into(),
+        participants: std::iter::once(person("me", true, false))
+            .chain(
+                people
+                    .iter()
+                    .map(|&(id, streaming)| person(id, false, streaming)),
+            )
+            .collect(),
+        ..Default::default()
+    };
+    let alerts = |effects: Vec<Effect>| -> Vec<String> {
+        effects
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Notify(alert) => Some(alert.body),
+                _ => None,
+            })
+            .collect()
+    };
+    app.apply(Event::Voice(call(&[("sam", false)])));
+    // Off, nothing tells.
+    assert!(alerts(app.apply(Event::Voice(call(&[("sam", true)])))).is_empty());
+    app.apply(Event::Voice(call(&[("sam", false)])));
+    crate::extras::test_screen_share_alert(true);
+    let told = alerts(app.apply(Event::Voice(call(&[("sam", true)]))));
+    let again = alerts(app.apply(Event::Voice(call(&[("sam", true)]))));
+    crate::extras::test_screen_share_alert(false);
+    assert_eq!(told, ["sam started sharing their screen."]);
+    assert!(again.is_empty(), "once");
+}
+
+#[test]
 fn calls_sound_as_people_come_and_go_but_not_while_reconnecting_or_ringing() {
     let mut app = connected();
     let person = |id: &str, local: bool, connected: bool| voice::Participant {

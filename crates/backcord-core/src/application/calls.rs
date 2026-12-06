@@ -37,7 +37,111 @@ pub(super) fn call_sounds(before: &voice::State, after: &voice::State) -> Vec<Ef
         }
         .or_else(|| stream_sound(before, after))
         .or_else(|| viewer_sound(before, after));
-    sound.map(Effect::Sound).into_iter().collect()
+    let mut effects: Vec<Effect> = sound.map(Effect::Sound).into_iter().collect();
+    if crate::extras::screen_share_alert() {
+        effects.extend(
+            screen_share_alerts(before, after)
+                .into_iter()
+                .map(Effect::Notify),
+        );
+    }
+    effects
+}
+
+/// Voice Narrator: who arrived in the call and who went since `before`,
+/// while this account stays in the same one.
+pub(super) fn narration(before: &voice::State, after: &voice::State) -> Vec<String> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    /// When this account last got into a call or changed room: its list
+    /// fills in over the next moments, which nobody joining is.
+    static SETTLING: Mutex<Option<Instant>> = Mutex::new(None);
+    const SETTLE: Duration = Duration::from_secs(3);
+    let mut settling = SETTLING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if before.phase != Phase::Connected
+        || after.phase != Phase::Connected
+        || before.room != after.room
+    {
+        *settling = Some(Instant::now());
+        return vec![];
+    }
+    if settling.is_some_and(|since| since.elapsed() < SETTLE) {
+        return vec![];
+    }
+    drop(settling);
+    let names = |state: &voice::State| -> Vec<(String, String)> {
+        state
+            .participants
+            .iter()
+            .filter(|person| !person.local && person.connected)
+            .map(|person| {
+                // The nickname without its symbols; the username when no
+                // letters are left of it.
+                #[cfg(feature = "discord")]
+                let username = backcord_discord::voice_names::username(&person.person);
+                #[cfg(not(feature = "discord"))]
+                let username: Option<String> = None;
+                let said = crate::narrator::readable(&person.user)
+                    .or_else(|| username.as_deref().and_then(crate::narrator::readable))
+                    .or(username)
+                    .unwrap_or_else(|| person.user.clone());
+                (person.id.clone(), said)
+            })
+            .collect()
+    };
+    let (was, now) = (names(before), names(after));
+    let joined: Vec<String> = now
+        .iter()
+        .filter(|(id, _)| !was.iter().any(|(old, _)| old == id))
+        .map(|(_, name)| name.clone())
+        .collect();
+    let left: Vec<String> = was
+        .iter()
+        .filter(|(id, _)| !now.iter().any(|(new, _)| new == id))
+        .map(|(_, name)| name.clone())
+        .collect();
+    // More than a few at once is the list loading again, not people.
+    if joined.len() + left.len() > 3 {
+        return vec![];
+    }
+    crate::narrator::sentences(&joined, &left)
+}
+
+/// Screen Share Alert: a notification for each other person in the call
+/// who started sharing their screen since `before`.
+fn screen_share_alerts(before: &voice::State, after: &voice::State) -> Vec<chat::Alert> {
+    if before.phase != Phase::Connected
+        || after.phase != Phase::Connected
+        || before.room != after.room
+    {
+        return vec![];
+    }
+    let was = |id: &str| {
+        before
+            .participants
+            .iter()
+            .any(|person| person.id == id && person.streaming)
+    };
+    after
+        .participants
+        .iter()
+        .filter(|person| !person.local && person.connected && person.streaming && !was(&person.id))
+        .map(|person| chat::Alert {
+            room: after.room.clone().unwrap_or_default(),
+            title: person.user.clone(),
+            body: format!("{} started sharing their screen.", person.user),
+            picture: None,
+            call: false,
+            mention: false,
+            relationship: false,
+            friend: None,
+            event: false,
+            notice: None,
+            english_body: true,
+        })
+        .collect()
 }
 
 /// Someone else already in the call going live, or ending their stream.

@@ -227,6 +227,13 @@ impl Application {
             self.state.edit = None;
             return vec![];
         }
+        // Encrypted Messages: an edit in a chat that sends encrypted goes
+        // encrypted too.
+        #[cfg(feature = "discord")]
+        let body = match crate::security::Sealing::of(&edit.room) {
+            Some(sealing) => sealing.seal(&body),
+            None => body,
+        };
         self.state.sending = Some(edit.room.clone());
         self.state.notice = None;
         self.state.mention_query = None;
@@ -243,6 +250,20 @@ impl Application {
     /// With Fake Nitro, an emoji this account may not use goes as a link to its
     /// picture.
     fn outgoing_body(&self, room: &str, text: &str) -> String {
+        // Invisible Characters, in Security: before anything else reads it.
+        let text = if crate::security::strip_invisible() {
+            crate::security::without_invisible(text)
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
+        let text = &*text;
+        // OpSec Autocorrect, in Security: written the same tidy way.
+        let text = if crate::security::opsec() {
+            crate::opsec::corrected(text)
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
+        let text = &*text;
         let text = if self.state.strip_tracking {
             crate::links::without_tracking(text)
         } else {
@@ -340,6 +361,37 @@ impl Application {
     /// message goes under `name` (its own when left empty; no folders),
     /// with `description` as its alt text, and as a spoiler where the room
     /// has them.
+    /// Encrypted Archives: the waiting file at `index` in `room` replaced by
+    /// a ZIP of it encrypted with AES-256, in the temporary folder.
+    pub(super) fn zip_staged_in(&mut self, room: &str, index: usize, password: &str) {
+        let Some(file) = self
+            .state
+            .staged
+            .get_mut(room)
+            .and_then(|staged| staged.get_mut(index))
+        else {
+            return;
+        };
+        if password.chars().count() < 8 {
+            return;
+        }
+        let folder = std::env::temp_dir().join("backcord-encrypted-zips");
+        match crate::security::encrypted_zip(&file.path, &file.name, password, &folder) {
+            Ok(archive) => {
+                file.size =
+                    std::fs::metadata(&archive).map_or(file.size, |metadata| metadata.len());
+                file.name = archive
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| format!("{}.zip", file.name));
+                file.path = archive;
+                file.image = false;
+                file.description.clear();
+            }
+            Err(why) => self.state.notice = Some(why),
+        }
+    }
+
     pub(super) fn modify_staged_in(
         &mut self,
         room: String,
@@ -489,9 +541,20 @@ impl Application {
             self.state.compose.remove(&id);
             return vec![];
         }
+        // Encrypted Messages: in a chat that sends encrypted, each part
+        // goes encrypted, so each holds less text.
+        #[cfg(feature = "discord")]
+        let sealing = crate::security::Sealing::of(&id);
+        #[cfg(feature = "discord")]
+        let limit = self.message_limit(&id).map(|limit| match &sealing {
+            Some(_) => crate::security::Sealing::limit(&body, limit),
+            None => limit,
+        });
+        #[cfg(not(feature = "discord"))]
+        let limit = self.message_limit(&id);
         // Discord takes 2,000 characters, 4,000 with Nitro: a longer
         // message goes in parts with Split Long Messages, else not at all.
-        let parts = match self.message_limit(&id) {
+        let parts = match limit {
             Some(limit) if body.chars().count() > limit => {
                 if !crate::extras::split_long() {
                     self.state.notice = Some(format!(
@@ -502,6 +565,11 @@ impl Application {
                 crate::split::split_message(&body, limit)
             }
             _ => vec![body],
+        };
+        #[cfg(feature = "discord")]
+        let parts = match &sealing {
+            Some(sealing) => parts.iter().map(|part| sealing.seal(part)).collect(),
+            None => parts,
         };
         self.state.sending = Some(id.clone());
         self.state.notice = None;
@@ -545,6 +613,7 @@ impl Application {
                     quiet_reply,
                     silent,
                     tts,
+                    not_before: self.send_hold,
                 },
                 reply: reply.take(),
                 files: if at == last {
@@ -590,8 +659,7 @@ impl Application {
             body: String::new(),
             options: chat::SendOptions {
                 quiet_reply: reply.as_ref().is_some_and(|(_, ping)| !ping),
-                silent: false,
-                tts: false,
+                ..Default::default()
             },
             reply: reply.map(|(item, _)| item),
             files: vec![chat::OutgoingFile {
