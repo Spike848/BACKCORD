@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="docs/images/readme-banner.jpg" width="100%" alt="BACKCORD: il client Discord senza limiti">
-</p>
-
-<p align="center">
   <img src="docs/images/meme-discord-vs-backcord.jpg" width="720" alt="Discord user contro BACKCORD user">
 </p>
 
