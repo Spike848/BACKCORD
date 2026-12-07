@@ -3,12 +3,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Spike848/BACKCORD/releases/latest"><img src="docs/images/download-button.png" width="440" alt="Scarica BACKCORD"></a>
+  <img src="docs/images/meme-discord-vs-backcord.jpg" width="720" alt="Discord user contro BACKCORD user">
 </p>
 
 <p align="center">
-  <img src="docs/images/meme-discord-vs-backcord.jpg" width="49%" alt="Discord user contro BACKCORD user">
-  <img src="docs/images/meme-backcord-salva-la-ram.jpg" width="49%" alt="BACKCORD arriva a salvare la RAM: Discord è stato fermato!">
+  <img src="docs/images/meme-backcord-salva-la-ram.jpg" width="720" alt="BACKCORD arriva a salvare la RAM: Discord è stato fermato!">
 </p>
 
 <p align="center">
@@ -22,6 +21,10 @@
   <sub><b>Backy</b>, la nostra mascotte</sub>
 </p>
 
+<p align="center">
+  <a href="https://github.com/Spike848/BACKCORD/releases/latest"><img src="docs/images/download-button.png" width="440" alt="Scarica BACKCORD"></a>
+</p>
+
 ---
 
 ## ⚡ Si apre in 0,15 secondi
@@ -32,9 +35,9 @@ Il tempo di un battito di ciglia.
 
 ## 🪶 Pesa niente: RAM, CPU e GPU
 
-Messo a confronto con Vesktop, cioè l'app web di Discord nello stesso Electron (con Vencord sopra):
+Messo a confronto con Discord:
 
-| | RAM Vesktop | **RAM BACKCORD** | CPU Vesktop | **CPU BACKCORD** |
+| | RAM Discord | **RAM BACKCORD** | CPU Discord | **CPU BACKCORD** |
 | --- | --- | --- | --- | --- |
 | A riposo | 724 MB | **30 MB (−96%)** | 0,11% | **0,015% (−86%)** |
 | Canale pieno di immagini | 706 MB | **41 MB (−94%)** | 0,17% | **0,008% (−95%)** |
@@ -46,7 +49,7 @@ Messo a confronto con Vesktop, cioè l'app web di Discord nello stesso Electron 
 - La **barra delle prestazioni** mostra CPU, RAM e GPU di BACKCORD in tempo reale nella barra del titolo:
   controlla tu stesso.
 
-<sub>Misure su Ryzen 9 9900X, 32 GB di RAM e RTX 3090. Come sono state fatte: [`docs/measurements`](docs/measurements/README.md).</sub>
+<sub>Discord misurato nella sua app web in Electron (Vesktop). Misure su Ryzen 9 9900X, 32 GB di RAM e RTX 3090. Come sono state fatte: [`docs/measurements`](docs/measurements/README.md).</sub>
 
 ## 🔥 Non regolamentato
 
