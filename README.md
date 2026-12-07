@@ -44,6 +44,7 @@ Messo a confronto con Discord:
 | Canale pieno di immagini | 706 MB | **41 MB (−94%)** | 0,17% | **0,008% (−95%)** |
 | In chiamata | 888 MB | **44 MB (−95%)** | 0,46% | **0,33% (−28%)** |
 | In diretta (1080p a 30 fps) | 1.013 MB | **113 MB (−89%)** | 2,15% | **1,1% (−48%)** |
+| Dopo ore di uso | **fino a 4.000 MB** | **113 MB al massimo (−97%)** | | |
 
 - **GPU**: nessun browser da far girare sulla scheda video. Quando vai in diretta BACKCORD
   codifica sulla GPU (NVENC) e lascia libero il processore.
