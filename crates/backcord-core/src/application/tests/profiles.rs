@@ -1124,7 +1124,7 @@ fn badge_spoofer_dresses_only_this_accounts_profile_and_tells_discord_nothing() 
 
     let settings = BadgeSpoofer {
         on: true,
-        nitro: 3,
+        nitro: 1 << 2,
         ..BadgeSpoofer::OFF
     }
     .with(0, true);

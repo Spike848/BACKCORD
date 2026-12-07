@@ -116,6 +116,10 @@ pub(crate) struct Soundboard {
 struct Allowed {
     /// Its servers' sounds, as with Nitro, rather than only the call's.
     everywhere: bool,
+    /// Discord plays the call's server's sounds and its own for it.
+    native: bool,
+    /// Soundboard Everywhere: the rest go through the microphone.
+    through_mic: bool,
 }
 
 impl Soundboard {
@@ -124,7 +128,7 @@ impl Soundboard {
     /// every server's, which Discord's client asks for as a call connects.
     pub(crate) fn start(discord: &Discord, guild: &str) -> Self {
         let snapshot = discord.snapshots().borrow().clone();
-        let guilds = if nitro(&snapshot) {
+        let guilds = if nitro(&snapshot) || crate::extras::soundboard_everywhere() {
             snapshot
                 .servers
                 .iter()
@@ -252,6 +256,69 @@ impl Soundboard {
         self.all()
             .find(|sound| sound.id == id && playable(sound, guild, allowed))
             .cloned()
+    }
+
+    /// Whether `sound` goes into the call through the microphone, as
+    /// Soundboard Everywhere plays those Discord wouldn't.
+    pub(crate) fn through_mic(
+        snapshot: &Snapshot,
+        me: &str,
+        guild: &str,
+        channel: &str,
+        sound: &Sound,
+    ) -> bool {
+        allowed(snapshot, me, guild, channel).is_some_and(|allowed| {
+            allowed.through_mic
+                && !playable(
+                    sound,
+                    guild,
+                    Allowed {
+                        through_mic: false,
+                        ..allowed
+                    },
+                )
+        })
+    }
+
+    /// Plays the sound `id` into the call through the microphone, as
+    /// SoundPad does, and here at `here` of its volume.
+    pub(crate) fn play_through_mic(
+        &self,
+        discord: &Discord,
+        hearing: &Arc<Hearing>,
+        id: &str,
+        volume: f32,
+    ) {
+        let (discord, hearing, files, id) = (
+            discord.clone(),
+            hearing.clone(),
+            self.files.clone(),
+            id.to_owned(),
+        );
+        tokio::spawn(async move {
+            let played = async {
+                let kept = files.lock().unwrap().get(&id);
+                let data = match kept {
+                    Some(data) => data,
+                    None => {
+                        let data: Arc<[u8]> = discord.sound_file(&id).await?.into();
+                        files.lock().unwrap().keep(&id, data.clone());
+                        data
+                    }
+                };
+                let samples = tokio::task::spawn_blocking(move || decode(&data)).await??;
+                backcord_discord::soundpad::play(&samples, volume);
+                hearing.play(samples, volume * 0.5);
+                anyhow::Ok(())
+            };
+            if let Err(error) = played.await {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    sound = id,
+                    "could not play a soundboard sound through the microphone"
+                );
+            }
+        });
     }
 
     fn all(&self) -> impl Iterator<Item = &Sound> {
@@ -520,8 +587,13 @@ pub(crate) fn nitro(snapshot: &Snapshot) -> bool {
 /// as Discord's client checks; a DM's call always has one.
 fn allowed(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> Option<Allowed> {
     let nitro = nitro(snapshot);
+    let through_mic = crate::extras::soundboard_everywhere();
     if guild == PRIVATE {
-        return Some(Allowed { everywhere: nitro });
+        return Some(Allowed {
+            everywhere: nitro,
+            native: true,
+            through_mic,
+        });
     }
     let server = snapshot.servers.iter().find(|server| server.id == guild)?;
     let found = server
@@ -530,8 +602,19 @@ fn allowed(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> Option<
         .find(|found| found.id == channel)?;
     let permissions = server.channel_permissions(found, me, &server.marks.roles);
     let needed = permission::SPEAK | permission::USE_SOUNDBOARD;
-    (permissions & needed == needed).then_some(Allowed {
-        everywhere: nitro && permissions & permission::USE_EXTERNAL_SOUNDS != 0,
+    if permissions & needed == needed {
+        return Some(Allowed {
+            everywhere: nitro && permissions & permission::USE_EXTERNAL_SOUNDS != 0,
+            native: true,
+            through_mic,
+        });
+    }
+    // Without Use Soundboard, all go through the microphone, which needs
+    // only Speak.
+    (through_mic && permissions & permission::SPEAK != 0).then_some(Allowed {
+        everywhere: false,
+        native: false,
+        through_mic,
     })
 }
 
@@ -540,10 +623,12 @@ fn allowed(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> Option<
 /// while the server lacks the boosts its slot needs.
 fn playable(sound: &Sound, guild: &str, allowed: Allowed) -> bool {
     sound.available
-        && match &sound.guild {
-            None => true,
-            Some(own) => own == guild || allowed.everywhere,
-        }
+        && (allowed.through_mic
+            || (allowed.native
+                && match &sound.guild {
+                    None => true,
+                    Some(own) => own == guild || allowed.everywhere,
+                }))
 }
 
 fn choice(sound: &Sound, favorite: bool) -> SoundChoice {
@@ -697,12 +782,28 @@ mod tests {
             available,
             user: None,
         };
-        let without = Allowed { everywhere: false };
-        let with = Allowed { everywhere: true };
+        let without = Allowed {
+            everywhere: false,
+            native: true,
+            through_mic: false,
+        };
+        let with = Allowed {
+            everywhere: true,
+            ..without
+        };
+        let mic = Allowed {
+            native: false,
+            through_mic: true,
+            ..without
+        };
         assert!(playable(&sound(None, true), PRIVATE, without));
         assert!(playable(&sound(Some("10"), true), "10", without));
         assert!(!playable(&sound(Some("10"), true), "11", without));
         assert!(playable(&sound(Some("10"), true), "11", with));
         assert!(!playable(&sound(Some("10"), false), "10", with));
+        // Soundboard Everywhere: any server's, through the microphone.
+        assert!(playable(&sound(Some("10"), true), "11", mic));
+        assert!(playable(&sound(None, true), "11", mic));
+        assert!(!playable(&sound(Some("10"), false), "11", mic));
     }
 }

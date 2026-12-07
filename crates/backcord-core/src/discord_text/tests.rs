@@ -1110,6 +1110,7 @@ async fn export_chat_writes_a_channels_history_to_a_file() {
     let room = discord::room_id(FAKE_GUILD, FAKE_GENERAL);
     command(
         Command::Discord(DiscordCommand::ExportChat(Box::new(ChatExport {
+            save_files: false,
             room: room.clone(),
             title: "general".into(),
             format: ExportFormat::Text,

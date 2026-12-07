@@ -33,6 +33,7 @@ mod expressions;
 mod links;
 mod messages;
 mod profiles;
+mod quests;
 mod servers;
 mod threads;
 mod voice_channels;

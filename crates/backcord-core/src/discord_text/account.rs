@@ -1885,6 +1885,14 @@ pub(super) fn command(
         leave_groups(rooms, discord, events);
         return None;
     }
+    if let Command::Discord(DiscordCommand::Mass { steps }) = command {
+        mass_actions(steps, discord, events);
+        return None;
+    }
+    if let Command::Discord(DiscordCommand::SearchClosed { channels, query }) = command {
+        search_closed(channels, query, discord, events);
+        return None;
+    }
     if let Command::Discord(
         command @ (DiscordCommand::RemoveFromGroup { .. } | DiscordCommand::MakeGroupOwner { .. }),
     ) = command
@@ -1981,6 +1989,136 @@ fn leave_groups(
             .map(|()| channels.len())
             .map_err(|error| format!("{error:#}"));
         let _ = events.send(Event::GroupsLeft(result));
+    });
+}
+
+/// How long Bulk Actions waits between two steps, and after one refused
+/// before it goes again, once.
+const BULK_GAP: std::time::Duration = std::time::Duration::from_millis(900);
+const BULK_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Carries out Bulk Actions' steps one at a time, answering with
+/// [`Event::MassDone`].
+/// Searches each DM in turn, a little apart, telling what each found.
+fn search_closed(
+    channels: Vec<String>,
+    query: String,
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+) {
+    use crate::application::ClosedHit;
+    let Ok(discord) = discord else {
+        let _ = events.send(Event::ClosedFound {
+            hits: Vec::new(),
+            ended: true,
+        });
+        return;
+    };
+    let (discord, events) = (discord.clone(), events.clone());
+    tokio::spawn(async move {
+        for (index, channel) in channels.iter().enumerate() {
+            if index > 0 {
+                tokio::time::sleep(BULK_GAP * 2).await;
+            }
+            let searched = discord
+                .search(
+                    discord::DM_GUILD,
+                    Some(channel),
+                    &query,
+                    backcord_discord::search::Sort::Newest,
+                    0,
+                    &|| {},
+                )
+                .await;
+            let hits: Vec<ClosedHit> = match searched {
+                Ok(backcord_discord::service::Searched::Found(page)) => page
+                    .messages
+                    .iter()
+                    .map(|message| ClosedHit {
+                        channel: channel.clone(),
+                        id: message.id.clone(),
+                        author: message.author.clone(),
+                        content: message.content.clone(),
+                        at: message
+                            .id
+                            .parse::<u64>()
+                            .map_or(0, |id| (id >> 22) + 1_420_070_400_000),
+                    })
+                    .collect(),
+                Ok(_) => Vec::new(),
+                Err(error) => {
+                    tracing::warn!(error = format!("{error:#}"), "could not search a closed DM");
+                    Vec::new()
+                }
+            };
+            let _ = events.send(Event::ClosedFound { hits, ended: false });
+        }
+        let _ = events.send(Event::ClosedFound {
+            hits: Vec::new(),
+            ended: true,
+        });
+    });
+}
+
+fn mass_actions(
+    steps: Vec<crate::application::MassStep>,
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+) {
+    use crate::application::MassStep;
+    let Ok(discord) = discord else {
+        let _ = events.send(Event::MassDone {
+            done: 0,
+            failed: steps.len(),
+        });
+        return;
+    };
+    let (discord, events) = (discord.clone(), events.clone());
+    tokio::spawn(async move {
+        let (mut done, mut failed) = (0, 0);
+        for (index, step) in steps.iter().enumerate() {
+            if index > 0 {
+                tokio::time::sleep(BULK_GAP).await;
+            }
+            let once = || async {
+                match step {
+                    MassStep::CloseDm(room) => match discord::parse_room(room) {
+                        Some((_, channel)) => discord.close_dm(channel).await,
+                        None => Err(anyhow::anyhow!("not a Discord DM")),
+                    },
+                    MassStep::IgnoreRequest(user) => discord.remove_friend_request(user).await,
+                    MassStep::AddFriend(user) => discord.befriend(user).await,
+                    MassStep::WipeDm(channel) => discord
+                        .delete_own_messages(
+                            None,
+                            channel,
+                            &std::sync::atomic::AtomicBool::new(false),
+                            &|_| {},
+                        )
+                        .await
+                        .map(|_| ()),
+                    MassStep::LeaveServer(server) => match discord::parse_server(server) {
+                        Some(guild) => discord.leave_server(guild).await,
+                        None => Err(anyhow::anyhow!("not a Discord server")),
+                    },
+                }
+            };
+            let result = match once().await {
+                Ok(()) => Ok(()),
+                Err(_) => {
+                    tokio::time::sleep(BULK_RETRY).await;
+                    once().await
+                }
+            };
+            match result {
+                Ok(()) => done += 1,
+                Err(error) => {
+                    failed += 1;
+                    tracing::warn!(error = format!("{error:#}"), ?step, "a bulk action failed");
+                }
+            }
+        }
+        let _ = events.send(Event::MassDone { done, failed });
     });
 }
 

@@ -40,6 +40,7 @@ pub enum Event {
     Count(String),
     Since(String),
     ToggleAttachments,
+    ToggleFiles,
     /// Export: the system's dialog asks where, then the file chosen, or
     /// none.
     Export,
@@ -61,6 +62,7 @@ pub fn update(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         Event::Count(count) => Action::ExportCount(count),
         Event::Since(since) => Action::ExportSince(since),
         Event::ToggleAttachments => Action::ToggleExportAttachments,
+        Event::ToggleFiles => Action::ToggleExportFiles,
         Event::Export => {
             let Some(dialog) = cx.state().chat_export.as_ref() else {
                 return Task::none();
@@ -177,14 +179,14 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 .into(),
         ),
     }
-    body.push(
+    let tick = |ticked: bool, label: &'static str, event: Event| {
         button(
             row![
-                container(cx.look.checkbox(dialog.attachments, false)).padding(iced::Padding {
+                container(cx.look.checkbox(ticked, false)).padding(iced::Padding {
                     top: 1.0,
                     ..iced::Padding::ZERO
                 }),
-                text(tr("Include attachments as links"))
+                text(tr(label))
                     .size(14)
                     .color(theme.secondary)
                     .width(Length::Fill)
@@ -193,8 +195,23 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         )
         .padding(0)
         .width(Length::Fill)
-        .on_press(message(Event::ToggleAttachments))
+        .on_press(message(event))
         .style(|_, _| button::Style::default())
+    };
+    body.push(
+        tick(
+            dialog.attachments,
+            "Include attachments as links",
+            Event::ToggleAttachments,
+        )
+        .into(),
+    );
+    body.push(
+        tick(
+            dialog.save_files,
+            "Download every file and picture into a folder beside it",
+            Event::ToggleFiles,
+        )
         .into(),
     );
     let ended = match &dialog.ended {

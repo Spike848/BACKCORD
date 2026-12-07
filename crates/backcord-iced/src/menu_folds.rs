@@ -193,6 +193,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Reply
         | MenuAct::Edit
         | MenuAct::CopyText
+        | MenuAct::CopyExpressions
         | MenuAct::Translate
         | MenuAct::Forward
         | MenuAct::ForwardSelection
@@ -225,7 +226,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::SaveAllAttachments
         | MenuAct::QuoteImage
         | MenuAct::CheckLinks => Fold::Media,
-        MenuAct::CopyTextLink | MenuAct::OpenTextLink => Fold::Link,
+        MenuAct::CopyTextLink | MenuAct::OpenTextLink | MenuAct::DownloadVideo => Fold::Link,
         MenuAct::CopyLink | MenuAct::CopyId => Fold::Copy,
         MenuAct::Delete
         | MenuAct::DeleteNow

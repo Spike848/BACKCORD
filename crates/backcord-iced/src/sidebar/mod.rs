@@ -278,7 +278,8 @@ pub fn width(layout: &crate::layout::Layout) -> f32 {
 /// than leaves the conversation 420 px.
 fn room(app: &App, width: f32) -> f32 {
     let beside = app.window.width - crate::conversation::chat_right(app);
-    let most = app.window.width - crate::rail::WIDTH - crate::thread::CHAT_KEPT - beside;
+    let most =
+        app.window.width - crate::rail::shown(&app.layout) - crate::thread::CHAT_KEPT - beside;
     width.clamp(LEAST, most.clamp(LEAST, MOST))
 }
 /// Its header, the line under it included: the conversation's header
@@ -528,7 +529,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.win.menu = None;
                 return Task::none();
             }
-            let at = Point::new(crate::rail::WIDTH + INSET, HEADER - 4.0);
+            let at = Point::new(crate::rail::shown(&app.layout) + INSET, HEADER - 4.0);
             return crate::place_menus::open_place_menu(app, &server, at, true);
         }
         Event::HeaderAt(at) => {

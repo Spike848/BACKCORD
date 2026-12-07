@@ -500,7 +500,11 @@ impl Api {
     pub async fn learn_build_number(&self) {
         /// The page sets it near the top; the whole page is about 75 KiB.
         const READ: usize = 256 << 10;
-        if client::test_server().is_some() || client::knows_build_number() {
+        if client::test_server().is_some() {
+            return;
+        }
+        if client::knows_build_number() {
+            self.learn_desktop_version().await;
             return;
         }
         let read = async {
@@ -531,6 +535,50 @@ impl Api {
             Ok(Err(error)) => tracing::warn!(%error, "could not read Discord's web page"),
             Err(_) => tracing::warn!("Discord's web page didn't load"),
         }
+        self.learn_desktop_version().await;
+    }
+
+    /// Reads the desktop app's current version from Discord's update
+    /// server, as the app itself asks it, and keeps it on disk for the
+    /// next start. Once a run is enough; until then BACKCORD says the last
+    /// one it knew.
+    async fn learn_desktop_version(&self) {
+        if client::test_server().is_some() || client::knows_desktop_version() {
+            return;
+        }
+        // Windows' app updates through the distributions' manifest, whose
+        // modules name the host version; the old endpoint still answers for
+        // Windows, with a version from 2021.
+        let url = if cfg!(windows) {
+            format!(
+                "{API}/updates/distributions/app/manifests/latest?channel=stable&platform=win&arch=x64"
+            )
+        } else {
+            format!("{API}/updates/stable?platform=linux")
+        };
+        let read = async {
+            let answer: Value = self
+                .http
+                .get(url)
+                .send()
+                .await?
+                .error_for_status()?
+                .bytes()
+                .await
+                .map(|body| serde_json::from_slice(&body).unwrap_or(Value::Null))?;
+            anyhow::Ok(manifest_version(&answer))
+        };
+        match tokio::time::timeout(std::time::Duration::from_secs(10), read).await {
+            Ok(Ok(Some(version))) if client::learn_desktop_version(&version) => {
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::cache::keep_desktop_version(&version);
+                })
+                .await;
+            }
+            Ok(Ok(_)) => tracing::warn!("Discord's update server gave no desktop version"),
+            Ok(Err(error)) => tracing::warn!(%error, "could not read Discord's update server"),
+            Err(_) => tracing::warn!("Discord's update server didn't answer"),
+        }
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
@@ -548,9 +596,14 @@ impl Api {
         // it changes through a run, so each request makes it again. The
         // web client sends its language and time zone with every request
         // too, and a request without them looks less like it.
-        let request = self
+        let mut request = self
             .http
             .request(method, format!("{}{path}", self.base))
+            .header(header::USER_AGENT, client::user_agent());
+        for (name, value) in client::client_hints() {
+            request = request.header(name, value);
+        }
+        let request = request
             .header("X-Super-Properties", client::super_properties())
             .header(header::ACCEPT_LANGUAGE, client::ACCEPT_LANGUAGE)
             .header("X-Discord-Locale", client::LOCALE);
@@ -2813,6 +2866,90 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
+    /// This account's quests: `quests`, `excluded_quests` and
+    /// `quest_enrollment_blocked_until`.
+    pub(crate) async fn quests(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/quests/@me")).await
+    }
+
+    /// A quest's config alone (`GET /quests/{id}`), as for one of
+    /// `excluded_quests`; the quest must be active.
+    pub(crate) async fn quest_config(&self, quest: &str) -> Result<Value> {
+        let path = format!("/quests/{}", encode(quest));
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// The quests whose rewards this account claimed.
+    pub(crate) async fn claimed_quests(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/quests/@me/claimed"))
+            .await
+    }
+
+    /// Accepts the quest `quest` from the content area `location`; its user
+    /// status comes back.
+    pub(crate) async fn enroll_quest(&self, quest: &str, location: u8) -> Result<Value> {
+        let path = format!("/quests/{}/enroll", encode(quest));
+        let body = json!({"location": location});
+        self.json(with_json(self.request(Method::POST, &path), &body))
+            .await
+    }
+
+    /// Claims a completed quest's reward for `platform`, from the content
+    /// area `location`. Discord may ask for a [`Captcha`] first, whose
+    /// solution goes with the next try.
+    pub(crate) async fn claim_quest_reward(
+        &self,
+        quest: &str,
+        platform: u8,
+        location: u8,
+        solved: Option<(&Captcha, &str)>,
+    ) -> Result<Value> {
+        let path = format!("/quests/{}/claim-reward", encode(quest));
+        let body = json!({"platform": platform, "location": location});
+        let mut request = with_json(self.request(Method::POST, &path), &body);
+        if let Some((captcha, solution)) = solved {
+            for (name, value) in captcha.headers(solution) {
+                request = request.header(name, value);
+            }
+        }
+        self.json(request).await
+    }
+
+    /// The reward code this account claimed for a quest.
+    pub(crate) async fn quest_reward_code(&self, quest: &str) -> Result<Value> {
+        let path = format!("/quests/{}/reward-code", encode(quest));
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// A heartbeat of a quest played or streamed on this computer: `body`
+    /// holds `application_id` or `stream_key`, and `terminal`. The user
+    /// status comes back.
+    pub(crate) async fn quest_heartbeat(&self, quest: &str, body: &Value) -> Result<Value> {
+        let path = format!("/quests/{}/heartbeat", encode(quest));
+        self.json(with_json(self.request(Method::POST, &path), body))
+            .await
+    }
+
+    /// How far into a video quest's video this account watched, in whole
+    /// seconds; the user status comes back.
+    pub(crate) async fn quest_video_progress(&self, quest: &str, timestamp: u64) -> Result<Value> {
+        let path = format!("/quests/{}/video-progress", encode(quest));
+        let body = json!({"timestamp": timestamp});
+        self.json(with_json(self.request(Method::POST, &path), &body))
+            .await
+    }
+
+    /// Dismisses a quest from the content area `content`, such as the
+    /// Quest bar (1); the user status comes back.
+    pub(crate) async fn dismiss_quest_content(&self, quest: &str, content: u8) -> Result<Value> {
+        let path = format!(
+            "/quests/{}/dismissible-content/{content}/dismiss",
+            encode(quest)
+        );
+        self.json(with_json(self.request(Method::POST, &path), &json!({})))
+            .await
+    }
+
     /// A token for the linked Spotify account `id`, which Discord renews.
     pub(crate) async fn spotify_access_token(&self, id: &str) -> Result<String> {
         let path = format!("/users/@me/connections/spotify/{}/access-token", encode(id));
@@ -4044,6 +4181,29 @@ impl Api {
             .await
     }
 
+    /// This account's friend invites (`type` 2), as Add Friend lists them.
+    pub async fn friend_invites(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/invites"))
+            .await
+    }
+
+    /// Makes a friend invite: a link anyone opens to become this account's
+    /// friend, for a week and a few uses, as Discord gives it.
+    pub async fn create_friend_invite(&self) -> Result<Value> {
+        self.json(with_json(
+            self.request(Method::POST, "/users/@me/invites"),
+            &json!({}),
+        ))
+        .await
+    }
+
+    /// Revokes every friend invite of this account.
+    pub async fn revoke_friend_invites(&self) -> Result<()> {
+        self.json_or_null(self.request(Method::DELETE, "/users/@me/invites"))
+            .await
+            .map(drop)
+    }
+
     /// Joins a server by an invite, from this gateway `session`, as
     /// Discord's client does; `context` says where, as
     /// [`crate::invite::Preview::context`] makes it. Discord may ask for a
@@ -4537,6 +4697,10 @@ impl Api {
         let (client, request) = request.build_split();
         let mut request = request.context("could not build the request")?;
         let route = limits::route(request.method(), request.url().path());
+        // Discord refuses a quest's heartbeat from any but its desktop app
+        // with a 401 of its own, which says nothing of the login.
+        let heartbeat = request.url().path().contains("/quests/")
+            && request.url().path().ends_with("/heartbeat");
         let mut retried = !again;
         loop {
             match self.refusals.check() {
@@ -4617,7 +4781,7 @@ impl Api {
                 let body = body(response).await;
                 // Discord's answer to a login it no longer takes, rather than
                 // to one request.
-                if body["code"] == 0 {
+                if body["code"] == 0 && !heartbeat {
                     tracing::warn!("Discord refused the login; BACKCORD stops asking");
                     self.refusals.unauthorized();
                 }
@@ -5017,6 +5181,7 @@ fn allowed(url: &str) -> Result<()> {
         && !test_file
         && !crate::gifs::provider_media(url)
         && !crate::activity::outside_picture(url)
+        && !crate::message::unlocked_media(url)
     {
         bail!("not a Discord file");
     }
@@ -5038,6 +5203,49 @@ fn discord_file(url: &str) -> bool {
         .and_then(|host| host.strip_suffix(".discordapp.net"))
         .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
     proxy || host == "cdn.discordapp.com" || host == "media.discordapp.net"
+}
+
+/// The desktop app's version an update answer names: the manifest's host
+/// version, as `[1, 0, 9271]`, or the old endpoint's `name`.
+fn manifest_version(answer: &Value) -> Option<String> {
+    let joined = |host: &Value| {
+        let parts = host.as_array()?;
+        let parts: Option<Vec<String>> = parts
+            .iter()
+            .map(|part| part.as_u64().map(|part| part.to_string()))
+            .collect();
+        Some(parts?.join("."))
+    };
+    if let Some(version) = joined(&answer["full"]["host_version"]) {
+        return Some(version);
+    }
+    if let Some(modules) = answer["modules"].as_object()
+        && let Some(version) = modules
+            .values()
+            .find_map(|module| joined(&module["full"]["host_version"]))
+    {
+        return Some(version);
+    }
+    answer["name"].as_str().map(str::to_owned)
+}
+
+#[cfg(test)]
+mod desktop_version_tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_host_version_from_the_manifest() {
+        let manifest =
+            json!({"modules": {"discord_modules": {"full": {"host_version": [1, 0, 9271]}}}});
+        assert_eq!(manifest_version(&manifest).as_deref(), Some("1.0.9271"));
+        let top = json!({"full": {"host_version": [1, 0, 9300]}});
+        assert_eq!(manifest_version(&top).as_deref(), Some("1.0.9300"));
+        assert_eq!(
+            manifest_version(&json!({"name": "1.0.172"})).as_deref(),
+            Some("1.0.172")
+        );
+        assert_eq!(manifest_version(&json!({})), None);
+    }
 }
 
 #[cfg(test)]

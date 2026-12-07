@@ -234,8 +234,16 @@ impl Client {
                     self.link_progress = None;
                     self.link_stopped = true;
                 }
-                // Discord's captcha, while linking.
-                Effect::OpenPage(page) => crate::browser::open(&page),
+                // Discord's captcha opens in a window of BACKCORD's where the
+                // desktop has a web view; other pages in the browser.
+                Effect::OpenPage(page) => {
+                    let captcha =
+                        page.starts_with("http://127.0.0.1:") && page.contains("/captcha/");
+                    let folder = self.root().join("cache").join("captcha");
+                    if !(captcha && crate::desktop::desktop().open_captcha(&page, folder)) {
+                        crate::browser::open(&page);
+                    }
+                }
                 // The shell shows it (`shell.rs`); a later link replaces
                 // one not opened yet.
                 Effect::ShowWindow(link) => {

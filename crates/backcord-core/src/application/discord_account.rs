@@ -204,8 +204,66 @@ impl Application {
                 }
             }
         }
+        #[cfg(feature = "discord")]
+        effects.extend(self.new_channel_alerts());
+        #[cfg(feature = "discord")]
+        self.watch_voice();
         effects.extend(self.show_lists());
         effects
+    }
+
+    /// New Channel Alerts: a notification for each server channel listed
+    /// since the last list, once the first list is known.
+    #[cfg(feature = "discord")]
+    fn new_channel_alerts(&mut self) -> Vec<Effect> {
+        if !crate::extras::new_channel_alerts() {
+            self.known_channels = None;
+            return vec![];
+        }
+        let listed: std::collections::HashSet<String> = self
+            .discord_index
+            .rooms()
+            .filter(|room| !room.direct && room.parent.is_none())
+            .map(|room| room.id.clone())
+            .collect();
+        let Some(known) = self.known_channels.replace(listed.clone()) else {
+            return vec![];
+        };
+        if self.state.do_not_disturb() {
+            return vec![];
+        }
+        self.discord_index
+            .rooms()
+            .filter(|room| listed.contains(&room.id) && !known.contains(&room.id))
+            .take(5)
+            .map(|room| {
+                let guild = discord::parse_room(&room.id).map(|(guild, _)| guild.to_owned());
+                let server =
+                    self.state.servers.iter().find(|server| {
+                        discord::parse_server(&server.id).map(str::to_owned) == guild
+                    });
+                Effect::Notify(chat::Alert {
+                    room: room.id.clone(),
+                    title: server
+                        .map_or_else(|| "New Channel".to_owned(), |server| server.name.clone()),
+                    body: if room.voice {
+                        format!("New voice channel: {}", room.name)
+                    } else {
+                        format!("New channel: #{}", room.name)
+                    },
+                    picture: server
+                        .and_then(|server| server.icon.as_ref())
+                        .and_then(|icon| self.state.pictures.get(icon).cloned()),
+                    call: false,
+                    mention: false,
+                    relationship: false,
+                    friend: None,
+                    event: false,
+                    notice: None,
+                    english_body: true,
+                })
+            })
+            .collect()
     }
 
     /// How linking a Discord account goes, from [`Effect::LinkDiscord`].
@@ -389,6 +447,16 @@ impl Application {
                 Some(friend) => Some(friend.nickname.clone().unwrap_or_default()),
                 None => return vec![],
             },
+            PersonAsk::NameHistory => Some(String::new()),
+            PersonAsk::LocalName => {
+                #[cfg(feature = "discord")]
+                let kept = backcord_discord::local_names::of(&user)
+                    .unwrap_or_default()
+                    .to_owned();
+                #[cfg(not(feature = "discord"))]
+                let kept = String::new();
+                Some(kept)
+            }
             PersonAsk::Call | PersonAsk::Unfriend | PersonAsk::Block => Some(String::new()),
             PersonAsk::ServerNickname | PersonAsk::Timeout | PersonAsk::Kick | PersonAsk::Ban => {
                 return vec![];
@@ -436,6 +504,17 @@ impl Application {
             PersonAsk::Call => {
                 self.state.person_dialog = None;
                 return self.call_person(user);
+            }
+            PersonAsk::NameHistory => {
+                self.state.person_dialog = None;
+                return vec![];
+            }
+            PersonAsk::LocalName => {
+                #[cfg(feature = "discord")]
+                backcord_discord::local_names::set(&user, &text);
+                self.state.person_dialog = None;
+                self.state.people_changed();
+                return vec![];
             }
             PersonAsk::Note => DiscordCommand::SetNote { user, note: text },
             PersonAsk::Nickname => DiscordCommand::SetNickname {

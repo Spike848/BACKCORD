@@ -1,5 +1,7 @@
 //! How BACKCORD presents itself to Discord. The gateway and HTTP API both carry the
-//! same description, matching a current desktop browser on the web client.
+//! same description, matching Discord's own desktop app: its User-Agent,
+//! version and properties. Sites other than Discord's are told a current
+//! Firefox ([`browser_user_agent`]).
 
 use std::{
     sync::{
@@ -40,8 +42,106 @@ fn firefox_version() -> i64 {
     FIRST + days.max(0) / 14 - 1
 }
 
-/// The `User-Agent` of a current Firefox on Linux.
-pub fn user_agent() -> &'static str {
+/// The desktop app's version when BACKCORD last checked, for when Discord's
+/// update server can't be read.
+const DESKTOP_VERSION: &str = "1.0.9271";
+/// The Electron, and its Chromium, the desktop app runs on.
+const ELECTRON: &str = "37.6.0";
+const CHROMIUM: &str = "138.0.7204.251";
+const CHROMIUM_MAJOR: &str = "138";
+/// The desktop app's native build, which its properties carry.
+const NATIVE_BUILD_NUMBER: u64 = 72186;
+/// The desktop app's version read from Discord's update server, this run
+/// or the last time it was read; empty before.
+static DESKTOP: Mutex<String> = Mutex::new(String::new());
+/// [`DESKTOP`] was read this run.
+static DESKTOP_LEARNED: AtomicBool = AtomicBool::new(false);
+
+/// The desktop app's version BACKCORD says it is, such as `1.0.9219`.
+pub fn desktop_version() -> String {
+    let known = DESKTOP.lock().unwrap_or_else(PoisonError::into_inner);
+    if known.is_empty() {
+        DESKTOP_VERSION.to_owned()
+    } else {
+        known.clone()
+    }
+}
+
+/// Whether the desktop version was read this run.
+pub(crate) fn knows_desktop_version() -> bool {
+    DESKTOP_LEARNED.load(Ordering::Relaxed)
+}
+
+/// Takes the desktop version kept from the last time it was read, unless
+/// one was read this run.
+pub(crate) fn recall_desktop_version(version: &str) {
+    if !valid_desktop_version(version) {
+        return;
+    }
+    let mut known = DESKTOP.lock().unwrap_or_else(PoisonError::into_inner);
+    if known.is_empty() {
+        version.clone_into(&mut known);
+    }
+}
+
+/// Takes the version Discord's update server names, such as `1.0.9220`.
+/// Returns whether it was one.
+pub(crate) fn learn_desktop_version(version: &str) -> bool {
+    let version = version.trim();
+    if !valid_desktop_version(version) {
+        return false;
+    }
+    version.clone_into(&mut DESKTOP.lock().unwrap_or_else(PoisonError::into_inner));
+    DESKTOP_LEARNED.store(true, Ordering::Relaxed);
+    true
+}
+
+/// Three dot-separated numbers, as the desktop app's versions are.
+fn valid_desktop_version(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3
+        && parts.iter().all(|part| {
+            !part.is_empty() && part.len() <= 6 && part.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
+/// The `User-Agent` of Discord's desktop app, as every request to Discord
+/// says it.
+pub fn user_agent() -> String {
+    let system = if cfg!(windows) {
+        "Windows NT 10.0; Win64; x64"
+    } else {
+        "X11; Linux x86_64"
+    };
+    format!(
+        "Mozilla/5.0 ({system}) AppleWebKit/537.36 (KHTML, like Gecko) discord/{} Chrome/{CHROMIUM} Electron/{ELECTRON} Safari/537.36",
+        desktop_version()
+    )
+}
+
+/// The client hints the desktop app's Chromium sends with each request:
+/// `Sec-CH-UA`, `Sec-CH-UA-Mobile` and `Sec-CH-UA-Platform`.
+pub fn client_hints() -> [(&'static str, String); 3] {
+    [
+        (
+            "Sec-CH-UA",
+            format!("\"Not)A;Brand\";v=\"8\", \"Chromium\";v=\"{CHROMIUM_MAJOR}\""),
+        ),
+        ("Sec-CH-UA-Mobile", "?0".to_owned()),
+        (
+            "Sec-CH-UA-Platform",
+            if cfg!(windows) {
+                "\"Windows\""
+            } else {
+                "\"Linux\""
+            }
+            .to_owned(),
+        ),
+    ]
+}
+
+/// The `User-Agent` of a current Firefox, for sites other than Discord's.
+pub fn browser_user_agent() -> &'static str {
     static AGENT: OnceLock<String> = OnceLock::new();
     AGENT.get_or_init(|| {
         let version = firefox_version();
@@ -187,29 +287,48 @@ fn heartbeat_session_id() -> String {
         .unwrap_or_default()
 }
 
-/// The `properties` object sent when identifying on the gateway.
+/// The `properties` object sent when identifying on the gateway, and in
+/// each API request's `X-Super-Properties`: the desktop app's.
 pub fn properties() -> Value {
-    json!({
+    let mut properties = json!({
         "os": if cfg!(windows) { "Windows" } else { "Linux" },
-        "browser": "Firefox",
-        "device": "",
+        "browser": "Discord Client",
+        "release_channel": "stable",
+        "client_version": desktop_version(),
+        "os_version": if cfg!(windows) { "10.0.26100" } else { "" },
+        "os_arch": "x64",
+        "app_arch": "x64",
         "system_locale": "en-US",
         "has_client_mods": false,
-        "browser_user_agent": user_agent(),
-        "browser_version": format!("{}.0", firefox_version()),
-        "os_version": if cfg!(windows) { "10" } else { "" },
-        "referrer": "",
-        "referring_domain": "",
-        "referrer_current": "",
-        "referring_domain_current": "",
-        "release_channel": "stable",
-        "client_build_number": build_number(),
-        "client_event_source": null,
         "client_launch_id": launch_id(),
+        "browser_user_agent": user_agent(),
+        "browser_version": ELECTRON,
+        "client_build_number": build_number(),
+        "native_build_number": NATIVE_BUILD_NUMBER,
+        "client_event_source": null,
         "launch_signature": launch_signature(),
         "client_heartbeat_session_id": heartbeat_session_id(),
-    })
+        "client_app_state": "focused",
+    });
+    if cfg!(windows)
+        && let Some(properties) = properties.as_object_mut()
+    {
+        properties.insert("os_sdk_version".to_owned(), "26100".into());
+    }
+    properties
 }
+
+/// What only the desktop app's properties have, which another platform's
+/// leave out.
+const DESKTOP_ONLY: [&str; 7] = [
+    "client_version",
+    "os_arch",
+    "app_arch",
+    "os_sdk_version",
+    "native_build_number",
+    "client_app_state",
+    "browser_version",
+];
 
 /// The platforms Emulate Platforms can say BACKCORD is when it identifies
 /// on the gateway, in its list's order; Discord shows the others where this
@@ -452,6 +571,17 @@ fn emulate(properties: &mut Value, platform: Emulated, depth: Depth) {
     let Some(properties) = properties.as_object_mut() else {
         return;
     };
+    // Another desktop keeps the desktop app's own fields; any other
+    // platform says none of them but what it has itself.
+    if !matches!(
+        platform,
+        Emulated::Windows | Emulated::Linux | Emulated::MacOs
+    ) {
+        for key in DESKTOP_ONLY {
+            properties.remove(key);
+        }
+        properties.insert("device".to_owned(), "".into());
+    }
     let mut put = |key: &str, value: Value| {
         properties.insert(key.to_owned(), value);
     };
@@ -481,6 +611,13 @@ fn emulate(properties: &mut Value, platform: Emulated, depth: Depth) {
         }
         if let Some(native) = shown.native_build_number {
             put("native_build_number", native.into());
+        }
+    }
+    // Windows is what BACKCORD already says, at its current version.
+    if platform == Emulated::Windows {
+        put("client_version", desktop_version().into());
+        if depth >= Depth::High {
+            put("browser_user_agent", user_agent().into());
         }
     }
 }
@@ -529,9 +666,11 @@ mod tests {
         emulate(&mut medium, Emulated::Android, Depth::Medium);
         assert_eq!(medium["release_channel"], "googleRelease");
         assert_eq!(medium["client_version"], "297.18 - rn");
-        assert_eq!(
-            medium["browser_user_agent"],
-            user_agent(),
+        // Another test may learn a newer version meanwhile.
+        assert!(
+            medium["browser_user_agent"]
+                .as_str()
+                .is_some_and(|agent| agent.contains(") discord/")),
             "still BACKCORD's"
         );
         let mut high = properties();
@@ -540,9 +679,10 @@ mod tests {
         assert_eq!(high["browser"], "Discord Embedded");
         assert_eq!(high["browser_user_agent"], "Discord Embedded/0.0.8");
         assert_eq!(high["client_build_number"], 4440);
-        // None is BACKCORD's own.
+        assert!(high.get("client_version").is_none(), "no desktop fields");
+        // None is BACKCORD's own: the desktop app.
         set_emulation(None, Depth::High);
-        assert_eq!(identify_properties()["browser"], "Firefox");
+        assert_eq!(identify_properties()["browser"], "Discord Client");
     }
 
     #[test]
@@ -574,8 +714,25 @@ mod tests {
     }
 
     #[test]
-    fn claims_a_firefox_from_this_year() {
+    fn claims_a_firefox_from_this_year_elsewhere() {
         assert!(firefox_version() >= 157);
-        assert!(user_agent().contains(&format!("Firefox/{}.0", firefox_version())));
+        assert!(browser_user_agent().contains(&format!("Firefox/{}.0", firefox_version())));
+    }
+
+    #[test]
+    fn says_the_desktop_app_at_its_current_version() {
+        assert!(!learn_desktop_version("nope"));
+        assert!(!learn_desktop_version("1.0"));
+        assert!(!learn_desktop_version("1.0.x"));
+        assert!(learn_desktop_version(" 1.0.9300\n"));
+        assert_eq!(desktop_version(), "1.0.9300");
+        recall_desktop_version("1.0.9000");
+        assert_eq!(desktop_version(), "1.0.9300", "the one read this run stays");
+        assert!(user_agent().contains("discord/1.0.9300"));
+        assert!(user_agent().contains("Electron/"));
+        let sent = properties();
+        assert_eq!(sent["browser"], "Discord Client");
+        assert_eq!(sent["client_version"], "1.0.9300");
+        assert_eq!(sent["browser_user_agent"], user_agent());
     }
 }

@@ -1356,10 +1356,16 @@ pub fn parse(value: &Value) -> Option<Message> {
         };
     // A link in a spoiler spoils its preview too.
     let spoiled = spoils_links(&content);
+    let unlocked = embeds.embeds.is_empty() && embeds.pictures.is_empty() && unlock_embeds();
     attachments.extend(embeds.pictures.into_iter().map(|mut picture| {
         picture.spoiler |= spoiled;
         picture
     }));
+    // Unlock Embeds: pictures and videos linked where Discord shows no
+    // preview, such as a server that doesn't allow embeds.
+    if unlocked {
+        attachments.extend(linked_media(&content, spoiled));
+    }
     // All sticker formats use the picture pipeline, including Lottie JSON.
     for sticker in shown["sticker_items"].as_array().into_iter().flatten() {
         let (Some(id), Some(name)) = (sticker["id"].as_str(), sticker["name"].as_str()) else {
@@ -2247,6 +2253,7 @@ impl Names {
         if let Some(username) = user["username"].as_str() {
             self.usernames.insert(id, username.to_owned());
         }
+        crate::name_history::saw(id, ready::display_name(user), user["username"].as_str());
         // Partial user objects leave both out.
         if user.get("system").is_some() || user.get("public_flags").is_some() {
             if is_official(user) {
@@ -2545,7 +2552,7 @@ impl Names {
     pub fn user_name(&self, user: &str) -> Option<&str> {
         let user = id(user)?;
         self.touch(user);
-        self.users.get(&user).map(String::as_str)
+        crate::local_names::get(user).or_else(|| self.users.get(&user).map(String::as_str))
     }
 
     /// A user's username, such as `ann`.
@@ -2555,14 +2562,16 @@ impl Names {
 
     /// A member's nickname in a server, when they set one.
     pub fn nickname(&self, guild: &str, user: &str) -> Option<&str> {
-        self.nicknames
-            .get(&member_key(guild, user)?)
-            .map(String::as_str)
+        let key = member_key(guild, user)?;
+        crate::local_names::get(key.1).or_else(|| self.nicknames.get(&key).map(String::as_str))
     }
 
     pub fn name(&self, guild: &str, user: &str) -> Option<&str> {
         let user_id = id(user)?;
         self.touch(user_id);
+        if let Some(local) = crate::local_names::get(user_id) {
+            return Some(local);
+        }
         id(guild)
             .and_then(|guild| self.nicknames.get(&(guild, user_id)))
             .or_else(|| self.users.get(&user_id))
@@ -3049,6 +3058,87 @@ fn local(seconds: i64) -> chrono::DateTime<chrono::Local> {
     chrono::DateTime::from_timestamp(seconds, 0)
         .unwrap_or_default()
         .with_timezone(&chrono::Local)
+}
+
+/// Unlock Embeds: pictures and videos linked in a message without a
+/// preview show anyway, fetched from where they are.
+static UNLOCK_EMBEDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_unlock_embeds(on: bool) {
+    UNLOCK_EMBEDS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn unlock_embeds() -> bool {
+    UNLOCK_EMBEDS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether a link's path, lowercased, ends as a picture's or a video's.
+fn media_kind(path: &str) -> (bool, bool) {
+    let picture = [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+        .iter()
+        .any(|end| path.ends_with(end));
+    let video = [".mp4", ".webm", ".mov"]
+        .iter()
+        .any(|end| path.ends_with(end));
+    (picture, video)
+}
+
+/// A picture or video Unlock Embeds may fetch from outside Discord.
+pub(crate) fn unlocked_media(url: &str) -> bool {
+    if !unlock_embeds() || !url.starts_with("https://") {
+        return false;
+    }
+    let path = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let (picture, video) = media_kind(&path);
+    picture || video
+}
+
+/// The pictures and videos `content` links to by their own address, at
+/// most four, as attachments shown with the message.
+fn linked_media(content: &str, spoiler: bool) -> Vec<Attachment> {
+    let mut found = Vec::new();
+    for word in
+        content.split(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '(' || c == ')')
+    {
+        if found.len() == 4 {
+            break;
+        }
+        let word = word.trim_matches(|c: char| c == '|' || c == '*' || c == '_');
+        if !word.starts_with("https://") {
+            continue;
+        }
+        let path = word
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let (picture, video) = media_kind(&path);
+        if !picture && !video {
+            continue;
+        }
+        let name = path.rsplit('/').next().unwrap_or("link").to_owned();
+        found.push(Attachment {
+            name,
+            size: None,
+            url: word.into(),
+            image: picture,
+            dimensions: None,
+            preview_url: picture.then(|| word.to_owned()),
+            view_url: picture.then(|| word.to_owned()),
+            still_url: None,
+            video_url: video.then(|| word.to_owned()),
+            link_url: Some(word.into()),
+            animated: path.ends_with(".gif"),
+            shown: Shown::Message,
+            spoiler,
+            description: None,
+        });
+    }
+    found
 }
 
 #[cfg(test)]

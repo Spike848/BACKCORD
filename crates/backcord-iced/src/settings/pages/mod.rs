@@ -49,6 +49,9 @@ mod messages;
 mod notifications;
 mod privacy;
 pub use privacy::PrivacyEvent;
+mod questify;
+#[cfg(test)]
+pub use questify::QuestifyChange;
 mod security;
 pub use security::network;
 
@@ -167,6 +170,7 @@ pub enum Pref {
     /// The Dynamic Island: on, its style (0 glass, 1 OLED), its sliders
     /// (and whether let go of), its glow's and text's colours.
     Island(bool),
+    PerfBar(bool),
     IslandStyle(usize),
     IslandOpacity(u32, bool),
     IslandGlow(u32, bool),
@@ -245,6 +249,19 @@ pub enum Pref {
     /// Extra Features' audio and video.
     ScreenShareAlert(bool),
     SilentCalls(bool),
+    VirtualCamera(bool),
+    UnlockEmbeds(bool),
+    CopyAnything(bool),
+    VoiceWatch(bool),
+    VideoDownload(bool),
+    NewChannelAlerts(bool),
+    HiddenFlags(bool),
+    FakeTyping(bool),
+    NameHistory(bool),
+    LocalNicknames(bool),
+    SoundboardEverywhere(bool),
+    BulkActions(bool),
+    FreeVoiceActivity(bool),
     MicBitrateOn(bool),
     MicBitrate(i32),
     StreamBitrateOn(bool),
@@ -284,6 +301,9 @@ pub enum Pref {
     RelationshipNotifier(bool),
     /// One of Relationship Notifier's removals, by its place in its dialog.
     RelationshipKind(usize, bool),
+    /// Questify on or off, and a change to its settings.
+    Questify(bool),
+    QuestifySet(questify::QuestifyChange),
     FakeNitro(bool),
     /// The size Fake Nitro's emoji links ask for, by its place in
     /// `backcord_core::fake_nitro::SIZES`.
@@ -294,11 +314,11 @@ pub enum Pref {
     /// A badge of `backcord_core::badge_spoofer::BADGES` ticked or not, by
     /// its place.
     SpoofedBadge(usize, bool),
-    /// The house, Nitro level and boost level Badge Spoofer shows: none for
-    /// 0, else the one after it in their lists.
-    SpoofedHouse(usize),
-    SpoofedNitro(usize),
-    SpoofedBoost(usize),
+    /// A house, Nitro level or boost level Badge Spoofer shows ticked or
+    /// not, by its place in its list.
+    SpoofedHouse(usize, bool),
+    SpoofedNitro(usize, bool),
+    SpoofedBoost(usize, bool),
     SpoofRealBadges(bool),
     ProxyOn(bool),
     Proxy(String),
@@ -768,6 +788,10 @@ impl Settings {
                 prefs.island = Some(on);
                 cx.keep("island", on);
             }
+            Pref::PerfBar(on) => {
+                prefs.perf_bar = Some(on);
+                cx.keep("perf_bar", on);
+            }
             Pref::IslandStyle(style) => {
                 let style = style.min(1) as u8;
                 prefs.island_style = Some(style);
@@ -1133,6 +1157,70 @@ impl Settings {
                 apply_av(prefs);
                 cx.keep("screen_share_alert", on);
             }
+            Pref::FreeVoiceActivity(on) => {
+                prefs.free_voice_activity = Some(on);
+                apply_av(prefs);
+                cx.keep("free_voice_activity", on);
+            }
+            Pref::BulkActions(on) => {
+                prefs.bulk_actions = Some(on);
+                cx.keep("bulk_actions", on);
+            }
+            Pref::SoundboardEverywhere(on) => {
+                prefs.soundboard_everywhere = Some(on);
+                apply_av(prefs);
+                cx.keep("soundboard_everywhere", on);
+            }
+            Pref::LocalNicknames(on) => {
+                prefs.local_nicknames = Some(on);
+                apply_av(prefs);
+                cx.keep("local_nicknames", on);
+            }
+            Pref::NameHistory(on) => {
+                prefs.name_history = Some(on);
+                apply_av(prefs);
+                cx.keep("name_history", on);
+            }
+            Pref::FakeTyping(on) => {
+                prefs.fake_typing = Some(on);
+                apply_av(prefs);
+                cx.keep("fake_typing", on);
+            }
+            Pref::HiddenFlags(on) => {
+                prefs.hidden_flags = Some(on);
+                apply_av(prefs);
+                cx.keep("hidden_flags", on);
+            }
+            Pref::NewChannelAlerts(on) => {
+                prefs.new_channel_alerts = Some(on);
+                apply_av(prefs);
+                cx.keep("new_channel_alerts", on);
+            }
+            Pref::VideoDownload(on) => {
+                prefs.video_download = Some(on);
+                apply_av(prefs);
+                cx.keep("video_download", on);
+            }
+            Pref::VoiceWatch(on) => {
+                prefs.voice_watch = Some(on);
+                apply_av(prefs);
+                cx.keep("voice_watch", on);
+            }
+            Pref::CopyAnything(on) => {
+                prefs.copy_anything = Some(on);
+                apply_av(prefs);
+                cx.keep("copy_anything", on);
+            }
+            Pref::UnlockEmbeds(on) => {
+                prefs.unlock_embeds = Some(on);
+                apply_av(prefs);
+                cx.keep("unlock_embeds", on);
+            }
+            Pref::VirtualCamera(on) => {
+                prefs.virtual_camera = Some(on);
+                apply_av(prefs);
+                cx.keep("virtual_camera", on);
+            }
             Pref::SilentCalls(on) => {
                 prefs.silent_calls = Some(on);
                 apply_av(prefs);
@@ -1330,6 +1418,12 @@ impl Settings {
                 crate::settings::relationship_notifier(prefs);
                 cx.keep(key, on);
             }
+            Pref::Questify(on) => {
+                prefs.questify = Some(on);
+                cx.keep("questify", on);
+                crate::questify::apply(cx.client, &cx.layout.prefs);
+            }
+            Pref::QuestifySet(change) => questify::apply(cx, change),
             Pref::FakeNitro(on) => {
                 prefs.fake_nitro = Some(on);
                 crate::settings::fake_nitro(prefs);
@@ -1363,20 +1457,33 @@ impl Settings {
                 cx.dispatch(Action::SpoofBadges(settings));
                 cx.keep("badge_spoofer_badges", badges);
             }
-            Pref::SpoofedHouse(index) | Pref::SpoofedNitro(index) | Pref::SpoofedBoost(index) => {
-                let (chosen, key) = match pref {
-                    Pref::SpoofedHouse(_) => {
-                        (&mut prefs.badge_spoofer_house, "badge_spoofer_house")
-                    }
-                    Pref::SpoofedNitro(_) => {
-                        (&mut prefs.badge_spoofer_nitro, "badge_spoofer_nitro")
-                    }
-                    _ => (&mut prefs.badge_spoofer_boost, "badge_spoofer_boost"),
+            Pref::SpoofedHouse(index, on)
+            | Pref::SpoofedNitro(index, on)
+            | Pref::SpoofedBoost(index, on) => {
+                use backcord_core::badge_spoofer::BadgeSpoofer;
+                let now = prefs.badge_spoofer();
+                let (mask, chosen, key) = match pref {
+                    Pref::SpoofedHouse(..) => (
+                        now.house,
+                        &mut prefs.badge_spoofer_houses,
+                        "badge_spoofer_houses",
+                    ),
+                    Pref::SpoofedNitro(..) => (
+                        now.nitro,
+                        &mut prefs.badge_spoofer_nitros,
+                        "badge_spoofer_nitros",
+                    ),
+                    _ => (
+                        now.boost,
+                        &mut prefs.badge_spoofer_boosts,
+                        "badge_spoofer_boosts",
+                    ),
                 };
-                *chosen = Some(index);
+                let mask = u32::from(BadgeSpoofer::toggled(mask, index, on));
+                *chosen = Some(mask);
                 let settings = prefs.badge_spoofer();
                 cx.dispatch(Action::SpoofBadges(settings));
-                cx.keep(key, index);
+                cx.keep(key, mask);
             }
             Pref::SpoofRealBadges(on) => {
                 prefs.badge_spoofer_real = Some(on);

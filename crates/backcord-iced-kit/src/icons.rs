@@ -127,6 +127,9 @@ pub enum Icon {
     Filter,
     /// Discord's Camera, Save Screenshot's button.
     Camera,
+    /// Discord's Quests, the rail's Quests, and its Orbs, a reward's.
+    Quests,
+    Orbs,
     Users,
     X,
     Scissors,
@@ -272,6 +275,8 @@ pub enum Icon {
     NoiseBars,
     NoiseBarsOff,
     Palette,
+    /// A person sitting cross-legged, meditating: Focus Mode's button.
+    Meditate,
     Help,
     /// The rail's Explore servers: a globe, or Phoenix's compass.
     Explore,
@@ -415,6 +420,7 @@ impl Icon {
         }
         match self {
             Icon::Brand(brand) => brand.svg(),
+            Icon::Meditate => icon!("meditate.svg"),
             Icon::Heart => icon!("heart.svg"),
             Icon::HeartFilled => icon!("heart-filled.svg"),
             Icon::SkipBack | Icon::Rewind => icon!("skip-back.svg"),
@@ -469,6 +475,8 @@ impl Icon {
             Icon::Flag => include_str!("../icons/discord/flag.svg"),
             Icon::Filter => include_str!("../icons/discord/filter.svg"),
             Icon::Camera => include_str!("../icons/discord/camera.svg"),
+            Icon::Quests => include_str!("../icons/discord/quests.svg"),
+            Icon::Orbs => include_str!("../icons/discord/orbs.svg"),
             Icon::Users => icon!("users.svg"),
             Icon::X => icon!("x.svg"),
             Icon::Scissors | Icon::Clips => icon!("scissors.svg"),

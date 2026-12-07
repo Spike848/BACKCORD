@@ -375,6 +375,13 @@ impl Application {
                 Some(_) => choices.push(MenuChoice::AddNickname),
                 None => {}
             }
+            if crate::extras::local_nicknames() {
+                choices.push(MenuChoice::LocalName);
+            }
+            #[cfg(feature = "discord")]
+            if backcord_discord::name_history::on() {
+                choices.push(MenuChoice::NameHistory);
+            }
         }
         // In a voice channel they're in: muting them or their soundboard,
         // or not showing their camera, for this account, or its own mute and deafen in the call it's in

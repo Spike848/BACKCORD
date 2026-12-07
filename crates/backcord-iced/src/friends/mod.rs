@@ -67,6 +67,13 @@ pub struct Friends {
     pub note_closed: bool,
     /// The friend group being made or edited.
     pub group: Option<groups::Draft>,
+    /// Add Friend's friend link, as made or why not, and whether it's
+    /// being made or revoked.
+    pub link: Option<Result<backcord_core::friend_link::Link, String>>,
+    link_busy: bool,
+    /// What accepting a friend link pasted in the field came to: who's a
+    /// friend now, or why not.
+    link_note: Option<Result<String, String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +112,15 @@ pub enum Event {
     SaveGroup,
     DeleteGroup,
     CloseGroup,
+    /// Add Friend's friend link: make (or show) it, then what came of it;
+    /// copy it; revoke them, then what came of it.
+    MakeLink,
+    LinkMade(Result<backcord_core::friend_link::Link, String>),
+    CopyLink,
+    RevokeLinks,
+    LinksRevoked(Result<(), String>),
+    /// A friend link pasted in the field was accepted: who, or why not.
+    LinkAccepted(Result<String, String>),
 }
 
 /// The DM home's screen in place of a conversation, if one shows.
@@ -174,13 +190,63 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::AddName(name) => {
             app.friends.add_name = name;
+            app.friends.link_note = None;
             return Task::none();
         }
         Event::Send => {
             let name = app.friends.add_name.clone();
+            // A friend link pasted in place of a username is accepted.
+            if let Some(code) = backcord_core::friend_link::code_in(&name) {
+                app.friends.link_busy = true;
+                app.friends.link_note = None;
+                return Task::batch([
+                    app.sync(),
+                    Task::perform(backcord_core::friend_link::accept(code), |accepted| {
+                        Message::Friends(Event::LinkAccepted(accepted))
+                    }),
+                ]);
+            }
             if !name.trim().is_empty() {
                 app.client.dispatch(Action::AddFriend(name));
             }
+        }
+        Event::LinkAccepted(accepted) => {
+            app.friends.link_busy = false;
+            if accepted.is_ok() {
+                app.friends.add_name.clear();
+            }
+            app.friends.link_note = Some(accepted);
+        }
+        Event::MakeLink => {
+            app.friends.link_busy = true;
+            return Task::batch([
+                app.sync(),
+                Task::perform(backcord_core::friend_link::make(), |made| {
+                    Message::Friends(Event::LinkMade(made))
+                }),
+            ]);
+        }
+        Event::LinkMade(made) => {
+            app.friends.link_busy = false;
+            app.friends.link = Some(made);
+        }
+        Event::CopyLink => {
+            if let Some(Ok(link)) = &app.friends.link {
+                return iced::clipboard::write(link.url.clone());
+            }
+        }
+        Event::RevokeLinks => {
+            app.friends.link_busy = true;
+            return Task::batch([
+                app.sync(),
+                Task::perform(backcord_core::friend_link::revoke(), |revoked| {
+                    Message::Friends(Event::LinksRevoked(revoked))
+                }),
+            ]);
+        }
+        Event::LinksRevoked(revoked) => {
+            app.friends.link_busy = false;
+            app.friends.link = revoked.err().map(Err);
         }
         Event::CloseAdd => {
             app.client.dispatch(Action::CloseAddFriend);
@@ -922,7 +988,7 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .align_y(Alignment::Center),
         container(
             text(backcord_iced_kit::i18n::tr(
-                "You can add friends with their Discord username."
+                "You can add friends with their Discord username, or paste their friend link."
             ))
             .size(16)
             .font(SEMIBOLD)
@@ -961,7 +1027,109 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     if !note.is_empty() {
         page = page.push(text(note).size(14).color(ink));
     }
+    match &ctx.friends.link_note {
+        Some(Ok(name)) => {
+            page = page.push(
+                text(backcord_iced_kit::i18n::t(format!(
+                    "You and {name} are friends now."
+                )))
+                .size(14)
+                .color(theme.live),
+            );
+        }
+        Some(Err(error)) => page = page.push(text(error.clone()).size(14).color(theme.danger)),
+        None => {}
+    }
+    page = page.push(Space::new().height(24)).push(friend_link(ctx));
     page.height(Length::Fill).into()
+}
+
+/// Add Friend's friend link: a link anyone opens to become your friend,
+/// made, copied and revoked here.
+fn friend_link<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let tr = backcord_iced_kit::i18n::tr;
+    let busy = ctx.friends.link_busy;
+    let mut part = column![
+        text(tr("YOUR FRIEND LINK")).size(12).font(BOLD).color(theme.muted),
+        text(tr(
+            "Anyone who opens it becomes your friend, without a request. Send it only to people you know."
+        ))
+        .size(14)
+        .color(theme.secondary),
+    ]
+    .spacing(6);
+    let line: Element<'a, Message> = match &ctx.friends.link {
+        Some(Ok(link)) => {
+            let mut about = String::new();
+            if let Some(date) = link.expires.as_deref().and_then(|at| at.get(..10)) {
+                let parts: Vec<&str> = date.split('-').collect();
+                if let [year, month, day] = parts[..] {
+                    about = backcord_iced_kit::i18n::t(format!("Works until {day}/{month}/{year}"));
+                }
+            }
+            if let Some(left) = link.uses_left {
+                if !about.is_empty() {
+                    about.push_str(" · ");
+                }
+                about.push_str(&backcord_iced_kit::i18n::t(format!("{left} uses left")));
+            }
+            let (ground, edge) = (theme.sunken, theme.line);
+            column![
+                container(
+                    row![
+                        text(link.url.clone())
+                            .size(15)
+                            .color(theme.text)
+                            .width(Length::Fill),
+                        action(
+                            theme,
+                            tr("Copy"),
+                            Kind::Primary,
+                            Some(Message::Friends(Event::CopyLink))
+                        )
+                        .small()
+                        .height(32.0),
+                        action(
+                            theme,
+                            tr("Revoke"),
+                            Kind::Danger,
+                            (!busy).then_some(Message::Friends(Event::RevokeLinks)),
+                        )
+                        .small()
+                        .height(32.0),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([8, 12]))
+                .style(move |_| crate::style::outlined(ground, edge, 8.0)),
+                text(about).size(12).color(theme.muted),
+            ]
+            .spacing(6)
+            .into()
+        }
+        other => {
+            let mut line = row![
+                action(
+                    theme,
+                    tr("Create Friend Link"),
+                    Kind::Primary,
+                    (!busy).then_some(Message::Friends(Event::MakeLink)),
+                )
+                .small()
+                .height(32.0)
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center);
+            if let Some(Err(error)) = other {
+                line = line.push(text(error.clone()).size(14).color(theme.danger));
+            }
+            line.into()
+        }
+    };
+    part = part.push(line);
+    part.into()
 }
 
 /// A friend in the list: ruled from the one above unless pointed at; a

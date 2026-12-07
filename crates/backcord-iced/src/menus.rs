@@ -200,6 +200,9 @@ pub enum MenuAct {
     ForwardSelection,
     CopyText,
     CopySelection,
+    /// Copy Emoji & Stickers: the message's custom emoji and stickers added
+    /// to a server of one's own.
+    CopyExpressions,
     /// Translate, or Revert Translation (`translate.rs`).
     Translate,
     EndPoll,
@@ -295,6 +298,8 @@ pub enum MenuAct {
     /// copied or opened.
     CopyTextLink,
     OpenTextLink,
+    /// Video Download: the link in the row's `key` saved by yt-dlp.
+    DownloadVideo,
     /// Words on a profile, selected or its whole bio, in the row's `key`:
     /// copied.
     CopyWords,
@@ -320,6 +325,9 @@ pub enum MenuAct {
     /// `key`: Pin Tab or Unpin Tab, and Close Tab.
     TogglePinTab,
     CloseTab,
+    /// A row of Questify's menus, the Quests button's and a quest card's,
+    /// by its `key` (`questify::menu_act`).
+    Quest,
 }
 
 #[derive(Clone)]
@@ -602,6 +610,13 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             MenuAct::CopyText,
             backcord_iced_kit::i18n::tr("Copy text"),
             Icon::Copy,
+        ));
+    }
+    if !backcord_core::application::steal::copyable_is_empty(&message) {
+        rows.push(row(
+            MenuAct::CopyExpressions,
+            backcord_iced_kit::i18n::tr("Copy Emoji & Stickers"),
+            Icon::Sticker,
         ));
     }
     // With a translation service chosen in Settings' Language.
@@ -1070,6 +1085,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             Task::batch([app.sync(), operation::focus(NOBODY)])
         }
         MenuAct::FriendsList => Task::batch([focus, crate::friends::choose(app, &row.key, ticked)]),
+        MenuAct::Quest => Task::batch([focus, crate::questify::menu_act(app, &row.key)]),
         MenuAct::SearchSort => {
             let sort = crate::search::sort_of(&row.key);
             app.client
@@ -1079,6 +1095,20 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::OpenTextLink => {
             crate::browser::open(&row.key);
             focus
+        }
+        MenuAct::DownloadVideo => {
+            app.client.dispatch(Action::Notice(format!(
+                "Downloading the video of {}…",
+                row.key
+            )));
+            Task::batch([
+                focus,
+                app.sync(),
+                Task::perform(
+                    backcord_core::video_download::download(row.key.clone()),
+                    |done| Message::Settings(crate::settings::Event::VideoDownloaded(done)),
+                ),
+            ])
         }
         MenuAct::StopWatchingStream => {
             app.client
@@ -1154,7 +1184,14 @@ pub fn add_link_rows(app: &mut App, link: &str) {
             Icon::Link,
         ),
     ];
-    menu.rows.splice(at..at, rows);
+    let video = app.layout.prefs.video_download.unwrap_or(false).then(|| {
+        row(
+            MenuAct::DownloadVideo,
+            backcord_iced_kit::i18n::tr("Download Video"),
+            Icon::Download,
+        )
+    });
+    menu.rows.splice(at..at, rows.into_iter().chain(video));
     crate::menu_folds::refold(app);
 }
 
@@ -1190,6 +1227,12 @@ pub fn act(
                 .map(|message| message.body.clone())
                 .unwrap_or_default();
             Task::batch([iced::clipboard::write(body), focus])
+        }
+        MenuAct::CopyExpressions => {
+            app.client.dispatch(Action::CopyExpressions(
+                backcord_core::application::CopyInput::Open(item),
+            ));
+            Task::batch([app.sync(), focus])
         }
         MenuAct::Translate => Task::batch([
             crate::translate::update(app, crate::translate::Event::Toggle(item)),
@@ -1342,6 +1385,7 @@ pub fn act(
         // A menu's own, which `carry_out` hands to `sub_act`.
         MenuAct::SearchSort
         | MenuAct::FriendsList
+        | MenuAct::Quest
         | MenuAct::StopWatchingStream
         | MenuAct::MuteStream
         | MenuAct::Upscale
@@ -1368,6 +1412,7 @@ pub fn act(
         | MenuAct::SearchImage(_)
         | MenuAct::CopyTextLink
         | MenuAct::OpenTextLink
+        | MenuAct::DownloadVideo
         | MenuAct::CopyWords
         | MenuAct::RemoveReactions
         | MenuAct::Remind

@@ -1366,22 +1366,30 @@ fn badge_spoofer_starts_off_and_dresses_only_ones_own_profile() {
     assert_eq!(
         (
             prefs.badge_spoofer_badges,
-            prefs.badge_spoofer_house,
-            prefs.badge_spoofer_nitro,
-            prefs.badge_spoofer_boost
+            prefs.badge_spoofer_houses,
+            prefs.badge_spoofer_nitros,
+            prefs.badge_spoofer_boosts
         ),
-        (Some(1), Some(2), Some(4), Some(6))
+        (Some(1), Some(1 << 1), Some(1 << 3), Some(1 << 5))
     );
     // The core has the choice, still off.
     let spoofer = app.client.state().badge_spoofer;
-    assert!(!spoofer.on && spoofer.has(0) && spoofer.nitro == 4);
+    assert!(!spoofer.on && spoofer.has(0) && spoofer.nitro == 1 << 3);
     let again = start(&folder, true);
     assert_eq!(
         again.client.state().badge_spoofer,
         spoofer,
         "told as it starts"
     );
-    assert_eq!(stored(&folder)["badge_spoofer_house"], 2);
+    assert_eq!(stored(&folder)["badge_spoofer_houses"], 2);
+    // Another house beside it.
+    interact(&mut app, |ui| {
+        ui.click("Balance").expect("a second house");
+    });
+    assert_eq!(app.client.state().badge_spoofer.house, 0b110);
+    interact(&mut app, |ui| {
+        ui.click("Balance").expect("off again");
+    });
 
     // Turned on, with one's own profile and someone else's on screen.
     app.layout.prefs.badge_spoofer = Some(true);

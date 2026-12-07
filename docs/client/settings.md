@@ -625,3 +625,12 @@ Local Blur and Auto Stream Proof on:
   custom status becomes the next one listed (`Action::CycleStatus`), round
   and round. Typing Friends (`typing_friends`): the Friends list says
   "Typing to you…" for a friend typing in your DM, in place of their status.
+- Questify (`questify`, on by default, and `questify_settings`, an object
+  with all its dialog's choices; `questify.rs` and `pages/questify.rs`,
+  ported from Equicord's Questify by Etorix, GPL-3.0-or-later): its dialog
+  has Questify's sections, Quest Features, Quest Button, Quest Relevancy,
+  Quest Notifications (each with its sound, a volume and Play, and the
+  fetch interval), Quest Tiles and Reorder Quests (positions that swap,
+  subsorts, Quest Page Memory). They reach the core as
+  `QuestInput::Questify` and `extras::set_quests_off`, at start too; see
+  [Questify](../discord/quests.md#questify).

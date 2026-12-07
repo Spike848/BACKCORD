@@ -56,6 +56,18 @@ pub use crate::discord_text::auto_bump::{AutoBump, set as set_auto_bump};
 #[cfg(feature = "discord")]
 pub use backcord_discord::auto_bump::channel_id as auto_bump_channel_id;
 
+/// Questify's "Disable all Quest features": Discord's quests aren't read
+/// as it connects. See [`crate::application::Questify`].
+static QUESTS_OFF: AtomicBool = AtomicBool::new(false);
+
+pub fn set_quests_off(off: bool) {
+    QUESTS_OFF.store(off, Ordering::Relaxed);
+}
+
+pub fn quests_off() -> bool {
+    !cfg!(test) && QUESTS_OFF.load(Ordering::Relaxed)
+}
+
 /// Anti Group Call: a Discord group DM's call doesn't ring this account
 /// (see [`crate::application::Action::AntiGroupCall`], which sets this).
 static ANTI_GROUP_CALL: AtomicBool = AtomicBool::new(false);
@@ -121,6 +133,133 @@ pub fn set_silent_calls(on: bool) {
 
 pub fn silent_calls() -> bool {
     SILENT_CALLS.load(Ordering::Relaxed)
+}
+
+/// Copy Anything: people's menus copy their name, username and status.
+static COPY_ANYTHING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_copy_anything(on: bool) {
+    COPY_ANYTHING.store(on, Ordering::Relaxed);
+}
+
+pub fn copy_anything() -> bool {
+    COPY_ANYTHING.load(Ordering::Relaxed)
+}
+
+/// Voice Watch: voice changes in every server, logged.
+static VOICE_WATCH: AtomicBool = AtomicBool::new(false);
+
+pub fn set_voice_watch(on: bool) {
+    VOICE_WATCH.store(on, Ordering::Relaxed);
+}
+
+pub fn voice_watch() -> bool {
+    VOICE_WATCH.load(Ordering::Relaxed)
+}
+
+/// New Channel Alerts: a notification when a server gets a channel.
+static NEW_CHANNEL_ALERTS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_new_channel_alerts(on: bool) {
+    NEW_CHANNEL_ALERTS.store(on, Ordering::Relaxed);
+}
+
+pub fn new_channel_alerts() -> bool {
+    NEW_CHANNEL_ALERTS.load(Ordering::Relaxed)
+}
+
+/// Hidden Flags: profiles list the account flags Discord's client
+/// doesn't show.
+static HIDDEN_FLAGS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_hidden_flags(on: bool) {
+    HIDDEN_FLAGS.store(on, Ordering::Relaxed);
+}
+
+pub fn hidden_flags() -> bool {
+    HIDDEN_FLAGS.load(Ordering::Relaxed)
+}
+
+/// The names of the account flags in `flags`, those Discord documents
+/// and those its client knows but doesn't show, lowest bit first.
+pub fn account_flags(flags: u64) -> Vec<&'static str> {
+    const NAMES: [(u32, &str); 28] = [
+        (0, "Discord Staff"),
+        (1, "Partnered Server Owner"),
+        (2, "HypeSquad Events"),
+        (3, "Bug Hunter"),
+        (4, "MFA by SMS"),
+        (5, "Premium promo dismissed"),
+        (6, "HypeSquad Bravery"),
+        (7, "HypeSquad Brilliance"),
+        (8, "HypeSquad Balance"),
+        (9, "Early Supporter"),
+        (10, "Team user"),
+        (11, "Internal application"),
+        (12, "System user"),
+        (13, "Has an unread urgent message"),
+        (14, "Bug Hunter Gold"),
+        (15, "Underage deleted"),
+        (16, "Verified bot"),
+        (17, "Early Verified Bot Developer"),
+        (18, "Discord Certified Moderator"),
+        (19, "Bot using HTTP interactions"),
+        (20, "Likely spammer"),
+        (21, "Nitro disabled"),
+        (22, "Active Developer"),
+        (23, "Provisional account"),
+        (33, "High global rate limit"),
+        (34, "Deleted"),
+        (35, "Disabled for suspicious activity"),
+        (44, "Quarantined"),
+    ];
+    let mut names: Vec<&'static str> = NAMES
+        .iter()
+        .filter(|(bit, _)| flags & (1 << bit) != 0)
+        .map(|(_, name)| *name)
+        .collect();
+    if flags & (1 << 50) != 0 {
+        names.push("Collaborator");
+    }
+    if flags & (1 << 51) != 0 {
+        names.push("Restricted collaborator");
+    }
+    names
+}
+
+/// Local Nicknames: people's menus offer a name only this account sees.
+static LOCAL_NICKNAMES: AtomicBool = AtomicBool::new(false);
+
+pub fn set_local_nicknames(on: bool) {
+    LOCAL_NICKNAMES.store(on, Ordering::Relaxed);
+}
+
+pub fn local_nicknames() -> bool {
+    LOCAL_NICKNAMES.load(Ordering::Relaxed)
+}
+
+/// Soundboard Everywhere: every server's sounds in any call; those
+/// Discord wouldn't play for this account go through the microphone.
+static SOUNDBOARD_EVERYWHERE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_soundboard_everywhere(on: bool) {
+    SOUNDBOARD_EVERYWHERE.store(on, Ordering::Relaxed);
+}
+
+pub fn soundboard_everywhere() -> bool {
+    SOUNDBOARD_EVERYWHERE.load(Ordering::Relaxed)
+}
+
+/// Free Voice Activity: a channel that denies Use Voice Activity doesn't
+/// force push to talk; Discord's client alone holds to that permission.
+static FREE_VOICE_ACTIVITY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_free_voice_activity(on: bool) {
+    FREE_VOICE_ACTIVITY.store(on, Ordering::Relaxed);
+}
+
+pub fn free_voice_activity() -> bool {
+    FREE_VOICE_ACTIVITY.load(Ordering::Relaxed)
 }
 
 /// Screen Share Alert: a notification when someone in the call starts

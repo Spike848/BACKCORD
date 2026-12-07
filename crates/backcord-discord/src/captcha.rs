@@ -247,7 +247,7 @@ fn page(captcha: &Captcha) -> String {
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Link Discord to BACKCORD</title>
+<title>Discord captcha</title>
 <style>
   body {{ margin: 0; min-height: 100vh; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 16px;
@@ -255,8 +255,8 @@ fn page(captcha: &Captcha) -> String {
   h1 {{ font-size: 20px; margin: 0; }}
   p {{ margin: 0; color: #b5bac1; }}
 </style>
-<h1>Link Discord to BACKCORD</h1>
-<p id="note">Discord wants to check you're a person before it links your account.</p>
+<h1>Discord captcha</h1>
+<p id="note">Discord wants to check you're a person before it goes on.</p>
 <div id="captcha"></div>
 <script>
   const sitekey = {sitekey};
@@ -272,9 +272,11 @@ fn page(captcha: &Captcha) -> String {
       const answer = await fetch(location.pathname, {{ method: "POST", body: solution }});
       note.textContent = answer.ok
         ? "Done. You can close this page and go back to BACKCORD."
-        : "BACKCORD didn't take it. Start linking again in BACKCORD.";
+        : "BACKCORD didn't take it. Try again in BACKCORD.";
+      // In BACKCORD's own window, which closes once it's solved.
+      if (answer.ok && window.ipc && window.ipc.postMessage) window.ipc.postMessage("solved");
     }} catch {{
-      note.textContent = "BACKCORD stopped waiting. Start linking again in BACKCORD.";
+      note.textContent = "BACKCORD stopped waiting. Try again in BACKCORD.";
     }}
   }}
 </script>

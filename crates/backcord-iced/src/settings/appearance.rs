@@ -1325,6 +1325,7 @@ impl<'a> Page<'a> {
             parts.push(self.glimpsed(Glimpse::WindowCorners, self.window_corners_slider()));
         }
         parts.push(self.island_switch());
+        parts.push(self.perf_switch());
         let more = (prefs.island == Some(true)).then(|| (MORE_ISLAND, self.island_look()));
         self.section(
             backcord_iced_kit::i18n::tr("Window"),
@@ -1970,6 +1971,22 @@ impl<'a> Page<'a> {
         )
         .description(backcord_iced_kit::i18n::tr(
             "A pill at the top with the call's buttons and Spotify's player, while you're in a call or Spotify plays.",
+        ))
+        .view(self.cx.look)
+    }
+
+    /// The title bar's performance readout switch.
+    fn perf_switch(self) -> Element<'a, Message> {
+        let on = self.cx.layout.prefs.perf_bar != Some(false);
+        switch(
+            backcord_iced_kit::i18n::tr("Performance in the Title Bar"),
+            on,
+            Some(Message::Settings(SettingsEvent::Pref(
+                super::pages::Pref::PerfBar(!on),
+            ))),
+        )
+        .description(backcord_iced_kit::i18n::tr(
+            "Shows how much processor, memory and graphics card BACKCORD itself is using, updated every second.",
         ))
         .view(self.cx.look)
     }

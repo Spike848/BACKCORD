@@ -384,7 +384,7 @@ the guide's authors' avatars or a resource's picture.
 
 ## Exploring Italian servers
 
-The globe under Add a server on the rail opens Explore servers
+The globe under Add a server and Quests on the rail opens Explore servers
 (`backcord-discord/src/explore.rs`, `application/explore.rs`,
 `server_dialogs/explore.rs`). It reads DISBOARD's pages as a browser does,
 with a client of its own that never carries Discord's login: the Italian

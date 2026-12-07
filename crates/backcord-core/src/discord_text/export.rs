@@ -103,6 +103,11 @@ fn start(export: ChatExport, discord: Result<&Discord, &str>, events: &Unbounded
             Ok(None) => (0, ExportEnd::Stopped),
             Ok(Some(messages)) => {
                 let count = messages.len();
+                let media = if export.save_files {
+                    crate::chat_export::media(&messages)
+                } else {
+                    Vec::new()
+                };
                 // A long history takes a while to write out, off the runtime.
                 let (title, format, attachments) =
                     (export.title.clone(), export.format, export.attachments);
@@ -114,6 +119,9 @@ fn start(export: ChatExport, discord: Result<&Discord, &str>, events: &Unbounded
                 match tokio::fs::write(&export.path, contents).await {
                     Ok(()) => {
                         tracing::info!(messages = count, "exported a chat");
+                        if !media.is_empty() {
+                            save_media(&discord, &export.path, media, &stop).await;
+                        }
                         (count, ExportEnd::Saved(export.path.clone()))
                     }
                     Err(error) => {
@@ -136,4 +144,55 @@ fn start(export: ChatExport, discord: Result<&Discord, &str>, events: &Unbounded
             end: Some(end),
         });
     });
+}
+
+/// The most a downloaded file may take: Discord's largest upload.
+const LARGEST_FILE: u64 = 500 << 20;
+
+/// Downloads the chat's files and pictures into the folder beside the
+/// exported file, one at a time, skipping those already there; one that
+/// fails is left out. The dialog's stop ends it after the file going on.
+async fn save_media(
+    discord: &Discord,
+    path: &std::path::Path,
+    media: Vec<(String, String)>,
+    stop: &AtomicBool,
+) {
+    let folder = crate::chat_export::files_folder(path);
+    if let Err(error) = tokio::fs::create_dir_all(&folder).await {
+        tracing::warn!(%error, "could not make the exported chat's files folder");
+        return;
+    }
+    let (mut saved, mut failed) = (0usize, 0usize);
+    for (name, url) in media {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let target = folder.join(&name);
+        if target.exists() {
+            continue;
+        }
+        let partial = folder.join(format!("{name}.part"));
+        let fetched = async {
+            let mut file = std::fs::File::create(&partial)?;
+            discord.download_into(&url, &mut file, LARGEST_FILE).await?;
+            drop(file);
+            std::fs::rename(&partial, &target)?;
+            anyhow::Ok(())
+        }
+        .await;
+        match fetched {
+            Ok(()) => saved += 1,
+            Err(error) => {
+                failed += 1;
+                let _ = std::fs::remove_file(&partial);
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    file = name,
+                    "could not download an exported chat's file"
+                );
+            }
+        }
+    }
+    tracing::info!(saved, failed, "downloaded an exported chat's files");
 }

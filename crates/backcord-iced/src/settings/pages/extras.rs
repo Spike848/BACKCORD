@@ -46,6 +46,10 @@ pub enum Extra {
     TimedMessages,
     /// Custom plug-ins' console.
     PluginConsole,
+    Questify,
+    BulkActions,
+    VoiceWatch,
+    VirtualCamera,
 }
 
 /// Hands the core and Discord's side the audio and video extras as
@@ -54,6 +58,24 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     use backcord_core::backcord_discord::{opus, stream_connection};
     backcord_core::extras::set_screen_share_alert(prefs.screen_share_alert.unwrap_or(false));
     backcord_core::extras::set_silent_calls(prefs.silent_calls.unwrap_or(false));
+    backcord_core::camera::set_virtual(
+        prefs
+            .virtual_camera_file
+            .as_ref()
+            .filter(|_| prefs.virtual_camera.unwrap_or(false))
+            .map(std::path::PathBuf::from),
+    );
+    backcord_core::backcord_discord::message::set_unlock_embeds(
+        prefs.unlock_embeds.unwrap_or(false),
+    );
+    backcord_core::extras::set_copy_anything(prefs.copy_anything.unwrap_or(false));
+    backcord_core::extras::set_voice_watch(prefs.voice_watch.unwrap_or(false));
+    backcord_core::extras::set_new_channel_alerts(prefs.new_channel_alerts.unwrap_or(false));
+    backcord_core::extras::set_hidden_flags(prefs.hidden_flags.unwrap_or(false));
+    backcord_core::backcord_discord::name_history::set_on(prefs.name_history.unwrap_or(false));
+    backcord_core::extras::set_local_nicknames(prefs.local_nicknames.unwrap_or(false));
+    backcord_core::extras::set_soundboard_everywhere(prefs.soundboard_everywhere.unwrap_or(false));
+    backcord_core::extras::set_free_voice_activity(prefs.free_voice_activity.unwrap_or(false));
     backcord_core::extras::set_typing_friends(prefs.typing_friends.unwrap_or(false));
     opus::set_mic_bitrate(
         prefs
@@ -460,38 +482,6 @@ fn fake_nitro_size(prefs: &crate::layout::Prefs) -> u16 {
         .unwrap_or(DEFAULT_SIZE)
 }
 
-/// Badge Spoofer's Nitro levels and boost levels, each "None" first, in the
-/// two rows its dialog shows each in.
-const LEVEL_ROWS: [[usize; 5]; 2] = [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]];
-
-/// A choice of none or one of `list`, by their labels, in [`LEVEL_ROWS`]'
-/// rows: 0 for none, else the one after it.
-fn level_rows<'a>(
-    theme: &crate::theme::Theme,
-    list: &[backcord_core::badge_spoofer::Spoofable],
-    chosen: usize,
-    choose: fn(usize) -> Pref,
-) -> Vec<Element<'a, Message>> {
-    let tr = backcord_iced_kit::i18n::tr;
-    let label = |index: usize| match index.checked_sub(1) {
-        None => tr("None"),
-        Some(index) => list.get(index).map_or("", |badge| tr(badge.label)),
-    };
-    LEVEL_ROWS
-        .iter()
-        .map(|indices| {
-            let indices = *indices;
-            let current = indices
-                .iter()
-                .position(|index| *index == chosen)
-                .unwrap_or(usize::MAX);
-            choices_within(theme, &indices.map(label), current, 480.0, move |at| {
-                pref(choose(indices[at]))
-            })
-        })
-        .collect()
-}
-
 /// The plugins' search field's id.
 pub const PLUGIN_SEARCH: &str = "plugin-search";
 
@@ -562,13 +552,34 @@ impl<'a> Page<'a> {
         let badge_spoofer = prefs.badge_spoofer.unwrap_or(false);
         let share_alert = prefs.screen_share_alert.unwrap_or(false);
         let silent_calls = prefs.silent_calls.unwrap_or(false);
+        let virtual_camera = prefs.virtual_camera.unwrap_or(false);
+        let unlock_embeds = prefs.unlock_embeds.unwrap_or(false);
+        let copy_anything = prefs.copy_anything.unwrap_or(false);
+        let voice_watch = prefs.voice_watch.unwrap_or(false);
+        let video_download = prefs.video_download.unwrap_or(false);
+        let new_channel_alerts = prefs.new_channel_alerts.unwrap_or(false);
+        let hidden_flags = prefs.hidden_flags.unwrap_or(false);
+        let fake_typing = prefs.fake_typing.unwrap_or(false);
+        let name_history = prefs.name_history.unwrap_or(false);
+        let local_nicknames = prefs.local_nicknames.unwrap_or(false);
+        let soundboard_everywhere = prefs.soundboard_everywhere.unwrap_or(false);
+        let bulk_actions = prefs.bulk_actions.unwrap_or(false);
+        let free_voice_activity = prefs.free_voice_activity.unwrap_or(false);
         let mic_bitrate = prefs.mic_bitrate_on.unwrap_or(false);
         let stream_bitrate = prefs.stream_bitrate_on.unwrap_or(false);
         let stream_preview = prefs.custom_stream_preview_on.unwrap_or(false);
         let soundpad = prefs.soundpad.unwrap_or(false);
         let status_cycler = prefs.status_cycler.unwrap_or(false);
         let typing_friends = prefs.typing_friends.unwrap_or(false);
+        let questify = crate::questify::on(prefs);
         let cards: Vec<Element<'a, Message>> = [
+            self.plugin(
+                tr("Questify"),
+                tr("Enhances Quests: a Quests button with the count of unclaimed Quests, notifications of new and completed Quests, tile colours, sorting by status, ignored Quests and auto-enroll."),
+                questify,
+                Pref::Questify(!questify),
+                Some(Extra::Questify),
+            ),
             self.plugin(
                 tr("Emulate Platforms"),
                 tr("Shows the platforms people are online on beside their names, coloured by their status, and chooses the platform Discord sees you on."),
@@ -904,6 +915,97 @@ impl<'a> Page<'a> {
                 share_alert,
                 Pref::ScreenShareAlert(!share_alert),
                 None,
+            ),
+            self.plugin(
+                tr("Free Voice Activity"),
+                tr("Voice channels that require push to talk let you use voice activity anyway: Discord's own client is what holds you to it."),
+                free_voice_activity,
+                Pref::FreeVoiceActivity(!free_voice_activity),
+                None,
+            ),
+            self.plugin(
+                tr("Bulk Actions"),
+                tr("Close every DM, ignore every friend request, or leave many servers at once. Discord gets them one a second, so it doesn't refuse them for coming too fast."),
+                bulk_actions,
+                Pref::BulkActions(!bulk_actions),
+                Some(Extra::BulkActions),
+            ),
+            self.plugin(
+                tr("Soundboard Everywhere"),
+                tr("Every server's soundboard sounds show in any call, even without Nitro or Use Soundboard. Those Discord wouldn't play for you go through your microphone, as SoundPad does, so nothing goes while you're muted."),
+                soundboard_everywhere,
+                Pref::SoundboardEverywhere(!soundboard_everywhere),
+                None,
+            ),
+            self.plugin(
+                tr("Local Nicknames"),
+                tr("Adds Local nickname to people's menus: a name of your choice shown in place of theirs everywhere in BACKCORD, only to you. Discord isn't told."),
+                local_nicknames,
+                Pref::LocalNicknames(!local_nicknames),
+                None,
+            ),
+            self.plugin(
+                tr("Name History"),
+                tr("Keeps the names and usernames BACKCORD sees people go by, from when it's turned on, and adds Name history to their menus."),
+                name_history,
+                Pref::NameHistory(!name_history),
+                None,
+            ),
+            self.plugin(
+                tr("Fake Typing"),
+                tr("While it's on, you show as typing in the Discord channel or DM you have open, for as long as you leave it on."),
+                fake_typing,
+                Pref::FakeTyping(!fake_typing),
+                None,
+            ),
+            self.plugin(
+                tr("Hidden Flags"),
+                tr("Adds Account Flags to profiles: every flag Discord sends for the account, also those its client doesn't show, such as Likely spammer or Provisional account."),
+                hidden_flags,
+                Pref::HiddenFlags(!hidden_flags),
+                None,
+            ),
+            self.plugin(
+                tr("New Channel Alerts"),
+                tr("Notifies you when a channel appears in one of your servers, text or voice; a click opens it."),
+                new_channel_alerts,
+                Pref::NewChannelAlerts(!new_channel_alerts),
+                None,
+            ),
+            self.plugin(
+                tr("Video Download"),
+                tr("Adds Download Video to a link's menu in messages: YouTube, TikTok, Instagram, X and the many sites yt-dlp knows, saved in Downloads. Needs yt-dlp.exe beside BACKCORD.exe or on the PATH."),
+                video_download,
+                Pref::VideoDownload(!video_download),
+                None,
+            ),
+            self.plugin(
+                tr("Voice Watch"),
+                tr("Shows who is live or on camera right now in all your servers, and keeps a log of who joins, leaves or moves between voice channels and turns their mute, deafen, stream or camera on or off, with when. Kept while BACKCORD runs."),
+                voice_watch,
+                Pref::VoiceWatch(!voice_watch),
+                Some(Extra::VoiceWatch),
+            ),
+            self.plugin(
+                tr("Copy Anything"),
+                tr("Adds Copy Name, Copy Username and Copy Status to people's menus, for text Discord doesn't let you select. Bios copy with a right click on them."),
+                copy_anything,
+                Pref::CopyAnything(!copy_anything),
+                None,
+            ),
+            self.plugin(
+                tr("Unlock Embeds"),
+                tr("Pictures and videos linked where Discord shows no preview, such as servers that don't allow embeds, show anyway. BACKCORD fetches them from the site itself, which sees your IP address. Messages already loaded change once they load again."),
+                unlock_embeds,
+                Pref::UnlockEmbeds(!unlock_embeds),
+                None,
+            ),
+            self.plugin(
+                tr("Virtual Camera"),
+                tr("Sends a picture or an animated GIF of your choice in place of your camera, in calls and Go Live. Pick it in the plug-in's settings; it takes over from the next time your camera turns on."),
+                virtual_camera,
+                Pref::VirtualCamera(!virtual_camera),
+                Some(Extra::VirtualCamera),
             ),
             self.plugin(
                 tr("Silent Calls"),
@@ -1607,6 +1709,49 @@ impl<'a> Page<'a> {
             Extra::BadgeSpoofer => {
                 use backcord_core::badge_spoofer::{BADGES, BOOSTS, HOUSES, NITRO};
                 let settings = prefs.badge_spoofer();
+                let boxed =
+                    |label: &'static str, ticked: bool, press: Pref| -> Element<'a, Message> {
+                        button(
+                            row![
+                                look.checkbox(ticked, false),
+                                text(tr(label))
+                                    .size(14)
+                                    .color(theme.text)
+                                    .width(Length::Fill)
+                            ]
+                            .spacing(10)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding(0)
+                        .width(Length::Fill)
+                        .on_press(pref(press))
+                        .style(|_, _| iced::widget::button::Style::default())
+                        .into()
+                    };
+                // Two to a row, in their list's order.
+                let grid = |labels: Vec<Element<'a, Message>>| -> Element<'a, Message> {
+                    let mut rows = column![].spacing(10);
+                    let mut labels = labels.into_iter();
+                    while let Some(first) = labels.next() {
+                        let second = labels
+                            .next()
+                            .unwrap_or_else(|| Space::new().width(Length::Fill).into());
+                        rows = rows.push(row![first, second].spacing(12));
+                    }
+                    rows.into()
+                };
+                let levels = |list: &'static [backcord_core::badge_spoofer::Spoofable],
+                              mask: u16,
+                              make: fn(usize, bool) -> Pref| {
+                    list.iter()
+                        .enumerate()
+                        .map(|(index, badge)| {
+                            let ticked =
+                                backcord_core::badge_spoofer::BadgeSpoofer::picked(mask, index);
+                            boxed(badge.label, ticked, make(index, !ticked))
+                        })
+                        .collect::<Vec<_>>()
+                };
                 let tick = |index: usize| -> Element<'a, Message> {
                     let ticked = settings.has(index);
                     button(
@@ -1646,37 +1791,18 @@ impl<'a> Page<'a> {
                 }
                 options.push(ticks.into());
                 options.push(form::heading(theme, tr("HYPESQUAD HOUSE")));
-                let houses = [tr("None")]
-                    .into_iter()
-                    .chain(HOUSES.iter().map(|house| tr(house.label)))
-                    .collect::<Vec<_>>();
-                options.push(choices(
-                    theme,
-                    &houses,
-                    usize::from(settings.house),
-                    |index| pref(Pref::SpoofedHouse(index)),
-                ));
+                options.push(grid(levels(&HOUSES, settings.house, Pref::SpoofedHouse)));
                 options.push(form::heading(theme, tr("NITRO")));
-                options.extend(level_rows(
-                    theme,
-                    &NITRO,
-                    usize::from(settings.nitro),
-                    Pref::SpoofedNitro,
-                ));
+                options.push(grid(levels(&NITRO, settings.nitro, Pref::SpoofedNitro)));
                 options.push(form::heading(theme, tr("SERVER BOOSTER")));
-                options.extend(level_rows(
-                    theme,
-                    &BOOSTS,
-                    usize::from(settings.boost),
-                    Pref::SpoofedBoost,
-                ));
+                options.push(grid(levels(&BOOSTS, settings.boost, Pref::SpoofedBoost)));
                 options.push(
                     switch(
                         tr("Show my real badges too"),
                         settings.keep_real,
                         Some(pref(Pref::SpoofRealBadges(!settings.keep_real))),
                     )
-                    .description(tr("The badges your profile really has stay beside those chosen. A chosen house, Nitro or boost badge takes the place of your own."))
+                    .description(tr("The badges your profile really has stay beside those chosen. Chosen house, Nitro or boost badges take the place of your own of that kind."))
                     .view(look),
                 );
                 (
@@ -2260,6 +2386,382 @@ impl<'a> Page<'a> {
                     ],
                 )
             }
+            Extra::BulkActions => {
+                use backcord_core::application::{MassInput, MassKind};
+                let bulk = |input: MassInput| Message::Settings(Event::Mass(input));
+                let mut options: Vec<Element<'a, Message>> = Vec::new();
+                match self.cx.state.mass_actions.as_ref() {
+                    None => options.push(form::note(theme, tr("Loading…"))),
+                    Some(dialog) => {
+                        let on = prefs.bulk_actions.unwrap_or(false);
+                        let idle = on && dialog.running.is_none();
+                        if !on {
+                            options
+                                .push(form::note(theme, tr("Turn Bulk Actions on to use these.")));
+                        }
+                        if let Some(steps) = dialog.running {
+                            options.push(form::note_in(
+                                backcord_iced_kit::i18n::t(format!(
+                                    "Working on {steps}: one a second, so Discord takes them all."
+                                )),
+                                theme.text,
+                            ));
+                        } else if let Some((done, failed)) = dialog.ended {
+                            options.push(form::note_in(
+                                backcord_iced_kit::i18n::t(format!(
+                                    "Last time: {done} done, {failed} failed."
+                                )),
+                                theme.secondary,
+                            ));
+                        }
+                        let run = |kind: MassKind, count: usize, label: String, again: String| {
+                            let label = if dialog.confirm == Some(kind) {
+                                again
+                            } else {
+                                label
+                            };
+                            action(
+                                theme,
+                                label,
+                                Kind::Danger,
+                                (idle && count > 0).then(|| bulk(MassInput::Run(kind))),
+                            )
+                            .into()
+                        };
+                        options.push(form::heading(theme, tr("DIRECT MESSAGES")));
+                        let dms = dialog.dms.len();
+                        options.push(run(
+                            MassKind::CloseDms,
+                            dms,
+                            backcord_iced_kit::i18n::t(format!("Close all {dms} DMs")),
+                            backcord_iced_kit::i18n::t(format!("Click again to close {dms} DMs")),
+                        ));
+                        options.push(form::heading(theme, tr("FRIEND REQUESTS")));
+                        let requests = dialog.requests.len();
+                        options.push(run(
+                            MassKind::IgnoreRequests,
+                            requests,
+                            backcord_iced_kit::i18n::t(format!("Ignore all {requests} requests")),
+                            backcord_iced_kit::i18n::t(format!(
+                                "Click again to ignore {requests} requests"
+                            )),
+                        ));
+                        options.push(form::heading(theme, tr("FRIENDS LIST")));
+                        options.push(form::note(
+                            theme,
+                            tr("Save your friends to a file, or send friend requests to everyone a file lists, as from another account. Discord may ask for a captcha."),
+                        ));
+                        options.push(
+                            row![
+                                action(
+                                    theme,
+                                    tr("Export friends"),
+                                    Kind::Plain,
+                                    Some(Message::Settings(Event::ExportFriends)),
+                                ),
+                                action(
+                                    theme,
+                                    tr("Add friends from a file"),
+                                    Kind::Plain,
+                                    idle.then_some(Message::Settings(Event::ImportFriends)),
+                                ),
+                            ]
+                            .spacing(8)
+                            .into(),
+                        );
+                        if let Some(note) = &self.s.mass_note {
+                            options.push(form::note_in(
+                                backcord_iced_kit::i18n::t(note),
+                                theme.secondary,
+                            ));
+                        }
+                        options.push(form::heading(theme, tr("CLOSED DMS")));
+                        options.push(form::note(
+                            theme,
+                            tr("Pick the zip Discord mails from Privacy & Safety › Request all of my data: the DMs and groups it lists that aren't open here can be searched, or every message you wrote in them deleted, one DM at a time. Deleting can take hours."),
+                        ));
+                        options.push(
+                            action(
+                                theme,
+                                tr("Read a data package"),
+                                Kind::Plain,
+                                idle.then_some(Message::Settings(Event::PickPackage)),
+                            )
+                            .into(),
+                        );
+                        if dialog
+                            .package
+                            .as_ref()
+                            .is_some_and(|package| !package.is_empty())
+                        {
+                            options.push(
+                                row![
+                                    iced::widget::text_input(tr("Search them for…"), &dialog.query)
+                                        .on_input(|typed| Message::Settings(Event::Mass(
+                                            MassInput::Query(typed)
+                                        )))
+                                        .on_submit(bulk(MassInput::Search))
+                                        .padding(8)
+                                        .size(14),
+                                    action(
+                                        theme,
+                                        if dialog.searching {
+                                            tr("Searching…")
+                                        } else {
+                                            tr("Search")
+                                        },
+                                        Kind::Plain,
+                                        (!dialog.searching && !dialog.query.trim().is_empty())
+                                            .then(|| bulk(MassInput::Search)),
+                                    ),
+                                ]
+                                .spacing(8)
+                                .align_y(Alignment::Center)
+                                .into(),
+                            );
+                            if !dialog.found.is_empty()
+                                || (!dialog.searching && !dialog.query.is_empty())
+                            {
+                                options.push(form::note(
+                                    theme,
+                                    backcord_iced_kit::i18n::t(format!(
+                                        "{} found",
+                                        dialog.found.len()
+                                    )),
+                                ));
+                            }
+                            for hit in dialog.found.iter().take(200) {
+                                let when = backcord_core::clock::timestamp(
+                                    i64::try_from(hit.at / 1000).unwrap_or(0),
+                                    'f',
+                                );
+                                let link = format!(
+                                    "https://discord.com/channels/@me/{}/{}",
+                                    hit.channel, hit.id
+                                );
+                                options.push(
+                                    button(
+                                        column![
+                                            text(format!("{} · {when}", hit.author))
+                                                .size(12)
+                                                .color(theme.secondary),
+                                            text(hit.content.clone()).size(14).color(theme.text),
+                                        ]
+                                        .spacing(2),
+                                    )
+                                    .padding(0)
+                                    .on_press(Message::Settings(Event::CopyText(link)))
+                                    .style(|_, _| iced::widget::button::Style::default())
+                                    .into(),
+                                );
+                            }
+                        }
+                        if let Some(package) = &dialog.package {
+                            let closed = package.len();
+                            options.push(run(
+                                MassKind::WipeDms,
+                                closed,
+                                backcord_iced_kit::i18n::t(format!(
+                                    "Delete my messages in {closed} closed DMs"
+                                )),
+                                backcord_iced_kit::i18n::t(format!(
+                                    "Click again to delete them in {closed} DMs"
+                                )),
+                            ));
+                        }
+                        options.push(form::heading(theme, tr("SERVERS")));
+                        options.push(form::note(
+                            theme,
+                            tr("Tick the servers to leave. Those you own aren't listed."),
+                        ));
+                        let all = !dialog.servers.is_empty()
+                            && dialog.picked.len() == dialog.servers.len();
+                        options.push(
+                            action(
+                                theme,
+                                if all {
+                                    tr("Unselect All")
+                                } else {
+                                    tr("Select All")
+                                },
+                                Kind::Plain,
+                                idle.then(|| bulk(MassInput::All(!all))),
+                            )
+                            .into(),
+                        );
+                        let mut rows = column![].spacing(8);
+                        for (id, name) in &dialog.servers {
+                            let ticked = dialog.picked.contains(id);
+                            rows = rows.push(
+                                button(
+                                    row![
+                                        look.checkbox(ticked, false),
+                                        text(name.clone())
+                                            .size(14)
+                                            .color(theme.text)
+                                            .width(Length::Fill)
+                                    ]
+                                    .spacing(10)
+                                    .align_y(Alignment::Center),
+                                )
+                                .padding(0)
+                                .width(Length::Fill)
+                                .on_press_maybe(idle.then(|| bulk(MassInput::Pick(id.clone()))))
+                                .style(|_, _| iced::widget::button::Style::default()),
+                            );
+                        }
+                        options.push(rows.into());
+                        let picked = dialog.picked.len();
+                        options.push(run(
+                            MassKind::LeaveServers,
+                            picked,
+                            backcord_iced_kit::i18n::t(format!("Leave {picked} servers")),
+                            backcord_iced_kit::i18n::t(format!(
+                                "Click again to leave {picked} servers"
+                            )),
+                        ));
+                    }
+                }
+                (
+                    tr("Bulk Actions"),
+                    tr(
+                        "Close every DM, ignore every friend request, or leave many servers at once. Discord gets them one a second, so it doesn't refuse them for coming too fast.",
+                    ),
+                    options,
+                )
+            }
+            Extra::VirtualCamera => {
+                let chosen = prefs.virtual_camera_file.clone();
+                let mut options: Vec<Element<'a, Message>> = vec![form::note_in(
+                    match &chosen {
+                        Some(file) => backcord_iced_kit::i18n::t(format!("Sending: {file}")),
+                        None => tr("No picture chosen yet.").to_owned(),
+                    },
+                    theme.text,
+                )];
+                options.push(
+                    row![
+                        action(
+                            theme,
+                            tr("Choose a picture or GIF"),
+                            Kind::Plain,
+                            Some(Message::Settings(Event::PickVirtualCamera)),
+                        ),
+                        action(
+                            theme,
+                            tr("Remove"),
+                            Kind::Plain,
+                            chosen
+                                .is_some()
+                                .then_some(Message::Settings(Event::VirtualCameraPicked(None))),
+                        ),
+                    ]
+                    .spacing(8)
+                    .into(),
+                );
+                (
+                    tr("Virtual Camera"),
+                    tr(
+                        "A picture or an animated GIF sent in place of your camera. Turn your camera off and on again in a call for a new choice to show.",
+                    ),
+                    options,
+                )
+            }
+            Extra::VoiceWatch => {
+                let mut options: Vec<Element<'a, Message>> = Vec::new();
+                if !prefs.voice_watch.unwrap_or(false) {
+                    options.push(form::note(theme, tr("Turn Voice Watch on to use this.")));
+                }
+                options.push(form::heading(theme, tr("LIVE NOW")));
+                let state = &self.cx.state;
+                let server_of = |room: &str| -> String {
+                    let guild = backcord_core::discord::parse_room(room).map(|(guild, _)| guild);
+                    state
+                        .servers
+                        .iter()
+                        .find(|server| backcord_core::discord::parse_server(&server.id) == guild)
+                        .map(|server| server.name.clone())
+                        .unwrap_or_default()
+                };
+                let mut live = 0;
+                for room in state.rooms.iter().filter(|room| room.voice && !room.direct) {
+                    for person in room
+                        .people
+                        .iter()
+                        .filter(|person| person.streaming || person.video)
+                    {
+                        live += 1;
+                        let what = match (person.streaming, person.video) {
+                            (true, true) => tr("Live and on camera"),
+                            (true, false) => tr("Live"),
+                            _ => tr("On camera"),
+                        };
+                        options.push(
+                            button(
+                                text(format!(
+                                    "{} · {what} · {} · {}",
+                                    person.name,
+                                    room.name,
+                                    server_of(&room.id)
+                                ))
+                                .size(14)
+                                .color(theme.text),
+                            )
+                            .padding(0)
+                            .on_press(Message::Settings(Event::OpenRoom(room.id.clone())))
+                            .style(|_, _| iced::widget::button::Style::default())
+                            .into(),
+                        );
+                    }
+                }
+                if live == 0 {
+                    options.push(form::note(
+                        theme,
+                        tr("Nobody is live or on camera in your servers."),
+                    ));
+                }
+                options.push(form::heading(theme, tr("VOICE LOG")));
+                if state.voice_log.is_empty() {
+                    options.push(form::note(
+                        theme,
+                        tr("Nothing yet: changes are noted from when Voice Watch is on."),
+                    ));
+                }
+                for entry in state.voice_log.iter().take(200) {
+                    let when = backcord_core::clock::timestamp(
+                        i64::try_from(entry.at / 1000).unwrap_or(0),
+                        'T',
+                    );
+                    let place = if entry.server.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {}", entry.server)
+                    };
+                    options.push(
+                        text(format!(
+                            "{when}  {}{place}",
+                            backcord_iced_kit::i18n::t(entry.words())
+                        ))
+                        .size(13)
+                        .color(theme.secondary)
+                        .into(),
+                    );
+                }
+                (
+                    tr("Voice Watch"),
+                    tr(
+                        "Who is live or on camera in your servers right now, and what everyone did in voice, newest first.",
+                    ),
+                    options,
+                )
+            }
+            Extra::Questify => (
+                tr("Questify"),
+                tr(
+                    "Enhances Quests: a Quests button with the count of unclaimed Quests, notifications of new and completed Quests, tile colours, sorting by status, ignored Quests and auto-enroll.",
+                ),
+                self.questify_options(),
+            ),
             Extra::RelationshipNotifier => {
                 let switches = relationship_switches(prefs);
                 (

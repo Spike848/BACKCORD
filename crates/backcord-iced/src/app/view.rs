@@ -48,18 +48,21 @@ impl App {
         let rail = self.theme.rail;
         let sidebar_ground = self.theme.sidebar;
         let grounds = row![
-            Space::new().width(crate::rail::WIDTH),
+            Space::new().width(crate::rail::shown(&self.layout)),
             container(Space::new())
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .style(move |_| crate::style::fill(sidebar_ground)),
         ];
+        // Focus Mode hides the rail: only the server you're in.
+        let mut lists = row![];
+        if !self.layout.focus_view {
+            lists = lists.push(crate::rail::view(&self.rail, self.ctx()));
+        }
         let navigation = container(column![
-            row![
-                crate::rail::view(&self.rail, self.ctx()),
-                crate::sidebar::view(&self.sidebar, self.ctx())
-            ]
-            .height(Length::Fill),
+            lists
+                .push(crate::sidebar::view(&self.sidebar, self.ctx()))
+                .height(Length::Fill),
             stack![crate::account::view(self.ctx())].push_under(grounds),
         ])
         .width(crate::conversation::navigation(&self.layout))

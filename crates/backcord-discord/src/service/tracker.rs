@@ -2090,7 +2090,9 @@ impl Tracker {
             .iter()
             .map(|user| {
                 let known = self.presences.get(user);
-                let nickname = self.nicknames.get(user).cloned();
+                let nickname = crate::local_names::of(user)
+                    .map(str::to_owned)
+                    .or_else(|| self.nicknames.get(user).cloned());
                 Friend {
                     user_id: user.clone(),
                     name: nickname.clone().unwrap_or_else(|| {
@@ -2217,7 +2219,9 @@ impl Tracker {
         let (muted, unread, mentions, last_read) = marks;
         let name = |user: &String| names.user_name(user).unwrap_or("Discord user");
         // A friend's DM goes by the nickname this account gave them.
-        let nickname = |user: &String| self.nicknames.get(user).map(String::as_str);
+        let nickname = |user: &String| {
+            crate::local_names::of(user).or_else(|| self.nicknames.get(user).map(String::as_str))
+        };
         let title = match (&private.name, private.recipients.as_slice()) {
             (Some(name), _) => name.clone(),
             (None, []) if private.group => "Unnamed group".into(),

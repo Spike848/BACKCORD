@@ -123,6 +123,7 @@ use backcord_iced_kit::piece;
 mod place_menus;
 mod playback;
 mod polls;
+mod questify;
 use backcord_iced_kit::popover;
 use backcord_iced_kit::renderer;
 mod header_popovers;
@@ -187,13 +188,14 @@ use crate::{app::App, client::Client};
 /// Labels in the language BACKCORD shows, for the desktop's own menus and
 /// notifications.
 pub use backcord_iced_kit::i18n::{t, tr};
+/// The window the desktop's parts act on, by its handles.
+pub use browser::open as open_in_browser;
 pub use custom_icon::{Icon as CustomIcon, custom_icon};
 pub use desktop::{
     ActivityPage, ActivityReply, Desktop, Drag, Heard, Notifier, Offered, PasteReader, PointerAt,
     Tell, Toggled, Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices, UpdateStatus, Updates,
     UpdatesShown, WebPage, WebPlace,
 };
-/// The window the desktop's parts act on, by its handles.
 pub use iced::window::Window;
 pub use settings::Build;
 

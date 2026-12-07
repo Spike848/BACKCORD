@@ -1018,6 +1018,16 @@ pub(crate) async fn call(
                         Some(Command::Soundboard(id)) => {
                             let server_muted = state.participants.iter().any(|person| person.local && person.server_muted);
                             let found = soundboard.find(&discord_states.borrow(), &me, guild, &channel, &id);
+                            let through_mic = found.as_ref().is_some_and(|sound| {
+                                crate::soundboard::Soundboard::through_mic(&discord_states.borrow(), &me, guild, &channel, sound)
+                            });
+                            if let Some(sound) = found.as_ref().filter(|_| through_mic && !server_muted) {
+                                // Discord wouldn't play it: it goes as if spoken.
+                                let gain = crate::soundboard::gain(&discord_states.borrow());
+                                soundboard.play_through_mic(discord, &hearing, &sound.id, sound.volume * gain);
+                                soundboard.counted(&sound.id, crate::clock::now_ms());
+                                continue;
+                            }
                             if let Some(sound) = found.filter(|_| !state.deafened && !server_muted) {
                                 let gain = crate::soundboard::gain(&discord_states.borrow());
                                 soundboard.play(discord, &hearing, &sound.id, sound.volume * gain, me.parse().ok());
@@ -1917,7 +1927,7 @@ mod tests;
 /// Whether the call's channel denies Use Voice Activity to this account, so
 /// Discord's client requires push to talk there; a DM's call never does.
 fn push_required(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> bool {
-    if guild == PRIVATE {
+    if guild == PRIVATE || crate::extras::free_voice_activity() {
         return false;
     }
     let Some(server) = snapshot.servers.iter().find(|server| server.id == guild) else {

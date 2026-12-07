@@ -33,6 +33,7 @@ pub mod clip;
 #[cfg(feature = "discord")]
 pub mod clips;
 pub mod clock;
+pub mod data_package;
 #[cfg(feature = "discord")]
 mod declick;
 #[cfg(feature = "discord")]
@@ -87,19 +88,24 @@ pub mod opsec;
 pub mod picture;
 pub mod picture_scale;
 pub mod security;
+pub mod video_download;
 /// Where each person is online; see `backcord_discord::platforms`.
 #[cfg(feature = "discord")]
 pub use backcord_discord::platforms;
 #[cfg(feature = "discord")]
 pub mod activity_host;
+#[cfg(feature = "discord")]
+pub mod friend_link;
 pub mod local_media;
 pub mod narrator;
+pub mod perf;
 #[cfg(feature = "discord")]
 pub mod pitch;
 pub mod playback;
 #[cfg(feature = "discord")]
 pub mod plugins;
 pub mod push_to_talk;
+pub mod quests;
 #[cfg(feature = "discord")]
 pub mod recorder;
 pub mod relationship_alerts;

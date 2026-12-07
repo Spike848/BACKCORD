@@ -483,6 +483,18 @@ impl backcord_iced::Desktop for Shell {
         crate::activity_window::close();
     }
 
+    fn open_captcha(&self, url: &str, folder: std::path::PathBuf) -> bool {
+        #[cfg(windows)]
+        {
+            crate::captcha_window::open(url, folder, backcord_iced::open_in_browser)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (url, folder);
+            false
+        }
+    }
+
     fn web_video_pointed(&self) -> bool {
         #[cfg(windows)]
         {

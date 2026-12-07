@@ -213,6 +213,27 @@ pub(crate) fn copy_links(state: &AppState, user: &str) -> Vec<(MenuChoice, Strin
             links.push((choice, crate::icon_viewer::original_url(&picture)));
         }
     }
+    if backcord_core::extras::copy_anything() {
+        let friend = state.friends.iter().find(|friend| friend.id == user);
+        let name = state
+            .person(user)
+            .map(|person| person.name)
+            .or_else(|| profile.map(|profile| profile.name.clone()))
+            .or_else(|| friend.map(|friend| friend.name.clone()));
+        let username = profile.map(|profile| profile.handle.clone());
+        let status = profile
+            .and_then(|profile| profile.activity.clone())
+            .or_else(|| friend.and_then(|friend| friend.activity.clone()));
+        for (choice, words) in [
+            (MenuChoice::CopyName, name),
+            (MenuChoice::CopyUsername, username),
+            (MenuChoice::CopyStatus, status),
+        ] {
+            if let Some(words) = words.filter(|words| !words.trim().is_empty()) {
+                links.push((choice, words));
+            }
+        }
+    }
     links
 }
 
@@ -317,6 +338,8 @@ pub fn choose_person(
         MenuChoice::CancelFriendRequest => Some(Action::RemoveFriendRequest(user.clone())),
         MenuChoice::AddNote => Some(ask(PersonAsk::Note)),
         MenuChoice::AddNickname | MenuChoice::EditNickname => Some(ask(PersonAsk::Nickname)),
+        MenuChoice::LocalName => Some(ask(PersonAsk::LocalName)),
+        MenuChoice::NameHistory => Some(ask(PersonAsk::NameHistory)),
         MenuChoice::Unfriend => Some(ask(PersonAsk::Unfriend)),
         MenuChoice::Block => Some(ask(PersonAsk::Block)),
         MenuChoice::ReportUser => Some(Action::AskReportUser {
@@ -379,7 +402,12 @@ pub fn choose_person(
         }
         MenuChoice::CopyLink => return iced::clipboard::write(network_link(&user)),
         MenuChoice::CopyId => return iced::clipboard::write(network_id(&user).to_owned()),
-        MenuChoice::CopyProfileLink | MenuChoice::CopyAvatarLink | MenuChoice::CopyBannerLink => {
+        MenuChoice::CopyProfileLink
+        | MenuChoice::CopyAvatarLink
+        | MenuChoice::CopyBannerLink
+        | MenuChoice::CopyName
+        | MenuChoice::CopyUsername
+        | MenuChoice::CopyStatus => {
             return copy_links(state, &user)
                 .into_iter()
                 .find(|(offered, _)| *offered == choice)
@@ -712,6 +740,23 @@ fn prompt(state: &AppState, dialog: &backcord_core::application::PersonDialog) -
             backcord_iced_kit::i18n::tr("Start Call"),
             false,
         ),
+        PersonAsk::NameHistory => (
+            backcord_iced_kit::i18n::t(format!("Names {name} went by")),
+            name_history(&dialog.user),
+            "",
+            backcord_iced_kit::i18n::tr("Close"),
+            false,
+        ),
+        PersonAsk::LocalName => (
+            backcord_iced_kit::i18n::t(format!("Local nickname for {name}")),
+            backcord_iced_kit::i18n::tr(
+                "Shown in place of their name everywhere in BACKCORD, only to you: Discord isn't told. Leave it empty to remove it.",
+            )
+            .to_owned(),
+            backcord_iced_kit::i18n::tr("Nickname"),
+            backcord_iced_kit::i18n::tr("Save"),
+            false,
+        ),
         PersonAsk::Nickname => (
             backcord_iced_kit::i18n::t(format!("Nickname for {name}")),
             backcord_iced_kit::i18n::tr(
@@ -890,6 +935,8 @@ pub(crate) fn acts(choice: MenuChoice) -> bool {
             | MenuChoice::AddNote
             | MenuChoice::AddNickname
             | MenuChoice::EditNickname
+            | MenuChoice::LocalName
+            | MenuChoice::NameHistory
             | MenuChoice::Unfriend
             | MenuChoice::Block
             | MenuChoice::ReportUser
@@ -916,6 +963,9 @@ pub(crate) fn acts(choice: MenuChoice) -> bool {
             | MenuChoice::CopyProfileLink
             | MenuChoice::CopyAvatarLink
             | MenuChoice::CopyBannerLink
+            | MenuChoice::CopyName
+            | MenuChoice::CopyUsername
+            | MenuChoice::CopyStatus
             | MenuChoice::DisableVideo
     )
 }
@@ -1028,7 +1078,10 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         MenuChoice::Message => 3,
         MenuChoice::Call | MenuChoice::FollowVoice => 4,
         MenuChoice::AddNote => 5,
-        MenuChoice::AddNickname | MenuChoice::EditNickname => 6,
+        MenuChoice::AddNickname
+        | MenuChoice::EditNickname
+        | MenuChoice::LocalName
+        | MenuChoice::NameHistory => 6,
         MenuChoice::EditServerProfile => 7,
         MenuChoice::RemoveFromGroup => 8,
         MenuChoice::MakeGroupOwner => 9,
@@ -1050,7 +1103,33 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         MenuChoice::CopyBannerLink => 98,
         MenuChoice::CopyAvatarLink => 97,
         MenuChoice::CopyProfileLink => 96,
+        MenuChoice::CopyName => 94,
+        MenuChoice::CopyUsername => 93,
+        MenuChoice::CopyStatus => 92,
         MenuChoice::ViewAvatar => 95,
         _ => 50,
     }
+}
+
+/// The names someone went by, as Name History kept them, newest first.
+fn name_history(user: &str) -> String {
+    let seen = backcord_core::backcord_discord::name_history::of(user);
+    if seen.is_empty() {
+        return backcord_iced_kit::i18n::tr(
+            "No names kept yet: Name History notes them from when it's turned on.",
+        )
+        .to_owned();
+    }
+    seen.iter()
+        .rev()
+        .map(|(name, username, at)| {
+            let day = backcord_core::clock::profile_day(at / 1000);
+            if username.is_empty() || username == name {
+                format!("{name} · {day}")
+            } else {
+                format!("{name} (@{username}) · {day}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }

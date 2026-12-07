@@ -178,6 +178,11 @@ events! {
     UserGuildSettingsUpdate = "USER_GUILD_SETTINGS_UPDATE",
     /// This account's linked services changed; the event doesn't say how.
     UserConnectionsUpdate = "USER_CONNECTIONS_UPDATE",
+    /// This account's progress in a quest changed: `user_status`.
+    QuestsUserStatusUpdate = "QUESTS_USER_STATUS_UPDATE",
+    /// When this account may accept quests again changed:
+    /// `quest_enrollment_blocked_until`.
+    QuestsUserCompletionUpdate = "QUESTS_USER_COMPLETION_UPDATE",
 }
 
 impl Event {
@@ -339,6 +344,11 @@ mod tests {
             ("USER_SETTINGS_PROTO_UPDATE", Event::UserSettingsProtoUpdate),
             ("USER_GUILD_SETTINGS_UPDATE", Event::UserGuildSettingsUpdate),
             ("USER_CONNECTIONS_UPDATE", Event::UserConnectionsUpdate),
+            ("QUESTS_USER_STATUS_UPDATE", Event::QuestsUserStatusUpdate),
+            (
+                "QUESTS_USER_COMPLETION_UPDATE",
+                Event::QuestsUserCompletionUpdate,
+            ),
         ];
         for (name, event) in handled {
             assert_eq!(Event::parse(name), event, "{name}");

@@ -24,6 +24,7 @@ mod aside;
 mod badge_directory;
 mod bookmarks;
 mod browse;
+mod bulk;
 mod call_sound;
 mod calls;
 mod channel_settings;
@@ -64,8 +65,13 @@ mod oauth;
 mod permissions_viewer;
 mod picks;
 mod place_search;
+mod questify;
+mod questify_auto;
+mod quests;
 mod shop;
+pub mod steal;
 mod view_as;
+mod voice_watch;
 pub use picks::Picked;
 mod new_server;
 mod places;
@@ -94,6 +100,7 @@ pub use arrange::{Landing, MoveSync, ReorderAsk, ReorderRefusal};
 pub use badge_directory::{BadgeDirectory, BadgesOpen};
 pub use bookmarks::{Bookmarks, CustomReminder, ReminderAction, ReminderChoice};
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
+pub use bulk::{ClosedHit, MassActions, MassInput, MassKind, MassStep, user_ids_in};
 pub use call_sound::{CallSound, CallSoundInput};
 pub use channel_settings::{
     BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm,
@@ -156,6 +163,11 @@ pub use profile_editor::{
     BIO_LIMIT, NAME_LIMIT, NotAColour, PRONOUNS_LIMIT, PictureEdit, ProfileEditor, ProfileText,
     parse_colour,
 };
+pub use questify::{
+    QuestGroup, Questify, REWARD_KINDS, Subsort, TASK_KINDS, TOLD_COMPLETED, TOLD_EXCLUDED,
+    TOLD_NEW,
+};
+pub use quests::{QuestBeat, QuestBusy, QuestFilter, QuestInput, QuestSort, QuestTab, QuestsPage};
 pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};
 pub use recovery::{
     Done, LinkIntent, LinkStep, PasswordKind, Recover, ResetMfa, Secret, Suspension,
@@ -219,12 +231,14 @@ pub use stage::{
     CallStage, LiveStage, STAGE_TOPIC_LIMIT, StageInput, StagePerson, StageRole, StageState,
     Standing, TopicEditor,
 };
+pub use steal::{CopyDialog, CopyInput, Copyable};
 pub use stickers::{FREQUENT_STICKERS, ServerStickers, StickerPicker, StickerPicture, StickerUse};
 pub use threads::{
     NewThread, THREAD_NAME_LIMIT, ThreadFrom, ThreadList, ThreadSearch, ThreadSections,
     default_thread_name,
 };
 pub use view_as::ViewAs;
+pub use voice_watch::{VoiceChange, VoiceLogEntry};
 
 use calls::call_sounds;
 use compose::has_markdown;
@@ -348,6 +362,10 @@ pub enum PersonAsk {
     Note,
     /// The nickname this account gives a friend.
     Nickname,
+    /// Local Nicknames: a name only this account sees, for anyone.
+    LocalName,
+    /// Name History: the names they went by, to read.
+    NameHistory,
     Unfriend,
     Block,
     // A server member's, with [`Action::AskMember`].
@@ -749,6 +767,12 @@ pub struct AppState {
     pub deleting_all: Vec<DeletingAll>,
     /// Clean Up Inactive Group DMs' dialog, while it's open.
     pub clean_up: Option<CleanUp>,
+    /// Bulk Actions' dialog, while it's open.
+    pub mass_actions: Option<MassActions>,
+    /// Voice Watch's log, newest first.
+    pub voice_log: std::collections::VecDeque<VoiceLogEntry>,
+    /// Copy Emoji & Stickers' dialog, while it's open.
+    pub copy_expressions: Option<CopyDialog>,
     /// Export Chat's dialog, while it's open.
     pub chat_export: Option<ExportDialog>,
     /// The chat being exported, while one is.
@@ -799,6 +823,8 @@ pub struct AppState {
     pub inventory: Inventory,
     /// Discord's Shop, a screen of the DM list.
     pub shop: Shop,
+    /// The Quests page, from the rail, and the quests while it's shut.
+    pub quests: QuestsPage,
     /// The stage the call is on: its topic's dialog, and why the last
     /// change didn't happen.
     pub stage: StageState,
@@ -2912,6 +2938,14 @@ pub enum Action {
     StopDeleteAll(String),
     /// Something done in Clean Up Inactive Group DMs.
     CleanUp(CleanUpInput),
+    /// Something done in Bulk Actions.
+    MassActions(MassInput),
+    /// Something done in Copy Emoji & Stickers.
+    CopyExpressions(CopyInput),
+    /// Fake Typing's beat: "typing…" shows again in the open Discord channel.
+    FakeTyping,
+    /// A notice of the window's own to show, in English.
+    Notice(String),
     /// Export Chat in a Discord channel, DM or group, by its room id: open
     /// its dialog; choose the format, how much (with the number or the
     /// first day typed) and whether files go in as links; start it to the
@@ -2923,6 +2957,8 @@ pub enum Action {
     ExportCount(String),
     ExportSince(String),
     ToggleExportAttachments,
+    /// Export Chat downloads the chat's files and pictures too, or not.
+    ToggleExportFiles,
     StartExportChat(std::path::PathBuf),
     StopExportChat,
     CloseExportChat,
@@ -3026,6 +3062,8 @@ pub enum Action {
     Inventory(InventoryInput),
     /// Something done in Discord's Shop.
     Shop(ShopInput),
+    /// Something done on the Quests page.
+    Quests(QuestInput),
     /// Something done on the Discord stage the call is on.
     StageChannel(StageInput),
     /// Change how the Discord account stands with someone, from `location`
@@ -3498,6 +3536,11 @@ pub struct Application {
     /// Discord's lists, made from `discord`.
     #[cfg(feature = "discord")]
     discord_index: discord::Index,
+    /// New Channel Alerts: the server channels already listed, once the
+    /// first list filled it.
+    known_channels: Option<std::collections::HashSet<String>>,
+    /// Voice Watch: where everyone was in voice at the last list.
+    voice_seen: Option<std::collections::HashMap<String, voice_watch::Seen>>,
     last_selected: HashMap<Navigation, String>,
     samples: HashMap<String, Vec<Arc<ChatMessage>>>,
     /// How often this device added each reaction.
@@ -3824,6 +3867,7 @@ fn pictures_on_screen<'a>(
                 .iter()
                 .filter_map(|server| server.icon.as_deref())
         }))
+        .chain(state.quests.pictures())
         // The Shop's cards, every one of the catalog's while it's open, so
         // a filter shows them at once: without them they'd go as others
         // came, be asked for again and blink.
@@ -5467,6 +5511,25 @@ impl Application {
             }
             Action::StopDeleteAll(place) => self.stop_delete_all(place),
             Action::CleanUp(input) => self.clean_up(input),
+            Action::MassActions(input) => self.mass_actions(input),
+            Action::CopyExpressions(input) => self.copy_expressions(input),
+            Action::Notice(notice) => {
+                self.state.notice = Some(notice);
+                vec![]
+            }
+            Action::FakeTyping => match self.state.selected.clone() {
+                Some(room)
+                    if Network::of(&room) == Network::Discord
+                        && !self.state.preview
+                        && self
+                            .state
+                            .selected_room()
+                            .is_some_and(|known| self.state.writable(known)) =>
+                {
+                    vec![Effect::Backend(Command::Typing { room, typing: true })]
+                }
+                _ => vec![],
+            },
             Action::AskExportChat(room) => self.ask_export_chat(room),
             Action::ExportFormat(format) => self.change_export(|dialog| dialog.format = format),
             Action::ExportSpan(span) => self.change_export(|dialog| dialog.span = span),
@@ -5474,6 +5537,9 @@ impl Application {
             Action::ExportSince(since) => self.change_export(|dialog| dialog.since = since),
             Action::ToggleExportAttachments => {
                 self.change_export(|dialog| dialog.attachments = !dialog.attachments)
+            }
+            Action::ToggleExportFiles => {
+                self.change_export(|dialog| dialog.save_files = !dialog.save_files)
             }
             Action::StartExportChat(path) => self.start_export_chat(path),
             Action::StopExportChat => self.stop_export_chat(),
@@ -5559,6 +5625,7 @@ impl Application {
             Action::Linked(input) => self.linked_input(input),
             Action::Inventory(input) => self.inventory_input(input),
             Action::Shop(input) => self.shop_input(input),
+            Action::Quests(input) => self.quest_input(input),
             Action::StageChannel(input) => self.stage_input(input),
             Action::ChangeRelationship {
                 user,
@@ -6343,7 +6410,17 @@ impl Application {
             }
             Event::Picture { url, picture } => self.keep_picture(url, picture),
             Event::Video(video) => {
-                self.state.video = video.filter(|video| self.state.shows_room(&video.room));
+                // A quest's plays on the Quests page, over any room.
+                self.state.video = video.filter(|video| {
+                    video.room == crate::quests::VIDEO_ROOM || self.state.shows_room(&video.room)
+                });
+                // A quest's video paused or ended: what played and isn't
+                // yet told goes to Discord.
+                if self.state.video.as_ref().is_some_and(|video| {
+                    video.room == crate::quests::VIDEO_ROOM && (!video.playing || video.ended)
+                }) {
+                    return self.quest_video_paused();
+                }
             }
             Event::VoiceMessage(playback) => {
                 self.state.voice_message =
@@ -6623,6 +6700,9 @@ impl Application {
             Event::OverwriteNames { room, members } => self.overwrite_names(room, members),
             Event::Left { place, result } => self.left(place, result),
             Event::GroupsLeft(result) => self.groups_left(result),
+            Event::MassDone { done, failed } => self.mass_done(done, failed),
+            Event::ClosedFound { hits, ended } => self.closed_found(hits, ended),
+            Event::ExpressionsCopied { added, failed } => self.expressions_copied(added, failed),
             Event::GroupMemberChanged { room, user, result } => {
                 self.group_member_changed(room, user, result);
             }
@@ -6659,6 +6739,7 @@ impl Application {
             Event::Linked(answer) => return self.linked_answered(answer),
             Event::Inventory(answer) => return self.inventory_answered(answer),
             Event::Shop(answer) => return self.shop_answered(answer),
+            Event::Quests(answer) => return self.quest_answered(answer),
             Event::StageChanged { change, result } => self.stage_changed(change, result),
             Event::ServerSettingsLoaded {
                 server,

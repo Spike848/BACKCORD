@@ -361,6 +361,7 @@ mod polls;
 #[cfg(feature = "discord")]
 mod profile_editor;
 mod profiles;
+mod quests;
 #[cfg(feature = "discord")]
 mod recovery;
 #[cfg(feature = "discord")]

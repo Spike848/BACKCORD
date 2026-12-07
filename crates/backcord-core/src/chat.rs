@@ -1281,6 +1281,8 @@ pub struct Profile {
     /// Their Discord profile is private: it hides some of what it holds
     /// from those who aren't their friends.
     pub private: bool,
+    /// Their Discord account's flags, as the profile sent them.
+    pub flags: u64,
     /// The address of their banner, and its colour when there's no picture.
     pub banner: Option<String>,
     pub accent: Option<u32>,
@@ -4737,6 +4739,22 @@ pub enum DiscordCommand {
     LeaveGroups {
         rooms: Vec<String>,
     },
+    /// Bulk Actions' steps, one at a time; [`Event::MassDone`] follows.
+    Mass {
+        steps: Vec<crate::application::MassStep>,
+    },
+    /// Search these DMs, by channel id, for the words, one DM at a time;
+    /// [`Event::ClosedFound`] follows with each one's hits.
+    SearchClosed {
+        channels: Vec<String>,
+        query: String,
+    },
+    /// Add these emoji and stickers to a server, by its id, one at a time;
+    /// [`Event::ExpressionsCopied`] follows.
+    CopyExpressions {
+        server: String,
+        items: Vec<crate::application::Copyable>,
+    },
     /// As a group DM's owner, take someone out of it, by its room id and
     /// their user id; [`Event::GroupMemberChanged`] follows, and its
     /// CHANNEL_RECIPIENT_REMOVE takes them off its member list.
@@ -5076,6 +5094,8 @@ pub enum DiscordCommand {
     Inventory(InventoryAsk),
     /// Something of Discord's Shop; [`Event::Shop`] follows.
     Shop(ShopAsk),
+    /// Something on the Quests page; [`Event::Quests`] follows.
+    Quests(crate::quests::QuestAsk),
     /// A page of a Discord server's settings, by its server id, as it
     /// opens; [`Event::ServerSettingsLoaded`] follows.
     ServerSettings {
@@ -7721,6 +7741,9 @@ pub enum Event {
     Inventory(InventoryAnswer),
     /// What Discord answered a [`DiscordCommand::Shop`] with.
     Shop(ShopAnswer),
+    /// What Discord answered a [`DiscordCommand::Quests`] with, or told of
+    /// quests itself.
+    Quests(crate::quests::QuestAnswer),
     /// A page of a Discord server's settings, by its server id, as
     /// [`DiscordCommand::ServerSettings`] asked, or why Discord didn't give
     /// it.
@@ -7957,6 +7980,22 @@ pub enum Event {
     /// How many Discord group DMs [`DiscordCommand::LeaveGroups`] left, or
     /// why it didn't.
     GroupsLeft(Result<usize, String>),
+    /// How many of Bulk Actions' steps Discord took, and how many it
+    /// didn't.
+    /// How many emoji and stickers [`DiscordCommand::CopyExpressions`]
+    /// added, and why each other wasn't.
+    ExpressionsCopied {
+        added: usize,
+        failed: Vec<String>,
+    },
+    MassDone {
+        done: usize,
+        failed: usize,
+    },
+    ClosedFound {
+        hits: Vec<crate::application::ClosedHit>,
+        ended: bool,
+    },
     /// Whether Discord took a [`DiscordCommand::RemoveFromGroup`] or
     /// [`DiscordCommand::MakeGroupOwner`], by the group's room id and the
     /// user's id, or why not.
@@ -8798,6 +8837,12 @@ pub enum OwnNotice {
     Game,
     /// A message's reminder came due; its body is the message.
     Reminder,
+    /// Questify's: a quest completed, new quests, new excluded quests. The
+    /// window plays the sound chosen for each and notifies as chosen; the
+    /// body is English, translated with its `{}`.
+    QuestCompleted,
+    NewQuests,
+    NewExcludedQuests,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

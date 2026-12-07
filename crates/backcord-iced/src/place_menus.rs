@@ -964,6 +964,9 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::CopyProfileLink
         | MenuChoice::CopyAvatarLink
         | MenuChoice::CopyBannerLink
+        | MenuChoice::CopyName
+        | MenuChoice::CopyUsername
+        | MenuChoice::CopyStatus
         | MenuChoice::ViewIcon
         | MenuChoice::ViewBanner
         | MenuChoice::MyPermissions
@@ -1058,7 +1061,8 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::RenameFavoriteCategory => Icon::Pencil,
         C::DeleteFavoriteCategory => Icon::Trash,
         C::AddNote => Icon::StickyNote,
-        C::AddNickname | C::EditNickname => Icon::UserPen,
+        C::AddNickname | C::EditNickname | C::LocalName => Icon::UserPen,
+        C::NameHistory => Icon::Clock,
         C::LeaveGroup | C::LeaveServer | C::LeaveThread => Icon::LogOut,
         C::EditGroup => Icon::Pencil,
         C::Apps => Icon::Slash,
@@ -1080,6 +1084,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::CopyId => Icon::Id,
         C::ViewAvatar | C::ViewIcon | C::ViewBanner => Icon::Image,
         C::CopyProfileLink | C::CopyAvatarLink | C::CopyBannerLink => Icon::Link,
+        C::CopyName | C::CopyUsername | C::CopyStatus => Icon::Copy,
         C::FollowVoice => Icon::Headphones,
         C::Mention => Icon::AtSign,
         C::ServerNickname | C::EditChannel | C::EditServerProfile => Icon::Pencil,
@@ -1138,6 +1143,8 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::AddNote => backcord_iced_kit::i18n::tr("Add note"),
         MenuChoice::AddNickname => backcord_iced_kit::i18n::tr("Add friend nickname"),
         MenuChoice::EditNickname => backcord_iced_kit::i18n::tr("Change friend nickname"),
+        MenuChoice::LocalName => backcord_iced_kit::i18n::tr("Local nickname"),
+        MenuChoice::NameHistory => backcord_iced_kit::i18n::tr("Name history"),
         MenuChoice::CloseDm => backcord_iced_kit::i18n::tr("Close DM"),
         MenuChoice::LeaveGroup => backcord_iced_kit::i18n::tr("Leave group"),
         MenuChoice::EditGroup => backcord_iced_kit::i18n::tr("Edit Group"),
@@ -1163,6 +1170,9 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::ViewAvatar => backcord_iced_kit::i18n::tr("View Avatar"),
         MenuChoice::CopyProfileLink => backcord_iced_kit::i18n::tr("Copy Profile Link"),
         MenuChoice::CopyAvatarLink => backcord_iced_kit::i18n::tr("Copy Avatar Image Link"),
+        MenuChoice::CopyName => backcord_iced_kit::i18n::tr("Copy Name"),
+        MenuChoice::CopyUsername => backcord_iced_kit::i18n::tr("Copy Username"),
+        MenuChoice::CopyStatus => backcord_iced_kit::i18n::tr("Copy Status"),
         MenuChoice::CopyBannerLink => backcord_iced_kit::i18n::tr("Copy Banner Image Link"),
         MenuChoice::FollowVoice => backcord_iced_kit::i18n::tr("Follow"),
         MenuChoice::ViewIcon => backcord_iced_kit::i18n::tr("View Icon"),

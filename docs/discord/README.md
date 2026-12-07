@@ -15,14 +15,15 @@
 | [Connections and authorized apps](#connections-and-authorized-apps) | Settings' Activities & Authorizations: the connected accounts, each one's choices, unlinking it, linking a new one or a revoked one again in the browser; the authorized apps with what they may do, deauthorizing them | Domain and Mastodon connections, which ask for a domain or a server first; Contact Sync; an app's other authorizations |
 | [Server Boosts and gifts](#server-boosts-and-gifts) | Settings' Billing Settings: where each boost is, moving one to another server or putting an unused one on one, canceling one and keeping it again; the gifts bought with their links, making, copying and revoking links; redeeming a gift code typed by hand | Buying boosts, Nitro or gifts; the cancellation's billing date and its invoice preview; the gift styles |
 | [Shop](shop.md) | The Shop in the DM list: categories, search, filters and sort, cards previewed on one's own avatar or name, prices in money and Orbs, Owned, details, Use Now; buying with a saved payment method at the total and taxes Discord's preview gives, once per Buy, claiming with Orbs, gifting to a friend; bank authentication and adding payment methods in the browser | A check against real Discord; variants past the first; verifying the purchase token |
+| [Quests](quests.md) | The rail's Quests page: quests with their art, rewards, tasks, progress and end, All and Claimed, sorting and filters, Accept Quest, Claim Reward with its captcha in the browser and its code, Hide This, the details; video quests watched in BACKCORD's player, counting only what played | Game and stream quests, which Discord counts only from its desktop app; Activity, console and mobile quests; the Quest bar and Orbs shop |
 | [Mirroring](#mirroring-into-matrix) | | Planned and not started |
 
 Each area has a doc of its own: [voice](voice.md) and calls, [Go
 Live](go-live.md), [channels and messages](messages.md), [servers](servers.md)
 with their menus, invites, channels, threads and forums, [server
 settings](server-settings.md) with channel settings and two-factor
-authentication, and [DMs, friends and profiles](people.md) with presence, game
-detection and Spotify. The [later list](#later) has what's left to do, and
+authentication, [DMs, friends and profiles](people.md) with presence, game
+detection and Spotify, and [Quests](quests.md). The [later list](#later) has what's left to do, and
 [adding a feature](adding-a-feature.md) walks a new one through each layer.
 
 BACKCORD connects to Discord directly, so a person who links their Discord account
@@ -272,8 +273,9 @@ Account Status does).
   `usage_statistics`, each `{consented}`; `POST /users/@me/consent` with
   `grant` and `revoke` lists changes them (the docs show only
   `personalization` in the answer of the change; the web client changes
-  both with it). Third-party data for Sponsored Content is a setting of
-  the user settings protobuf, not a consent, and isn't here.
+  both with it). Third-party data for Sponsored Content and the Quests
+  switches are settings of the user settings protobuf, not consents, and
+  aren't here.
 - **Email settings.** `GET` and `PATCH /users/@me/email-settings`:
   `{initialized, categories}`, the change `{settings: {categories:
   {name: on}}}`. Only the categories Phoenix lists are shown

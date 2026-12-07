@@ -81,6 +81,10 @@ pub(super) async fn run(
     if let Ok(Some(kept)) = tokio::task::spawn_blocking(crate::cache::build_number).await {
         crate::client::recall_build_number(kept);
     }
+    if let Ok(Some(kept)) = tokio::task::spawn_blocking(crate::cache::desktop_version).await {
+        crate::client::recall_desktop_version(&kept);
+    }
+    let _ = tokio::task::spawn_blocking(crate::local_names::load).await;
     if crate::client::has_build_number() {
         let api = shared.api.clone();
         tokio::spawn(async move { api.learn_build_number().await });

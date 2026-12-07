@@ -31,12 +31,13 @@ pub mod updates;
 pub use pages::ClipsEvent;
 #[cfg(test)]
 pub use pages::DataEvent;
-#[cfg(test)]
 pub use pages::Extra;
 #[cfg(test)]
 pub(crate) use pages::Pref;
 #[cfg(test)]
 pub use pages::PrivacyEvent;
+#[cfg(test)]
+pub use pages::QuestifyChange;
 #[cfg(test)]
 pub use pages::SecurityEvent;
 /// What the tests change Translate Messages with.
@@ -356,6 +357,8 @@ pub enum Drop {
 #[derive(Default)]
 pub struct Settings {
     pub section: Option<Section>,
+    /// How Bulk Actions' last friends list export or import went.
+    pub mass_note: Option<String>,
     pub query: String,
     pub open: Option<Drop>,
     /// The version was copied a moment ago, which the stamp and About say.
@@ -522,6 +525,27 @@ pub enum Event {
     PickSoundPad,
     SoundPadPicked(Vec<std::path::PathBuf>),
     SoundPadPlay(usize),
+    /// Something done in Bulk Actions' dialog.
+    Mass(backcord_core::application::MassInput),
+    /// Bulk Actions' friends list: saved to a file, or read from one.
+    ExportFriends,
+    /// Fake Typing's beat, every few seconds while it's on.
+    FakeTypingTick,
+    /// A room opened from Plugins, such as Voice Watch's live list.
+    OpenRoom(String),
+    /// Virtual Camera's file: asked for, then chosen or removed.
+    PickVirtualCamera,
+    VirtualCameraPicked(Option<std::path::PathBuf>),
+    /// Some text copied, such as a found message's link.
+    CopyText(String),
+    /// Video Download's end: the file's name, or why not.
+    VideoDownloaded(Result<String, String>),
+    FriendsSaved(Option<std::path::PathBuf>),
+    ImportFriends,
+    /// Bulk Actions' data package: picked, then read.
+    PickPackage,
+    PackagePicked(Option<std::path::PathBuf>),
+    FriendsPicked(Option<std::path::PathBuf>),
     SoundPadStop,
     SoundPicked(usize, Option<Result<crate::layout::ChosenSound, String>>),
     /// My Account's and the Discord page's buttons.
@@ -813,6 +837,14 @@ impl Settings {
             }
             Event::CopiedDone => self.copied = false,
             Event::Extra(extra) => {
+                {
+                    use backcord_core::application::{Action, MassInput};
+                    if extra == Some(pages::Extra::BulkActions) {
+                        cx.dispatch(Action::MassActions(MassInput::Open));
+                    } else if cx.state().mass_actions.is_some() {
+                        cx.dispatch(Action::MassActions(MassInput::Close));
+                    }
+                }
                 if extra == Some(pages::Extra::AutoVoiceStatus) {
                     let written = cx
                         .layout
@@ -1056,6 +1088,144 @@ impl Settings {
                     .filter(|_| prefs.soundpad.unwrap_or(false))
                 {
                     backcord_core::sounds::soundpad(path.into(), 1.0, 0.5, None);
+                }
+            }
+            Event::VideoDownloaded(done) => {
+                cx.dispatch(backcord_core::application::Action::Notice(match done {
+                    Ok(name) => format!("Saved {name} in Downloads"),
+                    Err(why) => format!("Couldn't download the video: {why}"),
+                }));
+            }
+            Event::CopyText(text) => {
+                cx.dispatch(backcord_core::application::Action::Notice(
+                    "Message link copied".to_owned(),
+                ));
+                return iced::clipboard::write(text);
+            }
+            Event::PickVirtualCamera => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .add_filter("Picture or GIF", &["png", "jpg", "jpeg", "gif", "webp"])
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    |path| match path {
+                        Some(path) => Message::Settings(Event::VirtualCameraPicked(Some(path))),
+                        None => Message::Settings(Event::FakeTypingTick),
+                    },
+                );
+            }
+            Event::VirtualCameraPicked(path) => {
+                let file = path.map(|path| path.display().to_string());
+                cx.layout.prefs.virtual_camera_file.clone_from(&file);
+                cx.keep("virtual_camera_file", file);
+                apply_av(&cx.layout.prefs);
+            }
+            Event::OpenRoom(room) => {
+                cx.dispatch(backcord_core::application::Action::SelectRoom(room));
+                return Task::done(Message::Settings(Event::Close));
+            }
+            Event::FakeTypingTick => {
+                if cx.layout.prefs.fake_typing.unwrap_or(false) {
+                    cx.dispatch(backcord_core::application::Action::FakeTyping);
+                }
+            }
+            Event::ExportFriends => {
+                let name = format!(
+                    "discord-friends-{}.csv",
+                    chrono::Local::now().format("%Y-%m-%d")
+                );
+                let folder = backcord_core::chat_export::downloads();
+                return Task::perform(
+                    async move {
+                        let mut asked = rfd::AsyncFileDialog::new().set_file_name(name);
+                        if let Some(folder) = folder {
+                            asked = asked.set_directory(folder);
+                        }
+                        asked.save_file().await.map(|file| file.path().to_owned())
+                    },
+                    |path| Message::Settings(Event::FriendsSaved(path)),
+                );
+            }
+            Event::FriendsSaved(None) | Event::FriendsPicked(None) => {}
+            Event::FriendsSaved(Some(path)) => {
+                let quote = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
+                let mut csv = String::from("id,name,nickname\n");
+                for friend in &cx.state().friends {
+                    use std::fmt::Write as _;
+                    writeln!(
+                        csv,
+                        "{},{},{}",
+                        friend.id,
+                        quote(&friend.name),
+                        quote(friend.nickname.as_deref().unwrap_or_default())
+                    )
+                    .ok();
+                }
+                self.mass_note = Some(match std::fs::write(&path, csv) {
+                    Ok(()) => format!(
+                        "Saved {} friends to {}",
+                        cx.state().friends.len(),
+                        path.display()
+                    ),
+                    Err(error) => format!("Couldn't save the file: {error}"),
+                });
+            }
+            Event::PickPackage => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .add_filter("Discord data package", &["zip"])
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    |path| Message::Settings(Event::PackagePicked(path)),
+                );
+            }
+            Event::PackagePicked(None) => {}
+            Event::PackagePicked(Some(path)) => {
+                match backcord_core::data_package::dm_channels(&path) {
+                    Ok(channels) => {
+                        cx.dispatch(backcord_core::application::Action::MassActions(
+                            backcord_core::application::MassInput::Package(channels),
+                        ));
+                    }
+                    Err(error) => {
+                        self.mass_note = Some(format!("Couldn't read the package: {error}"));
+                    }
+                }
+            }
+            Event::ImportFriends => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .add_filter("CSV or text", &["csv", "txt"])
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    |path| Message::Settings(Event::FriendsPicked(path)),
+                );
+            }
+            Event::FriendsPicked(Some(path)) => {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let users = backcord_core::application::user_ids_in(&text);
+                self.mass_note = Some(format!("{} user ids found in the file.", users.len()));
+                if cx.layout.prefs.bulk_actions.unwrap_or(false) {
+                    cx.dispatch(backcord_core::application::Action::MassActions(
+                        backcord_core::application::MassInput::AddFriends(users),
+                    ));
+                }
+            }
+            Event::Mass(input) => {
+                use backcord_core::application::MassInput;
+                // Only Close and the list's refresh go while it's off.
+                let on = cx.layout.prefs.bulk_actions.unwrap_or(false);
+                if on || matches!(input, MassInput::Open | MassInput::Close) {
+                    cx.dispatch(backcord_core::application::Action::MassActions(input));
                 }
             }
             Event::SoundPadStop => backcord_core::backcord_discord::soundpad::stop(),

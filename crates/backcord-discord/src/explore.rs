@@ -102,7 +102,7 @@ fn now() -> u64 {
 /// A client of its own, so that Discord's login never reaches DISBOARD.
 fn http() -> reqwest::Result<Client> {
     crate::net::configure(Client::builder())
-        .user_agent(crate::client::user_agent())
+        .user_agent(crate::client::browser_user_agent())
         .connect_timeout(TIMEOUT)
         .timeout(TIMEOUT)
         .build()

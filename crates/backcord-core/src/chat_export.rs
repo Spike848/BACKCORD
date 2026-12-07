@@ -56,6 +56,8 @@ pub struct ChatExport {
     pub range: ExportRange,
     /// Its files and pictures, as links.
     pub attachments: bool,
+    /// Its files and pictures downloaded too, into [`files_folder`].
+    pub save_files: bool,
     /// Where the file goes.
     pub path: PathBuf,
 }
@@ -108,6 +110,72 @@ pub fn day_start_ms(day: NaiveDate) -> u64 {
         |at| at.timestamp_millis(),
     );
     u64::try_from(at).unwrap_or_default()
+}
+
+/// Where an export to `path` downloads the chat's files and pictures: a
+/// folder beside it, named as the file with `_files` after.
+pub fn files_folder(path: &std::path::Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map_or_else(|| "chat".into(), |stem| stem.to_string_lossy().into_owned());
+    path.with_file_name(format!("{stem}_files"))
+}
+
+/// A downloaded file's name: the message's id first, so files of the same
+/// name stay apart and come in the chat's order, then its own name made
+/// safe for any system.
+pub fn saved_name(message: &str, name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let name = name.trim().trim_end_matches('.');
+    let name = if name.is_empty() { "file" } else { name };
+    // Long names are cut, by characters, for Windows' path limit.
+    let name: String = name
+        .chars()
+        .rev()
+        .take(120)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{message}-{name}")
+}
+
+/// Every file and picture of Discord's message objects, oldest first, as
+/// the names to save them under and their addresses: attached files,
+/// stickers, embeds' large pictures and the components' media.
+#[cfg(feature = "discord")]
+pub fn media(messages: &[serde_json::Value]) -> Vec<(String, String)> {
+    use backcord_discord::message::{self, Shown};
+    let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for value in messages {
+        let Some(parsed) = message::parse(value) else {
+            continue;
+        };
+        for file in &parsed.attachments {
+            if !matches!(
+                file.shown,
+                Shown::Message | Shown::Sticker | Shown::Embed(_) | Shown::Component(_)
+            ) {
+                continue;
+            }
+            let url = file.url.to_string();
+            if url.is_empty() || !seen.insert(url.clone()) {
+                continue;
+            }
+            found.push((saved_name(&parsed.id, &file.name), url));
+        }
+    }
+    found
 }
 
 /// The folder files are saved to: the system's Downloads, else the home

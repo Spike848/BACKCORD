@@ -35,6 +35,8 @@ pub struct ExportDialog {
     pub since: String,
     /// Files and pictures go in as links.
     pub attachments: bool,
+    /// Files and pictures are downloaded into a folder beside the file.
+    pub save_files: bool,
     /// Why what's typed can't be exported, when it can't.
     pub error: Option<String>,
     /// How the last export from this dialog ended.
@@ -82,6 +84,7 @@ impl ExportDialog {
             format: self.format,
             range,
             attachments: self.attachments,
+            save_files: self.save_files,
             path,
         })
     }
@@ -120,6 +123,7 @@ impl Application {
             count: EXPORT_COUNT.to_string(),
             since: String::new(),
             attachments: true,
+            save_files: false,
             error: None,
             ended: None,
             written: 0,

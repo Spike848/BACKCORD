@@ -47,16 +47,20 @@ fn an_unread_dm_shows_on_the_rail_above_the_servers_and_opens() {
     let servers = app.client.state().servers.len();
     assert_eq!(
         app.rail.items.len(),
-        servers + 3,
-        "the line, the servers, the tile that adds one and Explore servers"
+        servers + 4,
+        "the line, the servers, the tile that adds one, Quests and Explore servers"
     );
     assert_eq!(
-        (&app.rail.items[0].kind, &app.rail.items[1].kind),
-        (&Kind::Add, &Kind::Explore),
-        "Add a server and Explore servers come first"
+        (
+            &app.rail.items[0].kind,
+            &app.rail.items[1].kind,
+            &app.rail.items[2].kind
+        ),
+        (&Kind::Add, &Kind::Quests, &Kind::Explore),
+        "Add a server, Quests right under it, and Explore servers come first"
     );
     assert_eq!(
-        app.rail.items[2].kind,
+        app.rail.items[3].kind,
         Kind::Divider,
         "the line leads the servers"
     );
@@ -70,7 +74,7 @@ fn an_unread_dm_shows_on_the_rail_above_the_servers_and_opens() {
         ("Riley", "2")
     );
     assert_eq!(app.rail.items[1].kind, Kind::Add, "under the unread DMs");
-    assert_eq!(app.rail.items[3].kind, Kind::Divider);
+    assert_eq!(app.rail.items[4].kind, Kind::Divider);
     assert_eq!(app.rail.home.badge, "", "BACKCORD's logo carries no count");
     let _ = app.update(Message::Rail(Event::Dm("riley".into())));
     let state = app.client.state();
@@ -141,15 +145,15 @@ fn a_folder_on_the_rail_holds_its_servers_until_opened_and_stays_so() {
     let closed = kinds(&app);
     assert_eq!(
         closed.len(),
-        4,
-        "the line, the folder, the add tile and Explore servers"
+        5,
+        "the line, the folder, the add tile, Quests and Explore servers"
     );
     assert_eq!(
-        app.rail.items[3].name, "Friends, Co-op crew",
+        app.rail.items[4].name, "Friends, Co-op crew",
         "named by its servers"
     );
     assert!(
-        app.rail.items[3].selected,
+        app.rail.items[4].selected,
         "closed, it shows a server of its is open"
     );
     let _ = app.update(Message::Rail(Event::Folder("discord-folder:7".into())));
@@ -157,6 +161,7 @@ fn a_folder_on_the_rail_holds_its_servers_until_opened_and_stays_so() {
         kinds(&app),
         [
             ("+".into(), false),
+            ("quests".into(), false),
             ("explore".into(), false),
             ("divider".into(), false),
             ("discord-folder:7".into(), false),
@@ -168,7 +173,7 @@ fn a_folder_on_the_rail_holds_its_servers_until_opened_and_stays_so() {
     let again = start(&folder, true);
     assert!(again.layout.open_folders.contains("discord-folder:7"));
     let _ = app.update(Message::Rail(Event::Folder("discord-folder:7".into())));
-    assert_eq!(kinds(&app).len(), 4);
+    assert_eq!(kinds(&app).len(), 5);
 }
 
 #[test]
@@ -1066,7 +1071,7 @@ fn a_closed_folder_shows_a_speaker_only_for_this_accounts_call() {
         }
     });
     let folder = |app: &App| {
-        let item = &app.rail.items[3];
+        let item = &app.rail.items[4];
         assert_eq!(item.id, "discord-folder:7");
         (item.media, item.call)
     };

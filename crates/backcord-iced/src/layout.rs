@@ -71,6 +71,9 @@ pub struct Layout {
     /// by its room id, any other by its heading.
     pub collapsed: HashMap<String, BTreeSet<String>>,
     pub members_hidden: bool,
+    /// Focus Mode, the title bar's button by the Inbox: the server rail
+    /// gone, only the server you're in.
+    pub focus_view: bool,
     /// Copy ID shows in menus, as Discord's Developer Mode.
     pub developer_mode: bool,
     /// How calls are joined: unmuted unless turned off, and deafened.
@@ -348,6 +351,9 @@ pub struct Prefs {
     /// thickness in pixels, and the glow's and the text's colours as
     /// 0xRRGGBB (the theme's accent and white unless chosen).
     pub island: Option<bool>,
+    /// Appearance's performance readout in the title bar: BACKCORD's own
+    /// CPU, memory and GPU (`backcord_core::perf`); off unless set.
+    pub perf_bar: Option<bool>,
     pub island_style: Option<u8>,
     pub island_opacity: Option<u8>,
     pub island_glow: Option<u8>,
@@ -494,6 +500,32 @@ pub struct Prefs {
     /// path) and SoundPad (its sounds' paths), each off unless turned on.
     pub screen_share_alert: Option<bool>,
     pub silent_calls: Option<bool>,
+    /// Virtual Camera: a picture or GIF sent instead of the camera; off unless turned on.
+    pub virtual_camera: Option<bool>,
+    /// Unlock Embeds: linked media shows without an embed; off unless turned on.
+    pub unlock_embeds: Option<bool>,
+    /// Copy Anything: people's menus copy their name, username and status; off unless turned on.
+    pub copy_anything: Option<bool>,
+    /// Voice Watch: live streams and a voice log across servers; off unless turned on.
+    pub voice_watch: Option<bool>,
+    /// Video Download: links' menus save their video with yt-dlp; off unless turned on.
+    pub video_download: Option<bool>,
+    /// New Channel Alerts: a notification for each new server channel; off unless turned on.
+    pub new_channel_alerts: Option<bool>,
+    /// Hidden Flags: profiles list every account flag; off unless turned on.
+    pub hidden_flags: Option<bool>,
+    /// Fake Typing: shows as typing in the open channel while on; off unless turned on.
+    pub fake_typing: Option<bool>,
+    /// Name History: people's names are kept as they change; off unless turned on.
+    pub name_history: Option<bool>,
+    /// Local Nicknames: people's menus offer a name only this account sees; off unless turned on.
+    pub local_nicknames: Option<bool>,
+    /// Soundboard Everywhere: every server's sounds in any call, through the microphone where Discord wouldn't play them; off unless turned on.
+    pub soundboard_everywhere: Option<bool>,
+    /// Bulk Actions: off unless turned on.
+    pub bulk_actions: Option<bool>,
+    /// Free Voice Activity: push to talk isn't forced where a channel denies Use Voice Activity; off unless turned on.
+    pub free_voice_activity: Option<bool>,
     pub mic_bitrate_on: Option<bool>,
     pub mic_bitrate: Option<i32>,
     pub stream_bitrate_on: Option<bool>,
@@ -531,6 +563,8 @@ pub struct Prefs {
     pub picture_in_picture: Option<bool>,
     pub split_files: Option<bool>,
     pub account_windows: Option<bool>,
+    /// Virtual Camera's picture or GIF, by its path.
+    pub virtual_camera_file: Option<String>,
     pub reveal_links: Option<bool>,
     pub long_as_file: Option<bool>,
     pub stream_peek: Option<bool>,
@@ -632,15 +666,23 @@ pub struct Prefs {
     pub fake_nitro_masked: Option<bool>,
     pub fake_nitro_received: Option<bool>,
     /// Badge Spoofer (off unless turned on): the badges ticked, a bit each
-    /// by their place in `badge_spoofer::BADGES`, the house, Nitro level
-    /// and boost level chosen (none for 0, else the one after it in their
-    /// lists), and whether the real badges show too (on unless turned off).
+    /// by their place in `badge_spoofer::BADGES`; the houses, Nitro levels
+    /// and boost levels ticked, the same way in their lists; and whether the
+    /// real badges show too (on unless turned off). The single house, Nitro
+    /// and boost of before (none for 0, else the one after it) are read
+    /// while the ticked ones haven't been kept yet.
     pub badge_spoofer: Option<bool>,
     pub badge_spoofer_badges: Option<u32>,
+    pub badge_spoofer_houses: Option<u32>,
+    pub badge_spoofer_nitros: Option<u32>,
+    pub badge_spoofer_boosts: Option<u32>,
     pub badge_spoofer_house: Option<usize>,
     pub badge_spoofer_nitro: Option<usize>,
     pub badge_spoofer_boost: Option<usize>,
     pub badge_spoofer_real: Option<bool>,
+    /// Questify (on unless turned off), and its settings.
+    pub questify: Option<bool>,
+    pub questify_settings: crate::questify::Settings,
     /// Security: the proxy, whether it's used, and the encrypted DNS
     /// (`pages::security::DNS` by index after the system's, then one's own).
     pub proxy_on: Option<bool>,
@@ -684,19 +726,23 @@ impl Prefs {
     /// Badge Spoofer's settings, as the core takes them.
     pub fn badge_spoofer(&self) -> backcord_core::badge_spoofer::BadgeSpoofer {
         use backcord_core::badge_spoofer::{BOOSTS, BadgeSpoofer, HOUSES, NITRO};
-        // A level past its list's end is none.
-        let level = |chosen: Option<usize>, list: &[_]| {
-            chosen
-                .filter(|chosen| *chosen <= list.len())
-                .and_then(|chosen| u8::try_from(chosen).ok())
-                .unwrap_or(0)
+        // Bits past the list's end are none; without ticked ones kept yet,
+        // the single one chosen before.
+        let level = |ticked: Option<u32>, before: Option<usize>, list: &[_]| {
+            let all = (1u32 << list.len()) - 1;
+            let mask = ticked.unwrap_or_else(|| {
+                before
+                    .filter(|chosen| (1..=list.len()).contains(chosen))
+                    .map_or(0, |chosen| 1 << (chosen - 1))
+            });
+            u16::try_from(mask & all).unwrap_or(0)
         };
         BadgeSpoofer {
             on: self.badge_spoofer.unwrap_or(false),
             badges: self.badge_spoofer_badges.unwrap_or(0),
-            house: level(self.badge_spoofer_house, &HOUSES),
-            nitro: level(self.badge_spoofer_nitro, &NITRO),
-            boost: level(self.badge_spoofer_boost, &BOOSTS),
+            house: level(self.badge_spoofer_houses, self.badge_spoofer_house, &HOUSES),
+            nitro: level(self.badge_spoofer_nitros, self.badge_spoofer_nitro, &NITRO),
+            boost: level(self.badge_spoofer_boosts, self.badge_spoofer_boost, &BOOSTS),
             keep_real: self.badge_spoofer_real.unwrap_or(true),
         }
     }
@@ -1308,25 +1354,6 @@ mod writing {
         let aside = std::fs::read(root.join(SET_ASIDE)).expect("set aside");
         assert_eq!(aside, b"{\"theme\": \"sak");
         assert_eq!(Layout::read(root).zoom, Some(1.25));
-    }
-
-    /// A `layout.json` from when BACKCORD had Quests and Questify still
-    /// reads whole: their keys are let go without a word.
-    #[test]
-    fn a_layout_with_the_quest_keys_that_went_still_reads() {
-        let old = r#"{"theme": "sakura", "zoom": 1.25, "questify": true,
-            "questify_settings": {"off": false, "hide_badge": true, "auto_enroll": true,
-            "display": "Unclaimed", "notify": [true, true, false], "fetch_every": 1800,
-            "colors": [1, 2, 3, 4], "ignored": ["1610000000000000001"], "last_filters": [2]}}"#;
-        let value: serde_json::Value = serde_json::from_str(old).expect("JSON");
-        let layout = Layout::deserialize(&value).expect("the old keys are no hindrance");
-        assert_eq!(layout.theme.as_deref(), Some("sakura"));
-        let folder = tempfile::tempdir().expect("a folder");
-        let root = folder.path();
-        std::fs::write(root.join(LAYOUT), old).expect("the layout");
-        let layout = Layout::read(root);
-        assert_eq!(layout.theme.as_deref(), Some("sakura"));
-        assert_eq!(layout.zoom, Some(1.25));
     }
 
     #[test]

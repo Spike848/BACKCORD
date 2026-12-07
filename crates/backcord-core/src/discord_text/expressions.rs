@@ -35,12 +35,100 @@ const STICKER_FILE: u64 = 10 * 1024 * 1024;
 const TOO_MANY_EMOJI: [u64; 2] = [30008, 30018];
 const TOO_BIG: u64 = 50045;
 
+/// Adds emoji and stickers seen in messages to a server, one at a time,
+/// answering with [`Event::ExpressionsCopied`].
+fn copy_expressions(
+    server: String,
+    items: Vec<crate::application::Copyable>,
+    discord: Result<&Discord, &str>,
+    events: &UnboundedSender<Event>,
+) {
+    let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
+        let why = discord.err().unwrap_or(NOT_DISCORD).to_owned();
+        let _ = events.send(Event::ExpressionsCopied {
+            added: 0,
+            failed: vec![why],
+        });
+        return;
+    };
+    let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+    tokio::spawn(async move {
+        use base64::Engine as _;
+        let (mut added, mut failed) = (0, Vec::new());
+        for (index, item) in items.iter().enumerate() {
+            if index > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            }
+            let limit = if item.sticker {
+                STICKER_LIMIT
+            } else {
+                EMOJI_LIMIT
+            };
+            let result = async {
+                let data = discord.download(&item.url, limit).await?;
+                let mime = if item.animated {
+                    "image/gif"
+                } else if item.url.contains(".webp") {
+                    "image/webp"
+                } else {
+                    "image/png"
+                };
+                if item.sticker {
+                    let file = if item.animated {
+                        "sticker.gif"
+                    } else {
+                        "sticker.png"
+                    };
+                    let fields = [
+                        ("name", item.name.as_str()),
+                        ("tags", "slight_smile"),
+                        ("description", ""),
+                    ];
+                    discord
+                        .stepping_up(|| discord.create_sticker(&guild, fields, (file, mime, &data)))
+                        .await
+                } else {
+                    let image = format!(
+                        "data:{mime};base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(&data)
+                    );
+                    discord
+                        .stepping_up(|| discord.create_emoji(&guild, &item.name, &image))
+                        .await
+                        .map(drop)
+                }
+            }
+            .await;
+            match result {
+                Ok(()) => added += 1,
+                Err(error) => {
+                    tracing::info!(
+                        error = format!("{error:#}"),
+                        "Discord refused a copied emoji or sticker"
+                    );
+                    let why = match api::code(&error) {
+                        Some(code) if TOO_MANY_EMOJI.contains(&code) => "no free slots".to_owned(),
+                        Some(TOO_BIG) => "too big".to_owned(),
+                        _ => error.to_string(),
+                    };
+                    failed.push(format!("{}: {why}", item.name));
+                }
+            }
+        }
+        let _ = events.send(Event::ExpressionsCopied { added, failed });
+    });
+}
+
 /// Acts on Emoji or Stickers, or gives back any other command.
 pub(super) fn command(
     command: Command,
     discord: Result<&Discord, &str>,
     events: &UnboundedSender<Event>,
 ) -> Option<Command> {
+    if let Command::Discord(DiscordCommand::CopyExpressions { server, items }) = command {
+        copy_expressions(server, items, discord, events);
+        return None;
+    }
     let (server, work) = match command {
         Command::Discord(DiscordCommand::Emoji { server, action }) => (server, Ok(action)),
         Command::Discord(DiscordCommand::Stickers { server, action }) => (server, Err(*action)),

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="318" viewBox="0 0 900 318">
+<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b30000"/><stop offset="0.55" stop-color="#e02424"/><stop offset="1" stop-color="#ff7a00"/></linearGradient>
+<clipPath id="c"><rect width="900" height="318" rx="14"/></clipPath>
+<style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.n{font-size:15px;font-weight:700;fill:#ff4d4d}.d{font-size:14px;fill:#e6e6e6}.h{font-size:24px;font-weight:800;fill:#fff;letter-spacing:.5px}.c{font-size:15px;font-weight:700;fill:#fff;opacity:.9}.th{font-size:12px;font-weight:700;fill:#ff8a8a;letter-spacing:1.5px}</style></defs>
+<g clip-path="url(#c)"><rect width="900" height="318" fill="#050505"/>
+<rect width="900" height="58" fill="url(#g)"/>
+<text x="22" y="38" class="h">PERSONE E PROFILI</text><text x="878" y="37" class="c" text-anchor="end">5 funzioni</text>
+<rect y="58" width="900" height="34" fill="#1a0505"/><text x="22" y="80" class="th">FUNZIONE</text><text x="262" y="80" class="th">COSA FA</text>
+<rect x="2" y="92" width="896" height="60" fill="#0a0a0a"/><text x="22" y="118" class="n">Profili completi</text><text x="262" y="118" class="d">Banner animati, badge, decorazioni, targhette, effetti, cornici e stili del</text><text x="262" y="137" class="d">nome.</text><rect x="2" y="152" width="896" height="41" fill="#121212"/><text x="22" y="178" class="n">Modifica profilo</text><text x="262" y="178" class="d">Profilo principale e profilo di server, con anteprima.</text><rect x="2" y="193" width="896" height="41" fill="#0a0a0a"/><text x="22" y="219" class="n">Amici</text><text x="262" y="219" class="d">Richieste, link di amicizia, note, privacy e segnalazioni.</text><rect x="2" y="234" width="896" height="41" fill="#121212"/><text x="22" y="260" class="n">Dove è online</text><text x="262" y="260" class="d">Le piattaforme da cui le persone sono collegate.</text><rect x="2" y="275" width="896" height="41" fill="#0a0a0a"/><text x="22" y="301" class="n">Più account</text><text x="262" y="301" class="d">Cambi account al volo e li apri in finestre separate.</text></g>
+<rect x="1" y="1" width="898" height="316" rx="14" fill="none" stroke="#e02424" stroke-width="2"/>
+</svg>

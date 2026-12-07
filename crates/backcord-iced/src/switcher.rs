@@ -60,6 +60,8 @@ pub enum Event {
     OpenNewDm,
     NewDmQuery(String),
     Start(Contact),
+    /// The profile of the user whose id was typed in New message.
+    ProfileById(String),
     CloseNewDm,
     // Create a Poll.
     OpenPoll,
@@ -178,6 +180,10 @@ impl Quick {
             }
             Event::NewDmQuery(query) => cx.dispatch(Action::NewDmQuery(query)),
             Event::Start(contact) => cx.dispatch(Action::StartDm(contact)),
+            Event::ProfileById(user) => {
+                cx.dispatch(Action::CloseNewDm);
+                cx.dispatch(Action::ShowProfile { user, large: true });
+            }
             Event::CloseNewDm => {
                 cx.dispatch(Action::CloseNewDm);
                 cx.request(Request::Focus(Focus::Default));
@@ -656,6 +662,49 @@ impl<'a> View<'a> {
         for person in new_dm.people() {
             found += 1;
             list = list.push(self.new_dm_row(person, new_dm.starting));
+        }
+        // A Discord user id typed: their DM or profile, without a server in
+        // common.
+        let typed = new_dm.query.trim();
+        if (17..=20).contains(&typed.len())
+            && typed.bytes().all(|b| b.is_ascii_digit())
+            && !new_dm.people().any(|person| person.id == typed)
+        {
+            found += 1;
+            let contact = Contact {
+                id: typed.to_owned(),
+                name: typed.to_owned(),
+                avatar: None,
+                detail: "Discord user id".to_owned(),
+                discord: true,
+            };
+            list = list.push(
+                container(
+                    row![
+                        text(backcord_iced_kit::i18n::t(format!("User id {typed}")))
+                            .size(15)
+                            .color(theme.text)
+                            .width(Length::Fill),
+                        crate::controls::action(
+                            theme,
+                            backcord_iced_kit::i18n::tr("View profile"),
+                            crate::controls::Kind::Plain,
+                            Some(message(Event::ProfileById(typed.to_owned()))),
+                        )
+                        .small(),
+                        crate::controls::action(
+                            theme,
+                            backcord_iced_kit::i18n::tr("Message"),
+                            crate::controls::Kind::Primary,
+                            (!new_dm.starting).then(|| message(Event::Start(contact))),
+                        )
+                        .small(),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 8]),
+            );
         }
         let note = if let Some(error) = &new_dm.error {
             error.as_str()

@@ -1,0 +1,275 @@
+//! What BACKCORD itself uses of the PC, for the title bar's performance
+//! readout (Appearance): its processor share (of the whole PC, as Task
+//! Manager shows it), its memory (working set) and its share of the
+//! graphics card (the busiest engine, as Task Manager's GPU column). Read
+//! once a second on a thread of its own while asked for ([`watch`]).
+
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+/// One reading.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Usage {
+    /// Percent of the whole processor, 0 to 100.
+    pub cpu: f32,
+    /// The working set, in bytes.
+    pub memory: u64,
+    /// Percent of the graphics card's busiest engine, when Windows tells.
+    pub gpu: Option<f32>,
+}
+
+static NOW: Mutex<Option<Usage>> = Mutex::new(None);
+static WANTED: AtomicBool = AtomicBool::new(false);
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Reads while `on`; the thread stops a second after it's no longer.
+pub fn watch(on: bool) {
+    WANTED.store(on, Ordering::Relaxed);
+    if !on {
+        *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        return;
+    }
+    if STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("backcord-perf".to_owned())
+        .spawn(|| {
+            let mut reader = imp::Reader::new();
+            while WANTED.load(Ordering::Relaxed) {
+                let read = reader.read();
+                *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = read;
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            STARTED.store(false, Ordering::Release);
+        });
+    if spawned.is_err() {
+        STARTED.store(false, Ordering::Release);
+    }
+}
+
+/// The last reading, while watching.
+pub fn now() -> Option<Usage> {
+    *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The busiest engine's share from GPU Engine instances' names and values,
+/// those of process `pid`: each engine type summed, the highest kept.
+pub fn busiest_engine<'a>(
+    pid: u32,
+    engines: impl IntoIterator<Item = (&'a str, f64)>,
+) -> Option<f32> {
+    let own = format!("pid_{pid}_");
+    let mut kinds: std::collections::HashMap<&str, f64> = std::collections::HashMap::new();
+    let mut any = false;
+    for (name, value) in engines {
+        if !name.starts_with(&own) {
+            continue;
+        }
+        any = true;
+        let kind = name.rsplit_once("engtype_").map_or("", |(_, kind)| kind);
+        *kinds.entry(kind).or_default() += value;
+    }
+    any.then(|| {
+        kinds
+            .values()
+            .copied()
+            .fold(0.0_f64, f64::max)
+            .clamp(0.0, 100.0) as f32
+    })
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::Usage;
+    use windows::{
+        Win32::{
+            Foundation::FILETIME,
+            System::{
+                Performance::{
+                    PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+                    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
+                    PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+                },
+                ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+                Threading::{GetCurrentProcess, GetCurrentProcessId, GetProcessTimes},
+            },
+        },
+        core::w,
+    };
+
+    pub struct Reader {
+        last: Option<(std::time::Instant, u64)>,
+        cpus: f32,
+        gpu: Option<(PDH_HQUERY, PDH_HCOUNTER)>,
+    }
+
+    fn ticks(time: FILETIME) -> u64 {
+        (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+    }
+
+    impl Reader {
+        pub fn new() -> Self {
+            Self {
+                last: None,
+                cpus: std::thread::available_parallelism().map_or(1, |n| n.get()) as f32,
+                gpu: gpu_query(),
+            }
+        }
+
+        pub fn read(&mut self) -> Option<Usage> {
+            // SAFETY: the current process's pseudo handle, read only.
+            let process = unsafe { GetCurrentProcess() };
+            let (mut made, mut ended, mut kernel, mut user) = Default::default();
+            // SAFETY: four FILETIMEs to fill.
+            unsafe { GetProcessTimes(process, &mut made, &mut ended, &mut kernel, &mut user) }
+                .ok()?;
+            let busy = ticks(kernel) + ticks(user);
+            let at = std::time::Instant::now();
+            let cpu = match self.last.replace((at, busy)) {
+                Some((then, before)) => {
+                    let wall = at.duration_since(then).as_secs_f32() * 10_000_000.0;
+                    if wall > 0.0 {
+                        ((busy.saturating_sub(before)) as f32 / wall / self.cpus * 100.0)
+                            .clamp(0.0, 100.0)
+                    } else {
+                        0.0
+                    }
+                }
+                None => 0.0,
+            };
+            let mut counters = PROCESS_MEMORY_COUNTERS {
+                cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: a counters struct of the size it says.
+            let memory = unsafe { GetProcessMemoryInfo(process, &mut counters, counters.cb) }
+                .ok()
+                .map_or(0, |()| counters.WorkingSetSize as u64);
+            Some(Usage {
+                cpu,
+                memory,
+                gpu: self
+                    .gpu
+                    .and_then(|(query, counter)| gpu_share(query, counter)),
+            })
+        }
+    }
+
+    impl Drop for Reader {
+        fn drop(&mut self) {
+            if let Some((query, _)) = self.gpu.take() {
+                // SAFETY: the query this reader opened.
+                unsafe {
+                    PdhCloseQuery(query);
+                }
+            }
+        }
+    }
+
+    fn gpu_query() -> Option<(PDH_HQUERY, PDH_HCOUNTER)> {
+        let mut query = PDH_HQUERY::default();
+        let mut counter = PDH_HCOUNTER::default();
+        // SAFETY: handles to fill; the counter's path is a constant.
+        unsafe {
+            if PdhOpenQueryW(None, 0, &mut query) != 0 {
+                return None;
+            }
+            if PdhAddEnglishCounterW(
+                query,
+                w!("\\GPU Engine(*)\\Utilization Percentage"),
+                0,
+                &mut counter,
+            ) != 0
+            {
+                PdhCloseQuery(query);
+                return None;
+            }
+            PdhCollectQueryData(query);
+        }
+        Some((query, counter))
+    }
+
+    fn gpu_share(query: PDH_HQUERY, counter: PDH_HCOUNTER) -> Option<f32> {
+        // SAFETY: the query and counter this reader made; the buffer is
+        // sized as PDH asks, as items followed by their names.
+        unsafe {
+            if PdhCollectQueryData(query) != 0 {
+                return None;
+            }
+            let (mut size, mut count) = (0_u32, 0_u32);
+            PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, None);
+            if size == 0 {
+                return None;
+            }
+            let mut buffer = vec![0_u8; size as usize];
+            let items = buffer.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+            if PdhGetFormattedCounterArrayW(
+                counter,
+                PDH_FMT_DOUBLE,
+                &mut size,
+                &mut count,
+                Some(items),
+            ) != 0
+            {
+                return None;
+            }
+            let items = std::slice::from_raw_parts(items, count as usize);
+            let names: Vec<(String, f64)> = items
+                .iter()
+                .map(|item| {
+                    (
+                        item.szName.to_string().unwrap_or_default(),
+                        item.FmtValue.Anonymous.doubleValue,
+                    )
+                })
+                .collect();
+            super::busiest_engine(
+                GetCurrentProcessId(),
+                names.iter().map(|(name, value)| (name.as_str(), *value)),
+            )
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::Usage;
+
+    pub struct Reader;
+
+    impl Reader {
+        pub fn new() -> Self {
+            Self
+        }
+
+        #[allow(
+            clippy::needless_pass_by_ref_mut,
+            clippy::unused_self,
+            reason = "the same shape as the Windows reader's, which keeps state"
+        )]
+        pub fn read(&mut self) -> Option<Usage> {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_busiest_engine_of_this_process() {
+        let engines = [
+            ("pid_7_luid_0x1_phys_0_eng_0_engtype_3D", 20.0),
+            ("pid_7_luid_0x1_phys_0_eng_1_engtype_3D", 15.0),
+            ("pid_7_luid_0x1_phys_0_eng_2_engtype_VideoDecode", 30.0),
+            ("pid_8_luid_0x1_phys_0_eng_0_engtype_3D", 90.0),
+        ];
+        assert_eq!(busiest_engine(7, engines), Some(35.0));
+        assert_eq!(busiest_engine(9, engines), None);
+    }
+}

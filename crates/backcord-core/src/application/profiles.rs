@@ -626,6 +626,10 @@ pub(super) fn dm_profile(room: &ChatRoom, person: String) -> Profile {
     }
 }
 
+/// Discord's Quest badge ("Completed a Quest") and Orbs badge, by their
+/// ids, which Questify may hide.
+const QUEST_BADGES: [&str; 2] = ["quest_completed", "orb_profile_badge"];
+
 impl AppState {
     /// The badges `profile` shows: its own, but on this account's own
     /// Discord profile those Badge Spoofer chose, as
@@ -635,10 +639,32 @@ impl AppState {
         profile: &'a Profile,
     ) -> std::borrow::Cow<'a, [crate::chat::ProfileBadge]> {
         use crate::badge_spoofer;
-        if self.badge_spoofer.on && badge_spoofer::is_own(profile, self.discord_user.as_deref()) {
+        let shown = if self.badge_spoofer.on
+            && badge_spoofer::is_own(profile, self.discord_user.as_deref())
+        {
             std::borrow::Cow::Owned(badge_spoofer::shown(&profile.badges, &self.badge_spoofer))
         } else {
-            std::borrow::Cow::Borrowed(&profile.badges)
+            std::borrow::Cow::Borrowed(&profile.badges[..])
+        };
+        // Questify: the Quest badge ("Completed a Quest") hidden.
+        let hide_quest = self
+            .quests
+            .questify
+            .as_ref()
+            .is_some_and(|questify| questify.off || questify.hide_badge);
+        if hide_quest
+            && shown
+                .iter()
+                .any(|badge| QUEST_BADGES.contains(&badge.id.as_str()))
+        {
+            return std::borrow::Cow::Owned(
+                shown
+                    .iter()
+                    .filter(|badge| !QUEST_BADGES.contains(&badge.id.as_str()))
+                    .cloned()
+                    .collect(),
+            );
         }
+        shown
     }
 }

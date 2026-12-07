@@ -64,6 +64,9 @@ pub struct Profile {
     /// [`crate::service::Discord::profile_frame`] gives.
     #[serde(default)]
     pub frame: Option<String>,
+    /// Their account's flags, as Discord sends them in the profile.
+    #[serde(default)]
+    pub flags: u64,
 }
 
 /// One picture of a profile frame, as the shop describes it.
@@ -634,6 +637,7 @@ pub fn parse(value: &Value, guild: Option<&str>) -> Option<Profile> {
         widgets: crate::widgets::parse(value),
         wishlist: crate::wishlist::place(value),
         frame: frame_sku(value, guild.is_some()),
+        flags: user["public_flags"].as_u64().unwrap_or(0) | user["flags"].as_u64().unwrap_or(0),
         user_id: id,
     })
 }

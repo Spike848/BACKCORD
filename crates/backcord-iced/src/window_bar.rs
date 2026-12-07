@@ -114,6 +114,8 @@ pub enum Event {
     InboxMarkTopRead,
     CloseInbox,
     Help,
+    /// Focus Mode's button, by the Inbox: the server rail hidden or back.
+    Focus,
     /// Stream Proof's button, by the Inbox.
     StreamProof,
     /// The channel tabs across the middle (`tabs.rs`).
@@ -336,6 +338,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if yes {
                 return update(app, Event::MarkAllRead);
             }
+            Task::none()
+        }
+        Event::Focus => {
+            app.layout.focus_view = !app.layout.focus_view;
+            crate::layout::store(app.client.root(), "focus_view", app.layout.focus_view);
             Task::none()
         }
         Event::Inbox => {
@@ -803,6 +810,26 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
     let mut right = row![].align_y(Alignment::Center);
     if workspace {
         let mut tools = row![].spacing(4).align_y(Alignment::Center);
+        // Appearance's performance readout: BACKCORD's own CPU, memory and GPU.
+        if app.layout.prefs.perf_bar != Some(false)
+            && let Some(usage) = backcord_core::perf::now()
+        {
+            let theme = &app.theme;
+            let ram = usage.memory / (1024 * 1024);
+            let words = match usage.gpu {
+                Some(gpu) => format!("CPU {:.0}%  ·  RAM {ram} MB  ·  GPU {gpu:.0}%", usage.cpu),
+                None => format!("CPU {:.0}%  ·  RAM {ram} MB", usage.cpu),
+            };
+            tools = tools.push(
+                container(
+                    text(words)
+                        .size(12)
+                        .color(theme.muted)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                )
+                .padding(iced::Padding::ZERO.right(8)),
+            );
+        }
         // Stream Proof's button, before the Inbox, unless Extra Features
         // put it elsewhere.
         if crate::stream_proof::location(&app.layout.prefs, true)
@@ -822,8 +849,21 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
                 BarSize::Tool,
             ));
         }
+        let focus = app.layout.focus_view;
         right = right.push(
             tools
+                .push(bar_button(
+                    app,
+                    Icon::Meditate,
+                    if focus {
+                        backcord_iced_kit::i18n::tr("Leave Focus View")
+                    } else {
+                        backcord_iced_kit::i18n::tr("Focus View")
+                    },
+                    Some(Event::Focus),
+                    focus,
+                    BarSize::Tool,
+                ))
                 .push(bar_button(
                     app,
                     Icon::Inbox,

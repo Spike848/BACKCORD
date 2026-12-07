@@ -7,12 +7,109 @@
 </p>
 
 <p align="center">
-  <b>Un client Discord nativo, scritto in Rust, senza browser dentro.</b><br>
-  Leggero, veloce, con voce, video, dirette e funzioni aggiuntive integrate.<br>
+  <img src="docs/images/meme-discord-vs-backcord.jpg" width="49%" alt="Discord user contro BACKCORD user">
+  <img src="docs/images/meme-backcord-salva-la-ram.jpg" width="49%" alt="BACKCORD arriva a salvare la RAM: Discord è stato fermato!">
+</p>
+
+<p align="center">
+  <b>Il client Discord non regolamentato.</b><br>
+  Nativo, scritto in Rust, senza un browser dentro: si apre all'istante, pesa niente e fa tutto quello che Discord non ti lascia fare.<br>
   <a href="https://discord.gg/backdoor666"><b>💬 Server Discord di BACKCORD</b></a>
 </p>
 
+<p align="center">
+  <img src="docs/images/backy.gif" width="171" alt="Backy, la mascotte di BACKCORD, che arde tra le fiamme"><br>
+  <sub><b>Backy</b>, la nostra mascotte</sub>
+</p>
+
 ---
+
+## ⚡ Si apre in 0,15 secondi
+
+Niente Electron, niente pagina web da caricare: con la cache già pronta BACKCORD passa
+da finestra chiusa a chat pronta in **0,15 secondi**, cronometrati sul video dell'avvio.
+Il tempo di un battito di ciglia.
+
+## 🪶 Pesa niente: RAM, CPU e GPU
+
+Messo a confronto con Vesktop, cioè l'app web di Discord nello stesso Electron (con Vencord sopra):
+
+| | RAM Vesktop | **RAM BACKCORD** | CPU Vesktop | **CPU BACKCORD** |
+| --- | --- | --- | --- | --- |
+| A riposo | 724 MB | **30 MB (−96%)** | 0,11% | **0,015% (−86%)** |
+| Canale pieno di immagini | 706 MB | **41 MB (−94%)** | 0,17% | **0,008% (−95%)** |
+| In chiamata | 888 MB | **44 MB (−95%)** | 0,46% | **0,33% (−28%)** |
+| In diretta (1080p a 30 fps) | 1.013 MB | **113 MB (−89%)** | 2,15% | **1,1% (−48%)** |
+
+- **GPU**: nessun browser da far girare sulla scheda video. Quando vai in diretta BACKCORD
+  codifica sulla GPU (NVENC) e lascia libero il processore.
+- La **barra delle prestazioni** mostra CPU, RAM e GPU di BACKCORD in tempo reale nella barra del titolo:
+  controlla tu stesso.
+
+<sub>Misure su Ryzen 9 9900X, 32 GB di RAM e RTX 3090. Come sono state fatte: [`docs/measurements`](docs/measurements/README.md).</sub>
+
+## 🔥 Non regolamentato
+
+BACKCORD non segue le regole del client ufficiale. I nostri plug-in fanno quello che
+Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni → Plug-in**.
+
+- **Selezione multipla ovunque**: Ctrl + clic su persone in vocale, membri e messaggi, poi
+  un solo menu per tutti. Sposti un canale intero in un colpo, silenzi, disconnetti,
+  dai timeout, espelli e banni in massa, inoltri o cancelli decine di messaggi insieme.
+- **Missioni in automatico**: Questify completa da solo le missioni video e di gioco,
+  si iscrive alle nuove e ti lascia solo il riscatto.
+- **Plug-in fuori da ogni regola**: Nitro finto, badge e decorazioni gratis, registro dei
+  messaggi eliminati, canali nascosti, soundboard ovunque, anti-disconnessione, auto-smuta,
+  camera virtuale, bitrate a piacere, scrittura finta e invisibile, azioni di massa…
+- **Plug-in tuoi**: carica plug-in in Luau scritti da te o da altri.
+
+## 🧰 Tutte le funzioni (147)
+
+Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
+
+<p align="center">
+  <img src="docs/images/funzioni/01-selezione-multipla.svg" width="900" alt="Selezione multipla">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/02-missioni-e-questify.svg" width="900" alt="Missioni e Questify">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/03-plug-in-fuori-da-ogni-regola.svg" width="900" alt="Plug-in fuori da ogni regola">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/04-altri-plug-in.svg" width="900" alt="Altri plug-in">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/05-privacy-e-sicurezza.svg" width="900" alt="Privacy e sicurezza">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/06-messaggi-e-chat.svg" width="900" alt="Messaggi e chat">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/07-voce-video-e-dirette.svg" width="900" alt="Voce, video e dirette">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/08-persone-e-profili.svg" width="900" alt="Persone e profili">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/09-gestione-dei-server.svg" width="900" alt="Gestione dei server">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/10-aspetto.svg" width="900" alt="Aspetto">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/11-plug-in-personali.svg" width="900" alt="Plug-in personali">
+</p>
 
 ## Download e installazione (Windows 10/11)
 
@@ -30,80 +127,14 @@ vengono salvati in `%LOCALAPPDATA%\Spike848\BACKCORD\data`. Il token
 dell'account resta nel Gestore credenziali di Windows e la cache su disco è
 cifrata.
 
-
-## Novità della 1.8.2
-
-**Attività di Discord: ora funzionano davvero**
-- Non si chiudono più da sole: l'autorizzazione dell'app passa anche per le attività che chiedono i comandi (prima Discord rispondeva "Please select a server"), il login dell'attività viene verificato una volta sola e nel modo giusto, e i giochi che girano in un riquadro interno ricevono le risposte.
-- **Entra nell'attività** (sotto il canale vocale o nella scheda in chat) apre la partita già in corso dentro BACKCORD invece del sito, entrando prima nel canale vocale se serve.
-- Mentre giochi, il tuo profilo mostra **"Sta giocando a …"** con il tempo trascorso (segue l'impostazione "Mostra a cosa stai giocando").
-- Si avviano sempre e sono molto più reattive: connessione a Discord tenuta aperta, elenco delle attività ricordato per server, risposte immediate ai comandi frequenti, finestra con accelerazione GPU.
-
-**Colori dei ruoli in vocale**
-- Con **Colori dei ruoli ovunque** attivo, i nomi nei canali vocali e sulle schede della chiamata prendono il colore del ruolo più alto, come in chat.
-
-**Dynamic Island con Spotify sul PC**
-- La Dynamic Island mostra Spotify anche se non è collegato al tuo account Discord: brano, artista, copertina e play/pausa, avanti e indietro, letti dai controlli multimediali di Windows. Se Spotify è collegato a Discord, ha la precedenza come prima.
-
-## Cosa fa
-
-- Server, canali, messaggi diretti, thread, forum, sondaggi, reazioni, emoji e GIF,
-  con la scheda degli inviti sotto i messaggi (Entra in un clic) e l'anteprima
-  dei messaggi linkati
-- Chiamate vocali e video, condivisione schermo e visione delle dirette altrui,
-  con limitatore, compressore, passa-alto e gate sulle voci degli altri
-- **Stage**: entri nel pubblico, alzi la mano per parlare, accetti o rifiuti
-  l'invito; i moderatori avviano lo Stage con un argomento, lo modificano, lo
-  terminano, invitano a parlare e spostano nel pubblico
-- **Account e dispositivi** in Impostazioni: cambi nome utente, email e
-  password, attivi o togli l'autenticazione a due fattori con un'app (codice
-  QR), vedi i codici di backup, e disconnetti i dispositivi collegati uno per
-  uno o tutti insieme
-- Messaggi vocali: registri, riascolti e invii dalla chat
-- Stati dei canali vocali, profili, ruoli, decorazioni e targhette
-- **Esporta chat**: tasto destro su un canale, una DM o un gruppo → **Esporta chat…**,
-  in testo (TXT), pagina web (HTML) o JSON; tutta la chat, gli ultimi N messaggi o da
-  una data, con gli allegati come link o senza. Mostra quanti messaggi ha scaricato,
-  si può fermare e salva il file in Download (o dove scegli)
-- Temi **BACKDOOR** (predefinito, nero e rosso), **Discord Phoenix**, **Inferno Red**, **Cyberpunk Purple**, **Premium Gold** e **Frost Blue**, con editor per creare i tuoi temi
-
-### Funzioni aggiuntive
-
-Attivabili da **Impostazioni → Funzioni aggiuntive**, ognuna con il suo interruttore
-e le opzioni avanzate dall'ingranaggio:
-
-| Funzione | Cosa fa |
-| --- | --- |
-| Ruoli cliccabili | Clic su un ruolo nel profilo per vederne i dettagli |
-| Visualizzatore permessi | Tasto destro su un membro → **Permessi**: i suoi permessi effettivi nel server o nel canale aperto (con le eccezioni del canale), ognuno con spunta verde o croce rossa e il ruolo o l'eccezione che lo concede o lo toglie; proprietario e Amministratore hanno tutto, il timeout lascia solo vedere e leggere. **I miei permessi** nel menu di un server, canale o categoria; **Permessi** nella scheda di un ruolo per ciò che dà il ruolo |
-| No Push To Talk | Parla a rilevamento vocale anche dove il server impone il push-to-talk (spento di default) |
-| Dividi messaggi lunghi | Un messaggio più lungo di quanto Discord consente (2.000 caratteri, 4.000 con Nitro) parte in più messaggi, divisi a fine riga e tra le parole, senza spezzare blocchi di codice, menzioni e link |
-| Message Logger | Tiene i messaggi eliminati (in rosso) e la cronologia delle modifiche, volendo anche i propri; tasto destro → rimuovi dalla chat (spento di default) |
-| Silent Typing | Nasconde "sta scrivendo…" |
-| View Icons | Apre avatar, banner e icone in grande (fino a 1024 px, anche animati), con download |
-| Stream Proof | Nasconde la finestra di BACKCORD dalle catture e dirette dello schermo |
-| Emula piattaforme | Mostra accanto ai nomi da quali piattaforme le persone sono online (desktop, telefono, web, console, VR), nel colore del loro stato; sceglie la piattaforma su cui Discord ti vede, a tre livelli di emulazione |
-| Anti-disconnessione | Rientra subito nel canale vocale da cui ti hanno disconnesso, se esiste ancora e puoi entrarci (spento di default) |
-| Rientro in vocale | Se BACKCORD si riavvia, va in crash o viene chiuso mentre sei in un canale vocale di un server, ti ci rimette appena Discord è collegato; se esci tu dal canale, o ti disconnettono mentre sei collegato, se ne dimentica. Non vale per le chiamate nei messaggi diretti (acceso di default) |
-| Segui | Tasto destro su una persona → Segui: entri nei canali vocali in cui va, nei server in comune, finché non lo togli |
-| Anteprime dei link a messaggi | Sotto un messaggio con un link a un messaggio di Discord (anche DM, ptb e canary) mostra una scheda con autore, canale, testo e prima immagine; clic per andarci. Al massimo 2 per messaggio |
-| Avviso amicizie | Ti avvisa (notifica e scheda **Avvisi amicizie** nella posta in arrivo) quando qualcuno ti invia una richiesta d'amicizia o accetta la tua, quando un amico ti rimuove o ti blocca, una richiesta di amicizia viene rifiutata o ritirata, vieni rimosso da un gruppo o cacciato/bannato da un server (o il server viene eliminato); all'avvio segnala anche cosa è cambiato mentre BACKCORD era chiuso. Non segnala ciò che fai tu. Ogni tipo di avviso si attiva a parte |
-| Finto muto / finte cuffie mute | Dalla freccetta del microfono o delle cuffie: gli altri ti vedono mutato, ma parli e senti lo stesso |
-| Nitro finto | Senza Nitro puoi scegliere nel selettore le emoji di tutti i server (anche animate) e gli sticker degli altri server: quelli che non potresti usare partono come link alla loro immagine, mascherati come `[nome](https://…)` o nudi, con dimensione delle emoji a scelta. I link di emoji ricevuti si vedono come emoji nel testo. Nessun trucco sulla qualità dello streaming (spento di default) |
-| Attività personalizzata | Mostra sul profilo una Rich Presence creata da te: nome, tipo (gioca, in streaming, ascolta, guarda, in gara), due righe con link, tempi (da quando la imposti, ora del giorno o da un'ora a un'altra), immagini grande e piccola da un link (per esempio Imgur), due pulsanti cliccabili e gruppo, con l'anteprima della scheda come la vedono gli altri. Si vede con la condivisione dell'attività attiva (spento di default) |
-| Stati automatici vocale | Quando lo stato del canale vocale in cui sei è vuoto o viene cambiato, rimette quello scelto, con emoji (anche animate) e testo formattato, se puoi impostarlo; al massimo 5 volte in un minuto. Ha uno stato senza emoji per i canali dove non puoi usare emoji esterne, la modalità apprendimento (imposti lo stato a mano e viene copiato) e i canali esclusi (spento di default) |
-| Auto-smuta | Se un server ti silenzia o ti toglie l'audio in un canale vocale dove puoi silenziare e togliere l'audio ai membri, lo annulla subito; si ferma dopo 5 volte in un minuto (spento di default) |
-| Anti-cambio nickname | Se qualcun altro ti cambia o toglie il nickname in un server dove puoi cambiarlo tu, lo rimette com'era; vale anche per un cambio fatto da un altro tuo dispositivo (spento di default) |
-| Anti chiamata di gruppo | Le chiamate nei gruppi DM non squillano; quando ne parte una esci dalla chiamata e dal gruppo, senza il messaggio che sei uscito. Per chiamare tu un gruppo va spenta (spento di default) |
-| Auto-eliminazione | Cancella i messaggi che invii dopo il tempo scelto dall'ingranaggio, da 30 secondi a 7 giorni (5 minuti di default); quelli scaduti a BACKCORD chiuso vanno alla riapertura (spento di default) |
-| Badge spoofer | Mostra sul tuo profilo (scheda, profilo completo, scheda del tuo account) i badge che scegli come se li avessi: Staff, Partner, Alunni programmi moderatori, Eventi HypeSquad, casata HypeSquad (Bravery, Brilliance, Balance), Cacciatore di bug (normale e d'oro), Sviluppatore attivo, Sviluppatore di bot verificato della prima ora, Sostenitore della prima ora, Missione completata, Nitro con i livelli di anzianità (da Bronzo a Opale) e Booster del server (da 1 mese a 2 anni), nell'ordine di Discord e con le sue immagini ufficiali; volendo accanto ai tuoi badge reali. Solo estetico e locale: li vedi solo tu su questo PC, a Discord non viene inviato nulla (spento di default) |
-
 ## Avvertenze
 
-BACKCORD **non è affiliato, approvato o supportato da Discord**. È un client
-non ufficiale: i Termini di Servizio di Discord non consentono i client di
-terze parti, quindi usarlo comporta il rischio di provvedimenti sull'account.
-Lo usi a tuo rischio.
+⚠️ **Usare BACKCORD può causare un eccesso di testosterone.**
+
+Effetti collaterali segnalati: senso di superiorità verso chi usa ancora il client
+ufficiale, risate incontrollate guardando il Task Manager di Discord, dipendenza da
+selezione multipla e voglia irrefrenabile di spostare interi canali vocali con un clic.
+In caso di sintomi persistenti, apri Discord ufficiale per cinque minuti: passa subito.
 
 ## Crediti
 

@@ -9,7 +9,9 @@ mentions; a click opens them, a right click offers Create Category; see
 [Favorites](../discord/servers.md#favorites)), the servers and
 folders, then the "Add a server" tile after the last of them, which opens Create Your Server (a plus
 cut from a disc on a raised ground, a step toward the rail's at rest; it has no menu and is
-there while Discord is connected or in the preview). Each tile has its pill at the
+there while Discord is connected or in the preview). Right under it, Quests
+(Discord's glyph, as Explore servers' tile is drawn) opens the
+[Quests page](../discord/quests.md), lit while it's open. Each tile has its pill at the
 rail's edge (open, pointed at, unread), its mentions in a red badge, a
 speaker at its top right, and its name in a tooltip;
 a server out of reach in a Discord outage shows faded, its tooltip "Name

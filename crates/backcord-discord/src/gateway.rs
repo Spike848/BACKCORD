@@ -266,7 +266,7 @@ async fn open(url: &str) -> Result<Socket> {
     let headers = request.headers_mut();
     headers.insert(
         header::USER_AGENT,
-        HeaderValue::from_static(client::user_agent()),
+        HeaderValue::from_str(&client::user_agent())?,
     );
     headers.insert(
         header::ORIGIN,

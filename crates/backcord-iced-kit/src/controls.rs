@@ -1547,59 +1547,81 @@ fn choice_row<'a, M: Clone + 'a>(
         }
     };
     // Words that wouldn't fit `widest` at 14 px (a language with longer
-    // ones) come smaller, down to 11 px, rather than spill out of their
-    // buttons.
-    let need: f32 = options
-        .iter()
-        .map(|option| option.chars().count() as f32 * 7.8 + 10.0)
-        .sum::<f32>()
-        + 3.0 * options.len().saturating_sub(1) as f32
-        + 6.0;
-    let size = (14.0 * (widest / need.max(1.0)).min(1.0)).max(11.0).floor();
-    let mut row = row![].spacing(3).padding(3);
+    // ones) come a little smaller, down to 12 px; past that the choices
+    // go on more lines, at 14 px, rather than shrink further or spill out
+    // of their buttons.
+    let wide = |option: &&str| option.chars().count() as f32 * 8.2 + 14.0;
+    let need: f32 =
+        options.iter().map(wide).sum::<f32>() + 3.0 * options.len().saturating_sub(1) as f32 + 6.0;
+    let fits = need * 12.0 / 14.0 <= widest;
+    let size = if fits {
+        (14.0 * (widest / need.max(1.0)).min(1.0)).max(12.0).floor()
+    } else {
+        14.0
+    };
+    let mut lines: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut used = 6.0;
     for (index, option) in options.iter().enumerate() {
-        let chosen = index == current;
-        let (active, hover) = (theme.active, theme.hover);
-        let (ink, lit_ink) = if chosen {
-            (theme.text, theme.text)
+        let take = wide(option) + 3.0;
+        let line = lines.last_mut().expect("there's always a line");
+        if !fits && !line.is_empty() && used + take > widest {
+            lines.push(vec![index]);
+            used = 6.0 + take;
         } else {
-            (theme.secondary, theme.text)
-        };
-        let (ink, lit_ink, active) = (faded(ink), faded(lit_ink), faded(active));
-        row = row.push(
-            button(
-                container(
-                    text(*option)
-                        .size(size)
-                        .font(if chosen { BOLD } else { MEDIUM })
-                        .wrapping(text::Wrapping::None),
+            line.push(index);
+            used += take;
+        }
+    }
+    let count = lines.len();
+    let mut rows = column![].spacing(3).padding(3);
+    for line in lines {
+        let mut row = row![].spacing(3).height(30);
+        for index in line {
+            let option = &options[index];
+            let chosen = index == current;
+            let (active, hover) = (theme.active, theme.hover);
+            let (ink, lit_ink) = if chosen {
+                (theme.text, theme.text)
+            } else {
+                (theme.secondary, theme.text)
+            };
+            let (ink, lit_ink, active) = (faded(ink), faded(lit_ink), faded(active));
+            row = row.push(
+                button(
+                    container(
+                        text(*option)
+                            .size(size)
+                            .font(if chosen { BOLD } else { MEDIUM })
+                            .wrapping(text::Wrapping::None),
+                    )
+                    .center_x(Length::Fill)
+                    .height(Length::Fill)
+                    .align_y(Alignment::Center),
                 )
-                .center_x(Length::Fill)
+                .padding([0, 4])
+                .width(Length::FillPortion(option.chars().count() as u16 + 3))
                 .height(Length::Fill)
-                .align_y(Alignment::Center),
-            )
-            .padding([0, 4])
-            .width(Length::FillPortion(option.chars().count() as u16 + 3))
-            .height(Length::Fill)
-            .on_press_maybe(enabled.then(|| on_choose(index)))
-            .style(move |_, status| {
-                let lit = enabled && lights(status);
-                button::Style {
-                    background: if chosen {
-                        Some(active.into())
-                    } else {
-                        lit.then(|| hover.into())
-                    },
-                    text_color: if lit { lit_ink } else { ink },
-                    border: Border::default().rounded(6),
-                    ..Default::default()
-                }
-            }),
-        );
+                .on_press_maybe(enabled.then(|| on_choose(index)))
+                .style(move |_, status| {
+                    let lit = enabled && lights(status);
+                    button::Style {
+                        background: if chosen {
+                            Some(active.into())
+                        } else {
+                            lit.then(|| hover.into())
+                        },
+                        text_color: if lit { lit_ink } else { ink },
+                        border: Border::default().rounded(6),
+                        ..Default::default()
+                    }
+                }),
+            );
+        }
+        rows = rows.push(row);
     }
     let sunken = theme.sunken;
-    container(row)
-        .height(36)
+    container(rows)
+        .height(33.0 * count as f32 + 3.0)
         .max_width(widest)
         .style(move |_| rounded(sunken, 8))
         .into()

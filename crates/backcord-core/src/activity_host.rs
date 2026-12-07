@@ -187,7 +187,7 @@ static RUNTIME: LazyLock<Option<tokio::runtime::Runtime>> = LazyLock::new(|| {
 /// The API they ask with, made again only when the login changes.
 static API: Mutex<Option<(String, Arc<Api>)>> = Mutex::new(None);
 
-fn api() -> Result<Arc<Api>, String> {
+pub(crate) fn api() -> Result<Arc<Api>, String> {
     let token = backcord_discord::token::load().map_err(|error| error.to_string())?;
     let mut kept = API.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some((known, api)) = kept.as_ref()
@@ -212,7 +212,7 @@ fn block_on<T>(work: impl std::future::Future<Output = T>) -> Result<T, String> 
 }
 
 /// Runs `work` on the Activities' runtime, from any async code.
-async fn on_runtime<T: Send + 'static>(
+pub(crate) async fn on_runtime<T: Send + 'static>(
     work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
 ) -> Result<T, String> {
     runtime()?

@@ -41,6 +41,8 @@ pub const APP_ID: &str = "io.github.spike848.BACKCORD";
 #[cfg(all(windows, feature = "desktop"))]
 mod activity_window;
 #[cfg(all(windows, feature = "desktop"))]
+mod captcha_window;
+#[cfg(all(windows, feature = "desktop"))]
 mod overlay_window;
 #[cfg(feature = "desktop")]
 mod taskbar_badge;

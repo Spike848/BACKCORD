@@ -103,7 +103,7 @@ pub const BADGES: [Spoofable; 10] = [
     ),
 ];
 
-/// The HypeSquad houses, of which a profile shows one.
+/// The HypeSquad houses.
 pub const HOUSES: [Spoofable; 3] = [
     badge(
         "Bravery",
@@ -248,11 +248,12 @@ pub struct BadgeSpoofer {
     pub on: bool,
     /// The badges of [`BADGES`] chosen, a bit each by its place.
     pub badges: u32,
-    /// The house, Nitro level and boost level chosen: none for 0, else the
-    /// one at that place in [`HOUSES`], [`NITRO`] and [`BOOSTS`] after 1.
-    pub house: u8,
-    pub nitro: u8,
-    pub boost: u8,
+    /// The houses, Nitro levels and boost levels chosen, a bit each by
+    /// their place in [`HOUSES`], [`NITRO`] and [`BOOSTS`]: as many of
+    /// each as one likes, as only this screen shows them.
+    pub house: u16,
+    pub nitro: u16,
+    pub boost: u16,
     /// The badges the profile really has show too, beside those chosen.
     pub keep_real: bool,
 }
@@ -286,13 +287,32 @@ impl BadgeSpoofer {
         self
     }
 
+    /// `mask` with the bit at `index` set or not; one past 16 changes
+    /// nothing.
+    #[must_use]
+    pub fn toggled(mask: u16, index: usize, chosen: bool) -> u16 {
+        if index >= 16 {
+            mask
+        } else if chosen {
+            mask | (1 << index)
+        } else {
+            mask & !(1 << index)
+        }
+    }
+
+    /// Whether the bit at `index` of `mask` is set.
+    pub fn picked(mask: u16, index: usize) -> bool {
+        index < 16 && mask & (1 << index) != 0
+    }
+
     /// The badges chosen, in Discord's order: the first four of [`BADGES`],
-    /// the house, the rest, then Nitro and the boost.
+    /// the houses, the rest, then Nitro's and the boosts.
     fn chosen(&self) -> Vec<(usize, &'static Spoofable)> {
-        let level = |list: &'static [Spoofable], at: u8| {
-            usize::from(at)
-                .checked_sub(1)
-                .and_then(|index| list.get(index))
+        let level = |list: &'static [Spoofable], mask: u16| {
+            list.iter()
+                .enumerate()
+                .filter(move |(index, _)| Self::picked(mask, *index))
+                .map(|(_, badge)| badge)
         };
         let ticked = |range: std::ops::Range<usize>| {
             range
@@ -452,7 +472,7 @@ mod tests {
         let real = [real(HOUSES[0].hash, "HypeSquad Bravery")];
         assert_eq!(shown(&real, &BadgeSpoofer::OFF), real);
         let chosen_but_off = BadgeSpoofer {
-            nitro: 4,
+            nitro: 1 << 3,
             ..BadgeSpoofer::OFF
         }
         .with(0, true);
@@ -468,9 +488,9 @@ mod tests {
     fn the_chosen_badges_show_in_discords_order_with_discords_pictures() {
         let settings = BadgeSpoofer {
             on: true,
-            house: 3,
-            nitro: 4,
-            boost: 9,
+            house: 1 << 2,
+            nitro: 1 << 3,
+            boost: 1 << 8,
             keep_real: false,
             ..BadgeSpoofer::OFF
         }
@@ -506,7 +526,7 @@ mod tests {
     fn real_badges_stay_in_their_places_beside_the_chosen_ones() {
         let settings = BadgeSpoofer {
             on: true,
-            house: 2,
+            house: 1 << 1,
             nitro: 1,
             ..BadgeSpoofer::OFF
         }
@@ -538,6 +558,34 @@ mod tests {
             ]
         );
         assert_eq!(badges[6], levelled, "a badge it doesn't know is kept whole");
+    }
+
+    #[test]
+    fn several_houses_nitro_levels_and_boosts_show_together() {
+        let settings = BadgeSpoofer {
+            on: true,
+            house: 0b111,
+            nitro: (1 << 0) | (1 << 8),
+            boost: (1 << 0) | (1 << 5),
+            keep_real: false,
+            ..BadgeSpoofer::OFF
+        };
+        assert_eq!(
+            descriptions(&shown(&[], &settings)),
+            [
+                "HypeSquad Bravery",
+                "HypeSquad Brilliance",
+                "HypeSquad Balance",
+                "Nitro",
+                "Nitro Opal",
+                "Server Booster: 1 month",
+                "Server Booster: 1 year",
+            ]
+        );
+        assert_eq!(BadgeSpoofer::toggled(0b101, 0, false), 0b100);
+        assert_eq!(BadgeSpoofer::toggled(0, 3, true), 0b1000);
+        assert_eq!(BadgeSpoofer::toggled(0, 20, true), 0);
+        assert!(BadgeSpoofer::picked(0b10, 1) && !BadgeSpoofer::picked(0b10, 0));
     }
 
     #[test]

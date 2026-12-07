@@ -28,3 +28,6 @@ no drawing of BACKCORD's own, it is the icon's only drawing.
 
 `camera.svg` is Discord's Camera, its Save Screenshot button; with no drawing
 of BACKCORD's own, it is the icon's only drawing.
+
+`quests.svg` and `orbs.svg` are Discord's Quests and Orbs: the rail's
+Quests, which opens the Quests page, and the Orbs a quest gives.

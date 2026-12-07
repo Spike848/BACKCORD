@@ -402,6 +402,12 @@ pub trait Desktop: Send + Sync {
     }
     /// Closes the Activity's window, if one is open.
     fn close_activity(&self) {}
+    /// Opens Discord's captcha page at `url`, served on the loopback
+    /// address, in a small window of its own, its web view keeping its data
+    /// in `folder`: whether it opened (else it opens in the browser).
+    fn open_captcha(&self, _url: &str, _folder: PathBuf) -> bool {
+        false
+    }
 }
 
 /// What an Activity's window opens: its page's address and its origin,

@@ -22,6 +22,8 @@
 //! - `discord-build-number`: the web client's build number as its page last
 //!   gave it, so a start connects with it at once; see
 //!   [`crate::api::Api::learn_build_number`].
+//! - `discord-desktop-version`: the desktop app's version as Discord's
+//!   update server last gave it, which BACKCORD says it is.
 //! - `discord-auto-delete.json`: the messages Auto Delete has yet to
 //!   delete, by channel and message id, with when each goes; see
 //!   `service/auto_delete.rs`.
@@ -230,7 +232,7 @@ fn unsealed(files: impl Iterator<Item = PathBuf>, directories: [&Path; 2]) {
     }
 }
 
-fn file() -> Option<PathBuf> {
+pub(crate) fn file() -> Option<PathBuf> {
     lock(&FILE).clone()
 }
 
@@ -258,6 +260,24 @@ pub(crate) fn keep_build_number(number: u64) {
     };
     if let Err(error) = write_bytes(&file, format!("{number}\n").as_bytes()) {
         tracing::warn!(%error, "could not keep Discord's build number");
+    }
+}
+
+/// The desktop app's version as Discord's update server last gave it,
+/// kept beside the build number. It reads the disk, so the async side
+/// calls it off its threads.
+pub(crate) fn desktop_version() -> Option<String> {
+    let kept = std::fs::read_to_string(file()?.with_file_name("discord-desktop-version")).ok()?;
+    Some(kept.trim().to_owned()).filter(|version| !version.is_empty())
+}
+
+/// Keeps the desktop version for [`desktop_version`].
+pub(crate) fn keep_desktop_version(version: &str) {
+    let Some(file) = file().map(|file| file.with_file_name("discord-desktop-version")) else {
+        return;
+    };
+    if let Err(error) = write_bytes(&file, format!("{version}\n").as_bytes()) {
+        tracing::warn!(%error, "could not keep Discord's desktop version");
     }
 }
 
@@ -1630,7 +1650,7 @@ fn save(
 
 /// Writes beside `file`, readable only by this user, then swaps it in, so
 /// it's never seen half written.
-fn write_bytes(file: &Path, data: &[u8]) -> anyhow::Result<()> {
+pub(crate) fn write_bytes(file: &Path, data: &[u8]) -> anyhow::Result<()> {
     write_with(file, |writer| Ok(writer.write_all(data)?))
 }
 

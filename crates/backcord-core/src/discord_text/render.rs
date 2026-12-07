@@ -836,6 +836,7 @@ pub(super) fn chat_profile(
         frame: Default::default(),
         theme: profile.theme,
         private: profile.private,
+        flags: profile.flags,
         banner: profile.banner,
         accent: profile.accent,
         pronouns: profile.pronouns.unwrap_or_default(),

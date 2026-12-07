@@ -344,6 +344,16 @@ pub(super) fn live_events(
             })
             .into_iter()
             .collect(),
+        Event::QuestsUserStatusUpdate if data["user_status"].is_object() => {
+            vec![Live::QuestStatus(std::sync::Arc::new(
+                data["user_status"].clone(),
+            ))]
+        }
+        Event::QuestsUserCompletionUpdate => vec![Live::QuestsBlocked(
+            data["quest_enrollment_blocked_until"]
+                .as_str()
+                .map(str::to_owned),
+        )],
         Event::StreamDelete => data["stream_key"]
             .as_str()
             .map(|key| Live::StreamEnded {

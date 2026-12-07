@@ -28,6 +28,118 @@ pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 720;
 pub const FPS: u32 = 30;
 
+/// Virtual Camera: a picture or GIF sent in place of the camera, by its
+/// file, while one is chosen.
+static VIRTUAL: std::sync::RwLock<Option<std::path::PathBuf>> = std::sync::RwLock::new(None);
+
+/// Sends `file` in place of any camera from the next time one opens, or
+/// the cameras again.
+pub fn set_virtual(file: Option<std::path::PathBuf>) {
+    *VIRTUAL
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = file;
+}
+
+fn virtual_file() -> Option<std::path::PathBuf> {
+    VIRTUAL
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+/// One of the virtual camera's pictures, as I420 planes, and how long it shows.
+struct Still {
+    width: u32,
+    height: u32,
+    y: Vec<u8>,
+    u: Vec<u8>,
+    v: Vec<u8>,
+    shows: Duration,
+}
+
+/// `rgba` as I420, its sides made even, by BT.601's limited range.
+fn still(rgba: &image::RgbaImage, shows: Duration) -> Still {
+    let width = rgba.width() & !1;
+    let height = rgba.height() & !1;
+    let (mut y, mut u, mut v) = (
+        vec![0u8; (width * height) as usize],
+        vec![0u8; (width / 2 * height / 2) as usize],
+        vec![0u8; (width / 2 * height / 2) as usize],
+    );
+    let luma = |[r, g, b, _]: [u8; 4]| {
+        (16.0 + 0.257 * f32::from(r) + 0.504 * f32::from(g) + 0.098 * f32::from(b)) as u8
+    };
+    for row in 0..height {
+        for column in 0..width {
+            y[(row * width + column) as usize] = luma(rgba.get_pixel(column, row).0);
+        }
+    }
+    for row in 0..height / 2 {
+        for column in 0..width / 2 {
+            let [r, g, b, _] = rgba.get_pixel(column * 2, row * 2).0;
+            let (r, g, b) = (f32::from(r), f32::from(g), f32::from(b));
+            let at = (row * (width / 2) + column) as usize;
+            u[at] = (128.0 - 0.148 * r - 0.291 * g + 0.439 * b).clamp(0.0, 255.0) as u8;
+            v[at] = (128.0 + 0.439 * r - 0.368 * g - 0.071 * b).clamp(0.0, 255.0) as u8;
+        }
+    }
+    Still {
+        width,
+        height,
+        y,
+        u,
+        v,
+        shows,
+    }
+}
+
+/// The pictures of `file`: a GIF's frames, else the one picture, fitted
+/// within `size`.
+fn stills(file: &std::path::Path, size: Size) -> Result<Vec<Still>> {
+    use image::AnimationDecoder;
+    let fit = |picture: image::RgbaImage| -> image::RgbaImage {
+        let (width, height) = (picture.width(), picture.height());
+        if width <= size.0 && height <= size.1 {
+            return picture;
+        }
+        let scale =
+            (f64::from(size.0) / f64::from(width)).min(f64::from(size.1) / f64::from(height));
+        image::imageops::resize(
+            &picture,
+            ((f64::from(width) * scale) as u32).max(2),
+            ((f64::from(height) * scale) as u32).max(2),
+            image::imageops::FilterType::Triangle,
+        )
+    };
+    let gif = file
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gif"));
+    if gif {
+        let reader = std::io::BufReader::new(std::fs::File::open(file)?);
+        let frames = image::codecs::gif::GifDecoder::new(reader)?
+            .into_frames()
+            .take(600)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let stills: Vec<Still> = frames
+            .into_iter()
+            .map(|frame| {
+                let (numerator, denominator) = frame.delay().numer_denom_ms();
+                let shows =
+                    Duration::from_millis(u64::from(numerator / denominator.max(1)).max(20));
+                still(&fit(frame.into_buffer()), shows)
+            })
+            .collect();
+        if !stills.is_empty() {
+            return Ok(stills);
+        }
+    }
+    let picture = image::open(file)?.to_rgba8();
+    Ok(vec![still(
+        &fit(picture),
+        Duration::from_millis(1000 / u64::from(FPS)),
+    )])
+}
+
 /// The test pattern's id and name, and its size.
 const TEST_PATTERN: &str = "test-pattern";
 const TEST_PATTERN_SIZE: (u32, u32) = (640, 360);
@@ -59,6 +171,12 @@ pub async fn opened(opening: &mut Opening) -> Result<Camera> {
 /// The cameras on this system, without opening any of them.
 pub fn list() -> Vec<Device> {
     let mut devices = vec![];
+    if virtual_file().is_some() {
+        devices.push(Device {
+            id: "virtual-camera".into(),
+            name: "Virtual Camera (BACKCORD)".into(),
+        });
+    }
     if test_pattern() {
         devices.push(Device {
             id: TEST_PATTERN.into(),
@@ -203,6 +321,9 @@ impl Camera {
     /// As [`Self::open`], with pictures at most `size`: a camera filming
     /// larger is scaled down to fit. The test pattern keeps its own size.
     pub fn open_at(id: Option<&str>, size: Size, sink: Sink) -> Result<Self> {
+        if let Some(file) = virtual_file() {
+            return Self::virtual_camera(&file, size, sink);
+        }
         let devices = list();
         let device = match id {
             Some(id) => devices.iter().find(|device| device.id == id),
@@ -304,6 +425,40 @@ impl Camera {
             _native: None,
             thread: Some((stop, thread)),
         })
+    }
+
+    /// Virtual Camera: films `file`'s pictures, a GIF's in turn, again and
+    /// again, at least 15 a second so a still one keeps the call's video going.
+    fn virtual_camera(file: &std::path::Path, size: Size, mut sink: Sink) -> Result<Self> {
+        let stills = stills(file, size)
+            .map_err(|error| anyhow::anyhow!("Couldn't read the Virtual Camera's file: {error}"))?;
+        let film = move |stopped: &AtomicBool| {
+            let mut next = Instant::now();
+            'filming: loop {
+                for still in &stills {
+                    let until = next + still.shows;
+                    while Instant::now() < until {
+                        if stopped.load(Ordering::Relaxed) {
+                            break 'filming;
+                        }
+                        sink(&I420 {
+                            width: still.width,
+                            height: still.height,
+                            y: &still.y,
+                            u: &still.u,
+                            v: &still.v,
+                            strides: [still.width, still.width / 2, still.width / 2],
+                        });
+                        let wait = until
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(66));
+                        std::thread::sleep(wait);
+                    }
+                    next = until;
+                }
+            }
+        };
+        Ok(Self::spawn(film)?)
     }
 
     /// Films moving colour bars at 30 frames a second.

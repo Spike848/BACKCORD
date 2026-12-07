@@ -264,6 +264,27 @@ pub(super) fn profile_body<'a>(
             .spacing(if panel { 7 } else { 6 }),
         );
     }
+    if mode.full() && backcord_core::extras::hidden_flags() {
+        let names = backcord_core::extras::account_flags(profile.flags);
+        let shown_flags = if names.is_empty() {
+            backcord_iced_kit::i18n::tr("None").to_owned()
+        } else {
+            names
+                .iter()
+                .map(|name| backcord_iced_kit::i18n::tr(name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        body = body.push(
+            column![
+                title(backcord_iced_kit::i18n::tr("Account Flags"), inks.ink),
+                text(format!("{shown_flags} ({})", profile.flags))
+                    .size(14)
+                    .color(inks.ink2),
+            ]
+            .spacing(6),
+        );
+    }
     if mode.large() && !look.friends_since.is_empty() {
         body = body.push(
             column![

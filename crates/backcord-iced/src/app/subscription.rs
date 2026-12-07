@@ -83,13 +83,23 @@ impl App {
                     .map(|_| Message::Updates(crate::updates::Event::Due)),
             );
         }
-        // The Dynamic Island follows the Spotify on this PC while it's on.
+        // The Dynamic Island follows the Spotify on this PC while it's on;
+        // the title bar's performance readout reads each second.
         let island = self.layout.prefs.island == Some(true);
         backcord_core::local_media::watch(island);
-        if island {
+        let perf = self.layout.prefs.perf_bar != Some(false);
+        backcord_core::perf::watch(perf);
+        if island || perf {
             subscriptions.push(
                 iced::time::every(Duration::from_secs(1))
                     .map(|_| Message::Island(crate::island::Event::Tick)),
+            );
+        }
+        // Fake Typing: "typing…" in the open channel, again and again.
+        if self.layout.prefs.fake_typing.unwrap_or(false) {
+            subscriptions.push(
+                iced::time::every(Duration::from_secs(8))
+                    .map(|_| Message::Settings(crate::settings::Event::FakeTypingTick)),
             );
         }
         // Custom plug-ins' notifications, while one runs.
@@ -279,6 +289,7 @@ impl App {
             );
         }
         subscriptions.extend(crate::voice_note::subscription(self));
+        subscriptions.extend(crate::questify::subscription(self));
         subscriptions.push(crate::away::away_subscription(self));
         subscriptions.extend(crate::app_lock::subscription(self));
         subscriptions.extend(crate::status_cycler::subscription(self));
