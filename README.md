@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/meme-discord-vs-backcord.jpg" width="720" alt="Discord user contro BACKCORD user">
+  <img src="docs/images/meme-discord-vs-backcord-v2.jpg" width="720" alt="Discord user contro BACKCORD user">
 </p>
 
 <p align="center">
