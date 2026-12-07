@@ -31,6 +31,11 @@ Il tempo di un battito di ciglia.
 
 ## 🪶 Pesa niente: RAM, CPU e GPU
 
+**Discord su Windows arriva a mangiarsi 4 GB di RAM**: è così tanto che Discord ha dovuto
+mettere un riavvio automatico dell'app quando li supera
+([fonte](https://www.techspot.com/news/110542-discord-force-restarting-itself-windows-11-stop-eating.html)).
+**BACKCORD resta sotto i 120 MB anche mentre sei in diretta.** Fanno 35 volte meno.
+
 Messo a confronto con Discord:
 
 | | RAM Discord | **RAM BACKCORD** | CPU Discord | **CPU BACKCORD** |
@@ -45,7 +50,7 @@ Messo a confronto con Discord:
 - La **barra delle prestazioni** mostra CPU, RAM e GPU di BACKCORD in tempo reale nella barra del titolo:
   controlla tu stesso.
 
-<sub>Discord misurato nella sua app web in Electron (Vesktop). Misure su Ryzen 9 9900X, 32 GB di RAM e RTX 3090. Come sono state fatte: [`docs/measurements`](docs/measurements/README.md).</sub>
+<sub>Misure su Ryzen 9 9900X, 32 GB di RAM e RTX 3090. Come sono state fatte: [`docs/measurements`](docs/measurements/README.md).</sub>
 
 ## 🔥 Non regolamentato
 
