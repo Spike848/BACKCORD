@@ -33,6 +33,7 @@ pub mod clip;
 #[cfg(feature = "discord")]
 pub mod clips;
 pub mod clock;
+pub mod compose_plus;
 pub mod data_package;
 #[cfg(feature = "discord")]
 mod declick;

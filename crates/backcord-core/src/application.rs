@@ -2263,6 +2263,12 @@ pub enum Action {
         item: String,
         key: String,
     },
+    /// Repeat Message, in Plugins: the message's text sent again, with
+    /// `reply` as a reply to it.
+    RepeatMessage {
+        item: String,
+        reply: bool,
+    },
     /// A super reaction in place of an ordinary one; with Nitro.
     SuperReact {
         item: String,
@@ -3653,6 +3659,8 @@ pub struct Application {
     server_icons_prefetched: HashSet<String>,
     /// Names searched for in the selected room, lowercased.
     searched: HashSet<String>,
+    /// Message Burst: where and when this account last sent a message.
+    burst_from: Option<(String, std::time::Instant)>,
     /// A conversation to open once it's listed, such as a DM just started.
     pending_open: Option<String>,
     /// What Relationship Notifier compares each snapshot with.
@@ -5020,6 +5028,7 @@ impl Application {
                 vec![]
             }
             Action::React { item, key } => self.react(item, key),
+            Action::RepeatMessage { item, reply } => self.repeat_message(item, reply),
             Action::SuperReact { item, key } => self.super_react(item, key),
             Action::RequestDelete(item) => self.request_delete(item),
             Action::RequestDeleteMany(items) => self.request_delete_many(items),

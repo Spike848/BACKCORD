@@ -582,6 +582,11 @@ impl Application {
         let silent = silent_text.is_some()
             || (self.state.silent_send && Network::of(&id) == Network::Discord);
         let text = silent_text.map_or(draft.as_str(), str::trim_start);
+        // Plus Reacts and Sed Edit, in Plugins: they act on a message
+        // already there rather than sending one.
+        if let Some(effects) = self.compose_plus_act(&id, text) {
+            return effects;
+        }
         // Discord's built-in commands written out: the message one makes,
         // or a nickname changed.
         let made;
@@ -596,10 +601,46 @@ impl Application {
                 made.as_str()
             }
         };
+        // Custom Commands and More Commands, in Plugins: the text they make.
+        let expanded;
+        let text = match crate::compose_plus::command(text) {
+            Some(made) => {
+                expanded = made;
+                expanded.as_str()
+            }
+            None => text,
+        };
+        // Word Guard, in Plugins: the words it watches for starred out, or
+        // nothing sent.
+        let guarded;
+        let text = match crate::compose_plus::guard(text) {
+            crate::compose_plus::Guard::Pass => text,
+            crate::compose_plus::Guard::Censored(changed) => {
+                guarded = changed;
+                guarded.as_str()
+            }
+            crate::compose_plus::Guard::Blocked(_) => {
+                self.state.notice =
+                    Some("Not sent: it has a word Word Guard blocks.".into());
+                return vec![];
+            }
+        };
+        // Auto Vaporwave and Signature, in Plugins.
+        let dressed = crate::compose_plus::dress(text);
+        let text = dressed.as_str();
         let body = self.outgoing_body(&id, text);
         if body.len() > chat::MAX_MESSAGE_BYTES {
             self.state.notice = Some("Keep messages under 16 KB.".into());
             return vec![];
+        }
+        // Message Burst, in Plugins: soon after your last message, this one
+        // joins it, which is edited, rather than going on its own.
+        if !silent
+            && !tts
+            && compose.is_none()
+            && let Some(effects) = self.burst(&id, text)
+        {
+            return effects;
         }
         if self.state.preview {
             let item = uuid::Uuid::new_v4().to_string();
@@ -722,6 +763,170 @@ impl Application {
                     Vec::new()
                 },
             }));
+        }
+        self.burst_from = Some((id, std::time::Instant::now()));
+        effects
+    }
+
+    /// The draft of `room` let go, as a message sent lets it go.
+    fn let_go_of_draft(&mut self, room: &str) -> Vec<Effect> {
+        self.state.drafts.remove(room);
+        if self.state.preview {
+            return vec![];
+        }
+        vec![
+            Effect::Backend(Command::Typing {
+                room: room.to_owned(),
+                typing: false,
+            }),
+            Effect::Backend(Command::SaveDraft {
+                room: room.to_owned(),
+                body: String::new(),
+            }),
+        ]
+    }
+
+    /// Plus Reacts and Sed Edit on `text`, the draft of `room` on Enter:
+    /// what they do, or `None` when neither is on or it isn't theirs.
+    fn compose_plus_act(&mut self, room: &str, text: &str) -> Option<Vec<Effect>> {
+        let (plus, sed) = crate::compose_plus::with(|config| (config.plus_reacts, config.sed));
+        if self.state.selected.as_deref() != Some(room) || self.state.staged.get(room).is_some_and(|staged| !staged.is_empty()) {
+            return None;
+        }
+        if plus && let Some((up, emoji)) = crate::compose_plus::plus_react(text) {
+            let item = self
+                .state
+                .messages
+                .iter()
+                .rev()
+                .filter(|message| !message.deleted)
+                .nth(up - 1)
+                .map(|message| message.item.clone());
+            let key = if emoji.chars().any(char::is_alphanumeric) {
+                let sets = self.emoji_sets_as(false);
+                let custom: HashMap<&str, &chat::CustomEmoji> = sets
+                    .iter()
+                    .flat_map(|set| &set.emoji)
+                    .map(|emoji| (emoji.text.trim_matches(':'), emoji))
+                    .collect();
+                crate::emoji::discord_key(&emoji, &custom)
+                    .filter(|(_, usable)| *usable)
+                    .map(|(key, _)| key)
+            } else {
+                Some(emoji)
+            };
+            let (Some(item), Some(key)) = (item, key) else {
+                self.state.notice = Some("Plus Reacts: no such emoji or message.".into());
+                return Some(vec![]);
+            };
+            let mut effects = self.react(item, key);
+            effects.extend(self.let_go_of_draft(room));
+            return Some(effects);
+        }
+        if sed && let Some(sed) = crate::compose_plus::Sed::parse(text) {
+            let item = self
+                .state
+                .messages
+                .iter()
+                .rev()
+                .find(|message| message.own && message.can_edit && !message.deleted)
+                .map(|message| message.item.clone());
+            let Some(item) = item else {
+                self.state.notice = Some("Sed Edit: you have no message here to edit.".into());
+                return Some(vec![]);
+            };
+            self.begin_edit(item);
+            let changed = self
+                .state
+                .edit
+                .as_ref()
+                .and_then(|edit| sed.apply(&edit.text));
+            let Some(changed) = changed else {
+                self.state.edit = None;
+                self.state.notice = Some("Sed Edit: nothing matched in your last message.".into());
+                return Some(vec![]);
+            };
+            if let Some(edit) = &mut self.state.edit {
+                edit.text = changed;
+            }
+            let mut effects = self.save_edit();
+            effects.extend(self.let_go_of_draft(room));
+            return Some(effects);
+        }
+        None
+    }
+
+    /// Message Burst: `text`, sent in `room` within the seconds chosen of
+    /// this account's last message there, which is still the newest, is
+    /// added under it by an edit. `None` when it goes as it is.
+    fn burst(&mut self, room: &str, text: &str) -> Option<Vec<Effect>> {
+        let secs = crate::compose_plus::with(|config| config.burst_secs);
+        let recent = self.burst_from.as_ref().is_some_and(|(last, when)| {
+            last == room && when.elapsed() < std::time::Duration::from_secs(secs)
+        });
+        if secs == 0
+            || !recent
+            || self.state.preview
+            || self.state.selected.as_deref() != Some(room)
+            || self.state.staged.get(room).is_some_and(|staged| !staged.is_empty())
+            || Network::of(room) != Network::Discord
+        {
+            return None;
+        }
+        let last = self.state.messages.iter().rev().find(|message| !message.deleted)?;
+        if !last.own || !last.can_edit {
+            return None;
+        }
+        let item = last.item.clone();
+        self.begin_edit(item);
+        let limit = self.message_limit(room).unwrap_or(usize::MAX);
+        let edit = self.state.edit.as_mut()?;
+        let joined = format!("{}\n{text}", edit.text);
+        if joined.chars().count() > limit {
+            self.state.edit = None;
+            return None;
+        }
+        edit.text = joined;
+        let mut effects = self.save_edit();
+        effects.extend(self.let_go_of_draft(room));
+        self.burst_from = Some((room.to_owned(), std::time::Instant::now()));
+        Some(effects)
+    }
+
+    /// Repeat Message, in Plugins: a message's text sent again in its
+    /// conversation, with `reply` as a reply to it; the composer keeps
+    /// what it holds.
+    pub(super) fn repeat_message(&mut self, item: String, reply: bool) -> Vec<Effect> {
+        let (Some(room), Some(message)) = (
+            self.state.room_of(&item).cloned(),
+            self.state.message(&item),
+        ) else {
+            return vec![];
+        };
+        let mut text = mention::as_typed(&message.body, &message.mentions);
+        for emoji in &message.emoji {
+            text = text.replace(&emoji.text, &crate::emoji::tag(emoji));
+        }
+        if text.trim().is_empty() || !self.state.can_write_in(&room) {
+            return vec![];
+        }
+        let draft = self.state.drafts.insert(room.clone(), text);
+        let compose = self.state.compose.remove(&room);
+        let staged = self.state.staged.remove(&room);
+        if reply {
+            self.reply(item);
+        }
+        let effects = self.send_in(room.clone());
+        self.state.compose.remove(&room);
+        match draft {
+            Some(draft) => self.state.drafts.insert(room.clone(), draft),
+            None => self.state.drafts.remove(&room),
+        };
+        if let Some(compose) = compose {
+            self.state.compose.insert(room.clone(), compose);
+        }
+        if let Some(staged) = staged {
+            self.state.staged.insert(room, staged);
         }
         effects
     }
