@@ -75,9 +75,13 @@ pub use scheduled::{SCHEDULE_DELAYS, ScheduleAction, ScheduleDialog, Scheduled, 
 mod shop;
 pub mod steal;
 mod view_as;
+mod voice_automations;
 mod voice_watch;
 pub use picks::Picked;
 pub use server::ServerInfo;
+pub use voice_automations::{
+    VoiceAutomations, leaving_soon, set_voice_automations, voice_automations,
+};
 mod new_server;
 mod places;
 mod polls;
@@ -3422,6 +3426,9 @@ pub enum Action {
     /// Follow: joins the voice channels this Discord user goes to, in
     /// servers this account shares with them, until it's none.
     FollowVoice(Option<String>),
+    /// The window's tick for the risky voice automations, while in voice:
+    /// Exit Sounds' leave and Auto Mute's silence.
+    VoiceAutomationsTick,
     /// A server or folder on the rail, by its id, dropped before another,
     /// or after the last.
     MoveServer {
@@ -3709,6 +3716,8 @@ pub struct Application {
     voice_was_connected: bool,
     /// The voice channel the person followed was last seen in.
     follow_seen: Option<String>,
+    /// What the risky voice automations remember.
+    voice_auto: voice_automations::VoiceAutoState,
     /// A thread to show beside the selected channel once it's listed.
     pending_aside: Option<String>,
     /// A thread just started, whose first message, its draft, goes once
@@ -6237,6 +6246,7 @@ impl Application {
             }
             Action::WaitForSpot(wait) => self.wait_for_spot(wait),
             Action::FollowVoice(user) => self.follow_voice(user),
+            Action::VoiceAutomationsTick => self.voice_automations_tick(),
             Action::MoveServer {
                 moved,
                 before,
@@ -6562,6 +6572,7 @@ impl Application {
                 effects.extend(self.unmute_myself());
                 effects.extend(self.keep_voice_status());
                 effects.extend(self.leave_group_calls());
+                effects.extend(self.voice_automations());
                 return effects;
             }
             Event::Connected {

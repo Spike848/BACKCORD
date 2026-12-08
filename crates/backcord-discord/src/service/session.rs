@@ -556,6 +556,7 @@ impl Session<'_> {
                 video,
             } => {
                 let (mute, deaf) = crate::client::shown_voice(mute, deaf);
+                let video = crate::client::shown_video(video);
                 gateway
                     .update_voice_state(server(&guild), Some(&channel), mute, deaf, video)
                     .await

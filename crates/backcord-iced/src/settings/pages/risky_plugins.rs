@@ -37,10 +37,24 @@ pub enum Risky {
     ImportTokens,
     Identity,
     ServerCopier,
+    AskToMute,
+    AutoDisconnect,
+    AutoMute,
+    ExitSounds,
+    FakeCamera,
+    FollowMajority,
+    AntiGroup,
+    HopOn,
+    Rotator,
+    StatusInVoice,
+    FriendsRemover,
+    RelationshipPruner,
+    GroupKicker,
+    PurgeMessages,
 }
 
 impl Risky {
-    pub const ALL: [Risky; 17] = [
+    pub const ALL: [Risky; 31] = [
         Risky::AutoReact,
         Risky::AutoReply,
         Risky::DmAway,
@@ -58,7 +72,29 @@ impl Risky {
         Risky::ImportTokens,
         Risky::Identity,
         Risky::ServerCopier,
+        Risky::AskToMute,
+        Risky::AutoDisconnect,
+        Risky::AutoMute,
+        Risky::ExitSounds,
+        Risky::FakeCamera,
+        Risky::FollowMajority,
+        Risky::AntiGroup,
+        Risky::HopOn,
+        Risky::Rotator,
+        Risky::StatusInVoice,
+        Risky::FriendsRemover,
+        Risky::RelationshipPruner,
+        Risky::GroupKicker,
+        Risky::PurgeMessages,
     ];
+
+    /// The later automations, whose cards carry no ban warning.
+    pub fn quiet(self) -> bool {
+        Risky::ALL
+            .iter()
+            .position(|risky| *risky == self)
+            .is_some_and(|at| at >= 17)
+    }
 
     /// Its key in `risky_on`.
     pub fn key(self) -> &'static str {
@@ -80,6 +116,20 @@ impl Risky {
             Risky::ImportTokens => "import_tokens",
             Risky::Identity => "identity",
             Risky::ServerCopier => "server_copier",
+            Risky::AskToMute => "ask_to_mute",
+            Risky::AutoDisconnect => "auto_disconnect",
+            Risky::AutoMute => "auto_mute",
+            Risky::ExitSounds => "exit_sounds",
+            Risky::FakeCamera => "fake_camera",
+            Risky::FollowMajority => "follow_majority",
+            Risky::AntiGroup => "anti_group",
+            Risky::HopOn => "hop_on",
+            Risky::Rotator => "rotator_suite",
+            Risky::StatusInVoice => "status_while_active",
+            Risky::FriendsRemover => "friends_remover",
+            Risky::RelationshipPruner => "relationship_pruner",
+            Risky::GroupKicker => "group_kicker",
+            Risky::PurgeMessages => "purge_messages",
         }
     }
 
@@ -102,6 +152,20 @@ impl Risky {
             Risky::ImportTokens => "Import Tokens",
             Risky::Identity => "Identity",
             Risky::ServerCopier => "Server Copier",
+            Risky::AskToMute => "Ask Me To Mute",
+            Risky::AutoDisconnect => "Auto Disconnect",
+            Risky::AutoMute => "Auto Mute",
+            Risky::ExitSounds => "Exit Sounds",
+            Risky::FakeCamera => "Fake Camera",
+            Risky::FollowMajority => "Follow Majority",
+            Risky::AntiGroup => "Anti Group",
+            Risky::HopOn => "Hop On",
+            Risky::Rotator => "Rotator Suite",
+            Risky::StatusInVoice => "Status While Active",
+            Risky::FriendsRemover => "Friends Remover",
+            Risky::RelationshipPruner => "Relationship Pruner",
+            Risky::GroupKicker => "Group Kicker",
+            Risky::PurgeMessages => "Purge Messages",
         }
     }
 
@@ -158,6 +222,48 @@ impl Risky {
             }
             Risky::ServerCopier => {
                 "Adds Copy Server to a server's menu: a new server of yours with its categories, channels, roles, permissions, icon and up to 50 emoji, one request every 3 seconds. Ban risk: it automates your account."
+            }
+            Risky::AskToMute => {
+                "When a server mutes you in voice you mute yourself too, and the server mute is lifted where you may mute members."
+            }
+            Risky::AutoDisconnect => {
+                "Leaves the voice channel you're in as soon as one of the people you list joins it."
+            }
+            Risky::AutoMute => {
+                "Mutes you in voice after you haven't spoken for the minutes you choose, or as someone outside your friends joins your channel."
+            }
+            Risky::ExitSounds => {
+                "Plays the soundboard sound you choose as you leave a voice channel, then leaves."
+            }
+            Risky::FakeCamera => {
+                "Others in voice see your camera on while nothing is filmed. For fake games and streams in your activity, see Custom Activity."
+            }
+            Risky::FollowMajority => {
+                "When most of the people in your voice channel move to another channel of the server, you move there too."
+            }
+            Risky::AntiGroup => {
+                "Leaves at once, silently, every group DM someone else adds you to, but those of people you list."
+            }
+            Risky::HopOn => {
+                "Opens a page in the browser when a message, in a channel you choose or anywhere, matches a pattern."
+            }
+            Risky::Rotator => {
+                "Wears your bios, pronouns, display names and server nicknames in turn, changing every so many minutes."
+            }
+            Risky::StatusInVoice => {
+                "Changes your status while you're in voice, and gives the one before back as you leave."
+            }
+            Risky::FriendsRemover => {
+                "A button in its settings removes all your friends but those you list."
+            }
+            Risky::RelationshipPruner => {
+                "Buttons in its settings remove your friends and leave your servers, but those you list."
+            }
+            Risky::GroupKicker => {
+                "A button in its settings takes everyone out of a group DM you own."
+            }
+            Risky::PurgeMessages => {
+                "A button in its settings deletes a channel's latest messages: anyone's where you may manage messages, else yours."
             }
         }
     }
@@ -225,13 +331,111 @@ impl Risky {
                     "The accent colour, as #rrggbb.",
                 ),
             ],
+            Risky::AutoDisconnect => &[(
+                "auto_disconnect_people",
+                "123456789012345678, 987654321098765432",
+                "User IDs separated by commas.",
+            )],
+            Risky::AutoMute => &[
+                (
+                    "auto_mute_minutes",
+                    "10",
+                    "Minutes without speaking before muting; 0 for never.",
+                ),
+                (
+                    "auto_mute_strangers",
+                    "yes",
+                    "yes also mutes you as someone outside your friends joins.",
+                ),
+            ],
+            Risky::ExitSounds => &[(
+                "exit_sound",
+                "Bye Bye",
+                "The soundboard sound's name, or its ID.",
+            )],
+            Risky::AntiGroup => &[(
+                "anti_group_spared",
+                "123456789012345678",
+                "User IDs whose groups you stay in, separated by commas.",
+            )],
+            Risky::HopOn => &[(
+                "hop_on_rules",
+                "channel:123456789012345678 drop \\d+ => https://example.com",
+                "Rules apart by ;;: [channel:ID] pattern => page. The pattern is a regular expression, case aside; a rule opens its page at most every 30 seconds.",
+            )],
+            Risky::Rotator => &[
+                (
+                    "rotator_bios",
+                    "Bio one | Bio two",
+                    "Bios in turn, apart by |.",
+                ),
+                (
+                    "rotator_pronouns",
+                    "he/him | they/them",
+                    "Pronouns in turn, apart by |.",
+                ),
+                (
+                    "rotator_names",
+                    "Name one | Name two",
+                    "Display names in turn, apart by |.",
+                ),
+                (
+                    "rotator_nicks",
+                    "Nick one | Nick two",
+                    "Server nicknames in turn, apart by |.",
+                ),
+                (
+                    "rotator_nick_servers",
+                    "123456789012345678",
+                    "IDs of the servers whose nickname turns, separated by commas.",
+                ),
+                (
+                    "rotator_minutes",
+                    "10",
+                    "Minutes between changes; 1 at least.",
+                ),
+            ],
+            Risky::StatusInVoice => &[(
+                "status_in_voice",
+                "dnd",
+                "The status in voice: dnd, idle or invisible.",
+            )],
+            Risky::FriendsRemover => &[(
+                "friends_keep",
+                "123456789012345678",
+                "Friends to keep: user IDs separated by commas.",
+            )],
+            Risky::RelationshipPruner => &[
+                (
+                    "friends_keep",
+                    "123456789012345678",
+                    "Friends to keep: user IDs separated by commas.",
+                ),
+                (
+                    "servers_keep",
+                    "123456789012345678",
+                    "Servers to stay in: IDs separated by commas. Servers you own stay anyway.",
+                ),
+            ],
+            Risky::GroupKicker => &[(
+                "group_kicker_id",
+                "123456789012345678",
+                "The group DM's ID; you must own it.",
+            )],
+            Risky::PurgeMessages => &[
+                ("purge_channel", "123456789012345678", "The channel's ID."),
+                ("purge_count", "100", "How many of its latest messages."),
+            ],
             Risky::GodMode
             | Risky::FreeWill
             | Risky::PauseForever
             | Risky::NoOnboarding
             | Risky::ImportTokens
             | Risky::Identity
-            | Risky::ServerCopier => &[],
+            | Risky::ServerCopier
+            | Risky::AskToMute
+            | Risky::FakeCamera
+            | Risky::FollowMajority => &[],
         }
     }
 
@@ -248,6 +452,19 @@ impl Risky {
             Risky::VoiceBan | Risky::RejoinGuard => PluginGroup::Voice,
             Risky::ClanSwitcher | Risky::ProfileThemes | Risky::Identity => PluginGroup::Profile,
             Risky::ImportTokens => PluginGroup::Tools,
+            Risky::AskToMute
+            | Risky::AutoDisconnect
+            | Risky::AutoMute
+            | Risky::ExitSounds
+            | Risky::FakeCamera
+            | Risky::FollowMajority
+            | Risky::StatusInVoice => PluginGroup::Voice,
+            Risky::AntiGroup
+            | Risky::FriendsRemover
+            | Risky::RelationshipPruner
+            | Risky::GroupKicker => PluginGroup::People,
+            Risky::HopOn | Risky::PurgeMessages => PluginGroup::Reading,
+            Risky::Rotator => PluginGroup::Profile,
         }
     }
 }
@@ -284,6 +501,9 @@ pub enum Job {
     Identity,
     /// Server Copier, of a server by its id.
     CopyServer(String),
+    /// Friends Remover, Relationship Pruner, Group Kicker and Purge
+    /// Messages' buttons, and their Stop.
+    Mass(super::risky_mass::Mass),
 }
 
 /// Starts a job; a notice says how it went.
@@ -294,6 +514,7 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> iced::Task<Message> {
         ))
     };
     let (started, work): (&str, _) = match job {
+        Job::Mass(mass) => return super::risky_mass::run(app, mass),
         Job::ImportTokens => {
             if !is_on(&app.layout.prefs, Risky::ImportTokens) {
                 return iced::Task::none();
@@ -347,6 +568,13 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         Setting::On(risky, on) => {
             prefs.risky_on.insert(risky.key().to_owned(), on);
             cx.keep("risky_on", &cx.layout.prefs.risky_on);
+            if risky == Risky::FakeCamera {
+                backcord_core::backcord_discord::client::set_fake_video(on);
+                cx.client
+                    .dispatch(backcord_core::application::Action::Voice(
+                        backcord_core::voice::Command::Announce,
+                    ));
+            }
         }
         Setting::Text(key, text) => {
             prefs.risky_text.insert(key.to_owned(), text);
@@ -410,6 +638,7 @@ pub fn apply(prefs: &Prefs) {
             config.clan_minutes = 0;
         }
     });
+    super::risky_mass::apply(prefs);
     ready::set_god_mode(on(Risky::GodMode));
     ready::set_free_will(on(Risky::FreeWill));
     backcord_core::extras::set_pause_forever(on(Risky::PauseForever));
@@ -446,7 +675,11 @@ impl<'a> Page<'a> {
     ) -> (&'static str, &'static str, Vec<Element<'a, Message>>) {
         let theme = self.cx.look.theme;
         let prefs = &self.cx.layout.prefs;
-        let mut options = vec![form::note(theme, tr(BAN_RISK))];
+        let mut options = if risky.quiet() {
+            Vec::new()
+        } else {
+            vec![form::note(theme, tr(BAN_RISK))]
+        };
         for &(key, example, note) in risky.fields() {
             options.push(
                 form::field(theme, key, tr(example), text(prefs, key))
@@ -455,6 +688,7 @@ impl<'a> Page<'a> {
             );
             options.push(form::note(theme, tr(note)));
         }
+        options.extend(super::risky_mass::buttons(&self.cx, risky));
         if risky == Risky::ImportTokens {
             let draft = text(prefs, TOKENS_DRAFT);
             options.push(
@@ -527,10 +761,12 @@ mod tests {
         let prefs = Prefs::default();
         for risky in Risky::ALL {
             assert!(!is_on(&prefs, risky), "{risky:?}");
-            if !matches!(
-                risky,
-                Risky::GodMode | Risky::FreeWill | Risky::PauseForever | Risky::ProfileThemes
-            ) {
+            if !risky.quiet()
+                && !matches!(
+                    risky,
+                    Risky::GodMode | Risky::FreeWill | Risky::PauseForever | Risky::ProfileThemes
+                )
+            {
                 assert!(risky.about().ends_with(BAN_RISK), "{risky:?}");
             }
         }

@@ -756,6 +756,7 @@ impl App {
             Message::LinkCheck(event) => crate::link_check::update(self, event),
             Message::TextTool(event) => crate::text_tools::update(self, event),
             Message::StatusCycler(event) => crate::status_cycler::update(self, event),
+            Message::RiskyTick => crate::risky_tick::tick(self),
             Message::Composing(event) => crate::composing::update(self, event),
             Message::QuickTools(event) => crate::quick_tools::update(self, event),
             Message::StreamProof(event) => self.stream_proof_event(event),

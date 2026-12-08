@@ -1,0 +1,658 @@
+//! Risky voice automations, in Plugins (Testcord 203, 205, 206, 210, 212,
+//! 410): they act with this account in voice on their own, each off unless
+//! turned on, which may get it banned. Ask Me To Mute mutes this account
+//! when a server mutes it, and undoes the server mute where it may; Auto
+//! Disconnect leaves as someone chosen joins; Auto Mute mutes after a
+//! silence, or as someone outside its friends joins; Exit Sounds plays a
+//! soundboard sound before leaving; Follow Majority moves where most of
+//! the channel went; Status While Active wears a status while in voice.
+
+use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::*;
+
+/// How long Exit Sounds lets its sound play before leaving, in ms.
+pub const EXIT_WAIT_MS: u64 = 1_500;
+/// Follow Majority waits this long after a move before another, in ms, so
+/// people coming and going don't bounce it between channels.
+const MOVE_GAP_MS: u64 = 10_000;
+
+/// What the voice automations are set to; each off, empty or none unless
+/// turned on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceAutomations {
+    /// Ask Me To Mute: a server mute mutes this account itself, and is
+    /// undone where it may mute members.
+    pub ask_to_mute: bool,
+    /// Auto Disconnect: the people, by Discord user id, whose arrival in
+    /// the voice channel this account is in makes it leave.
+    pub leave_for: Vec<String>,
+    /// Auto Mute: minutes without speaking before muting, 0 for never.
+    pub mute_after: u64,
+    /// Auto Mute: someone outside this account's friends joining mutes it.
+    pub mute_for_strangers: bool,
+    /// Exit Sounds: the soundboard sound played on leaving, by its id or
+    /// its name.
+    pub exit_sound: Option<String>,
+    /// Follow Majority: moves to the voice channel most of the channel
+    /// went to.
+    pub follow_majority: bool,
+    /// Status While Active: the status worn while in voice: dnd, idle or
+    /// invisible.
+    pub status_in_voice: Option<String>,
+}
+
+impl VoiceAutomations {
+    /// Whether any is on.
+    pub fn any(&self) -> bool {
+        *self != Self::default()
+    }
+}
+
+static CONFIG: RwLock<VoiceAutomations> = RwLock::new(VoiceAutomations {
+    ask_to_mute: false,
+    leave_for: Vec::new(),
+    mute_after: 0,
+    mute_for_strangers: false,
+    exit_sound: None,
+    follow_majority: false,
+    status_in_voice: None,
+});
+/// Exit Sounds played its sound and waits to leave.
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
+/// Sets the voice automations, as the window's Plugins have them.
+pub fn set_voice_automations(config: VoiceAutomations) {
+    *CONFIG
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = config;
+}
+
+/// The voice automations as set.
+pub fn voice_automations() -> VoiceAutomations {
+    CONFIG
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+/// Exit Sounds waits to leave: the window ticks until it does.
+pub fn leaving_soon() -> bool {
+    LEAVING.load(Ordering::Relaxed)
+}
+
+/// What the voice automations remember between looks.
+#[derive(Debug, Default)]
+pub(super) struct VoiceAutoState {
+    /// The voice channel this account was last seen in.
+    room: Option<String>,
+    /// The others last seen in it, by Discord user id.
+    seen: HashSet<String>,
+    /// Follow Majority: those who were in the channel with this account,
+    /// while they stay in voice in the same server.
+    companions: HashSet<String>,
+    /// When Follow Majority last moved, in ms.
+    moved_at: u64,
+    /// Whether a server mute was last seen on this account.
+    server_muted: bool,
+    /// When this account last spoke, or was muted, in ms.
+    spoke_at: u64,
+    /// When Exit Sounds played its sound, while leaving waits.
+    leaving_since: Option<u64>,
+    /// Status While Active: the status worn before, while it wears its own.
+    status_before: Option<String>,
+}
+
+impl Application {
+    /// Looks at voice as the lists and the call now show it, as the voice
+    /// automations are set.
+    pub(super) fn voice_automations(&mut self) -> Vec<Effect> {
+        let config = voice_automations();
+        if !config.any() && self.voice_auto.status_before.is_none() {
+            self.voice_auto.room = None;
+            return vec![];
+        }
+        self.run_voice_automations(&config, crate::clock::now_ms())
+    }
+
+    pub(super) fn run_voice_automations(
+        &mut self,
+        config: &VoiceAutomations,
+        now: u64,
+    ) -> Vec<Effect> {
+        if self.state.preview {
+            return vec![];
+        }
+        let Some(me) = self.state.discord_user.clone() else {
+            return vec![];
+        };
+        let here = self
+            .state
+            .voice
+            .room
+            .clone()
+            .filter(|_| self.state.voice.active())
+            .filter(|room| Network::of(room) == Network::Discord);
+        let mut effects: Vec<Effect> = self
+            .status_in_voice(config, here.is_some())
+            .into_iter()
+            .collect();
+        let Some(room) = here else {
+            self.voice_auto.room = None;
+            self.voice_auto.seen.clear();
+            self.voice_auto.companions.clear();
+            self.voice_auto.server_muted = false;
+            return effects;
+        };
+        let people: Vec<chat::VoicePerson> = self
+            .state
+            .rooms
+            .iter()
+            .find(|known| known.id == room)
+            .map(|known| known.people.clone())
+            .unwrap_or_default();
+        let others: HashSet<String> = people
+            .iter()
+            .map(|person| super::rooms::network_id(&person.id).to_owned())
+            .filter(|id| *id != me)
+            .collect();
+        // A new channel: those in it already were there first.
+        if self.voice_auto.room.as_ref() != Some(&room) {
+            self.voice_auto.room = Some(room.clone());
+            self.voice_auto.seen.clone_from(&others);
+            self.voice_auto.companions.clone_from(&others);
+            self.voice_auto.spoke_at = now;
+            self.voice_auto.server_muted = false;
+        }
+        let arrived: Vec<String> = others
+            .iter()
+            .filter(|id| !self.voice_auto.seen.contains(*id))
+            .cloned()
+            .collect();
+        self.voice_auto.seen.clone_from(&others);
+        if self.state.voice.muted
+            || self
+                .state
+                .voice
+                .participants
+                .iter()
+                .any(|person| person.local && person.speaking)
+        {
+            self.voice_auto.spoke_at = now;
+        }
+        // Ask Me To Mute.
+        let mine = people
+            .iter()
+            .find(|person| super::rooms::network_id(&person.id) == me);
+        let server_muted = mine.is_some_and(|person| person.server_muted)
+            || self
+                .state
+                .voice
+                .participants
+                .iter()
+                .any(|person| person.local && person.server_muted);
+        let newly_muted = server_muted && !self.voice_auto.server_muted;
+        self.voice_auto.server_muted = server_muted;
+        if config.ask_to_mute && newly_muted {
+            tracing::info!("Ask Me To Mute: muting this account, as a server muted it");
+            if !self.state.voice.muted {
+                effects.extend(self.voice_command(voice::Command::Mute(true)));
+            }
+            if let Some(person) = mine
+                && self.may(&room, chat::Permission::MuteMembers)
+            {
+                let user = person.id.clone();
+                effects.extend(self.change_member(
+                    room.clone(),
+                    user,
+                    chat::MemberChange::ServerMute(false),
+                ));
+            }
+        }
+        // Auto Disconnect.
+        if arrived
+            .iter()
+            .any(|id| config.leave_for.iter().any(|chosen| chosen == id))
+        {
+            tracing::info!("Auto Disconnect: leaving, as someone chosen joined");
+            effects.extend(self.voice_command(voice::Command::Leave));
+            return effects;
+        }
+        // Auto Mute, for someone outside this account's friends.
+        if config.mute_for_strangers
+            && !self.state.voice.muted
+            && arrived
+                .iter()
+                .any(|id| !self.state.friends.iter().any(|friend| friend.id == *id))
+        {
+            tracing::info!("Auto Mute: muting, as someone outside the friends joined");
+            effects.extend(self.voice_command(voice::Command::Mute(true)));
+        }
+        if config.follow_majority {
+            effects.extend(self.follow_majority(&room, &others, now));
+        }
+        effects
+    }
+
+    /// Follow Majority: those who were here with this account, and are
+    /// still in voice in the server, mostly in another channel: it goes
+    /// there too.
+    fn follow_majority(&mut self, room: &str, others: &HashSet<String>, now: u64) -> Vec<Effect> {
+        let Some((guild, _)) = crate::discord::parse_room(room) else {
+            return vec![];
+        };
+        let mut where_now: HashMap<String, String> = HashMap::new();
+        for known in self.state.rooms.iter().filter(|known| {
+            known.voice
+                && known.network == Network::Discord
+                && crate::discord::parse_room(&known.id).is_some_and(|(server, _)| server == guild)
+        }) {
+            for person in &known.people {
+                where_now.insert(
+                    super::rooms::network_id(&person.id).to_owned(),
+                    known.id.clone(),
+                );
+            }
+        }
+        let companions = &mut self.voice_auto.companions;
+        companions.retain(|id| where_now.contains_key(id));
+        companions.extend(others.iter().cloned());
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for id in companions.iter() {
+            if let Some(there) = where_now.get(id).filter(|there| *there != room) {
+                *counts.entry(there.as_str()).or_default() += 1;
+            }
+        }
+        let total = companions.len();
+        let Some((target, count)) = counts
+            .into_iter()
+            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0)))
+        else {
+            return vec![];
+        };
+        let target = target.to_owned();
+        if total < 2
+            || count * 2 <= total
+            || now.saturating_sub(self.voice_auto.moved_at) < MOVE_GAP_MS
+            || !self.state.can_join_voice(&target)
+            || self.state.voice_full(&target)
+        {
+            return vec![];
+        }
+        self.voice_auto.moved_at = now;
+        tracing::info!("Follow Majority: moving where most of the channel went");
+        let mut effects = self.voice_command_quietly(voice::Command::Leave);
+        effects.extend(self.voice_command(voice::Command::Join(target)));
+        effects
+    }
+
+    /// Status While Active: its status as this account joins voice, and the
+    /// one before back as it leaves, unless changed by hand meanwhile.
+    fn status_in_voice(&mut self, config: &VoiceAutomations, in_voice: bool) -> Option<Effect> {
+        if !self.state.discord_online {
+            return None;
+        }
+        let presence = self.state.discord_presence.clone()?;
+        let set = |status: &str| {
+            Effect::Backend(Command::Discord(DiscordCommand::SetStatus(
+                status.to_owned(),
+                None,
+            )))
+        };
+        match (self.voice_auto.status_before.take(), in_voice) {
+            (None, true) => {
+                let chosen = config.status_in_voice.as_deref()?;
+                if presence == chosen || presence == "invisible" {
+                    return None;
+                }
+                self.voice_auto.status_before = Some(presence);
+                tracing::info!("Status While Active: wearing its status in voice");
+                Some(set(chosen))
+            }
+            (Some(before), false) => {
+                (config.status_in_voice.as_deref() == Some(presence.as_str())).then(|| set(&before))
+            }
+            (before, _) => {
+                self.voice_auto.status_before = before;
+                None
+            }
+        }
+    }
+
+    /// Exit Sounds: leaving a Discord call plays its sound first, and leaves
+    /// after [`EXIT_WAIT_MS`], as the window's ticks come; none when it
+    /// doesn't, and the leave goes now.
+    pub(super) fn exit_sound(&mut self) -> Option<Vec<Effect>> {
+        let sound = voice_automations().exit_sound?;
+        self.play_exit_sound(sound, crate::clock::now_ms())
+    }
+
+    pub(super) fn play_exit_sound(&mut self, sound: String, now: u64) -> Option<Vec<Effect>> {
+        let voice = &self.state.voice;
+        let wanted = voice::search_fold(sound.trim());
+        let sound = voice
+            .soundboard
+            .iter()
+            .flat_map(|groups| groups.iter())
+            .flat_map(|group| group.sounds.iter())
+            .find(|choice| choice.id == sound.trim() || voice::search_fold(&choice.name) == wanted)?
+            .id
+            .clone();
+        if self.state.preview
+            || self.voice_auto.leaving_since.is_some()
+            || voice.phase != Phase::Connected
+            || voice.deafened
+            || voice
+                .room
+                .as_deref()
+                .is_none_or(|room| Network::of(room) != Network::Discord)
+            || voice
+                .participants
+                .iter()
+                .any(|person| person.local && person.server_muted)
+        {
+            return None;
+        }
+        tracing::info!("Exit Sounds: playing its sound before leaving");
+        self.voice_auto.leaving_since = Some(now);
+        LEAVING.store(true, Ordering::Relaxed);
+        Some(vec![Effect::Backend(Command::Voice(
+            voice::Command::Soundboard(sound),
+        ))])
+    }
+
+    /// The window's tick while in voice: Exit Sounds' leave, once its sound
+    /// played, and Auto Mute's after a silence.
+    pub(super) fn voice_automations_tick(&mut self) -> Vec<Effect> {
+        let config = voice_automations();
+        self.tick_voice_automations(&config, crate::clock::now_ms())
+    }
+
+    pub(super) fn tick_voice_automations(
+        &mut self,
+        config: &VoiceAutomations,
+        now: u64,
+    ) -> Vec<Effect> {
+        if let Some(since) = self.voice_auto.leaving_since {
+            if !self.state.voice.active() {
+                self.voice_auto.leaving_since = None;
+                LEAVING.store(false, Ordering::Relaxed);
+            } else if now.saturating_sub(since) >= EXIT_WAIT_MS {
+                self.voice_auto.leaving_since = None;
+                LEAVING.store(false, Ordering::Relaxed);
+                return self.voice_command_quietly(voice::Command::Leave);
+            }
+            return vec![];
+        }
+        let voice = &self.state.voice;
+        if config.mute_after == 0 || voice.phase != Phase::Connected {
+            return vec![];
+        }
+        if voice.muted
+            || voice
+                .participants
+                .iter()
+                .any(|person| person.local && person.speaking)
+        {
+            self.voice_auto.spoke_at = now;
+            return vec![];
+        }
+        if now.saturating_sub(self.voice_auto.spoke_at) < config.mute_after.saturating_mul(60_000) {
+            return vec![];
+        }
+        self.voice_auto.spoke_at = now;
+        tracing::info!("Auto Mute: muting after a silence");
+        self.voice_command(voice::Command::Mute(true))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::preview::preview_room;
+    use super::*;
+
+    const ROOM: &str = "discord:g1:v1";
+    const OTHER: &str = "discord:g1:v2";
+
+    fn person(id: &str) -> chat::VoicePerson {
+        chat::VoicePerson {
+            id: id.into(),
+            name: id.into(),
+            ..Default::default()
+        }
+    }
+
+    /// An account in the voice channel `ROOM`, with `v2` beside it.
+    fn in_voice() -> Application {
+        let mut app = Application::default();
+        app.state.discord_user = Some("me".into());
+        app.state.discord_online = true;
+        for (id, name) in [(ROOM, "One"), (OTHER, "Two")] {
+            app.state.rooms.push(Arc::new(ChatRoom {
+                id: id.into(),
+                network: Network::Discord,
+                voice: true,
+                ..preview_room(id, name, false, 3)
+            }));
+        }
+        app.state.voice = voice::State {
+            phase: Phase::Connected,
+            room: Some(ROOM.into()),
+            muted: false,
+            ..Default::default()
+        };
+        app
+    }
+
+    fn put(app: &mut Application, room: &str, people: &[&str]) {
+        let known = app
+            .state
+            .rooms
+            .iter_mut()
+            .map(Arc::make_mut)
+            .find(|known| known.id == room)
+            .unwrap();
+        known.people = people.iter().map(|id| person(id)).collect();
+    }
+
+    fn voice_commands(effects: &[Effect]) -> Vec<&voice::Command> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::Voice(command)) => Some(command),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn nothing_happens_while_off() {
+        let mut app = in_voice();
+        let config = VoiceAutomations::default();
+        put(&mut app, ROOM, &["me"]);
+        app.run_voice_automations(&config, 0);
+        put(&mut app, ROOM, &["me", "bad"]);
+        assert!(app.run_voice_automations(&config, 1).is_empty());
+        assert!(app.tick_voice_automations(&config, 99_999_999).is_empty());
+        assert!(!config.any());
+    }
+
+    #[test]
+    fn auto_disconnect_leaves_as_someone_chosen_joins() {
+        let mut app = in_voice();
+        let config = VoiceAutomations {
+            leave_for: vec!["bad".into()],
+            ..Default::default()
+        };
+        // There first: it stays.
+        put(&mut app, ROOM, &["me", "bad"]);
+        assert!(app.run_voice_automations(&config, 0).is_empty());
+        put(&mut app, ROOM, &["me"]);
+        app.run_voice_automations(&config, 1);
+        put(&mut app, ROOM, &["me", "bad"]);
+        let effects = app.run_voice_automations(&config, 2);
+        assert!(matches!(
+            voice_commands(&effects)[..],
+            [voice::Command::Leave]
+        ));
+    }
+
+    #[test]
+    fn auto_mute_mutes_for_strangers_not_friends() {
+        let mut app = in_voice();
+        app.state.friends.push(chat::Friend {
+            id: "pal".into(),
+            name: "Pal".into(),
+            nickname: None,
+            avatar: None,
+            decoration: None,
+            presence: None,
+            activity: None,
+            activities: Default::default(),
+            since: None,
+        });
+        let config = VoiceAutomations {
+            mute_for_strangers: true,
+            ..Default::default()
+        };
+        put(&mut app, ROOM, &["me"]);
+        app.run_voice_automations(&config, 0);
+        put(&mut app, ROOM, &["me", "pal"]);
+        assert!(app.run_voice_automations(&config, 1).is_empty());
+        put(&mut app, ROOM, &["me", "pal", "who"]);
+        let effects = app.run_voice_automations(&config, 2);
+        assert!(matches!(
+            voice_commands(&effects)[..],
+            [voice::Command::Mute(true)]
+        ));
+    }
+
+    #[test]
+    fn auto_mute_mutes_after_a_silence() {
+        let mut app = in_voice();
+        let config = VoiceAutomations {
+            mute_after: 2,
+            ..Default::default()
+        };
+        put(&mut app, ROOM, &["me"]);
+        app.run_voice_automations(&config, 0);
+        assert!(app.tick_voice_automations(&config, 60_000).is_empty());
+        let effects = app.tick_voice_automations(&config, 120_000);
+        assert!(matches!(
+            voice_commands(&effects)[..],
+            [voice::Command::Mute(true)]
+        ));
+    }
+
+    #[test]
+    fn ask_me_to_mute_mutes_once_as_a_server_mutes() {
+        let mut app = in_voice();
+        let config = VoiceAutomations {
+            ask_to_mute: true,
+            ..Default::default()
+        };
+        put(&mut app, ROOM, &["me"]);
+        assert!(app.run_voice_automations(&config, 0).is_empty());
+        let known = app
+            .state
+            .rooms
+            .iter_mut()
+            .map(Arc::make_mut)
+            .find(|known| known.id == ROOM)
+            .unwrap();
+        known.people[0].server_muted = true;
+        let effects = app.run_voice_automations(&config, 1);
+        assert!(matches!(
+            voice_commands(&effects)[..],
+            [voice::Command::Mute(true)]
+        ));
+        assert!(app.run_voice_automations(&config, 2).is_empty(), "once");
+    }
+
+    #[test]
+    fn follow_majority_moves_where_most_went() {
+        let mut app = in_voice();
+        let config = VoiceAutomations {
+            follow_majority: true,
+            ..Default::default()
+        };
+        put(&mut app, ROOM, &["me", "a", "b", "c"]);
+        assert!(app.run_voice_automations(&config, 0).is_empty());
+        // One by one they go: one of three is no majority.
+        put(&mut app, ROOM, &["me", "b", "c"]);
+        put(&mut app, OTHER, &["a"]);
+        assert!(app.run_voice_automations(&config, 20_000).is_empty());
+        put(&mut app, ROOM, &["me", "c"]);
+        put(&mut app, OTHER, &["a", "b"]);
+        let effects = app.run_voice_automations(&config, 30_000);
+        let commands = voice_commands(&effects);
+        assert!(
+            matches!(&commands[..], [voice::Command::Leave, voice::Command::Join(room)] if room == OTHER),
+            "it moves to the other channel"
+        );
+    }
+
+    #[test]
+    fn exit_sounds_play_then_leave() {
+        let mut app = in_voice();
+        assert!(
+            app.play_exit_sound("Bye".into(), 0).is_none(),
+            "no soundboard"
+        );
+        app.state.voice.soundboard = Some(Arc::from(vec![voice::SoundGroup {
+            name: "Ours".into(),
+            server: None,
+            sounds: vec![voice::SoundChoice {
+                id: "42".into(),
+                name: "Bye Bye".into(),
+                emoji: String::new(),
+                picture: None,
+                favorite: false,
+                guild: None,
+                volume: 100,
+                added_by: None,
+            }],
+        }]));
+        assert!(app.play_exit_sound("nope".into(), 0).is_none(), "not there");
+        let effects = app.play_exit_sound("bye bye".into(), 0).expect("it plays");
+        assert!(
+            matches!(&voice_commands(&effects)[..], [voice::Command::Soundboard(id)] if id == "42")
+        );
+        assert!(app.play_exit_sound("42".into(), 10).is_none(), "once");
+        let config = VoiceAutomations::default();
+        assert!(app.tick_voice_automations(&config, 1_000).is_empty());
+        let effects = app.tick_voice_automations(&config, EXIT_WAIT_MS);
+        assert!(matches!(
+            voice_commands(&effects)[..],
+            [voice::Command::Leave]
+        ));
+        assert!(!leaving_soon());
+    }
+
+    #[test]
+    fn status_while_active_wears_its_status_and_gives_it_back() {
+        let mut app = in_voice();
+        app.state.discord_presence = Some("online".into());
+        let config = VoiceAutomations {
+            status_in_voice: Some("dnd".into()),
+            ..Default::default()
+        };
+        let statuses = |effects: &[Effect]| -> Vec<String> {
+            effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    Effect::Backend(Command::Discord(DiscordCommand::SetStatus(status, _))) => {
+                        Some(status.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(statuses(&app.run_voice_automations(&config, 0)), ["dnd"]);
+        app.state.discord_presence = Some("dnd".into());
+        assert!(statuses(&app.run_voice_automations(&config, 1)).is_empty());
+        app.state.voice = voice::State::default();
+        assert_eq!(statuses(&app.run_voice_automations(&config, 2)), ["online"]);
+    }
+}

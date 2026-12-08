@@ -85,6 +85,7 @@ mod message_tools;
 mod mod_view;
 mod modify_attachment;
 mod pip;
+mod risky_tick;
 mod secret_chat;
 mod status_cycler;
 mod text_tools;

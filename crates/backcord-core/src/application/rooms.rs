@@ -1525,6 +1525,7 @@ impl Application {
         effects.extend(self.keep_voice_status());
         effects.extend(self.leave_group_calls());
         effects.extend(self.watch_spot());
+        effects.extend(self.voice_automations());
         effects
     }
 
