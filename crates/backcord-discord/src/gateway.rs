@@ -865,6 +865,14 @@ impl Connection {
             self.limiter.sent.push_back(Instant::now());
         }
         let payload = json!({"op": op, "d": data}).to_string();
+        if op != HEARTBEAT {
+            tracing::info!(
+                op,
+                name = crate::devtools::gateway_op(op),
+                bytes = payload.len(),
+                "sending to Discord's gateway"
+            );
+        }
         crate::devtools::message(
             crate::devtools::Source::GatewayOut,
             crate::devtools::gateway_op(op),

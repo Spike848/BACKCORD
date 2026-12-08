@@ -4874,6 +4874,8 @@ impl Api {
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
         let path = request.url().path().to_owned();
+        let method = request.method().clone();
+        let host = request.url().host_str().unwrap_or_default().to_owned();
         let mut retried = !again;
         loop {
             match self.refusals.check() {
@@ -4946,6 +4948,14 @@ impl Api {
                 .extensions_mut()
                 .insert(crate::devtools::RequestId(noted));
             let status = response.status();
+            tracing::info!(
+                method = %method,
+                host = %host,
+                %path,
+                status = status.as_u16(),
+                ms = started.elapsed().as_millis() as u64,
+                "Discord request"
+            );
             let linked = !self.token().is_empty();
             if linked {
                 self.refusals.answered(status);
