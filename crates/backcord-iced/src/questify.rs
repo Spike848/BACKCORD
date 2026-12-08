@@ -152,9 +152,9 @@ impl Default for Settings {
         Self {
             off: false,
             hide_badge: false,
-            keep_playing: true,
-            auto_enroll: true,
-            auto_complete: true,
+            keep_playing: false,
+            auto_enroll: false,
+            auto_complete: false,
             display: Display::default(),
             indicator: Indicator::default(),
             badge_color: Some(COLORS[0]),
@@ -211,7 +211,7 @@ pub enum Event {
 
 /// Questify is on (Extra Features), whether or not all of it is disabled.
 pub fn on(prefs: &Prefs) -> bool {
-    prefs.questify.unwrap_or(true)
+    prefs.questify.unwrap_or(false)
 }
 
 /// Questify is on and not disabled whole.

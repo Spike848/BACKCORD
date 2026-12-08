@@ -904,7 +904,7 @@ pub struct Prefs {
     pub badge_spoofer_nitro: Option<usize>,
     pub badge_spoofer_boost: Option<usize>,
     pub badge_spoofer_real: Option<bool>,
-    /// Questify (on unless turned off), and its settings.
+    /// Questify (off unless turned on), and its settings.
     pub questify: Option<bool>,
     pub questify_settings: crate::questify::Settings,
     /// Security: the proxy, whether it's used, and the encrypted DNS

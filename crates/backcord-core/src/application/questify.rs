@@ -4,7 +4,7 @@
 //! and their subsorts, the groups hidden, the quests ignored on this
 //! device, the count the rail's Quests button shows, the notifications of a
 //! quest completed and of new quests, and auto-enroll. Its auto-complete,
-//! on by default, is `questify_auto.rs`. See docs/discord/quests.md.
+//! off by default, is `questify_auto.rs`. See docs/discord/quests.md.
 
 use std::collections::HashSet;
 
@@ -158,7 +158,7 @@ impl Default for Questify {
             remember_sort: true,
             remember_filters: true,
             told: [true, true, false],
-            auto_enroll: true,
+            auto_enroll: false,
             auto_complete: false,
         }
     }

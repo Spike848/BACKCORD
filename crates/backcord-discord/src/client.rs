@@ -756,6 +756,41 @@ mod tests {
     }
 
     #[test]
+    fn the_header_and_the_identify_say_the_same() {
+        set_emulation(None, Depth::High);
+        let decoded = STANDARD.decode(super_properties()).unwrap();
+        let header: Value = serde_json::from_slice(&decoded).unwrap();
+        assert_eq!(header, identify_properties());
+        assert_eq!(decoded, serde_json::to_vec(&header).unwrap(), "compact JSON");
+        let mut fields = vec![
+            "os",
+            "browser",
+            "release_channel",
+            "client_version",
+            "os_version",
+            "os_arch",
+            "app_arch",
+            "system_locale",
+            "has_client_mods",
+            "browser_user_agent",
+            "browser_version",
+            "client_build_number",
+            "native_build_number",
+            "client_event_source",
+            "client_launch_id",
+            "launch_signature",
+            "client_heartbeat_session_id",
+            "client_app_state",
+        ];
+        if cfg!(windows) {
+            fields.push("os_sdk_version");
+        }
+        for key in fields {
+            assert!(header.get(key).is_some(), "{key} is missing");
+        }
+    }
+
+    #[test]
     fn launch_signatures_report_no_modifications() {
         let signature = launch_signature().replace('-', "");
         let bits = u128::from_str_radix(&signature, 16).unwrap();

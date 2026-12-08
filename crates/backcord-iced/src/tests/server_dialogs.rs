@@ -834,7 +834,7 @@ fn the_quests_page_lists_quests_and_accepts_one() {
     assert!(!app.client.state().quests.open);
 }
 
-/// Questify, on unless turned off: the rail's Quests button counts the
+/// Questify, off unless turned on: the rail's Quests button counts the
 /// unclaimed quests, a card's menu ignores one (kept on this device, and no
 /// longer counted), the Questify sort groups the quests, and its Display
 /// hides the button.
@@ -847,9 +847,12 @@ fn questify_counts_unclaimed_quests_and_ignores_one() {
     };
     let (mut app, _folder) = discord_server(0, |_, _| {});
     assert!(
-        app.client.state().quests.questify.is_some(),
-        "on by default"
+        app.client.state().quests.questify.is_none(),
+        "off by default"
     );
+    app.layout.prefs.questify = Some(true);
+    crate::questify::apply(&mut app.client, &app.layout.prefs);
+    assert!(app.client.state().quests.questify.is_some());
     let quest = |id: &str| {
         serde_json::json!({
             "id": id,
