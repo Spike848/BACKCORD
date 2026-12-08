@@ -316,7 +316,9 @@ pub(super) fn profile_body<'a>(
         }
         body = body.push(roles.push(role_chips(ctx, shown, &inks, managing)));
     }
-    if mode.large() && !profile.connections.is_empty() {
+    // Show Connections: on the small card too.
+    if (mode.large() || plugin_on(ctx, Plugin::ShowConnections)) && !profile.connections.is_empty()
+    {
         body = body.push(connections(ctx, shown, &inks));
     }
     // Mutual Group DMs: the group DMs shared with them, a click opening one.

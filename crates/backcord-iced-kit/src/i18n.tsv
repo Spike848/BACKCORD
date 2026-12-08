@@ -7621,3 +7621,5 @@ No blocked account goes by that name.	Nessun account bloccato ha quel nome.
 Last online just now	Online poco fa
 Last online {} ago	Online {} fa
 Adds Copy Name, Copy Username, Copy Status, Copy Mention, Copy Status Link and Copy Profile Colors to people's menus, for text Discord doesn't let you select. Bios copy with a right click on them.	Aggiunge Copia nome, Copia nome utente, Copia stato, Copia menzione, Copia link dello stato e Copia colori del profilo al menu delle persone, per il testo che Discord non permette di selezionare. Le bio si copiano con un clic destro.
+Show Connections	Mostra connessioni
+The small profile card shows the accounts someone linked (Spotify, Steam, GitHub and the rest), not only the full profile.	Anche la scheda profilo piccola mostra gli account collegati di una persona (Spotify, Steam, GitHub e gli altri), non solo il profilo completo.

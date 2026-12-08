@@ -1,7 +1,7 @@
 //! Small plug-ins for profiles and people, each off unless turned on:
 //! Always Expand Roles, Always Expand Profiles, Better Joined Date,
 //! Friendship Ranks, No Profile Themes, Mutual Group DMs, Relationship
-//! Indicators, User Notes, User Flags, Better Role Dot and Last Online. Their switches,
+//! Indicators, User Notes, User Flags, Better Role Dot, Last Online and Show Connections. Their switches,
 //! kept in `layout.json`, and what they hand the core; what they draw is
 //! the profile's (`crate::profile`) and the timeline's
 //! (`crate::name_tags`). Everything stays on this PC: none of them tells
@@ -30,10 +30,11 @@ pub enum Plugin {
     UserFlags,
     BetterRoleDot,
     LastOnline,
+    ShowConnections,
 }
 
 /// Every one, in the order Plugins lists them.
-pub const ALL: [Plugin; 11] = [
+pub const ALL: [Plugin; 12] = [
     Plugin::AlwaysExpandRoles,
     Plugin::AlwaysExpandProfiles,
     Plugin::BetterJoinedDate,
@@ -45,6 +46,7 @@ pub const ALL: [Plugin; 11] = [
     Plugin::UserFlags,
     Plugin::BetterRoleDot,
     Plugin::LastOnline,
+    Plugin::ShowConnections,
 ];
 
 impl Plugin {
@@ -66,6 +68,7 @@ impl Plugin {
             Self::UserFlags => (&mut prefs.user_flags, "user_flags"),
             Self::BetterRoleDot => (&mut prefs.better_role_dot, "better_role_dot"),
             Self::LastOnline => (&mut prefs.last_online, "last_online"),
+            Self::ShowConnections => (&mut prefs.show_connections, "show_connections"),
         }
     }
 
@@ -83,6 +86,7 @@ impl Plugin {
             Self::UserFlags => prefs.user_flags,
             Self::BetterRoleDot => prefs.better_role_dot,
             Self::LastOnline => prefs.last_online,
+            Self::ShowConnections => prefs.show_connections,
         };
         kept.unwrap_or(false)
     }
@@ -134,6 +138,10 @@ impl Plugin {
             Self::LastOnline => (
                 "Last Online",
                 "Under an offline person's name in the DM list, how long ago they were last seen online, as far as BACKCORD saw it since it started.",
+            ),
+            Self::ShowConnections => (
+                "Show Connections",
+                "The small profile card shows the accounts someone linked (Spotify, Steam, GitHub and the rest), not only the full profile.",
             ),
         }
     }

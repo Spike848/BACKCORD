@@ -726,6 +726,7 @@ pub struct Prefs {
     pub user_flags: Option<bool>,
     pub better_role_dot: Option<bool>,
     pub last_online: Option<bool>,
+    pub show_connections: Option<bool>,
     /// Blur NSFW.
     pub blur_nsfw: Option<bool>,
     /// Open in App.
