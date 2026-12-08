@@ -64,10 +64,14 @@ pub mod fake_nitro;
 pub mod frames;
 pub mod fun_sounds;
 pub mod fun_text;
+#[cfg(feature = "discord")]
+pub mod invisible_chat;
 pub mod keybinds;
 pub mod layout_file;
 pub mod links;
 pub mod logging;
+#[cfg(feature = "discord")]
+pub mod look_tools;
 #[cfg(feature = "discord")]
 mod lottie;
 #[cfg(feature = "matrix")]
@@ -82,6 +86,7 @@ pub mod memory;
 pub mod mention;
 #[cfg(feature = "discord")]
 pub mod message_log;
+pub mod metadata_scan;
 pub mod meter;
 pub mod mic_gain;
 pub mod network;

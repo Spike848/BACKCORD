@@ -47,7 +47,6 @@ pub use pages::PrivacyEvent;
 pub use pages::QuestifyChange;
 #[cfg(test)]
 pub use pages::QuickSetting;
-#[cfg(test)]
 pub use pages::SecurityEvent;
 /// What the tests change Translate Messages with.
 #[cfg(test)]
@@ -56,6 +55,7 @@ pub use pages::apply_av;
 pub use pages::apply_local_decoration;
 #[cfg(test)]
 pub use pages::blocked_matching;
+pub use pages::look_plugins;
 pub use pages::message_size;
 pub use pages::people_plus;
 pub use pages::profile_plugins;

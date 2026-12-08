@@ -1159,6 +1159,10 @@ pub struct Prefs {
     pub server_pruner: Option<bool>,
     pub context_menu_select_fix: Option<bool>,
     pub who_reacted: Option<bool>,
+    /// The look plug-ins (`settings/pages/look_plugins.rs`): on, and their
+    /// settings as written, by key.
+    pub look_on: BTreeMap<String, bool>,
+    pub look_text: BTreeMap<String, String>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.

@@ -320,6 +320,8 @@ pub enum MenuAct {
     BlockSticker,
     /// Link Check: where the message's links go.
     CheckLinks,
+    /// Metadata Scanner's (`look_plugins.rs`).
+    ScanMetadata,
     /// View Raw, Decode Base64 or Unit Converter (`text_tools.rs`).
     TextTool(crate::text_tools::Tool),
     /// Search Selection: the words selected searched on the engine chosen
@@ -904,6 +906,13 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             MenuAct::CheckLinks,
             backcord_iced_kit::i18n::tr("Check Links"),
             Icon::Link,
+        ));
+    }
+    if !state.preview && crate::look_plugins::offered(&app.layout.prefs, &message.attachments) {
+        rows.push(row(
+            MenuAct::ScanMetadata,
+            backcord_iced_kit::i18n::tr("Scan Metadata"),
+            Icon::Image,
         ));
     }
     let prefs = &app.layout.prefs;
@@ -1542,6 +1551,10 @@ pub fn act(
         MenuAct::CheckLinks => Task::batch([
             focus,
             crate::link_check::update(app, crate::link_check::Event::Open(item)),
+        ]),
+        MenuAct::ScanMetadata => Task::batch([
+            focus,
+            crate::look_plugins::update(app, crate::look_plugins::Event::Scan(item)),
         ]),
         MenuAct::QuoteImage => Task::batch([focus, crate::quote::quote(app, &item)]),
         MenuAct::Mention => {

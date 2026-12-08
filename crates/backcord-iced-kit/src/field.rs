@@ -521,6 +521,7 @@ pub struct Field<'a, M> {
     /// The custom emoji's pictures that have come, by their placeholders.
     emoji: Vec<(char, image::Handle)>,
     colors: Colors,
+    caret_look: Caret,
     /// The line round it while it has the keys, and its corners.
     ring: Option<Color>,
     radius: f32,
@@ -560,6 +561,53 @@ pub struct Colors {
     pub selection: Color,
 }
 
+/// How the caret looks (Typing Settings): its colour (the text's unless
+/// set), whether it blinks, its width, and whether it glides to where it
+/// goes rather than jumping.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Caret {
+    pub color: Option<Color>,
+    pub blink: bool,
+    pub width: f32,
+    pub smooth: bool,
+}
+
+impl Default for Caret {
+    fn default() -> Self {
+        Self {
+            color: None,
+            blink: true,
+            width: 1.0,
+            smooth: false,
+        }
+    }
+}
+
+/// How long a smooth caret takes to glide to where it goes.
+const GLIDE: Duration = Duration::from_millis(90);
+
+/// A smooth caret's glide: from where, to where, since when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Glide {
+    from: Point,
+    to: Point,
+    start: Instant,
+}
+
+impl Glide {
+    /// Where the caret shows at `now`: eased from `from` to `to`.
+    fn at(&self, now: Instant) -> Point {
+        let done = (now.saturating_duration_since(self.start).as_secs_f32() / GLIDE.as_secs_f32())
+            .clamp(0.0, 1.0);
+        // Ease out: quick at first, settling at the end.
+        let eased = 1.0 - (1.0 - done) * (1.0 - done);
+        Point::new(
+            self.from.x + (self.to.x - self.from.x) * eased,
+            self.from.y + (self.to.y - self.from.y) * eased,
+        )
+    }
+}
+
 impl<'a, M: Clone> Field<'a, M> {
     pub fn new(
         draft: &'a Draft,
@@ -597,6 +645,7 @@ impl<'a, M: Clone> Field<'a, M> {
             atoms: Vec::new(),
             emoji: Vec::new(),
             colors,
+            caret_look: Caret::default(),
             ring: None,
             radius: 8.0,
             on,
@@ -661,6 +710,12 @@ impl<'a, M: Clone> Field<'a, M> {
     }
 
     /// A line of `ring` round it while it has the keys.
+    /// How the caret looks: see [`Caret`].
+    pub fn caret_look(mut self, caret: Caret) -> Self {
+        self.caret_look = caret;
+        self
+    }
+
     pub fn ring(mut self, ring: Color) -> Self {
         self.ring = Some(ring);
         self
@@ -730,6 +785,8 @@ struct State {
     pressed: Option<mouse::Button>,
     /// The keys held, for Shift with a click.
     modifiers: keyboard::Modifiers,
+    /// A smooth caret's glide (`Caret::smooth`).
+    glide: Option<Glide>,
 }
 
 struct Focus {
@@ -1139,9 +1196,35 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     && focus.window_focused
                 {
                     focus.now = *now;
-                    let left = BLINK - (focus.now - focus.updated_at).as_millis() % BLINK;
-                    shell.request_redraw_at(focus.now + Duration::from_millis(left as u64));
+                    if self.caret_look.blink {
+                        let left = BLINK - (focus.now - focus.updated_at).as_millis() % BLINK;
+                        shell.request_redraw_at(focus.now + Duration::from_millis(left as u64));
+                    }
+                    let now = focus.now;
                     let inner = self.draft.0.borrow();
+                    // A smooth caret starts gliding when it moved, and the
+                    // window draws again until it's there.
+                    if self.caret_look.smooth
+                        && let Selection::Caret(to) = inner.editor.selection()
+                    {
+                        let glide = match state.glide {
+                            Some(glide) if glide.to == to => glide,
+                            Some(glide) => Glide {
+                                from: glide.at(now),
+                                to,
+                                start: now,
+                            },
+                            None => Glide {
+                                from: to,
+                                to,
+                                start: now,
+                            },
+                        };
+                        state.glide = Some(glide);
+                        if now.saturating_duration_since(glide.start) < GLIDE {
+                            shell.request_redraw();
+                        }
+                    }
                     if let Some(caret) = self.caret(&inner) {
                         // The input method's window goes at the caret.
                         let at = caret + (self.origin(&inner, text_bounds) - Point::ORIGIN);
@@ -1722,17 +1805,27 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
             }
         }
         if let Some(focus) = &state.focus
-            && focus.caret_shown()
+            && (focus.caret_shown() || (!self.caret_look.blink && focus.window_focused))
             && let Selection::Caret(point) = inner.editor.selection()
         {
-            let caret = Rectangle::new(point + translation, Size::new(1.0, self.line));
-            if let Some(caret) = text_bounds.expand(1.0).intersection(&caret) {
+            let point = match state.glide {
+                Some(glide) if self.caret_look.smooth && glide.to == point => glide.at(focus.now),
+                _ => point,
+            };
+            let caret = Rectangle::new(
+                point + translation,
+                Size::new(self.caret_look.width, self.line),
+            );
+            if let Some(caret) = text_bounds
+                .expand(self.caret_look.width)
+                .intersection(&caret)
+            {
                 renderer.fill_quad(
                     renderer::Quad {
                         bounds: caret,
                         ..Default::default()
                     },
-                    self.colors.text,
+                    self.caret_look.color.unwrap_or(self.colors.text),
                 );
             }
         }

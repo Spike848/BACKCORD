@@ -246,7 +246,7 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
             16,
         )
     });
-    let body = vec![
+    let mut body = vec![
         ctx.look
             .dialog_head(tr("Folder colour"), message(Event::Close)),
         form::heading(theme, tr("Folder name")),
@@ -284,6 +284,8 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
             .into(),
         ]),
     ];
+    // Custom Folder Icons' picture, before the buttons.
+    crate::look_plugins::folder_rows(&mut body, &shown.folder, ctx);
     Some(ctx.look.framed(body, WIDTH, message(Event::Close)))
 }
 

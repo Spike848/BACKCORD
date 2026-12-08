@@ -212,6 +212,10 @@ pub fn under<'a>(ctx: crate::ctx::Ctx<'a>, message: &'a ChatMessage) -> Vec<Elem
             lines.push(text(words).size(12).color(theme.muted).into());
         }
     }
+    // Invisible Chat: a message hiding one shows Decrypt.
+    if let Some(line) = crate::look_more::invisible_line(ctx, &message.item, &message.body) {
+        lines.push(line);
+    }
     if prefs.magnet_cards.unwrap_or(false) {
         for magnet in magnets(&message.body) {
             lines.push(magnet_card(ctx, magnet));

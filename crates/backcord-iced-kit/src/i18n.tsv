@@ -8258,3 +8258,102 @@ Never expires	Non scade mai
 Expires in {}	Scade tra {}
 Who Reacted	Chi ha reagito
 Each reaction's chip shows the avatars of the first few who reacted, and +N for the rest.	Ogni reazione mostra gli avatar dei primi che hanno reagito, e +N per gli altri.
+Custom Folder Icons	Icone cartelle personalizzate
+Font Loader	Caricatore di font
+Freeze Presence	Congela presenza
+Living Accent	Accento vivo
+Metadata Scanner	Scanner metadati
+A picture of your own for a closed server folder, in place of its servers' icons: choose it in the folder's menu, Folder colour. Kept only on this PC.	Un'immagine tua per una cartella di server chiusa, al posto delle icone dei suoi server: sceglila dal menu della cartella, Colore cartella. Resta solo su questo PC.
+Draws the whole window in a font of Google Fonts you name, downloaded once and kept in BACKCORD's folder.	Disegna tutta la finestra con un font di Google Fonts che indichi, scaricato una volta e tenuto nella cartella di BACKCORD.
+The member list stops jumping as people come online or go offline: each stays where they were, their status dot changing, until you open the channel again.	La lista membri smette di saltare quando le persone entrano o escono online: ognuno resta dov'era, cambia solo il pallino dello stato, finché non riapri il canale.
+While Spotify plays on your account, the window's accent takes the colour of the song's cover; the theme's comes back when it stops.	Mentre Spotify suona sul tuo account, l'accento della finestra prende il colore della copertina della canzone; quello del tema torna quando si ferma.
+Adds Scan Metadata to the menu of messages with pictures: what each file says of itself, such as the camera, the program, the dates and where it was taken (GPS).	Aggiunge Analizza metadati al menu dei messaggi con immagini: cosa dice di sé ogni file, come la fotocamera, il programma, le date e dove è stato scattato (GPS).
+FONT	FONT
+A family's name as fonts.google.com writes it, such as Inter, Roboto, Nunito or Comic Neue.	Il nome di una famiglia come lo scrive fonts.google.com, per esempio Inter, Roboto, Nunito o Comic Neue.
+Load Font	Carica font
+Theme's Font	Font del tema
+Chosen: {}	Scelto: {}
+Only the font's name goes to Google, to download it the first time. The plug-in must be on.	A Google va solo il nome del font, per scaricarlo la prima volta. Il plug-in deve essere attivo.
+FOLDERS WITH A PICTURE	CARTELLE CON UN'IMMAGINE
+None yet: right-click a folder on the server list, choose Folder colour, then Choose Picture.	Ancora nessuna: clic destro su una cartella nella lista dei server, scegli Colore cartella, poi Scegli immagine.
+Folder picture	Immagine della cartella
+Choose Picture	Scegli immagine
+Scan Metadata	Analizza metadati
+Reading…	Lettura…
+Kind: {}	Tipo: {}
+It says nothing about itself beyond the picture.	Non dice nulla di sé oltre all'immagine.
+Where it was taken: {}, {}	Dove è stato scattato: {}, {}
+Copy Map Link	Copia link della mappa
+Also holds: {}	Contiene anche: {}
+Camera maker	Marca fotocamera
+Camera model	Modello fotocamera
+Software	Software
+Last changed	Ultima modifica
+Author	Autore
+Copyright	Copyright
+Comment	Commento
+Taken	Scattata il
+Camera owner	Proprietario fotocamera
+Camera serial number	Numero di serie fotocamera
+Lens	Obiettivo
+Altitude	Altitudine
+Device	Dispositivo
+AI prompt	Prompt IA
+This isn't a web address.	Questo non è un indirizzo web.
+It couldn't be downloaded.	Non è stato possibile scaricarlo.
+It couldn't be downloaded ({}).	Non è stato possibile scaricarlo ({}).
+A font's name has only letters, digits and spaces.	Il nome di un font ha solo lettere, cifre e spazi.
+Google Fonts has no font named {}.	Google Fonts non ha nessun font chiamato {}.
+Panel Layout	Disposizione pannello
+Chooses the buttons of your account panel, at the foot of the lists: Mute and Deafen shown or hidden, and Settings last or first.	Sceglie i pulsanti del pannello del tuo account, in fondo alle liste: Silenzia e Disattiva audio mostrati o nascosti, e Impostazioni per ultimo o per primo.
+BUTTONS	PULSANTI
+Hide Mute	Nascondi Silenzia
+Hide Deafen	Nascondi Disattiva audio
+Settings first	Impostazioni per primo
+Hidden message: Decrypt	Messaggio nascosto: Decifra
+This place is locked	Questo posto è bloccato
+Read QR from Picture	Leggi QR da immagine
+Read QR from Clipboard	Leggi QR dagli appunti
+Hide a Message	Nascondi un messaggio
+SECRET MESSAGE	MESSAGGIO SEGRETO
+What only they read	Ciò che leggono solo loro
+COVER MESSAGE	MESSAGGIO DI COPERTURA
+Two words at least	Almeno due parole
+No cover: only the invisible characters	Senza copertura: solo i caratteri invisibili
+It goes in the composer for you to send. Vencord's and Equicord's Invisible Chat read it with the same password.	Va nel compositore, pronto da inviare. Invisible Chat di Vencord ed Equicord lo leggono con la stessa password.
+Put in Composer	Metti nel compositore
+Hidden Message	Messaggio nascosto
+Trying the passwords…	Provo le password…
+None of the saved passwords opens it: write its password.	Nessuna delle password salvate lo apre: scrivi la sua password.
+Decrypt	Decifra
+CARET COLOUR	COLORE DEL CURSORE
+As #rrggbb; empty, the text's colour. It's the composer's caret.	Come #rrggbb; vuoto, il colore del testo. È il cursore del compositore.
+Letters that animate as they're typed can't be done: the composer draws its text as a whole.	Lettere animate mentre si scrive non sono possibili: il compositore disegna il testo tutto insieme.
+PASSWORDS TO TRY	PASSWORD DA PROVARE
+Apart by commas: Decrypt tries each before asking. Empty, Vencord's: password and Password.	Separate da virgole: Decifra le prova tutte prima di chiedere. Vuoto, quelle di Vencord: password e Password.
+LOCKED PLACES	POSTI BLOCCATI
+IDs of servers, channels, DMs or the people of DMs, apart by commas. Copy ID is in their menus with Developer Mode on.	ID di server, canali, DM o delle persone dei DM, separati da virgole. Copia ID è nei loro menu con la Modalità sviluppatore attiva.
+They open with your App Lock password, and lock again when you leave them.	Si aprono con la password di Blocco app e si bloccano di nuovo quando li lasci.
+Set a password in Settings → Security → App Lock first: until then nothing is locked.	Prima imposta una password in Impostazioni → Sicurezza → Blocco app: fino ad allora nulla è bloccato.
+No Discord login QR code was found in the picture.	Nell'immagine non c'è un codice QR di accesso Discord.
+The clipboard can't be read.	Gli appunti non si possono leggere.
+There's no picture in the clipboard.	Negli appunti non c'è un'immagine.
+Hide Camera	Nascondi Fotocamera
+Hide Share Screen	Nascondi Condividi schermo
+Hide Activities	Nascondi Attività
+Hide Soundboard	Nascondi Soundboard
+Don't blink	Non lampeggiare
+Glide to where it goes	Scivola dove va
+Thicker caret	Cursore più spesso
+Smooth Messages	Smooth Messages
+Typing Settings	Typing Settings
+Invisible Chat	Invisible Chat
+Login With QR	Login With QR
+Password Protect	Password Protect
+Chooses the buttons of your account and call panels, at the foot of the lists: Mute, Deafen, Camera, Share Screen, Activities and Soundboard shown or hidden, and Settings last or first.	Sceglie i pulsanti dei pannelli account e chiamata, in fondo alle liste: Silenzia, Disattiva audio, Fotocamera, Condividi schermo, Attività e Soundboard mostrati o nascosti, e Impostazioni ultimo o primo.
+A new message at the end of the chat comes in with a glow of the accent that fades.	Un nuovo messaggio in fondo alla chat arriva con un bagliore del colore d'accento che svanisce.
+The composer's caret as you like it: its colour, a still one that doesn't blink, a thicker one, and one that glides to where it goes.	Il cursore del compositore come ti piace: il suo colore, fermo senza lampeggiare, più spesso, e che scivola dove va.
+Hides a secret message in an ordinary one with invisible characters, encrypted with a password, as Vencord's Invisible Chat (StegCloak): the lock by the composer hides one, and messages hiding one show Decrypt.	Nasconde un messaggio segreto in uno normale con caratteri invisibili, cifrato con una password, come Invisible Chat di Vencord (StegCloak): il lucchetto accanto al compositore ne nasconde uno, e i messaggi che ne nascondono uno mostrano Decifra.
+The Approve a Login dialog reads a login QR code from a picture or a screenshot copied to the clipboard, as well as from its pasted link.	La finestra Approva un accesso legge un codice QR di accesso da un'immagine o da uno screenshot copiato negli appunti, oltre che dal link incollato.
+Servers, channels and DMs you choose ask for your App Lock password each time they're opened.	Server, canali e DM che scegli chiedono la password di Blocco app ogni volta che si aprono.
+Show everyone as online	Mostra tutti online

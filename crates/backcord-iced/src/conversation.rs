@@ -83,7 +83,10 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     if let Some(call) = crate::call::dm::dm_call_view(app) {
         chat = chat.push(call);
     }
-    let chat = if let Some(gate) = crate::age_gate::view(app.ctx()) {
+    // Password Protect: a locked place shows its lock in place of its messages.
+    let chat = if let Some(lock) = crate::look_more::lock_view(app) {
+        chat.push(lock)
+    } else if let Some(gate) = crate::age_gate::view(app.ctx()) {
         chat.push(gate)
     } else if let Some(forum) = crate::forum::view(app.ctx()) {
         chat.push(forum)

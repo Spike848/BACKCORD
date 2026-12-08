@@ -1682,7 +1682,9 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     .tabs(commanding)
     .suggesting(crate::suggest::suggesting(ctx, Writing::Draft))
     // Compose Mode, in Plugins: Enter breaks the line, Ctrl+Enter sends.
-    .compose_mode(ctx.layout.prefs.compose_mode.unwrap_or(false));
+    .compose_mode(ctx.layout.prefs.compose_mode.unwrap_or(false))
+    // Typing Settings' caret.
+    .caret_look(crate::look_more::caret(&ctx.layout.prefs));
     // Always in a column after the same kind of widget, so the field
     // keeps its state (the keys) as the pills come and go.
     let pills = crate::commands::command_pills(ctx);
@@ -1787,6 +1789,17 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
                 theme.secondary
             },
             Some(Message::StreamProof(crate::stream_proof::Event::Toggle)),
+        )));
+    }
+    // Invisible Chat's lock: a secret hidden in what's sent.
+    if look.enabled && crate::look_more::invisible_on(&ctx.layout.prefs) {
+        buttons = buttons.push(lift(composer_button(
+            ctx,
+            Icon::Lock,
+            backcord_iced_kit::i18n::tr("Hide a Message"),
+            22,
+            theme.secondary,
+            Some(crate::look_more::hide_message()),
         )));
     }
     // Timed Messages' clock: lit, what's sent is deleted after its time.

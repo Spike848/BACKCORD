@@ -383,6 +383,12 @@ impl App {
         if let Some(dialog) = crate::link_check::view(self.link_check.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::LinkCheck), dialog));
         }
+        if let Some(dialog) = crate::look_plugins::view(self.look.scan.as_ref(), self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::MetadataScan), dialog));
+        }
+        if let Some(dialog) = crate::look_more::view(&self.look.more, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::InvisibleChat), dialog));
+        }
         if let Some(dialog) = crate::text_tools::view(self.text_tool.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::TextTool), dialog));
         }
