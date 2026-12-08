@@ -45,6 +45,8 @@ mod captcha_window;
 #[cfg(all(windows, feature = "desktop"))]
 mod overlay_window;
 #[cfg(feature = "desktop")]
+mod sysplus_awake;
+#[cfg(feature = "desktop")]
 mod taskbar_badge;
 #[cfg(feature = "desktop")]
 mod tray;
@@ -98,6 +100,7 @@ fn main() -> Result<()> {
     let handed = handed_link(&mut arguments);
     let renderer = renderer_argument(&mut arguments)?;
     let background = flag_argument(&mut arguments, "--background");
+    let safe_mode = flag_argument(&mut arguments, "--safe-mode");
     let account = account_argument(&mut arguments)?;
     let mut links: Vec<String> = handed.clone().ok().flatten().into_iter().collect();
     if !arguments
@@ -161,6 +164,7 @@ fn main() -> Result<()> {
     let start = Start {
         renderer,
         background,
+        safe_mode,
         account,
         arguments: &arguments,
         open_link,
@@ -258,6 +262,7 @@ fn help() -> String {
          --renderer selects tiny-skia (software) or wgpu (gpu) for this start, over the setting.\n\
          If wgpu fails to start, BACKCORD restarts with tiny-skia.\n\
          --background starts in the system tray with a saved session, as starting at sign-in does.\n\
+         --safe-mode starts with every plugin and custom theme off, the settings left as they are.\n\
          --account (or --open-account) USER_ID starts with that Discord account, one Switch Accounts keeps.\n\
          LINK opens a Discord server, channel, message, profile or invite link in BACKCORD.\n\
          --release-discord-links gives discord:// links back to the app that had them, as uninstalling does.\n"
@@ -270,7 +275,7 @@ fn help() -> String {
         ""
     };
     format!(
-        "Usage: backcord [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [--account USER_ID] [LINK]\n\
+        "Usage: backcord [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [--safe-mode] [--account USER_ID] [LINK]\n\
          \x20      backcord [--smoke-test | --version | --help{links}]\n\
          \x20      backcord --call-experiment [--resume PATH]\n\
          \x20      backcord [--voice-demo | --audio-devices]\n\
@@ -302,6 +307,8 @@ const GPU_FALLBACK_REASON: &str = "BACKCORD_GPU_FALLBACK_REASON";
 struct Start<'a> {
     renderer: Option<&'static str>,
     background: bool,
+    /// `--safe-mode`: every plugin and custom theme off for this start.
+    safe_mode: bool,
     /// `--account`: the saved Discord account to start with.
     account: Option<String>,
     /// What a restart starts with: the arguments without `--renderer`,
@@ -454,6 +461,9 @@ fn launch(
         autostart::refresh();
     }
     backcord_core::keep_discord_files(&root);
+    // Counts this start, and says whether it's in Safe Mode: asked for, or
+    // after three in a row that didn't last.
+    backcord_core::sysplus_safe::begin(&root, start.safe_mode, !preview);
     let runtime = std::sync::Arc::new(runtime);
     let shell = desktop::Shell::new(runtime.clone(), preview, instance);
     // The last start's crash report, unless a start has told of it.
@@ -495,7 +505,14 @@ fn launch(
         backcord_iced::Exit::UseSoftware(reason) => {
             relaunch(start.arguments, Some(&reason), start.open_link.as_deref())
         }
-        backcord_iced::Exit::Restart => relaunch(start.arguments, None, None),
+        backcord_iced::Exit::Restart => {
+            // Plugins' Restart in Safe Mode; any other restart is a usual one.
+            let mut arguments = start.arguments.to_vec();
+            if backcord_core::sysplus_safe::next_start_safe() {
+                arguments.push("--safe-mode".into());
+            }
+            relaunch(&arguments, None, None)
+        }
     }
 }
 

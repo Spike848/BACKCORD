@@ -85,6 +85,34 @@ it themselves. A stack overflow ends the program before any hook runs, so
 it leaves none; the [larger stack](../building.md#windows) keeps the
 window's thread from running out.
 
+### Safe Mode and the culprit finder
+
+Each start of the window (not the preview) is counted in the data folder
+(`sysplus-starts`, `backcord_core::sysplus_safe`) and the count goes once
+the start has lasted 20 seconds. After three in a row that didn't, or with
+`--safe-mode`, or from Plugins' Restart in Safe Mode, BACKCORD starts in
+Safe Mode (`sysplus_safe.rs`): as the window opens every plugin card is
+turned off through its own switch, custom (Luau) plug-ins aren't run, and
+the default theme shows. None of it is written: `layout.json` keeps the
+switches Safe Mode turned off as they were (`layout::sysplus_hold`), the
+chosen theme and each custom plug-in's switch. A banner over the
+conversation says "Safe Mode — plugins and themes are off", with Exit Safe
+Mode, which restarts as usual, and Find the culprit.
+
+Find the culprit, on that banner and at the top of Plugins, turns the
+first half of the plugins that are on off and asks, in a banner, "Does the
+problem still happen?". Yes leaves the half still on as suspects, No the
+half turned off; it halves again until the problem goes with one plugin
+off, which it names with Turn it off and Keep it on, or until the problem
+stays with every suspect off, which no plugin makes. The plugins it turns
+off are off in the settings, and its place is in `sysplus-culprit.json`,
+so it goes on after a restart (its banner has Restart BACKCORD); as it
+ends, or on Cancel, every plugin is as it was. Custom plug-ins are held
+from running rather than switched off. Asked for in Safe Mode, it's kept
+for the next start, a usual one, which turns the first half off. While it
+asks, two starts in a row that didn't last are read as Yes, and the count
+doesn't start Safe Mode.
+
 ## The window and the desktop
 
 The client runs as an iced daemon (`lib.rs`, `shell.rs`): it lives without

@@ -155,6 +155,8 @@ pub mod stream_media;
 #[cfg(feature = "discord")]
 pub mod stream_worker;
 pub mod studio;
+/// Safe Mode's starts and the culprit finder's search.
+pub mod sysplus_safe;
 pub mod text_replace;
 pub mod theme;
 pub mod tool_track;

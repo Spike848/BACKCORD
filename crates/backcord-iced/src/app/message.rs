@@ -63,6 +63,8 @@ pub enum Message {
     DevTools(crate::devtools::Event),
     /// Parla con Loquendo's panel (`tts_panel.rs`).
     TtsPanel(crate::tts_panel::Event),
+    /// Safe Mode's and the culprit finder's buttons (`sysplus_safe.rs`).
+    SysplusSafe(crate::sysplus_safe::Event),
     /// A link in the timeline's text, and where the pointer is.
     Link(String, Point),
     /// The member list and its Activity panel (`members.rs`).

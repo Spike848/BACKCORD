@@ -88,6 +88,7 @@ mod questify;
 pub use questify::QuestifyChange;
 mod security;
 pub use security::network;
+mod sysplus_system;
 mod tweaks;
 pub use tweaks::{Tweak, auto_theme, clean_name};
 
@@ -534,6 +535,9 @@ pub enum Pref {
     StreamProofBlackout(bool),
     StreamProofBlur(bool),
     StreamProofAuto(bool),
+    /// Keep Awake in Calls, and whether the display stays on too.
+    SysplusKeepAwake(bool),
+    SysplusAwakeDisplay(bool),
 }
 
 /// My account's and the Discord page's buttons.
@@ -2309,6 +2313,14 @@ impl Settings {
                 prefs.no_push_to_talk = Some(on);
                 backcord_core::push_to_talk::set_ignore_required(on);
                 cx.keep("no_push_to_talk", on);
+            }
+            Pref::SysplusKeepAwake(on) => {
+                prefs.sysplus_keep_awake = Some(on);
+                cx.keep("sysplus_keep_awake", on);
+            }
+            Pref::SysplusAwakeDisplay(on) => {
+                prefs.sysplus_awake_display = Some(on);
+                cx.keep("sysplus_awake_display", on);
             }
         }
         cx.touch();

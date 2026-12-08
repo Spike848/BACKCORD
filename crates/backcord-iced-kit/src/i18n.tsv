@@ -8581,3 +8581,21 @@ This build of BACKCORD doesn't include Loquendo.	Questa build di BACKCORD non in
 Loquendo speaks on Windows only.	Loquendo parla solo su Windows.
 Toggle Speak with Loquendo	Apri/chiudi Parla con Loquendo
 Open or close the panel where Loquendo says what you type, into the call through your microphone.	Apre o chiude il pannello dove Loquendo dice ciò che scrivi, nella chiamata attraverso il tuo microfono.
+Safe Mode — plugins and themes are off	Modalità sicura — plugin e temi sono spenti
+No plugin is on: there's nothing to look among.	Nessun plugin è attivo: non c'è niente tra cui cercare.
+The problem happens with every plugin off: no plugin makes it.	Il problema c'è anche con tutti i plugin spenti: non dipende da un plugin.
+Find the culprit	Trova il colpevole
+Exit Safe Mode	Esci dalla modalità sicura
+Restart in Safe Mode	Riavvia in modalità sicura
+The culprit is {}.	Il colpevole è {}.
+Turn it off	Spegnilo
+Keep it on	Lascialo acceso
+Finding the culprit: {} of {} suspected plugins are off. Does the problem still happen?	Ricerca del colpevole: {} dei {} plugin sospetti sono spenti. Il problema c'è ancora?
+Yes, it still happens	Sì, c'è ancora
+No, it's gone	No, è sparito
+Safe Mode starts BACKCORD with every plugin and custom theme off, your settings left as they are; it starts by itself after three starts that didn't last. Find the culprit turns half of your plugins off at a time and asks whether the problem is still there, until one is left.	La modalità sicura avvia BACKCORD con tutti i plugin e i temi personalizzati spenti, senza toccare le tue impostazioni; parte da sola dopo tre avvii non riusciti. Trova il colpevole spegne metà dei tuoi plugin alla volta e chiede se il problema c'è ancora, finché ne resta uno.
+Safe Mode turned your plugins off for this run only: they're on again at the next usual start, whatever their switches say now.	La modalità sicura ha spento i tuoi plugin solo per questa sessione: al prossimo avvio normale saranno di nuovo attivi, qualunque cosa dicano ora i loro interruttori.
+Keep Awake in Calls	Blocca la sospensione durante le chiamate
+Keeps the computer from going to sleep, and the display from turning off, while you're in a voice call or watching or sending a stream. It lets go as the call ends.	Impedisce al computer di andare in sospensione, e allo schermo di spegnersi, mentre sei in una chiamata vocale o guardi o trasmetti una diretta. Smette quando la chiamata finisce.
+Also keep the display on	Tieni acceso anche lo schermo
+Off, only the system is kept awake: the display may still turn off.	Se è spento, resta sveglio solo il sistema: lo schermo può comunque spegnersi.

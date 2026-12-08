@@ -179,6 +179,10 @@ impl backcord_iced::Desktop for Shell {
         crate::taskbar_badge::show(count);
     }
 
+    fn keep_awake(&self, wanted: Option<bool>) {
+        crate::sysplus_awake::set(wanted);
+    }
+
     fn notifier(&self, root: &Path, tell: Tell) -> Option<Box<dyn backcord_iced::Notifier>> {
         let notifier = crate::notify::Notifier::start(
             Arc::new(move |click| {

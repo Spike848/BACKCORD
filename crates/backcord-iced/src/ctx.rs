@@ -56,6 +56,8 @@ pub struct Ctx<'a> {
     pub gpu_notice: bool,
     /// The last start's crash report, until its banner is dismissed.
     pub crash_report: Option<&'a std::path::Path>,
+    /// Safe Mode and the culprit finder's search (`sysplus_safe.rs`).
+    pub sysplus: &'a crate::sysplus_safe::State,
     /// Linking Discord's form, which the sign-in screen and Settings'
     /// Discord page show.
     pub sign_in: &'a crate::signin::SignIn,

@@ -1174,6 +1174,10 @@ pub struct Prefs {
     /// settings as written, by key.
     pub look_on: BTreeMap<String, bool>,
     pub look_text: BTreeMap<String, String>,
+    /// Keep Awake in Calls: on, and whether the display stays on too (it
+    /// does unless turned off).
+    pub sysplus_keep_awake: Option<bool>,
+    pub sysplus_awake_display: Option<bool>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.
@@ -1718,6 +1722,9 @@ fn pending() -> MutexGuard<'static, BTreeMap<PathBuf, Waiting>> {
 /// Keeps `value` under `key` in `layout.json`, leaving the rest as it is:
 /// written a second after the changes stop.
 pub fn store(root: &Path, key: &str, value: impl serde::Serialize) {
+    if sysplus_held(key) {
+        return;
+    }
     let value = serde_json::to_value(value).expect("layout values serialize");
     pending()
         .entry(root.to_owned())
@@ -1732,6 +1739,9 @@ pub fn store(root: &Path, key: &str, value: impl serde::Serialize) {
 /// Takes `key` out of `layout.json`, so it reads as its default: written
 /// a second after the changes stop, as [`store`]'s.
 pub fn forget(root: &Path, key: &str) {
+    if sysplus_held(key) {
+        return;
+    }
     if let Some(keys) = pending()
         .entry(root.to_owned())
         .or_insert_with(|| Waiting {
@@ -1744,6 +1754,32 @@ pub fn forget(root: &Path, key: &str) {
         keys.remove(key);
     }
     writer().send(()).ok();
+}
+
+thread_local! {
+    /// Safe Mode's hold on `layout.json`: whether it's noting the keys
+    /// changed now, and the keys noted, whose changes aren't written.
+    static SYSPLUS_HELD: std::cell::RefCell<(bool, BTreeSet<String>)> =
+        const { std::cell::RefCell::new((false, BTreeSet::new())) };
+}
+
+/// Safe Mode turns the plugins off for the run without keeping that: while
+/// `noting`, the keys the window's thread stores or forgets are noted and
+/// not written, and afterwards those keys stay unwritten on that thread,
+/// so the file keeps the switches it turned off as they were. The other
+/// keys are written as ever.
+pub fn sysplus_hold(noting: bool) {
+    SYSPLUS_HELD.with_borrow_mut(|held| held.0 = noting);
+}
+
+/// Whether a change to `key` is left out of the file ([`sysplus_hold`]).
+fn sysplus_held(key: &str) -> bool {
+    SYSPLUS_HELD.with_borrow_mut(|(noting, keys)| {
+        if *noting {
+            keys.insert(key.to_owned());
+        }
+        *noting || keys.contains(key)
+    })
 }
 
 /// The file as it is: nothing for a missing one, and one that isn't a

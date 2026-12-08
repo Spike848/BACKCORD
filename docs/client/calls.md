@@ -496,3 +496,15 @@ card (`message/activity.rs`), as Discord's: the Activity's icon and name,
 who is playing ("Anna is playing", "Anna & 3 others") with their faces and
 the same popout over them, and Join Activity; once nobody is in it, "This
 activity has ended".
+
+## Keep Awake in Calls
+
+A plugin card under Voice and calls, off unless turned on
+(`sysplus_awake.rs`). While the account is in a voice call, where it also
+watches and sends streams, the desktop is asked to keep the system from
+sleeping while idle and, unless its gear's "Also keep the display on" is
+off, the display on; it lets go as the call ends. The root crate's
+`sysplus_awake.rs` holds the request on a thread of its own: on Windows
+`SetThreadExecutionState`, on Linux logind's `sleep:idle` inhibitor and
+`org.freedesktop.ScreenSaver.Inhibit` over D-Bus, with `systemd-inhibit`
+where logind doesn't answer.
