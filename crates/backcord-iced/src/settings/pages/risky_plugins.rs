@@ -108,23 +108,57 @@ impl Risky {
     /// What it does, ending with its warning.
     pub fn about(self) -> &'static str {
         match self {
-            Risky::AutoReact => "Reacts on its own to new messages of the people or channels you choose, or that say words you choose; one reaction every 3 seconds at most. Ban risk: it automates your account.",
-            Risky::AutoReply => "Answers on its own, as a reply, messages in your DMs, and in servers those that mention you, that say words you choose; once every 30 seconds a chat at most. Ban risk: it automates your account.",
-            Risky::DmAway => "While on, answers each person who writes to you in DMs with your away message, once an hour per person. Ban risk: it automates your account.",
-            Risky::LanguageBlock => "Blocks on its own whoever, outside your friends, writes to you in DMs mostly in a writing system you choose (Cyrillic, Arabic, Chinese/Japanese, Korean, Hindi, Greek, Hebrew, Thai). Ban risk: it automates your account.",
-            Risky::MultiBan => "When someone is banned in one of the servers you list, bans them in the others you list where you may ban. Ban risk: it automates your account.",
-            Risky::VoiceBan => "Whoever you list who joins the voice channel you're in is disconnected, and denied Connect there, where you may (custom voice channels you own). Ban risk: it automates your account.",
-            Risky::RejoinGuard => "Whoever joins the voice channel you're in again and again (as many times a minute as you choose) is disconnected and denied Connect there, where you may. Ban risk: it automates your account.",
-            Risky::LockGroup => "In group DMs you own, whoever someone else adds is taken out again; those you add from BACKCORD stay. Ban risk: it automates your account.",
-            Risky::ClanSwitcher => "Wears the server tags of the servers you list in turn, changing every so many minutes (5 at least). Ban risk: it automates your account.",
-            Risky::GodMode => "Shows every server as if you had every permission: all buttons and menus, here only. Discord still refuses what you may not do. It takes hold as Discord's next updates come.",
-            Risky::FreeWill => "Lifts the role order's limits on roles and members in server settings and menus, here only: you may try to edit roles and people above you. Discord still refuses what you may not do.",
-            Risky::PauseForever => "Adds Forever to the pauses of Security Actions (Invites in server settings): invites stay off until you enable them, through the server's old INVITES_DISABLED feature, which Discord no longer offers.",
-            Risky::ProfileThemes => "Profile themes without Nitro: the two colours you choose go in your bio as invisible 3y3 code, and profiles with such a code show its theme here. Only those with this plug-in (here or in Vencord-like clients) see yours.",
-            Risky::NoOnboarding => "A server you join that only asks its onboarding questions doesn't stop you: the questions it requires get their first choice, sent at once. Change them later with Channels & Roles in the server's menu. Ban risk: it automates your account.",
-            Risky::ImportTokens => "Paste several Discord tokens at once: each that Discord accepts becomes a saved account in Switch Accounts, to sign in with a click. Tokens stay in the system's credential store, never in BACKCORD's settings. Ban risk: it automates your account.",
-            Risky::Identity => "A button in its settings gives your profile a made-up persona with one click: a random display name, bio and pronouns. Ban risk: it automates your account.",
-            Risky::ServerCopier => "Adds Copy Server to a server's menu: a new server of yours with its categories, channels, roles, permissions, icon and up to 50 emoji, one request every 3 seconds. Ban risk: it automates your account.",
+            Risky::AutoReact => {
+                "Reacts on its own to new messages of the people or channels you choose, or that say words you choose; one reaction every 3 seconds at most. Ban risk: it automates your account."
+            }
+            Risky::AutoReply => {
+                "Answers on its own, as a reply, messages in your DMs, and in servers those that mention you, that say words you choose; once every 30 seconds a chat at most. Ban risk: it automates your account."
+            }
+            Risky::DmAway => {
+                "While on, answers each person who writes to you in DMs with your away message, once an hour per person. Ban risk: it automates your account."
+            }
+            Risky::LanguageBlock => {
+                "Blocks on its own whoever, outside your friends, writes to you in DMs mostly in a writing system you choose (Cyrillic, Arabic, Chinese/Japanese, Korean, Hindi, Greek, Hebrew, Thai). Ban risk: it automates your account."
+            }
+            Risky::MultiBan => {
+                "When someone is banned in one of the servers you list, bans them in the others you list where you may ban. Ban risk: it automates your account."
+            }
+            Risky::VoiceBan => {
+                "Whoever you list who joins the voice channel you're in is disconnected, and denied Connect there, where you may (custom voice channels you own). Ban risk: it automates your account."
+            }
+            Risky::RejoinGuard => {
+                "Whoever joins the voice channel you're in again and again (as many times a minute as you choose) is disconnected and denied Connect there, where you may. Ban risk: it automates your account."
+            }
+            Risky::LockGroup => {
+                "In group DMs you own, whoever someone else adds is taken out again; those you add from BACKCORD stay. Ban risk: it automates your account."
+            }
+            Risky::ClanSwitcher => {
+                "Wears the server tags of the servers you list in turn, changing every so many minutes (5 at least). Ban risk: it automates your account."
+            }
+            Risky::GodMode => {
+                "Shows every server as if you had every permission: all buttons and menus, here only. Discord still refuses what you may not do. It takes hold as Discord's next updates come."
+            }
+            Risky::FreeWill => {
+                "Lifts the role order's limits on roles and members in server settings and menus, here only: you may try to edit roles and people above you. Discord still refuses what you may not do."
+            }
+            Risky::PauseForever => {
+                "Adds Forever to the pauses of Security Actions (Invites in server settings): invites stay off until you enable them, through the server's old INVITES_DISABLED feature, which Discord no longer offers."
+            }
+            Risky::ProfileThemes => {
+                "Profile themes without Nitro: the two colours you choose go in your bio as invisible 3y3 code, and profiles with such a code show its theme here. Only those with this plug-in (here or in Vencord-like clients) see yours."
+            }
+            Risky::NoOnboarding => {
+                "A server you join that only asks its onboarding questions doesn't stop you: the questions it requires get their first choice, sent at once. Change them later with Channels & Roles in the server's menu. Ban risk: it automates your account."
+            }
+            Risky::ImportTokens => {
+                "Paste several Discord tokens at once: each that Discord accepts becomes a saved account in Switch Accounts, to sign in with a click. Tokens stay in the system's credential store, never in BACKCORD's settings. Ban risk: it automates your account."
+            }
+            Risky::Identity => {
+                "A button in its settings gives your profile a made-up persona with one click: a random display name, bio and pronouns. Ban risk: it automates your account."
+            }
+            Risky::ServerCopier => {
+                "Adds Copy Server to a server's menu: a new server of yours with its categories, channels, roles, permissions, icon and up to 50 emoji, one request every 3 seconds. Ban risk: it automates your account."
+            }
         }
     }
 
@@ -173,11 +207,23 @@ impl Risky {
                     "123456789012345678, 987654321098765432",
                     "IDs of servers whose tag you may wear, separated by commas; two at least.",
                 ),
-                ("clan_switcher_minutes", "30", "Minutes between changes; 5 at least."),
+                (
+                    "clan_switcher_minutes",
+                    "30",
+                    "Minutes between changes; 5 at least.",
+                ),
             ],
             Risky::ProfileThemes => &[
-                ("fake_theme_primary", "#5865f2", "The primary colour, as #rrggbb."),
-                ("fake_theme_accent", "#eb459e", "The accent colour, as #rrggbb."),
+                (
+                    "fake_theme_primary",
+                    "#5865f2",
+                    "The primary colour, as #rrggbb.",
+                ),
+                (
+                    "fake_theme_accent",
+                    "#eb459e",
+                    "The accent colour, as #rrggbb.",
+                ),
             ],
             Risky::GodMode
             | Risky::FreeWill
@@ -198,9 +244,7 @@ impl Risky {
             | Risky::FreeWill
             | Risky::PauseForever
             | Risky::NoOnboarding
-            | Risky::ServerCopier => {
-                PluginGroup::Servers
-            }
+            | Risky::ServerCopier => PluginGroup::Servers,
             Risky::VoiceBan | Risky::RejoinGuard => PluginGroup::Voice,
             Risky::ClanSwitcher | Risky::ProfileThemes | Risky::Identity => PluginGroup::Profile,
             Risky::ImportTokens => PluginGroup::Tools,
@@ -353,13 +397,14 @@ pub fn apply(prefs: &Prefs) {
         } else {
             Vec::new()
         };
-        config.rejoins = on(Risky::RejoinGuard)
-            .then(|| number("rejoin_guard_times", 3).clamp(2, 100) as u32);
-        config.locked = on(Risky::LockGroup)
-            .then(|| automate::parse_ids(text(prefs, "lock_group_ids")));
+        config.rejoins =
+            on(Risky::RejoinGuard).then(|| number("rejoin_guard_times", 3).clamp(2, 100) as u32);
+        config.locked =
+            on(Risky::LockGroup).then(|| automate::parse_ids(text(prefs, "lock_group_ids")));
         if on(Risky::ClanSwitcher) {
             config.clans = automate::parse_ids(text(prefs, "clan_switcher_servers"));
-            config.clan_minutes = number("clan_switcher_minutes", 30).max(automate::CLAN_MIN_MINUTES);
+            config.clan_minutes =
+                number("clan_switcher_minutes", 30).max(automate::CLAN_MIN_MINUTES);
         } else {
             config.clans = Vec::new();
             config.clan_minutes = 0;
@@ -413,10 +458,15 @@ impl<'a> Page<'a> {
         if risky == Risky::ImportTokens {
             let draft = text(prefs, TOKENS_DRAFT);
             options.push(
-                form::field(theme, TOKENS_DRAFT, tr("Tokens, one a line or apart by spaces"), draft)
-                    .secure(true)
-                    .on_input(|typed| pref(Pref::Risky(Setting::Text(TOKENS_DRAFT, typed))))
-                    .into(),
+                form::field(
+                    theme,
+                    TOKENS_DRAFT,
+                    tr("Tokens, one a line or apart by spaces"),
+                    draft,
+                )
+                .secure(true)
+                .on_input(|typed| pref(Pref::Risky(Setting::Text(TOKENS_DRAFT, typed))))
+                .into(),
             );
             options.push(
                 action(
@@ -450,13 +500,15 @@ impl<'a> Page<'a> {
         }
         if risky == Risky::ProfileThemes {
             let code = theme_code(prefs);
-            options.push(action(
-                theme,
-                tr("Copy Code for Your Bio"),
-                Kind::Primary,
-                code.map(|code| Message::Settings(Event::CopyText(code))),
-            )
-            .into());
+            options.push(
+                action(
+                    theme,
+                    tr("Copy Code for Your Bio"),
+                    Kind::Primary,
+                    code.map(|code| Message::Settings(Event::CopyText(code))),
+                )
+                .into(),
+            );
             options.push(form::note(
                 theme,
                 tr("Paste it anywhere in your bio, in the profile editor, and save: it doesn't show."),
@@ -492,8 +544,12 @@ mod tests {
     fn the_theme_code_hides_both_colours() {
         let mut prefs = Prefs::default();
         assert_eq!(theme_code(&prefs), None);
-        prefs.risky_text.insert("fake_theme_primary".into(), "#FF0000".into());
-        prefs.risky_text.insert("fake_theme_accent".into(), "00ff80".into());
+        prefs
+            .risky_text
+            .insert("fake_theme_primary".into(), "#FF0000".into());
+        prefs
+            .risky_text
+            .insert("fake_theme_accent".into(), "00ff80".into());
         let code = theme_code(&prefs).expect("a code");
         let (colors, shown) =
             backcord_core::backcord_discord::profile::hidden_theme(&code).expect("a theme");

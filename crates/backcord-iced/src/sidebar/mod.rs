@@ -758,9 +758,24 @@ mod voice_double_click_tests {
         let start = Instant::now();
         let mut last = None;
         assert!(!double_clicked(&mut last, "lounge", start));
-        assert!(double_clicked(&mut last, "lounge", start + Duration::from_millis(200)));
-        assert!(!double_clicked(&mut last, "lounge", start + Duration::from_secs(1)));
-        assert!(!double_clicked(&mut last, "other", start + Duration::from_millis(1100)));
-        assert!(!double_clicked(&mut last, "lounge", start + Duration::from_secs(3)), "too slow");
+        assert!(double_clicked(
+            &mut last,
+            "lounge",
+            start + Duration::from_millis(200)
+        ));
+        assert!(!double_clicked(
+            &mut last,
+            "lounge",
+            start + Duration::from_secs(1)
+        ));
+        assert!(!double_clicked(
+            &mut last,
+            "other",
+            start + Duration::from_millis(1100)
+        ));
+        assert!(
+            !double_clicked(&mut last, "lounge", start + Duration::from_secs(3)),
+            "too slow"
+        );
     }
 }

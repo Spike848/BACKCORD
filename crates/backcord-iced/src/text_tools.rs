@@ -168,9 +168,15 @@ mod tests {
         Tweak::ViewRaw.set(false);
         Tweak::DecodeBase64.set(true);
         Tweak::UnitConverter.set(true);
-        let tools: Vec<Tool> = rows("walked 3 km").into_iter().map(|(tool, ..)| tool).collect();
+        let tools: Vec<Tool> = rows("walked 3 km")
+            .into_iter()
+            .map(|(tool, ..)| tool)
+            .collect();
         assert_eq!(tools, [Tool::Units]);
-        let tools: Vec<Tool> = rows("aGVsbG8gd29ybGQsIGZyaWVuZA==").into_iter().map(|(tool, ..)| tool).collect();
+        let tools: Vec<Tool> = rows("aGVsbG8gd29ybGQsIGZyaWVuZA==")
+            .into_iter()
+            .map(|(tool, ..)| tool)
+            .collect();
         assert_eq!(tools, [Tool::Base64]);
         Tweak::DecodeBase64.set(false);
         Tweak::UnitConverter.set(false);

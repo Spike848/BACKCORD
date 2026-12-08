@@ -31,7 +31,9 @@ static ONLINE: LazyLock<Mutex<HashMap<String, (bool, u64)>>> = LazyLock::new(Mut
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 /// Learns from a presence's status whether `user` is online at `at`: going
@@ -41,7 +43,9 @@ fn saw_status(user: &str, status: Option<&str>, at: u64) {
     let Some(status) = status else {
         return;
     };
-    let mut online = ONLINE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut online = ONLINE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let away = matches!(status, "offline" | "invisible");
     match online.get_mut(user) {
         Some(known) if away => {

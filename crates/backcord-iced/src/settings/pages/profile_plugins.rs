@@ -61,9 +61,10 @@ impl Plugin {
             Self::FriendshipRanks => (&mut prefs.friendship_ranks, "friendship_ranks"),
             Self::NoProfileThemes => (&mut prefs.no_profile_themes, "no_profile_themes"),
             Self::MutualGroupDms => (&mut prefs.mutual_group_dms, "mutual_group_dms"),
-            Self::RelationshipIndicators => {
-                (&mut prefs.relationship_indicators, "relationship_indicators")
-            }
+            Self::RelationshipIndicators => (
+                &mut prefs.relationship_indicators,
+                "relationship_indicators",
+            ),
             Self::UserNotes => (&mut prefs.user_notes, "user_notes"),
             Self::UserFlags => (&mut prefs.user_flags, "user_flags"),
             Self::BetterRoleDot => (&mut prefs.better_role_dot, "better_role_dot"),

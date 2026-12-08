@@ -111,7 +111,8 @@ pub fn animalese(text: &str, pitch: f32) -> Vec<i16> {
             };
             // Vowels a little longer and lower, as speech.
             let vowel = matches!(lower, 'a' | 'e' | 'i' | 'o' | 'u');
-            let frequency = 300.0 * pitch * 2f32.powf((index % 12.0) / 24.0) * if vowel { 0.85 } else { 1.0 };
+            let frequency =
+                300.0 * pitch * 2f32.powf((index % 12.0) / 24.0) * if vowel { 0.85 } else { 1.0 };
             let total = length(if vowel { 0.07 } else { 0.05 });
             for at in 0..total {
                 let t = at as f32 / RATE as f32;
@@ -149,15 +150,16 @@ pub fn trigger<'a>(body: &str, triggers: &'a str) -> Option<&'a str> {
         .filter(|trigger| !trigger.is_empty())
         .find(|trigger| {
             let wanted = trigger.to_lowercase();
-            if wanted.chars().all(|c| c.is_alphanumeric() || c == ' ' || c == '\'') {
-                lower
-                    .match_indices(&wanted)
-                    .any(|(at, found)| {
-                        let before = lower[..at].chars().next_back();
-                        let after = lower[at + found.len()..].chars().next();
-                        !before.is_some_and(char::is_alphanumeric)
-                            && !after.is_some_and(char::is_alphanumeric)
-                    })
+            if wanted
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == ' ' || c == '\'')
+            {
+                lower.match_indices(&wanted).any(|(at, found)| {
+                    let before = lower[..at].chars().next_back();
+                    let after = lower[at + found.len()..].chars().next();
+                    !before.is_some_and(char::is_alphanumeric)
+                        && !after.is_some_and(char::is_alphanumeric)
+                })
             } else {
                 lower.contains(&wanted)
             }

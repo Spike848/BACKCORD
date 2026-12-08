@@ -761,7 +761,11 @@ mod tests {
         let decoded = STANDARD.decode(super_properties()).unwrap();
         let header: Value = serde_json::from_slice(&decoded).unwrap();
         assert_eq!(header, identify_properties());
-        assert_eq!(decoded, serde_json::to_vec(&header).unwrap(), "compact JSON");
+        assert_eq!(
+            decoded,
+            serde_json::to_vec(&header).unwrap(),
+            "compact JSON"
+        );
         let mut fields = vec![
             "os",
             "browser",

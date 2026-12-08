@@ -159,7 +159,10 @@ impl<'a> super::View<'a> {
         if room.ghost {
             face = face.push(iced::widget::tooltip(
                 text("👻").size(14),
-                controls::tip(theme, backcord_iced_kit::i18n::tr("They're waiting for your answer")),
+                controls::tip(
+                    theme,
+                    backcord_iced_kit::i18n::tr("They're waiting for your answer"),
+                ),
                 iced::widget::tooltip::Position::Top,
             ));
         }

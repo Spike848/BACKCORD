@@ -40,9 +40,6 @@ pub use pages::GameEvent;
 pub(crate) use pages::NotifySetting;
 #[cfg(test)]
 pub use pages::PluginGroup;
-pub use pages::risky_plugins::{
-    Job as RiskyJob, Risky, is_on as risky_on, run_job as run_risky_job,
-};
 pub(crate) use pages::Pref;
 #[cfg(test)]
 pub use pages::PrivacyEvent;
@@ -56,20 +53,24 @@ pub use pages::SecurityEvent;
 #[cfg(test)]
 pub(crate) use pages::Translation;
 pub use pages::apply_av;
-pub(crate) use pages::{Tweak, auto_theme, clean_name};
 pub use pages::apply_local_decoration;
+#[cfg(test)]
+pub use pages::blocked_matching;
 pub use pages::message_size;
+pub use pages::profile_plugins;
+pub use pages::risky_plugins::{
+    Job as RiskyJob, Risky, is_on as risky_on, run_job as run_risky_job,
+};
 pub use pages::timed_messages;
 pub(crate) use pages::{People, listed_person, mark_person, notify_menus, notify_rules, quiet_now};
+pub(crate) use pages::{Tweak, auto_theme, clean_name};
 pub use pages::{
     app_pictures, auto_bump, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
     emulate_platform, fake_nitro, language, network, relationship_notifier,
 };
-pub use pages::{apply_compose_plus, apply_composing, apply_quick_tools, scheduled_list};
-pub use pages::{apply_composing, apply_profile_plugins, apply_quick_tools, scheduled_list};
-pub use pages::profile_plugins;
-#[cfg(test)]
-pub use pages::blocked_matching;
+pub use pages::{
+    apply_compose_plus, apply_composing, apply_profile_plugins, apply_quick_tools, scheduled_list,
+};
 pub use pages::{ignored_activities, music_presence};
 pub mod voice;
 
@@ -1015,10 +1016,11 @@ impl Settings {
                     return Task::none();
                 };
                 let json = backcord_core::application::favorite_gifs_file(&favorites);
-                let links: String = favorites
-                    .iter()
-                    .map(|favorite| format!("{}\n", favorite.src))
-                    .collect();
+                let links = favorites.iter().fold(String::new(), |mut links, favorite| {
+                    use std::fmt::Write as _;
+                    writeln!(links, "{}", favorite.src).ok();
+                    links
+                });
                 return Task::perform(
                     async move {
                         let file = rfd::AsyncFileDialog::new()
@@ -1037,7 +1039,11 @@ impl Settings {
                         } else {
                             json
                         };
-                        Some(tokio::fs::write(&path, text).await.map_err(|error| error.to_string()))
+                        Some(
+                            tokio::fs::write(&path, text)
+                                .await
+                                .map_err(|error| error.to_string()),
+                        )
                     },
                     |done| Message::Settings(Event::GifsExported(done)),
                 );
@@ -1046,7 +1052,9 @@ impl Settings {
             Event::GifsExported(Some(done)) => {
                 cx.client.app.state.notice = Some(match done {
                     Ok(()) => backcord_iced_kit::i18n::tr("Favourite GIFs saved.").to_owned(),
-                    Err(why) => backcord_iced_kit::i18n::t(format!("Couldn't save the file: {why}")),
+                    Err(why) => {
+                        backcord_iced_kit::i18n::t(format!("Couldn't save the file: {why}"))
+                    }
                 });
                 cx.touch();
             }
@@ -1059,14 +1067,19 @@ impl Settings {
                             .pick_file()
                             .await?;
                         let path = file.path().to_owned();
-                        let size = tokio::fs::metadata(&path).await.map(|meta| meta.len()).unwrap_or(0);
+                        let size = tokio::fs::metadata(&path)
+                            .await
+                            .map(|meta| meta.len())
+                            .unwrap_or(0);
                         if size > 8 * 1024 * 1024 {
                             return Some(Err("The file is too large.".to_owned()));
                         }
                         Some(
                             tokio::fs::read_to_string(&path)
                                 .await
-                                .map(|text| backcord_core::application::read_favorite_gifs_file(&text))
+                                .map(|text| {
+                                    backcord_core::application::read_favorite_gifs_file(&text)
+                                })
                                 .map_err(|error| error.to_string()),
                         )
                     },
@@ -1082,7 +1095,9 @@ impl Settings {
                         cx.dispatch(Action::ImportFavoriteGifs(gifs));
                         backcord_iced_kit::i18n::tr("Favourite GIFs added.").to_owned()
                     }
-                    Err(why) => backcord_iced_kit::i18n::t(format!("Couldn't read the file: {why}")),
+                    Err(why) => {
+                        backcord_iced_kit::i18n::t(format!("Couldn't read the file: {why}"))
+                    }
                 });
                 cx.touch();
             }

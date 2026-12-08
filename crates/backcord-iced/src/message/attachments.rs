@@ -318,14 +318,19 @@ pub(crate) fn gif_title(url: &str) -> Option<String> {
         return None;
     }
     let stem = last.rsplit_once('.').map_or(last, |(stem, _)| stem);
-    let mut words: Vec<&str> = stem.split(['-', '_']).filter(|word| !word.is_empty()).collect();
+    let mut words: Vec<&str> = stem
+        .split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .collect();
     // Tenor's "-gif-1234" and Giphy's id close the name.
     while let Some(word) = words.last() {
         let id = word.chars().all(|c| c.is_ascii_digit())
             || word.eq_ignore_ascii_case("gif")
             || (word.len() >= 10
                 && word.chars().all(|c| c.is_ascii_alphanumeric())
-                && word.chars().any(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
+                && word
+                    .chars()
+                    .any(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
         if !id {
             break;
         }
@@ -769,14 +774,21 @@ mod file_icon_tests {
             gif_title("https://tenor.com/view/bowing-thank-you-gif-1234567").as_deref(),
             Some("bowing thank you")
         );
-        assert_eq!(gif_title("https://klipy.com/gifs/happy-cat").as_deref(), Some("happy cat"));
+        assert_eq!(
+            gif_title("https://klipy.com/gifs/happy-cat").as_deref(),
+            Some("happy cat")
+        );
         assert_eq!(
             gif_title("https://giphy.com/gifs/dance-party-3o7TKSjRrfIPjeiVyM").as_deref(),
             Some("dance party")
         );
         assert_eq!(gif_title("https://media.tenor.com/AAAAC/x.gif"), None);
         assert!(trigger_matches("spider, gore", "Big_SPIDER.png", None));
-        assert!(trigger_matches("gore", "a.png", Some("https://x.example/gore/1.png")));
+        assert!(trigger_matches(
+            "gore",
+            "a.png",
+            Some("https://x.example/gore/1.png")
+        ));
         assert!(!trigger_matches(" , ", "spider.png", None));
         assert_eq!(
             sticker_id("https://media.discordapp.net/stickers/749054660769218631.png?size=160"),

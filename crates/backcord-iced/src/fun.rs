@@ -66,13 +66,15 @@ pub const WHISPERS: [&str; 7] = ["ja", "ru", "fi", "ar", "ko", "tr", "zh"];
 /// The text after `/whispers` or `/chinesewhispers`, if `text` asks for it.
 pub fn whispers_asked(text: &str) -> Option<&str> {
     let rest = text.trim_start();
-    ["/chinesewhispers", "/whispers"].iter().find_map(|command| {
-        let head = rest.get(..command.len())?;
-        let after = &rest[command.len()..];
-        (head.eq_ignore_ascii_case(command) && after.starts_with(char::is_whitespace))
-            .then(|| after.trim())
-            .filter(|after| !after.is_empty())
-    })
+    ["/chinesewhispers", "/whispers"]
+        .iter()
+        .find_map(|command| {
+            let head = rest.get(..command.len())?;
+            let after = &rest[command.len()..];
+            (head.eq_ignore_ascii_case(command) && after.starts_with(char::is_whitespace))
+                .then(|| after.trim())
+                .filter(|after| !after.is_empty())
+        })
 }
 
 /// Enter in a Discord conversation's composer with Fun Commands on: the
@@ -90,7 +92,10 @@ pub fn rewrite(app: &mut App, text: &mut String) -> Option<Task<Message>> {
             let note = backcord_iced_kit::i18n::tr(
                 "Chinese Whispers needs a translation service: choose one in Settings, Language.",
             );
-            return Some(Task::done(Message::Fun(Event::Whispered(room, Err(note.to_owned())))));
+            return Some(Task::done(Message::Fun(Event::Whispered(
+                room,
+                Err(note.to_owned()),
+            ))));
         };
         let home = crate::translate::sent_target(prefs);
         let said = said.to_owned();
@@ -107,7 +112,7 @@ pub fn rewrite(app: &mut App, text: &mut String) -> Option<Task<Message>> {
                 }
                 Ok(text)
             },
-            move |result| Message::Fun(Event::Whispered(room.clone(), result)),
+            move |result| Message::Fun(Event::Whispered(room, result)),
         ));
     }
     if let Some(rewritten) = backcord_core::fun_text::asked(text, backcord_core::fun_text::seed()) {
@@ -447,7 +452,12 @@ impl Widget<Message, Theme, Renderer> for Buddy {
         };
         // Its body, with its shadow under it.
         let centre = at;
-        round(renderer, Point::new(centre.x, centre.y + BUDDY * 0.45), BUDDY * 0.4, Color::from_rgba(0.0, 0.0, 0.0, 0.18));
+        round(
+            renderer,
+            Point::new(centre.x, centre.y + BUDDY * 0.45),
+            BUDDY * 0.4,
+            Color::from_rgba(0.0, 0.0, 0.0, 0.18),
+        );
         round(renderer, centre, BUDDY / 2.0, self.body);
         // Its eyes, looking at the pointer.
         let (dx, dy) = (to.x - at.x, to.y - at.y);
@@ -456,7 +466,12 @@ impl Widget<Message, Theme, Renderer> for Buddy {
         for side in [-1.0, 1.0] {
             let eye = Point::new(centre.x + side * 4.5, centre.y - 2.0);
             round(renderer, eye, 3.6, Color::WHITE);
-            round(renderer, Point::new(eye.x + look.x, eye.y + look.y), 1.8, Color::BLACK);
+            round(
+                renderer,
+                Point::new(eye.x + look.x, eye.y + look.y),
+                1.8,
+                Color::BLACK,
+            );
         }
         // Rosy cheeks.
         for side in [-1.0, 1.0] {
@@ -509,7 +524,10 @@ mod tests {
         }
         let (before, _) = flake(1, 0.0, size);
         let (after, _) = flake(1, 0.1, size);
-        assert!(after.y > before.y || after.y < 0.0, "it falls, or wraps round");
+        assert!(
+            after.y > before.y || after.y < 0.0,
+            "it falls, or wraps round"
+        );
     }
 
     #[test]

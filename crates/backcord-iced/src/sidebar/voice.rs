@@ -254,14 +254,12 @@ impl<'a> super::View<'a> {
                         .get(&person.id)
                         .and_then(|url| self.cx.picture(url, wide, high, true))
                     {
-                        Some(picture) => {
-                            crate::widgets::Pic::new(
-                                picture,
-                                iced::Size::new(wide as f32, high as f32),
-                            )
-                                .radius(6.0)
-                                .into()
-                        }
+                        Some(picture) => crate::widgets::Pic::new(
+                            picture,
+                            iced::Size::new(wide as f32, high as f32),
+                        )
+                        .radius(6.0)
+                        .into(),
                         None => text(backcord_iced_kit::i18n::tr("Loading the stream's preview…"))
                             .size(12)
                             .color(theme.muted)
@@ -303,10 +301,7 @@ impl<'a> super::View<'a> {
                 face = face.push(
                     tooltip(
                         self.cx.look.glyph(Icon::TriangleAlert, 16, theme.danger),
-                        controls::tip(
-                            theme,
-                            backcord_iced_kit::i18n::tr("Speaking while muted"),
-                        ),
+                        controls::tip(theme, backcord_iced_kit::i18n::tr("Speaking while muted")),
                         tooltip::Position::Top,
                     )
                     .gap(4),

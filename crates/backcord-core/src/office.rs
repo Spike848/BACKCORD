@@ -2,6 +2,7 @@
 //! file, read out of the ZIP it is, for its card's preview as a text
 //! file's. Nothing runs and nothing is drawn: only the text is kept.
 
+use std::fmt::Write as _;
 use std::io::Read as _;
 
 /// The largest Office file whose card shows its words, with Office Preview on.
@@ -74,7 +75,7 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Option<(String, bool)> {
                 let Some(slide) = part(&format!("ppt/slides/slide{number}.xml")) else {
                     break;
                 };
-                text.push_str(&format!("--- {number} ---\n"));
+                writeln!(text, "--- {number} ---").ok();
                 text.push_str(words(&slide, &["a:t"], &["a:p"], &[]).trim_end());
                 text.push_str("\n\n");
             }
@@ -89,7 +90,7 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Option<(String, bool)> {
                 let Some(sheet) = part(&format!("xl/worksheets/sheet{number}.xml")) else {
                     break;
                 };
-                text.push_str(&format!("--- {number} ---\n"));
+                writeln!(text, "--- {number} ---").ok();
                 text.push_str(sheet_text(&sheet, &shared).trim_end());
                 text.push_str("\n\n");
             }
@@ -146,10 +147,13 @@ fn words(xml: &str, texts: &[&str], lines: &[&str], tabs: &[&str]) -> String {
         }
         if (closing || selfclosing) && lines.contains(&name) {
             out.push('\n');
-        } else if !closing && tabs.contains(&name) && (selfclosing || !texts.contains(&name)) {
-            if !out.ends_with('\n') && !out.is_empty() {
-                out.push('\t');
-            }
+        } else if !closing
+            && tabs.contains(&name)
+            && (selfclosing || !texts.contains(&name))
+            && !out.ends_with('\n')
+            && !out.is_empty()
+        {
+            out.push('\t');
         }
         rest = &rest[open + close + 1..];
     }
@@ -319,7 +323,10 @@ mod tests {
             "ppt/slides/slide1.xml",
             "<p:sld><a:p><a:r><a:t>Title</a:t></a:r></a:p></p:sld>",
         )]);
-        assert_eq!(office_text("deck.pptx", &pptx).unwrap().0, "--- 1 ---\nTitle");
+        assert_eq!(
+            office_text("deck.pptx", &pptx).unwrap().0,
+            "--- 1 ---\nTitle"
+        );
         let odt = zipped(&[(
             "content.xml",
             "<office:text><text:h>Head</text:h><text:p>Body <text:span>text</text:span></text:p></office:text>",

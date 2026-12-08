@@ -22,9 +22,9 @@ mod account_status;
 mod advanced;
 mod devices;
 mod discord;
-pub use discord::blocked_pictures;
 #[cfg(test)]
 pub use discord::blocked_matching;
+pub use discord::blocked_pictures;
 mod extras;
 #[cfg(test)]
 pub use extras::PluginGroup;
@@ -67,8 +67,8 @@ pub use linked::app_pictures;
 mod messages;
 mod notifications;
 mod notify_plugins;
-pub(crate) mod tweaks;
 pub mod risky_plugins;
+pub(crate) mod ui_tweaks;
 #[cfg(test)]
 pub use notify_plugins::Setting as NotifySetting;
 pub use notify_plugins::{
@@ -405,9 +405,9 @@ pub enum Pref {
     BiggerStreamPreview(bool),
     VoiceButtons(bool),
     /// One of Testcord's small plugins on or off, and its text
-    /// (`tweaks.rs`).
-    Tweak(backcord_core::tweaks::Tweak, bool),
-    TweakText(backcord_core::tweaks::Tweak, String),
+    /// (`ui_tweaks.rs`).
+    UiTweak(backcord_core::tweaks::Tweak, bool),
+    UiTweakText(backcord_core::tweaks::Tweak, String),
     GifCollections(bool),
     FavoriteMedia(bool),
     OfficePreview(bool),
@@ -1824,14 +1824,14 @@ impl Settings {
                 prefs.voice_buttons = Some(on);
                 cx.keep("voice_buttons", on);
             }
-            Pref::Tweak(tweak, on) => {
+            Pref::UiTweak(tweak, on) => {
                 prefs.tweaks.insert(tweak.key().to_owned(), on);
                 tweak.set(on);
                 let kept = prefs.tweaks.clone();
                 cx.keep("tweaks", kept);
                 cx.request(Request::Changed(Shown::Rows));
             }
-            Pref::TweakText(tweak, typed) => {
+            Pref::UiTweakText(tweak, typed) => {
                 tweak.set_text(&typed);
                 prefs.tweak_texts.insert(tweak.key().to_owned(), typed);
                 let kept = prefs.tweak_texts.clone();

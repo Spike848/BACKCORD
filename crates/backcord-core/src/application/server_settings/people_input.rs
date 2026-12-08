@@ -446,15 +446,10 @@ impl Application {
                 None
             }
             InviteInput::Hours(hours) => {
-                if let Some(draft) = page
-                    .security
-                    .as_mut()
-                    .filter(|draft| {
-                        (PAUSE_HOURS.contains(&hours)
-                            || (hours == 0 && crate::extras::pause_forever()))
-                            && !draft.saving
-                    })
-                {
+                if let Some(draft) = page.security.as_mut().filter(|draft| {
+                    (PAUSE_HOURS.contains(&hours) || (hours == 0 && crate::extras::pause_forever()))
+                        && !draft.saving
+                }) {
                     draft.hours = hours;
                 }
                 None

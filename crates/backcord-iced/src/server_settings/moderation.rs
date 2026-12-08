@@ -138,7 +138,10 @@ pub fn ban_list_text(bans: &[backcord_core::chat::Ban]) -> String {
                 "{}\t{}\t{}",
                 user.id,
                 user.username.as_deref().unwrap_or(user.name.as_str()),
-                ban_.reason.as_deref().unwrap_or_default().replace(['\n', '\t'], " ")
+                ban_.reason
+                    .as_deref()
+                    .unwrap_or_default()
+                    .replace(['\n', '\t'], " ")
             )
         })
         .collect::<Vec<_>>()

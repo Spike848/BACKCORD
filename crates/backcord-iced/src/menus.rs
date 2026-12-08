@@ -1313,7 +1313,12 @@ pub fn block_stickers(app: &mut App, item: &str) {
     let Some(message) = app.client.state().message(item) else {
         return;
     };
-    let list = app.layout.prefs.blocked_stickers.clone().unwrap_or_default();
+    let list = app
+        .layout
+        .prefs
+        .blocked_stickers
+        .clone()
+        .unwrap_or_default();
     let mut entries: Vec<String> = list
         .split([',', ';', '\n'])
         .map(|entry| entry.trim().to_owned())

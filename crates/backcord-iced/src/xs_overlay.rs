@@ -8,7 +8,11 @@ const PORT: u16 = 42069;
 /// A notification as XSOverlay reads it.
 pub fn payload(title: &str, body: &str) -> String {
     // A taller card for a longer body, as XSOverlay sizes none itself.
-    let height = if body.chars().count() > 100 { 250.0 } else { 175.0 };
+    let height = if body.chars().count() > 100 {
+        250.0
+    } else {
+        175.0
+    };
     serde_json::json!({
         "messageType": 1,
         "index": 0,
@@ -30,7 +34,7 @@ pub fn payload(title: &str, body: &str) -> String {
 pub fn send(title: &str, body: &str) {
     let payload = payload(title, body);
     if let Ok(socket) = std::net::UdpSocket::bind(("127.0.0.1", 0)) {
-        let _ = socket.send_to(payload.as_bytes(), ("127.0.0.1", PORT));
+        socket.send_to(payload.as_bytes(), ("127.0.0.1", PORT)).ok();
     }
 }
 

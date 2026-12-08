@@ -149,7 +149,11 @@ pub fn bond_mark<'a>(look: crate::look::Look<'a>, bond: Bond, size: f32) -> Elem
 }
 
 /// User Flags' chip: the label in the muted ink on a faint ground.
-pub fn flag_chip<'a>(look: crate::look::Look<'a>, flag: &'a str, size: f32) -> Element<'a, Message> {
+pub fn flag_chip<'a>(
+    look: crate::look::Look<'a>,
+    flag: &'a str,
+    size: f32,
+) -> Element<'a, Message> {
     let ink = look.theme.secondary;
     let ground = Color { a: 0.16, ..ink };
     tooltip(

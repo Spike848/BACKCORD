@@ -1402,6 +1402,7 @@ pub fn emoji_allowed(emoji: &str, shortcode: &str) -> bool {
         .iter()
         .any(|word| word == emoji || word.eq_ignore_ascii_case(shortcode))
 }
+
 #[cfg(test)]
 mod ignore_calls_tests {
     #[test]

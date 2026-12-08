@@ -1067,6 +1067,9 @@ mod hidden_theme_tests {
         assert_eq!(shown, "Hello there");
         assert_eq!(hidden_theme("Hello there"), None);
         // England's flag keeps its tag characters.
-        assert_eq!(hidden_theme("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), None);
+        assert_eq!(
+            hidden_theme("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"),
+            None
+        );
     }
 }

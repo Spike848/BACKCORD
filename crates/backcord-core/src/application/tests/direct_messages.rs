@@ -1394,9 +1394,14 @@ fn mutual_group_dms_are_the_groups_they_are_in() {
     assert!(rooms("2").contains(&"discord:@me:32".to_owned()));
     assert!(!rooms("2").contains(&"discord:@me:33".to_owned()));
     let both = rooms("3");
-    assert!(both.contains(&"discord:@me:32".to_owned()) && both.contains(&"discord:@me:33".to_owned()));
+    assert!(
+        both.contains(&"discord:@me:32".to_owned()) && both.contains(&"discord:@me:33".to_owned())
+    );
     assert!(rooms("99").is_empty(), "no group with a stranger");
 }
+
+#[test]
+#[cfg(feature = "discord")]
 fn clean_up_lists_every_group_when_asked() {
     use crate::application::CleanUpInput;
     use backcord_discord::service::Conversation;

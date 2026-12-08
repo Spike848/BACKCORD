@@ -164,6 +164,7 @@ fn more_command(name: &str, rest: &str) -> Option<String> {
 /// Words for a search address: letters and digits as they are, the rest
 /// percent-encoded, spaces as `+`.
 pub fn query(words: &str) -> String {
+    use std::fmt::Write as _;
     let mut out = String::new();
     for byte in words.trim().bytes() {
         match byte {
@@ -171,7 +172,9 @@ pub fn query(words: &str) -> String {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 out.push(byte as char);
             }
-            _ => out.push_str(&format!("%{byte:02X}")),
+            _ => {
+                write!(out, "%{byte:02X}").ok();
+            }
         }
     }
     out

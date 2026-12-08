@@ -114,7 +114,10 @@ pub fn rickroll(url: &Url) -> bool {
         return false;
     };
     let host = host.trim_start_matches("www.").trim_start_matches("m.");
-    if !matches!(host, "youtube.com" | "youtu.be" | "music.youtube.com" | "youtube-nocookie.com") {
+    if !matches!(
+        host,
+        "youtube.com" | "youtu.be" | "music.youtube.com" | "youtube-nocookie.com"
+    ) {
         return false;
     }
     let from_query = url
@@ -218,8 +221,12 @@ mod tests {
         ] {
             assert!(rickroll(&Url::parse(link).unwrap()), "{link}");
         }
-        assert!(!rickroll(&Url::parse("https://www.youtube.com/watch?v=abcdefghijk").unwrap()));
-        assert!(!rickroll(&Url::parse("https://example.com/dQw4w9WgXcQ").unwrap()));
+        assert!(!rickroll(
+            &Url::parse("https://www.youtube.com/watch?v=abcdefghijk").unwrap()
+        ));
+        assert!(!rickroll(
+            &Url::parse("https://example.com/dQw4w9WgXcQ").unwrap()
+        ));
     }
 
     #[test]

@@ -204,10 +204,7 @@ fn camera_sound(before: &voice::State, after: &voice::State) -> Option<Sound> {
     let (was, now) = (filming(before), filming(after));
     // Only those in the call before and after: arriving or going sounds
     // as that.
-    if now
-        .difference(&was)
-        .any(|id| present(before, id))
-    {
+    if now.difference(&was).any(|id| present(before, id)) {
         Some(Sound::StreamStart)
     } else if was.difference(&now).any(|id| present(after, id)) {
         Some(Sound::StreamStop)

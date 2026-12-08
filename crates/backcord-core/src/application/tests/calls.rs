@@ -785,7 +785,11 @@ fn camera_sounds_tell_of_cameras_turned_on_and_off() {
         ..Default::default()
     };
     app.apply(Event::Voice(call(false)));
-    assert_eq!(sounds(&app.apply(Event::Voice(call(true)))), [], "off unless turned on");
+    assert_eq!(
+        sounds(&app.apply(Event::Voice(call(true)))),
+        [],
+        "off unless turned on"
+    );
     app.apply(Event::Voice(call(false)));
     crate::extras::test_camera_sounds(true);
     let on = sounds(&app.apply(Event::Voice(call(true))));

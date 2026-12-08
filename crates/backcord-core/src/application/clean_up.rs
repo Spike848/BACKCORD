@@ -85,7 +85,9 @@ impl Application {
             if let Some(dialog) = self.state.clean_up.as_mut()
                 && !dialog.leaving
             {
-                dialog.picked.retain(|room| groups.iter().any(|group| group.room == *room));
+                dialog
+                    .picked
+                    .retain(|room| groups.iter().any(|group| group.room == *room));
                 dialog.groups = groups;
                 dialog.everyone = everyone;
                 dialog.error = None;
@@ -198,15 +200,17 @@ impl Application {
                     };
                     let active_ms = (last > 0)
                         .then(|| backcord_discord::message::snowflake_ms(&last.to_string()))?;
-                    (everyone || now.saturating_sub(active_ms) >= INACTIVE_MS).then(|| InactiveGroup {
-                        room: crate::discord::room_id(
-                            backcord_discord::ready::PRIVATE,
-                            &conversation.id,
-                        ),
-                        name: conversation.name.clone(),
-                        avatar: conversation.avatar.clone(),
-                        people: conversation.people,
-                        active_ms,
+                    (everyone || now.saturating_sub(active_ms) >= INACTIVE_MS).then(|| {
+                        InactiveGroup {
+                            room: crate::discord::room_id(
+                                backcord_discord::ready::PRIVATE,
+                                &conversation.id,
+                            ),
+                            name: conversation.name.clone(),
+                            avatar: conversation.avatar.clone(),
+                            people: conversation.people,
+                            active_ms,
+                        }
                     })
                 })
                 .collect();

@@ -50,7 +50,9 @@ impl<'a> View<'a> {
             form::note(
                 theme,
                 if dialog.everyone {
-                    tr("Leave up to 1,000 Group DMs at once without notifying anyone. All your Group DMs are shown.")
+                    tr(
+                        "Leave up to 1,000 Group DMs at once without notifying anyone. All your Group DMs are shown.",
+                    )
                 } else {
                     tr(
                         "Leave up to 1,000 Group DMs at once without notifying anyone. Only Group DMs inactive for ~6 months are shown.",

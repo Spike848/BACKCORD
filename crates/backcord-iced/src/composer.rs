@@ -1824,8 +1824,7 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         && ctx.composer.draft.text().is_empty();
     let emoji = if compact {
         row![]
-    }
-    let emoji = if hidden("emoji") {
+    } else if hidden("emoji") {
         buttons
     } else {
         buttons.push(lift(composer_button(

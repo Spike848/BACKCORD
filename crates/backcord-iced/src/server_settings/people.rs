@@ -924,7 +924,10 @@ impl<'a> View<'a> {
             lengths.push(0);
             names.push(backcord_iced_kit::i18n::tr("Forever").to_owned());
         }
-        let chosen = lengths.iter().position(|hours| *hours == draft.hours).unwrap_or(1);
+        let chosen = lengths
+            .iter()
+            .position(|hours| *hours == draft.hours)
+            .unwrap_or(1);
         let hours = form::dropdown(
             names,
             Some(chosen),

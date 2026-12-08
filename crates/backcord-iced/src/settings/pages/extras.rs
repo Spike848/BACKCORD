@@ -94,8 +94,8 @@ pub enum Extra {
     IgnoreCalls,
     /// A tweak's settings (`tweaks.rs`).
     Tweak(super::tweaks::Tweak),
-    /// One of Testcord's small plugins (`tweaks.rs`).
-    Tweak(backcord_core::tweaks::Tweak),
+    /// One of Testcord's small plugins (`ui_tweaks.rs`).
+    UiTweak(backcord_core::tweaks::Tweak),
     SoundTriggers,
     Husk,
     PunishmentCommands,
@@ -186,7 +186,7 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     );
     backcord_core::extras::set_camera_sounds(prefs.camera_sounds.unwrap_or(false));
     backcord_core::extras::set_open_in_app(prefs.open_in_app.unwrap_or(false));
-    super::tweaks::apply_tweaks(prefs);
+    super::ui_tweaks::apply_tweaks(prefs);
     backcord_core::extras::set_favorite_media(prefs.favorite_media.unwrap_or(false));
     backcord_core::extras::set_office_preview(prefs.office_preview.unwrap_or(false));
     backcord_core::extras::set_fix_file_extensions(prefs.fix_file_extensions.unwrap_or(false));
@@ -711,7 +711,7 @@ impl PluginGroup {
     pub fn of(flip: &Pref) -> Option<Self> {
         use super::quick_tools::Setting as Quick;
         Some(match flip {
-            Pref::Tweak(tweak, _) => super::tweaks::group(*tweak),
+            Pref::UiTweak(tweak, _) => super::ui_tweaks::group(*tweak),
             Pref::QuickTools(Quick::GameActivityToggle(..)) => PluginGroup::Activity,
             Pref::Composing(..)
             | Pref::ComposePlus(..)
@@ -772,12 +772,11 @@ impl PluginGroup {
             | Pref::StatusPresets(..)
             | Pref::Timezones(..)
             | Pref::CustomUserColors(..)
-            | Pref::BulkActions(..)
-            | Pref::ProfilePlugins(..) => PluginGroup::People,
             | Pref::Ghosted(..)
             | Pref::PunishmentCommands(..)
             | Pref::BetterBanReasons(..)
-            | Pref::BulkActions(..) => PluginGroup::People,
+            | Pref::BulkActions(..)
+            | Pref::ProfilePlugins(..) => PluginGroup::People,
             Pref::NotifyPlugin(..) | Pref::NewChannelAlerts(..) => PluginGroup::Notifications,
             Pref::ShowHiddenChannels(..)
             | Pref::PermissionsViewer(..)
@@ -810,6 +809,8 @@ impl PluginGroup {
             | Pref::SilentCalls(..)
             | Pref::MicBitrateOn(..)
             | Pref::SoundPad(..)
+            | Pref::VoiceChatUtilities(..)
+            | Pref::StaffScanner(..)
             | Pref::UserVoiceShow(..)
             | Pref::ForceMono(..)
             | Pref::SoloAudio(..)
@@ -826,9 +827,6 @@ impl PluginGroup {
             | Pref::MicTestButton(..)
             | Pref::RecordMic(..)
             | Pref::VoiceButtons(..) => PluginGroup::Voice,
-            | Pref::VoiceChatUtilities(..)
-            | Pref::StaffScanner(..)
-            | Pref::UserVoiceShow(..) => PluginGroup::Voice,
             Pref::StreamPeek(..)
             | Pref::StreamProof(..)
             | Pref::ScreenShareAlert(..)
@@ -860,12 +858,11 @@ impl PluginGroup {
             Pref::FakeNitro(..) | Pref::BadgeSpoofer(..) | Pref::LocalDecoration(..) => {
                 PluginGroup::Profile
             }
-            Pref::AccountWindows(..) | Pref::LinkCheck(..) => PluginGroup::Tools,
-            Pref::Tweak(super::tweaks::Setting::On(tweak, _)) => tweak.group(),
             Pref::AccountWindows(..)
             | Pref::LinkCheck(..)
             | Pref::Snowfall(..)
             | Pref::CursorBuddy(..) => PluginGroup::Tools,
+            Pref::Tweak(super::tweaks::Setting::On(tweak, _)) => tweak.group(),
             Pref::Risky(super::risky_plugins::Setting::On(risky, _)) => risky.group(),
             _ => return None,
         })
@@ -2039,6 +2036,7 @@ impl<'a> Page<'a> {
                 ),
                 Some(Extra::WhitelistedEmojis),
             ),
+            self.plugin(
                 tr("Force Mono"),
                 tr("Your Discord calls play the same sound in both ears, for one earbud or a mono speaker: voices panned or in stereo are folded to the middle."),
                 force_mono,
@@ -2148,6 +2146,9 @@ impl<'a> Page<'a> {
                 tr("The stream's preview that Stream Peek shows over LIVE in the channel list is twice as large: 640 by 360."),
                 bigger_stream_preview,
                 Pref::BiggerStreamPreview(!bigger_stream_preview),
+                None,
+            ),
+            self.plugin(
                 tr("Fun Commands"),
                 tr("Adds playful commands to type in a Discord chat, done here before the message goes: /clap, /ington, /native (no capitals or punctuation), /uwu or /nya, /kitten, /reverse, /ship name and name, /vibe, and /whispers, which passes the text through many languages with the translation service chosen in Settings → Language and puts the result back in the composer."),
                 fun_commands,
@@ -2255,6 +2256,7 @@ impl<'a> Page<'a> {
         ])
         .chain(self.notify_cards())
         .chain(self.tweak_cards())
+        .chain(self.ui_tweak_cards())
         .chain(self.risky_cards())
         .flatten()
         .collect();
@@ -3534,9 +3536,6 @@ impl<'a> Page<'a> {
                 tr(
                     "Adds Auto Translate to a channel's or DM's menu: there, the newest messages of others are translated as they come, with the translation service chosen in Settings → Language; those already in your language are left alone.",
                 ),
-            Extra::SoloAudio => (
-                tr("Solo Audio"),
-                tr(SOLO_AUDIO_ABOUT),
                 vec![
                     form::heading(theme, tr("PEOPLE")),
                     form::field(
@@ -3546,17 +3545,11 @@ impl<'a> Page<'a> {
                         prefs.auto_translate_people.as_deref().unwrap_or_default(),
                     )
                     .on_input(|typed| pref(Pref::AutoTranslatePeople(typed)))
-                        "solo-people",
-                        "123456789012345678, 987654321098765432",
-                        prefs.solo_people.as_deref().unwrap_or_default(),
-                    )
-                    .on_input(|typed| pref(Pref::SoloPeople(typed)))
                     .into(),
                     form::note(
                         theme,
                         tr(
                             "Their newest messages are translated in every channel and DM, as those of the channels turned on are. User IDs separated by commas.",
-                            "User IDs separated by commas. Copy ID is in a person's menu with Developer Mode on.",
                         ),
                     ),
                 ],
@@ -3577,6 +3570,27 @@ impl<'a> Page<'a> {
                     form::note(
                         theme,
                         tr("Emoji or their names, separated by spaces or commas."),
+                    ),
+                ],
+            ),
+            Extra::SoloAudio => (
+                tr("Solo Audio"),
+                tr(SOLO_AUDIO_ABOUT),
+                vec![
+                    form::heading(theme, tr("PEOPLE")),
+                    form::field(
+                        theme,
+                        "solo-people",
+                        "123456789012345678, 987654321098765432",
+                        prefs.solo_people.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::SoloPeople(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr(
+                            "User IDs separated by commas. Copy ID is in a person's menu with Developer Mode on.",
+                        ),
                     ),
                 ],
             ),
@@ -3631,7 +3645,7 @@ impl<'a> Page<'a> {
                     ],
                 )
             }
-            Extra::Tweak(tweak) => self.tweak_extra(tweak),
+            Extra::UiTweak(tweak) => self.ui_tweak_extra(tweak),
             Extra::ClientBlock => (
                 tr("Client Side Block"),
                 tr(CLIENT_BLOCK_ABOUT),
@@ -3655,7 +3669,9 @@ impl<'a> Page<'a> {
             ),
             Extra::SoundTriggers => (
                 tr("Sound Triggers"),
-                tr("Someone's new message in the chat you have open that says one of these plays a chime."),
+                tr(
+                    "Someone's new message in the chat you have open that says one of these plays a chime.",
+                ),
                 vec![
                     form::heading(theme, tr("WORDS AND EMOJI")),
                     form::field(
@@ -3706,7 +3722,9 @@ impl<'a> Page<'a> {
                     .into(),
                     form::note(
                         theme,
-                        tr("Such as ! or ?. Empty for !. The command is written in the composer, never sent by itself."),
+                        tr(
+                            "Such as ! or ?. Empty for !. The command is written in the composer, never sent by itself.",
+                        ),
                     ),
                 ],
             ),
@@ -3807,7 +3825,9 @@ impl<'a> Page<'a> {
                     .into(),
                     form::note(
                         theme,
-                        tr("Sticker IDs or names separated by commas; Block Sticker in a message's menu adds its stickers here."),
+                        tr(
+                            "Sticker IDs or names separated by commas; Block Sticker in a message's menu adds its stickers here.",
+                        ),
                     ),
                 ],
             ),
@@ -3826,7 +3846,9 @@ impl<'a> Page<'a> {
                     .into(),
                     form::note(
                         theme,
-                        tr("Words separated by commas; case doesn't matter. They're looked for in file names and links."),
+                        tr(
+                            "Words separated by commas; case doesn't matter. They're looked for in file names and links.",
+                        ),
                     ),
                 ],
             ),
@@ -3901,27 +3923,48 @@ impl<'a> Page<'a> {
                     .collect();
                 let mut options = vec![
                     form::heading(theme, tr("HOST")),
-                    choices_within(
-                        theme,
-                        &names,
-                        crate::file_hosts::host(prefs),
-                        480.0,
-                        |at| pref(Pref::FileHost(at)),
-                    ),
+                    choices_within(theme, &names, crate::file_hosts::host(prefs), 480.0, |at| {
+                        pref(Pref::FileHost(at))
+                    }),
                 ];
                 if crate::file_hosts::host(prefs) == HOSTS.len() {
                     let fields: [(&str, &str, &'a str, &'a Option<String>); 4] = [
-                        ("UPLOAD ADDRESS", "file-host-url", "https://zipline.example.com/api/upload", &prefs.file_host_url),
-                        ("AUTHORIZATION", "file-host-token", "Your token", &prefs.file_host_token),
-                        ("FILE FIELD", "file-host-field", CUSTOM_FIELD, &prefs.file_host_field),
-                        ("LINK IN THE ANSWER", "file-host-link", CUSTOM_LINK, &prefs.file_host_link),
+                        (
+                            "UPLOAD ADDRESS",
+                            "file-host-url",
+                            "https://zipline.example.com/api/upload",
+                            &prefs.file_host_url,
+                        ),
+                        (
+                            "AUTHORIZATION",
+                            "file-host-token",
+                            "Your token",
+                            &prefs.file_host_token,
+                        ),
+                        (
+                            "FILE FIELD",
+                            "file-host-field",
+                            CUSTOM_FIELD,
+                            &prefs.file_host_field,
+                        ),
+                        (
+                            "LINK IN THE ANSWER",
+                            "file-host-link",
+                            CUSTOM_LINK,
+                            &prefs.file_host_link,
+                        ),
                     ];
                     for (at, (heading, id, placeholder, value)) in fields.into_iter().enumerate() {
                         options.push(form::heading(theme, tr(heading)));
                         options.push(
-                            form::field(theme, id, placeholder, value.as_deref().unwrap_or_default())
-                                .on_input(move |typed| pref(Pref::FileHostCustom(at, typed)))
-                                .into(),
+                            form::field(
+                                theme,
+                                id,
+                                placeholder,
+                                value.as_deref().unwrap_or_default(),
+                            )
+                            .on_input(move |typed| pref(Pref::FileHostCustom(at, typed)))
+                            .into(),
                         );
                     }
                     options.push(form::note(

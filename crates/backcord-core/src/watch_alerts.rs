@@ -31,7 +31,9 @@ static TYPING: RwLock<Vec<String>> = RwLock::new(Vec::new());
 
 /// Sets Voice Alerts: none turns it off.
 pub fn set_voice_alerts(alerts: Option<VoiceAlerts>) {
-    *VOICE.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = alerts;
+    *VOICE
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = alerts;
 }
 
 /// Voice Alerts as set; none while it's off (and in tests, so the others
@@ -57,7 +59,9 @@ pub fn anti_mod() -> bool {
 /// Sets Typing Alerts' names from a list written apart by commas; an
 /// empty one turns it off.
 pub fn set_typing_alerts(names: &str) {
-    *TYPING.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = typing_names(names);
+    *TYPING
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = typing_names(names);
 }
 
 /// Typing Alerts' names, in lower case; empty while it's off.

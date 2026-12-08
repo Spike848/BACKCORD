@@ -231,7 +231,9 @@ fn config() -> Config {
 /// BACKCORD is adding `user` to the group `channel`: Lock Group lets them
 /// stay.
 pub(crate) fn expect_member(channel: &str, user: &str) {
-    let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     state
         .expected
         .push((channel.to_owned(), user.to_owned(), super::now_ms()));
@@ -609,14 +611,18 @@ pub(super) fn note(world: &impl World, event: &Event, data: &Value) {
         return;
     }
     let acts = {
-        let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = STATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         decide(world, &mut state, &config, event, data, super::now_ms())
     };
     drop(config);
     if acts.is_empty() {
         return;
     }
-    let mut queue = QUEUE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut queue = QUEUE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     for act in acts {
         if queue.len() >= QUEUE_MOST {
             tracing::warn!("risky automations: too much to do; dropping the rest");
@@ -812,7 +818,10 @@ mod tests {
     #[test]
     fn scripts_are_told_apart() {
         let chosen = [Script::Cyrillic];
-        assert_eq!(written_in("Привет, как дела?", &chosen), Some(Script::Cyrillic));
+        assert_eq!(
+            written_in("Привет, как дела?", &chosen),
+            Some(Script::Cyrillic)
+        );
         assert_eq!(written_in("hello there, ок", &chosen), None);
         assert_eq!(written_in("hi", &[Script::Arabic]), None);
     }
@@ -827,18 +836,51 @@ mod tests {
         };
         let mut state = State::new();
         let event = &Event::MessageCreate;
-        let acts = on(&config, &mut state, event, &message("u1", None, "Hello!"), 0);
+        let acts = on(
+            &config,
+            &mut state,
+            event,
+            &message("u1", None, "Hello!"),
+            0,
+        );
         assert_eq!(acts.len(), 2, "{acts:?}");
         assert!(matches!(&acts[0], Act::React { emoji, .. } if emoji == "👋"));
         assert!(matches!(&acts[1], Act::Reply { content, .. } if content == "hi there"));
         // Too soon for another answer there; DM Away answers instead.
-        let acts = on(&config, &mut state, event, &message("u1", None, "hello"), 1_000);
+        let acts = on(
+            &config,
+            &mut state,
+            event,
+            &message("u1", None, "hello"),
+            1_000,
+        );
         assert!(matches!(&acts[1], Act::Reply { content, .. } if content == "away"));
-        let acts = on(&config, &mut state, event, &message("u1", None, "hello"), 2_000);
+        let acts = on(
+            &config,
+            &mut state,
+            event,
+            &message("u1", None, "hello"),
+            2_000,
+        );
         assert_eq!(acts.len(), 1, "only the reaction");
         // Own messages get nothing, servers without a mention no answer.
-        assert!(on(&config, &mut state, event, &message(ME, None, "hello"), 99_000).is_empty());
-        let acts = on(&config, &mut state, event, &message("u2", Some("g"), "hello"), 99_000);
+        assert!(
+            on(
+                &config,
+                &mut state,
+                event,
+                &message(ME, None, "hello"),
+                99_000
+            )
+            .is_empty()
+        );
+        let acts = on(
+            &config,
+            &mut state,
+            event,
+            &message("u2", Some("g"), "hello"),
+            99_000,
+        );
         assert_eq!(acts.len(), 1, "only the reaction");
     }
 
@@ -851,7 +893,16 @@ mod tests {
         let mut state = State::new();
         let event = &Event::MessageCreate;
         let text = "Привет, как дела?";
-        assert!(on(&config, &mut state, event, &message("friend", None, text), 0).is_empty());
+        assert!(
+            on(
+                &config,
+                &mut state,
+                event,
+                &message("friend", None, text),
+                0
+            )
+            .is_empty()
+        );
         let acts = on(&config, &mut state, event, &message("u1", None, text), 0);
         assert_eq!(acts, [Act::Block { user: "u1".into() }]);
         assert!(
@@ -889,10 +940,11 @@ mod tests {
         };
         let mut state = State::new();
         let event = &Event::VoiceStateUpdate;
-        let join = |user: &str, channel: Option<&str>| {
-            json!({"guild_id": "g", "user_id": user, "channel_id": channel})
-        };
-        assert_eq!(on(&config, &mut state, event, &join("bad", Some("v1")), 0).len(), 2);
+        let join = |user: &str, channel: Option<&str>| json!({"guild_id": "g", "user_id": user, "channel_id": channel});
+        assert_eq!(
+            on(&config, &mut state, event, &join("bad", Some("v1")), 0).len(),
+            2
+        );
         // Someone else elsewhere is left alone.
         assert!(on(&config, &mut state, event, &join("u1", Some("v2")), 0).is_empty());
         let mut shut = 0;

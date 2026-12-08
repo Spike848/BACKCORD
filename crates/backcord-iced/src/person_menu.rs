@@ -267,7 +267,9 @@ pub(crate) fn copy_links(state: &AppState, user: &str) -> Vec<(MenuChoice, Strin
             .and_then(|profile| profile.activity.clone())
             .or_else(|| friend.and_then(|friend| friend.activity.clone()));
         let status_link = status.as_deref().and_then(first_link);
-        let colors = profile.and_then(|profile| profile.theme).map(profile_colors);
+        let colors = profile
+            .and_then(|profile| profile.theme)
+            .map(profile_colors);
         for (choice, words) in [
             (MenuChoice::CopyName, name),
             (MenuChoice::CopyUsername, username),
@@ -290,7 +292,7 @@ pub(crate) fn first_link(status: &str) -> Option<String> {
         .split_whitespace()
         .find(|word| word.starts_with("https://") || word.starts_with("http://"))
         .map(|word| {
-            word.trim_end_matches(|c: char| matches!(c, ')' | ']' | '>' | ',' | '.' | '!' | '?'))
+            word.trim_end_matches([')', ']', '>', ',', '.', '!', '?'])
                 .to_owned()
         })
         .filter(|link| link.len() > "https://".len())

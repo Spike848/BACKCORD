@@ -1637,8 +1637,7 @@ fn friendship_badge<'a>(ctx: crate::ctx::Ctx<'a>, days: u64, inks: &Inks) -> Ele
 fn mutual_groups<'a>(groups: Vec<(String, String)>, inks: &Inks) -> Element<'a, Message> {
     let ink = inks.ink2;
     let hover = inks.hover;
-    let heading =
-        backcord_iced_kit::i18n::t(format!("Mutual Group DMs \u{2014} {}", groups.len()));
+    let heading = backcord_iced_kit::i18n::t(format!("Mutual Group DMs \u{2014} {}", groups.len()));
     let mut list = column![text(heading).size(12).font(BOLD).color(inks.ink)].spacing(4);
     for (room, name) in groups {
         let name = if name.trim().is_empty() {
@@ -1715,9 +1714,7 @@ pub(super) fn member_since<'a>(
             line = line.push(text(format!("({age})")).size(14).color(ink));
         }
         // Better Joined Date: how many days ago, exactly.
-        if better_dates
-            && let Some(days) = snowflake_ms(&profile.id).and_then(days_since)
-        {
+        if better_dates && let Some(days) = snowflake_ms(&profile.id).and_then(days_since) {
             line = line.push(text(days_ago(days)).size(14).color(ink));
         }
     }

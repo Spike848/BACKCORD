@@ -1092,8 +1092,7 @@ pub fn inks(ctx: crate::ctx::Ctx<'_>, look: &Look, mode: Mode) -> look::Inks {
     };
     // No Profile Themes: others' cards in BACKCORD's colours.
     let theme = look.profile().theme.filter(|_| {
-        look.own
-            || !crate::settings::profile_plugins::Plugin::NoProfileThemes.on(&ctx.layout.prefs)
+        look.own || !crate::settings::profile_plugins::Plugin::NoProfileThemes.on(&ctx.layout.prefs)
     });
     look::Inks::new(ctx.look.theme, theme, plain)
 }

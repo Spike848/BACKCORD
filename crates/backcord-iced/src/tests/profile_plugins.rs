@@ -21,7 +21,9 @@ use crate::{
 #[test]
 fn they_start_off_and_their_switches_keep_them() {
     let (mut app, _folder) = preview();
-    let _ = app.update(Message::Settings(Event::Open(crate::settings::Section::Extras)));
+    let _ = app.update(Message::Settings(Event::Open(
+        crate::settings::Section::Extras,
+    )));
     for plugin in ALL {
         assert!(!plugin.on(&app.layout.prefs), "{plugin:?} starts off");
     }
@@ -34,16 +36,20 @@ fn they_start_off_and_their_switches_keep_them() {
         Plugin::MutualGroupDms,
         Plugin::BetterRoleDot,
     ] {
-        let _ = app.update(Message::Settings(Event::Pref(Pref::ProfilePlugins(Setting(
-            plugin, true,
-        )))));
+        let _ = app.update(Message::Settings(Event::Pref(Pref::ProfilePlugins(
+            Setting(plugin, true),
+        ))));
         assert!(plugin.on(&app.layout.prefs), "{plugin:?} on");
-        let _ = app.update(Message::Settings(Event::Pref(Pref::ProfilePlugins(Setting(
-            plugin, false,
-        )))));
+        let _ = app.update(Message::Settings(Event::Pref(Pref::ProfilePlugins(
+            Setting(plugin, false),
+        ))));
         assert!(!plugin.on(&app.layout.prefs), "{plugin:?} off again");
     }
-    for name in ["Always Expand Roles", "Relationship Indicators", "Last Online"] {
+    for name in [
+        "Always Expand Roles",
+        "Relationship Indicators",
+        "Last Online",
+    ] {
         let _ = app.update(Message::Settings(Event::PluginSearch(name.into())));
         assert!(super::shows(&app, name), "{name}'s card on Plugins");
     }
@@ -125,6 +131,9 @@ fn last_online_and_joined_days_are_worded() {
     assert_eq!(last_online_words(1000, 1000), "Last online just now");
     assert_eq!(last_online_words(0, 5 * minute), "Last online 5 min ago");
     assert_eq!(last_online_words(0, 3 * 60 * minute), "Last online 3 h ago");
-    assert_eq!(last_online_words(0, 49 * 60 * minute), "Last online 2 d ago");
+    assert_eq!(
+        last_online_words(0, 49 * 60 * minute),
+        "Last online 2 d ago"
+    );
     assert_eq!(crate::profile::body::days_ago(1234), "\u{b7} 1234 days ago");
 }

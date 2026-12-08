@@ -165,9 +165,9 @@ pub fn staged(app: &App) -> Stage<'_> {
         stage = stage.video_on(&voice.video_on_people);
     }
     stage.hiding(
-            !voice.show_self_video.unwrap_or(true),
-            !voice.show_non_video.unwrap_or(true),
-        )
+        !voice.show_self_video.unwrap_or(true),
+        !voice.show_non_video.unwrap_or(true),
+    )
 }
 
 /// What the corner picture shows while the call is off screen.

@@ -197,7 +197,8 @@ impl Application {
                 VoiceChange::Joined | VoiceChange::Left | VoiceChange::Moved(_)
             );
             if moves
-                && alerts.is_some_and(|alerts| alerts.wants(&entry.user, relation == Relation::Friend))
+                && alerts
+                    .is_some_and(|alerts| alerts.wants(&entry.user, relation == Relation::Friend))
             {
                 effects.push(notice(
                     "Voice Alerts".to_owned(),
@@ -214,7 +215,10 @@ impl Application {
             {
                 effects.push(notice(
                     "Anti Mod".to_owned(),
-                    format!("{} joined {} and can moderate it.", entry.name, entry.channel),
+                    format!(
+                        "{} joined {} and can moderate it.",
+                        entry.name, entry.channel
+                    ),
                     &entry.room,
                     true,
                 ));

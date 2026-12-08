@@ -403,9 +403,7 @@ pub fn message_content<'a>(
             .padding(Padding::ZERO.top(4).bottom(3)),
         );
     }
-    if !media_hidden
-        && let Some(stickers) = crate::message::attachments::stickers(ctx, message)
-    {
+    if !media_hidden && let Some(stickers) = crate::message::attachments::stickers(ctx, message) {
         content = content.push(container(stickers).padding(Padding::ZERO.top(4)));
     }
     for (at, (index, attachment)) in files(message, Placement::Message)

@@ -110,11 +110,18 @@ mod tests {
     fn a_note_and_a_flag_are_kept_apart_and_taken_away() {
         NOTES.set("4242", "  met at the LAN party, likes trains ");
         FLAGS.set("4242", "Trusted");
-        assert_eq!(NOTES.of("4242").as_deref(), Some("met at the LAN party, likes trains"));
+        assert_eq!(
+            NOTES.of("4242").as_deref(),
+            Some("met at the LAN party, likes trains")
+        );
         assert_eq!(FLAGS.of("4242").as_deref(), Some("Trusted"));
         let long = "x".repeat(5000);
         NOTES.set("4242", &long);
-        assert_eq!(NOTES.of("4242").map(|note| note.len()), Some(5000), "no limit");
+        assert_eq!(
+            NOTES.of("4242").map(|note| note.len()),
+            Some(5000),
+            "no limit"
+        );
         NOTES.set("4242", "");
         assert_eq!(NOTES.of("4242"), None);
         assert_eq!(FLAGS.of("4242").as_deref(), Some("Trusted"));

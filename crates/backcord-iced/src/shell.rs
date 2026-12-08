@@ -857,10 +857,9 @@ impl App {
         tray.show(desktop::TrayShown {
             // Enable Unread Message Badge off takes the tray's dot away too.
             unread: self.layout.prefs.unread_badge.unwrap_or(true)
-                && state
-                    .rooms
-                    .iter()
-                    .any(|room| room.mentions > 0 || (room.direct && !room.muted && room.unread > 0)),
+                && state.rooms.iter().any(|room| {
+                    room.mentions > 0 || (room.direct && !room.muted && room.unread > 0)
+                }),
             call: state.voice.active(),
             muted: self.account.shown_muted(join),
             deafened: self.account.shown_deafened(join),

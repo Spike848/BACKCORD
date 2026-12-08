@@ -180,7 +180,9 @@ pub fn ship(text: &str) -> Option<String> {
         71..=90 => "A great match! 💖",
         _ => "Soulmates! 💘",
     };
-    Some(format!("💘 **{one}** + **{two}** = **{percent}%**\n`{bar}` {verdict}"))
+    Some(format!(
+        "💘 **{one}** + **{two}** = **{percent}%**\n`{bar}` {verdict}"
+    ))
 }
 
 /// The two's match, 0 to 100, whichever is named first.
@@ -199,8 +201,18 @@ pub fn ship_percent(one: &str, two: &str) -> u8 {
 /// A random vaporwave mood, in full-width letters.
 pub fn vibe(seed: u64) -> String {
     const MOODS: [&str; 12] = [
-        "aesthetic", "chill", "nostalgic", "dreamy", "sunset drive", "neon nights",
-        "lo-fi", "cosmic", "mall soft", "retro", "midnight", "pastel",
+        "aesthetic",
+        "chill",
+        "nostalgic",
+        "dreamy",
+        "sunset drive",
+        "neon nights",
+        "lo-fi",
+        "cosmic",
+        "mall soft",
+        "retro",
+        "midnight",
+        "pastel",
     ];
     const SCENES: [&str; 8] = ["🌴", "🌅", "🗿", "🌊", "💾", "📼", "🌸", "🌌"];
     let mood = MOODS[pick(seed, 3, MOODS.len())];
@@ -250,9 +262,15 @@ mod tests {
 
     #[test]
     fn each_command_rewrites() {
-        assert_eq!(asked("/clap this is fine", 0).unwrap(), "this 👏 is 👏 fine");
+        assert_eq!(
+            asked("/clap this is fine", 0).unwrap(),
+            "this 👏 is 👏 fine"
+        );
         assert_eq!(asked("/reverse abc", 0).unwrap(), "cba");
-        assert_eq!(asked("/native Hello, World! It's OK.", 0).unwrap(), "hello world it's ok");
+        assert_eq!(
+            asked("/native Hello, World! It's OK.", 0).unwrap(),
+            "hello world it's ok"
+        );
         assert_eq!(asked("/ington hi", 0).unwrap(), "hiington");
         assert!(asked("/uwu really", 0).unwrap().starts_with("weawwy "));
         assert!(asked("/nya no", 0).unwrap().starts_with("nyo "));

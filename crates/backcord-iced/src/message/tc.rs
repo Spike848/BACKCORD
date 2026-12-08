@@ -305,7 +305,7 @@ fn magnet_card<'a>(ctx: crate::ctx::Ctx<'a>, magnet: Magnet) -> Element<'a, Mess
                         "Copy",
                         format!("{}{}", crate::links::COPY_LINK, magnet.link)
                     ),
-                    link_button("Open", magnet.link.clone()),
+                    link_button("Open", magnet.link),
                 ]
                 .spacing(12),
             ]

@@ -654,7 +654,10 @@ pub fn sidebar(
                 let this = (room.category_id.as_deref(), room.category.as_str());
                 (category.replace(this) != Some(this) && !room.category.is_empty()).then(|| {
                     let by = room.category_id.as_deref().unwrap_or(&room.category);
-                    (extras.shown_name(category_name(&room.category)), by.to_owned())
+                    (
+                        extras.shown_name(category_name(&room.category)),
+                        by.to_owned(),
+                    )
                 })
             } else if room.voice && !listed_voice {
                 listed_voice = true;

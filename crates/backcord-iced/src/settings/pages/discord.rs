@@ -25,12 +25,15 @@ pub fn blocked_pictures(app: &crate::app::App) -> Vec<String> {
     else {
         return Vec::new();
     };
-    blocked_matching(&app.client.state().discord_blocked, &settings.blocked_search)
-        .into_iter()
-        .take(settings.blocked_shown)
-        .filter_map(|person| person.avatar.clone())
-        .filter(|avatar| !avatar.is_empty())
-        .collect()
+    blocked_matching(
+        &app.client.state().discord_blocked,
+        &settings.blocked_search,
+    )
+    .into_iter()
+    .take(settings.blocked_shown)
+    .filter_map(|person| person.avatar.clone())
+    .filter(|avatar| !avatar.is_empty())
+    .collect()
 }
 
 /// The blocked accounts' search field's id.

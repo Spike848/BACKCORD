@@ -100,7 +100,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.file_host_uploading = Some(name.clone());
             say(
                 app,
-                t(format!("Uploading {name} to {}…", host_name(&app.layout.prefs))),
+                t(format!(
+                    "Uploading {name} to {}…",
+                    host_name(&app.layout.prefs)
+                )),
             );
             Task::batch([
                 app.sync(),

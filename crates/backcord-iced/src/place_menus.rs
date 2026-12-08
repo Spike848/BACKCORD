@@ -530,7 +530,11 @@ fn place_menu(
         .collect();
     // Voice Chat Utilities: everyone in a voice channel at once.
     if voice && !header {
-        rows.extend(crate::mod_tools::voice_rows(&app.layout.prefs, &app.client.app, id));
+        rows.extend(crate::mod_tools::voice_rows(
+            &app.layout.prefs,
+            &app.client.app,
+            id,
+        ));
     }
     if rows.is_empty() {
         return Task::none();
@@ -641,7 +645,10 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         MenuChoice::CloseAllFolders => return crate::rail::close_all_folders(app),
         MenuChoice::ServerInfo => return open_server_info(app, place, Point::ORIGIN),
         MenuChoice::CopyServer => {
-            return crate::settings::run_risky_job(app, crate::settings::RiskyJob::CopyServer(place));
+            return crate::settings::run_risky_job(
+                app,
+                crate::settings::RiskyJob::CopyServer(place),
+            );
         }
         MenuChoice::Gallery => {
             let state = app.client.state();
@@ -1386,9 +1393,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         | C::ChannelNotifications
         | C::UnmuteServer
         | C::ServerNotifications
-        | C::UnmuteAllServers => {
-            Icon::Bell
-        }
+        | C::UnmuteAllServers => Icon::Bell,
         C::CopyLink => Icon::Copy,
         C::CopyId => Icon::Id,
         C::ViewAvatar | C::ViewIcon | C::ViewBanner => Icon::Image,

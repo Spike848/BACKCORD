@@ -276,7 +276,10 @@ mod tests {
             link_in(zipline3, "files.0.url").as_deref(),
             Some("https://z.example/u/b.png")
         );
-        assert_eq!(link_in(" https://x.example/c\n", "").as_deref(), Some("https://x.example/c"));
+        assert_eq!(
+            link_in(" https://x.example/c\n", "").as_deref(),
+            Some("https://x.example/c")
+        );
         assert_eq!(link_in(r#"{"url":"javascript:x"}"#, "url"), None);
         assert_eq!(link_in("not json", "url"), None);
         let body = String::from_utf8(form_with("b", &[], "file", "a.png", b"D")).unwrap();

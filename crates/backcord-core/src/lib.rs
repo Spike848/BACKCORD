@@ -40,8 +40,6 @@ mod declick;
 #[cfg(feature = "discord")]
 pub mod decode;
 pub mod dice;
-pub mod fun_sounds;
-pub mod fun_text;
 pub mod discord;
 #[cfg(feature = "discord")]
 pub mod discord_audio;
@@ -62,9 +60,10 @@ pub mod encode;
 #[cfg(feature = "matrix")]
 pub mod experiment;
 pub mod extras;
-pub mod tweaks;
 pub mod fake_nitro;
 pub mod frames;
+pub mod fun_sounds;
+pub mod fun_text;
 pub mod keybinds;
 pub mod layout_file;
 pub mod links;
@@ -93,6 +92,7 @@ pub mod opsec;
 pub mod picture;
 pub mod picture_scale;
 pub mod security;
+pub mod tweaks;
 pub mod video_download;
 /// Where each person is online; see `backcord_discord::platforms`.
 #[cfg(feature = "discord")]
@@ -101,8 +101,6 @@ pub use backcord_discord::platforms;
 pub mod activity_host;
 #[cfg(feature = "discord")]
 pub mod friend_link;
-#[cfg(feature = "discord")]
-pub mod risky_tools;
 pub mod local_media;
 pub mod narrator;
 pub mod perf;
@@ -119,6 +117,8 @@ pub mod recorder;
 pub mod relationship_alerts;
 #[cfg(feature = "discord")]
 pub mod ring;
+#[cfg(feature = "discord")]
+pub mod risky_tools;
 pub mod room;
 pub mod runtime;
 pub mod search_words;

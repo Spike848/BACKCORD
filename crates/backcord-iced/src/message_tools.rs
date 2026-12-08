@@ -26,10 +26,11 @@ pub fn export(state: &AppState, item: &str) -> Result<PathBuf, String> {
 
 /// A message as Export Message writes it.
 pub fn exported(message: &ChatMessage, link: Option<String>) -> String {
+    use std::fmt::Write as _;
     let mut out = String::new();
-    out.push_str(&format!("Author: {}", message.author));
+    write!(out, "Author: {}", message.author).ok();
     if let Some(user) = backcord_core::discord::sender_user(&message.sender) {
-        out.push_str(&format!(" ({user})"));
+        write!(out, " ({user})").ok();
     }
     out.push('\n');
     let sent = if message.timestamp == 0 {
@@ -42,15 +43,15 @@ pub fn exported(message: &ChatMessage, link: Option<String>) -> String {
             true,
         )
     };
-    out.push_str(&format!("Sent: {sent}\n"));
+    writeln!(out, "Sent: {sent}").ok();
     if let Some(link) = link {
-        out.push_str(&format!("Link: {link}\n"));
+        writeln!(out, "Link: {link}").ok();
     }
     if message.edited {
         out.push_str("Edited: yes\n");
     }
     if let Some(reply) = &message.reply {
-        out.push_str(&format!("Reply to: {} — {}\n", reply.author, reply.body));
+        writeln!(out, "Reply to: {} — {}", reply.author, reply.body).ok();
     }
     out.push('\n');
     out.push_str(&message.body);
@@ -59,19 +60,15 @@ pub fn exported(message: &ChatMessage, link: Option<String>) -> String {
         out.push_str("\nAttachments:\n");
         for attachment in &message.attachments {
             match &attachment.url {
-                Some(url) => out.push_str(&format!("- {} {url}\n", attachment.name)),
-                None => out.push_str(&format!("- {}\n", attachment.name)),
-            }
+                Some(url) => writeln!(out, "- {} {url}", attachment.name).ok(),
+                None => writeln!(out, "- {}", attachment.name).ok(),
+            };
         }
     }
     if !message.reactions.is_empty() {
         out.push_str("\nReactions:");
         for reaction in &message.reactions {
-            out.push_str(&format!(
-                " {} {}",
-                reaction.key,
-                reaction.count + reaction.burst
-            ));
+            write!(out, " {} {}", reaction.key, reaction.count + reaction.burst).ok();
         }
         out.push('\n');
     }

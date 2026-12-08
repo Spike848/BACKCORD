@@ -127,9 +127,7 @@ pub fn of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
                 ("n", true, true, true) => Some(Shortcut::CreateThread),
                 ("t", true, false, true) => Some(Shortcut::CreateGroup),
                 ("n", true, false, true) => Some(Shortcut::CreateServer),
-                ("t", true, true, back)
-                    if backcord_core::tweaks::Tweak::ThemeSwitcher.on() =>
-                {
+                ("t", true, true, back) if backcord_core::tweaks::Tweak::ThemeSwitcher.on() => {
                     Some(Shortcut::NextTheme(back))
                 }
                 ("t", false, true, false) if backcord_core::quick_tools::convert_times() => {

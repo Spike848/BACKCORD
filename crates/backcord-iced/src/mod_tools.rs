@@ -81,7 +81,12 @@ pub fn voice_rows(prefs: &Prefs, core: &Application, room: &str) -> Vec<MenuRow>
     }
     let here = core.state.voice.room.as_deref();
     if core.may(room, Permission::MoveMembers) && here.is_some_and(|here| here != room) {
-        add(VoiceAll::MoveHere, "Move All to My Channel", Icon::Volume, false);
+        add(
+            VoiceAll::MoveHere,
+            "Move All to My Channel",
+            Icon::Volume,
+            false,
+        );
     }
     rows
 }
@@ -121,7 +126,11 @@ pub const PREFIX: &str = "!";
 /// Punishment Commands' commands about `user` (a Discord id): their label,
 /// and what goes in the composer.
 pub fn bot_commands(prefix: &str, user: &str) -> Vec<(&'static str, String)> {
-    let prefix = if prefix.trim().is_empty() { PREFIX } else { prefix.trim() };
+    let prefix = if prefix.trim().is_empty() {
+        PREFIX
+    } else {
+        prefix.trim()
+    };
     [
         ("Warn", "warn"),
         ("Mute", "mute"),
@@ -246,7 +255,9 @@ pub fn scan(app: &mut App) {
                 backcord_core::application::Staff::Admin => "an administrator",
                 backcord_core::application::Staff::Moderator => "a moderator",
             };
-            told.push(format!("Staff Scanner: {name} ({what}) joined your voice channel."));
+            told.push(format!(
+                "Staff Scanner: {name} ({what}) joined your voice channel."
+            ));
         }
     }
     if told.is_empty() {
@@ -258,7 +269,9 @@ pub fn scan(app: &mut App) {
     if crate::call::audible(app, backcord_core::sounds::Sound::Message) {
         backcord_core::sounds::play_made(
             backcord_core::fun_sounds::chime(),
-            app.layout.voice.sound_gain(backcord_core::sounds::Sound::Message),
+            app.layout
+                .voice
+                .sound_gain(backcord_core::sounds::Sound::Message),
             app.client.state().voice.speaker.as_deref(),
         );
     }
@@ -278,8 +291,10 @@ mod tests {
 
     #[test]
     fn ban_reasons_only_while_on() {
-        let mut prefs = Prefs::default();
-        prefs.ban_reasons = Some("Spam; ; Raid ;Alt account".into());
+        let mut prefs = Prefs {
+            ban_reasons: Some("Spam; ; Raid ;Alt account".into()),
+            ..Prefs::default()
+        };
         assert!(ban_reasons(&prefs).is_empty());
         prefs.better_ban_reasons = Some(true);
         assert_eq!(ban_reasons(&prefs), ["Spam", "Raid", "Alt account"]);
@@ -288,8 +303,10 @@ mod tests {
     #[test]
     fn nothing_for_a_channel_nobody_is_in() {
         let core = Application::default();
-        let mut prefs = Prefs::default();
-        prefs.voice_chat_utilities = Some(true);
+        let prefs = Prefs {
+            voice_chat_utilities: Some(true),
+            ..Prefs::default()
+        };
         assert!(voice_rows(&prefs, &core, "discord:1:2").is_empty());
         assert!(voice_changes(&core, VoiceAll::Mute, "discord:1:2").is_empty());
     }

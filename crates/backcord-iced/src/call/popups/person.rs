@@ -371,7 +371,11 @@ pub fn show_video(app: &mut App, person: &str, shown: bool) {
         voice.video_off_people.insert(person.to_owned());
         voice.video_on_people.remove(person);
     }
-    crate::layout::store(app.client.root(), "video_off_people", &voice.video_off_people);
+    crate::layout::store(
+        app.client.root(),
+        "video_off_people",
+        &voice.video_off_people,
+    );
     crate::layout::store(app.client.root(), "video_on_people", &voice.video_on_people);
     crate::call::stage::place_videos(app);
 }

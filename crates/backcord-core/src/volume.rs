@@ -572,7 +572,9 @@ mod tests {
         let mut frame = vec![1000i16, 3000, -2000, 0];
         fold_mono(&mut frame);
         assert_eq!(frame, vec![2000, 2000, -1000, -1000]);
-        let mono: Vec<i16> = (0..1920).map(|at| if at % 4 < 2 { 8000 } else { -8000 }).collect();
+        let mono: Vec<i16> = (0..1920)
+            .map(|at| if at % 4 < 2 { 8000 } else { -8000 })
+            .collect();
         assert_eq!(stereo_spread(&mono), 0.0, "the same in both ears");
         let panned: Vec<i16> = (0..1920)
             .map(|at| if at % 2 == 0 { 8000 } else { 0 })

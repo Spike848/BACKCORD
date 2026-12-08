@@ -9,11 +9,6 @@
 
 use backcord_core::application::{INVITE_AGES, INVITE_USES};
 use backcord_iced_kit::i18n::tr;
-//! Testcord's small plugins (`backcord_core::tweaks`): their cards in
-//! Plugins, their settings' dialogs, and what the window keeps of them.
-
-use backcord_core::tweaks::{CHAT_BUTTONS, SEARCH_ENGINES, Tweak, chat_buttons_with};
-use backcord_iced_kit::i18n::{t, tr};
 use iced::Element;
 
 use super::extras::{Card, Extra, PluginGroup};
@@ -127,20 +122,48 @@ impl Tweak {
 
     fn about(self) -> &'static str {
         match self {
-            Self::ChannelBadges => "Marks each channel in the channel list with a small badge of its kind: NEWS, FORUM, MEDIA, VOICE, STAGE, RULES, THREAD, and NSFW or PRIVATE where it is.",
-            Self::CleanChannelNames => "Channel and category names in the channel list show without their emoji, symbols and decorations, such as ┃・🎮︱gaming becoming gaming. Only here: Discord's names don't change.",
-            Self::CleanerChannelGroups => "A folded category hides all of its channels, also those with unread messages or people in voice; only the channel open and your voice channel stay.",
-            Self::NoRoleHeaders => "The member list shows its members without the headings of their roles and of online and offline.",
-            Self::MemberCount => "The member list's count line also says how many people are in the server's voice channels.",
-            Self::NoPendingCount => "Takes the count of friend requests waiting off Requests in the DM list.",
-            Self::NoDmWhileStreaming => "While you share your screen, messages in DMs and groups don't notify or play a sound; they wait unread.",
-            Self::XsOverlay => "Sends your notifications to XSOverlay too, so they show in VR. XSOverlay has to be running on this PC.",
-            Self::VoiceAlerts => "Notifies you when your friends, or the people you list, join, leave or move between voice channels in your servers.",
-            Self::AntiMod => "Notifies you, with the mention sound, when someone who can moderate the server joins the voice channel you're in.",
-            Self::TypingAlerts => "Notifies you when one of the people you list starts typing in a channel or DM you can see, even the one open.",
-            Self::InviteDefaults => "A new invite link lasts as long and works as many times as you choose here, in place of Discord's 7 days with no limit. You can still change each link in its dialog.",
-            Self::CompactCompose => "The composer shows only its + and the field until you click in it or start writing; then its buttons come back.",
-            Self::AutoTheme => "Switches between a day theme and a night theme of your choice at the times you choose.",
+            Self::ChannelBadges => {
+                "Marks each channel in the channel list with a small badge of its kind: NEWS, FORUM, MEDIA, VOICE, STAGE, RULES, THREAD, and NSFW or PRIVATE where it is."
+            }
+            Self::CleanChannelNames => {
+                "Channel and category names in the channel list show without their emoji, symbols and decorations, such as ┃・🎮︱gaming becoming gaming. Only here: Discord's names don't change."
+            }
+            Self::CleanerChannelGroups => {
+                "A folded category hides all of its channels, also those with unread messages or people in voice; only the channel open and your voice channel stay."
+            }
+            Self::NoRoleHeaders => {
+                "The member list shows its members without the headings of their roles and of online and offline."
+            }
+            Self::MemberCount => {
+                "The member list's count line also says how many people are in the server's voice channels."
+            }
+            Self::NoPendingCount => {
+                "Takes the count of friend requests waiting off Requests in the DM list."
+            }
+            Self::NoDmWhileStreaming => {
+                "While you share your screen, messages in DMs and groups don't notify or play a sound; they wait unread."
+            }
+            Self::XsOverlay => {
+                "Sends your notifications to XSOverlay too, so they show in VR. XSOverlay has to be running on this PC."
+            }
+            Self::VoiceAlerts => {
+                "Notifies you when your friends, or the people you list, join, leave or move between voice channels in your servers."
+            }
+            Self::AntiMod => {
+                "Notifies you, with the mention sound, when someone who can moderate the server joins the voice channel you're in."
+            }
+            Self::TypingAlerts => {
+                "Notifies you when one of the people you list starts typing in a channel or DM you can see, even the one open."
+            }
+            Self::InviteDefaults => {
+                "A new invite link lasts as long and works as many times as you choose here, in place of Discord's 7 days with no limit. You can still change each link in its dialog."
+            }
+            Self::CompactCompose => {
+                "The composer shows only its + and the field until you click in it or start writing; then its buttons come back."
+            }
+            Self::AutoTheme => {
+                "Switches between a day theme and a night theme of your choice at the times you choose."
+            }
         }
     }
 
@@ -214,7 +237,9 @@ pub fn auto_theme(prefs: &Prefs, now: u16) -> Option<&str> {
 
 /// Invite Defaults' choices, as the invite dialog words them, in the
 /// order of [`INVITE_AGES`] and [`INVITE_USES`].
-const INVITE_AGE_WORDS: [&str; 7] = ["30 min", "1 hr", "6 hr", "12 hr", "1 day", "7 days", "Never"];
+const INVITE_AGE_WORDS: [&str; 7] = [
+    "30 min", "1 hr", "6 hr", "12 hr", "1 day", "7 days", "Never",
+];
 const INVITE_USE_WORDS: [&str; 7] = ["No limit", "1", "5", "10", "25", "50", "100"];
 /// Discord's own: 7 days, no limit.
 const INVITE_AGE: usize = 5;
@@ -318,92 +343,18 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
 
 impl<'a> Page<'a> {
     /// The tweaks' cards, as Plugins lists them.
-}
-/// Whether `tweak` is on in `prefs`.
-pub fn on(prefs: &Prefs, tweak: Tweak) -> bool {
-    prefs.tweaks.get(tweak.key()).copied().unwrap_or(false)
-}
-
-/// `tweak`'s text in `prefs`.
-pub fn text(prefs: &Prefs, tweak: Tweak) -> &str {
-    prefs
-        .tweak_texts
-        .get(tweak.key())
-        .map_or("", String::as_str)
-}
-
-/// Tells the core what `prefs` keep, as the window starts.
-pub fn apply_tweaks(prefs: &Prefs) {
-    for tweak in Tweak::ALL {
-        tweak.set_text(text(prefs, tweak));
-        tweak.set(on(prefs, tweak));
-    }
-}
-
-/// The section of Plugins each goes in.
-pub fn group(tweak: Tweak) -> PluginGroup {
-    match tweak {
-        Tweak::HideChatButtons => PluginGroup::Writing,
-        Tweak::CustomTimestamps
-        | Tweak::IrcColors
-        | Tweak::ViewRaw
-        | Tweak::DecodeBase64
-        | Tweak::UnitConverter
-        | Tweak::SearchSelection => PluginGroup::Reading,
-        Tweak::HomeTyping | Tweak::OnlineCount => PluginGroup::People,
-        Tweak::PlainFolderIcon | Tweak::IconExport => PluginGroup::Servers,
-        Tweak::CustomIdle => PluginGroup::Activity,
-        Tweak::NoNitroUpsell => PluginGroup::Profile,
-        Tweak::LoadingQuotes
-        | Tweak::MacButtons
-        | Tweak::PluginsButton
-        | Tweak::ThemeSwitcher
-        | Tweak::WindowTitle
-        | Tweak::NoRpc => PluginGroup::Tools,
-    }
-}
-
-/// Whether its card has a gear: those with something to choose.
-fn has_settings(tweak: Tweak) -> bool {
-    matches!(
-        tweak,
-        Tweak::CustomTimestamps
-            | Tweak::HideChatButtons
-            | Tweak::LoadingQuotes
-            | Tweak::WindowTitle
-            | Tweak::SearchSelection
-            | Tweak::CustomIdle
-    )
-}
-
-/// A text field's id, one each.
-fn field_id(tweak: Tweak) -> &'static str {
-    match tweak {
-        Tweak::CustomTimestamps => "tweak-custom-timestamps",
-        Tweak::LoadingQuotes => "tweak-loading-quotes",
-        Tweak::WindowTitle => "tweak-window-title",
-        Tweak::CustomIdle => "tweak-custom-idle",
-        _ => "tweak-text",
-    }
-}
-
-impl<'a> Page<'a> {
-    /// Their cards, as Plugins lists them.
     pub(super) fn tweak_cards(self) -> Vec<Option<Card<'a>>> {
         let prefs = &self.cx.layout.prefs;
         Tweak::ALL
             .into_iter()
             .map(|tweak| {
                 let on = tweak.on(prefs);
-                let on = on(prefs, tweak);
                 self.plugin(
                     tr(tweak.name()),
                     tr(tweak.about()),
                     on,
                     Pref::Tweak(Setting::On(tweak, !on)),
                     tweak.extra(),
-                    Pref::Tweak(tweak, !on),
-                    has_settings(tweak).then_some(Extra::Tweak(tweak)),
                 )
             })
             .collect()
@@ -411,7 +362,6 @@ impl<'a> Page<'a> {
 
     /// A tweak's settings, as its dialog shows them: its name, what it
     /// does, and its options.
-    /// One's dialog: its name, what it does, and its options.
     pub(super) fn tweak_extra(
         self,
         tweak: Tweak,
@@ -441,7 +391,9 @@ impl<'a> Page<'a> {
                     .into(),
                     form::note(
                         theme,
-                        tr("Copy ID is in a person's menu with Developer Mode on. Nothing notifies in Do Not Disturb."),
+                        tr(
+                            "Copy ID is in a person's menu with Developer Mode on. Nothing notifies in Do Not Disturb.",
+                        ),
                     ),
                 ]
             }
@@ -482,7 +434,9 @@ impl<'a> Page<'a> {
                 let mut options = vec![
                     form::note(
                         theme,
-                        tr("Choose a theme in Appearance, then keep it here as the day's or the night's."),
+                        tr(
+                            "Choose a theme in Appearance, then keep it here as the day's or the night's.",
+                        ),
                     ),
                     form::heading(theme, tr("DAY THEME")),
                     form::note(theme, shown(&prefs.day_theme)),
@@ -523,100 +477,11 @@ impl<'a> Page<'a> {
                 .into(),
                 form::note(
                     theme,
-                    tr("Names as the chat shows them, separated by commas; case doesn't matter. Discord tells who types only where you can see the channel."),
-                ),
-            ],
-        }
-        let look = self.cx.look;
-        let prefs = &self.cx.layout.prefs;
-        let written = text(prefs, tweak);
-        let field = |placeholder: &'static str| -> Element<'a, Message> {
-            form::field(theme, field_id(tweak), placeholder, written)
-                .on_input(move |typed| pref(Pref::TweakText(tweak, typed)))
-                .into()
-        };
-        let options: Vec<Element<'a, Message>> = match tweak {
-            Tweak::CustomTimestamps => {
-                let shown = if written.trim().is_empty() {
-                    tr("Write a format to see it here.").to_owned()
-                } else if backcord_core::tweaks::format_ok(written) {
-                    t(format!(
-                        "Now: {}",
-                        chrono::Local::now().format(written)
-                    ))
-                } else {
-                    tr("BACKCORD can't read this format: the usual times show.").to_owned()
-                };
-                vec![
-                    form::heading(theme, tr("FORMAT")),
-                    field("%H:%M:%S"),
-                    form::note(theme, shown),
-                    form::note(
-                        theme,
-                        tr("%H hours, %M minutes, %S seconds, %d day, %m month, %Y year, %a weekday, %b month's name, %p AM or PM, %I hours on a 12-hour clock."),
+                    tr(
+                        "Names as the chat shows them, separated by commas; case doesn't matter. Discord tells who types only where you can see the channel.",
                     ),
-                ]
-            }
-            Tweak::LoadingQuotes => vec![
-                form::heading(theme, tr("LINES")),
-                field("Loading the good stuff… | Hold on…"),
-                form::note(
-                    theme,
-                    tr("Separate the lines with |: one is chosen at random at each start. None written, Discord's tips show."),
                 ),
             ],
-            Tweak::WindowTitle => vec![
-                form::heading(theme, tr("TITLE")),
-                field("BACKCORD"),
-                form::note(
-                    theme,
-                    tr("The mentions waiting still show before it, as (3)."),
-                ),
-            ],
-            Tweak::CustomIdle => vec![
-                form::heading(theme, tr("MINUTES")),
-                field("10"),
-                form::note(
-                    theme,
-                    tr("From 1 to 1440. To never show as idle, turn off Show me as idle when I'm away in Settings → Account Status."),
-                ),
-            ],
-            Tweak::HideChatButtons => {
-                let mut rows = vec![
-                    form::heading(theme, tr("BUTTONS TO HIDE")),
-                    form::note(theme, tr("None chosen, all of them go.")),
-                ];
-                let chosen: Vec<&str> = written.split(',').map(str::trim).collect();
-                for (word, label) in CHAT_BUTTONS {
-                    let hidden = chosen.contains(&word);
-                    let next = chat_buttons_with(written, word, !hidden);
-                    rows.push(
-                        switch(
-                            tr(label),
-                            hidden,
-                            Some(pref(Pref::TweakText(tweak, next))),
-                        )
-                        .view(look),
-                    );
-                }
-                rows
-            }
-            Tweak::SearchSelection => {
-                let chosen = written.trim().parse::<usize>().unwrap_or(0);
-                let mut rows = vec![form::heading(theme, tr("SEARCH ENGINE"))];
-                for (at, (name, _)) in SEARCH_ENGINES.iter().enumerate() {
-                    rows.push(
-                        switch(
-                            *name,
-                            at == chosen,
-                            (at != chosen).then(|| pref(Pref::TweakText(tweak, at.to_string()))),
-                        )
-                        .view(look),
-                    );
-                }
-                rows
-            }
-            _ => Vec::new(),
         };
         (tr(tweak.name()), tr(tweak.about()), options)
     }
@@ -690,9 +555,11 @@ mod tests {
 
     #[test]
     fn invite_defaults_hold_only_while_on() {
-        let mut prefs = Prefs::default();
-        prefs.invite_default_age = Some(4);
-        prefs.invite_default_uses = Some(1);
+        let mut prefs = Prefs {
+            invite_default_age: Some(4),
+            invite_default_uses: Some(1),
+            ..Prefs::default()
+        };
         assert_eq!(invite_defaults(&prefs), None);
         prefs.invite_defaults = Some(true);
         assert_eq!(invite_defaults(&prefs), Some((86_400, 1)));

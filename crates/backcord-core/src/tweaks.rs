@@ -108,30 +108,71 @@ impl Tweak {
     /// Its card's line, in English for `i18n::tr`.
     pub fn about(self) -> &'static str {
         match self {
-            Tweak::CustomTimestamps => "Message times in a format of your own (strftime, as %H:%M:%S or %d/%m %H:%M), on every day.",
-            Tweak::HideChatButtons => "Hides the chat bar's buttons you choose: formatting, GIFs and stickers, emoji, voice message.",
-            Tweak::IrcColors => "Names without a role colour get a colour of their own, the same for each person everywhere, as IRC clients do.",
-            Tweak::LoadingQuotes => "The start-up screen shows your own lines in place of Discord's tips.",
-            Tweak::MacButtons => "The window's minimize, maximize and close become macOS's yellow, green and red dots (with BACKCORD's own title bar).",
-            Tweak::PlainFolderIcon => "Closed server folders show a plain folder in their colour, not their servers' tiny icons.",
-            Tweak::PluginsButton => "Adds Plugins to your account's menu (a click on your avatar at the bottom left): it opens this page.",
-            Tweak::ThemeSwitcher => "Ctrl+Alt+T moves to the next theme, built in or your own; Ctrl+Alt+Shift+T to the one before.",
-            Tweak::WindowTitle => "The window's title says what you write here in place of BACKCORD.",
-            Tweak::HomeTyping => "The Direct Messages button at the top of the server list shows ••• while someone types to you in a DM.",
-            Tweak::OnlineCount => "Under the Direct Messages button, how many of your friends are online.",
-            Tweak::NoNitroUpsell => "Hides Nitro's adverts: Get Nitro and Upgrade buttons, and the Super Reaction prompt in the emoji picker.",
-            Tweak::ViewRaw => "Adds View Raw to a message's menu: its text as written, with the markdown, and its ids, to read and copy.",
-            Tweak::DecodeBase64 => "Adds Decode Base64 to the menu of a message with base64 in it: what it decodes to, to read and copy.",
-            Tweak::UnitConverter => "Adds Convert Units to the menu of a message with measures in it: metric to imperial and back (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal).",
-            Tweak::SearchSelection => "With text selected in a message, its menu offers to search it on the web with the engine chosen, on Wikipedia, or in the dictionary.",
-            Tweak::CustomIdle => "Choose after how many minutes without using BACKCORD you show as idle (Discord's is 10).",
-            Tweak::NoRpc => "Turns off the local Rich Presence server games and apps talk to, from BACKCORD's next start: they can't show what you do or ask for your account. Detected games still show.",
-            Tweak::IconExport => "Adds Copy Emoji List to a server's menu: its custom emoji as a Markdown list of names and picture links, to paste anywhere.",
+            Tweak::CustomTimestamps => {
+                "Message times in a format of your own (strftime, as %H:%M:%S or %d/%m %H:%M), on every day."
+            }
+            Tweak::HideChatButtons => {
+                "Hides the chat bar's buttons you choose: formatting, GIFs and stickers, emoji, voice message."
+            }
+            Tweak::IrcColors => {
+                "Names without a role colour get a colour of their own, the same for each person everywhere, as IRC clients do."
+            }
+            Tweak::LoadingQuotes => {
+                "The start-up screen shows your own lines in place of Discord's tips."
+            }
+            Tweak::MacButtons => {
+                "The window's minimize, maximize and close become macOS's yellow, green and red dots (with BACKCORD's own title bar)."
+            }
+            Tweak::PlainFolderIcon => {
+                "Closed server folders show a plain folder in their colour, not their servers' tiny icons."
+            }
+            Tweak::PluginsButton => {
+                "Adds Plugins to your account's menu (a click on your avatar at the bottom left): it opens this page."
+            }
+            Tweak::ThemeSwitcher => {
+                "Ctrl+Alt+T moves to the next theme, built in or your own; Ctrl+Alt+Shift+T to the one before."
+            }
+            Tweak::WindowTitle => {
+                "The window's title says what you write here in place of BACKCORD."
+            }
+            Tweak::HomeTyping => {
+                "The Direct Messages button at the top of the server list shows ••• while someone types to you in a DM."
+            }
+            Tweak::OnlineCount => {
+                "Under the Direct Messages button, how many of your friends are online."
+            }
+            Tweak::NoNitroUpsell => {
+                "Hides Nitro's adverts: Get Nitro and Upgrade buttons, and the Super Reaction prompt in the emoji picker."
+            }
+            Tweak::ViewRaw => {
+                "Adds View Raw to a message's menu: its text as written, with the markdown, and its ids, to read and copy."
+            }
+            Tweak::DecodeBase64 => {
+                "Adds Decode Base64 to the menu of a message with base64 in it: what it decodes to, to read and copy."
+            }
+            Tweak::UnitConverter => {
+                "Adds Convert Units to the menu of a message with measures in it: metric to imperial and back (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal)."
+            }
+            Tweak::SearchSelection => {
+                "With text selected in a message, its menu offers to search it on the web with the engine chosen, on Wikipedia, or in the dictionary."
+            }
+            Tweak::CustomIdle => {
+                "Choose after how many minutes without using BACKCORD you show as idle (Discord's is 10)."
+            }
+            Tweak::NoRpc => {
+                "Turns off the local Rich Presence server games and apps talk to, from BACKCORD's next start: they can't show what you do or ask for your account. Detected games still show."
+            }
+            Tweak::IconExport => {
+                "Adds Copy Emoji List to a server's menu: its custom emoji as a Markdown list of names and picture links, to paste anywhere."
+            }
         }
     }
 
     fn index(self) -> usize {
-        Tweak::ALL.iter().position(|tweak| *tweak == self).unwrap_or(0)
+        Tweak::ALL
+            .iter()
+            .position(|tweak| *tweak == self)
+            .unwrap_or(0)
     }
 
     /// Whether it's on.
@@ -232,13 +273,21 @@ pub fn hides_chat_button(which: &str) -> bool {
         return false;
     }
     let text = Tweak::HideChatButtons.text();
-    let chosen: Vec<&str> = text.split(',').map(str::trim).filter(|word| !word.is_empty()).collect();
+    let chosen: Vec<&str> = text
+        .split(',')
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .collect();
     chosen.is_empty() || chosen.contains(&which)
 }
 
 /// Hide Chat Buttons' text with `which` chosen or not.
 pub fn chat_buttons_with(text: &str, which: &str, hidden: bool) -> String {
-    let mut chosen: Vec<&str> = text.split(',').map(str::trim).filter(|word| !word.is_empty() && *word != which).collect();
+    let mut chosen: Vec<&str> = text
+        .split(',')
+        .map(str::trim)
+        .filter(|word| !word.is_empty() && *word != which)
+        .collect();
     if hidden {
         chosen.push(which);
     }
@@ -285,9 +334,15 @@ fn hsl(hue: f64, saturation: f64, lightness: f64) -> u32 {
 /// that decodes to readable text, and that text.
 pub fn base64_parts(body: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
-    for word in body.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | '<' | '>' | '(' | ')')) {
+    for word in body
+        .split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | '<' | '>' | '(' | ')'))
+    {
         let word = word.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'));
-        if word.len() < 16 || found.iter().any(|(seen, _): &(String, String)| seen == word) {
+        if word.len() < 16
+            || found
+                .iter()
+                .any(|(seen, _): &(String, String)| seen == word)
+        {
             continue;
         }
         if let Some(text) = decode_base64(word)
@@ -349,19 +404,29 @@ pub fn conversions(body: &str) -> Vec<(String, String)> {
             at += 1;
             continue;
         }
-        let begin = if at > 0 && chars[at - 1] == '-' { at - 1 } else { at };
+        let begin = if at > 0 && chars[at - 1] == '-' {
+            at - 1
+        } else {
+            at
+        };
         let mut end = at;
-        while end < chars.len() && (chars[end].is_ascii_digit() || chars[end] == '.' || chars[end] == ',') {
+        while end < chars.len()
+            && (chars[end].is_ascii_digit() || chars[end] == '.' || chars[end] == ',')
+        {
             end += 1;
         }
-        let number: String = chars[begin..end].iter().filter(|c| **c != ',').collect::<String>();
+        let number: String = chars[begin..end]
+            .iter()
+            .filter(|c| **c != ',')
+            .collect::<String>();
         let number = number.trim_end_matches('.');
         let mut unit_at = end;
         while unit_at < chars.len() && chars[unit_at] == ' ' {
             unit_at += 1;
         }
         let mut unit_end = unit_at;
-        while unit_end < chars.len() && (chars[unit_end].is_alphabetic() || chars[unit_end] == '°') {
+        while unit_end < chars.len() && (chars[unit_end].is_alphabetic() || chars[unit_end] == '°')
+        {
             unit_end += 1;
         }
         let unit: String = chars[unit_at..unit_end].iter().collect();
@@ -433,12 +498,17 @@ pub fn search_page(place: u8, words: &str) -> String {
 }
 
 fn encode(words: &str) -> String {
+    use std::fmt::Write as _;
     let mut out = String::new();
     for byte in words.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
             b' ' => out.push('+'),
-            _ => out.push_str(&format!("%{byte:02X}")),
+            _ => {
+                write!(out, "%{byte:02X}").ok();
+            }
         }
     }
     out
@@ -447,9 +517,10 @@ fn encode(words: &str) -> String {
 /// Icon Export: emoji, each its `:name:` and picture's address, as a
 /// Markdown list headed by the server's name.
 pub fn emoji_markdown(server: &str, emoji: &[(String, String)]) -> String {
+    use std::fmt::Write as _;
     let mut out = format!("# {server}\n\n");
     for (name, picture) in emoji {
-        out.push_str(&format!("- {name} {picture}\n"));
+        writeln!(out, "- {name} {picture}").ok();
     }
     out
 }
@@ -494,8 +565,19 @@ mod tests {
     #[test]
     fn units_convert_both_ways() {
         let found = conversions("ran 5 km, then 10mi; it was 30°C and I weigh 70 kg");
-        let shown: Vec<_> = found.iter().map(|(from, to)| format!("{from}={to}")).collect();
-        assert_eq!(shown, ["5 km=3.11 mi", "10mi=16.09 km", "30°C=86 °F", "70 kg=154.32 lb"]);
+        let shown: Vec<_> = found
+            .iter()
+            .map(|(from, to)| format!("{from}={to}"))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "5 km=3.11 mi",
+                "10mi=16.09 km",
+                "30°C=86 °F",
+                "70 kg=154.32 lb"
+            ]
+        );
         assert!(conversions("version 2 is out").is_empty());
     }
 

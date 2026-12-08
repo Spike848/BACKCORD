@@ -51,7 +51,10 @@ pub async fn import_tokens(text: String) -> Result<String, String> {
             match checked.await {
                 Ok(name) => kept.push(name),
                 Err(error) => {
-                    tracing::warn!(error = format!("{error:#}"), "Import Tokens: a token was refused");
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "Import Tokens: a token was refused"
+                    );
                     refused += 1;
                 }
             }
@@ -61,7 +64,11 @@ pub async fn import_tokens(text: String) -> Result<String, String> {
         } else {
             format!(
                 "Imported: {}. Refused by Discord: {refused}.",
-                if kept.is_empty() { "none".to_owned() } else { kept.join(", ") }
+                if kept.is_empty() {
+                    "none".to_owned()
+                } else {
+                    kept.join(", ")
+                }
             )
         })
     })
@@ -147,7 +154,10 @@ pub fn copy_body(guild: &Value, channels: &Value, icon: Option<String>) -> Value
             role["position"].as_i64().unwrap_or(0),
         )
     });
-    let role_ids: Vec<&str> = roles.iter().filter_map(|role| role["id"].as_str()).collect();
+    let role_ids: Vec<&str> = roles
+        .iter()
+        .filter_map(|role| role["id"].as_str())
+        .collect();
     let role_of = |known: &str| role_ids.iter().position(|role| *role == known);
     let roles: Vec<Value> = roles
         .iter()
@@ -276,10 +286,13 @@ pub async fn copy_server(guild: String) -> Result<String, String> {
             let (Some(id), Some(name)) = (emoji["id"].as_str(), emoji["name"].as_str()) else {
                 continue;
             };
-            let kind = if emoji["animated"] == true { "gif" } else { "png" };
+            let kind = if emoji["animated"] == true {
+                "gif"
+            } else {
+                "png"
+            };
             tokio::time::sleep(GAP).await;
-            let Some(image) =
-                data_address(&api, &format!("{cdn}/emojis/{id}.{kind}"), kind).await
+            let Some(image) = data_address(&api, &format!("{cdn}/emojis/{id}.{kind}"), kind).await
             else {
                 continue;
             };

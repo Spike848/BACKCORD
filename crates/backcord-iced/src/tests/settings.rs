@@ -3175,8 +3175,10 @@ fn name_tags_start_off_and_keep_their_settings() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Extras);
     for name in ["Show Me Your Name", "Show Roles in Chat", "Staff Tags"] {
+        let _ = app.update(Message::Settings(Event::PluginSearch(name.into())));
         assert!(shows(&app, name), "{name}");
     }
+    let _ = app.update(Message::Settings(Event::PluginSearch(String::new())));
     let prefs = &app.layout.prefs;
     assert_eq!(
         (

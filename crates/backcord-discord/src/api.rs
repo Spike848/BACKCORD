@@ -4950,7 +4950,9 @@ impl Api {
                 // to one request.
                 let current = !replaced_login(sent_with.as_deref(), &self.token());
                 if !current {
-                    tracing::info!("a 401 for a login Discord already replaced; the new one goes on");
+                    tracing::info!(
+                        "a 401 for a login Discord already replaced; the new one goes on"
+                    );
                 }
                 if body["code"] == 0 && !heartbeat && current {
                     tracing::warn!("Discord refused the login; BACKCORD stops asking");
@@ -5424,7 +5426,10 @@ mod tests {
     #[test]
     fn a_401_for_a_replaced_login_isnt_the_current_ones() {
         use super::replaced_login;
-        assert!(replaced_login(Some("old"), "new"), "sent before READY refreshed it");
+        assert!(
+            replaced_login(Some("old"), "new"),
+            "sent before READY refreshed it"
+        );
         assert!(!replaced_login(Some("new"), "new"));
         assert!(!replaced_login(None, "new"), "sent without a login");
         assert!(!replaced_login(Some("old"), ""), "signed out since");
