@@ -27,7 +27,8 @@ pub const INVALID_MFA: u64 = 60008;
 /// A way to confirm, as the ticket offers them, in the order Discord gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
-    /// A passkey or security key, which needs a browser; BACKCORD can't.
+    /// A passkey or security key, which Windows' WebAuthn API answers; see
+    /// [`crate::webauthn`].
     Webauthn,
     /// A code from an authenticator app.
     Totp,
@@ -67,6 +68,8 @@ impl Method {
 pub struct Required {
     pub ticket: String,
     pub methods: Vec<Method>,
+    /// The options of a passkey's request, when Discord offers one.
+    pub webauthn: Option<String>,
 }
 
 impl Required {
@@ -76,13 +79,21 @@ impl Required {
     pub(crate) fn from_body(body: &Value) -> Option<Self> {
         let mfa = &body["mfa"];
         let ticket = mfa["ticket"].as_str()?.to_owned();
-        let methods = mfa["methods"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let offered = mfa["methods"].as_array().into_iter().flatten();
+        let methods = offered
+            .clone()
             .filter_map(|method| Method::from_name(method["type"].as_str()?))
             .collect();
-        Some(Self { ticket, methods })
+        let webauthn = offered
+            .filter(|method| method["type"] == "webauthn")
+            .find_map(|method| method["challenge"].as_str())
+            .filter(|options| !options.is_empty())
+            .map(str::to_owned);
+        Some(Self {
+            ticket,
+            methods,
+            webauthn,
+        })
     }
 
     /// The ticket of a sign-in or password reset Discord answered with
@@ -94,13 +105,12 @@ impl Required {
             return None;
         }
         let ticket = body["ticket"].as_str()?.to_owned();
+        let webauthn = body["webauthn"]
+            .as_str()
+            .filter(|options| !options.is_empty())
+            .map(str::to_owned);
         let methods = [
-            (
-                body["webauthn"]
-                    .as_str()
-                    .is_some_and(|options| !options.is_empty()),
-                Method::Webauthn,
-            ),
+            (webauthn.is_some(), Method::Webauthn),
             (body["totp"].as_bool() == Some(true), Method::Totp),
             (body["sms"].as_bool() == Some(true), Method::Sms),
             (body["backup"].as_bool() == Some(true), Method::Backup),
@@ -108,7 +118,11 @@ impl Required {
         .into_iter()
         .filter_map(|(offered, method)| offered.then_some(method))
         .collect();
-        Some(Self { ticket, methods })
+        Some(Self {
+            ticket,
+            methods,
+            webauthn,
+        })
     }
 }
 
@@ -154,16 +168,36 @@ pub(crate) struct Prompts {
 
 struct Waiting {
     ticket: String,
+    webauthn: Option<String>,
     answer: oneshot::Sender<Answer>,
 }
 
 impl Prompts {
-    /// Waits on a new prompt for `ticket`, by its id.
-    pub(crate) fn ask(&self, ticket: String) -> (u64, oneshot::Receiver<Answer>) {
+    /// Waits on a new prompt for `ticket`, by its id, with the passkey's
+    /// request when Discord offers one.
+    pub(crate) fn ask(
+        &self,
+        ticket: String,
+        webauthn: Option<String>,
+    ) -> (u64, oneshot::Receiver<Answer>) {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (answer, answered) = oneshot::channel();
-        self.lock().insert(id, Waiting { ticket, answer });
+        self.lock().insert(
+            id,
+            Waiting {
+                ticket,
+                webauthn,
+                answer,
+            },
+        );
         (id, answered)
+    }
+
+    /// The passkey's request of a prompt still waiting, if it has one.
+    pub(crate) fn webauthn(&self, id: u64) -> Option<String> {
+        self.lock()
+            .get(&id)
+            .and_then(|waiting| waiting.webauthn.clone())
     }
 
     /// The ticket of a prompt still waiting.
@@ -193,7 +227,7 @@ mod tests {
     #[test]
     fn a_ticket_keeps_the_methods_backcord_knows_in_discords_order() {
         let body = json!({"code": 60003, "mfa": {"ticket": "t", "methods": [
-            {"type": "webauthn", "challenge": "{}"},
+            {"type": "webauthn", "challenge": "{\"publicKey\":{}}"},
             {"type": "totp", "backup_codes_allowed": true},
             {"type": "carrier-pigeon"},
             {"type": "backup"},
@@ -204,14 +238,32 @@ mod tests {
             required.methods,
             [Method::Webauthn, Method::Totp, Method::Backup]
         );
+        assert_eq!(required.webauthn.as_deref(), Some(r#"{"publicKey":{}}"#));
         assert!(Required::from_body(&json!({"code": 60003})).is_none());
+    }
+
+    #[test]
+    fn a_sign_ins_ticket_keeps_its_passkeys_request() {
+        let body = json!({"mfa": true, "ticket": "t", "totp": true, "backup": true,
+            "webauthn": "{\"publicKey\":{\"challenge\":\"ZmFrZQ\"}}"});
+        let required = Required::from_login(&body).unwrap();
+        assert_eq!(
+            required.methods,
+            [Method::Webauthn, Method::Totp, Method::Backup]
+        );
+        assert!(required.webauthn.unwrap().contains("ZmFrZQ"));
+        let without = json!({"mfa": true, "ticket": "t", "totp": true, "webauthn": null});
+        let required = Required::from_login(&without).unwrap();
+        assert_eq!(required.methods, [Method::Totp]);
+        assert!(required.webauthn.is_none());
     }
 
     #[tokio::test]
     async fn a_prompt_ends_once_with_its_answer() {
         let prompts = Prompts::default();
-        let (id, answered) = prompts.ask("t".into());
+        let (id, answered) = prompts.ask("t".into(), Some("options".into()));
         assert_eq!(prompts.ticket(id).as_deref(), Some("t"));
+        assert_eq!(prompts.webauthn(id).as_deref(), Some("options"));
         prompts.answer(id, Answer::Token("token".into()));
         prompts.answer(id, Answer::Cancelled);
         assert!(matches!(answered.await, Ok(Answer::Token(token)) if token == "token"));

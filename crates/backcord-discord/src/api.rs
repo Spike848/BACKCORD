@@ -223,7 +223,37 @@ pub fn upload_limit(premium_type: u8, premium_tier: Option<u8>) -> u64 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PasswordLogin {
     Token(String),
-    Mfa { ticket: String },
+    /// Discord wants a second factor: the ticket, and the options of a
+    /// passkey's request when the account has one (see [`crate::webauthn`]).
+    Mfa {
+        ticket: String,
+        webauthn: Option<String>,
+    },
+}
+
+/// A passwordless sign-in Discord started (`POST /auth/passwordless/start`):
+/// the ticket that finishes it and the passkey's request, as Discord's
+/// options. The fingerprint it went with goes with the finish too.
+#[derive(Clone)]
+pub struct Passwordless {
+    pub ticket: String,
+    pub challenge: String,
+    fingerprint: Option<String>,
+}
+
+/// The login in a sign-in's answer.
+fn login_token(answer: &Value) -> Result<String> {
+    answer["token"]
+        .as_str()
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+        .context("Discord didn't hand over the login.")
+}
+
+impl std::fmt::Debug for Passwordless {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Passwordless(..)")
+    }
 }
 
 /// Discord wants a login from a new location confirmed first, by the link
@@ -678,13 +708,7 @@ impl Api {
             "login_source": null,
             "gift_code_sku_id": null,
         });
-        // The web client fetches a fingerprint before it signs in and sends
-        // it along; a sign-in without one can be refused as invalid.
-        let fingerprint = self
-            .json(self.request(Method::GET, "/experiments"))
-            .await
-            .ok()
-            .and_then(|answer| answer["fingerprint"].as_str().map(str::to_owned));
+        let fingerprint = self.fingerprint().await;
         let mut request = self.request(Method::POST, "/auth/login");
         if let Some(fingerprint) = fingerprint {
             request = request.header("X-Fingerprint", fingerprint);
@@ -716,6 +740,10 @@ impl Api {
         match (answer["mfa"].as_bool(), answer["ticket"].as_str()) {
             (Some(true), Some(ticket)) => Ok(PasswordLogin::Mfa {
                 ticket: ticket.to_owned(),
+                webauthn: answer["webauthn"]
+                    .as_str()
+                    .filter(|options| !options.is_empty())
+                    .map(str::to_owned),
             }),
             _ => bail!("Discord didn't hand over the login."),
         }
@@ -731,6 +759,19 @@ impl Api {
         } else {
             "backup"
         };
+        self.mfa_login_as(kind, ticket, &code).await
+    }
+
+    /// Finishes a sign-in that wanted a second factor with a passkey, as
+    /// Discord's web client does: `POST /auth/mfa/webauthn` with the
+    /// credential's JSON as the code ([`crate::webauthn::sign`]). The login
+    /// comes back.
+    pub async fn webauthn_login(&self, ticket: &str, credential: &str) -> Result<String> {
+        self.mfa_login_as("webauthn", ticket, credential).await
+    }
+
+    /// `POST /auth/mfa/{kind}` with the ticket and the code.
+    async fn mfa_login_as(&self, kind: &str, ticket: &str, code: &str) -> Result<String> {
         let body = json!({
             "code": code,
             "ticket": ticket,
@@ -739,11 +780,80 @@ impl Api {
         });
         let request = self.request(Method::POST, &format!("/auth/mfa/{kind}"));
         let answer = self.json(with_json(request, &body)).await?;
-        answer["token"]
+        login_token(&answer)
+    }
+
+    /// The fingerprint the web client fetches before it signs in and sends
+    /// along (`X-Fingerprint`); a sign-in without one can be refused as
+    /// invalid.
+    async fn fingerprint(&self) -> Option<String> {
+        self.json(self.request(Method::GET, "/experiments"))
+            .await
+            .ok()
+            .and_then(|answer| answer["fingerprint"].as_str().map(str::to_owned))
+    }
+
+    /// Starts signing in with a passkey alone, as the login page's "Sign in
+    /// with passkey" does: `POST /auth/passwordless/start` gives a ticket
+    /// and the passkey's request, which names no key. Discord may ask for a
+    /// [`Captcha`] first, whose solution goes with the next try.
+    pub async fn passwordless_start(
+        &self,
+        solved: Option<(&Captcha, &str)>,
+    ) -> Result<Passwordless> {
+        let fingerprint = self.fingerprint().await;
+        let mut request = self.request(Method::POST, "/auth/passwordless/start");
+        if let Some(fingerprint) = &fingerprint {
+            request = request.header("X-Fingerprint", fingerprint);
+        }
+        if let Some((captcha, solution)) = solved {
+            for (name, value) in captcha.headers(solution) {
+                request = request.header(name, value);
+            }
+        }
+        let answer = self.json(with_json(request, &json!({}))).await?;
+        let ticket = answer["ticket"]
             .as_str()
-            .filter(|token| !token.is_empty())
-            .map(str::to_owned)
-            .context("Discord didn't hand over the login.")
+            .context("Discord didn't start the passkey sign-in.")?
+            .to_owned();
+        let challenge = match &answer["challenge"] {
+            Value::String(options) => options.clone(),
+            Value::Object(_) => answer["challenge"].to_string(),
+            _ => bail!("Discord didn't start the passkey sign-in."),
+        };
+        Ok(Passwordless {
+            ticket,
+            challenge,
+            fingerprint,
+        })
+    }
+
+    /// Finishes a passwordless sign-in with the passkey's credential (its
+    /// JSON, [`crate::webauthn::sign`]): `POST /auth/conditional/finish`.
+    /// The login comes back. Discord may ask for a [`Captcha`] first.
+    pub async fn passwordless_finish(
+        &self,
+        started: &Passwordless,
+        credential: &str,
+        solved: Option<(&Captcha, &str)>,
+    ) -> Result<String> {
+        let body = json!({
+            "ticket": started.ticket,
+            "credential": credential,
+            "login_source": null,
+            "gift_code_sku_id": null,
+        });
+        let mut request = self.request(Method::POST, "/auth/conditional/finish");
+        if let Some(fingerprint) = &started.fingerprint {
+            request = request.header("X-Fingerprint", fingerprint);
+        }
+        if let Some((captcha, solution)) = solved {
+            for (name, value) in captcha.headers(solution) {
+                request = request.header(name, value);
+            }
+        }
+        let answer = self.json(with_json(request, &body)).await?;
+        login_token(&answer)
     }
 
     /// Confirms the login location the email's link, or the phone code's

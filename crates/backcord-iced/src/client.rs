@@ -207,9 +207,23 @@ impl Client {
                     self.linking = Some(task);
                     self.link_progress = Some(progress);
                 }
-                Effect::LinkDiscordMfa { ticket, code } => {
+                Effect::LinkDiscordMfa {
+                    ticket,
+                    passkey,
+                    code,
+                } => {
+                    let (task, progress) = backcord_core::discord_link::start_mfa(
+                        &self.runtime,
+                        ticket,
+                        passkey,
+                        code,
+                    );
+                    self.linking = Some(task);
+                    self.link_progress = Some(progress);
+                }
+                Effect::LinkDiscordPasskey => {
                     let (task, progress) =
-                        backcord_core::discord_link::start_mfa(&self.runtime, ticket, code);
+                        backcord_core::discord_link::start_passkey(&self.runtime);
                     self.linking = Some(task);
                     self.link_progress = Some(progress);
                 }

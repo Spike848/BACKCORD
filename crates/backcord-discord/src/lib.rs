@@ -104,6 +104,7 @@ pub mod upload_progress;
 pub mod voice;
 mod voice_connection;
 pub mod wardrobe;
+pub mod webauthn;
 mod websocket;
 pub mod widgets;
 pub mod wishlist;

@@ -504,8 +504,8 @@ fn the_recovery_screens_show_what_discord_asks_for() {
 
 /// A password reset for an account with two-factor authentication: the
 /// code of the method in use, the list "Verify with something else" opens,
-/// a texted code and where it went, and a passkey, which takes Discord's
-/// app. A link from Discord's email handed to BACKCORD opens the recovery.
+/// a texted code and where it went, and a passkey, which takes Windows
+/// and Discord's request. A link from Discord's email handed to BACKCORD opens the recovery.
 #[test]
 #[cfg(not(feature = "matrix"))]
 fn a_two_factor_reset_asks_for_the_code() {
@@ -527,6 +527,7 @@ fn a_two_factor_reset_asks_for_the_code() {
             MfaMethod::Sms,
             MfaMethod::Backup,
         ],
+        None,
     );
     let _ = app.update(Message::Linking(Progress::Recover(Recover::Mfa(
         asked.clone(),
@@ -576,14 +577,14 @@ fn a_two_factor_reset_asks_for_the_code() {
         "Enter the 6-digit code Discord sent to +*******4567."
     ));
     assert!(shows(&app, "Didn't get a code? Resend Code"));
-    // A passkey needs Discord's app.
+    // A passkey with no request of Discord's to answer can't be used.
     let _ = app.update(Message::SignIn(signin::Event::ResetMethods));
     let _ = app.update(Message::SignIn(signin::Event::ResetMethod(
         MfaMethod::Passkey,
     )));
     assert!(shows(
         &app,
-        "BACKCORD can't use a passkey or security key. Use another method, or reset your password in Discord's app."
+        "Passkeys and security keys work in BACKCORD on Windows only. Use another method, or reset your password in Discord's app."
     ));
     // No secret shows in the screen's log lines.
     assert!(!format!("{:?}", app.client.state().discord_link).contains("reset-ticket"));

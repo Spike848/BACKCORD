@@ -208,6 +208,7 @@ fn a_reset_with_two_factor_authentication_asks_for_each_methods_code() {
             MfaMethod::Sms,
             MfaMethod::Backup,
         ],
+        None,
     );
     assert_eq!(
         asked.method,
@@ -313,14 +314,34 @@ fn a_reset_with_two_factor_authentication_asks_for_each_methods_code() {
     assert!(step(&mut app, "123456").is_empty());
     app.dispatch(Action::ResetMfaMethod(MfaMethod::Password));
     assert_eq!(mfa(&app).method, Some(MfaMethod::Passkey));
+    // With Discord's passkey request, the step goes with no code: Windows
+    // asks for the passkey then.
+    show(
+        &mut app,
+        &ResetMfa {
+            method: Some(MfaMethod::Passkey),
+            passkey: Some(r#"{"publicKey":{"challenge":"ZmFrZQ"}}"#.into()),
+            ..asked.clone()
+        },
+    );
+    assert!(matches!(
+        step(&mut app, "").as_slice(),
+        [Effect::LinkDiscordStep(LinkStep::ResetMfa { mfa, code })]
+            if mfa.method == Some(MfaMethod::Passkey) && code.expose().is_empty()
+    ));
     // Only a passkey: the list shows, with nothing to type.
     let only = ResetMfa::new(
         Secret::new("t"),
         Secret::new("p"),
         Secret::new("k"),
         vec![MfaMethod::Passkey],
+        Some("{}".into()),
     );
-    assert_eq!(only.method, None);
+    assert_eq!(
+        only.method,
+        crate::chat::PASSKEYS.then_some(MfaMethod::Passkey),
+        "a passkey where Windows can ask for it"
+    );
     // Signed in, the login goes on as any other.
     show(&mut app, &asked);
     assert!(matches!(
@@ -459,5 +480,48 @@ fn a_suspended_account_asks_a_review_of_a_violation() {
     assert!(matches!(
         app.state.discord_link,
         Some(DiscordLink::Suspended(_))
+    ));
+}
+
+#[test]
+fn a_passkey_signs_in_on_the_two_factor_step_or_with_no_password() {
+    // On the sign-in form, a passkey alone.
+    let mut app = Application::default();
+    assert!(matches!(
+        app.dispatch(Action::LinkDiscordPasskey).as_slice(),
+        [Effect::LinkDiscordPasskey]
+    ));
+    assert_eq!(app.state.discord_link, Some(DiscordLink::Checking));
+    // Discord wants a second factor: the code, or the account's passkey.
+    app.linking(Progress::Mfa {
+        ticket: "login-ticket".into(),
+        passkey: Some("options".into()),
+        error: None,
+    });
+    assert!(matches!(
+        app.dispatch(Action::LinkDiscordMfa("123456".into())).as_slice(),
+        [Effect::LinkDiscordMfa { ticket, passkey: Some(_), code: Some(code) }]
+            if ticket == "login-ticket" && code == "123456"
+    ));
+    app.linking(Progress::Mfa {
+        ticket: "login-ticket".into(),
+        passkey: Some("options".into()),
+        error: Some("No passkey was used".into()),
+    });
+    assert!(matches!(
+        app.dispatch(Action::LinkDiscordPasskey).as_slice(),
+        [Effect::LinkDiscordMfa { ticket, passkey: Some(passkey), code: None }]
+            if ticket == "login-ticket" && passkey == "options"
+    ));
+    // Without a passkey on the account, there's none to use.
+    app.linking(Progress::Mfa {
+        ticket: "login-ticket".into(),
+        passkey: None,
+        error: None,
+    });
+    assert!(app.dispatch(Action::LinkDiscordPasskey).is_empty());
+    assert!(matches!(
+        app.state.discord_link,
+        Some(DiscordLink::Mfa { .. })
     ));
 }

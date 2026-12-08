@@ -153,10 +153,18 @@ pub fn view<'a>(mfa: &'a Mfa, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
             .to_owned(),
             backcord_iced_kit::i18n::tr("Backup code"),
         ),
-        Some(MfaMethod::Passkey) | None => (
-            "Discord asks for a passkey or security key, which BACKCORD can't use. Confirm \
-             in Discord's app, then try again."
-                .to_owned(),
+        Some(MfaMethod::Passkey) => (
+            backcord_iced_kit::i18n::tr(
+                "Press Confirm, then use your passkey or security key in the window Windows shows.",
+            )
+            .to_owned(),
+            "",
+        ),
+        None => (
+            backcord_iced_kit::i18n::tr(
+                "Discord asks for a passkey or security key, which works in BACKCORD on Windows only. Confirm in Discord's app, then try again.",
+            )
+            .to_owned(),
             "",
         ),
     };
@@ -301,7 +309,7 @@ pub fn view<'a>(mfa: &'a Mfa, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
         Kind::Ghost,
         Some(Message::Mfa(Event::Cancel)),
     ));
-    if asks && !placeholder.is_empty() {
+    if asks && (!placeholder.is_empty() || prompt.method == Some(MfaMethod::Passkey)) {
         buttons = buttons.push(action(
             theme,
             if prompt.busy {

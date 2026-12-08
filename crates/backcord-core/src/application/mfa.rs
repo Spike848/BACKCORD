@@ -35,13 +35,13 @@ impl MfaPrompt {
         self.method == Some(MfaMethod::Backup) && !self.warned
     }
 
-    /// The methods BACKCORD can confirm with: all but a passkey, which needs
-    /// Discord's app.
+    /// The methods BACKCORD can confirm with: all but a passkey where
+    /// there's no Windows to ask for one.
     pub fn usable(&self) -> impl Iterator<Item = MfaMethod> + '_ {
         self.methods
             .iter()
             .copied()
-            .filter(|method| *method != MfaMethod::Passkey)
+            .filter(|method| *method != MfaMethod::Passkey || crate::chat::PASSKEYS)
     }
 
     /// The code as Discord takes it: a backup code without its dashes, the
@@ -50,13 +50,16 @@ impl MfaPrompt {
         match self.method {
             Some(MfaMethod::Backup) => self.code.trim().replace('-', ""),
             Some(MfaMethod::Password) => self.code.clone(),
+            // Windows asks for the passkey once it's sent.
+            Some(MfaMethod::Passkey) => String::new(),
             _ => self.code.trim().replace(' ', ""),
         }
     }
 
     /// Whether the code is one Discord could take, as Discord's client
     /// checks before sending: six digits from an app or a text, eight to
-    /// eleven characters of a backup code, any password.
+    /// eleven characters of a backup code, any password; a passkey asks
+    /// nothing here.
     pub fn ready(&self) -> bool {
         let answer = self.answer();
         !self.busy
@@ -66,7 +69,8 @@ impl MfaPrompt {
                 }
                 Some(MfaMethod::Backup) => (8..=11).contains(&answer.chars().count()),
                 Some(MfaMethod::Password) => !answer.is_empty(),
-                Some(MfaMethod::Passkey) | None => false,
+                Some(MfaMethod::Passkey) => true,
+                None => false,
             }
     }
 }

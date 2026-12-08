@@ -142,6 +142,8 @@ pub enum Event {
     ToggleToken,
     Mfa(String),
     LinkMfa,
+    /// Sign in with a passkey: the two-factor step's, or with none.
+    Passkey,
     /// Leave the code, captcha or two-factor step for the form.
     Back,
     Restore,
@@ -198,6 +200,7 @@ impl std::fmt::Debug for Event {
             Event::ToggleToken => "ToggleToken",
             Event::Mfa(_) => "Mfa(..)",
             Event::LinkMfa => "LinkMfa",
+            Event::Passkey => "Passkey",
             Event::Back => "Back",
             Event::Restore => backcord_iced_kit::i18n::tr("Restore"),
             Event::Preview => backcord_iced_kit::i18n::tr("Preview"),
@@ -281,6 +284,11 @@ impl SignIn {
                     cx.dispatch(Action::LinkDiscordMfa(self.mfa.clone()));
                     forget(&mut self.mfa);
                 }
+                return Task::none();
+            }
+            Event::Passkey => {
+                forget(&mut self.mfa);
+                cx.dispatch(Action::LinkDiscordPasskey);
                 return Task::none();
             }
             Event::Back => {
@@ -753,6 +761,9 @@ fn likely_height(cx: Ctx<'_>, step: bool, wide: bool) -> f32 {
     let mut form = 64.0 + 70.0 + 2.0 * 72.0 + 30.0 + 44.0 + 40.0 + 40.0;
     form += if cx.sign_in.token_open { 190.0 } else { 44.0 };
     form += 58.0 * state.saved_accounts.len() as f32;
+    if backcord_core::chat::PASSKEYS {
+        form += 30.0;
+    }
     if state.notice.is_some() || matches!(state.discord_link, Some(DiscordLink::Failed(_))) {
         form += 60.0;
     }
@@ -865,6 +876,14 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         )
         .push(Space::new().height(12))
         .push(log_in);
+    // Windows asks for one of the account's passkeys.
+    if backcord_core::chat::PASSKEYS {
+        side = side.push(link(
+            theme,
+            backcord_iced_kit::i18n::tr("Sign in with a passkey"),
+            open.then_some(Message::SignIn(Event::Passkey)),
+        ));
+    }
     if let Some(DiscordLink::Failed(note)) = &state.discord_link {
         side = side
             .push(crate::form::error(theme, backcord_iced_kit::i18n::t(note)).width(Length::Fill));
@@ -1251,7 +1270,7 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             }
             panel.into()
         }
-        Some(DiscordLink::Mfa { error, .. }) => {
+        Some(DiscordLink::Mfa { error, passkey, .. }) => {
             let mut panel = column![
                 text("Codice di verifica")
                     .size(18)
@@ -1276,17 +1295,28 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                         .width(Length::Fill),
                 );
             }
-            panel
-                .push(
+            panel = panel.push(
+                action(
+                    theme,
+                    "Conferma",
+                    Kind::Primary,
+                    (!form.mfa.trim().is_empty()).then_some(Message::SignIn(Event::LinkMfa)),
+                )
+                .wide(40.0),
+            );
+            // The account's passkey, which Windows asks for.
+            if passkey.is_some() && backcord_core::chat::PASSKEYS {
+                panel = panel.push(
                     action(
                         theme,
-                        "Conferma",
-                        Kind::Primary,
-                        (!form.mfa.trim().is_empty()).then_some(Message::SignIn(Event::LinkMfa)),
+                        backcord_iced_kit::i18n::tr("Use a passkey or security key"),
+                        Kind::Plain,
+                        Some(Message::SignIn(Event::Passkey)),
                     )
                     .wide(40.0),
-                )
-                .into()
+                );
+            }
+            panel.into()
         }
         Some(
             DiscordLink::Location { .. } | DiscordLink::Recover(_) | DiscordLink::Suspended(_),

@@ -7572,3 +7572,16 @@ Gallery	Galleria
 No pictures or videos in the messages loaded. Scroll the chat up to load older ones.	Nessuna immagine o video nei messaggi caricati. Scorri la chat verso l'alto per caricare quelli più vecchi.
 Opening the account in another window...	Apro l'account in un'altra finestra...
 Could not open another window:	Impossibile aprire un'altra finestra:
+Sign in with a passkey	Accedi con una passkey
+Press Confirm, then use your passkey or security key in the window Windows shows.	Premi Conferma, poi usa la tua passkey o chiave di sicurezza nella finestra che apre Windows.
+Passkeys and security keys work in BACKCORD on Windows only. Use another method, or reset your password in Discord's app.	Passkey e chiavi di sicurezza funzionano in BACKCORD solo su Windows. Usa un altro metodo, oppure reimposta la password nell'app di Discord.
+Discord asks for a passkey or security key, which works in BACKCORD on Windows only. Confirm in Discord's app, then try again.	Discord chiede una passkey o una chiave di sicurezza, che in BACKCORD funziona solo su Windows. Conferma nell'app di Discord, poi riprova.
+No passkey was used: the request was cancelled or timed out, or this device has no passkey for this account.	Nessuna passkey usata: la richiesta è stata annullata o è scaduta, oppure su questo dispositivo non c'è una passkey per questo account.
+BACKCORD can use a passkey or security key only on Windows. Use another method.	BACKCORD può usare una passkey o una chiave di sicurezza solo su Windows. Usa un altro metodo.
+Discord didn't offer a passkey for this sign-in.	Discord non ha proposto una passkey per questo accesso.
+Discord didn't offer a passkey for this reset.	Discord non ha proposto una passkey per questo ripristino.
+Discord didn't offer a passkey for this.	Discord non ha proposto una passkey per questa operazione.
+Discord's passkey request isn't readable.	La richiesta di passkey di Discord non è leggibile.
+Discord's passkey request has no challenge.	La richiesta di passkey di Discord non ha una sfida.
+Discord didn't start the passkey sign-in.	Discord non ha avviato l'accesso con passkey.
+The passkey prompt stopped.	La richiesta della passkey si è interrotta.

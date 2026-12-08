@@ -12,7 +12,7 @@ use backcord_discord::{
     captcha, mfa,
     recovery::{self, Kind},
     remote_auth::{self, Step, Stopped},
-    token,
+    token, webauthn,
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 
@@ -34,9 +34,11 @@ pub enum Progress {
     /// Discord wants a captcha solved, on the page at this address.
     Captcha(String),
     /// Discord wants a two-factor code first: the ticket to send it with,
-    /// and what was wrong with the last code, when one was tried.
+    /// the options of a passkey's request when the account has one, and
+    /// what was wrong with the last try, when there was one.
     Mfa {
         ticket: String,
+        passkey: Option<String>,
         error: Option<String>,
     },
     /// Discord wants the login location confirmed first; see
@@ -132,17 +134,39 @@ pub fn start_password(
     )
 }
 
-/// Finishes a sign-in that wanted a two-factor code.
+/// Finishes a sign-in that wanted a two-factor code: with `code`, or with
+/// none with the passkey whose request `passkey` is.
 pub fn start_mfa(
     runtime: &BackgroundRuntime,
     ticket: String,
-    code: String,
+    passkey: Option<String>,
+    code: Option<String>,
 ) -> (BackgroundTask<()>, UnboundedReceiver<Progress>) {
     let (sender, progress) = mpsc::unbounded_channel();
     let report = move |step| {
         let _ = sender.send(step);
     };
-    (runtime.spawn(with_mfa(ticket, code, report)), progress)
+    (
+        runtime.spawn(with_mfa(ticket, passkey, code, report)),
+        progress,
+    )
+}
+
+/// Starts signing in with a passkey alone, as Discord's login page's "Sign
+/// in with passkey" does. The progress arrives as it does for [`start`].
+pub fn start_passkey(
+    runtime: &BackgroundRuntime,
+) -> (BackgroundTask<()>, UnboundedReceiver<Progress>) {
+    let (sender, progress) = mpsc::unbounded_channel();
+    let report = move |step| {
+        let _ = sender.send(step);
+    };
+    (runtime.spawn(with_passkey(report)), progress)
+}
+
+/// Whether this build can sign in with a passkey: on Windows.
+pub fn passkeys() -> bool {
+    webauthn::AVAILABLE
 }
 
 /// Signs in with a password, showing Discord's captcha when it asks for
@@ -170,8 +194,9 @@ async fn with_password(login: String, password: String, progress: impl Fn(Progre
     .await;
     match sent {
         Ok(PasswordLogin::Token(token)) => with_token(token, &progress).await,
-        Ok(PasswordLogin::Mfa { ticket }) => progress(Progress::Mfa {
+        Ok(PasswordLogin::Mfa { ticket, webauthn }) => progress(Progress::Mfa {
             ticket,
+            passkey: webauthn,
             error: None,
         }),
         Err(error) if error.downcast_ref::<LoginVerification>().is_some() => {
@@ -203,12 +228,28 @@ async fn with_password(login: String, password: String, progress: impl Fn(Progre
     }
 }
 
-/// Sends the two-factor code, then links the account. A code Discord
-/// refuses leaves the ticket to try again with.
-async fn with_mfa(ticket: String, code: String, progress: impl Fn(Progress)) {
+/// Sends the two-factor code, or without one has Windows sign the
+/// passkey's request and sends that, then links the account. A code or
+/// passkey Discord refuses, or a cancelled passkey, leaves the ticket to
+/// try again with.
+async fn with_mfa(
+    ticket: String,
+    passkey: Option<String>,
+    code: Option<String>,
+    progress: impl Fn(Progress),
+) {
     let sent = async {
         let api = Api::anonymous()?;
-        api.mfa_login(&ticket, &code).await
+        match &code {
+            Some(code) => api.mfa_login(&ticket, code).await,
+            None => {
+                let options = passkey
+                    .as_deref()
+                    .context("Discord didn't offer a passkey for this sign-in.")?;
+                let credential = webauthn::sign(options).await?;
+                api.webauthn_login(&ticket, &credential).await
+            }
+        }
     }
     .await;
     match sent {
@@ -218,8 +259,79 @@ async fn with_mfa(ticket: String, code: String, progress: impl Fn(Progress)) {
         }
         Err(error) => progress(Progress::Mfa {
             ticket,
+            passkey,
             error: Some(error.to_string()),
         }),
+    }
+}
+
+/// Signs in with a passkey alone: Discord starts it with a request that
+/// names no key, Windows signs it with one of the person's, and Discord
+/// trades that for the login; then the account links. Discord's captcha
+/// shows when it asks for one, as the password's sign-in does.
+async fn with_passkey(progress: impl Fn(Progress)) {
+    let api = match Api::anonymous() {
+        Ok(api) => api,
+        Err(error) => return progress(Progress::Failed(error.to_string())),
+    };
+    let api_ref = &api;
+    let started = captcha::solving(
+        |solved| async move {
+            api_ref
+                .passwordless_start(
+                    solved
+                        .as_ref()
+                        .map(|(captcha, solution)| (captcha, solution.as_str())),
+                )
+                .await
+        },
+        |page| progress(Progress::Captcha(page.to_owned())),
+    )
+    .await;
+    let signed = match started {
+        Ok(started) => webauthn::sign(&started.challenge)
+            .await
+            .map(|credential| (started, credential)),
+        Err(error) => Err(error),
+    };
+    let (started, credential) = match signed {
+        Ok(signed) => signed,
+        Err(error) => {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "could not sign in to Discord with a passkey"
+            );
+            return progress(Progress::Failed(words(&error)));
+        }
+    };
+    let (started_ref, credential_ref) = (&started, &credential);
+    let sent = captcha::solving(
+        |solved| async move {
+            api_ref
+                .passwordless_finish(
+                    started_ref,
+                    credential_ref,
+                    solved
+                        .as_ref()
+                        .map(|(captcha, solution)| (captcha, solution.as_str())),
+                )
+                .await
+        },
+        |page| progress(Progress::Captcha(page.to_owned())),
+    )
+    .await;
+    match sent {
+        Ok(token) => with_token(token, &progress).await,
+        Err(error) if error.downcast_ref::<Suspended>().is_some() => {
+            suspended(&error, &progress).await;
+        }
+        Err(error) => {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "Discord didn't take the passkey sign-in"
+            );
+            progress(Progress::Failed(words(&error)));
+        }
     }
 }
 
@@ -409,14 +521,37 @@ async fn with_reset(
     answer: Option<(ResetMfa, Secret)>,
     progress: impl Fn(Progress),
 ) {
-    let (token_ref, password_ref, answer_ref) = (&token, &password, &answer);
+    // A passkey is asked for once, before the reset goes: Windows signs
+    // Discord's request, and the credential is the code.
+    let signed = match &answer {
+        Some((mfa, _)) if mfa.method == Some(MfaMethod::Passkey) => {
+            let signed = async {
+                let options = mfa
+                    .passkey
+                    .as_deref()
+                    .context("Discord didn't offer a passkey for this reset.")?;
+                webauthn::sign(options).await
+            }
+            .await;
+            match signed {
+                Ok(credential) => Some(Secret::new(credential)),
+                Err(error) => {
+                    let mut mfa = mfa.clone();
+                    mfa.error = Some(words(&error));
+                    return progress(Progress::Recover(Recover::Mfa(mfa)));
+                }
+            }
+        }
+        _ => None,
+    };
+    let (token_ref, password_ref, answer_ref, signed_ref) = (&token, &password, &answer, &signed);
     let sent = captcha::solving(
         |solved| async move {
             let mfa = answer_ref.as_ref().and_then(|(mfa, code)| {
                 Some(Answer {
                     ticket: mfa.ticket.expose(),
                     method: discord_method(mfa.method?),
-                    code: code.expose(),
+                    code: signed_ref.as_ref().unwrap_or(code).expose(),
                 })
             });
             api.reset_password(
@@ -436,7 +571,13 @@ async fn with_reset(
         Ok(Reset::Token(login)) => with_token(login, &progress).await,
         Ok(Reset::Mfa(required)) => {
             let methods = required.methods.iter().filter_map(|m| method(*m)).collect();
-            let mut mfa = ResetMfa::new(token, password, Secret::new(required.ticket), methods);
+            let mut mfa = ResetMfa::new(
+                token,
+                password,
+                Secret::new(required.ticket),
+                methods,
+                required.webauthn,
+            );
             if mfa.method == Some(MfaMethod::Sms) {
                 match api.send_mfa_sms(mfa.ticket.expose()).await {
                     Ok(phone) => mfa.phone = Some(phone),
