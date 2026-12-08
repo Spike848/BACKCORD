@@ -13,14 +13,17 @@
 
 use std::{
     cell::Cell,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Instant,
 };
 
 use iced::{
-    Border, Element, Length, Rectangle, Vector,
+    Border, Element, Length, Rectangle, Size, Vector,
     advanced::{
-        Shell, mouse, renderer,
+        Shell, layout, mouse, renderer,
         widget::{Id, Operation, operation},
     },
     widget::scrollable::{self, AbsoluteOffset, Scrollable, Viewport},
@@ -73,7 +76,47 @@ pub fn scroll_view<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> ScrollView<
             down: true,
             anchored: false,
             bar: Some(Scroller::default()),
+            held: None,
         },
+    }
+}
+
+/// A [`scroll_view`] held to its foot ([`ScrollView::anchor_bottom`]),
+/// and what it holds, while shorter than the list, laid out at its foot,
+/// as a chat's newest message sits over its composer. Worked out as the
+/// list is laid out, at the height it's laid out at, so a list that grows
+/// while what it holds fits (its composer shrinking, its window growing)
+/// never leaves a gap under it. `floor` is told that height.
+pub fn held_scroll_view<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    floor: &Floor,
+) -> ScrollView<'a, M> {
+    let mut view = scroll_view(Wrap::new(
+        content,
+        Hold {
+            floor: floor.clone(),
+        },
+    ));
+    view.smooth.held = Some(floor.clone());
+    view.anchor_bottom()
+}
+
+/// The height a [`ScrollView::held_down`] list was last laid out at: what
+/// it holds is at least that tall, at its foot. Shared with its owner, who
+/// learns the list's height from it even while the list fits and says
+/// nothing (iced's scrollable reports no viewport while what it holds
+/// fits in it).
+#[derive(Clone, Default, Debug)]
+pub struct Floor(Arc<AtomicU32>);
+
+impl Floor {
+    /// The height last laid out at; 0 before the first layout.
+    pub fn get(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+
+    fn set(&self, height: f32) {
+        self.0.store(height.to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -157,6 +200,9 @@ struct Smooth {
     anchored: bool,
     /// Its bar's inks; `None` for a list without one.
     bar: Option<Scroller>,
+    /// Held down ([`held_scroll_view`]): the [`Floor`] told the height
+    /// it's laid out at, which what it holds ([`Hold`]) reads.
+    held: Option<Floor>,
 }
 
 #[derive(Default)]
@@ -373,6 +419,21 @@ impl Smooth {
 
 impl<M> Hooks<M> for Smooth {
     type State = SmoothState;
+
+    /// Held down, the height it's laid out at goes to what it holds
+    /// ([`Hold`]), which is laid out inside it right after.
+    fn layout(
+        &mut self,
+        limits: &layout::Limits,
+        child: &mut dyn FnMut(&layout::Limits) -> layout::Node,
+    ) -> layout::Node {
+        if let Some(held) = &self.held {
+            let height = limits.max().height;
+            let height = if height.is_finite() { height } else { 0.0 };
+            held.set(height);
+        }
+        child(limits)
+    }
 
     fn update(
         &mut self,
@@ -660,6 +721,32 @@ impl operation::Scrollable for Puts<'_> {
 /// the scrollable would move by it at once, for the [`Smooth`] round it.
 struct Claim;
 
+/// What a [`held_scroll_view`] holds: laid out at least as tall as the
+/// list, at the foot of that room.
+struct Hold {
+    floor: Floor,
+}
+
+impl<M> Hooks<M> for Hold {
+    type State = super::Stateless;
+
+    const NESTS: bool = true;
+
+    fn layout(
+        &mut self,
+        limits: &layout::Limits,
+        child: &mut dyn FnMut(&layout::Limits) -> layout::Node,
+    ) -> layout::Node {
+        let node = child(limits);
+        let size = node.size();
+        let height = size.height.max(self.floor.get());
+        layout::Node::with_children(
+            Size::new(size.width, height),
+            vec![node.move_to((0.0, height - size.height))],
+        )
+    }
+}
+
 #[derive(Default)]
 pub struct ClaimState {
     shift: bool,
@@ -812,6 +899,30 @@ mod tests {
         ]);
         let seen = offsets(ui);
         assert_eq!(seen, [360.0]);
+    }
+
+    #[test]
+    fn a_held_down_list_keeps_what_it_holds_at_its_foot_at_any_height() {
+        // As a window grows under a short chat: each height lays what it
+        // holds out at its foot, with no report from the scrollable, which
+        // says nothing while what it holds fits.
+        for height in [400.0, 650.0] {
+            let floor = Floor::default();
+            let held: Element<'_, Message> = held_scroll_view(
+                column![iced::widget::text("newest")].width(Length::Fill),
+                &floor,
+            )
+            .width(300)
+            .height(Length::Fill)
+            .into();
+            let mut ui = Simulator::with_size(Settings::default(), Size::new(300.0, height), held);
+            let newest = ui.find("newest").expect("shown").bounds();
+            assert!(
+                (newest.y + newest.height - height).abs() < 1.0,
+                "at the foot of {height}: {newest:?}"
+            );
+            assert_eq!(floor.get(), height);
+        }
     }
 
     #[test]

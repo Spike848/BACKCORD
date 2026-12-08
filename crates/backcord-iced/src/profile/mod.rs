@@ -870,6 +870,23 @@ pub(crate) fn banner_ground(ctx: crate::ctx::Ctx<'_>, shown: &Shown) -> Option<u
     Some(colour)
 }
 
+/// What a banner is drawn over. On a themed card with a banner picture,
+/// nothing of its own: where the picture is see-through (a transparent
+/// PNG's clear parts) the card's theme runs up under it, as on Discord,
+/// never the banner colour (the accent) the picture took the place of.
+/// Else [`banner_ground`], else `otherwise`.
+pub(crate) fn banner_backing(
+    ctx: crate::ctx::Ctx<'_>,
+    shown: &Shown,
+    themed: bool,
+    otherwise: iced::Color,
+) -> iced::Color {
+    if themed && shown.look.profile().banner.is_some() {
+        return iced::Color::TRANSPARENT;
+    }
+    banner_ground(ctx, shown).map_or(otherwise, crate::style::hex)
+}
+
 /// A picture for a profile at its size, made once while it's shown.
 pub(crate) fn profile_picture(
     ctx: crate::ctx::Ctx<'_>,
