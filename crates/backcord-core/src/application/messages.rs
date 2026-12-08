@@ -406,6 +406,36 @@ impl Application {
         })]
     }
 
+    /// Fast PFP: downloads a message's picture beside the temporary files,
+    /// then opens the profile editor with it as the avatar or banner.
+    pub(super) fn set_picture_from(
+        &mut self,
+        item: String,
+        index: usize,
+        kind: chat::ProfilePicture,
+    ) -> Vec<Effect> {
+        let Some(attachment) = self
+            .state
+            .message(&item)
+            .and_then(|message| message.attachments.get(index))
+            .filter(|attachment| attachment.image || attachment.video)
+        else {
+            return vec![];
+        };
+        let extension = attachment
+            .name
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .filter(|extension| ["png", "jpg", "jpeg", "gif", "webp"].contains(&extension.as_str()))
+            .unwrap_or_else(|| "png".into());
+        let path = std::env::temp_dir().join(format!(
+            "backcord-picture-{}.{extension}",
+            crate::clock::now_ms()
+        ));
+        self.fast_picture = Some((kind, path.clone(), false));
+        self.save_attachment(item, index, path)
+    }
+
     pub(super) fn copy_attachment(&self, item: String, index: usize) -> Vec<Effect> {
         if self.state.preview
             || !self

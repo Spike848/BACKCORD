@@ -2480,6 +2480,13 @@ pub enum Action {
     /// Block Keywords' words changed: the timeline shows again without the
     /// messages they now hide.
     RefilterHidden,
+    /// Fast PFP: a message's picture as this account's avatar or banner,
+    /// in the profile editor, to save there.
+    SetPictureFrom {
+        item: String,
+        index: usize,
+        kind: chat::ProfilePicture,
+    },
     /// Whether the newest message of the selected room is in view, with the
     /// window in front and no jump settling; see [`AppState::reading`].
     Reading(bool),
@@ -3705,6 +3712,9 @@ pub struct Application {
     /// The message [`Action::Jump`] or [`Action::JumpToUnread`] brings into
     /// view once the timeline has it.
     seeking: Option<Seeking>,
+    /// Fast PFP: the picture a message's menu set as avatar or banner, by
+    /// the file it's downloading to, and whether it came.
+    fast_picture: Option<(chat::ProfilePicture, PathBuf, bool)>,
     /// The messages around one were asked for. Until they come, the
     /// selected room's timelines are of what showed before, and are left.
     focusing: bool,
@@ -3812,6 +3822,14 @@ fn pictures_on_screen<'a>(
         .filter(move |_| list_avatars)
         .filter_map(|server| server.icon.as_deref())
         .chain(state.account_avatar.as_deref())
+        // Switch Accounts' list: each saved account's avatar, which nothing
+        // else on screen may ask for.
+        .chain(
+            state
+                .saved_accounts
+                .iter()
+                .filter_map(|saved| saved.avatar.as_deref()),
+        )
         .chain(cosmetics.decoration(state.account_decoration.as_deref()))
         .chain(
             state
@@ -6232,6 +6250,9 @@ impl Application {
                 self.state.messages = self.without_blocked(all);
                 vec![]
             }
+            Action::SetPictureFrom { item, index, kind } => {
+                self.set_picture_from(item, index, kind)
+            }
             Action::RefilterHidden => {
                 let all = match self.with_blocked.take() {
                     Some((all, shown)) if Arc::ptr_eq(&shown, &self.state.messages) => all,
@@ -6311,11 +6332,14 @@ impl Application {
     /// aside then, sharing its messages, to show them again.
     fn without_blocked(&mut self, messages: TimelineArc) -> TimelineArc {
         // Block Keywords leaves out others' messages saying one of its words.
-        let words = crate::extras::blocks_any();
+        let words = crate::extras::blocks_any() || crate::extras::hides_anyone();
         let hide_blocked = self.state.hide_blocked;
         let hidden = |message: &chat::ChatMessage| {
             (hide_blocked && message.blocked)
-                || (words && !message.own && crate::extras::blocks_text(&message.body))
+                || (words
+                    && !message.own
+                    && (crate::extras::blocks_text(&message.body)
+                        || crate::extras::hides_person(&message.sender)))
         };
         if !messages.iter().any(|message| hidden(message)) {
             self.with_blocked = None;
@@ -7297,6 +7321,21 @@ impl Application {
                 }
             }
             Event::Saved { room, name, result } => {
+                // Fast PFP: the picture came; the profile editor opens with it.
+                if let Some((_, path, came)) = &mut self.fast_picture
+                    && path
+                        .file_name()
+                        .is_some_and(|file| file.to_string_lossy() == name)
+                {
+                    if result.is_err() {
+                        self.fast_picture = None;
+                        self.state.notice =
+                            Some("Could not download the picture from Discord.".into());
+                        return vec![];
+                    }
+                    *came = true;
+                    return self.edit_profile();
+                }
                 if self.state.selected.as_ref() == Some(&room) {
                     self.state.notice = Some(match result {
                         Ok(()) => format!("Saved {name}."),

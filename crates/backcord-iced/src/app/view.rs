@@ -179,6 +179,15 @@ impl App {
         for layer in crate::call::dm::call_layers(self) {
             layers = layers.push(layer);
         }
+        // Floating Notes' notepad, at the chat's top right.
+        if let Some(notes) = crate::floating_notes::view(self) {
+            let right = crate::conversation::chat_right(self) - 16.0;
+            layers = layers.push(Place::new(
+                notes,
+                Point::new(right - crate::floating_notes::WIDTH, 64.0),
+                8.0,
+            ));
+        }
         // Over the call's layers, under its popups and Settings.
         if let Some(island) = crate::island::view(self) {
             layers = layers.push(island);
@@ -256,6 +265,9 @@ impl App {
             layers = layers
                 .push(outside(Message::Status(crate::status::Event::Close), false))
                 .push(popover);
+        }
+        if let Some(gallery) = crate::gallery::view(self) {
+            layers = layers.push(gallery);
         }
         if let Some(dialog) = crate::status::dialog_view(&self.status, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::StatusEditor), dialog));

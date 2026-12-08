@@ -330,6 +330,15 @@ pub enum Pref {
     UnreadCountMuted(bool),
     MessagePeek(bool),
     UserVoiceShow(bool),
+    ChannelGallery(bool),
+    AutoTranslate(bool),
+    FloatingNotes(bool),
+    /// Client Side Block: on, and its ids as written.
+    ClientBlock(bool),
+    ClientBlocked(String),
+    FastPfp(bool),
+    BlurNsfw(bool),
+    OpenInApp(bool),
     GifCollections(bool),
     FavoriteMedia(bool),
     Modes(bool),
@@ -1572,6 +1581,53 @@ impl Settings {
             Pref::GifCollections(on) => {
                 prefs.gif_collections_on = Some(on);
                 cx.keep("gif_collections_on", on);
+            }
+            Pref::OpenInApp(on) => {
+                prefs.open_in_app = Some(on);
+                backcord_core::extras::set_open_in_app(on);
+                cx.keep("open_in_app", on);
+            }
+            Pref::BlurNsfw(on) => {
+                prefs.blur_nsfw = Some(on);
+                cx.request(Request::Changed(Shown::Rows));
+                cx.keep("blur_nsfw", on);
+            }
+            Pref::FastPfp(on) => {
+                prefs.fast_pfp = Some(on);
+                backcord_core::extras::set_fast_pfp(on);
+                cx.keep("fast_pfp", on);
+            }
+            Pref::ClientBlock(on) => {
+                prefs.client_block = Some(on);
+                backcord_core::extras::set_hidden_people(
+                    on,
+                    prefs.client_blocked.as_deref().unwrap_or_default(),
+                );
+                cx.keep("client_block", on);
+                cx.dispatch(Action::RefilterHidden);
+                cx.request(Request::Changed(Shown::Roster));
+            }
+            Pref::ClientBlocked(list) => {
+                backcord_core::extras::set_hidden_people(
+                    prefs.client_block.unwrap_or(false),
+                    &list,
+                );
+                prefs.client_blocked = Some(list.clone());
+                cx.keep("client_blocked", list);
+                cx.dispatch(Action::RefilterHidden);
+                cx.request(Request::Changed(Shown::Roster));
+            }
+            Pref::FloatingNotes(on) => {
+                prefs.floating_notes = Some(on);
+                cx.keep("floating_notes", on);
+            }
+            Pref::AutoTranslate(on) => {
+                prefs.auto_translate = Some(on);
+                cx.keep("auto_translate", on);
+            }
+            Pref::ChannelGallery(on) => {
+                prefs.channel_gallery = Some(on);
+                cx.keep("channel_gallery", on);
             }
             Pref::UserVoiceShow(on) => {
                 prefs.user_voice_show = Some(on);

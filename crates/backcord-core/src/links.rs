@@ -273,6 +273,29 @@ fn escape(text: &str, out: &mut String) {
     }
 }
 
+/// Open in App: the address of an app's own page for a Spotify or Steam
+/// web page, which the app opens if installed: `spotify:track:ID` and
+/// `steam://openurl/PAGE`. None for anything else.
+pub fn app_uri(page: &str) -> Option<String> {
+    let rest = page.strip_prefix("https://")?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    match host.to_ascii_lowercase().as_str() {
+        "open.spotify.com" => {
+            let path = path.split(['?', '#']).next().unwrap_or_default();
+            let mut parts = path.split('/').filter(|part| !part.starts_with("intl-"));
+            let kind = parts.next()?;
+            let id = parts.next()?;
+            let kinds = ["track", "album", "playlist", "artist", "episode", "show"];
+            (kinds.contains(&kind)
+                && !id.is_empty()
+                && id.chars().all(|c| c.is_ascii_alphanumeric()))
+            .then(|| format!("spotify:{kind}:{id}"))
+        }
+        "store.steampowered.com" | "steamcommunity.com" => Some(format!("steam://openurl/{page}")),
+        _ => None,
+    }
+}
+
 /// Embedded URLs: `text` with its links to X, Twitter, Bluesky and Reddit
 /// posts going to the sites that make them embed in Discord (fixupx,
 /// fxtwitter, fxbsky, rxddit). The rest stays as typed.
@@ -468,6 +491,21 @@ fn addresses(text: &str) -> Vec<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_in_app_knows_spotify_and_steam() {
+        assert_eq!(
+            app_uri("https://open.spotify.com/intl-it/track/4uLU6hMCjMI75M1A2tKUQC?si=x")
+                .as_deref(),
+            Some("spotify:track:4uLU6hMCjMI75M1A2tKUQC")
+        );
+        assert_eq!(
+            app_uri("https://store.steampowered.com/app/620/").as_deref(),
+            Some("steam://openurl/https://store.steampowered.com/app/620/")
+        );
+        assert_eq!(app_uri("https://open.spotify.com/user/x"), None);
+        assert_eq!(app_uri("https://example.com/a"), None);
+    }
 
     #[test]
     fn embedded_urls_send_posts_to_the_sites_that_embed_them() {

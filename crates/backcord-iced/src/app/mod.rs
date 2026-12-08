@@ -227,6 +227,10 @@ pub struct App {
     pub icons_ahead: std::collections::HashSet<String>,
     /// Stream Proof, while on.
     pub stream_proof: crate::stream_proof::StreamProof,
+    /// Floating Notes' notepad.
+    pub notes: crate::floating_notes::Notes,
+    /// Channel Gallery: open over the window.
+    pub gallery_open: bool,
     /// The thread beside the channel, while it shows, the last message it
     /// had read, and the side composers' fields (`thread.rs`).
     pub aside: Option<Box<crate::thread::Aside>>,
@@ -503,6 +507,8 @@ impl App {
             file_host_uploading: None,
             link_check: None,
             stream_proof: Default::default(),
+            notes: Default::default(),
+            gallery_open: false,
             icons_ahead: Default::default(),
             aside: None,
             seen_aside: None,
@@ -737,6 +743,8 @@ impl App {
             Message::Composing(event) => crate::composing::update(self, event),
             Message::QuickTools(event) => crate::quick_tools::update(self, event),
             Message::StreamProof(event) => self.stream_proof_event(event),
+            Message::Notes(event) => self.notes_event(event),
+            Message::Gallery(event) => self.gallery_event(event),
             Message::Thread(event) => crate::thread::update(self, event),
             Message::Popover(event) => crate::header_popovers::popover_event(self, event),
             Message::Modal(event) => {

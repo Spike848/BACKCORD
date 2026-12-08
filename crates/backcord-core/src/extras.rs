@@ -190,6 +190,42 @@ pub fn blocks_text(body: &str) -> bool {
     words.iter().any(|word| body.contains(word.as_str()))
 }
 
+/// Client Side Block: people whose messages and member rows are left out,
+/// here only, by user id; none while it's off.
+static HIDDEN_PEOPLE: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// Client Side Block: on with the ids as Settings has them.
+pub fn set_hidden_people(on: bool, list: &str) {
+    let ids = if on {
+        crate::message_log::ids(list)
+    } else {
+        Vec::new()
+    };
+    *HIDDEN_PEOPLE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = ids;
+}
+
+/// Whether Client Side Block hides anyone.
+pub fn hides_anyone() -> bool {
+    !HIDDEN_PEOPLE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_empty()
+}
+
+/// Whether Client Side Block hides the user `user` (an id, or a sender).
+pub fn hides_person(user: &str) -> bool {
+    let people = HIDDEN_PEOPLE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if people.is_empty() {
+        return false;
+    }
+    let user = crate::discord::sender_user(user).unwrap_or(user);
+    people.iter().any(|id| id == user)
+}
+
 /// Whether Block Keywords has any word to hide.
 pub fn blocks_any() -> bool {
     !BLOCKED_WORDS
@@ -218,6 +254,28 @@ pub fn set_favorite_media(on: bool) {
 
 pub fn favorite_media() -> bool {
     FAVORITE_MEDIA.load(Ordering::Relaxed)
+}
+
+/// Open in App: Spotify and Steam links open in their apps.
+static OPEN_IN_APP: AtomicBool = AtomicBool::new(false);
+
+pub fn set_open_in_app(on: bool) {
+    OPEN_IN_APP.store(on, Ordering::Relaxed);
+}
+
+pub fn open_in_app() -> bool {
+    OPEN_IN_APP.load(Ordering::Relaxed)
+}
+
+/// Fast PFP: a picture's menu sets it as the avatar or banner.
+static FAST_PFP: AtomicBool = AtomicBool::new(false);
+
+pub fn set_fast_pfp(on: bool) {
+    FAST_PFP.store(on, Ordering::Relaxed);
+}
+
+pub fn fast_pfp() -> bool {
+    FAST_PFP.load(Ordering::Relaxed)
 }
 
 /// New Channel Alerts: a notification when a server gets a channel.

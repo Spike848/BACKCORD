@@ -176,6 +176,25 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
             .unwrap_or(choices.len());
         choices.insert(at_end, MenuChoice::JumpToDate);
         choices.insert(at_end + 1, MenuChoice::JumpToFirst);
+        if app.layout.prefs.channel_gallery.unwrap_or(false) {
+            choices.insert(at_end + 2, MenuChoice::Gallery);
+        }
+        if app.layout.prefs.auto_translate.unwrap_or(false) {
+            choices.insert(
+                at_end + 2,
+                if app
+                    .layout
+                    .prefs
+                    .auto_translate_rooms
+                    .iter()
+                    .any(|room| room == id)
+                {
+                    MenuChoice::AutoTranslateOff
+                } else {
+                    MenuChoice::AutoTranslateOn
+                },
+            );
+        }
     }
     if !header && core.state.may_export_chat(id) {
         let at_end = choices
@@ -610,6 +629,32 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         }
         MenuChoice::CloseAllFolders => return crate::rail::close_all_folders(app),
         MenuChoice::ServerInfo => return open_server_info(app, place, Point::ORIGIN),
+        MenuChoice::Gallery => {
+            let state = app.client.state();
+            if state.selected.as_deref() != Some(place.as_str()) || !state.shows_text() {
+                let voice = state
+                    .rooms
+                    .iter()
+                    .any(|known| known.id == place && known.voice);
+                app.client.dispatch(if voice {
+                    Action::OpenChat(place.clone())
+                } else {
+                    Action::Open(place.clone())
+                });
+            }
+            let sync = app.sync();
+            return Task::batch([sync, app.gallery_event(crate::gallery::Event::Open)]);
+        }
+        MenuChoice::AutoTranslateOn | MenuChoice::AutoTranslateOff => {
+            let rooms = &mut app.layout.prefs.auto_translate_rooms;
+            rooms.retain(|room| *room != place);
+            if choice == MenuChoice::AutoTranslateOn {
+                rooms.push(place);
+            }
+            let kept = rooms.clone();
+            crate::layout::store(app.client.root(), "auto_translate_rooms", kept);
+            return app.sync();
+        }
         MenuChoice::MuteAllServers => {
             use backcord_core::chat::{Muting, NotificationChange};
             let servers: Vec<String> = app
@@ -1176,7 +1221,10 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::RemoveDeleted
         | MenuChoice::EncryptionPassword
         | MenuChoice::JumpToDate
-        | MenuChoice::JumpToFirst => 4,
+        | MenuChoice::JumpToFirst
+        | MenuChoice::AutoTranslateOn
+        | MenuChoice::Gallery
+        | MenuChoice::AutoTranslateOff => 4,
         MenuChoice::Apps => 10,
         MenuChoice::LocalMute
         | MenuChoice::SoundboardMute
@@ -1236,6 +1284,8 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::JumpToDate => Icon::Calendar,
         C::JumpToFirst => Icon::ChevronUp,
         C::ServerInfo => Icon::CircleInfoFilled,
+        C::AutoTranslateOn | C::AutoTranslateOff => Icon::Globe,
+        C::Gallery => Icon::Image,
         C::JoinVoice | C::Call | C::JoinWhenFree => Icon::Phone,
         C::NotifyWhenFree => Icon::Bell,
         C::StopWaitingForSpot => Icon::X,
@@ -1415,6 +1465,9 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::MuteServer => backcord_iced_kit::i18n::tr("Mute server"),
         MenuChoice::MuteAllServers => backcord_iced_kit::i18n::tr("Mute all servers"),
         MenuChoice::ServerInfo => backcord_iced_kit::i18n::tr("Server Info"),
+        MenuChoice::AutoTranslateOn => backcord_iced_kit::i18n::tr("Turn On Auto Translate"),
+        MenuChoice::Gallery => backcord_iced_kit::i18n::tr("Gallery"),
+        MenuChoice::AutoTranslateOff => backcord_iced_kit::i18n::tr("Turn Off Auto Translate"),
         MenuChoice::UnmuteServer => backcord_iced_kit::i18n::tr("Unmute server"),
         MenuChoice::ServerNotifications => backcord_iced_kit::i18n::tr("Notification settings"),
         MenuChoice::ShowAllChannels => backcord_iced_kit::i18n::tr("Show all channels"),

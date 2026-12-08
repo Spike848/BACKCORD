@@ -14,6 +14,17 @@ pub fn open(page: &str) {
         tracing::info!(page, "not opening a page from the test display");
         return;
     }
+    // Open in App: Spotify's and Steam's pages in their apps, on Windows.
+    #[cfg(windows)]
+    if backcord_core::extras::open_in_app()
+        && let Some(uri) = backcord_core::links::app_uri(page)
+        && std::process::Command::new("explorer.exe")
+            .arg(&uri)
+            .spawn()
+            .is_ok()
+    {
+        return;
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
     match xdg_open(page.as_ref()) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

@@ -763,6 +763,10 @@ impl Application {
         if !refreshed && editor.wishlist == Wishlist::Loading {
             effects.extend(editor.ask_wishlist());
         }
+        // Fast PFP: the picture downloaded for it goes in now.
+        if let Some((kind, path, true)) = self.fast_picture.take() {
+            effects.extend(self.pick_profile_picture(kind, path));
+        }
         effects
     }
 

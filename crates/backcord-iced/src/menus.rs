@@ -283,6 +283,9 @@ pub enum MenuAct {
     /// copied, saved, its address copied or opened.
     CopyImage,
     SaveMedia,
+    /// Fast PFP: the picture as this account's avatar, or its banner.
+    SetAsAvatar,
+    SetAsBanner,
     CopyMediaLink,
     OpenMediaLink,
     /// Reverse Image Search: the picture searched with the engine at this
@@ -1050,6 +1053,8 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         }
         MenuAct::CopyImage
         | MenuAct::SaveMedia
+        | MenuAct::SetAsAvatar
+        | MenuAct::SetAsBanner
         | MenuAct::CopyMediaLink
         | MenuAct::OpenMediaLink
         | MenuAct::SearchImage(_) => {
@@ -1411,6 +1416,8 @@ pub fn act(
         | MenuAct::RailPicked(_)
         | MenuAct::CopyImage
         | MenuAct::SaveMedia
+        | MenuAct::SetAsAvatar
+        | MenuAct::SetAsBanner
         | MenuAct::CopyMediaLink
         | MenuAct::OpenMediaLink
         | MenuAct::SearchImage(_)

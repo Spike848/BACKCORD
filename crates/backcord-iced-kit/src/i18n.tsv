@@ -5690,7 +5690,6 @@ Recent Activity	Attività recente
 Creation Date	Data di creazione
 View as	Visualizza come
 List	Elenco
-Gallery	Galleria
 Clear	Cancella
 Edit Tags	Modifica tag
 No posts match the tags chosen.	Nessun post ha i tag scelti.
@@ -7548,3 +7547,28 @@ Collection	Raccolta
 + New	+ Nuova
 Delete	Elimina
 All	Tutti
+Open in App	Apri nell'app
+Spotify and Steam links you click open in the Spotify and Steam apps rather than the browser, when they're installed.	I link di Spotify e Steam che clicchi si aprono nelle app di Spotify e Steam invece che nel browser, se sono installate.
+Blur NSFW	Sfoca NSFW
+Covers every picture and video in age-restricted (NSFW) channels, as a spoiler is: a click shows it.	Copre ogni immagine e video nei canali con limite d'età (NSFW), come uno spoiler: un clic lo mostra.
+Fast PFP	Avatar veloce
+Adds Set as Avatar and Set as Banner to a picture's menu in chat: the profile editor opens with it, to save there.	Aggiunge Imposta come avatar e Imposta come banner al menu di un'immagine in chat: si apre l'editor del profilo con l'immagine, da salvare lì.
+Set as Avatar	Imposta come avatar
+Set as Banner	Imposta come banner
+Client Side Block	Blocco locale
+Hides the people you choose here only, without blocking them on Discord: their messages leave every chat and they leave the member list. They aren't told.	Nasconde le persone che scegli solo qui, senza bloccarle su Discord: i loro messaggi spariscono da ogni chat e loro dalla lista membri. Non vengono avvisate.
+User IDs separated by commas. Copy ID is in a person's menu with Developer Mode on.	ID utente separati da virgole. Copia ID è nel menu di una persona con la Modalità sviluppatore attiva.
+Floating Notes	Note flottanti
+Adds a pencil to the chat's header: it opens a notepad over the chat with your notes for that channel or DM, kept only on this PC.	Aggiunge una matita all'intestazione della chat: apre un blocco note sopra la chat con le tue note per quel canale o DM, salvate solo su questo PC.
+Notes	Note
+Write anything: only you see it, here.	Scrivi quello che vuoi: lo vedi solo tu, qui.
+Auto Translate	Traduzione automatica
+Adds Auto Translate to a channel's or DM's menu: there, the newest messages of others are translated as they come, with the translation service chosen in Settings → Language; those already in your language are left alone.	Aggiunge Traduzione automatica al menu di un canale o DM: lì gli ultimi messaggi degli altri vengono tradotti appena arrivano, col servizio di traduzione scelto in Impostazioni → Lingua; quelli già nella tua lingua restano come sono.
+Turn On Auto Translate	Attiva traduzione automatica
+Turn Off Auto Translate	Disattiva traduzione automatica
+Channel Gallery	Galleria del canale
+Adds Gallery to a channel's or DM's menu: its pictures and videos in a grid, the newest first, from the messages loaded; a click shows one large.	Aggiunge Galleria al menu di un canale o DM: le sue immagini e i video in una griglia, dai più recenti, presi dai messaggi caricati; un clic ne mostra uno in grande.
+Gallery	Galleria
+No pictures or videos in the messages loaded. Scroll the chat up to load older ones.	Nessuna immagine o video nei messaggi caricati. Scorri la chat verso l'alto per caricare quelli più vecchi.
+Opening the account in another window...	Apro l'account in un'altra finestra...
+Could not open another window:	Impossibile aprire un'altra finestra:

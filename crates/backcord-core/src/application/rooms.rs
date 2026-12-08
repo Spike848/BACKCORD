@@ -86,6 +86,12 @@ pub enum MenuChoice {
     /// Server Info: a card of the server's facts, each copied by a click.
     /// The window adds it to a server's menu while the plug-in is on.
     ServerInfo,
+    /// Auto Translate: turned on or off for a channel or DM. The window adds
+    /// it to their menus while the plug-in is on.
+    AutoTranslateOn,
+    /// Channel Gallery: the conversation's pictures and videos in a grid.
+    Gallery,
+    AutoTranslateOff,
     /// Send someone an invite to one of this account's Discord servers, in
     /// a submenu of them; see `places.rs`.
     InviteToServer,

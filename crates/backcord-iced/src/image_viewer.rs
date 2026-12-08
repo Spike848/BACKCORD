@@ -741,6 +741,18 @@ pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Tas
     match act {
         MenuAct::CopyImage => Task::batch([focus, app.image_event(Event::Copy(item, index))]),
         MenuAct::SaveMedia => Task::batch([focus, save(item, index, app.client.state())]),
+        MenuAct::SetAsAvatar | MenuAct::SetAsBanner => {
+            app.client.dispatch(Action::SetPictureFrom {
+                item,
+                index,
+                kind: if act == MenuAct::SetAsAvatar {
+                    backcord_core::chat::ProfilePicture::Avatar
+                } else {
+                    backcord_core::chat::ProfilePicture::Banner
+                },
+            });
+            Task::batch([focus, app.sync()])
+        }
         MenuAct::CopyMediaLink => Task::batch([focus, iced::clipboard::write(link.to_string())]),
         MenuAct::OpenMediaLink => {
             crate::browser::open(&link);
@@ -779,6 +791,19 @@ pub fn media_rows(index: usize, video: bool, preview: bool, link: bool) -> Vec<M
                 backcord_iced_kit::i18n::tr("Save Image")
             },
             Icon::Download,
+        ));
+    }
+    // Fast PFP: a picture as the avatar or the banner.
+    if link && !video && !preview && backcord_core::extras::fast_pfp() {
+        rows.push(row(
+            MenuAct::SetAsAvatar,
+            backcord_iced_kit::i18n::tr("Set as Avatar"),
+            Icon::User,
+        ));
+        rows.push(row(
+            MenuAct::SetAsBanner,
+            backcord_iced_kit::i18n::tr("Set as Banner"),
+            Icon::Image,
         ));
     }
     if link {

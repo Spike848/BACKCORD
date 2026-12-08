@@ -701,6 +701,23 @@ pub struct Prefs {
     pub message_peek: Option<bool>,
     /// User Voice Show: the member list marks who is in a voice channel.
     pub user_voice_show: Option<bool>,
+    /// Channel Gallery: Gallery in conversations' menus.
+    pub channel_gallery: Option<bool>,
+    /// Auto Translate: on, and the channels and DMs it translates, by room id.
+    pub auto_translate: Option<bool>,
+    pub auto_translate_rooms: Vec<String>,
+    /// Floating Notes: on, and each conversation's notes by its room id.
+    pub floating_notes: Option<bool>,
+    pub notes_by_room: std::collections::HashMap<String, String>,
+    /// Client Side Block: on, and the people it hides, by id as written.
+    pub client_block: Option<bool>,
+    pub client_blocked: Option<String>,
+    /// Fast PFP.
+    pub fast_pfp: Option<bool>,
+    /// Blur NSFW.
+    pub blur_nsfw: Option<bool>,
+    /// Open in App.
+    pub open_in_app: Option<bool>,
     /// Favorite Media.
     pub favorite_media: Option<bool>,
     /// Collapsible UI: on, and what Focus View hides beside the server list:

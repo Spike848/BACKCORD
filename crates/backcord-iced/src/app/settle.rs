@@ -205,6 +205,8 @@ impl App {
         }
         // Keybinds rest while one is recorded, so pressing a toggle's keys
         // to record them doesn't toggle it.
+        // Auto Translate: the channel's new messages.
+        tasks.push(crate::translate::auto(self));
         let recording = self.recording_keybind();
         if recording != self.keybinds.paused {
             self.keybinds.paused = recording;

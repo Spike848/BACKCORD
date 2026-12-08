@@ -291,8 +291,14 @@ fn favorite_star<'a>(
 
 /// Whether a message's attachment `at` is a spoiler not yet uncovered.
 pub fn covered(ctx: crate::ctx::Ctx<'_>, message: &ChatMessage, at: usize) -> bool {
-    message.attachments[at].spoiler
-        && !ctx.spoilers_shown()
+    // Blur NSFW: in an age-restricted channel every picture is covered too.
+    let nsfw = ctx.layout.prefs.blur_nsfw.unwrap_or(false)
+        && ctx
+            .state
+            .selected
+            .as_deref()
+            .is_some_and(|room| ctx.app.channel_nsfw(room));
+    ((message.attachments[at].spoiler && !ctx.spoilers_shown()) || nsfw)
         && !ctx
             .lanes
             .timeline

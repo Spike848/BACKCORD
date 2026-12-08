@@ -247,6 +247,10 @@ pub fn member_lines(
                 icon: member.group_icon.clone(),
             });
         }
+        // Client Side Block: they're left out of the list too.
+        if backcord_core::extras::hides_person(&member.id) {
+            continue;
+        }
         if let Some(look) = kept(index, member) {
             lines.push(MemberLine::Member(look));
             continue;

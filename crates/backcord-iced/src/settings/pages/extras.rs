@@ -76,7 +76,11 @@ pub enum Extra {
     CustomUserColors,
     Timezones,
     CollapsibleUi,
+    ClientBlock,
 }
+
+/// Client Side Block's card and dialog text.
+const CLIENT_BLOCK_ABOUT: &str = "Hides the people you choose here only, without blocking them on Discord: their messages leave every chat and they leave the member list. They aren't told.";
 
 /// Collapsible UI's card and dialog text.
 const COLLAPSIBLE_ABOUT: &str = "Focus View (the meditating person by the Inbox) hides more than the server list: the channel list, or your account card, as you choose here. Click it again to bring them back.";
@@ -107,6 +111,12 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
         prefs.unlock_embeds.unwrap_or(false),
     );
     backcord_core::extras::set_copy_anything(prefs.copy_anything.unwrap_or(false));
+    backcord_core::extras::set_hidden_people(
+        prefs.client_block.unwrap_or(false),
+        prefs.client_blocked.as_deref().unwrap_or_default(),
+    );
+    backcord_core::extras::set_fast_pfp(prefs.fast_pfp.unwrap_or(false));
+    backcord_core::extras::set_open_in_app(prefs.open_in_app.unwrap_or(false));
     backcord_core::extras::set_favorite_media(prefs.favorite_media.unwrap_or(false));
     backcord_core::extras::set_embedded_urls(prefs.embedded_urls.unwrap_or(false));
     backcord_core::extras::set_block_keywords(
@@ -648,6 +658,11 @@ impl PluginGroup {
             | Pref::ClickableRoles(..)
             | Pref::CopyAnything(..)
             | Pref::UnlockEmbeds(..)
+            | Pref::ChannelGallery(..)
+            | Pref::AutoTranslate(..)
+            | Pref::FloatingNotes(..)
+            | Pref::BlurNsfw(..)
+            | Pref::OpenInApp(..)
             | Pref::FavoriteMedia(..)
             | Pref::CollapsibleUi(..)
             | Pref::BlockKeywords(..)
@@ -659,6 +674,8 @@ impl PluginGroup {
             | Pref::HiddenFlags(..)
             | Pref::KeepNickname(..)
             | Pref::RelationshipNotifier(..)
+            | Pref::ClientBlock(..)
+            | Pref::FastPfp(..)
             | Pref::Modes(..)
             | Pref::ProfileSets(..)
             | Pref::StatusPresets(..)
@@ -847,6 +864,12 @@ impl<'a> Page<'a> {
         let unread_counts = prefs.unread_count_badge.unwrap_or(false);
         let message_peek = prefs.message_peek.unwrap_or(false);
         let user_voice_show = prefs.user_voice_show.unwrap_or(false);
+        let channel_gallery = prefs.channel_gallery.unwrap_or(false);
+        let auto_translate = prefs.auto_translate.unwrap_or(false);
+        let floating_notes = prefs.floating_notes.unwrap_or(false);
+        let fast_pfp = prefs.fast_pfp.unwrap_or(false);
+        let blur_nsfw = prefs.blur_nsfw.unwrap_or(false);
+        let open_in_app = prefs.open_in_app.unwrap_or(false);
         let gif_collections_on = prefs.gif_collections_on.unwrap_or(false);
         let favorite_media = prefs.favorite_media.unwrap_or(false);
         let modes_on = prefs.modes_on.unwrap_or(false);
@@ -859,6 +882,7 @@ impl<'a> Page<'a> {
         let custom_user_colors = prefs.custom_user_colors.unwrap_or(false);
         let timezones = prefs.timezones.unwrap_or(false);
         let collapsible_ui = prefs.collapsible_ui.unwrap_or(false);
+        let client_block = prefs.client_block.unwrap_or(false);
         let new_user_indicator = prefs.new_user_indicator.unwrap_or(false);
         let mute_all_servers = prefs.mute_all_servers.unwrap_or(false);
         let questify = crate::questify::on(prefs);
@@ -1548,6 +1572,55 @@ impl<'a> Page<'a> {
                 tr("Sorts your favourite GIFs into collections: in the GIF picker's Favorites, + New makes one named as the search box reads, and the + on a GIF puts it in the collection last chosen; − takes it out."),
                 gif_collections_on,
                 Pref::GifCollections(!gif_collections_on),
+                None,
+            ),
+            self.plugin(
+                tr("Open in App"),
+                tr("Spotify and Steam links you click open in the Spotify and Steam apps rather than the browser, when they're installed."),
+                open_in_app,
+                Pref::OpenInApp(!open_in_app),
+                None,
+            ),
+            self.plugin(
+                tr("Blur NSFW"),
+                tr("Covers every picture and video in age-restricted (NSFW) channels, as a spoiler is: a click shows it."),
+                blur_nsfw,
+                Pref::BlurNsfw(!blur_nsfw),
+                None,
+            ),
+            self.plugin(
+                tr("Fast PFP"),
+                tr("Adds Set as Avatar and Set as Banner to a picture's menu in chat: the profile editor opens with it, to save there."),
+                fast_pfp,
+                Pref::FastPfp(!fast_pfp),
+                None,
+            ),
+            self.plugin(
+                tr("Client Side Block"),
+                tr(CLIENT_BLOCK_ABOUT),
+                client_block,
+                Pref::ClientBlock(!client_block),
+                Some(Extra::ClientBlock),
+            ),
+            self.plugin(
+                tr("Floating Notes"),
+                tr("Adds a pencil to the chat's header: it opens a notepad over the chat with your notes for that channel or DM, kept only on this PC."),
+                floating_notes,
+                Pref::FloatingNotes(!floating_notes),
+                None,
+            ),
+            self.plugin(
+                tr("Auto Translate"),
+                tr("Adds Auto Translate to a channel's or DM's menu: there, the newest messages of others are translated as they come, with the translation service chosen in Settings → Language; those already in your language are left alone."),
+                auto_translate,
+                Pref::AutoTranslate(!auto_translate),
+                None,
+            ),
+            self.plugin(
+                tr("Channel Gallery"),
+                tr("Adds Gallery to a channel's or DM's menu: its pictures and videos in a grid, the newest first, from the messages loaded; a click shows one large."),
+                channel_gallery,
+                Pref::ChannelGallery(!channel_gallery),
                 None,
             ),
         ])
@@ -2752,6 +2825,27 @@ impl<'a> Page<'a> {
                     rows,
                 )
             }
+            Extra::ClientBlock => (
+                tr("Client Side Block"),
+                tr(CLIENT_BLOCK_ABOUT),
+                vec![
+                    form::heading(theme, tr("PEOPLE")),
+                    form::field(
+                        theme,
+                        "client-blocked",
+                        "123456789012345678, 987654321098765432",
+                        prefs.client_blocked.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::ClientBlocked(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr(
+                            "User IDs separated by commas. Copy ID is in a person's menu with Developer Mode on.",
+                        ),
+                    ),
+                ],
+            ),
             Extra::CollapsibleUi => {
                 let channels = prefs.collapse_channels.unwrap_or(true);
                 let card = prefs.collapse_card.unwrap_or(false);

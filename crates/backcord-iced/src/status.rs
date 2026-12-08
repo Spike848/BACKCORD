@@ -220,7 +220,17 @@ impl Status {
             Event::ForgetAccount(id) => cx.dispatch(Action::ForgetAccount(id)),
             Event::OpenWindow(id) => {
                 self.popover = None;
-                open_window(cx.client.root(), &id);
+                let notice = match open_window(cx.client.root(), &id) {
+                    Ok(()) => {
+                        backcord_iced_kit::i18n::tr("Opening the account in another window...")
+                            .to_owned()
+                    }
+                    Err(error) => format!(
+                        "{} {error}",
+                        backcord_iced_kit::i18n::tr("Could not open another window:")
+                    ),
+                };
+                cx.dispatch(Action::Notice(notice));
                 return Task::none();
             }
             Event::FocusMode => {
@@ -684,7 +694,12 @@ impl<'a> View<'a> {
             banner,
             placed(face, 12.0, 36.0),
             placed(
-                container(name).height(24).align_y(Alignment::Center),
+                // A long name is cut at the popover's edge.
+                container(name)
+                    .height(24)
+                    .width(POPOVER - 32.0)
+                    .clip(true)
+                    .align_y(Alignment::Center),
                 16.0,
                 128.0
             ),
@@ -866,11 +881,15 @@ impl<'a> View<'a> {
                 &saved.name,
                 24.0
             )),
-            text(saved.name.as_str())
-                .size(16)
-                .color(theme.secondary)
-                .wrapping(text::Wrapping::None)
-                .width(Length::Fill),
+            // A long name is cut at the buttons, not drawn over them.
+            container(
+                text(saved.name.as_str())
+                    .size(16)
+                    .color(theme.secondary)
+                    .wrapping(text::Wrapping::None),
+            )
+            .width(Length::Fill)
+            .clip(true),
         ];
         let mut line = line;
         if let Some(window) = window {
@@ -1195,16 +1214,20 @@ fn played_for(elapsed_ms: u64) -> String {
 
 /// Account Windows: starts another BACKCORD for the saved account `id`,
 /// pinned to it, on a data folder of its own beside this one's.
-fn open_window(root: &std::path::Path, id: &str) {
+fn open_window(root: &std::path::Path, id: &str) -> std::io::Result<()> {
     let folder = root.join("windows").join(id);
     let started = std::env::current_exe().and_then(|program| {
+        tracing::info!(program = %program.display(), folder = %folder.display(), "opening an account in another window");
         std::process::Command::new(program)
             .arg("--data-dir")
             .arg(&folder)
             .env(backcord_core::backcord_discord::token::WINDOW_ACCOUNT, id)
+            .env_remove("BACKCORD_RESTARTED")
+            .env_remove("BACKCORD_GPU_FALLBACK_REASON")
             .spawn()
     });
-    if let Err(error) = started {
+    if let Err(error) = &started {
         tracing::warn!(%error, "could not open the account in another window");
     }
+    started.map(drop)
 }

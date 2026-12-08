@@ -117,6 +117,27 @@ impl Application {
         Some((server, channel, snapshot.user_id.as_deref()?))
     }
 
+    /// Whether the Discord channel or thread `room` is age-restricted
+    /// (NSFW), its channel's for a thread.
+    pub fn channel_nsfw(&self, room: &str) -> bool {
+        #[cfg(feature = "discord")]
+        if let Some((server, Some(channel), _)) = self.discord_place(room)
+            && let Some(found) = server.server.channel(channel)
+        {
+            if found.nsfw {
+                return true;
+            }
+            return found
+                .thread
+                .as_ref()
+                .and(found.parent.as_deref())
+                .and_then(|parent| server.server.channel(parent))
+                .is_some_and(|parent| parent.nsfw);
+        }
+        let _ = room;
+        false
+    }
+
     /// Server Info: the card of the Discord server `id`, when it's known.
     pub fn server_info(&self, id: &str) -> Option<ServerInfo> {
         #[cfg(feature = "discord")]

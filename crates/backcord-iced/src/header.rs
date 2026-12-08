@@ -429,6 +429,15 @@ fn header_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
     let mut push = |icon, label, message: Message, lit| {
         buttons.push(header_icon_button(ctx, icon, label, message, lit));
     };
+    // Floating Notes' pencil: the notepad of this conversation.
+    if crate::floating_notes::on(&ctx.layout.prefs) && ctx.state.selected.is_some() {
+        push(
+            Icon::Pencil,
+            backcord_iced_kit::i18n::tr("Notes"),
+            Message::Notes(crate::floating_notes::Event::Toggle),
+            false,
+        );
+    }
     if header.can_threads {
         let open = ctx.state.thread_list().is_some();
         push(

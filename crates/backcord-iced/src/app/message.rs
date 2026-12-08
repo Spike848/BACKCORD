@@ -210,6 +210,8 @@ pub enum Message {
     QuickTools(crate::quick_tools::Event),
     /// Stream Proof's button (`stream_proof.rs`).
     StreamProof(crate::stream_proof::Event),
+    Notes(crate::floating_notes::Event),
+    Gallery(crate::gallery::Event),
     /// The thread beside the channel, or the New Thread form (`thread.rs`).
     Thread(crate::thread::Event),
     Popover(crate::header_popovers::Event),

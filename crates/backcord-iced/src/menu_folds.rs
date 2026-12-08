@@ -223,6 +223,8 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::EndPoll => Fold::Message,
         MenuAct::CopyImage
         | MenuAct::SaveMedia
+        | MenuAct::SetAsAvatar
+        | MenuAct::SetAsBanner
         | MenuAct::CopyMediaLink
         | MenuAct::OpenMediaLink
         | MenuAct::SearchImage(_)

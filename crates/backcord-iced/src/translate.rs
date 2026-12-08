@@ -124,6 +124,8 @@ pub enum Shown {
 #[derive(Default)]
 pub struct Translations {
     shown: HashMap<String, Shown>,
+    /// Auto Translate: the messages already asked for, shown or not.
+    auto_asked: std::collections::HashSet<String>,
 }
 
 impl Translations {
@@ -148,6 +150,9 @@ pub enum Event {
     /// Revert Translation, or a failure dismissed, under a message.
     Revert(String),
     Translated(String, Result<Translated, Failure>),
+    /// Auto Translate's translation came: shown unless it was already in
+    /// the language wanted.
+    AutoTranslated(String, String, Result<Translated, Failure>),
     /// The draft's translation came: its room and the text it was of.
     Draft(String, String, Result<Translated, Failure>),
     /// The bar over the composer: send the translation, send what was
@@ -198,6 +203,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             Task::none()
         }
+        Event::AutoTranslated(item, body, result) => {
+            if let Ok(translated) = result {
+                let target = target(&app.layout.prefs);
+                let same = translated.from.as_deref() == Some(target)
+                    || translated.text.trim() == body.trim();
+                if !same && !app.timeline.translations.shown.contains_key(&item) {
+                    app.timeline
+                        .translations
+                        .shown
+                        .insert(item, Shown::Done(translated));
+                }
+            }
+            Task::none()
+        }
         Event::Draft(room, original, result) => {
             if let Some(outgoing) = &mut app.composer.translation
                 && outgoing.room == room
@@ -223,6 +242,48 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::composer::refocus(app)
         }
     }
+}
+
+/// How many of the newest messages Auto Translate looks at in a channel.
+const AUTO_LATEST: usize = 20;
+
+/// Auto Translate: the newest messages of others in the channel open, when
+/// it's on for it, each asked for once.
+pub fn auto(app: &mut App) -> Task<Message> {
+    let prefs = &app.layout.prefs;
+    if !prefs.auto_translate.unwrap_or(false) {
+        return Task::none();
+    }
+    let state = app.client.state();
+    let Some(room) = state.selected.as_ref() else {
+        return Task::none();
+    };
+    if !prefs.auto_translate_rooms.contains(room) {
+        return Task::none();
+    }
+    let Some(service) = service(prefs) else {
+        return Task::none();
+    };
+    let target = target(prefs);
+    let asked = &mut app.timeline.translations.auto_asked;
+    let mut tasks = Vec::new();
+    for message in state.messages.iter().rev().take(AUTO_LATEST) {
+        if message.own || message.body.trim().is_empty() || asked.contains(&message.item) {
+            continue;
+        }
+        asked.insert(message.item.clone());
+        let (item, body, service) = (message.item.clone(), message.body.clone(), service.clone());
+        tasks.push(Task::perform(
+            {
+                let body = body.clone();
+                async move { service::translate(&service, &body, target).await }
+            },
+            move |result| {
+                Message::Translate(Event::AutoTranslated(item.clone(), body.clone(), result))
+            },
+        ));
+    }
+    Task::batch(tasks)
 }
 
 /// Enter in the composer on `text`, with Translate before sending on:
