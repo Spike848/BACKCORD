@@ -165,6 +165,8 @@ pub struct App {
     pub overlay: crate::overlay::Overlay,
     /// The DevTools panel, F12's (`devtools.rs`).
     pub devtools: crate::devtools::DevTools,
+    /// Parla con Loquendo's panel, Ctrl+Shift+L's (`tts_panel.rs`).
+    pub tts_panel: crate::tts_panel::Panel,
     /// What the screens' updates asked of the root, and whether they
     /// changed what the window shows: `settle` takes them after each
     /// message.
@@ -494,6 +496,7 @@ impl App {
             call: Default::default(),
             overlay: Default::default(),
             devtools: Default::default(),
+            tts_panel: Default::default(),
             requests: Vec::new(),
             dirty: false,
             focus_asked: false,
@@ -656,6 +659,7 @@ impl App {
                 self.sync()
             }
             Message::DevTools(event) => crate::devtools::update(self, event),
+            Message::TtsPanel(event) => crate::tts_panel::update(self, event),
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),
             Message::Members(event) => crate::members::update(self, event),
             Message::Rail(event) => crate::rail::update(self, event),

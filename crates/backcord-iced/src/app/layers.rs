@@ -21,6 +21,9 @@ use crate::{
 /// take keys and Escape, topmost first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
+    /// Parla con Loquendo's panel, floating over everything
+    /// (`tts_panel.rs`): its keys first.
+    TtsPanel,
     /// Set Custom Reminder, over the inbox whose Snooze Reminder may open
     /// it.
     CustomReminder,
@@ -120,7 +123,8 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 65] = [
+const LAYERS: [Layer; 66] = [
+    Layer::TtsPanel,
     Layer::CustomReminder,
     Layer::ScheduleMessage,
     Layer::Inbox,
@@ -356,6 +360,7 @@ impl Layer {
         matches!(
             self,
             Layer::AddFriend
+                | Layer::TtsPanel
                 | Layer::CustomReminder
                 | Layer::ScheduleMessage
                 | Layer::FriendGroup
@@ -395,6 +400,7 @@ impl App {
     fn is_open(&self, layer: Layer) -> bool {
         let state = self.client.state();
         match layer {
+            Layer::TtsPanel => self.tts_panel.open,
             Layer::CustomReminder => state.bookmarks.custom.is_some(),
             Layer::ScheduleMessage => crate::composing::schedule_open(self) || self.stamp.is_some(),
             Layer::Inbox => self.inbox.is_some(),
@@ -673,6 +679,7 @@ impl App {
         modifiers: keyboard::Modifiers,
     ) -> Task<Message> {
         match (layer, named) {
+            (Layer::TtsPanel, _) => crate::tts_panel::key(self, named),
             (Layer::ConfirmDelete, _) => crate::dialogs::confirm_key(self, named),
             (Layer::AskMessage, Some(key::Named::Escape | key::Named::Enter)) => {
                 let yes = named == Some(key::Named::Enter);
@@ -756,6 +763,7 @@ impl App {
     /// Closes `layer` as Escape does.
     fn shut(&mut self, layer: Layer) -> Task<Message> {
         match layer {
+            Layer::TtsPanel => crate::tts_panel::update(self, crate::tts_panel::Event::Close),
             Layer::CustomReminder => {
                 crate::reminders::update(self, crate::reminders::Event::Cancel)
             }

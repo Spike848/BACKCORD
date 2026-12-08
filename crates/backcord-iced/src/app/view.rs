@@ -509,6 +509,10 @@ impl App {
         if let Some(bar) = crate::window_bar::window_bar(self) {
             layers = layers.push(column![bar, Space::new().height(Length::Fill)]);
         }
+        // Parla con Loquendo's panel, floating over the rest.
+        if let Some(panel) = crate::tts_panel::view(self) {
+            layers = layers.push(panel);
+        }
         // DevTools over everything but the edges that resize the window.
         if let Some(panel) = crate::devtools::view(self) {
             layers = layers.push(panel);

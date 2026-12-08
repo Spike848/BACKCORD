@@ -8566,3 +8566,18 @@ Messages sent: {}	Messaggi inviati: {}
 Breaks taken: {}	Pause fatte: {}
 Quest expired	Scaduta
 Expired on {}	Scaduta il {}
+Speak with Loquendo	Parla con Loquendo
+Type what Loquendo should say, then Enter	Scrivi cosa deve dire Loquendo, poi Invio
+Speaking…	Sta parlando…
+Speaking… {} waiting	Sta parlando… {} in coda
+Goes into the call through your microphone, and you hear it too.	Va nella chiamata attraverso il tuo microfono, e lo senti anche tu.
+Your microphone is muted: only you hear it.	Il microfono è disattivato: lo senti solo tu.
+You're not in a call: only you hear it.	Non sei in una chiamata: lo senti solo tu.
+Up and Down bring back what you said; Esc closes.	Su e Giù richiamano le frasi già dette; Esc chiude.
+Loquendo's voice isn't installed in Windows.	La voce di Loquendo non è installata in Windows.
+Install the voice	Installa la voce
+Windows asks to allow it; open the panel again once it's done.	Windows chiede il permesso; riapri il pannello quando ha finito.
+This build of BACKCORD doesn't include Loquendo.	Questa build di BACKCORD non include Loquendo.
+Loquendo speaks on Windows only.	Loquendo parla solo su Windows.
+Toggle Speak with Loquendo	Apri/chiudi Parla con Loquendo
+Open or close the panel where Loquendo says what you type, into the call through your microphone.	Apre o chiude il pannello dove Loquendo dice ciò che scrivi, nella chiamata attraverso il tuo microfono.

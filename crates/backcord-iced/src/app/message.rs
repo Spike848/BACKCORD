@@ -61,6 +61,8 @@ pub enum Message {
     StopViewingAs,
     /// The DevTools panel (`devtools.rs`).
     DevTools(crate::devtools::Event),
+    /// Parla con Loquendo's panel (`tts_panel.rs`).
+    TtsPanel(crate::tts_panel::Event),
     /// A link in the timeline's text, and where the pointer is.
     Link(String, Point),
     /// The member list and its Activity panel (`members.rs`).

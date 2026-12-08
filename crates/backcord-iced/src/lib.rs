@@ -59,6 +59,7 @@ mod ctx;
 mod desktop;
 mod devtools;
 mod slot;
+mod tts_panel;
 use backcord_iced_kit::dialog;
 mod dialogs;
 mod edit;

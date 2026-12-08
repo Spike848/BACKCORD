@@ -196,6 +196,9 @@ pub enum Action {
     /// The in-game overlay takes the pointer, or lets it through to the
     /// game.
     ToggleOverlayLock,
+    /// Parla con Loquendo's panel opened or closed (`tts_mic`), as
+    /// Ctrl+Shift+L does in the window.
+    ToggleTtsPanel,
     /// Does nothing, as a keybind just added; an action from a later
     /// build reads as this, so it's last.
     #[default]
@@ -205,7 +208,7 @@ pub enum Action {
 
 impl Action {
     /// The actions settings offer, in Discord's order.
-    pub const OFFERED: [Action; 19] = [
+    pub const OFFERED: [Action; 20] = [
         Action::Unassigned,
         Action::PushToTalk,
         Action::PushToTalkPriority,
@@ -225,6 +228,7 @@ impl Action {
         Action::SaveScreenshot,
         Action::ToggleOverlay,
         Action::ToggleOverlayLock,
+        Action::ToggleTtsPanel,
     ];
 
     /// Its name, as Discord's settings give it; the portal shows it.
@@ -249,6 +253,7 @@ impl Action {
             Action::SaveScreenshot => "Save Screenshot",
             Action::ToggleOverlay => "Toggle Overlay",
             Action::ToggleOverlayLock => "Toggle Overlay Lock",
+            Action::ToggleTtsPanel => "Toggle Speak with Loquendo",
         }
     }
 
@@ -294,6 +299,9 @@ impl Action {
             Action::SaveScreenshot => "Captures a screenshot of the current stream.",
             Action::ToggleOverlay => "Show or hide the in-game overlay.",
             Action::ToggleOverlayLock => "Toggle overlay interactivity lock.",
+            Action::ToggleTtsPanel => {
+                "Open or close the panel where Loquendo says what you type, into the call through your microphone."
+            }
         }
     }
 
@@ -625,6 +633,7 @@ mod tests {
             (Action::SaveScreenshot, "save_screenshot"),
             (Action::ToggleOverlay, "toggle_overlay"),
             (Action::ToggleOverlayLock, "toggle_overlay_lock"),
+            (Action::ToggleTtsPanel, "toggle_tts_panel"),
         ] {
             assert_eq!(serde_json::to_value(action).unwrap(), saved);
             let read: Action = serde_json::from_value(saved.into()).unwrap();

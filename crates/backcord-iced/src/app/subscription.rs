@@ -60,6 +60,7 @@ impl App {
             crate::window_bar::history_keys(),
             Self::shell_subscription(),
             crate::devtools::subscription(self),
+            crate::tts_panel::subscription(self),
             crate::call::new_device::subscription(),
         ];
         // The title bar pressed: the pointer anywhere may move the window.
