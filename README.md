@@ -68,7 +68,7 @@ Discord non vuole che tu faccia, e si accendono con un clic da **Impostazioni �
   camera virtuale, bitrate a piacere, scrittura finta e invisibile, azioni di massa…
 - **Plug-in tuoi**: carica plug-in in Luau scritti da te o da altri.
 
-## 🧰 Tutte le funzioni (147)
+## 🧰 Tutte le funzioni (423)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
@@ -113,7 +113,47 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 </p>
 
 <p align="center">
-  <img src="docs/images/funzioni/11-plug-in-personali.svg" width="900" alt="Plug-in personali">
+  <img src="docs/images/funzioni/11-scrittura-e-invio.svg" width="900" alt="Scrittura e invio">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/12-lettura-dei-messaggi.svg" width="900" alt="Lettura dei messaggi">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/13-server-canali-e-liste.svg" width="900" alt="Server, canali e liste">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/14-notifiche-e-avvisi.svg" width="900" alt="Notifiche e avvisi">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/15-chiamate-e-stream.svg" width="900" alt="Chiamate e stream">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/16-media-e-file.svg" width="900" alt="Media e file">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/17-stato-e-rich-presence.svg" width="900" alt="Stato e rich presence">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/18-automazioni.svg" width="900" alt="Automazioni">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/19-strumenti-e-integrazioni.svg" width="900" alt="Strumenti e integrazioni">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/20-plug-in-divertenti.svg" width="900" alt="Plug-in divertenti">
+</p>
+
+<p align="center">
+  <img src="docs/images/funzioni/21-plug-in-personali.svg" width="900" alt="Plug-in personali">
 </p>
 
 ## Download e installazione (Windows 10/11)
