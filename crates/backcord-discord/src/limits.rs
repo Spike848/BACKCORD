@@ -119,6 +119,11 @@ impl Refusals {
         }
     }
 
+    /// A new login came: a refusal of the one before doesn't stop it.
+    pub fn relogin(&self) {
+        self.lock().1 = false;
+    }
+
     /// Discord refused the login itself; nothing more goes.
     pub fn unauthorized(&self) {
         self.lock().1 = true;
@@ -544,6 +549,15 @@ mod tests {
             "full until the first is ten seconds old"
         );
         assert_eq!(window.full(start + Duration::from_secs(10)), None);
+    }
+
+    #[test]
+    fn a_new_login_lifts_the_refusal_of_the_one_before() {
+        let refusals = Refusals::default();
+        refusals.unauthorized();
+        assert_eq!(refusals.check(), Err(Stopped::Unauthorized));
+        refusals.relogin();
+        assert_eq!(refusals.check(), Ok(()));
     }
 
     #[test]

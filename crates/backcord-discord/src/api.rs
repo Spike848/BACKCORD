@@ -450,6 +450,12 @@ pub struct Api {
     stall: std::time::Duration,
 }
 
+/// Whether a request went with a login other than the current one, so its
+/// 401 is about a login Discord replaced, not the one in use.
+fn replaced_login(sent_with: Option<&str>, current: &str) -> bool {
+    sent_with.is_some_and(|sent| !current.is_empty() && sent != current)
+}
+
 /// The most files BACKCORD downloads from Discord at once. They share one HTTP/2
 /// connection, as a browser's requests to one host do.
 const DOWNLOADS: usize = 8;
@@ -631,6 +637,8 @@ impl Api {
 
     /// Asks with `token` from now on: Discord refreshed the login to it.
     pub fn relogin(&self, token: &str) {
+        // Refusals of the login before don't hold for this one.
+        self.refusals.relogin();
         token.clone_into(
             &mut self
                 .token
@@ -4737,6 +4745,13 @@ impl Api {
         // with a 401 of its own, which says nothing of the login.
         let heartbeat = request.url().path().contains("/quests/")
             && request.url().path().ends_with("/heartbeat");
+        // The login this request goes with: a 401 for one Discord already
+        // replaced (in READY, say) says nothing of the current one.
+        let sent_with = request
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
         let mut retried = !again;
         loop {
             match self.refusals.check() {
@@ -4817,7 +4832,11 @@ impl Api {
                 let body = body(response).await;
                 // Discord's answer to a login it no longer takes, rather than
                 // to one request.
-                if body["code"] == 0 && !heartbeat {
+                let current = !replaced_login(sent_with.as_deref(), &self.token());
+                if !current {
+                    tracing::info!("a 401 for a login Discord already replaced; the new one goes on");
+                }
+                if body["code"] == 0 && !heartbeat && current {
                     tracing::warn!("Discord refused the login; BACKCORD stops asking");
                     self.refusals.unauthorized();
                 }
@@ -5286,6 +5305,15 @@ mod desktop_version_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_401_for_a_replaced_login_isnt_the_current_ones() {
+        use super::replaced_login;
+        assert!(replaced_login(Some("old"), "new"), "sent before READY refreshed it");
+        assert!(!replaced_login(Some("new"), "new"));
+        assert!(!replaced_login(None, "new"), "sent without a login");
+        assert!(!replaced_login(Some("old"), ""), "signed out since");
+    }
+
     #[test]
     fn a_poll_goes_as_discords_client_sends_it() {
         use super::{NewAnswer, NewPoll};
