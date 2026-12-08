@@ -93,9 +93,7 @@ impl Source {
                 server.base().is_some() && !server.key.trim().is_empty()
             }
             Source::Navidrome(server) => {
-                server.base().is_some()
-                    && !server.key.is_empty()
-                    && !server.user.trim().is_empty()
+                server.base().is_some() && !server.key.is_empty() && !server.user.trim().is_empty()
             }
             Source::StatsFm(user) => !user.trim().is_empty(),
             Source::Osu(_) | Source::SoundCloud => true,
@@ -177,8 +175,19 @@ pub(crate) struct Media {
 impl Media {
     /// Whether it's the same thing playing as `other`, whatever its times.
     fn same(&self, other: &Media) -> bool {
-        (self.kind, self.app, &self.details, &self.state, &self.large_text)
-            == (other.kind, other.app, &other.details, &other.state, &other.large_text)
+        (
+            self.kind,
+            self.app,
+            &self.details,
+            &self.state,
+            &self.large_text,
+        ) == (
+            other.kind,
+            other.app,
+            &other.details,
+            &other.state,
+            &other.large_text,
+        )
     }
 }
 
@@ -662,11 +671,13 @@ fn address(base: &str, path: &str) -> Result<Url> {
 /// The password as Subsonic's `enc:` hex, which keeps it out of plain sight
 /// in the server's logs.
 fn subsonic_password(password: &str) -> String {
-    let hex: String = password
+    use std::fmt::Write;
+    password
         .bytes()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!("enc:{hex}")
+        .fold(String::from("enc:"), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 async fn now_playing(
@@ -676,24 +687,23 @@ async fn now_playing(
 ) -> Result<Option<Media>> {
     let now = crate::service::now_ms();
     let json = |request: reqwest::RequestBuilder| async move {
-        let body = request
-            .send()
-            .await?
-            .error_for_status()?
-            .bytes()
-            .await?;
+        let body = request.send().await?.error_for_status()?.bytes().await?;
         serde_json::from_slice::<Value>(&body).context("not JSON")
     };
     Ok(match source {
         Source::Jellyfin(server) => {
-            let Some(base) = server.base() else { bail!("not an address") };
+            let Some(base) = server.base() else {
+                bail!("not an address")
+            };
             let request = http
                 .get(address(base, "/Sessions")?)
                 .header("X-Emby-Token", server.key.trim());
             jellyfin_now(&json(request).await?, &server.user, now)
         }
         Source::Plex(server) => {
-            let Some(base) = server.base() else { bail!("not an address") };
+            let Some(base) = server.base() else {
+                bail!("not an address")
+            };
             let request = http
                 .get(address(base, "/status/sessions")?)
                 .header("X-Plex-Token", server.key.trim())
@@ -701,7 +711,9 @@ async fn now_playing(
             plex_now(&json(request).await?, &server.user, now)
         }
         Source::Navidrome(server) => {
-            let Some(base) = server.base() else { bail!("not an address") };
+            let Some(base) = server.base() else {
+                bail!("not an address")
+            };
             let url = Url::parse_with_params(
                 &format!("{base}/rest/getNowPlaying.view"),
                 [
@@ -715,9 +727,14 @@ async fn now_playing(
             navidrome_now(&json(http.get(url)).await?, &server.user, now)
         }
         Source::Audiobookshelf(server) => {
-            let Some(base) = server.base() else { bail!("not an address") };
+            let Some(base) = server.base() else {
+                bail!("not an address")
+            };
             let request = http
-                .get(address(base, "/api/me/listening-sessions?itemsPerPage=1&page=0")?)
+                .get(address(
+                    base,
+                    "/api/me/listening-sessions?itemsPerPage=1&page=0",
+                )?)
                 .bearer_auth(server.key.trim());
             audiobookshelf_now(&json(request).await?, now)
         }
@@ -733,19 +750,26 @@ async fn now_playing(
         }
         Source::Osu(written) => {
             let written = written.trim();
-            let url = Url::parse(if written.is_empty() { OSU_DEFAULT } else { written })?;
+            let url = Url::parse(if written.is_empty() {
+                OSU_DEFAULT
+            } else {
+                written
+            })?;
             // Only this PC's tosu or gosumemory.
-            let local_host = matches!(
-                url.host_str(),
-                Some("127.0.0.1" | "localhost" | "[::1]")
-            );
+            let local_host = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
             if !local_host {
                 bail!("osu! is only asked on this PC");
             }
             match json(http.get(url)).await {
                 Ok(answer) => osu_now(&answer),
                 // Neither runs: osu! isn't being played.
-                Err(error) if error.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect) => None,
+                Err(error)
+                    if error
+                        .downcast_ref::<reqwest::Error>()
+                        .is_some_and(reqwest::Error::is_connect) =>
+                {
+                    None
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -793,7 +817,11 @@ mod tests {
             "Artists": ["A", "B"], "Album": "Album"}}]);
         let media = jellyfin_now(&song, "", 0).expect("the song");
         assert_eq!(
-            (media.kind, media.state.as_deref(), media.large_text.as_deref()),
+            (
+                media.kind,
+                media.state.as_deref(),
+                media.large_text.as_deref()
+            ),
             (LISTENING, Some("A, B"), Some("Album"))
         );
         let paused = json!([{"UserName": "me", "PlayState": {"IsPaused": true},
@@ -840,7 +868,10 @@ mod tests {
         let media = audiobookshelf_now(&answer, 1_010_000).expect("the book");
         assert_eq!(media.state.as_deref(), Some("by Writer"));
         assert_eq!(media.start, Some(980_000));
-        assert_eq!(audiobookshelf_now(&answer, 1_000_000 + BOOK_QUIET_MS + 1), None);
+        assert_eq!(
+            audiobookshelf_now(&answer, 1_000_000 + BOOK_QUIET_MS + 1),
+            None
+        );
     }
 
     #[test]
@@ -914,7 +945,10 @@ mod tests {
         assert_eq!(value["name"], "Jellyfin");
         assert_eq!(value["timestamps"], json!({"start": 5, "end": 9}));
         assert_eq!(value["assets"]["large_image"], "mp:external/a");
-        assert_eq!(value["metadata"]["button_urls"], json!(["https://example.com"]));
+        assert_eq!(
+            value["metadata"]["button_urls"],
+            json!(["https://example.com"])
+        );
         assert_eq!(crate::activity::activities(&json!([value])).len(), 1);
     }
 

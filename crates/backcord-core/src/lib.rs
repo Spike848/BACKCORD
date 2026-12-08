@@ -94,14 +94,19 @@ pub mod picture_scale;
 pub mod security;
 pub mod tweaks;
 pub mod video_download;
+pub mod wellbeing;
 /// Where each person is online; see `backcord_discord::platforms`.
 #[cfg(feature = "discord")]
 pub use backcord_discord::platforms;
 #[cfg(feature = "discord")]
 pub mod activity_host;
 #[cfg(feature = "discord")]
+pub mod dearrow;
+#[cfg(feature = "discord")]
 pub mod friend_link;
 pub mod local_media;
+#[cfg(feature = "discord")]
+pub mod media_sessions;
 pub mod narrator;
 pub mod perf;
 #[cfg(feature = "discord")]

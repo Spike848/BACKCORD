@@ -118,9 +118,11 @@ pub(crate) fn edit(activity: &Value, edits: &[Edit]) -> Option<Value> {
     Some(edited)
 }
 
-/// Each session's own activity, edited, by its place, for RPC Mirror.
-static SHARED: LazyLock<watch::Sender<Vec<(u64, Arc<Value>)>>> =
-    LazyLock::new(|| watch::channel(Vec::new()).0);
+/// Each session's own activity, edited, by its place.
+type Shared = Vec<(u64, Arc<Value>)>;
+
+/// What each session shows of its own, for RPC Mirror.
+static SHARED: LazyLock<watch::Sender<Shared>> = LazyLock::new(|| watch::channel(Vec::new()).0);
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 fn share(place: u64, mine: Option<&Arc<Value>>) {
@@ -162,7 +164,7 @@ pub(crate) fn start(own: watch::Receiver<Activity>) -> watch::Receiver<Activity>
 async fn follow(
     mut own: watch::Receiver<Activity>,
     mut editing: watch::Receiver<Editing>,
-    mut shared: watch::Receiver<Vec<(u64, Arc<Value>)>>,
+    mut shared: watch::Receiver<Shared>,
     place: u64,
     shown: watch::Sender<Activity>,
 ) {

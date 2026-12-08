@@ -224,6 +224,8 @@ pub enum Message {
     /// (`settings/pages/risky_plugins.rs`).
     RiskyJob(crate::settings::RiskyJob),
     RiskyNotice(String),
+    /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
+    StatusPlugins(crate::status_plugins::Event),
     /// The thread beside the channel, or the New Thread form (`thread.rs`).
     Thread(crate::thread::Event),
     Popover(crate::header_popovers::Event),

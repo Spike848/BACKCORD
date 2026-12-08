@@ -87,6 +87,7 @@ mod modify_attachment;
 mod pip;
 mod secret_chat;
 mod status_cycler;
+mod status_plugins;
 mod text_tools;
 use backcord_iced_kit::frames;
 mod friends;

@@ -110,9 +110,13 @@ pub(super) fn embed<'a>(
         ));
     }
     if !embed.title.is_empty() {
-        let title = text(crate::markdown::shortcodes(&embed.title).into_owned())
-            .size(16)
-            .font(SEMIBOLD);
+        // DeArrow: a YouTube video's title as its community wrote it.
+        let shown = backcord_core::dearrow::title(&embed.url);
+        let title = text(
+            crate::markdown::shortcodes(shown.as_deref().unwrap_or(&embed.title)).into_owned(),
+        )
+        .size(16)
+        .font(SEMIBOLD);
         card = card.push(
             container(if embed.url.is_empty() {
                 Element::from(title.color(theme.text))

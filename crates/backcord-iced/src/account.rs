@@ -463,6 +463,19 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
         )),
         None => controls,
     };
+    // Spotify Activity Toggle's note, struck through while the song is
+    // hidden.
+    let controls = match crate::status_plugins::spotify_button(ctx, account.linked) {
+        Some((icon, label, off, message)) => controls.push(tinted_button(
+            ctx,
+            icon,
+            label,
+            if off { theme.danger } else { theme.secondary },
+            20,
+            Some(message),
+        )),
+        None => controls,
+    };
     // Offline, Reconnect before Settings.
     let controls = if !state.preview && !state.online {
         controls.push(tinted_button(

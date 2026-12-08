@@ -1115,6 +1115,7 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         None => Action::Send,
     });
     crate::composing::sent(app);
+    crate::status_plugins::sent(app);
     if let Some((room, every)) = slowed
         && app.client.state().sending.as_deref() == Some(room.as_str())
     {
