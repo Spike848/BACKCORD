@@ -618,6 +618,7 @@ mod signin;
 mod threads;
 mod timeline;
 mod translate;
+mod tts_panel;
 mod widgets;
 mod writing;
 

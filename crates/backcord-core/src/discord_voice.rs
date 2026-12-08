@@ -835,6 +835,8 @@ pub(crate) async fn call(
                         Some(Command::Join(_)) => state.error = Some("Leave your current voice channel before joining another.".into()),
                         Some(Command::Mute(true)) => {
                             capture = None;
+                            // Parla con Loquendo's speech stops going out too.
+                            backcord_discord::soundpad::stop_speaking();
                             state.muted = true;
                             state.unmute_on_undeafen = false;
                         }
@@ -869,6 +871,7 @@ pub(crate) async fn call(
                             // The user's own mute stays as it was beneath the deafening, as in Discord's client.
                             state.unmute_on_undeafen |= !state.muted || matches!(command, Command::DeafenUnmuted);
                             capture = None;
+                            backcord_discord::soundpad::stop_speaking();
                             state.muted = true;
                             state.deafened = true;
                             // Watched streams play on: deafening silences the call's voices only.

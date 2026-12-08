@@ -233,6 +233,8 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
         Action::SaveScreenshot if in_call(app) => crate::clips::screenshot(app),
         Action::ToggleOverlay => crate::overlay::update(app, crate::overlay::Event::Toggle),
         Action::ToggleOverlayLock => crate::overlay::update(app, crate::overlay::Event::ToggleLock),
+        // In a call or not: out of one it speaks here only.
+        Action::ToggleTtsPanel => crate::tts_panel::update(app, crate::tts_panel::Event::Keybind),
         Action::ToggleCamera
         | Action::SaveClip
         | Action::SaveScreenshot

@@ -159,6 +159,8 @@ pub mod text_replace;
 pub mod theme;
 pub mod tool_track;
 pub mod trace_route;
+#[cfg(feature = "discord")]
+pub mod tts_mic;
 pub mod udp_health;
 #[cfg(feature = "discord")]
 pub mod video;

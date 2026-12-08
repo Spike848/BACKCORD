@@ -22,16 +22,7 @@ pub fn say(sentence: String, talked_over: bool) {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             // The sentence goes in the environment, never in the script.
-            // Windows' 32-bit PowerShell, which sees the 32-bit SAPI voices
-            // too, as Loquendo's Roberto is; the usual one without it.
-            let program = std::env::var_os("SystemRoot")
-                .map(|root| {
-                    std::path::PathBuf::from(root)
-                        .join(r"SysWOW64\WindowsPowerShell\v1.0\powershell.exe")
-                })
-                .filter(|path| path.is_file())
-                .unwrap_or_else(|| "powershell".into());
-            let spoken = std::process::Command::new(program)
+            let spoken = std::process::Command::new(powershell_32())
                 .args([
                     "-NoProfile",
                     "-NonInteractive",
@@ -54,6 +45,18 @@ pub fn say(sentence: String, talked_over: bool) {
     }
     #[cfg(not(windows))]
     let _ = (sentence, volume);
+}
+
+/// Windows' 32-bit PowerShell, which sees the 32-bit SAPI voices too, as
+/// Loquendo's Roberto is; the usual one without it.
+#[cfg(windows)]
+pub(crate) fn powershell_32() -> std::path::PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(|root| {
+            std::path::PathBuf::from(root).join(r"SysWOW64\WindowsPowerShell\v1.0\powershell.exe")
+        })
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| "powershell".into())
 }
 
 /// `name` as a voice can read it: fancy letters (𝓐, Ａ, Ⓐ) as plain ones,
