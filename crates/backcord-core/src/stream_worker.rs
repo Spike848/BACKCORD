@@ -124,10 +124,8 @@ pub enum Job {
         /// default output.
         #[serde(default)]
         speakers: Option<String>,
-        /// Deafened in the call, so the stream's sound stays quiet.
-        #[serde(default)]
-        deafened: bool,
-        /// How loud its sound plays; see [`crate::volume`].
+        /// How loud its sound plays; see [`crate::volume`]. Being muted or
+        /// deafened in the call doesn't silence it.
         #[serde(default = "as_it_comes")]
         volume: f32,
         /// The seconds kept for a clip, 0 for none; see [`crate::clips`].
@@ -343,8 +341,6 @@ pub enum Control {
         height: u32,
         fps: u32,
     },
-    /// Play a watched stream's sound, or not, as being deafened changes.
-    Hear(bool),
     /// Play a watched stream's or a video's sound this loud.
     Volume(f32),
     /// Play the video, from the start once it has ended.
@@ -615,16 +611,13 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             width,
             height,
             speakers,
-            deafened,
             volume,
             clips,
         } => {
             let writer = Writer::open(&frames)?;
             report(Report::Ready);
-            let hearing = Arc::new(AtomicBool::new(!deafened));
             let sound = Sound {
                 speakers,
-                hearing,
                 volume: Arc::new(stream_audio::Volume::new(volume)),
                 controls: received,
                 clips: crate::clips::Recorder::new(clips),
@@ -1131,10 +1124,9 @@ fn thumbnail(picture: &mut I420Buffer, colours: Colours) -> Result<String> {
     ))
 }
 
-/// How a watched stream's sound plays, and BACKCORD's word on hearing it.
+/// How a watched stream's sound plays.
 struct Sound {
     speakers: Option<String>,
-    hearing: Arc<AtomicBool>,
     volume: Arc<stream_audio::Volume>,
     controls: channel::Receiver<Control>,
     /// The last seconds watched, kept for a clip.
@@ -1197,7 +1189,6 @@ fn watch(
         stream_audio::Player::start(
             sounds,
             sound.speakers,
-            sound.hearing.clone(),
             sound.volume.clone(),
             Some(sound.clips.clone()),
         )
@@ -1232,7 +1223,6 @@ fn watch(
         }
         while let Ok(control) = sound.controls.try_recv() {
             match control {
-                Control::Hear(hearing) => sound.hearing.store(hearing, Ordering::Relaxed),
                 Control::Volume(volume) => sound.volume.set(volume),
                 Control::Limit { height, fps } => {
                     (limit_height, limit_fps) = (height, fps);
@@ -2117,7 +2107,6 @@ impl Worker {
     pub fn watch(
         server: &StreamServer,
         speakers: Option<String>,
-        deafened: bool,
         volume: f32,
     ) -> Result<(Self, Frames, mpsc::UnboundedReceiver<Report>)> {
         let frames = Frames::create(STREAM_WIDTH, STREAM_HEIGHT)?;
@@ -2127,7 +2116,6 @@ impl Worker {
             width: STREAM_WIDTH,
             height: STREAM_HEIGHT,
             speakers,
-            deafened,
             volume,
             clips: crate::clips::length(),
         };
@@ -2177,10 +2165,6 @@ impl Worker {
             height: limit.height,
             fps: limit.fps,
         })
-    }
-
-    pub fn hear(&mut self, hearing: bool) -> Result<()> {
-        self.control(&Control::Hear(hearing))
     }
 
     /// Tells a watching worker how loud to play the stream's sound.

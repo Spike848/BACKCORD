@@ -277,18 +277,18 @@ fn scale(pcm: &mut [i16], volume: f32) {
 }
 
 impl Player {
-    /// Plays `sounds` on `speakers`, or the default output, at `volume`, while
-    /// `hearing` is set: being deafened silences streams too. A clip's
-    /// recorder keeps the sound, heard or not.
+    /// Plays `sounds` on `speakers`, or the default output, at `volume`.
+    /// Being muted or deafened in the call doesn't silence a watched
+    /// stream: only its own volume and mute do. A clip's recorder keeps the
+    /// sound, heard or not.
     pub fn start(
         sounds: std::sync::mpsc::Receiver<Vec<u8>>,
         speakers: Option<String>,
-        hearing: Arc<AtomicBool>,
         volume: Arc<Volume>,
         clips: Option<Arc<crate::clips::Recorder>>,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = play(sounds, speakers, hearing, volume, clips, stop.clone())?;
+        let thread = play(sounds, speakers, volume, clips, stop.clone())?;
         Ok(Self {
             stop,
             thread: Some(thread),
@@ -308,7 +308,6 @@ impl Drop for Player {
 fn play(
     sounds: std::sync::mpsc::Receiver<Vec<u8>>,
     speakers: Option<String>,
-    hearing: Arc<AtomicBool>,
     volume: Arc<Volume>,
     clips: Option<Arc<crate::clips::Recorder>>,
     stop: Arc<AtomicBool>,
@@ -353,9 +352,6 @@ fn play(
                 };
                 if let Some(clips) = &clips {
                     clips.sound(&opus);
-                }
-                if !hearing.load(Ordering::Relaxed) {
-                    continue;
                 }
                 match decoder.decode(&opus, &mut pcm, false) {
                     Ok(samples) => {
@@ -538,14 +534,7 @@ mod tests {
         }
         drop(sounds);
         let started = Instant::now();
-        let mut player = Player::start(
-            heard,
-            None,
-            Arc::new(AtomicBool::new(true)),
-            Arc::new(Volume::new(1.0)),
-            None,
-        )
-        .unwrap();
+        let mut player = Player::start(heard, None, Arc::new(Volume::new(1.0)), None).unwrap();
         player.thread.take().unwrap().join().unwrap();
         assert!(started.elapsed() < Duration::from_secs(3));
     }
