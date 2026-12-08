@@ -2139,8 +2139,10 @@ fn an_authors_other_names_role_and_staff_mark_show_by_their_name() {
         role: Some(("Wardens".into(), Some(0x3498db))),
         staff: Some(Staff::Admin),
         new_days: None,
+        bond: Some(crate::name_tags::Bond::Friend),
+        flag: Some("Guild lead".into()),
     }));
-    for text in ["(ann.lee)", "Wardens", "ADMIN"] {
+    for text in ["(ann.lee)", "Wardens", "ADMIN", "Guild lead"] {
         assert!(shows(&app, text), "{text:?} shows");
     }
 }

@@ -568,6 +568,7 @@ mod message_log;
 mod mod_view;
 mod navigation;
 mod notify_plugins;
+mod profile_plugins;
 mod people;
 mod permissions;
 mod pickers;

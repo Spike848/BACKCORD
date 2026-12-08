@@ -61,7 +61,10 @@ pub use pages::{
     app_pictures, auto_bump, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
     emulate_platform, fake_nitro, language, network, relationship_notifier,
 };
-pub use pages::{apply_composing, apply_quick_tools, scheduled_list};
+pub use pages::{apply_composing, apply_profile_plugins, apply_quick_tools, scheduled_list};
+pub use pages::profile_plugins;
+#[cfg(test)]
+pub use pages::blocked_matching;
 pub use pages::{ignored_activities, music_presence};
 pub mod voice;
 
@@ -410,8 +413,9 @@ pub struct Settings {
     pub sound_note: Option<String>,
     /// The keybind being recorded, and the keys pressed so far.
     pub record: Option<keybinds::Recording>,
-    /// How many people blocked the Discord page lists.
+    /// How many people blocked the Discord page lists, and its search.
     pub blocked_shown: usize,
+    pub blocked_search: String,
     /// Security's App Lock: a new password as it's typed.
     pub lock_password: String,
     /// Status Cycler's field for the next status.

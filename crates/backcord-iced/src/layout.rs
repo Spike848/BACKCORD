@@ -714,6 +714,18 @@ pub struct Prefs {
     pub client_blocked: Option<String>,
     /// Fast PFP.
     pub fast_pfp: Option<bool>,
+    /// The profile and people plug-ins (`settings/pages/profile_plugins.rs`).
+    pub always_expand_roles: Option<bool>,
+    pub always_expand_profiles: Option<bool>,
+    pub better_joined_date: Option<bool>,
+    pub friendship_ranks: Option<bool>,
+    pub no_profile_themes: Option<bool>,
+    pub mutual_group_dms: Option<bool>,
+    pub relationship_indicators: Option<bool>,
+    pub user_notes: Option<bool>,
+    pub user_flags: Option<bool>,
+    pub better_role_dot: Option<bool>,
+    pub last_online: Option<bool>,
     /// Blur NSFW.
     pub blur_nsfw: Option<bool>,
     /// Open in App.

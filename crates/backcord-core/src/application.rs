@@ -372,6 +372,10 @@ pub enum PersonAsk {
     Nickname,
     /// Local Nicknames: a name only this account sees, for anyone.
     LocalName,
+    /// User Notes: a note only this account sees, without Discord's limit.
+    LocalNote,
+    /// User Flags: a label only this account sees, by their messages.
+    LocalFlag,
     /// Name History: the names they went by, to read.
     NameHistory,
     Unfriend,

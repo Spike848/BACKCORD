@@ -26,6 +26,8 @@ mod dms;
 pub mod favorites;
 pub mod folders;
 mod rows;
+#[cfg(test)]
+pub(crate) use rows::last_online_words;
 mod top;
 pub(crate) mod voice;
 

@@ -43,6 +43,10 @@ pub struct Shown {
     pub staff: [bool; 3],
     /// New User Indicator: accounts younger than [`NEW_ACCOUNT_DAYS`].
     pub new_users: bool,
+    /// Relationship Indicators: friends, requests and the blocked.
+    pub relations: bool,
+    /// User Flags: the labels this account gave people.
+    pub flags: bool,
 }
 
 impl Shown {
@@ -60,11 +64,18 @@ impl Shown {
                 staff && prefs.staff_moderator.unwrap_or(true),
             ],
             new_users: prefs.new_user_indicator.unwrap_or(false),
+            relations: prefs.relationship_indicators.unwrap_or(false),
+            flags: prefs.user_flags.unwrap_or(false),
         }
     }
 
     pub fn any(&self) -> bool {
-        self.names.is_some() || self.roles || self.staff.contains(&true) || self.new_users
+        self.names.is_some()
+            || self.roles
+            || self.staff.contains(&true)
+            || self.new_users
+            || self.relations
+            || self.flags
     }
 
     /// Whether Staff Tags marks `staff`.
@@ -87,6 +98,70 @@ pub struct AuthorTags {
     pub staff: Option<Staff>,
     /// New User Indicator: how many days old the account is, when young.
     pub new_days: Option<u64>,
+    /// Relationship Indicators: how this account stands with them.
+    pub bond: Option<Bond>,
+    /// User Flags: the label this account gave them.
+    pub flag: Option<String>,
+}
+
+/// How this account stands with someone, as Relationship Indicators marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bond {
+    Friend,
+    /// A friend request: sent to this account, or by it.
+    Incoming,
+    Outgoing,
+    Blocked,
+}
+
+/// Relationship Indicators' mark for `user`: none for strangers, bots and
+/// this account.
+pub fn bond(state: &backcord_core::application::AppState, user: &str) -> Option<Bond> {
+    use backcord_core::application::Relation;
+    if state.is_blocked(user) {
+        return Some(Bond::Blocked);
+    }
+    match state.relation(user) {
+        Relation::Friend => Some(Bond::Friend),
+        Relation::Incoming => Some(Bond::Incoming),
+        Relation::Outgoing => Some(Bond::Outgoing),
+        Relation::Me | Relation::Bot | Relation::Stranger => None,
+    }
+}
+
+/// Relationship Indicators' mark: its icon in its colour, with what it
+/// means under the pointer.
+pub fn bond_mark<'a>(look: crate::look::Look<'a>, bond: Bond, size: f32) -> Element<'a, Message> {
+    let theme = look.theme;
+    let (icon, ink, tip) = match bond {
+        Bond::Friend => (Icon::HeartFilled, theme.live, "Friend"),
+        Bond::Incoming => (Icon::UserPlus, theme.secondary, "Sent you a friend request"),
+        Bond::Outgoing => (Icon::UserPlus, theme.muted, "Friend request sent"),
+        Bond::Blocked => (Icon::Ban, theme.danger, "Blocked"),
+    };
+    tooltip(
+        look.glyph(icon, size as u32, ink),
+        controls::tip(theme, backcord_iced_kit::i18n::tr(tip)),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
+/// User Flags' chip: the label in the muted ink on a faint ground.
+pub fn flag_chip<'a>(look: crate::look::Look<'a>, flag: &'a str, size: f32) -> Element<'a, Message> {
+    let ink = look.theme.secondary;
+    let ground = Color { a: 0.16, ..ink };
+    tooltip(
+        container(text(flag).size(size).font(SEMIBOLD).color(ink))
+            .padding([1.0, size * 0.4])
+            .align_y(Alignment::Center)
+            .style(move |_| rounded(ground, 4)),
+        controls::tip(look.theme, backcord_iced_kit::i18n::tr("Your local label")),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
 }
 
 /// `message`'s author's tags in `place`, as `shown` asks; none for
@@ -114,6 +189,11 @@ pub fn author_tags(
         role: facts.role.filter(|_| shown.roles),
         staff: app.staff(place, user).filter(|staff| shown.marks(*staff)),
         new_days: shown.new_users.then(|| account_days(user)).flatten(),
+        bond: shown.relations.then(|| bond(&app.state, user)).flatten(),
+        flag: shown
+            .flags
+            .then(|| backcord_core::backcord_discord::local_notes::FLAGS.of(user))
+            .flatten(),
     };
     (tags != AuthorTags::default()).then(|| Arc::new(tags))
 }
@@ -304,6 +384,8 @@ mod tests {
             roles: true,
             staff: [true; 3],
             new_users: false,
+            relations: false,
+            flags: false,
         };
         assert_eq!(
             author_tags(&app, general, &Shown::default(), &said("1", "Al")),

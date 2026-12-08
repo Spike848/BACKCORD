@@ -25,13 +25,35 @@ pub fn blocked_pictures(app: &crate::app::App) -> Vec<String> {
     else {
         return Vec::new();
     };
-    app.client
-        .state()
-        .discord_blocked
-        .iter()
+    blocked_matching(&app.client.state().discord_blocked, &settings.blocked_search)
+        .into_iter()
         .take(settings.blocked_shown)
         .filter_map(|person| person.avatar.clone())
         .filter(|avatar| !avatar.is_empty())
+        .collect()
+}
+
+/// The blocked accounts' search field's id.
+pub const BLOCKED_SEARCH: &str = "blocked-search";
+
+/// The blocked accounts whose name or username holds `query`, any case;
+/// all of them for an empty one.
+pub fn blocked_matching<'a>(
+    blocked: &'a [backcord_core::chat::Blocked],
+    query: &str,
+) -> Vec<&'a backcord_core::chat::Blocked> {
+    let query = query.trim().to_lowercase();
+    blocked
+        .iter()
+        .filter(|person| {
+            query.is_empty()
+                || person.name.to_lowercase().contains(&query)
+                || person
+                    .username
+                    .as_deref()
+                    .is_some_and(|username| username.to_lowercase().contains(&query))
+                || person.id == query
+        })
         .collect()
 }
 
@@ -120,8 +142,26 @@ impl<'a> Page<'a> {
                 .align_y(Alignment::Center)
             ]
             .spacing(8);
+            // Better Blocked Users: a search over them by name or username.
+            list = list.push(
+                form::field(
+                    theme,
+                    BLOCKED_SEARCH,
+                    backcord_iced_kit::i18n::tr("Search blocked accounts"),
+                    &settings.blocked_search,
+                )
+                .on_input(|typed| account_message(AccountEvent::BlockedSearch(typed))),
+            );
+            let found = blocked_matching(blocked, &settings.blocked_search);
+            let count = found.len();
+            if count == 0 {
+                list = list.push(form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tr("No blocked account goes by that name."),
+                ));
+            }
             let mut people = column![];
-            for person in blocked.iter().take(settings.blocked_shown) {
+            for person in found.into_iter().take(settings.blocked_shown) {
                 let mut names = column![
                     text(person.name.as_str())
                         .size(16)

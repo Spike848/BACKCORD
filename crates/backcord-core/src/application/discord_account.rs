@@ -457,6 +457,18 @@ impl Application {
                 let kept = String::new();
                 Some(kept)
             }
+            PersonAsk::LocalNote | PersonAsk::LocalFlag => {
+                #[cfg(feature = "discord")]
+                let kept = if ask == PersonAsk::LocalNote {
+                    backcord_discord::local_notes::NOTES.of(&user)
+                } else {
+                    backcord_discord::local_notes::FLAGS.of(&user)
+                }
+                .unwrap_or_default();
+                #[cfg(not(feature = "discord"))]
+                let kept = String::new();
+                Some(kept)
+            }
             PersonAsk::Call | PersonAsk::Unfriend | PersonAsk::Block => Some(String::new()),
             PersonAsk::ServerNickname | PersonAsk::Timeout | PersonAsk::Kick | PersonAsk::Ban => {
                 return vec![];
@@ -512,6 +524,17 @@ impl Application {
             PersonAsk::LocalName => {
                 #[cfg(feature = "discord")]
                 backcord_discord::local_names::set(&user, &text);
+                self.state.person_dialog = None;
+                self.state.people_changed();
+                return vec![];
+            }
+            PersonAsk::LocalNote | PersonAsk::LocalFlag => {
+                #[cfg(feature = "discord")]
+                if dialog.ask == PersonAsk::LocalNote {
+                    backcord_discord::local_notes::NOTES.set(&user, &text);
+                } else {
+                    backcord_discord::local_notes::FLAGS.set(&user, &text);
+                }
                 self.state.person_dialog = None;
                 self.state.people_changed();
                 return vec![];

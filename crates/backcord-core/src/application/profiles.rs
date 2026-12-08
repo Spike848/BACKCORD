@@ -195,6 +195,8 @@ impl Application {
         large: bool,
     ) -> Vec<Effect> {
         let fetch = Network::of(&room) == Network::Discord && !self.state.preview;
+        // Always Expand Profiles: the full profile, never the card.
+        let large = large || crate::extras::always_expand_profiles();
         let user = profile.id.clone();
         self.state.profile = Some(Arc::new(ProfileView {
             profile,
@@ -552,6 +554,37 @@ pub(super) fn names_games(widgets: &[ProfileWidget]) -> bool {
 
 /// Puts `profile` on screen in `view`. Presence and activities come from the
 /// member list; the profile doesn't carry them.
+impl Application {
+    /// Mutual Group DMs: the Discord group DMs this account shares with
+    /// `user`, by room id and name, as the DM list names them.
+    pub fn mutual_groups(&self, user: &str) -> Vec<(String, String)> {
+        #[cfg(feature = "discord")]
+        if let Some(snapshot) = self.discord.as_ref() {
+            if snapshot.user_id.as_deref() == Some(user) {
+                return Vec::new();
+            }
+            return snapshot
+                .conversations
+                .iter()
+                .filter(|dm| dm.group && !dm.request)
+                .filter(|dm| dm.recipients.iter().any(|known| known == user))
+                .map(|dm| {
+                    let room = discord::room_id(backcord_discord::ready::PRIVATE, &dm.id);
+                    let name = self
+                        .state
+                        .rooms
+                        .iter()
+                        .find(|known| known.id == room)
+                        .map_or_else(|| dm.name.clone(), |known| known.name.clone());
+                    (room, name)
+                })
+                .collect();
+        }
+        let _ = user;
+        Vec::new()
+    }
+}
+
 fn fill_profile(view: &mut ProfileView, profile: &Profile) {
     let note = std::mem::take(&mut view.profile.note);
     // What a tab already asked for stays, as long as it's the same list.

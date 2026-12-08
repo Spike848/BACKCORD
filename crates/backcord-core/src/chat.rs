@@ -1304,8 +1304,9 @@ pub struct Profile {
     pub roles: Vec<ProfileRole>,
     /// When they made their Discord account, as a date.
     pub created: Option<String>,
-    /// When they joined this server, as a date.
+    /// When they joined this server, as a date, and in Unix milliseconds.
     pub joined: Option<String>,
+    pub joined_at: Option<u64>,
     /// The server `joined` is of, whose icon shows beside it: its name and
     /// the address of its icon.
     pub server_name: String,

@@ -46,6 +46,7 @@ pub mod link;
 pub mod link_check;
 pub mod local_look;
 pub mod local_names;
+pub mod local_notes;
 pub mod marked;
 pub mod member_list;
 pub mod membership;

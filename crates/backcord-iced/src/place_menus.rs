@@ -1199,6 +1199,9 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::CopyName
         | MenuChoice::CopyUsername
         | MenuChoice::CopyStatus
+        | MenuChoice::CopyMention
+        | MenuChoice::CopyStatusLink
+        | MenuChoice::CopyProfileColors
         | MenuChoice::ViewIcon
         | MenuChoice::ViewBanner
         | MenuChoice::MyPermissions
@@ -1331,7 +1334,10 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::CopyId => Icon::Id,
         C::ViewAvatar | C::ViewIcon | C::ViewBanner => Icon::Image,
         C::CopyProfileLink | C::CopyAvatarLink | C::CopyBannerLink => Icon::Link,
-        C::CopyName | C::CopyUsername | C::CopyStatus => Icon::Copy,
+        C::CopyName | C::CopyUsername | C::CopyStatus | C::CopyProfileColors => Icon::Copy,
+        C::CopyMention => Icon::AtSign,
+        C::CopyStatusLink => Icon::Link,
+        C::LocalNote | C::LocalFlag => Icon::Pencil,
         C::FollowVoice => Icon::Headphones,
         C::AlwaysNotify => Icon::Bell,
         C::SilencePings => Icon::BellOff,
@@ -1431,6 +1437,11 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::CopyName => backcord_iced_kit::i18n::tr("Copy Name"),
         MenuChoice::CopyUsername => backcord_iced_kit::i18n::tr("Copy Username"),
         MenuChoice::CopyStatus => backcord_iced_kit::i18n::tr("Copy Status"),
+        MenuChoice::CopyMention => backcord_iced_kit::i18n::tr("Copy Mention"),
+        MenuChoice::CopyStatusLink => backcord_iced_kit::i18n::tr("Copy Status Link"),
+        MenuChoice::CopyProfileColors => backcord_iced_kit::i18n::tr("Copy Profile Colors"),
+        MenuChoice::LocalNote => backcord_iced_kit::i18n::tr("Local note"),
+        MenuChoice::LocalFlag => backcord_iced_kit::i18n::tr("Local label"),
         MenuChoice::CopyBannerLink => backcord_iced_kit::i18n::tr("Copy Banner Image Link"),
         MenuChoice::FollowVoice => backcord_iced_kit::i18n::tr("Follow"),
         MenuChoice::AlwaysNotify => backcord_iced_kit::i18n::tr("Notify When They Write"),

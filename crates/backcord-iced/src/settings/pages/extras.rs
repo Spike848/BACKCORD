@@ -681,7 +681,8 @@ impl PluginGroup {
             | Pref::StatusPresets(..)
             | Pref::Timezones(..)
             | Pref::CustomUserColors(..)
-            | Pref::BulkActions(..) => PluginGroup::People,
+            | Pref::BulkActions(..)
+            | Pref::ProfilePlugins(..) => PluginGroup::People,
             Pref::NotifyPlugin(..) | Pref::NewChannelAlerts(..) => PluginGroup::Notifications,
             Pref::ShowHiddenChannels(..)
             | Pref::PermissionsViewer(..)
@@ -1146,6 +1147,13 @@ impl<'a> Page<'a> {
                     self.plugin(name, description, on, flip, settings)
                 }),
         )
+        .chain(
+            super::profile_plugins::cards(prefs)
+                .into_iter()
+                .map(|(name, description, on, flip, settings)| {
+                    self.plugin(name, description, on, flip, settings)
+                }),
+        )
         .chain([
             self.plugin(
                 tr("Reveal Links"),
@@ -1373,7 +1381,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Copy Anything"),
-                tr("Adds Copy Name, Copy Username and Copy Status to people's menus, for text Discord doesn't let you select. Bios copy with a right click on them."),
+                tr("Adds Copy Name, Copy Username, Copy Status, Copy Mention, Copy Status Link and Copy Profile Colors to people's menus, for text Discord doesn't let you select. Bios copy with a right click on them."),
                 copy_anything,
                 Pref::CopyAnything(!copy_anything),
                 None,

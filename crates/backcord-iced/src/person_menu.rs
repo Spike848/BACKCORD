@@ -259,10 +259,15 @@ pub(crate) fn copy_links(state: &AppState, user: &str) -> Vec<(MenuChoice, Strin
         let status = profile
             .and_then(|profile| profile.activity.clone())
             .or_else(|| friend.and_then(|friend| friend.activity.clone()));
+        let status_link = status.as_deref().and_then(first_link);
+        let colors = profile.and_then(|profile| profile.theme).map(profile_colors);
         for (choice, words) in [
             (MenuChoice::CopyName, name),
             (MenuChoice::CopyUsername, username),
             (MenuChoice::CopyStatus, status),
+            (MenuChoice::CopyMention, Some(format!("<@{user}>"))),
+            (MenuChoice::CopyStatusLink, status_link),
+            (MenuChoice::CopyProfileColors, colors),
         ] {
             if let Some(words) = words.filter(|words| !words.trim().is_empty()) {
                 links.push((choice, words));
@@ -270,6 +275,24 @@ pub(crate) fn copy_links(state: &AppState, user: &str) -> Vec<(MenuChoice, Strin
         }
     }
     links
+}
+
+/// Copy Status Link's link: the first web address in someone's status.
+pub(crate) fn first_link(status: &str) -> Option<String> {
+    status
+        .split_whitespace()
+        .find(|word| word.starts_with("https://") || word.starts_with("http://"))
+        .map(|word| {
+            word.trim_end_matches(|c: char| matches!(c, ')' | ']' | '>' | ',' | '.' | '!' | '?'))
+                .to_owned()
+        })
+        .filter(|link| link.len() > "https://".len())
+}
+
+/// Copy Profile Colors' text: the profile theme's two colours, as Discord's
+/// colour fields take them.
+pub(crate) fn profile_colors([first, second]: [u32; 2]) -> String {
+    format!("#{:06x}, #{:06x}", first & 0xff_ffff, second & 0xff_ffff)
 }
 
 /// Whether each of the voice rows someone's menu offers is ticked, in the
@@ -385,6 +408,8 @@ pub fn choose_person(
         MenuChoice::AddNote => Some(ask(PersonAsk::Note)),
         MenuChoice::AddNickname | MenuChoice::EditNickname => Some(ask(PersonAsk::Nickname)),
         MenuChoice::LocalName => Some(ask(PersonAsk::LocalName)),
+        MenuChoice::LocalNote => Some(ask(PersonAsk::LocalNote)),
+        MenuChoice::LocalFlag => Some(ask(PersonAsk::LocalFlag)),
         MenuChoice::NameHistory => Some(ask(PersonAsk::NameHistory)),
         MenuChoice::Unfriend => Some(ask(PersonAsk::Unfriend)),
         MenuChoice::Block => Some(ask(PersonAsk::Block)),
@@ -453,7 +478,10 @@ pub fn choose_person(
         | MenuChoice::CopyBannerLink
         | MenuChoice::CopyName
         | MenuChoice::CopyUsername
-        | MenuChoice::CopyStatus => {
+        | MenuChoice::CopyStatus
+        | MenuChoice::CopyMention
+        | MenuChoice::CopyStatusLink
+        | MenuChoice::CopyProfileColors => {
             return copy_links(state, &user)
                 .into_iter()
                 .find(|(offered, _)| *offered == choice)
@@ -803,6 +831,26 @@ fn prompt(state: &AppState, dialog: &backcord_core::application::PersonDialog) -
             backcord_iced_kit::i18n::tr("Save"),
             false,
         ),
+        PersonAsk::LocalNote => (
+            backcord_iced_kit::i18n::t(format!("Local note on {name}")),
+            backcord_iced_kit::i18n::tr(
+                "Kept only on this PC and shown on their profile, as long as you like: Discord isn't told. Leave it empty to remove it.",
+            )
+            .to_owned(),
+            backcord_iced_kit::i18n::tr("Note"),
+            backcord_iced_kit::i18n::tr("Save"),
+            false,
+        ),
+        PersonAsk::LocalFlag => (
+            backcord_iced_kit::i18n::t(format!("Local label for {name}")),
+            backcord_iced_kit::i18n::tr(
+                "Shown beside their name on their messages, only to you: Discord isn't told. Leave it empty to remove it.",
+            )
+            .to_owned(),
+            backcord_iced_kit::i18n::tr("Label"),
+            backcord_iced_kit::i18n::tr("Save"),
+            false,
+        ),
         PersonAsk::Nickname => (
             backcord_iced_kit::i18n::t(format!("Nickname for {name}")),
             backcord_iced_kit::i18n::tr(
@@ -1012,6 +1060,11 @@ pub(crate) fn acts(choice: MenuChoice) -> bool {
             | MenuChoice::CopyName
             | MenuChoice::CopyUsername
             | MenuChoice::CopyStatus
+            | MenuChoice::CopyMention
+            | MenuChoice::CopyStatusLink
+            | MenuChoice::CopyProfileColors
+            | MenuChoice::LocalNote
+            | MenuChoice::LocalFlag
             | MenuChoice::DisableVideo
     )
 }
@@ -1127,6 +1180,8 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         MenuChoice::AddNickname
         | MenuChoice::EditNickname
         | MenuChoice::LocalName
+        | MenuChoice::LocalNote
+        | MenuChoice::LocalFlag
         | MenuChoice::NameHistory => 6,
         MenuChoice::EditServerProfile => 7,
         MenuChoice::RemoveFromGroup => 8,
@@ -1153,6 +1208,9 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         MenuChoice::CopyName => 94,
         MenuChoice::CopyUsername => 93,
         MenuChoice::CopyStatus => 92,
+        MenuChoice::CopyStatusLink => 91,
+        MenuChoice::CopyMention => 90,
+        MenuChoice::CopyProfileColors => 89,
         MenuChoice::ViewAvatar => 95,
         _ => 50,
     }
