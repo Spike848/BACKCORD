@@ -439,6 +439,20 @@ pub fn set_fake_voice(mute: bool, deaf: bool) {
     FAKE_DEAF.store(deaf, Ordering::Relaxed);
 }
 
+/// Fake Camera: this account's voice state shows its camera on to others,
+/// while nothing is filmed.
+static FAKE_VIDEO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Has this account's voice state show its camera on, or not.
+pub fn set_fake_video(on: bool) {
+    FAKE_VIDEO.store(on, Ordering::Relaxed);
+}
+
+/// The camera this account's voice state says: its own, or faked.
+pub fn shown_video(video: bool) -> bool {
+    video || FAKE_VIDEO.load(Ordering::Relaxed)
+}
+
 /// Fake mute and fake deafen, as [`set_fake_voice`] left them.
 pub fn fake_voice() -> (bool, bool) {
     (

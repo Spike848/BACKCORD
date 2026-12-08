@@ -209,6 +209,8 @@ pub enum Message {
     /// (`text_tools.rs`).
     TextTool(crate::text_tools::Event),
     StatusCycler(crate::status_cycler::Event),
+    /// The risky plug-ins' tick; see `crate::risky_tick`.
+    RiskyTick,
     /// The plug-ins for writing and messages (`composing.rs`).
     Composing(crate::composing::Event),
     /// Send Timestamps' dialog and Game Activity Toggle's button

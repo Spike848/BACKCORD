@@ -819,6 +819,12 @@ impl Application {
         if matches!(command, voice::Command::Leave) && self.ask_end_event() {
             return vec![];
         }
+        // Exit Sounds: its sound first, the leave a moment later.
+        if matches!(command, voice::Command::Leave)
+            && let Some(effects) = self.exit_sound()
+        {
+            return effects;
+        }
         let mut effects = self.voice_command_quietly(command);
         effects.extend(sound.map(Effect::Sound));
         effects

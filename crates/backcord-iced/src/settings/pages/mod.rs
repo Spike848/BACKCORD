@@ -67,6 +67,7 @@ pub use linked::app_pictures;
 mod messages;
 mod notifications;
 mod notify_plugins;
+mod risky_mass;
 pub mod risky_plugins;
 pub(crate) mod ui_tweaks;
 #[cfg(test)]

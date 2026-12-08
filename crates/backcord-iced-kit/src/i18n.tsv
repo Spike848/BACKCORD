@@ -8118,3 +8118,47 @@ Discord's passkey request isn't readable.	La richiesta di passkey di Discord non
 Discord's passkey request has no challenge.	La richiesta di passkey di Discord non ha una sfida.
 Discord didn't start the passkey sign-in.	Discord non ha avviato l'accesso con passkey.
 The passkey prompt stopped.	La richiesta della passkey si è interrotta.
+When a server mutes you in voice you mute yourself too, and the server mute is lifted where you may mute members.	Quando un server ti silenzia in vocale ti silenzi anche da solo, e il mute del server viene tolto dove puoi silenziare i membri.
+Leaves the voice channel you're in as soon as one of the people you list joins it.	Esce dal canale vocale in cui sei appena vi entra una delle persone che elenchi.
+Mutes you in voice after you haven't spoken for the minutes you choose, or as someone outside your friends joins your channel.	Ti silenzia in vocale dopo i minuti che scegli senza parlare, o quando nel tuo canale entra qualcuno che non è tuo amico.
+Plays the soundboard sound you choose as you leave a voice channel, then leaves.	Suona il suono della soundboard che scegli quando esci da un canale vocale, poi esce.
+Others in voice see your camera on while nothing is filmed. For fake games and streams in your activity, see Custom Activity.	Gli altri in vocale vedono la tua camera accesa mentre non viene ripreso nulla. Per giochi e stream finti nell'attività, vedi Custom Activity.
+When most of the people in your voice channel move to another channel of the server, you move there too.	Quando la maggior parte delle persone del tuo canale vocale si sposta in un altro canale del server, ti sposti anche tu.
+Leaves at once, silently, every group DM someone else adds you to, but those of people you list.	Esce subito, senza avvisare, da ogni gruppo DM in cui qualcun altro ti aggiunge, tranne quelli delle persone che elenchi.
+Opens a page in the browser when a message, in a channel you choose or anywhere, matches a pattern.	Apre una pagina nel browser quando un messaggio, in un canale che scegli o ovunque, corrisponde a un modello.
+Wears your bios, pronouns, display names and server nicknames in turn, changing every so many minutes.	Usa a turno le tue bio, pronomi, nomi visualizzati e nickname nei server, cambiandoli ogni tot minuti.
+Changes your status while you're in voice, and gives the one before back as you leave.	Cambia il tuo stato mentre sei in vocale, e rimette quello di prima quando esci.
+A button in its settings removes all your friends but those you list.	Un pulsante nelle sue impostazioni rimuove tutti i tuoi amici tranne quelli che elenchi.
+Buttons in its settings remove your friends and leave your servers, but those you list.	I pulsanti nelle sue impostazioni rimuovono i tuoi amici ed escono dai tuoi server, tranne quelli che elenchi.
+A button in its settings takes everyone out of a group DM you own.	Un pulsante nelle sue impostazioni espelle tutti da un gruppo DM di cui sei proprietario.
+A button in its settings deletes a channel's latest messages: anyone's where you may manage messages, else yours.	Un pulsante nelle sue impostazioni elimina gli ultimi messaggi di un canale: di chiunque dove puoi gestire i messaggi, altrimenti i tuoi.
+Minutes without speaking before muting; 0 for never.	Minuti senza parlare prima del mute; 0 per mai.
+yes also mutes you as someone outside your friends joins.	yes ti silenzia anche quando entra qualcuno che non è tuo amico.
+The soundboard sound's name, or its ID.	Il nome del suono della soundboard, o il suo ID.
+User IDs whose groups you stay in, separated by commas.	ID degli utenti nei cui gruppi resti, separati da virgole.
+Rules apart by ;;: [channel:ID] pattern => page. The pattern is a regular expression, case aside; a rule opens its page at most every 30 seconds.	Regole separate da ;;: [channel:ID] modello => pagina. Il modello è un'espressione regolare, senza distinzione di maiuscole; una regola apre la sua pagina al massimo ogni 30 secondi.
+Bio one | Bio two	Bio uno | Bio due
+Bios in turn, apart by |.	Bio a turno, separate da |.
+he/him | they/them	lui | loro
+Pronouns in turn, apart by |.	Pronomi a turno, separati da |.
+Name one | Name two	Nome uno | Nome due
+Display names in turn, apart by |.	Nomi visualizzati a turno, separati da |.
+Nick one | Nick two	Nick uno | Nick due
+Server nicknames in turn, apart by |.	Nickname nei server a turno, separati da |.
+IDs of the servers whose nickname turns, separated by commas.	ID dei server in cui il nickname cambia, separati da virgole.
+Minutes between changes; 1 at least.	Minuti tra un cambio e l'altro; almeno 1.
+The status in voice: dnd, idle or invisible.	Lo stato in vocale: dnd, idle o invisible.
+Friends to keep: user IDs separated by commas.	Amici da tenere: ID utente separati da virgole.
+Servers to stay in: IDs separated by commas. Servers you own stay anyway.	Server in cui restare: ID separati da virgole. I server di cui sei proprietario restano comunque.
+The group DM's ID; you must own it.	L'ID del gruppo DM; devi esserne il proprietario.
+The channel's ID.	L'ID del canale.
+How many of its latest messages.	Quanti dei suoi ultimi messaggi.
+Remove Friends	Rimuovi amici
+Leave Servers	Esci dai server
+Kick Everyone	Espelli tutti
+Working:	In corso:
+refused	rifiutati
+Last time:	L'ultima volta:
+Turn the plug-in on first.	Prima attiva il plug-in.
+Started: see its settings for how it goes.	Avviato: guarda le sue impostazioni per l'avanzamento.
+Nothing to do, or another is still going.	Niente da fare, o un'altra azione è ancora in corso.

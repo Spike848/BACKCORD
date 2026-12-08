@@ -32,6 +32,13 @@ const BAN_MEMORY_MS: u64 = 600_000;
 pub const CLAN_MIN_MINUTES: u64 = 5;
 /// How long a member BACKCORD added to a locked group stays welcome, in ms.
 const EXPECTED_MS: u64 = 60_000;
+/// Hop On opens a rule's page at most this often, in ms, so a busy channel
+/// doesn't fill the browser with tabs.
+pub const HOP_COOLDOWN_MS: u64 = 30_000;
+/// Rotator Suite's shortest turn, in minutes.
+pub const ROTATOR_MIN_MINUTES: u64 = 1;
+/// The most messages Purge Messages deletes at once.
+pub const PURGE_MOST: usize = 10_000;
 
 /// What reacts or answers to: someone, a channel, or words in a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,6 +177,114 @@ pub fn parse_replies(text: &str) -> Vec<ReplyRule> {
         .collect()
 }
 
+/// Hop On's rule: a channel, or any, the pattern a message matches (a
+/// regular expression, case aside), and the page opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HopRule {
+    pub channel: Option<String>,
+    pub pattern: String,
+    pub url: String,
+}
+
+/// Hop On's rules, one a line or apart by ;;:
+/// `[channel:ID] pattern => https://page`.
+pub fn parse_hops(text: &str) -> Vec<HopRule> {
+    text.lines()
+        .flat_map(|line| line.split(";;"))
+        .filter_map(|line| {
+            let (rule, url) = line.rsplit_once("=>")?;
+            let url = url.trim();
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return None;
+            }
+            let rule = rule.trim();
+            let (channel, pattern) = match rule.strip_prefix("channel:") {
+                Some(rest) => {
+                    let (id, pattern) = rest.split_once(char::is_whitespace)?;
+                    (Some(id.trim().to_owned()), pattern.trim())
+                }
+                None => (None, rule),
+            };
+            (!pattern.is_empty()).then(|| HopRule {
+                channel,
+                pattern: pattern.to_owned(),
+                url: url.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Rotator Suite: what it wears in turn, and minutes between turns; a list
+/// left empty stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rotator {
+    pub bios: Vec<String>,
+    pub pronouns: Vec<String>,
+    pub names: Vec<String>,
+    pub nicks: Vec<String>,
+    /// The servers whose nickname turns.
+    pub nick_servers: Vec<String>,
+    pub minutes: u64,
+}
+
+impl Rotator {
+    const fn empty() -> Self {
+        Self {
+            bios: Vec::new(),
+            pronouns: Vec::new(),
+            names: Vec::new(),
+            nicks: Vec::new(),
+            nick_servers: Vec::new(),
+            minutes: 0,
+        }
+    }
+
+    /// Whether it has anything to turn.
+    pub fn is_on(&self) -> bool {
+        !self.bios.is_empty()
+            || !self.pronouns.is_empty()
+            || !self.names.is_empty()
+            || (!self.nicks.is_empty() && !self.nick_servers.is_empty())
+    }
+
+    /// What turn `turn` changes.
+    fn acts(&self, turn: usize) -> Vec<Act> {
+        let pick = |list: &[String]| (!list.is_empty()).then(|| list[turn % list.len()].clone());
+        let mut acts = Vec::new();
+        let mut profile = serde_json::Map::new();
+        if let Some(bio) = pick(&self.bios) {
+            profile.insert("bio".into(), Value::String(bio));
+        }
+        if let Some(pronouns) = pick(&self.pronouns) {
+            profile.insert("pronouns".into(), Value::String(pronouns));
+        }
+        if !profile.is_empty() {
+            acts.push(Act::Profile(Value::Object(profile)));
+        }
+        if let Some(name) = pick(&self.names) {
+            acts.push(Act::Name(name));
+        }
+        if let Some(nick) = pick(&self.nicks) {
+            for guild in &self.nick_servers {
+                acts.push(Act::Nick {
+                    guild: guild.clone(),
+                    nick: nick.clone(),
+                });
+            }
+        }
+        acts
+    }
+}
+
+/// Lines, or parts apart by |, each trimmed, empty ones left out.
+pub fn parse_list(text: &str) -> Vec<String> {
+    text.split(['\n', '|'])
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// What the automations are set to; each empty or none while off.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Config {
@@ -190,6 +305,12 @@ pub struct Config {
     /// Clan Switcher's servers, and minutes between.
     pub clans: Vec<String>,
     pub clan_minutes: u64,
+    /// Anti Group: the people whose groups it stays in; none while off.
+    pub anti_group: Option<Vec<String>>,
+    /// Hop On's rules.
+    pub hops: Vec<HopRule>,
+    /// Rotator Suite.
+    pub rotator: Rotator,
 }
 
 static CONFIG: RwLock<Config> = RwLock::new(Config {
@@ -203,11 +324,29 @@ static CONFIG: RwLock<Config> = RwLock::new(Config {
     locked: None,
     clans: Vec::new(),
     clan_minutes: 0,
+    anti_group: None,
+    hops: Vec::new(),
+    rotator: Rotator::empty(),
 });
 static QUEUE: Mutex<VecDeque<Act>> = Mutex::new(VecDeque::new());
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::new()));
 static WAKE: Notify = Notify::const_new();
 static WAKE_CLANS: Notify = Notify::const_new();
+static WAKE_ROTATOR: Notify = Notify::const_new();
+/// What Anti Group, Rotator Suite and the mass actions do: at once, as fast
+/// as Discord answers, not spaced as the queue above.
+static DIRECT: Mutex<VecDeque<Act>> = Mutex::new(VecDeque::new());
+/// The mass action going on: its steps left, and how it goes.
+static MASS: Mutex<VecDeque<Act>> = Mutex::new(VecDeque::new());
+static PROGRESS: Mutex<Progress> = Mutex::new(Progress {
+    running: false,
+    done: 0,
+    failed: 0,
+    total: 0,
+});
+static WAKE_DIRECT: Notify = Notify::const_new();
+/// Hop On's pages, for the window to open.
+static HOPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Changes what the automations are set to.
 pub fn configure(change: impl FnOnce(&mut Config)) {
@@ -215,9 +354,13 @@ pub fn configure(change: impl FnOnce(&mut Config)) {
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let before = (config.clans.clone(), config.clan_minutes);
+    let rotator = config.rotator.clone();
     change(&mut config);
     if (config.clans.clone(), config.clan_minutes) != before {
         WAKE_CLANS.notify_one();
+    }
+    if config.rotator != rotator {
+        WAKE_ROTATOR.notify_one();
     }
 }
 
@@ -273,6 +416,58 @@ pub(crate) enum Act {
         channel: String,
         user: String,
     },
+    /// Anti Group: leave a group DM, silently.
+    LeaveGroup {
+        channel: String,
+    },
+    /// Hop On: a page for the window to open; nothing goes to Discord.
+    Open(String),
+    /// Rotator Suite: this account's bio or pronouns, its display name, its
+    /// nickname in a server.
+    Profile(Value),
+    Name(String),
+    Nick {
+        guild: String,
+        nick: String,
+    },
+    /// The mass actions' steps.
+    Unfriend {
+        user: String,
+    },
+    LeaveServer {
+        guild: String,
+    },
+    /// Group Kicker: every member of a group DM but this account goes.
+    KickAll {
+        channel: String,
+    },
+    /// Purge Messages: the next page of a channel's messages, before the
+    /// one given, of the `left` still to delete.
+    Purge {
+        channel: String,
+        before: Option<String>,
+        left: usize,
+    },
+    Delete {
+        channel: String,
+        message: String,
+    },
+}
+
+impl Act {
+    /// Whether it goes at once rather than through the spaced queue.
+    fn direct(&self) -> bool {
+        !matches!(
+            self,
+            Act::React { .. }
+                | Act::Reply { .. }
+                | Act::Block { .. }
+                | Act::Ban { .. }
+                | Act::Disconnect { .. }
+                | Act::ShutOut { .. }
+                | Act::RemoveMember { .. }
+        )
+    }
 }
 
 /// What the automations remember between events.
@@ -292,6 +487,10 @@ pub(crate) struct State {
     blocked: HashSet<String>,
     /// Members BACKCORD added to groups: (group, user, when).
     expected: Vec<(String, String, u64)>,
+    /// When Hop On last opened each rule's page, by its pattern and page.
+    hopped: HashMap<(String, String), u64>,
+    /// Hop On's patterns, made once each; none for one that isn't valid.
+    patterns: HashMap<String, Option<regex::Regex>>,
 }
 
 impl State {
@@ -304,6 +503,8 @@ impl State {
             banned: HashMap::new(),
             blocked: HashSet::new(),
             expected: Vec::new(),
+            hopped: HashMap::new(),
+            patterns: HashMap::new(),
         }
     }
 }
@@ -403,6 +604,22 @@ pub(crate) fn decide(
                 .collect()
         }
         Event::VoiceStateUpdate => on_voice(world, state, config, data, now),
+        // Anti Group: a group DM someone else made, this account added.
+        Event::ChannelCreate => {
+            let (Some(spared), Some(channel)) = (&config.anti_group, data["id"].as_str()) else {
+                return Vec::new();
+            };
+            let owner = data["owner_id"].as_str().unwrap_or_default();
+            if data["type"].as_u64() != Some(3)
+                || owner == me
+                || spared.iter().any(|id| id == owner)
+            {
+                return Vec::new();
+            }
+            vec![Act::LeaveGroup {
+                channel: channel.to_owned(),
+            }]
+        }
         Event::ChannelRecipientAdd => {
             let (Some(channel), Some(user)) =
                 (data["channel_id"].as_str(), data["user"]["id"].as_str())
@@ -458,6 +675,42 @@ fn on_message(
     let lower = content.to_lowercase();
     let guild = data["guild_id"].as_str();
     let mut acts = Vec::new();
+    // Hop On: each rule whose pattern the message matches opens its page.
+    for rule in &config.hops {
+        if rule
+            .channel
+            .as_deref()
+            .is_some_and(|known| known != channel)
+        {
+            continue;
+        }
+        let pattern = state
+            .patterns
+            .entry(rule.pattern.clone())
+            .or_insert_with(|| {
+                regex::RegexBuilder::new(&rule.pattern)
+                    .case_insensitive(true)
+                    .size_limit(1 << 20)
+                    .build()
+                    .ok()
+            });
+        if !pattern
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(content))
+        {
+            continue;
+        }
+        let key = (rule.pattern.clone(), rule.url.clone());
+        if state
+            .hopped
+            .get(&key)
+            .is_some_and(|at| now.saturating_sub(*at) < HOP_COOLDOWN_MS)
+        {
+            continue;
+        }
+        state.hopped.insert(key, now);
+        acts.push(Act::Open(rule.url.clone()));
+    }
     // Auto React and Auto Channel React: the first rule that matches.
     if let Some(rule) = config.react.iter().find(|rule| match &rule.target {
         Target::User(user) => user == author,
@@ -593,6 +846,7 @@ pub(super) fn note(world: &impl World, event: &Event, data: &Value) {
             | Event::GuildBanAdd
             | Event::VoiceStateUpdate
             | Event::ChannelRecipientAdd
+            | Event::ChannelCreate
     ) {
         return;
     }
@@ -607,6 +861,8 @@ pub(super) fn note(world: &impl World, event: &Event, data: &Value) {
         && config.voice_banned.is_empty()
         && config.rejoins.is_none()
         && config.locked.is_none()
+        && config.anti_group.is_none()
+        && config.hops.is_empty()
     {
         return;
     }
@@ -617,6 +873,25 @@ pub(super) fn note(world: &impl World, event: &Event, data: &Value) {
         decide(world, &mut state, &config, event, data, super::now_ms())
     };
     drop(config);
+    if acts.is_empty() {
+        return;
+    }
+    let (now, acts): (Vec<Act>, Vec<Act>) = acts.into_iter().partition(Act::direct);
+    for act in now {
+        match act {
+            Act::Open(url) => HOPS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(url),
+            act => {
+                DIRECT
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push_back(act);
+                WAKE_DIRECT.notify_one();
+            }
+        }
+    }
     if acts.is_empty() {
         return;
     }
@@ -637,7 +912,7 @@ pub(super) fn note(world: &impl World, event: &Event, data: &Value) {
 /// Does what waits, one thing every [`GAP_MS`], and Clan Switcher's turns,
 /// for as long as the service runs.
 pub(super) async fn run(api: Arc<Api>) {
-    tokio::join!(acts(api.clone()), clans(api));
+    tokio::join!(acts(api.clone()), clans(api.clone()), direct(api), rotate());
 }
 
 async fn acts(api: Arc<Api>) {
@@ -694,6 +969,234 @@ async fn perform(api: &Api, act: &Act) -> anyhow::Result<()> {
             api.put_overwrite(channel, user, &body).await
         }
         Act::RemoveMember { channel, user } => api.remove_recipient(channel, user).await,
+        Act::LeaveGroup { channel } => api.leave_group(channel, true).await,
+        Act::Open(_) => Ok(()),
+        Act::Profile(body) => api.modify_profile_me(body).await.map(drop),
+        Act::Name(name) => api.modify_me(&json!({"global_name": name})).await.map(drop),
+        Act::Nick { guild, nick } => api.set_member_nick(guild, None, nick).await,
+        Act::Unfriend { user } => api.remove_relationship(user, "Friends").await,
+        Act::LeaveServer { guild } => api.leave_guild(guild).await,
+        Act::Delete { channel, message } => api.delete(channel, message).await,
+        Act::KickAll { channel } => {
+            let found = api.channel(channel).await?;
+            let owner = found["owner_id"].as_str().unwrap_or_default().to_owned();
+            let steps: Vec<Act> = found["recipients"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|user| user["id"].as_str())
+                .filter(|user| *user != owner)
+                .map(|user| Act::RemoveMember {
+                    channel: channel.clone(),
+                    user: user.to_owned(),
+                })
+                .collect();
+            more_steps(steps, None);
+            Ok(())
+        }
+        Act::Purge {
+            channel,
+            before,
+            left,
+        } => {
+            let page = api
+                .messages_before(channel, before.as_deref(), (*left).min(100))
+                .await?;
+            let last = page
+                .last()
+                .and_then(|message| message["id"].as_str())
+                .map(str::to_owned);
+            let steps: Vec<Act> = page
+                .iter()
+                .filter_map(|message| message["id"].as_str())
+                .map(|message| Act::Delete {
+                    channel: channel.clone(),
+                    message: message.to_owned(),
+                })
+                .collect();
+            let next = (steps.len() < *left && steps.len() == (*left).min(100) && last.is_some())
+                .then(|| Act::Purge {
+                    channel: channel.clone(),
+                    before: last,
+                    left: left - steps.len(),
+                });
+            more_steps(steps, next);
+            Ok(())
+        }
+    }
+}
+
+/// A mass action, started from its plug-in's settings: its steps go one
+/// after another, as fast as Discord answers, until done or stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MassJob {
+    /// Friends Remover: these friends, by user id.
+    RemoveFriends(Vec<String>),
+    /// Relationship Pruner: these servers, by id.
+    LeaveServers(Vec<String>),
+    /// Group Kicker: everyone else in this group DM.
+    KickGroup(String),
+    /// Purge Messages: the latest messages of this channel, this many.
+    Purge { channel: String, count: usize },
+}
+
+/// How the mass action goes: its steps done, refused and in all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub running: bool,
+    pub done: usize,
+    pub failed: usize,
+    pub total: usize,
+}
+
+fn progress() -> std::sync::MutexGuard<'static, Progress> {
+    PROGRESS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn mass() -> std::sync::MutexGuard<'static, VecDeque<Act>> {
+    MASS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Starts a mass action; false while another goes on, or with nothing to
+/// do.
+pub fn start_mass(job: MassJob) -> bool {
+    let steps: Vec<Act> = match job {
+        MassJob::RemoveFriends(users) => users
+            .into_iter()
+            .map(|user| Act::Unfriend { user })
+            .collect(),
+        MassJob::LeaveServers(guilds) => guilds
+            .into_iter()
+            .map(|guild| Act::LeaveServer { guild })
+            .collect(),
+        MassJob::KickGroup(channel) => vec![Act::KickAll { channel }],
+        MassJob::Purge { channel, count } => vec![Act::Purge {
+            channel,
+            before: None,
+            left: count.min(PURGE_MOST),
+        }],
+    };
+    let mut progress = progress();
+    if progress.running || steps.is_empty() {
+        return false;
+    }
+    let counted = steps.iter().filter(|step| !fetches(step)).count();
+    *progress = Progress {
+        running: true,
+        done: 0,
+        failed: 0,
+        total: counted,
+    };
+    mass().extend(steps);
+    drop(progress);
+    WAKE_DIRECT.notify_one();
+    true
+}
+
+/// Stops the mass action going on; what it did stays done.
+pub fn stop_mass() {
+    mass().clear();
+    progress().running = false;
+}
+
+/// How the mass action goes, or went last.
+pub fn mass_progress() -> Progress {
+    *progress()
+}
+
+/// Hop On's pages matched since last asked, for the window to open.
+pub fn take_hops() -> Vec<String> {
+    std::mem::take(&mut *HOPS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+}
+
+/// A step that only finds the steps to do.
+fn fetches(act: &Act) -> bool {
+    matches!(act, Act::KickAll { .. } | Act::Purge { .. })
+}
+
+/// Steps a fetch found, first, and the next fetch after them.
+fn more_steps(steps: Vec<Act>, next: Option<Act>) {
+    if !progress().running {
+        return;
+    }
+    progress().total += steps.len();
+    let mut queue = mass();
+    if let Some(next) = next {
+        queue.push_front(next);
+    }
+    for step in steps.into_iter().rev() {
+        queue.push_front(step);
+    }
+}
+
+/// Does what Anti Group and Rotator Suite ask, and the mass action's
+/// steps, each as soon as the one before is answered.
+async fn direct(api: Arc<Api>) {
+    loop {
+        let next = DIRECT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pop_front();
+        if let Some(act) = next {
+            if let Err(error) = perform(&api, &act).await {
+                tracing::warn!(%error, ?act, "automations: Discord refused");
+            }
+            continue;
+        }
+        let step = mass().pop_front();
+        let Some(step) = step else {
+            {
+                let mut progress = progress();
+                if !mass().is_empty() {
+                    continue;
+                }
+                progress.running = false;
+            }
+            WAKE_DIRECT.notified().await;
+            continue;
+        };
+        let result = perform(&api, &step).await;
+        if let Err(error) = &result {
+            tracing::warn!(%error, ?step, "mass action: Discord refused");
+        }
+        let mut progress = progress();
+        if !progress.running {
+            continue;
+        }
+        match (fetches(&step), result.is_ok()) {
+            (false, true) => progress.done += 1,
+            (false, false) => progress.failed += 1,
+            (true, _) => {}
+        }
+    }
+}
+
+/// Rotator Suite: the next of each list every turn, while it has any.
+async fn rotate() {
+    let mut turn = 0usize;
+    loop {
+        let chosen = config().rotator;
+        if !chosen.is_on() {
+            WAKE_ROTATOR.notified().await;
+            continue;
+        }
+        let minutes = chosen.minutes.max(ROTATOR_MIN_MINUTES);
+        tokio::select! {
+            () = tokio::time::sleep(std::time::Duration::from_secs(minutes * 60)) => {}
+            () = WAKE_ROTATOR.notified() => continue,
+        }
+        let chosen = config().rotator;
+        if !chosen.is_on() {
+            continue;
+        }
+        turn = turn.wrapping_add(1);
+        DIRECT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .extend(chosen.acts(turn));
+        WAKE_DIRECT.notify_one();
     }
 }
 
@@ -953,6 +1456,125 @@ mod tests {
             on(&config, &mut state, event, &join("u1", None), at);
         }
         assert_eq!(shut, 2, "the third join");
+    }
+
+    #[test]
+    fn hop_on_opens_matching_pages_with_a_cooldown() {
+        let config = Config {
+            hops: parse_hops(
+                "channel:c1 drop\\s+\\d+ => https://example.com/a\nfree => https://example.com/b;; bad => ftp://x",
+            ),
+            ..Config::default()
+        };
+        assert_eq!(config.hops.len(), 2);
+        assert_eq!(config.hops[0].channel.as_deref(), Some("c1"));
+        let mut state = State::new();
+        let event = &Event::MessageCreate;
+        let acts = on(
+            &config,
+            &mut state,
+            event,
+            &message("u1", Some("g"), "DROP 42 now"),
+            0,
+        );
+        assert_eq!(acts, [Act::Open("https://example.com/a".into())]);
+        assert!(
+            on(
+                &config,
+                &mut state,
+                event,
+                &message("u1", Some("g"), "drop 43"),
+                1_000
+            )
+            .is_empty(),
+            "cooling down"
+        );
+        let acts = on(
+            &config,
+            &mut state,
+            event,
+            &message("u1", Some("g"), "drop 44"),
+            HOP_COOLDOWN_MS,
+        );
+        assert_eq!(acts.len(), 1);
+        assert!(on(&config, &mut state, event, &message(ME, None, "free"), 0).is_empty());
+    }
+
+    #[test]
+    fn anti_group_leaves_groups_others_add_this_account_to() {
+        let config = Config {
+            anti_group: Some(vec!["pal".into()]),
+            ..Config::default()
+        };
+        let mut state = State::new();
+        let event = &Event::ChannelCreate;
+        let group = |owner: &str| json!({"id": "c9", "type": 3, "owner_id": owner});
+        assert_eq!(
+            on(&config, &mut state, event, &group("someone"), 0),
+            [Act::LeaveGroup {
+                channel: "c9".into()
+            }]
+        );
+        assert!(on(&config, &mut state, event, &group(ME), 0).is_empty());
+        assert!(on(&config, &mut state, event, &group("pal"), 0).is_empty());
+        let dm = json!({"id": "c8", "type": 1, "owner_id": "someone"});
+        assert!(on(&config, &mut state, event, &dm, 0).is_empty());
+        assert!(
+            on(&Config::default(), &mut state, event, &group("someone"), 0).is_empty(),
+            "off"
+        );
+    }
+
+    #[test]
+    fn the_rotator_turns_each_list() {
+        let rotator = Rotator {
+            bios: parse_list("one | two"),
+            names: parse_list("A\nB\nC"),
+            nicks: parse_list("n1"),
+            nick_servers: vec!["g1".into(), "g2".into()],
+            ..Rotator::default()
+        };
+        assert!(rotator.is_on());
+        assert!(!Rotator::default().is_on());
+        let acts = rotator.acts(1);
+        assert_eq!(
+            acts,
+            [
+                Act::Profile(json!({"bio": "two"})),
+                Act::Name("B".into()),
+                Act::Nick {
+                    guild: "g1".into(),
+                    nick: "n1".into()
+                },
+                Act::Nick {
+                    guild: "g2".into(),
+                    nick: "n1".into()
+                },
+            ]
+        );
+        assert!(acts.iter().all(Act::direct));
+    }
+
+    #[test]
+    fn mass_jobs_count_their_steps_and_stop() {
+        assert!(
+            !start_mass(MassJob::RemoveFriends(Vec::new())),
+            "nothing to do"
+        );
+        assert!(start_mass(MassJob::RemoveFriends(vec![
+            "a".into(),
+            "b".into()
+        ])));
+        assert!(
+            !start_mass(MassJob::LeaveServers(vec!["g".into()])),
+            "one at a time"
+        );
+        let progress = mass_progress();
+        assert!(progress.running);
+        assert_eq!(progress.total, 2);
+        stop_mass();
+        assert!(!mass_progress().running);
+        assert!(mass().is_empty());
     }
 
     #[test]
