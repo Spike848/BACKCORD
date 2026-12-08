@@ -286,6 +286,11 @@ pub struct Prefs {
     /// on, and their settings as written, by key.
     pub tools_on: BTreeMap<String, bool>,
     pub tools_text: BTreeMap<String, String>,
+    /// The status and rich presence plug-ins
+    /// (`settings/pages/presence_plugins.rs`): on, and their settings as
+    /// written, by key.
+    pub presence_on: BTreeMap<String, bool>,
+    pub presence_text: BTreeMap<String, String>,
     /// GIF Collections: on, and the collections, each a name and its
     /// favourite GIFs' pages.
     pub gif_collections_on: Option<bool>,

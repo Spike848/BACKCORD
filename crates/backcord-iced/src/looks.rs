@@ -71,6 +71,8 @@ pub struct MemberLook {
     pub presence: Option<Presence>,
     /// The line under the name.
     pub status: Status,
+    /// Everything they're doing, for Better Activities' icons.
+    pub activities: backcord_core::chat::Activities,
 }
 
 /// What someone is up to, on one line under their name: its words, the
@@ -307,6 +309,7 @@ pub fn member_lines(
                 icon: subline.icon,
                 bullet: subline.bullet,
             },
+            activities: member.activities.clone(),
         })));
     }
     lines

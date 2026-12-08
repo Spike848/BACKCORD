@@ -72,6 +72,7 @@ mod messages;
 mod notifications;
 mod notify_plugins;
 mod risky_mass;
+pub mod presence_plugins;
 pub mod risky_plugins;
 pub mod tool_plugins;
 pub(crate) mod ui_tweaks;
@@ -137,6 +138,9 @@ pub enum Pref {
     Look(look_plugins::Setting),
     /// A tool's switch or setting (`tool_plugins.rs`).
     Tools(tool_plugins::Setting),
+    /// A status or rich presence plug-in's switch or setting
+    /// (`presence_plugins.rs`).
+    Presence(presence_plugins::Setting),
     GameMode(bool),
     /// Leave a call when alone, by its place in [`LEAVE_ALONE`].
     LeaveAlone(usize),
@@ -719,6 +723,7 @@ impl Settings {
             Pref::Risky(setting) => risky_plugins::set(setting, cx),
             Pref::Look(setting) => look_plugins::set(setting, cx),
             Pref::Tools(setting) => tool_plugins::set(setting, cx),
+            Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
                 cx.keep("game_mode", on);

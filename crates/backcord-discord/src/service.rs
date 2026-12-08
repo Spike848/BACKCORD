@@ -1634,14 +1634,15 @@ impl Discord {
         });
         let (found, detected) = watch::channel(None);
         let (gaming, game_running) = watch::channel(false);
-        let activity = crate::own_activity::start(
+        // RPC Editor's changes and RPC Mirror's sharing go over it.
+        let activity = crate::presence_editor::start(crate::own_activity::start(
             api.clone(),
             watcher.clone(),
             shown,
             rpc.clone(),
             found,
             gaming,
-        );
+        ));
         // Nothing is known of a linked Spotify until READY.
         let (spotify, accounts) = watch::channel(crate::spotify::Accounts::default());
         let player = crate::spotify::Music::default();
@@ -1654,9 +1655,18 @@ impl Discord {
         ));
         // Spotify's song, or Music Rich Presence's from Last.fm or
         // ListenBrainz, as its settings say.
-        let music = crate::music_presence::start(
+        // Media Rich Presence's sources go first, and Spotify Activity
+        // Toggle may hide Spotify's song.
+        let music = crate::media_presence::start(
             api.clone(),
-            crate::spotify::start(api.clone(), accounts, player),
+            crate::music_presence::start(
+                api.clone(),
+                crate::media_presence::gate_spotify(crate::spotify::start(
+                    api.clone(),
+                    accounts,
+                    player,
+                )),
+            ),
         );
         // The cache asks the session for what it keeps for the next
         // IDENTIFY as it saves.

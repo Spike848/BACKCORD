@@ -108,6 +108,10 @@ impl App {
             subscriptions
                 .push(iced::time::every(Duration::from_secs(30)).map(|_| Message::AutoTheme));
         }
+        // The status plug-ins' clock, while one needs it.
+        if let Some(tick) = crate::status_plugins::subscription(self) {
+            subscriptions.push(tick);
+        }
         // Custom plug-ins' notifications, while one runs.
         if backcord_core::plugins::running() {
             subscriptions.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Plugins));

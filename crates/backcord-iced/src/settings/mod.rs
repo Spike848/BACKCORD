@@ -58,6 +58,7 @@ pub use pages::blocked_matching;
 pub use pages::look_plugins;
 pub use pages::message_size;
 pub use pages::people_plus;
+pub use pages::presence_plugins;
 pub use pages::profile_plugins;
 pub use pages::risky_plugins::{
     Job as RiskyJob, Risky, is_on as risky_on, run_job as run_risky_job,

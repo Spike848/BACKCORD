@@ -868,6 +868,16 @@ impl<'a> View<'a> {
         if let Some(platforms) = self.cx.platforms(&look.id, 14, opacity) {
             name_line = name_line.push(platforms);
         }
+        // Better Activities: an icon for each of their activities, its
+        // tooltip naming it.
+        if crate::settings::presence_plugins::Plugin::BetterActivities.on(&self.cx.layout.prefs) {
+            for (icon, name) in crate::status_plugins::activity_icons(&look.activities) {
+                let glyph: Element<'_, Message> = self.cx.look.glyph(icon, 14, theme.muted).into();
+                name_line = name_line.push(
+                    tooltip(glyph, controls::tip(theme, name), tooltip::Position::Top).gap(6),
+                );
+            }
+        }
         if look.owner {
             let crown = self.cx.look.icon(Icon::Crown, 14, CROWN);
             name_line = name_line.push(Pic::square(crown, 14.0).opacity(opacity));

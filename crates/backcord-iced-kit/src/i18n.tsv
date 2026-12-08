@@ -8509,3 +8509,58 @@ Open a channel and its member list first: what's loaded of it is saved.	Apri pri
 Include profiles (bio, badges)	Includi profili (bio, badge)
 Asks Discord for each member's profile, one after another, and adds their bio and badges to the file.	Chiede a Discord il profilo di ogni membro, uno dopo l'altro, e aggiunge bio e badge al file.
 Profiles: {} of {}	Profili: {} di {}
+DeArrow	DeArrow
+YouTube links' previews show the title the DeArrow community voted for, less clickbaity than the original. Each video is asked of DeArrow's public API, without a key.	Le anteprime dei link YouTube mostrano il titolo votato dalla comunità di DeArrow, meno acchiappaclick dell'originale. Ogni video viene chiesto all'API pubblica di DeArrow, senza chiave.
+Wellbeing	Benessere
+A private panel in its settings: how long BACKCORD was open and in front today, the messages you sent and your breaks, with a reminder to take one. Kept only on this PC.	Un pannello privato nelle sue impostazioni: quanto BACKCORD è rimasto aperto e in primo piano oggi, i messaggi inviati e le pause, con un promemoria per farne una. Resta solo su questo PC.
+Media Status	Stato multimediale
+Shows what you watch or listen to on your Jellyfin or Plex server as your activity. The key stays on this PC and covers don't show, so your server's address never reaches Discord.	Mostra come attività ciò che guardi o ascolti sul tuo server Jellyfin o Plex. La chiave resta su questo PC e le copertine non vengono mostrate, così l'indirizzo del tuo server non arriva mai a Discord.
+Navidrome Rich Presence	Rich Presence di Navidrome
+Shows the song your Navidrome server plays for you as your activity (Listening). The password stays on this PC and only goes to your server.	Mostra come attività (Ascolta) il brano che il tuo server Navidrome sta riproducendo per te. La password resta su questo PC e va solo al tuo server.
+Rich Presence	Rich Presence
+Shows as your activity what Audiobookshelf, stats.fm or osu! (through tosu or gosumemory on this PC) say you're playing: fill in those you use.	Mostra come attività ciò che Audiobookshelf, stats.fm o osu! (tramite tosu o gosumemory su questo PC) dicono che stai riproducendo: compila quelli che usi.
+SoundCloud Rich Presence	Rich Presence di SoundCloud
+Shows the song the SoundCloud app plays on this PC as your activity (Listening), with a button that finds it on SoundCloud. Windows only.	Mostra come attività (Ascolta) il brano che l'app SoundCloud riproduce su questo PC, con un pulsante che lo cerca su SoundCloud. Solo Windows.
+Better Activities	Attività migliorate
+The member list shows an icon beside someone's name for each of their activities (game, music, watching, streaming); its tooltip names it.	La lista membri mostra accanto al nome un'icona per ogni attività della persona (gioco, musica, visione, diretta); il suggerimento ne dice il nome.
+RPC Editor	Editor RPC
+Changes the activity you show, by its name: its type (Playing, Listening, Watching, Competing), its name, details and state, as your rules say.	Modifica l'attività che mostri, in base al nome: tipo (Gioca, Ascolta, Guarda, Gareggia), nome, dettagli e stato, come dicono le tue regole.
+RPC Mirror	Specchio RPC
+The game or Rich Presence one of your signed-in accounts shows (Account Windows) shows on the others too, while they show none of their own.	Il gioco o la Rich Presence mostrati da uno dei tuoi account connessi (Finestre account) compaiono anche sugli altri, finché non ne mostrano una propria.
+Spotify Activity Toggle	Interruttore attività Spotify
+A Spotify button on your account card hides your Spotify song from your activity, or shows it again; your game and custom status stay.	Un pulsante Spotify sulla scheda del tuo account nasconde il brano di Spotify dalla tua attività, o lo mostra di nuovo; gioco e stato personalizzato restano.
+Steam Status Sync	Sincronizza stato con Steam
+When your Discord status changes, Steam's follows: Online, Idle as Away, Do Not Disturb and Invisible as Invisible. Steam must be running on this PC.	Quando cambi lo stato su Discord, quello di Steam lo segue: Online, Inattivo come Assente, Non disturbare e Invisibile come Invisibile. Steam deve essere aperto su questo PC.
+Minutes in front of BACKCORD before it reminds you to take a break; 0 for no reminder.	Minuti davanti a BACKCORD prima del promemoria per fare una pausa; 0 per nessun promemoria.
+Jellyfin's address.	Indirizzo di Jellyfin.
+API key	Chiave API
+An API key, from Jellyfin's Dashboard → API Keys.	Una chiave API, da Pannello di controllo → Chiavi API di Jellyfin.
+Jellyfin username	Nome utente Jellyfin
+Whose playing shows; empty for anyone's.	Di chi mostrare la riproduzione; vuoto per chiunque.
+Plex's address.	Indirizzo di Plex.
+Your Plex token.	Il tuo token Plex.
+Plex username	Nome utente Plex
+Navidrome's address.	Indirizzo di Navidrome.
+Your Navidrome username.	Il tuo nome utente Navidrome.
+Your Navidrome password.	La tua password Navidrome.
+Audiobookshelf's address.	Indirizzo di Audiobookshelf.
+API token	Token API
+Your API token, from Audiobookshelf's Settings → Users.	Il tuo token API, da Impostazioni → Utenti di Audiobookshelf.
+stats.fm username	Nome utente stats.fm
+Your public stats.fm profile; no key needed.	Il tuo profilo pubblico stats.fm; nessuna chiave necessaria.
+tosu's or gosumemory's address on this PC, to show the osu! map you play; empty for none.	Indirizzo di tosu o gosumemory su questo PC, per mostrare la mappa di osu! che stai giocando; vuoto per nessuno.
+Rules apart by ;: Name | type | new name | details | state. Type is playing, listening, watching or competing; an empty part stays as it is.	Regole separate da ;: Nome | tipo | nuovo nome | dettagli | stato. Il tipo è playing, listening, watching o competing; una parte vuota resta com'è.
+TODAY	OGGI
+Browsers Count: On	Conta i browser: sì
+Browsers Count: Off	Conta i browser: no
+On, music playing in a browser shows as SoundCloud too: Windows doesn't say which site plays, so any site's does.	Se attivo, anche la musica riprodotta in un browser compare come SoundCloud: Windows non dice quale sito suona, quindi vale per qualsiasi sito.
+Time for a break	È ora di una pausa
+You've been in front of BACKCORD a while: stand up, stretch, look away from the screen.	Sei davanti a BACKCORD da un po': alzati, sgranchisciti, distogli lo sguardo dallo schermo.
+Show your Spotify activity	Mostra la tua attività Spotify
+Hide your Spotify activity	Nascondi la tua attività Spotify
+Nothing counted yet: it counts while it's on.	Ancora niente di contato: conta mentre è attivo.
+Open: {}	Aperto: {}
+In front: {}	In primo piano: {}
+Since your last break: {}	Dall'ultima pausa: {}
+Messages sent: {}	Messaggi inviati: {}
+Breaks taken: {}	Pause fatte: {}

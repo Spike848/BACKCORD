@@ -108,6 +108,8 @@ pub enum Extra {
     Look(super::look_plugins::Look),
     /// A tool's settings (`tool_plugins.rs`).
     Tool(super::tool_plugins::Tool),
+    /// A status or rich presence plug-in (`presence_plugins.rs`).
+    Presence(super::presence_plugins::Plugin),
 }
 
 /// Whitelisted Emojis' card and dialog text.
@@ -155,6 +157,7 @@ const BLOCK_KEYWORDS_ABOUT: &str = "Hides messages that say one of the words you
 pub fn apply_av(prefs: &crate::layout::Prefs) {
     super::risky_plugins::apply(prefs);
     super::tool_plugins::apply(prefs);
+    super::presence_plugins::apply(prefs);
     use backcord_core::backcord_discord::{opus, stream_connection};
     backcord_core::extras::set_screen_share_alert(prefs.screen_share_alert.unwrap_or(false));
     backcord_core::extras::set_silent_calls(prefs.silent_calls.unwrap_or(false));
@@ -875,6 +878,7 @@ impl PluginGroup {
             Pref::Risky(super::risky_plugins::Setting::On(risky, _)) => risky.group(),
             Pref::Look(super::look_plugins::Setting::On(look, _)) => look.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
+            Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
         })
     }
@@ -2287,6 +2291,7 @@ impl<'a> Page<'a> {
         .chain(self.risky_cards())
         .chain(self.look_cards())
         .chain(self.tool_cards())
+        .chain(self.presence_cards())
         .flatten()
         .collect();
         let search = form::field(
@@ -2741,6 +2746,7 @@ impl<'a> Page<'a> {
             Extra::Risky(risky) => self.risky_extra(risky),
             Extra::Look(look) => self.look_extra(look),
             Extra::Tool(tool) => self.tool_extra(tool),
+            Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);
                 let mut options = vec![
