@@ -17,6 +17,8 @@ pub(super) struct Published {
     pub(super) timeout: Option<u64>,
     /// This account is a pending member there.
     pub(super) pending: bool,
+    /// Local Edits as they were then (`crate::localedit::version`).
+    pub(super) edits: u64,
     /// `source`, or while a timeout lasts or the account is pending a copy
     /// of it that carries that, with its marks.
     pub(super) listed: MarkedServer,

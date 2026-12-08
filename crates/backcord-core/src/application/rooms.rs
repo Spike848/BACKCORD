@@ -52,6 +52,13 @@ pub enum MenuChoice {
     LocalLook(crate::people_plus::LocalLook),
     /// Name History: the names they went by.
     NameHistory,
+    /// Status Alerts: choose what of theirs notifies (coming online, going
+    /// offline, their status and activities), in a dialog of the window's.
+    StatusAlerts,
+    /// Local Edits: a server's, channel's or category's name, icon, colour
+    /// and emoji as shown here alone, in a dialog of the window's. The
+    /// window adds it to their menus while the plug-in is on.
+    EditLocally,
     /// Close a one-to-one Discord DM.
     CloseDm,
     /// Leave a Discord group DM, asking first.
@@ -505,6 +512,9 @@ impl AppState {
             }
             if crate::extras::local_nicknames() {
                 choices.push(MenuChoice::LocalName);
+            }
+            if crate::localedit_status::on() {
+                choices.push(MenuChoice::StatusAlerts);
             }
             if crate::extras::user_notes() {
                 choices.push(MenuChoice::LocalNote);

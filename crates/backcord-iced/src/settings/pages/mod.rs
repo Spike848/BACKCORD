@@ -50,6 +50,7 @@ pub use profile_plugins::apply as apply_profile_plugins;
 pub mod server_plugins;
 pub use server_plugins::apply as apply_server_plugins;
 mod clip_editor;
+pub mod localedit;
 pub mod people_plus;
 pub use clip_editor::{ClipEditor, EditorEvent};
 mod clips;
@@ -283,6 +284,8 @@ pub enum Pref {
     ProfilePlugins(profile_plugins::Setting),
     /// The people plug-ins kept on this PC (`people_plus.rs`).
     PeoplePlus(people_plus::Setting),
+    /// Status Alerts and Local Edits (`localedit.rs`).
+    LocalEdit(localedit::Setting),
     /// The message and server plug-ins (`server_plugins.rs`).
     ServerPlugins(server_plugins::Setting),
     /// Portable mode: the data folder beside the program, from the next start.
@@ -1324,6 +1327,7 @@ impl Settings {
             Pref::QuickTools(setting) => quick_tools::change(setting, cx),
             Pref::ProfilePlugins(setting) => profile_plugins::change(setting, cx),
             Pref::PeoplePlus(setting) => people_plus::change(setting, cx),
+            Pref::LocalEdit(setting) => localedit::set(setting, cx),
             Pref::ServerPlugins(setting) => server_plugins::change(setting, cx),
             Pref::TimedMessages(on) => {
                 prefs.timed_messages = Some(on);

@@ -1022,6 +1022,8 @@ impl<'a> super::View<'a> {
             };
             face = face.push(look.glyph(room.icon, 20, faded(icon_ink, opacity)));
         }
+        // Local Edits: the colour chosen here for its name.
+        let ink = crate::settings::localedit::channel_ink(&room.id).unwrap_or(ink);
         let name = elide(room.name.as_str()).size(16).font(MEDIUM).color(ink);
         face = face.push(column![name].width(Length::Fill));
         // Channel Badges: its kind's, small, after its name.

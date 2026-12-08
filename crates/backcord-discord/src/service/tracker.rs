@@ -2592,6 +2592,7 @@ impl Tracker {
         published.reserve(self.servers.len());
         let mut servers = Vec::with_capacity(self.servers.len());
         let now = now_ms();
+        let edits = crate::localedit::version();
         for server in &self.servers {
             let roles = self.my_roles.get(&server.id).map_or(&[][..], Vec::as_slice);
             let timeout = names
@@ -2607,6 +2608,7 @@ impl Tracker {
                     && last.listed.marks.roles == roles
                     && last.timeout == timeout
                     && last.pending == pending
+                    && last.edits == edits
             });
             // What the account may do stays while the server, its roles
             // and its timeout do.
@@ -2625,15 +2627,21 @@ impl Tracker {
                     // A timeout in force takes what the account may do
                     // away; a copy of the server carries it while it lasts,
                     // and that the account is pending there.
-                    let server = if timeout.is_some() || pending {
-                        Arc::new(Server {
+                    // Local Edits lie over a copy too.
+                    let edited = crate::localedit::touches(&server.id);
+                    let server = if timeout.is_some() || pending || edited {
+                        let mut copy = Server {
                             my_timeout: timeout.map(|until| ready::Timeout {
                                 user: self.me.clone(),
                                 until,
                             }),
                             my_pending: pending,
                             ..(**server).clone()
-                        })
+                        };
+                        if edited {
+                            crate::localedit::apply(&mut copy);
+                        }
+                        Arc::new(copy)
                     } else {
                         server.clone()
                     };
@@ -2651,6 +2659,7 @@ impl Tracker {
                     source: server.clone(),
                     timeout,
                     pending,
+                    edits,
                     listed,
                 },
             );

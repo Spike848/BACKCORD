@@ -1038,7 +1038,10 @@ impl App {
         // A spot that opened up tells even in front of its channel, and so
         // does what a watching plug-in saw.
         let reading = focused
-            && !matches!(alert.notice, Some(OwnNotice::Spot | OwnNotice::Watched))
+            && !matches!(
+                alert.notice,
+                Some(OwnNotice::Spot | OwnNotice::Watched | OwnNotice::Status)
+            )
             && self.client.state().selected.as_ref() == Some(&alert.room);
         // Auto Jump to Message: what's told of opens.
         crate::server_plugins::auto_jump(self, &alert, reading);
@@ -1061,7 +1064,10 @@ impl App {
                 return Task::none();
             }
         }
-        if !alert.call && !reading && !quiet && !hushed && quest.is_none() {
+        // Status Alerts' sound only where its settings leave it on.
+        let sounds = alert.notice != Some(OwnNotice::Status)
+            || self.layout.prefs.status_alerts_sound.unwrap_or(true);
+        if !alert.call && !reading && !quiet && !hushed && quest.is_none() && sounds {
             crate::call::play(
                 self,
                 if alert.mention {

@@ -643,6 +643,25 @@ Local Blur and Auto Stream Proof on:
   `extras::set_relationship_alerts`, none while it's off. Its alerts list
   in the inbox's Friend Alerts tab (`window_bar.rs`), with Clear alerts; see
   [relationship alerts](../discord/people.md#relationship-alerts).
+- Status Alerts (`pages/localedit.rs`; `status_alerts`, off by default,
+  with `status_alerts_friends` and `status_alerts_friend_events` for every
+  friend, `status_alert_people` for the people chosen from their menu's
+  Status alerts…, each with their name and events, `status_alerts_cooldown`
+  in seconds and `status_alerts_sound`): handed to the core as
+  `localedit_status::set`, which compares each Discord snapshot's friends
+  and DMs with the last (`localedit_status::watch`) and notifies as
+  `OwnNotice::Status`: coming online, going offline, a change of status,
+  an activity started or stopped, a custom status changed. Nothing tells
+  for 15 s after Discord connects, in Do Not Disturb, or within a
+  person's cooldown; nothing is asked of Discord.
+- Local Edits (`pages/localedit.rs`; `local_edits`, off by default): Edit
+  locally… in a Discord server's, channel's and category's menu opens its
+  dialog on that place; a server's roles are picked there. The edits (name,
+  icon and banner links, colour, emoji) are kept beside the cache in
+  `local-edits.json` (`backcord_discord::localedit`) and laid over the copy
+  of each server a snapshot publishes (`service/tracker.rs`), so the
+  lists, headers, mentions and role names read them; a channel's colour is
+  read where its row draws (`sidebar/channels.rs`). Discord isn't told.
 - The notification plug-ins (`pages/notify_plugins.rs`, each off by
   default, its settings in its dialog), handed to Discord's side as
   `extras::set_notify_rules` (see [messages](../discord/messages.md)):

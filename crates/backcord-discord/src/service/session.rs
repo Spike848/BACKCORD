@@ -444,6 +444,11 @@ impl Session<'_> {
     async fn run(mut self, requests: &mut mpsc::UnboundedReceiver<Request>) -> Ended {
         loop {
             let done = tokio::select! {
+                // Local Edits changed: the servers publish again with them.
+                () = crate::localedit::changed() => {
+                    self.publisher.changed();
+                    Ok(())
+                }
                 () = self.publisher.due(), if self.publisher.stale() => {
                     self.publisher.publish(&mut self.tracker, &self.shared.lists);
                     self.quiets_changed();

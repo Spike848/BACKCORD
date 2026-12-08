@@ -8581,3 +8581,40 @@ This build of BACKCORD doesn't include Loquendo.	Questa build di BACKCORD non in
 Loquendo speaks on Windows only.	Loquendo parla solo su Windows.
 Toggle Speak with Loquendo	Apri/chiudi Parla con Loquendo
 Open or close the panel where Loquendo says what you type, into the call through your microphone.	Apre o chiude il pannello dove Loquendo dice ciò che scrivi, nella chiamata attraverso il tuo microfono.
+Status Alerts	Avvisi di stato
+Notifies you when the people you choose, or all your friends, come online, go offline, change status, start or stop an activity such as a game, or change their custom status. Choose them from their menu: Status alerts…	Ti avvisa quando le persone che scegli, o tutti i tuoi amici, vanno online, vanno offline, cambiano stato, iniziano o smettono un'attività come un gioco, o cambiano lo stato personalizzato. Sceglile dal loro menu: Avvisi di stato…
+Local Edits	Modifiche locali
+Adds Edit locally… to the menus of servers, channels and categories: a name, icon, banner, colour and emoji of your choice, shown in place of Discord's only on this PC. Its settings edit a server's roles and list every edit.	Aggiunge "Modifica in locale…" ai menu di server, canali e categorie: nome, icona, banner, colore ed emoji a tua scelta, mostrati al posto di quelli di Discord solo su questo PC. Dalle sue impostazioni modifichi i ruoli di un server e vedi tutte le modifiche.
+Status alerts…	Avvisi di stato…
+Edit locally…	Modifica in locale…
+FOR EVERY FRIEND	PER OGNI AMICO
+Comes online	Va online
+Goes offline	Va offline
+Changes status	Cambia stato
+Starts or stops an activity	Inizia o smette un'attività
+Changes custom status	Cambia lo stato personalizzato
+Nobody yet. Right-click someone and choose Status alerts…	Ancora nessuno. Fai clic destro su una persona e scegli "Avvisi di stato…"
+COOLDOWN	PAUSA TRA GLI AVVISI
+Seconds after someone's alert before they notify again; 0 for none. Nothing notifies in Do Not Disturb.	Secondi dopo l'avviso di una persona prima che ne arrivi un altro; 0 per nessuna pausa. In Non disturbare non arriva nulla.
+Play a sound	Riproduci un suono
+{} came online	{} è online
+{} went offline	{} è andato offline
+{} is now idle	{} ora è inattivo
+{} is now on Do Not Disturb	{} ora è su Non disturbare
+{} is now online	{} ora è online
+{} started an activity: {}	{} ha iniziato un'attività: {}
+{} stopped an activity: {}	{} ha smesso un'attività: {}
+{} changed their custom status: {}	{} ha cambiato lo stato personalizzato: {}
+{} cleared their custom status	{} ha tolto lo stato personalizzato
+Local name	Nome locale
+Local colour	Colore locale
+Local icon (picture link)	Icona locale (link a un'immagine)
+Local banner (picture link)	Banner locale (link a un'immagine)
+Emoji or symbol before the name	Emoji o simbolo prima del nome
+icon	icona
+banner	banner
+Turn it on to show the edits: what's already kept stays.	Accendilo per mostrare le modifiche: quelle già salvate restano.
+Shown only on this PC; Discord isn't told. A field left empty stays as Discord has it. Colours are written as #rrggbb.	Mostrato solo su questo PC; Discord non lo sa. Un campo lasciato vuoto resta come su Discord. I colori si scrivono come #rrggbb.
+ROLES OF THIS SERVER	RUOLI DI QUESTO SERVER
+Right-click a server, a channel or a category and choose Edit locally… A server's roles are listed here once one of its edits is open.	Fai clic destro su un server, un canale o una categoria e scegli "Modifica in locale…". I ruoli di un server compaiono qui quando una sua modifica è aperta.
+EDITS: {count}	MODIFICHE: {count}

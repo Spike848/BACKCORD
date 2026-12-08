@@ -593,6 +593,7 @@ mod editor;
 mod favorites;
 mod header;
 mod link_dialogs;
+mod localedit;
 mod media;
 mod menus;
 mod message_log;

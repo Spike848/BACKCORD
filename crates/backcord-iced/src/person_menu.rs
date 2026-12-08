@@ -423,6 +423,9 @@ pub fn choose_person(
         MenuChoice::LocalFlag => Some(ask(PersonAsk::LocalFlag)),
         MenuChoice::LocalLook(look) => Some(ask(PersonAsk::LocalLook(look))),
         MenuChoice::NameHistory => Some(ask(PersonAsk::NameHistory)),
+        MenuChoice::StatusAlerts => {
+            return crate::settings::localedit::open_status(app, &user);
+        }
         MenuChoice::Unfriend => Some(ask(PersonAsk::Unfriend)),
         MenuChoice::Block => Some(ask(PersonAsk::Block)),
         MenuChoice::ReportUser => Some(Action::AskReportUser {
@@ -1072,6 +1075,7 @@ pub(crate) fn acts(choice: MenuChoice) -> bool {
             | MenuChoice::EditNickname
             | MenuChoice::LocalName
             | MenuChoice::NameHistory
+            | MenuChoice::StatusAlerts
             | MenuChoice::Unfriend
             | MenuChoice::Block
             | MenuChoice::ReportUser
@@ -1225,7 +1229,8 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         | MenuChoice::LocalNote
         | MenuChoice::LocalFlag
         | MenuChoice::LocalLook(_)
-        | MenuChoice::NameHistory => 6,
+        | MenuChoice::NameHistory
+        | MenuChoice::StatusAlerts => 6,
         MenuChoice::EditServerProfile => 7,
         MenuChoice::RemoveFromGroup => 8,
         MenuChoice::MakeGroupOwner => 9,

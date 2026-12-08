@@ -666,6 +666,36 @@ impl Application {
         }
     }
 
+    /// Status Alerts' notification of what someone watched did: the words
+    /// are English, translated by the window. A click opens their DM where
+    /// there's one.
+    #[cfg(feature = "discord")]
+    fn status_alert(&self, told: crate::localedit_status::Told) -> chat::Alert {
+        let room = self
+            .state
+            .rooms
+            .iter()
+            .find(|room| room.direct && room.person.as_deref() == Some(told.user.as_str()))
+            .map(|room| room.id.clone())
+            .unwrap_or_default();
+        chat::Alert {
+            room,
+            title: "Status Alerts".into(),
+            body: told.words,
+            picture: told
+                .avatar
+                .as_ref()
+                .and_then(|avatar| self.state.pictures.get(avatar).cloned()),
+            call: false,
+            mention: false,
+            relationship: false,
+            friend: None,
+            event: false,
+            notice: Some(chat::OwnNotice::Status),
+            english_body: true,
+        }
+    }
+
     /// Shows what a Discord snapshot says about the account and its lists.
     #[cfg(feature = "discord")]
     pub(super) fn show_snapshot(
@@ -728,6 +758,14 @@ impl Application {
         }
         self.state.discord_ignored = snapshot.ignored.clone();
         self.state.discord_names = Some(snapshot.names.clone());
+        // Status Alerts: what the people watched did since the last
+        // snapshot; none in Do Not Disturb.
+        let status: Vec<Effect> =
+            crate::localedit_status::watch(earlier, &snapshot, crate::clock::now_ms())
+                .into_iter()
+                .filter(|_| !self.state.do_not_disturb())
+                .map(|told| Effect::Notify(self.status_alert(told)))
+                .collect();
         let mut games = Vec::new();
         if changed(|a, b| Arc::ptr_eq(&a.friend_list, &b.friend_list)) {
             // A friend who starts a game notifies, as Phoenix's Friend
@@ -931,6 +969,7 @@ impl Application {
         }
         effects.extend(requested);
         effects.extend(games);
+        effects.extend(status);
         effects.extend(self.follow_game());
         effects.extend(watched);
         self.refresh_browse();

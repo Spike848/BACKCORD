@@ -104,6 +104,9 @@ pub enum Extra {
     Risky(super::risky_plugins::Risky),
     /// I Remember You's list (`people_plus.rs`).
     RememberYou,
+    /// Status Alerts' and Local Edits' settings (`localedit.rs`).
+    StatusAlerts,
+    LocalEdits,
     /// A look plug-in (`look_plugins.rs`).
     Look(super::look_plugins::Look),
     /// A tool's settings (`tool_plugins.rs`).
@@ -869,6 +872,7 @@ impl PluginGroup {
             | Pref::Snowfall(..)
             | Pref::CursorBuddy(..) => PluginGroup::Tools,
             Pref::Tweak(super::tweaks::Setting::On(tweak, _)) => tweak.group(),
+            Pref::LocalEdit(setting) => setting.group(),
             Pref::Risky(super::risky_plugins::Setting::On(risky, _)) => risky.group(),
             Pref::Look(super::look_plugins::Setting::On(look, _)) => look.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
@@ -1338,6 +1342,13 @@ impl<'a> Page<'a> {
         )
         .chain(
             super::people_plus::cards(prefs)
+                .into_iter()
+                .map(|(name, description, on, flip, settings)| {
+                    self.plugin(name, description, on, flip, settings)
+                }),
+        )
+        .chain(
+            super::localedit::cards(prefs)
                 .into_iter()
                 .map(|(name, description, on, flip, settings)| {
                     self.plugin(name, description, on, flip, settings)
@@ -3711,6 +3722,8 @@ impl<'a> Page<'a> {
             }
             Extra::UiTweak(tweak) => self.ui_tweak_extra(tweak),
             Extra::RememberYou => super::people_plus::dialog(self.cx),
+            Extra::StatusAlerts => super::localedit::status_dialog(self.cx),
+            Extra::LocalEdits => super::localedit::edits_dialog(self.cx),
             Extra::ClientBlock => (
                 tr("Client Side Block"),
                 tr(CLIENT_BLOCK_ABOUT),
