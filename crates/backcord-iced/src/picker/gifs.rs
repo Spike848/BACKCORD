@@ -79,6 +79,19 @@ pub struct Gifs {
     near_end: bool,
     /// The core's search as the field was last given it.
     query: String,
+    /// GIF Collections: the collection Favorites shows, and the one a
+    /// tile's button puts GIFs in.
+    pub collection: Option<usize>,
+    pub last_collection: Option<usize>,
+}
+
+/// GIF Collections' collections, while it's on.
+fn collections_of<'c>(cx: &'c Cx<'_>) -> &'c [(String, Vec<String>)] {
+    if cx.layout.prefs.gif_collections_on.unwrap_or(false) {
+        &cx.layout.prefs.gif_collections
+    } else {
+        &[]
+    }
 }
 
 impl Picker {
@@ -97,7 +110,14 @@ impl Picker {
         gifs.suggestions.hash(&mut hasher);
         state.favorite_gifs_changed.hash(&mut hasher);
         state.favorite_gifs.as_ref().map(Vec::len).hash(&mut hasher);
+        let collections = collections_of(cx);
+        collections.hash(&mut hasher);
+        self.gifs
+            .as_ref()
+            .map(|tab| tab.collection)
+            .hash(&mut hasher);
         let signature = hasher.finish();
+        let collection = self.gifs.as_ref().and_then(|tab| tab.collection);
         let picker = &mut *self;
         let width = picker.grid_width();
         let Some(tab) = &mut picker.gifs else {
@@ -187,7 +207,11 @@ impl Picker {
             GifView::Favorites => match &state.favorite_gifs {
                 None => placeholders(PLACEHOLDERS / 2, &mut tile),
                 Some(all) => {
-                    let shown = state.shown_favorite_gifs();
+                    let mut shown = state.shown_favorite_gifs();
+                    // GIF Collections: only the collection chosen.
+                    if let Some((_, urls)) = collection.and_then(|at| collections.get(at)) {
+                        shown.retain(|favorite| urls.contains(&favorite.url));
+                    }
                     if all.is_empty() {
                         note = "Click the star in the corner of a GIF to favorite it. \
                                 Favorites will show up here!"
@@ -343,6 +367,36 @@ impl Picker {
         self.scroll_grid(0.0)
     }
 
+    /// GIF Collections: the tile's GIF taken out of the collection shown,
+    /// else put in the one last chosen.
+    pub(super) fn gif_collect(&self, index: usize, cx: &mut Cx<'_>) {
+        let Some(Item::Gif { url, .. }) = self.gif_item(index) else {
+            return;
+        };
+        let Some(tab) = &self.gifs else {
+            return;
+        };
+        let Some(at) = tab.collection.or(tab.last_collection) else {
+            return;
+        };
+        let url = url.clone();
+        let collections = &mut cx.layout.prefs.gif_collections;
+        let Some((_, urls)) = collections.get_mut(at) else {
+            return;
+        };
+        if let Some(found) = urls.iter().position(|kept| *kept == url) {
+            urls.remove(found);
+        } else {
+            urls.push(url.clone());
+            // A GIF in a collection is a favourite too.
+            if !cx.state().is_favorite_gif(&url) {
+                cx.dispatch(Action::FavoriteGif(url));
+            }
+        }
+        let kept = cx.layout.prefs.gif_collections.clone();
+        cx.keep("gif_collections", kept);
+    }
+
     pub(super) fn gif_star(&self, index: usize, cx: &mut Cx<'_>) {
         if let Some(Item::Gif { url, .. }) = self.gif_item(index) {
             let url = url.clone();
@@ -401,6 +455,60 @@ impl<'a> View<'a> {
             header = header.push(field);
         }
         let header = container(header).padding(Padding::ZERO.left(16).right(16).bottom(12));
+        // GIF Collections: All, each collection, and New, over Favorites.
+        let collections_on = self.cx.layout.prefs.gif_collections_on.unwrap_or(false);
+        let header: Element<'a, Message> = if collections_on && view == GifView::Favorites {
+            let chosen = tab.collection;
+            let chip = |label: String, on: bool, press: Message| {
+                let (rest, lit) = if on {
+                    (theme.accent, theme.accent)
+                } else {
+                    (theme.sunken, theme.hover)
+                };
+                let ink = if on { Color::WHITE } else { theme.text };
+                button(
+                    container(text(label).size(13).font(MEDIUM).color(ink))
+                        .height(Length::Fill)
+                        .align_y(Alignment::Center),
+                )
+                .padding([0, 10])
+                .height(26)
+                .on_press(press)
+                .style(crate::controls::lit_style(Some(rest), lit, 4.0))
+            };
+            let mut chips = row![chip(
+                backcord_iced_kit::i18n::tr("All").to_owned(),
+                chosen.is_none(),
+                Message::Picker(Event::Collection(None)),
+            )]
+            .spacing(6);
+            for (at, (name, urls)) in self.cx.layout.prefs.gif_collections.iter().enumerate() {
+                chips = chips.push(chip(
+                    format!("{name} ({})", urls.len()),
+                    chosen == Some(at),
+                    Message::Picker(Event::Collection(Some(at))),
+                ));
+            }
+            chips = chips.push(chip(
+                backcord_iced_kit::i18n::tr("+ New").to_owned(),
+                false,
+                Message::Picker(Event::NewCollection),
+            ));
+            if let Some(at) = chosen {
+                chips = chips.push(chip(
+                    backcord_iced_kit::i18n::tr("Delete").to_owned(),
+                    false,
+                    Message::Picker(Event::DeleteCollection(at)),
+                ));
+            }
+            column![
+                header,
+                container(chips.wrap()).padding(Padding::ZERO.left(16).right(16).bottom(10))
+            ]
+            .into()
+        } else {
+            header.into()
+        };
         let pictures = &state.gifs.pictures;
         let rows = tab
             .grid
@@ -519,6 +627,51 @@ impl<'a> View<'a> {
                 )
                 .gap(6),
                 Alignment::End,
+                Alignment::Start,
+                4.0,
+            ));
+        }
+        // GIF Collections: in or out of the collection shown, or into the
+        // one last chosen.
+        if let Item::Gif { url, .. } = item
+            && hovered
+            && self.cx.layout.prefs.gif_collections_on.unwrap_or(false)
+            && let Some(gifs) = &picker.gifs
+            && let Some(at) = gifs.collection.or(gifs.last_collection)
+            && let Some((name, urls)) = self.cx.layout.prefs.gif_collections.get(at)
+        {
+            let inside = urls.contains(url);
+            let tip = if inside {
+                backcord_iced_kit::i18n::t(format!("Remove from {name}"))
+            } else {
+                backcord_iced_kit::i18n::t(format!("Add to {name}"))
+            };
+            let mark = button(
+                container(
+                    text(if inside { "−" } else { "+" })
+                        .size(18)
+                        .font(crate::fonts::BOLD)
+                        .color(Color::WHITE),
+                )
+                .center(Length::Fill),
+            )
+            .padding(0)
+            .width(28)
+            .height(28)
+            .on_press(Message::Picker(Event::Collect(index)))
+            .style(crate::controls::lit_style(
+                Some(Color::from_rgba8(0, 0, 0, 0.6)),
+                theme.accent,
+                5.0,
+            ));
+            layers = layers.push(kit::pinned(
+                tooltip(
+                    mark,
+                    crate::controls::tip(theme, tip),
+                    tooltip::Position::Top,
+                )
+                .gap(6),
+                Alignment::Start,
                 Alignment::Start,
                 4.0,
             ));

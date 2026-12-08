@@ -150,7 +150,7 @@ Each part of the window has its module:
 - what opens over the window: `picker` (with its tabs `emoji`, `gifs`,
   `stickers`), `menus`, `dialogs`, `bot_select`, `forward`,
   `image_viewer`, `server_dialogs`, `link_dialogs`, `status`, `message_log`,
-  `switcher`, `bot_modal`;
+  `switcher` (with `palette`, the command palette's commands), `bot_modal`;
 - calls: `call` (with `stage`, `dock`, `details`, `popups`, `dm`,
   `corner`);
 - settings: `settings` (with `pages`, `voice`, `appearance`, `keybinds`,

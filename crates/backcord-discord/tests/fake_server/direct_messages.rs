@@ -150,7 +150,7 @@ async fn lists_dms_and_notifies() {
     .await;
     // His message notifies, as DMs do.
     let notified = live_where(&mut live, |event| match event {
-        Live::Notify { guild, message } => Some((guild, message.author)),
+        Live::Notify { guild, message, .. } => Some((guild, message.author)),
         _ => None,
     })
     .await;
@@ -164,7 +164,7 @@ async fn lists_dms_and_notifies() {
             .unwrap();
     }
     let notified = live_where(&mut live, |event| match event {
-        Live::Notify { guild, message } => Some((guild, message.content)),
+        Live::Notify { guild, message, .. } => Some((guild, message.content)),
         _ => None,
     })
     .await;
@@ -245,6 +245,123 @@ async fn lists_dms_and_notifies() {
             .any(|dm| dm.id == dm_dave && dm.unread && dm.mentions == 1 && dm.last_read == before)
     })
     .await;
+}
+
+/// The next notification's server, none for a DM's, and what it says.
+async fn next_notify(
+    live: &mut tokio::sync::broadcast::Receiver<Live>,
+) -> (Option<String>, String) {
+    live_where(live, |event| match event {
+        Live::Notify { guild, message, .. } => Some((guild, message.content)),
+        _ => None,
+    })
+    .await
+}
+
+/// The people chosen in Notifications: Bob watched notifies where the
+/// server notifies only for mentions; silenced, his mention neither
+/// notifies nor marks #general; One Ping per DM lets Dave's DM notify once
+/// until it's read.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn people_chosen_notify_always_never_or_once() {
+    use backcord_discord::notify_rules::{NotifyRules, OnePing, set};
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        guild,
+        general,
+        bob,
+        ..
+    } = Fixture::start("people_chosen_notify_always_never_or_once").await;
+    let control = reqwest::Client::new();
+    let post = |path: &'static str| {
+        let control = control.clone();
+        async move {
+            control
+                .post(format!("{server}/_control/{path}"))
+                .send()
+                .await
+                .unwrap();
+        }
+    };
+    let mut live = discord.live();
+    set(NotifyRules {
+        watched: vec![bob.clone()],
+        ..NotifyRules::default()
+    });
+    post("gallery").await;
+    let (place, said) = next_notify(&mut live).await;
+    assert_eq!(place.as_deref(), Some(guild.as_str()));
+    assert_eq!(said, "Three from today", "watched, his photos notify");
+
+    // Silenced, his mention doesn't notify: Dave's DM is the next.
+    set(NotifyRules {
+        silenced: vec![bob.clone()],
+        ..NotifyRules::default()
+    });
+    let ours = |snapshot: &Snapshot| {
+        snapshot
+            .servers
+            .iter()
+            .find(|known| known.id == guild)
+            .cloned()
+            .unwrap()
+    };
+    discord.mark_read(&guild, &general, true);
+    snapshot_where(&discord, |snapshot| {
+        !ours(snapshot).channel(&general).unwrap().marks.unread
+    })
+    .await;
+    post("mention").await;
+    post("dm").await;
+    let (place, said) = next_notify(&mut live).await;
+    assert_eq!(place, None);
+    assert!(said.starts_with("Hi Alice, it's Dave"), "{said}");
+    let seen = snapshot_where(&discord, |snapshot| {
+        snapshot.conversations.iter().any(|dm| dm.name == "Dave")
+    })
+    .await;
+    let marks = &ours(&seen).channel(&general).unwrap().marks;
+    assert!(!marks.unread && marks.mentions == 0, "{marks:?}");
+
+    // One Ping per DM: Dave's DM is unread, so his next message waits;
+    // Bob's mention, no longer silenced, comes first.
+    set(NotifyRules {
+        one_ping: Some(OnePing {
+            dms: true,
+            groups: true,
+            mentions: true,
+            excluded: vec![],
+        }),
+        ..NotifyRules::default()
+    });
+    post("dm").await;
+    post("mention").await;
+    let (place, said) = next_notify(&mut live).await;
+    assert_eq!(place.as_deref(), Some(guild.as_str()), "{said}");
+    // Read, his DM notifies again.
+    let dm_dave = seen
+        .conversations
+        .iter()
+        .find(|dm| dm.name == "Dave")
+        .unwrap()
+        .id
+        .clone();
+    discord.mark_read(PRIVATE, &dm_dave, true);
+    snapshot_where(&discord, |snapshot| {
+        snapshot
+            .conversations
+            .iter()
+            .any(|dm| dm.id == dm_dave && !dm.unread)
+    })
+    .await;
+    post("dm").await;
+    let (place, said) = next_notify(&mut live).await;
+    assert_eq!(place, None);
+    assert!(said.starts_with("Hi Alice, it's Dave"), "{said}");
+    set(NotifyRules::default());
 }
 
 #[tokio::test(flavor = "multi_thread")]

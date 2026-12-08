@@ -1012,7 +1012,7 @@ impl Player {
 
 /// Text for an activity, as Discord's client cuts it: past 128 of
 /// JavaScript's characters, to 125 and an ellipsis.
-fn clip(text: &str) -> String {
+pub(crate) fn clip(text: &str) -> String {
     if text.encode_utf16().count() <= LONGEST {
         return text.to_owned();
     }

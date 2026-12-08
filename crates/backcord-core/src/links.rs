@@ -273,6 +273,52 @@ fn escape(text: &str, out: &mut String) {
     }
 }
 
+/// Embedded URLs: `text` with its links to X, Twitter, Bluesky and Reddit
+/// posts going to the sites that make them embed in Discord (fixupx,
+/// fxtwitter, fxbsky, rxddit). The rest stays as typed.
+pub fn embeddable(text: &str) -> Cow<'_, str> {
+    let mut changed = String::new();
+    let mut copied = 0;
+    for range in addresses(text) {
+        let Some(link) = embeddable_link(&text[range.clone()]) else {
+            continue;
+        };
+        changed.push_str(&text[copied..range.start]);
+        changed.push_str(&link);
+        copied = range.end;
+    }
+    if copied == 0 {
+        return Cow::Borrowed(text);
+    }
+    changed.push_str(&text[copied..]);
+    Cow::Owned(changed)
+}
+
+/// A post's address on the site that embeds it, or none for another site
+/// or a site's own front page.
+fn embeddable_link(address: &str) -> Option<String> {
+    let rest = address
+        .strip_prefix("https://")
+        .or_else(|| address.strip_prefix("http://"))?;
+    let (host, path) = rest.split_at(rest.find('/')?);
+    if path.len() <= 1 {
+        return None;
+    }
+    let host = host.to_ascii_lowercase();
+    let host = host
+        .strip_prefix("www.")
+        .or_else(|| host.strip_prefix("mobile."))
+        .unwrap_or(&host);
+    let to = match host {
+        "x.com" => "fixupx.com",
+        "twitter.com" => "fxtwitter.com",
+        "bsky.app" => "fxbsky.app",
+        "reddit.com" | "old.reddit.com" | "new.reddit.com" => "rxddit.com",
+        _ => return None,
+    };
+    Some(format!("https://{to}{path}"))
+}
+
 /// `text` with the tracking parameters taken out of its web addresses:
 /// those that only tell a site or an advertiser who shared a link and
 /// where it was clicked. The rest of each address stays as typed.
@@ -422,6 +468,27 @@ fn addresses(text: &str) -> Vec<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_urls_send_posts_to_the_sites_that_embed_them() {
+        assert_eq!(
+            embeddable(
+                "look https://x.com/ann/status/1 and https://www.reddit.com/r/rust/comments/2"
+            ),
+            "look https://fixupx.com/ann/status/1 and https://rxddit.com/r/rust/comments/2"
+        );
+        assert_eq!(
+            embeddable("https://mobile.twitter.com/ann/status/3"),
+            "https://fxtwitter.com/ann/status/3"
+        );
+        assert_eq!(
+            embeddable("https://bsky.app/profile/a/post/4"),
+            "https://fxbsky.app/profile/a/post/4"
+        );
+        for kept in ["https://x.com/", "https://example.com/x.com/a", "no links"] {
+            assert!(matches!(embeddable(kept), Cow::Borrowed(_)), "{kept}");
+        }
+    }
 
     #[test]
     fn takes_tracking_out_of_links_and_leaves_the_rest() {

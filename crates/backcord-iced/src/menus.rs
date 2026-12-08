@@ -1362,6 +1362,10 @@ pub fn act(
                 .dispatch(backcord_core::application::Action::InviteToListenAlong);
             app.sync()
         }
+        // Server Info's card opens where the server's menu was.
+        MenuAct::Place(backcord_core::application::MenuChoice::ServerInfo) => {
+            crate::place_menus::open_server_info(app, place.unwrap_or_default(), at)
+        }
         MenuAct::Place(choice) => {
             let place = place.unwrap_or_default();
             let chose = crate::place_menus::choose_place(app, place, choice);

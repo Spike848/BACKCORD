@@ -24,6 +24,10 @@ pub enum Layer {
     /// Set Custom Reminder, over the inbox whose Snooze Reminder may open
     /// it.
     CustomReminder,
+    /// Schedule Message, or the question about scheduled messages missed
+    /// (`composing.rs`); Send Timestamps' dialog (`quick_tools.rs`) shares
+    /// it, as the two never open together.
+    ScheduleMessage,
     Inbox,
     Mfa,
     ConfirmDelete,
@@ -112,8 +116,9 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 61] = [
+const LAYERS: [Layer; 62] = [
     Layer::CustomReminder,
+    Layer::ScheduleMessage,
     Layer::Inbox,
     Layer::Mfa,
     Layer::ConfirmDelete,
@@ -342,6 +347,7 @@ impl Layer {
             self,
             Layer::AddFriend
                 | Layer::CustomReminder
+                | Layer::ScheduleMessage
                 | Layer::FriendGroup
                 | Layer::PersonDialog
                 | Layer::Forwarding
@@ -377,6 +383,7 @@ impl App {
         let state = self.client.state();
         match layer {
             Layer::CustomReminder => state.bookmarks.custom.is_some(),
+            Layer::ScheduleMessage => crate::composing::schedule_open(self) || self.stamp.is_some(),
             Layer::Inbox => self.inbox.is_some(),
             Layer::Mfa => self.client.app.mfa_prompt().is_some(),
             Layer::ConfirmDelete => state.confirm_delete.is_some(),
@@ -659,6 +666,10 @@ impl App {
                 let mut cx = crate::ctx::cx!(self);
                 self.viewer.key(pressed, &mut cx)
             }
+            // The root's, which runs the command palette's commands.
+            (Layer::Switcher, Some(key::Named::Enter)) => {
+                self.switcher_event(crate::switcher::Event::Go)
+            }
             (Layer::Switcher, _) => {
                 let mut cx = crate::ctx::cx!(self);
                 self.quick.key(named, modifiers.shift(), &mut cx)
@@ -732,6 +743,10 @@ impl App {
             Layer::CustomReminder => {
                 crate::reminders::update(self, crate::reminders::Event::Cancel)
             }
+            Layer::ScheduleMessage if self.stamp.is_some() => {
+                crate::quick_tools::update(self, crate::quick_tools::Event::Close)
+            }
+            Layer::ScheduleMessage => crate::composing::schedule_escape(self),
             // A Snooze Reminder's menu over it goes first.
             Layer::Inbox if self.win.menu.is_some() => {
                 self.win.menu = None;

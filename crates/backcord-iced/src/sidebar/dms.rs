@@ -79,10 +79,23 @@ impl<'a> super::View<'a> {
             .as_ref()
             .map(|(id, channel, server)| (id.as_str(), channel.as_str(), server.as_str()));
         let mut line = row![].spacing(4).align_y(Alignment::Center);
+        // Message Peek: the latest message in place of the status, the
+        // voice channel as its speaker alone.
+        let peek = room.peek.as_ref().map(|(words, _)| words.as_str());
         if let Some(spot) = spot {
-            line = line.push(self.cx.voice_spot(spot, 12.0, !room.status.is_empty()));
+            line = line.push(self.cx.voice_spot(
+                spot,
+                12.0,
+                !room.status.is_empty() || peek.is_some(),
+            ));
         }
-        if !room.status.is_empty() {
+        if let Some(words) = peek {
+            line = line.push(
+                crate::elide::elide(words)
+                    .size(12)
+                    .color(crate::style::faded(theme.muted, opacity)),
+            );
+        } else if !room.status.is_empty() {
             line = line.push(self.cx.status_line(
                 &room.status,
                 StatusInk::under_name(self.cx.look.theme, opacity),
@@ -95,10 +108,14 @@ impl<'a> super::View<'a> {
                     .wrapping(text::Wrapping::None),
             );
         }
-        if spot.is_some() || !room.status.is_empty() || room.official {
+        if spot.is_some() || !room.status.is_empty() || room.official || peek.is_some() {
             person = person.sub(line);
         }
         let mut face = self.cx.person(person);
+        // When the peeked message came, at the row's end.
+        if let Some((_, time)) = room.peek.as_ref().filter(|_| !pointed && !room.selected) {
+            face = face.push(text(time.as_str()).size(11).color(theme.faint));
+        }
         if let Some(user) = room.wave.as_ref().filter(|_| pointed || room.selected) {
             face = face.push(self.wave_button(user));
         }
@@ -114,9 +131,9 @@ impl<'a> super::View<'a> {
                     .size(CHAT_BUTTON, 16),
             );
         }
-        // Someone else typing in the DM or group.
-        if crate::typing::typing_in(&self.cx, &room.id) {
-            face = face.push(crate::typing::list_dots(theme.secondary, self.cx.plays));
+        // Someone else typing in the DM or group, who in the dots' tooltip.
+        if let Some(dots) = crate::typing::row_typing(&self.cx, &room.id, theme.secondary) {
+            face = face.push(dots);
         }
         if room.call {
             face = face.push(self.cx.look.glyph(Icon::Phone, 16, theme.live));

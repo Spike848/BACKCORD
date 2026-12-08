@@ -80,6 +80,9 @@ sketches: a comic shout balloon with typing dots cut out of it.
   the Dynamic Island's player.
 - Drawn for BACKCORD: monitor, smartphone, globe and vr-headset, where
   someone is online beside their name (gamepad marks a console).
+- Drawn for BACKCORD: gamepad-off (gamepad with a slash and a gap cut
+  around it), Game Activity Toggle's; calendar-clock (a calendar page with a
+  clock in a cut-out corner), Send Timestamps' button.
 
 The brand-*.svg logos are from Simple Icons 16.34.0 (https://simpleicons.org/,
 CC0 1.0), but for brand-xbox and brand-amazonmusic, which that version no

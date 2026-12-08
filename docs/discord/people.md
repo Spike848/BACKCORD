@@ -1730,6 +1730,22 @@ services don't count. The game started last shows and stays while it runs.
 One that ended clears after two scans without it, up to 30 s. Only the
 game's name, its application id and when it started go to Discord.
 
+Status while playing, as Vencord's AutoDNDWhilePlaying does it
+(`application/game_status.rs`): while a game plays (one detection found, or
+one a program says over Rich Presence or the Activity open here, unless
+ignored; a Custom Activity alone isn't one, though a game under it counts),
+the status goes to the one chosen, Do Not Disturb unless another is, and
+back to the one before once none plays, unless it was changed meanwhile.
+A status already the one chosen, or Invisible, is left as it is. The
+snapshot's `game_running` says whether a game plays.
+
+Ignore Activities (`own_activity::Ignored`), as Equicord's IgnoreActivities
+does it: a game or activity whose name (case aside) is listed never shows,
+and the next source's shows instead; with only those turned on showing,
+every one not listed is ignored. The Custom Activity always shows. The
+names seen this run, at most 50, are kept for Settings' list
+(`own_activity::seen`), whether ignored or not.
+
 Rich Presence comes first, then the custom games, Discord's list and Steam.
 A custom game is an executable and the name to show after Playing: a file
 name matches the executable in any folder, a full path only there, and

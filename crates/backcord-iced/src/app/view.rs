@@ -59,15 +59,20 @@ impl App {
         if !self.layout.focus_view {
             lists = lists.push(crate::rail::view(&self.rail, self.ctx()));
         }
-        let navigation = container(column![
+        let mut navigation_column = column![
             lists
                 .push(crate::sidebar::view(&self.sidebar, self.ctx()))
                 .height(Length::Fill),
-            stack![crate::account::view(self.ctx())].push_under(grounds),
-        ])
-        .width(crate::conversation::navigation(&self.layout))
-        .height(Length::Fill)
-        .style(move |_| crate::style::fill(rail));
+        ];
+        // Collapsible UI may hide the account card in Focus View.
+        if !crate::conversation::hides_card(&self.layout) {
+            navigation_column = navigation_column
+                .push(stack![crate::account::view(self.ctx())].push_under(grounds));
+        }
+        let navigation = container(navigation_column)
+            .width(crate::conversation::navigation(&self.layout))
+            .height(Length::Fill)
+            .style(move |_| crate::style::fill(rail));
         // The sidebar's edge drags it wider or narrower.
         let splitter = crate::widgets::Splitter::new(
             iced::Color::TRANSPARENT,
@@ -83,10 +88,15 @@ impl App {
                 .width(crate::conversation::navigation(&self.layout))
                 .align_x(iced::Alignment::End)
         ];
-        let base: Element<'_, Message> = row![navigation, crate::conversation::conversation(self)]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
+        // Collapsible UI may hide the channel list in Focus View.
+        let base: Element<'_, Message> = if crate::conversation::hides_channels(&self.layout) {
+            row![crate::conversation::conversation(self)]
+        } else {
+            row![navigation, crate::conversation::conversation(self)]
+        }
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into();
         // Always a stack, so the window's widget state stays as overlays
         // come and go: the card, the suggestions, the picker, a menu, the
         // modal, each over the last.
@@ -370,6 +380,12 @@ impl App {
         }
         if let Some(dialog) = crate::reminders::view(self.ctx()) {
             layers = layers.push(self.popup(L(Layer::CustomReminder), dialog));
+        }
+        if let Some(dialog) = crate::composing::schedule_view(self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::ScheduleMessage), dialog));
+        }
+        if let Some(dialog) = crate::quick_tools::stamp_view(self.stamp.as_ref(), self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::ScheduleMessage), dialog));
         }
         if let Some(dialog) = crate::person_menu::view(&self.person, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::PersonDialog), dialog));

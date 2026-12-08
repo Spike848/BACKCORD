@@ -1149,6 +1149,17 @@ fn handle_line<'a>(
     if let Some(platforms) = ctx.platforms(&profile.id, 16, 1.0) {
         line = line.push(platforms);
     }
+    // Staff Tags' mark in the server open, asked only while it marks someone.
+    let tags = crate::name_tags::Shown::of(&ctx.layout.prefs);
+    if tags.staff.contains(&true)
+        && let Some(place) = ctx.state.selected.as_deref()
+        && let Some(staff) = ctx
+            .app
+            .staff(place, &profile.id)
+            .filter(|staff| tags.marks(*staff))
+    {
+        line = line.push(crate::name_tags::staff_mark(ctx.look, staff, 16.0, 1.0));
+    }
     if let Some(tag) = tag {
         let fill = if inks.light {
             Color {

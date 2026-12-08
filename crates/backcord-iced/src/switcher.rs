@@ -1,7 +1,9 @@
 //! Three dialogs over the dimmed window: the quick switcher (Ctrl+K), New
 //! message, and Create a Poll. What each lists or makes is the core's
 //! (`switcher_places`, `new_dm`, `poll_draft`); they keep only which place
-//! Enter goes to, and Escape or a click outside closes each.
+//! Enter goes to, and Escape or a click outside closes each. A search
+//! starting with `>` makes the switcher the command palette
+//! (Ctrl+Shift+K), whose commands are `palette.rs`'s.
 
 use crate::widgets::scroll_view;
 use backcord_core::{
@@ -46,6 +48,12 @@ const DURATIONS: [&str; 7] = [
 pub enum Event {
     /// Ctrl+K: the switcher opens, or closes.
     Toggle,
+    /// Ctrl+Shift+K: the switcher opens as the command palette, its search
+    /// `>`, or closes if it's that already.
+    Commands,
+    /// The command palette's command, by its place in `Quick::commands`:
+    /// the switcher closes and the root runs it.
+    Run(usize),
     /// Find a conversation, above Friends: the switcher for people alone.
     FindConversation,
     Search(String),
@@ -55,6 +63,8 @@ pub enum Event {
     Scrolled(f32),
     Go,
     GoTo(String),
+    /// Voice Channel Search's Join on a voice channel's row.
+    Join(String),
     Close,
     // New message.
     OpenNewDm,
@@ -85,9 +95,13 @@ pub struct Quick {
     pub chosen: usize,
     pub places: Vec<Found>,
     /// The search, the room lists and the people found they were made for.
-    made_for: Option<(String, u64, u64)>,
+    made_for: Option<(String, u64, u64, bool, usize)>,
     /// How far down the list is scrolled.
     pub offset: f32,
+    /// The command palette's commands, made as it opens, and the search
+    /// `places` were found for among them.
+    pub commands: Vec<crate::palette::Command>,
+    commands_for: Option<String>,
 }
 
 /// A place the switcher found, as its row shows it.
@@ -107,6 +121,12 @@ pub struct Found {
     pub tag: Option<(String, Option<String>)>,
     /// The heading of the section it starts, before a search.
     pub heading: Option<&'static str>,
+    /// Voice Channel Search: a voice channel's Join, by its room id; none
+    /// where this account may not join or is already in its call.
+    pub join: Option<String>,
+    /// The command palette's: the command it runs, by its place in
+    /// `Quick::commands`.
+    pub run: Option<usize>,
 }
 
 /// What a found place shows before its name.
@@ -131,6 +151,28 @@ impl Quick {
                 }
                 cx.request(Request::Focus(Focus::Default));
             }
+            Event::Commands => {
+                match cx.state().switcher.as_deref() {
+                    Some(query) if crate::palette::query(query).is_some() => {
+                        return self.update(Event::Close, cx);
+                    }
+                    Some(_) => {}
+                    None => {
+                        *self = Quick::default();
+                        cx.dispatch(Action::ToggleSwitcher);
+                        if cx.state().switcher.is_none() {
+                            return Task::none();
+                        }
+                    }
+                }
+                self.chosen = 0;
+                // Switch Accounts' accounts, as the account's popover reads them.
+                cx.dispatch(Action::LoadAccounts);
+                cx.dispatch(Action::SearchSwitcher(">".to_owned()));
+                return operation::focus(SWITCHER);
+            }
+            // The root runs it.
+            Event::Run(_) => {}
             Event::FindConversation => {
                 *self = Quick::default();
                 cx.dispatch(Action::FindConversation);
@@ -159,6 +201,10 @@ impl Quick {
                 let Some(place) = places.get(self.chosen.min(places.len().max(1) - 1)) else {
                     return Task::none();
                 };
+                // The root runs a command (`App::switcher_event`).
+                if place.run.is_some() {
+                    return Task::none();
+                }
                 // A link this account can't open goes nowhere.
                 if place.id.is_empty() {
                     return Task::none();
@@ -168,6 +214,11 @@ impl Quick {
             }
             Event::GoTo(id) => {
                 cx.dispatch(Action::SwitchTo(id));
+                cx.request(Request::Focus(Focus::Default));
+            }
+            Event::Join(room) => {
+                cx.dispatch(Action::CloseSwitcher);
+                cx.dispatch(Action::RequestJoinVoice(room));
                 cx.request(Request::Focus(Focus::Default));
             }
             Event::Close => {
@@ -224,16 +275,33 @@ impl Quick {
     }
 
     /// Takes in the core's places for the switcher's search, when the
-    /// search or the room lists changed.
-    pub fn sync(&mut self, state: &AppState) {
+    /// search or the room lists changed. With Voice Channel Search on
+    /// (`voice_search`), a search starting with `!` is its own; the
+    /// servers `hidden` (Hide Servers') and their channels are left out.
+    pub fn sync(&mut self, state: &AppState, voice_search: bool, hidden: &[String]) {
         let Some(query) = state.switcher.as_ref() else {
-            if self.made_for.is_some() {
+            if self.made_for.is_some() || self.commands_for.is_some() {
                 *self = Quick::default();
             }
             return;
         };
-        let made_for = (query.clone(), state.list_changes, state.switcher_found);
+        // Out of the command palette, its commands go.
+        if self.commands_for.take().is_some() {
+            self.commands = Vec::new();
+        }
+        let made_for = (
+            query.clone(),
+            state.list_changes,
+            state.switcher_found,
+            voice_search,
+            hidden.len(),
+        );
         if self.made_for.as_ref() == Some(&made_for) {
+            return;
+        }
+        if voice_search && let Some(rest) = query.trim_start().strip_prefix('!') {
+            self.places = voice_places(state, rest);
+            self.made_for = Some(made_for);
             return;
         }
         // Each channel's server, found once.
@@ -262,6 +330,21 @@ impl Quick {
                 .map(|place| (None, place))
                 .collect()
         };
+        // Hide Servers': neither the servers nor their channels.
+        let mut listed = listed;
+        if !hidden.is_empty() {
+            let gone: std::collections::HashSet<&str> = state
+                .servers
+                .iter()
+                .filter(|server| hidden.contains(&server.id))
+                .flat_map(|server| server.channels.iter().map(String::as_str))
+                .collect();
+            listed.retain(|(_, place)| match place {
+                Place::Server(server) => !hidden.contains(&server.id),
+                Place::Room(room) => !gone.contains(room.id.as_str()),
+                Place::Person(_) => true,
+            });
+        }
         let mut last = None;
         let rows = listed.iter().map(|(section, place)| {
             let heading = (*section != last)
@@ -312,6 +395,8 @@ impl Quick {
                     },
                     tag: None,
                     heading,
+                    join: None,
+                    run: None,
                 },
                 Place::Server(server) => Found {
                     id: server.id.clone(),
@@ -323,6 +408,8 @@ impl Quick {
                     face: Face::Avatar(server.icon.clone()),
                     tag: None,
                     heading,
+                    join: None,
+                    run: None,
                 },
                 // Someone without a DM listed: where they were found.
                 Place::Person(person) => Found {
@@ -348,6 +435,8 @@ impl Quick {
                         )
                     }),
                     heading,
+                    join: None,
+                    run: None,
                 },
             })
             .collect();
@@ -355,6 +444,29 @@ impl Quick {
             self.places.insert(0, link_found(state, link));
         }
         self.made_for = Some(made_for);
+    }
+
+    /// The command the place Enter goes to runs, in the command palette.
+    pub fn chosen_run(&self) -> Option<usize> {
+        let at = self.chosen.min(self.places.len().saturating_sub(1));
+        self.places.get(at)?.run
+    }
+
+    /// Whether the command palette's places are for `query` already.
+    pub fn commands_for(&self, query: &str) -> bool {
+        self.commands_for.as_deref() == Some(query)
+    }
+
+    /// The command palette's places for `query`, among its commands, made
+    /// by `fresh` when it has none yet.
+    pub fn show_commands(&mut self, query: &str, fresh: Option<Vec<crate::palette::Command>>) {
+        if let Some(fresh) = fresh {
+            self.commands = fresh;
+        }
+        let rest = crate::palette::query(query).unwrap_or_default();
+        self.places = crate::palette::found(&self.commands, rest);
+        self.commands_for = Some(query.to_owned());
+        self.made_for = None;
     }
 
     /// The list scrolled so the row the keys light shows.
@@ -390,6 +502,81 @@ impl Quick {
                 y: Some(offset),
             },
         )
+    }
+}
+
+/// The most voice channels Voice Channel Search lists.
+const VOICE_FOUND: usize = 200;
+
+/// Voice Channel Search's places for what follows `!`: each voice channel
+/// of this account's servers whose name, server or someone in it holds
+/// `query` (each one for none), those with people first, the busiest
+/// first, else in the channel list's order. Each says how many are in it
+/// and who, and offers Join where this account may join and isn't in its
+/// call already.
+fn voice_places(state: &AppState, query: &str) -> Vec<Found> {
+    use std::collections::HashMap;
+    let query = query.trim().to_lowercase();
+    let holds = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+    let rooms: HashMap<&str, &backcord_core::chat::ChatRoom> = state
+        .rooms
+        .iter()
+        .filter(|room| room.voice && !room.direct && !room.locked)
+        .map(|room| (room.id.as_str(), &**room))
+        .collect();
+    let mut found: Vec<(&backcord_core::chat::ChatRoom, &str)> = state
+        .servers
+        .iter()
+        .flat_map(|server| {
+            server
+                .channels
+                .iter()
+                .filter_map(|channel| rooms.get(channel.as_str()))
+                .map(move |room| (*room, server.name.as_str()))
+        })
+        .filter(|(room, server)| {
+            holds(&room.name)
+                || holds(server)
+                || room.people.iter().any(|person| holds(&person.name))
+        })
+        .collect();
+    found.sort_by_key(|(room, _)| std::cmp::Reverse(room.people.len()));
+    found.truncate(VOICE_FOUND);
+    let voice = &state.voice;
+    let here = |room: &str| voice.active() && voice.room.as_deref() == Some(room);
+    found
+        .into_iter()
+        .map(|(room, server)| Found {
+            id: room.id.clone(),
+            name: room.name.clone(),
+            place: server.to_owned(),
+            unread: false,
+            mentions: 0,
+            face: Face::Icon(crate::sidebar::room_icon(room)),
+            detail: voice_detail(&room.people),
+            tag: None,
+            heading: None,
+            join: (state.can_join_voice(&room.id) && !here(&room.id)).then(|| room.id.clone()),
+            run: None,
+        })
+        .collect()
+}
+
+/// Who is in a voice channel, in a few words: how many, and the first
+/// three names with how many more; nothing while it's empty.
+fn voice_detail(people: &[backcord_core::chat::VoicePerson]) -> String {
+    if people.is_empty() {
+        return String::new();
+    }
+    let names: Vec<&str> = people
+        .iter()
+        .take(3)
+        .map(|person| person.name.as_str())
+        .collect();
+    let (count, names) = (people.len(), names.join(", "));
+    match count.saturating_sub(3) {
+        0 => format!("{count} · {names}"),
+        more => format!("{count} · {names} +{more}"),
     }
 }
 
@@ -445,6 +632,8 @@ fn link_found(state: &AppState, link: SwitcherLink) -> Found {
         detail,
         tag: None,
         heading: None,
+        join: None,
+        run: None,
     }
 }
 
@@ -491,6 +680,7 @@ impl<'a> View<'a> {
         let theme = self.cx.look.theme;
         let places = &self.s.places;
         let current = self.s.chosen.min(places.len().saturating_sub(1));
+        let commands = crate::palette::query(query).is_some();
         let field = form::field(
             theme,
             SWITCHER,
@@ -526,9 +716,13 @@ impl<'a> View<'a> {
         if places.is_empty() && !query.is_empty() {
             list = list.push(
                 container(
-                    text(backcord_iced_kit::i18n::tr("Nothing goes by that name."))
-                        .size(14)
-                        .color(theme.secondary),
+                    text(backcord_iced_kit::i18n::tr(if commands {
+                        "No command goes by that name."
+                    } else {
+                        "Nothing goes by that name."
+                    }))
+                    .size(14)
+                    .color(theme.secondary),
                 )
                 .padding(8),
             );
@@ -541,9 +735,11 @@ impl<'a> View<'a> {
                 .style(scrollbar(theme)),
         );
         body = body.push(
-            text(backcord_iced_kit::i18n::tr(
-                "Protip: start searches with @ # ! * to narrow results.",
-            ))
+            text(backcord_iced_kit::i18n::tr(if commands {
+                "Enter runs the command lit. Without the > the switcher finds places."
+            } else {
+                "Protip: start searches with @ # ! * to narrow results."
+            }))
             .size(12)
             .color(theme.muted),
         );
@@ -613,6 +809,18 @@ impl<'a> View<'a> {
                 container(elide(where_).size(14).color(theme.muted)).width(Length::FillPortion(1)),
             );
         }
+        // Voice Channel Search: Join, there and then.
+        if let Some(room) = &found.join {
+            line = line.push(
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Join"),
+                    Kind::Primary,
+                    Some(message(Event::Join(room.clone()))),
+                )
+                .small(),
+            );
+        }
         if mentions > 0 {
             line = line.push(controls::count_pill(
                 theme,
@@ -626,7 +834,10 @@ impl<'a> View<'a> {
             .padding([0, 8])
             .height(PITCH)
             .width(Length::Fill)
-            .on_press_maybe((!found.id.is_empty()).then(|| message(Event::GoTo(found.id.clone()))))
+            .on_press_maybe(match found.run {
+                Some(run) => Some(message(Event::Run(run))),
+                None => (!found.id.is_empty()).then(|| message(Event::GoTo(found.id.clone()))),
+            })
             .style(move |_, status| button::Style {
                 background: if current {
                     Some(active.into())

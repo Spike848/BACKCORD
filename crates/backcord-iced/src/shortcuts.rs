@@ -66,6 +66,19 @@ pub enum Shortcut {
     CreateServer,
     /// Ctrl+/ (or Ctrl+Shift+/): Keyboard Combos.
     Combos,
+    /// Quick Reply, while it's on: the message below (`down`) or above to
+    /// reply to, Ctrl+Down and Ctrl+Up, or with Shift one's own to edit
+    /// (`composing::quick_step`).
+    QuickReply {
+        down: bool,
+        edit: bool,
+    },
+    /// Quick Delete, while it's on: Ctrl+Shift+Delete deletes this
+    /// account's newest message here (`quick_tools::quick_delete`).
+    QuickDelete,
+    /// Send Timestamps' key, while it's on: Alt+T turns the times written
+    /// in the draft into timestamps (`quick_tools::convert_times`).
+    ConvertTimes,
 }
 
 /// The shortcut `key` with `modifiers` is, as Discord binds them.
@@ -82,10 +95,18 @@ pub fn of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
                 (false, true, true) => Some(Shortcut::Unread(down)),
                 (true, true, true) => Some(Shortcut::Mention(down)),
                 (true, true, false) => Some(Shortcut::Server(down)),
+                (true, false, edit) if backcord_core::extras::quick_reply() => {
+                    Some(Shortcut::QuickReply { down, edit })
+                }
                 _ => None,
             }
         }
         Key::Named(Named::ArrowRight) if ctrl && alt && !shift => Some(Shortcut::PreviousServer),
+        Key::Named(Named::Delete)
+            if ctrl && shift && !alt && backcord_core::quick_tools::quick_delete() =>
+        {
+            Some(Shortcut::QuickDelete)
+        }
         Key::Named(Named::PageDown) if shift && !ctrl && !alt => Some(Shortcut::MarkChannelRead),
         Key::Named(Named::PageUp) if shift && !ctrl && !alt => Some(Shortcut::JumpToFirstUnread),
         Key::Character(typed) => {
@@ -103,6 +124,9 @@ pub fn of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
                 ("n", true, true, true) => Some(Shortcut::CreateThread),
                 ("t", true, false, true) => Some(Shortcut::CreateGroup),
                 ("n", true, false, true) => Some(Shortcut::CreateServer),
+                ("t", false, true, false) if backcord_core::quick_tools::convert_times() => {
+                    Some(Shortcut::ConvertTimes)
+                }
                 _ => None,
             }
         }
@@ -130,6 +154,9 @@ impl App {
         }
         match shortcut {
             Shortcut::Channel(down) => self.step_channel(down),
+            Shortcut::QuickReply { down, edit } => crate::composing::quick_step(self, down, edit),
+            Shortcut::QuickDelete => crate::quick_tools::quick_delete(self),
+            Shortcut::ConvertTimes => crate::quick_tools::convert_times(self),
             Shortcut::Unread(down) => self.step_marked(down, false),
             Shortcut::Mention(down) => self.step_marked(down, true),
             Shortcut::Server(down) => self.step_server(down),
@@ -400,7 +427,7 @@ const WIDTH: f32 = 720.0;
 /// The rows Keyboard Combos lists: what each does, in Discord's words, and
 /// its keys, those BACKCORD has.
 fn combos() -> Vec<(&'static str, &'static [&'static str])> {
-    vec![
+    let mut rows: Vec<(&'static str, &'static [&'static str])> = vec![
         ("Navigate between servers", &["Ctrl", "Alt", "↑", "↓"]),
         ("Navigate between channels", &["Alt", "↑", "↓"]),
         (
@@ -421,6 +448,7 @@ fn combos() -> Vec<(&'static str, &'static [&'static str])> {
         ("Mark server read", &["Shift", "Esc"]),
         ("Jump to oldest unread message", &["Shift", "Page Up"]),
         ("Toggle QuickSwitcher", &["Ctrl", "K"]),
+        ("Toggle Command Palette", &["Ctrl", "Shift", "K"]),
         ("Create a private group", &["Ctrl", "Shift", "T"]),
         ("Create or join a server", &["Ctrl", "Shift", "N"]),
         ("Create a thread", &["Ctrl", "Shift", "Alt", "N"]),
@@ -443,7 +471,15 @@ fn combos() -> Vec<(&'static str, &'static [&'static str])> {
         ("Copy Text", &["C"]),
         ("Mark Unread", &["Alt", "Enter"]),
         ("Keyboard Combos", &["Ctrl", "/"]),
-    ]
+    ];
+    // The plug-ins' keys, while they're on.
+    if backcord_core::quick_tools::quick_delete() {
+        rows.push(("Delete your last message", &["Ctrl", "Shift", "Delete"]));
+    }
+    if backcord_core::quick_tools::convert_times() {
+        rows.push(("Turn written times into timestamps", &["Alt", "T"]));
+    }
+    rows
 }
 
 /// A key as Discord's list draws it: its name on a small raised cap.

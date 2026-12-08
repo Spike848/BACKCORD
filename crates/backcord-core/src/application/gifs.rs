@@ -403,7 +403,13 @@ impl Application {
             .state
             .message(&item)
             .and_then(|message| message.attachments.get(index))
-            .and_then(|attachment| attachment.gif.clone())
+            .and_then(|attachment| {
+                if crate::extras::favorite_media() {
+                    attachment.as_gif()
+                } else {
+                    attachment.gif.clone()
+                }
+            })
         else {
             return vec![];
         };

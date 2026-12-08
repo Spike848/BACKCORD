@@ -559,6 +559,12 @@ BACKCORD is back, rather than showing an error.
   The description goes as `description` beside the file's
   `uploaded_filename` in the message's `attachments`, as Discord's client
   sends it, and comes back on the attachment.
+- An edit can take files off (`attachments` naming by `id` those kept) and
+  add new ones (Add Attachments): they're uploaded first as a message's
+  are, then `PATCH /channels/{c}/messages/{m}` sends `attachments` with
+  the kept ids and, after them, the new ones as `{id, filename,
+  uploaded_filename}` (`Discord::edit_adding`); if the edit fails, the
+  uploads are deleted. Ten files at most, kept and added together.
 - Custom emoji show as pictures: in messages, as reactions and in the emoji
   picker, which lists them by server after the frequently used ones, the open
   server's first. In a message each is a run of its own in the text
@@ -665,6 +671,43 @@ BACKCORD is back, rather than showing an error.
   Windows they're toasts ([Windows](../windows-beta.md#notifications-on-windows)).
   Each also plays BACKCORD's message sound, or its mention sound, unless it's in
   the conversation in front; see [voice](../voice.md#sounds).
+- The notification plug-ins, kept on this device alone and unknown to
+  Discord (`backcord_discord::notify_rules`, set from Settings > Plugins
+  and the menus; each off unless turned on), decide in
+  `Tracker::verdict`, which `Live::Notify` carries on as its `verdict`:
+  - Message Notifier: every message from someone listed notifies, whatever
+    the server's, channel's or DM's mute and level.
+  - Silence Users: someone listed never notifies, and their messages and
+    mentions neither count as mentions nor make a read channel or DM unread
+    (`Unreads` remembers such a channel as read but for them, so this holds
+    across restarts), though their messages show as anyone's; opening the
+    channel still marks it read on Discord, which never learns that they
+    were silenced, so Discord's other clients show them unread.
+  - One Ping per DM lets a DM, a group DM or both notify only for the first
+    message after it was read: while it's unread, the rest wait, except
+    mentions of this account (unless turned off) and messages from the
+    people it leaves out.
+  - Bypass Do Not Disturb: while the status is Do Not Disturb, messages
+    from the people, in the channels (a thread by its channel too) and DMs,
+    or in the servers listed still notify as the account's settings say,
+    and the core lets them through (`Told::bypass`).
+  - Keyword Notify: a message (not a bot's or webhook's, nor this
+    account's, unless chosen) in a server not left out that says one of
+    its words, whole and in any case unless Match case, or matches its
+    regular expression (the `regex` crate, 1 MB at most compiled)
+    notifies as a mention, whatever the mute and level. Each is listed in
+    the core's `keyword_hits` (the newest 100 since BACKCORD started), the
+    inbox's Keywords, even when nothing notifies, as in Do Not Disturb
+    (`Told::quiet`).
+  - Anti Ping: in servers, a mention notifies only where every message
+    does, and then as a message, not a mention, unless the server or its
+    author is let through; the server's channels count only the mentions
+    let through (`Unreads::channel`), from the next change to them. DMs
+    stay as they are.
+
+  Blocked people, message requests and spam come first: nobody notifies
+  through them. Quiet Hours is the window's: see
+  [settings](../client/settings.md).
 - Discord's notices, the message types other than people's and apps'
   messages, show in Discord's words (`message::notice_of`, by the types and
   their wording on docs.discord.food and in Discord's client): someone added
@@ -1200,6 +1243,24 @@ Discord's client also marks a thread it isn't in, or an archived one, after
 joining it or opening it again; BACKCORD offers Mark Unread only in threads
 this account is in that aren't archived. Bookmark Message follows Mark
 Unread; see [Bookmarks](#bookmarks).
+
+### Unread counts and DMs' latest messages
+
+Discord keeps only up to where each channel was read, not how many
+messages are unread there. With Unread Count Badge on
+(`unread::set_counts`), `Unreads` counts each written message from
+someone else that MESSAGE_CREATE brings after the read state
+(`unread::Count`, never saved): `more` when the channel was already
+unread before the first counted. Sending there, MESSAGE_ACK and reading it
+clear the count; the server's marks carry it while the channel is unread.
+
+Message Peek (`peek::set_on`) keeps the latest message of every DM as a
+message request's is kept (`Tracker::preview`, cut to 120 characters,
+`Preview::own` for this account's): from MESSAGE_CREATE and
+MESSAGE_UPDATE, and for the 15 latest DMs whose message isn't known,
+`GET /channels/{id}/messages?limit=1` once each, one after another
+(`Tracker::peeks_wanted`, sent through the requests' supplemental data's
+path). MESSAGE_DELETE of the one kept asks again.
 
 ### Message link cards
 

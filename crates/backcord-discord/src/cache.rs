@@ -510,6 +510,31 @@ pub fn keep_message_log(log: Option<&impl Serialize>) {
     }
 }
 
+fn scheduled_messages_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-scheduled-messages.json"))
+}
+
+/// Scheduled Messages' queue for this login, as [`keep_scheduled_messages`]
+/// kept it.
+pub fn scheduled_messages<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&scheduled_messages_file()?, "the scheduled messages")
+}
+
+/// Keeps Scheduled Messages' queue for this login, encrypted; none
+/// deletes the file.
+pub fn keep_scheduled_messages(queue: Option<&impl Serialize>) {
+    let Some(file) = scheduled_messages_file() else {
+        return;
+    };
+    let Some(queue) = queue else {
+        let _ = std::fs::remove_file(&file);
+        return;
+    };
+    if let Err(error) = write_sealed(&file, queue) {
+        tracing::warn!(%error, "could not keep the scheduled messages");
+    }
+}
+
 /// Keeps a file of a message Message Logger logged, encrypted, as `name`
 /// (digits and `-` alone) in its folder; whether it was kept.
 pub fn keep_logged_file(name: &str, data: &[u8]) -> bool {

@@ -161,6 +161,9 @@ pub struct Timeline {
     /// The window's last press as the keys came onto the messages: a later
     /// one off the list takes them away.
     pub keyed_press: iced::Point,
+    /// Backspace or Delete is held, so Message Click Actions' click deletes
+    /// one's own message (`composing.rs`).
+    pub delete_held: bool,
     /// Sent from a window of older messages, or Jump to present: the view
     /// goes to the newest once they've replaced the window.
     pub latest_due: bool,
@@ -245,6 +248,7 @@ impl Timeline {
             at_end: true,
             place: Default::default(),
             keyed_press: iced::Point::ORIGIN,
+            delete_held: false,
             latest_due: false,
             left_at: None,
             selection: None,

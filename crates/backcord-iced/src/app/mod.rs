@@ -206,6 +206,8 @@ pub struct App {
     pub message_log: Option<crate::message_log::Shown>,
     /// Keyboard Combos, Discord's list of the shortcuts, while it's open.
     pub combos: bool,
+    /// Send Timestamps' dialog, while it's open (`quick_tools.rs`).
+    pub stamp: Option<crate::quick_tools::Stamp>,
     /// The server left last, which Ctrl+Alt+Right goes back to from the
     /// DMs.
     pub last_server: Option<String>,
@@ -336,8 +338,12 @@ impl App {
         crate::settings::apply_av(&layout.prefs);
         crate::settings::apply_local_decoration(&layout.prefs);
         crate::settings::timed_messages(&layout.prefs);
+        crate::settings::apply_composing(&layout.prefs);
+        crate::settings::apply_quick_tools(&layout.prefs);
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
         backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
+        crate::highlight::set_on(layout.prefs.code_colours.unwrap_or(true));
+        crate::markdown::set_tables(layout.prefs.markdown_tables.unwrap_or(false));
         backcord_core::extras::set_long_as_file(layout.prefs.long_as_file.unwrap_or(false));
         backcord_core::extras::set_stream_peek(layout.prefs.stream_peek.unwrap_or(false));
         backcord_core::extras::set_quote_image(layout.prefs.quote_image.unwrap_or(false));
@@ -387,6 +393,7 @@ impl App {
         crate::message_log::apply(&layout.prefs);
         crate::settings::relationship_notifier(&layout.prefs);
         crate::questify::start(&mut client, &layout.prefs);
+        crate::settings::notify_rules(&layout.prefs);
         crate::settings::fake_nitro(&layout.prefs);
         backcord_core::extras::set_keep_nickname(layout.prefs.keep_nickname.unwrap_or(false));
         backcord_core::extras::set_new_server_settings(layout.prefs.new_servers);
@@ -394,6 +401,8 @@ impl App {
         crate::settings::auto_delete(&layout.prefs);
         crate::settings::auto_bump(&layout.prefs);
         crate::settings::custom_activity(&layout.prefs);
+        crate::settings::music_presence(&layout.prefs);
+        crate::settings::ignored_activities(&layout.prefs);
         // The proxy and encrypted DNS Security set, before anything connects.
         let (proxy, dns) = crate::settings::network(&layout.prefs);
         backcord_core::discord::set_network(proxy, dns);
@@ -485,6 +494,7 @@ impl App {
             folder_colour: None,
             message_log: None,
             combos: false,
+            stamp: None,
             last_server: None,
             modify_attachment: None,
             secret_chat: None,
@@ -609,6 +619,10 @@ impl App {
             Message::Control(command) => crate::control_file::control(self, &command),
             Message::Timeline(event) => crate::timeline::update(self, event),
             Message::DismissNotice => crate::banners::dismiss_notice(self),
+            Message::WaitForSpot(wait) => {
+                self.client.dispatch(Action::WaitForSpot(wait));
+                self.sync()
+            }
             Message::AgeGate(event) => crate::age_gate::update(self, event),
             Message::StopViewingAs => {
                 self.client.dispatch(Action::StopViewingAs);
@@ -720,6 +734,8 @@ impl App {
             Message::FileHost(event) => crate::file_hosts::update(self, event),
             Message::LinkCheck(event) => crate::link_check::update(self, event),
             Message::StatusCycler(event) => crate::status_cycler::update(self, event),
+            Message::Composing(event) => crate::composing::update(self, event),
+            Message::QuickTools(event) => crate::quick_tools::update(self, event),
             Message::StreamProof(event) => self.stream_proof_event(event),
             Message::Thread(event) => crate::thread::update(self, event),
             Message::Popover(event) => crate::header_popovers::popover_event(self, event),

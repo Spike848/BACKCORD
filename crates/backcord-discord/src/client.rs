@@ -105,9 +105,22 @@ fn valid_desktop_version(version: &str) -> bool {
         })
 }
 
-/// The `User-Agent` of Discord's desktop app, as every request to Discord
-/// says it.
+/// Whether BACKCORD tells Discord it is Discord's desktop app, as Questify's
+/// heartbeats need; off, it is the web client in Firefox, as through 1.7.4.
+const PRESENT_AS_DESKTOP: bool = true;
+
+/// The `User-Agent` every request to Discord says: a current Firefox's,
+/// or the desktop app's with [`PRESENT_AS_DESKTOP`].
 pub fn user_agent() -> String {
+    if PRESENT_AS_DESKTOP {
+        desktop_user_agent()
+    } else {
+        browser_user_agent().to_owned()
+    }
+}
+
+/// The `User-Agent` of Discord's desktop app.
+fn desktop_user_agent() -> String {
     let system = if cfg!(windows) {
         "Windows NT 10.0; Win64; x64"
     } else {
@@ -121,8 +134,12 @@ pub fn user_agent() -> String {
 
 /// The client hints the desktop app's Chromium sends with each request:
 /// `Sec-CH-UA`, `Sec-CH-UA-Mobile` and `Sec-CH-UA-Platform`.
-pub fn client_hints() -> [(&'static str, String); 3] {
-    [
+pub fn client_hints() -> Vec<(&'static str, String)> {
+    if !PRESENT_AS_DESKTOP {
+        // Firefox sends none.
+        return Vec::new();
+    }
+    vec![
         (
             "Sec-CH-UA",
             format!("\"Not)A;Brand\";v=\"8\", \"Chromium\";v=\"{CHROMIUM_MAJOR}\""),
@@ -288,8 +305,42 @@ fn heartbeat_session_id() -> String {
 }
 
 /// The `properties` object sent when identifying on the gateway, and in
-/// each API request's `X-Super-Properties`: the desktop app's.
+/// each API request's `X-Super-Properties`: the web client's in Firefox, or
+/// the desktop app's with [`PRESENT_AS_DESKTOP`].
 pub fn properties() -> Value {
+    if PRESENT_AS_DESKTOP {
+        desktop_properties()
+    } else {
+        web_properties()
+    }
+}
+
+/// The web client's properties in a current Firefox.
+fn web_properties() -> Value {
+    json!({
+        "os": if cfg!(windows) { "Windows" } else { "Linux" },
+        "browser": "Firefox",
+        "device": "",
+        "system_locale": "en-US",
+        "has_client_mods": false,
+        "browser_user_agent": browser_user_agent(),
+        "browser_version": format!("{}.0", firefox_version()),
+        "os_version": if cfg!(windows) { "10" } else { "" },
+        "referrer": "",
+        "referring_domain": "",
+        "referrer_current": "",
+        "referring_domain_current": "",
+        "release_channel": "stable",
+        "client_build_number": build_number(),
+        "client_event_source": null,
+        "client_launch_id": launch_id(),
+        "launch_signature": launch_signature(),
+        "client_heartbeat_session_id": heartbeat_session_id(),
+    })
+}
+
+/// The desktop app's properties.
+fn desktop_properties() -> Value {
     let mut properties = json!({
         "os": if cfg!(windows) { "Windows" } else { "Linux" },
         "browser": "Discord Client",
@@ -301,7 +352,7 @@ pub fn properties() -> Value {
         "system_locale": "en-US",
         "has_client_mods": false,
         "client_launch_id": launch_id(),
-        "browser_user_agent": user_agent(),
+        "browser_user_agent": desktop_user_agent(),
         "browser_version": ELECTRON,
         "client_build_number": build_number(),
         "native_build_number": NATIVE_BUILD_NUMBER,
@@ -617,7 +668,7 @@ fn emulate(properties: &mut Value, platform: Emulated, depth: Depth) {
     if platform == Emulated::Windows {
         put("client_version", desktop_version().into());
         if depth >= Depth::High {
-            put("browser_user_agent", user_agent().into());
+            put("browser_user_agent", desktop_user_agent().into());
         }
     }
 }
@@ -656,13 +707,13 @@ mod tests {
 
     #[test]
     fn emulating_a_platform_says_more_of_it_at_each_depth() {
-        let mut low = properties();
+        let mut low = desktop_properties();
         emulate(&mut low, Emulated::Android, Depth::Low);
         assert_eq!(low["os"], "Android");
         assert_eq!(low["browser"], "Discord Android");
         assert_eq!(low["device"], "Pixel 8");
         assert_eq!(low["release_channel"], "stable", "still BACKCORD's");
-        let mut medium = properties();
+        let mut medium = desktop_properties();
         emulate(&mut medium, Emulated::Android, Depth::Medium);
         assert_eq!(medium["release_channel"], "googleRelease");
         assert_eq!(medium["client_version"], "297.18 - rn");
@@ -673,7 +724,7 @@ mod tests {
                 .is_some_and(|agent| agent.contains(") discord/")),
             "still BACKCORD's"
         );
-        let mut high = properties();
+        let mut high = desktop_properties();
         emulate(&mut high, Emulated::Xbox, Depth::High);
         assert_eq!(high["os"], "Xbox");
         assert_eq!(high["browser"], "Discord Embedded");
@@ -728,11 +779,21 @@ mod tests {
         assert_eq!(desktop_version(), "1.0.9300");
         recall_desktop_version("1.0.9000");
         assert_eq!(desktop_version(), "1.0.9300", "the one read this run stays");
-        assert!(user_agent().contains("discord/1.0.9300"));
-        assert!(user_agent().contains("Electron/"));
-        let sent = properties();
+        assert!(desktop_user_agent().contains("discord/1.0.9300"));
+        assert!(desktop_user_agent().contains("Electron/"));
+        let sent = desktop_properties();
         assert_eq!(sent["browser"], "Discord Client");
         assert_eq!(sent["client_version"], "1.0.9300");
-        assert_eq!(sent["browser_user_agent"], user_agent());
+        assert_eq!(sent["browser_user_agent"], desktop_user_agent());
+    }
+
+    #[test]
+    fn the_web_client_in_firefox_has_none_of_the_desktop_apps_fields() {
+        let sent = web_properties();
+        assert_eq!(sent["browser"], "Firefox");
+        assert_eq!(sent["browser_user_agent"], browser_user_agent());
+        for key in DESKTOP_ONLY.iter().filter(|key| **key != "browser_version") {
+            assert!(sent.get(key).is_none(), "{key} is the desktop app's");
+        }
     }
 }

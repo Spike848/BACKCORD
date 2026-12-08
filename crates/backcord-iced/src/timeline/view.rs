@@ -287,6 +287,8 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
         Message::Timeline(Event::PickRow(look.item.clone())),
         (!ctx.lanes.timeline.picked.is_empty()).then_some(Message::Timeline(Event::ClearPicks)),
     );
+    // Message Click Actions, in Extra Features.
+    let content = crate::composing::row_clicks(ctx, content, message, &look.item, aside);
     let item = look.item.clone();
     let content = RightPress::new(content, move |at| {
         let (lane, _) = ctx.lane_place(index);

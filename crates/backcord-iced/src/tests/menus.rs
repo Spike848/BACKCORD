@@ -1527,3 +1527,65 @@ fn someones_menu_folds_moderation_and_its_rows_still_ask() {
         "Kick asks first"
     );
 }
+
+#[test]
+fn a_full_voice_channel_offers_to_wait_for_a_spot() {
+    use backcord_core::application::{MenuChoice, SpotWait};
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    let lounge = "discord:10:14";
+    let state = &mut app.client.app.state;
+    state.discord_online = true;
+    let room = state.rooms.iter_mut().find(|room| room.id == lounge);
+    let room = std::sync::Arc::make_mut(room.expect("Lounge"));
+    room.voice_limit = 1;
+    room.people = vec![backcord_core::chat::VoicePerson {
+        id: "2".into(),
+        ..Default::default()
+    }];
+    let name = room.name.clone();
+    // The menu offers both ways of waiting.
+    open_place(&mut app, lounge, Point::new(80.0, 120.0), false);
+    let offered = labels(&app);
+    assert!(offered.contains(&"Notify me when a spot frees up".to_owned()));
+    assert!(offered.contains(&"Join as soon as there is room".to_owned()));
+    app.win.menu = None;
+
+    // A join refused offers waiting in its notice.
+    app.client
+        .dispatch(Action::RequestJoinVoice(lounge.to_owned()));
+    let _ = app.sync();
+    assert!(shows(&app, "This voice channel is full."));
+    assert!(shows(&app, "Wait for a spot"));
+    let _ = app.update(Message::WaitForSpot(Some(SpotWait {
+        room: lounge.into(),
+        join: true,
+    })));
+    assert_eq!(
+        app.client.state().spot_wait,
+        Some(SpotWait {
+            room: lounge.into(),
+            join: true,
+        })
+    );
+    assert!(!shows(&app, "This voice channel is full."));
+    assert!(shows(
+        &app,
+        &format!("Waiting for a spot in {name}: you'll join as soon as there is room.")
+    ));
+    open_place(&mut app, lounge, Point::new(80.0, 120.0), false);
+    let offered = labels(&app);
+    assert!(offered.contains(&"Stop waiting for a spot".to_owned()));
+    assert!(!offered.contains(&"Notify me when a spot frees up".to_owned()));
+    let _ =
+        crate::place_menus::choose_place(&mut app, lounge.into(), MenuChoice::StopWaitingForSpot);
+    assert_eq!(app.client.state().spot_wait, None);
+
+    // The banner's Stop waiting does the same.
+    let _ = crate::place_menus::choose_place(&mut app, lounge.into(), MenuChoice::NotifyWhenFree);
+    assert!(shows(
+        &app,
+        &format!("Waiting for a spot in {name}: you'll be told when one frees up.")
+    ));
+    let _ = app.update(Message::WaitForSpot(None));
+    assert_eq!(app.client.state().spot_wait, None);
+}

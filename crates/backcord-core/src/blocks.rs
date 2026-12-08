@@ -9,6 +9,11 @@
 //! no quote. Code is fenced by three backticks anywhere, even mid-line, and
 //! one left open is text. Nothing inside a spoiler comes apart, so it stays
 //! hidden whole.
+//!
+//! Markdown Tables, in Settings › Messages, adds GitHub's tables, which
+//! Discord doesn't have: a row of cells between `|`, a row of dashes under
+//! it (`:` at either end aligns its column), and the rows after it
+//! ([`split_with`]).
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -20,6 +25,18 @@ pub enum Kind {
     Heading(u8),
     Subtext,
     Code,
+    /// A GitHub table, as typed: its head, its row of dashes and its rows,
+    /// which [`table_cells`] and [`table_aligns`] read.
+    Table,
+}
+
+/// How a table's column lines up, as its row of dashes says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,7 +83,13 @@ impl Block {
 /// between blocks keeps its blank lines, less the line break that ends it,
 /// so text of nothing but a line break is an empty line.
 pub fn split(markdown: &str) -> Option<Vec<Block>> {
+    split_with(markdown, false)
+}
+
+/// [`split`], with GitHub's tables among the blocks when `tables` is on.
+pub fn split_with(markdown: &str, tables: bool) -> Option<Vec<Block>> {
     let maybe = markdown.contains("```")
+        || (tables && markdown.contains('|') && markdown.contains('-'))
         || markdown.split('\n').any(|line| {
             let line = line.trim_start_matches(' ');
             line.starts_with('#') || line.starts_with("-#") || line.starts_with('>')
@@ -75,14 +98,14 @@ pub fn split(markdown: &str) -> Option<Vec<Block>> {
         return None;
     }
     let mut blocks = Vec::new();
-    for part in scan(markdown, true) {
+    for part in scan(markdown, true, tables) {
         match part {
             Part::Block(kind, range) => blocks.push(Block {
                 kind,
                 quoted: false,
                 runs: vec![range],
             }),
-            Part::Quote(lines) => quote(markdown, &lines, &mut blocks),
+            Part::Quote(lines) => quote(markdown, &lines, &mut blocks, tables),
         }
     }
     match blocks.as_slice() {
@@ -94,7 +117,7 @@ pub fn split(markdown: &str) -> Option<Vec<Block>> {
 
 /// A quote's blocks, from its `lines` of `markdown`. An empty quote still
 /// shows, as an empty line.
-fn quote(markdown: &str, lines: &[Range<usize>], blocks: &mut Vec<Block>) {
+fn quote(markdown: &str, lines: &[Range<usize>], blocks: &mut Vec<Block>, tables: bool) {
     // Its text as one, and where each of its lines starts in it.
     let mut text = String::new();
     let mut starts = Vec::with_capacity(lines.len());
@@ -106,7 +129,7 @@ fn quote(markdown: &str, lines: &[Range<usize>], blocks: &mut Vec<Block>) {
         text.push_str(&markdown[line.clone()]);
     }
     let first = blocks.len();
-    for part in scan(&text, false) {
+    for part in scan(&text, false, tables) {
         if let Part::Block(kind, range) = part {
             let runs = lines
                 .iter()
@@ -141,8 +164,9 @@ enum Part {
     Quote(Vec<Range<usize>>),
 }
 
-/// `text`'s parts, with quotes among them where `quotes` allows.
-fn scan(text: &str, quotes: bool) -> Vec<Part> {
+/// `text`'s parts, with quotes among them where `quotes` allows, and
+/// tables where `tables` does.
+fn scan(text: &str, quotes: bool, tables: bool) -> Vec<Part> {
     let bytes = text.as_bytes();
     let spoilers = crate::spoiler::spans(text);
     let mut spoilers = spoilers.iter().peekable();
@@ -185,6 +209,12 @@ fn scan(text: &str, quotes: bool) -> Vec<Part> {
             if let Some((kind, content, end)) = heading(text, at, fresh) {
                 flush(&mut parts, start, at);
                 parts.push(Part::Block(kind, content));
+                (start, at, fresh) = (end, end, true);
+                continue;
+            }
+            if tables && let Some((content, end)) = table(text, at) {
+                flush(&mut parts, start, at);
+                parts.push(Part::Block(Kind::Table, content));
                 (start, at, fresh) = (end, end, true);
                 continue;
             }
@@ -313,6 +343,102 @@ fn quoted(text: &str, at: usize) -> Option<(Vec<Range<usize>>, usize)> {
             _ => return Some((lines, next)),
         }
     }
+}
+
+/// The table on the line at `at`: its lines' range, the line break after its
+/// last left out, and where the next line starts. Its head has as many cells
+/// as its row of dashes, as GitHub asks; its rows go on to a blank line or
+/// one with no `|`. A spoiler it would cut leaves it text.
+fn table(text: &str, at: usize) -> Option<(Range<usize>, usize)> {
+    let line_end = |from: usize| text[from..].find('\n').map_or(text.len(), |end| from + end);
+    let head_end = line_end(at);
+    let head = &text[at..head_end];
+    if !head.contains('|') || head_end >= text.len() {
+        return None;
+    }
+    let dashes_end = line_end(head_end + 1);
+    let aligns = table_aligns(&text[head_end + 1..dashes_end])?;
+    if table_cells(head).len() != aligns.len() {
+        return None;
+    }
+    let mut end = dashes_end;
+    while end < text.len() {
+        let next_end = line_end(end + 1);
+        let line = &text[end + 1..next_end];
+        if line.trim().is_empty() || !line.contains('|') {
+            break;
+        }
+        end = next_end;
+    }
+    if crate::spoiler::spans(text)
+        .iter()
+        .any(|spoiler| spoiler.start < end && spoiler.end > end)
+    {
+        return None;
+    }
+    Some((at..end, (end + 1).min(text.len())))
+}
+
+/// A table row's cells, trimmed: what's between its `|`s, less one at
+/// either end. A `|` escaped, in inline code or in a spoiler splits
+/// nothing.
+pub fn table_cells(line: &str) -> Vec<&str> {
+    let line = line.trim();
+    let line = line.strip_prefix('|').unwrap_or(line);
+    let spoilers = crate::spoiler::spans(line);
+    let bytes = line.as_bytes();
+    let mut cells = Vec::new();
+    let mut start = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if let Some(spoiler) = spoilers.iter().find(|spoiler| spoiler.start == at) {
+            at = spoiler.end;
+            continue;
+        }
+        match bytes[at] {
+            b'\\' => at += 2,
+            b'`' => at = inline_code(line, at).max(at + 1),
+            b'|' => {
+                cells.push(line[start..at].trim());
+                at += 1;
+                start = at;
+            }
+            _ => at += 1,
+        }
+    }
+    let at = at.min(line.len());
+    // A last `|` closes the row rather than opening a cell.
+    if start < at || !line.ends_with('|') || line.ends_with("\\|") {
+        cells.push(line[start..at].trim());
+    }
+    cells
+}
+
+/// How each column of a table lines up, from its row of dashes: `---`,
+/// `:--`, `:-:` or `--:` between `|`s; none when the row isn't one.
+pub fn table_aligns(line: &str) -> Option<Vec<Align>> {
+    if !line.contains('-') {
+        return None;
+    }
+    let cells = table_cells(line);
+    if cells.is_empty() {
+        return None;
+    }
+    cells
+        .into_iter()
+        .map(|cell| {
+            let left = cell.starts_with(':');
+            let right = cell.ends_with(':') && cell.len() > 1;
+            let dashes = cell.trim_start_matches(':').trim_end_matches(':');
+            (!dashes.is_empty() && dashes.bytes().all(|byte| byte == b'-')).then_some(
+                match (left, right) {
+                    (true, true) => Align::Center,
+                    (false, true) => Align::Right,
+                    _ => Align::Left,
+                },
+            )
+        })
+        .collect()
 }
 
 /// Fenced code at `at`: its content's range, without the language or the

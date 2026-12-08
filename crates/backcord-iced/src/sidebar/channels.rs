@@ -1024,9 +1024,12 @@ impl<'a> super::View<'a> {
         }
         let name = elide(room.name.as_str()).size(16).font(MEDIUM).color(ink);
         face = face.push(column![name].width(Length::Fill));
-        // Someone else typing in it, as dots before its counts.
-        if !room.voice && crate::typing::typing_in(&self.cx, &room.id) {
-            face = face.push(crate::typing::list_dots(theme.secondary, self.cx.plays));
+        // Someone else typing in it, as dots before its counts, who in
+        // their tooltip.
+        if !room.voice
+            && let Some(dots) = crate::typing::row_typing(&self.cx, &room.id, theme.secondary)
+        {
+            face = face.push(dots);
         }
         // How many are in a voice channel of how many it takes.
         if room.voice_limit > 0 || !room.people.is_empty() {
@@ -1043,6 +1046,21 @@ impl<'a> super::View<'a> {
             face = face.push(
                 container(
                     text(format!("{}/{limit}", room.people.len()))
+                        .size(12)
+                        .font(crate::fonts::SEMIBOLD)
+                        .color(ink),
+                )
+                .padding([1, 6])
+                .style(move |_| crate::style::rounded(ground, 8)),
+            );
+        }
+        // Unread Count Badge: how many are unread, in the nav grey, before
+        // the mentions.
+        if !room.count.is_empty() && !room.selected {
+            let (ground, ink) = (theme.raised, theme.secondary);
+            face = face.push(
+                container(
+                    text(room.count.as_str())
                         .size(12)
                         .font(crate::fonts::SEMIBOLD)
                         .color(ink),

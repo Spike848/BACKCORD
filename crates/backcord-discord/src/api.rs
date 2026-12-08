@@ -698,6 +698,21 @@ impl Api {
         if let Some(token) = answer["token"].as_str().filter(|token| !token.is_empty()) {
             return Ok(PasswordLogin::Token(token.to_owned()));
         }
+        if let Some(fields) = answer.as_object() {
+            let shape: Vec<String> = fields
+                .iter()
+                .filter(|(key, _)| {
+                    !matches!(key.as_str(), "ticket" | "token" | "login_instance_id")
+                })
+                .map(|(key, value)| match value {
+                    Value::String(text) if text.len() > 40 => {
+                        format!("{key}=<{} chars>", text.len())
+                    }
+                    other => format!("{key}={other}"),
+                })
+                .collect();
+            tracing::info!(answer = shape.join(" "), "Discord's answer to the sign-in");
+        }
         match (answer["mfa"].as_bool(), answer["ticket"].as_str()) {
             (Some(true), Some(ticket)) => Ok(PasswordLogin::Mfa {
                 ticket: ticket.to_owned(),
@@ -2150,6 +2165,27 @@ impl Api {
         if let Some(keep) = keep {
             body["attachments"] = keep.iter().map(|id| json!({"id": id})).collect();
         }
+        self.json(with_json(self.request(Method::PATCH, &path), &body))
+            .await
+    }
+
+    /// Edits a message's text, keeping the files named in `keep` by id and
+    /// adding `uploads` after them: each named as a new message names its
+    /// uploads, by its place among them, which no file's id can be.
+    pub async fn edit_adding(
+        &self,
+        channel: &str,
+        message: &str,
+        content: &str,
+        keep: &[String],
+        uploads: &[Upload],
+    ) -> Result<Value> {
+        let path = format!("/channels/{channel}/messages/{message}");
+        let mut files: Vec<Value> = keep.iter().map(|id| json!({"id": id})).collect();
+        if let Value::Array(added) = attachments(uploads) {
+            files.extend(added);
+        }
+        let body = json!({"content": content, "attachments": files});
         self.json(with_json(self.request(Method::PATCH, &path), &body))
             .await
     }

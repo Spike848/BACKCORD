@@ -127,6 +127,31 @@ pub(in crate::call) fn device_volume(app: &mut App, input: bool, value: u32, don
     }
 }
 
+/// How loud calls send the microphone (`input`) or play: up to 400%, a
+/// percentage typed too. The device menus and VC Panel Settings have it.
+pub(in crate::call) fn volume_slider<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    input: bool,
+) -> Element<'a, Message> {
+    let kind = if input { "Input" } else { "Output" };
+    let volume = if input {
+        ctx.layout.voice.microphone_volume
+    } else {
+        ctx.layout.voice.speaker_volume
+    }
+    .unwrap_or(100);
+    let volume = u32::from(volume);
+    controls::slider(
+        backcord_iced_kit::i18n::t(format!("{kind} Volume")),
+        volume,
+        backcord_core::volume::MOST,
+        move |value| Message::Call(Event::DeviceVolume(input, value, false)),
+    )
+    .on_release(Message::Call(Event::DeviceVolume(input, volume, true)))
+    .typed(move |value| Message::Call(Event::DeviceVolume(input, value, true)))
+    .view(ctx.look.theme)
+}
+
 /// A device menu: the device in use, which opens the list of them; how
 /// loud; for the microphone its level and noise suppression; Voice
 /// Settings.
@@ -197,25 +222,9 @@ pub(super) fn device_menu<'a>(ctx: crate::ctx::Ctx<'a>, input: bool) -> Element<
             menu = menu.push(scroll_view(list).height(shown * controls::ITEM + 4.0));
         }
     }
-    let volume = if input {
-        ctx.layout.voice.microphone_volume
-    } else {
-        ctx.layout.voice.speaker_volume
-    }
-    .unwrap_or(100);
-    let volume = u32::from(volume);
-    // Both go to 400% and take a typed percentage.
-    let slider = controls::slider(
-        backcord_iced_kit::i18n::t(format!("{kind} Volume")),
-        volume,
-        backcord_core::volume::MOST,
-        move |value| Message::Call(Event::DeviceVolume(input, value, false)),
-    )
-    .on_release(Message::Call(Event::DeviceVolume(input, volume, true)))
-    .typed(move |value| Message::Call(Event::DeviceVolume(input, value, true)));
     menu = menu
         .push(separator(theme))
-        .push(container(slider.view(theme)).padding([4, 8]));
+        .push(container(volume_slider(ctx, input)).padding([4, 8]));
     // Under the microphone's volume, where the others hear it, as Voice's
     // settings set it too.
     if input && ctx.state.discord_user.is_some() {

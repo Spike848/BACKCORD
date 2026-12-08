@@ -43,6 +43,8 @@ mod explore;
 mod favorites;
 mod forum;
 mod game_invites;
+mod game_status;
+pub use game_status::STATUSES_WHILE_PLAYING;
 mod gifs;
 mod gift;
 mod header;
@@ -68,11 +70,14 @@ mod place_search;
 mod questify;
 mod questify_auto;
 mod quests;
+mod scheduled;
+pub use scheduled::{SCHEDULE_DELAYS, ScheduleAction, ScheduleDialog, Scheduled, ScheduledMessage};
 mod shop;
 pub mod steal;
 mod view_as;
 mod voice_watch;
 pub use picks::Picked;
+pub use server::ServerInfo;
 mod new_server;
 mod places;
 mod polls;
@@ -91,6 +96,7 @@ mod server_events;
 mod server_settings;
 mod session;
 mod slash;
+mod staff;
 mod stage;
 mod stickers;
 mod threads;
@@ -102,6 +108,7 @@ pub use bookmarks::{Bookmarks, CustomReminder, ReminderAction, ReminderChoice};
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use bulk::{ClosedHit, MassActions, MassInput, MassKind, MassStep, user_ids_in};
 pub use call_sound::{CallSound, CallSoundInput};
+pub use calls::{FULL_VOICE_NOTICE, SpotWait};
 pub use channel_settings::{
     BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm,
     OverwriteRules, OverwriteState, Overwrites, USER_LIMIT_MOST, channel_groups,
@@ -227,6 +234,7 @@ pub use shop::{
     ShopSort,
 };
 pub use slash::{CommandDraft, CommandRow, OptionDraft};
+pub use staff::{AuthorFacts, Staff};
 pub use stage::{
     CallStage, LiveStage, STAGE_TOPIC_LIMIT, StageInput, StagePerson, StageRole, StageState,
     Standing, TopicEditor,
@@ -492,6 +500,9 @@ pub const GROUP_INVITE_AGE: u32 = 86_400;
 /// client allows.
 pub const FORWARD_LIMIT: usize = 5;
 
+/// The most messages the inbox's Keywords keeps, Keyword Notify's.
+pub const KEYWORD_HITS: usize = 100;
+
 /// A message being forwarded, while its dialog is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Forwarding {
@@ -647,6 +658,8 @@ pub struct Editing {
     /// The message's own files taken off, by their place among its
     /// attachments, in the order taken.
     pub removed: Vec<usize>,
+    /// Add Attachments: files that go with the edit, after those it keeps.
+    pub added: Vec<chat::Staged>,
 }
 
 /// The inbox's messages: those of its Mentions tab, or of its Unreads.
@@ -673,6 +686,9 @@ pub struct AppState {
     /// Relationship Notifier's alerts, the newest first, as the inbox's
     /// Friend Alerts lists them.
     pub relationship_alerts: Vec<crate::relationship_alerts::RelationshipAlert>,
+    /// Keyword Notify's messages, the newest first, as the inbox's Keywords
+    /// lists them; the newest [`KEYWORD_HITS`] since BACKCORD started.
+    pub keyword_hits: Vec<chat::KeywordHit>,
     /// Bots' controls and forms used, waiting for Discord's word.
     pub interactions: Interactions,
     /// The open room's apps' commands, once the person typed `/`.
@@ -892,8 +908,17 @@ pub struct AppState {
     /// Whether a new reply notifies the person it replies to, until it's
     /// switched for that reply.
     pub reply_ping: bool,
+    /// Silent Message Toggle's bell, struck through: what the composer
+    /// sends in Discord notifies nobody, as `@silent` does.
+    pub silent_send: bool,
+    /// Scheduled Messages: those waiting for their time, the dialog that
+    /// schedules one, and those whose time passed while BACKCORD was closed.
+    pub scheduled: scheduled::Scheduled,
     /// Tracking parameters come out of the links in sent messages.
     pub strip_tracking: bool,
+    /// The status a game played sets, and the one before back after it;
+    /// none while it's off. See `game_status`.
+    pub status_while_playing: Option<String>,
     /// Nameplates aren't fetched or shown, in member lists or on the
     /// account's card.
     pub hide_nameplates: bool,
@@ -925,6 +950,12 @@ pub struct AppState {
     pub joined_games: Vec<String>,
     /// Anti Group Call is on; see [`Action::AntiGroupCall`].
     pub anti_group_call: bool,
+    /// The full voice channel waited on for a spot; see
+    /// [`Action::WaitForSpot`].
+    pub spot_wait: Option<SpotWait>,
+    /// The full voice channel a join was last refused for, while its
+    /// notice shows: the notice offers to wait for a spot in it.
+    pub full_voice: Option<String>,
     /// The Discord user Follow follows into voice; see
     /// [`Action::FollowVoice`].
     pub following: Option<String>,
@@ -2214,6 +2245,15 @@ pub enum Action {
     /// Takes one of the edited message's own files off, by its place among
     /// its attachments, or puts it back if taken.
     ToggleEditFile(usize),
+    /// Add Attachments: files go with the open edit of a Discord message,
+    /// or one of those added comes off again, by its place among them.
+    AddEditFiles(Vec<PathBuf>),
+    RemoveEditAdded(usize),
+    /// Silent Message Toggle's bell: lit, the composer's Discord messages
+    /// notify nobody.
+    SilentSend(bool),
+    /// Scheduled Messages: see [`ScheduleAction`].
+    Schedule(ScheduleAction),
     /// Save the open edit; an empty one asks whether to delete the message.
     SaveEdit,
     /// Close the open edit, dropping what was typed in it.
@@ -2437,6 +2477,9 @@ pub enum Action {
     /// messages around the time's Discord snowflake loaded in its place, as
     /// [`Action::Jump`] does; see [`AppState::may_jump_to_date`].
     JumpToDate(u64),
+    /// Block Keywords' words changed: the timeline shows again without the
+    /// messages they now hide.
+    RefilterHidden,
     /// Whether the newest message of the selected room is in view, with the
     /// window in front and no jump settling; see [`AppState::reading`].
     Reading(bool),
@@ -2901,6 +2944,8 @@ pub enum Action {
     MarkMentionRead(String),
     /// Empty the inbox's Friend Alerts.
     ClearRelationshipAlerts,
+    /// Empty the inbox's Keywords, Keyword Notify's messages.
+    ClearKeywordHits,
     /// Ask Discord for the bookmarks, as the inbox's Bookmarks opens.
     LoadBookmarks,
     /// Remind Me and what follows it: a message's reminder set, moved or
@@ -3284,6 +3329,8 @@ pub enum Action {
     },
     /// Take tracking parameters out of links in sent messages.
     StripTracking(bool),
+    /// The status a game played sets, or none to turn that off.
+    StatusWhilePlaying(Option<String>),
     /// Turns nameplates off, or on again.
     HideNameplates(bool),
     /// Settings' Message Link Previews is off: links to Discord messages
@@ -3338,6 +3385,10 @@ pub enum Action {
     /// Anti Group Call: a Discord group DM's calls don't ring, and a call
     /// going on in one leaves it, and the group with it, silently.
     AntiGroupCall(bool),
+    /// Wait for a spot in a full Discord voice channel: told of with a
+    /// notification and its sound once one frees up, and joined then if
+    /// asked; none stops waiting. One channel is waited on at a time.
+    WaitForSpot(Option<SpotWait>),
     /// Follow: joins the voice channels this Discord user goes to, in
     /// servers this account shares with them, until it's none.
     FollowVoice(Option<String>),
@@ -3536,6 +3587,8 @@ pub struct Application {
     /// Discord's lists, made from `discord`.
     #[cfg(feature = "discord")]
     discord_index: discord::Index,
+    /// Where status while playing stands.
+    game_status: game_status::GameStatus,
     /// New Channel Alerts: the server channels already listed, once the
     /// first list filled it.
     known_channels: Option<std::collections::HashSet<String>>,
@@ -4933,6 +4986,13 @@ impl Application {
             Action::Edit(item) => self.begin_edit(item),
             Action::SetEditText(text) => self.set_edit_text(text),
             Action::ToggleEditFile(at) => self.toggle_edit_file(at),
+            Action::AddEditFiles(paths) => self.add_edit_files(paths),
+            Action::RemoveEditAdded(at) => self.remove_edit_added(at),
+            Action::SilentSend(on) => {
+                self.state.silent_send = on;
+                vec![]
+            }
+            Action::Schedule(action) => self.schedule_action(action),
             Action::SaveEdit => self.save_edit(),
             Action::CancelEdit => self.cancel_edit(),
             Action::CancelCompose => {
@@ -5123,6 +5183,7 @@ impl Application {
             }
             Action::DismissNotice => {
                 self.state.notice = None;
+                self.state.full_voice = None;
                 vec![]
             }
             Action::Jump(item) => self.jump(item, false),
@@ -5474,6 +5535,11 @@ impl Application {
             } => self.load_inbox(mentions, everyone, roles, all_servers),
             Action::MarkMentionRead(message) => self.mark_mention_read(message),
             Action::ClearRelationshipAlerts => self.clear_relationship_alerts(),
+            Action::ClearKeywordHits => {
+                self.state.keyword_hits.clear();
+                self.state.keyword_hits.shrink_to_fit();
+                vec![]
+            }
             Action::LoadBookmarks => self.load_bookmarks(),
             Action::Bookmark { item, saved } => self.bookmark(item, saved),
             Action::Reminder(action) => self.reminder_action(action),
@@ -5996,6 +6062,10 @@ impl Application {
                 self.state.strip_tracking = strip;
                 vec![]
             }
+            Action::StatusWhilePlaying(status) => {
+                self.state.status_while_playing = status;
+                self.follow_game().into_iter().collect()
+            }
             Action::HideNameplates(hide) => {
                 self.state.hide_nameplates = hide;
                 vec![]
@@ -6107,6 +6177,7 @@ impl Application {
                 self.groups_left.clear();
                 self.leave_group_calls()
             }
+            Action::WaitForSpot(wait) => self.wait_for_spot(wait),
             Action::FollowVoice(user) => self.follow_voice(user),
             Action::MoveServer {
                 moved,
@@ -6154,6 +6225,14 @@ impl Application {
                     return vec![];
                 }
                 self.state.hide_blocked = hide;
+                let all = match self.with_blocked.take() {
+                    Some((all, shown)) if Arc::ptr_eq(&shown, &self.state.messages) => all,
+                    _ => self.state.messages.clone(),
+                };
+                self.state.messages = self.without_blocked(all);
+                vec![]
+            }
+            Action::RefilterHidden => {
                 let all = match self.with_blocked.take() {
                     Some((all, shown)) if Arc::ptr_eq(&shown, &self.state.messages) => all,
                     _ => self.state.messages.clone(),
@@ -6231,14 +6310,21 @@ impl Application {
     /// this account blocked when they're hidden. The whole timeline is kept
     /// aside then, sharing its messages, to show them again.
     fn without_blocked(&mut self, messages: TimelineArc) -> TimelineArc {
-        if !self.state.hide_blocked || !messages.iter().any(|message| message.blocked) {
+        // Block Keywords leaves out others' messages saying one of its words.
+        let words = crate::extras::blocks_any();
+        let hide_blocked = self.state.hide_blocked;
+        let hidden = |message: &chat::ChatMessage| {
+            (hide_blocked && message.blocked)
+                || (words && !message.own && crate::extras::blocks_text(&message.body))
+        };
+        if !messages.iter().any(|message| hidden(message)) {
             self.with_blocked = None;
             return messages;
         }
         let shown: TimelineArc = Arc::new(
             messages
                 .iter()
-                .filter(|message| !message.blocked)
+                .filter(|message| !hidden(message))
                 .cloned()
                 .collect(),
         );
@@ -6248,6 +6334,28 @@ impl Application {
 
     /// A notification titled with who wrote where: the person alone in a DM, else with
     /// the group, the Matrix room, or the Discord channel and its server.
+    /// Lists a message Keyword Notify found a word in, first in the inbox's
+    /// Keywords, as its notification `alert` tells of it; the oldest go
+    /// past [`KEYWORD_HITS`].
+    fn keep_keyword_hit(&mut self, alert: &chat::Alert, item: String, avatar: Option<String>) {
+        let hits = &mut self.state.keyword_hits;
+        if hits.iter().any(|hit| hit.item == item) {
+            return;
+        }
+        hits.truncate(KEYWORD_HITS - 1);
+        hits.insert(
+            0,
+            chat::KeywordHit {
+                room: alert.room.clone(),
+                item,
+                title: alert.title.clone(),
+                body: alert.body.clone(),
+                avatar,
+                at: crate::clock::now_ms(),
+            },
+        );
+    }
+
     fn alert(&self, notification: chat::Notification) -> chat::Alert {
         let chat::Notification {
             room,
@@ -6256,6 +6364,7 @@ impl Application {
             avatar,
             mention,
             english_body,
+            told: _,
         } = notification;
         let place = self.state.rooms.iter().find(|known| known.id == room);
         let server = self
@@ -6426,9 +6535,27 @@ impl Application {
                 self.state.voice_message =
                     playback.filter(|playback| self.state.shows_room(&playback.room));
             }
-            // Do Not Disturb holds back message notifications, as in Discord.
-            Event::Notify(_) if self.state.do_not_disturb() => {}
-            Event::Notify(notification) => return vec![Effect::Notify(self.alert(notification))],
+            // Do Not Disturb holds back message notifications, as in Discord,
+            // but those Bypass Do Not Disturb lets through. Keyword Notify's
+            // go to its list first, those only for it too.
+            Event::Notify(notification) => {
+                let chat::Told {
+                    bypass,
+                    keyword,
+                    quiet,
+                } = notification.told.clone();
+                if quiet && keyword.is_none() {
+                    return vec![];
+                }
+                let avatar = keyword.as_ref().and(notification.avatar.clone());
+                let alert = self.alert(notification);
+                if let Some(item) = keyword {
+                    self.keep_keyword_hit(&alert, item, avatar);
+                }
+                if !quiet && (bypass || !self.state.do_not_disturb()) {
+                    return vec![Effect::Notify(alert)];
+                }
+            }
             // So does it a message that failed to send.
             Event::SendFailed { .. } if self.state.do_not_disturb() => {}
             Event::SendFailed { room, body } => {
@@ -6461,6 +6588,7 @@ impl Application {
                 let mut effects = self.show_snapshot(snapshot);
                 effects.extend(self.started_events(&awaited));
                 effects.extend(self.ask_bookmarks());
+                self.load_scheduled();
                 effects.extend(self.send_pending_voice());
                 return effects;
             }

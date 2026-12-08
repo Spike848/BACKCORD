@@ -137,6 +137,11 @@ pub enum Icon {
     Plus,
     Crown,
     Gamepad,
+    /// The gamepad struck through: Game Activity Toggle's, the game not
+    /// shared.
+    GamepadOff,
+    /// A calendar page with a clock at its corner: Send Timestamps' button.
+    Timestamp,
     /// Where someone is online: the desktop app, a phone, the web, a VR
     /// headset (a console is [`Icon::Gamepad`]).
     Monitor,
@@ -484,6 +489,8 @@ impl Icon {
             Icon::Plus => icon!("circle-plus.svg"),
             Icon::Crown => icon!("crown.svg"),
             Icon::Gamepad => icon!("gamepad.svg"),
+            Icon::GamepadOff => icon!("gamepad-off.svg"),
+            Icon::Timestamp => icon!("calendar-clock.svg"),
             Icon::Monitor => icon!("monitor.svg"),
             Icon::Smartphone => icon!("smartphone.svg"),
             Icon::Globe => icon!("globe.svg"),

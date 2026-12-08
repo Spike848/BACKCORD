@@ -43,6 +43,7 @@ pub fn rows(
     dark: bool,
     sets_status: Option<&str>,
     new_category: bool,
+    extras: super::rows::Extras,
 ) -> Vec<SideRow> {
     let query = filter.to_lowercase();
     let rooms: HashMap<&str, &ChatRoom> = state
@@ -67,6 +68,8 @@ pub fn rows(
         spots: &spots,
         posts: &posts,
         sets_status,
+        extras,
+        server_muted: false,
     };
     let categories: Vec<&Favorite> = state
         .favorites

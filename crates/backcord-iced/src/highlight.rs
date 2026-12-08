@@ -42,6 +42,32 @@ impl Tint {
 /// The most code it colours; a longer block shows plain.
 pub const MOST: usize = 32 * 1024;
 
+/// Messages' Code block colours (on unless turned off): off, code shows
+/// plain. Read as a block is laid out; the rows are laid out again when it
+/// changes.
+#[cfg(not(test))]
+static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+#[cfg(test)]
+thread_local! {
+    /// A test's own switch, so one turning it off leaves the others'.
+    static TEST_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+pub fn set_on(on: bool) {
+    #[cfg(test)]
+    TEST_ON.set(on);
+    #[cfg(not(test))]
+    ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn on() -> bool {
+    #[cfg(test)]
+    return TEST_ON.get();
+    #[cfg(not(test))]
+    ON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// How a language is scanned.
 struct Grammar {
     line_comments: &'static [&'static str],
@@ -523,10 +549,10 @@ fn grammar(language: &str) -> Option<Grammar> {
 
 /// The code of a block in the language its fence names, as stretches
 /// with their tint, in order and covering it all; one plain stretch for a
-/// language it doesn't know or a block too long.
+/// language it doesn't know, a block too long, or with code's colours off.
 pub fn stretches(language: &str, code: &str) -> Vec<(Range<usize>, Option<Tint>)> {
     let plain = || vec![(0..code.len(), None)];
-    if code.len() > MOST {
+    if code.len() > MOST || !on() {
         return plain();
     }
     let language = language.trim();

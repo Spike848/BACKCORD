@@ -1990,6 +1990,8 @@ fn flaming_buttons_burn_hold_still_and_keep_their_states() {
     const WIDTH: f32 = 300.0;
     const ROOM: f32 = 320.0;
     let (mut app, _folder, _) = in_call();
+    // Call Timer's clock ticks in the dock, still or not: off here.
+    app.layout.prefs.call_timer = Some(false);
     app.layout.prefs.flaming_buttons = Some(true);
     assert_eq!(app.ctx().flames, Some(true), "on unless turned off, moving");
     app.shell.focused = false;
@@ -4173,4 +4175,100 @@ fn the_call_grid_hides_your_camera_those_without_one_and_the_names() {
     assert_eq!(again.layout.voice.show_non_video, Some(false));
     assert_eq!(again.layout.voice.show_self_video, Some(false));
     assert!(again.layout.voice.hide_tile_names);
+}
+
+/// The clocks the window shows, such as `0:42` or `1:02:03`.
+fn clocks(app: &App) -> usize {
+    use iced_test::{Simulator, selector::Candidate};
+    let mut ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let mut count = 0;
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        if let Candidate::Text { content, .. } = &candidate {
+            let parts: Vec<&str> = content.split(':').collect();
+            let digits = |part: &&str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+            if (2..=3).contains(&parts.len())
+                && parts.iter().all(digits)
+                && parts[1..].iter().all(|part| part.len() == 2)
+            {
+                count += 1;
+            }
+        }
+        None::<()>
+    });
+    count
+}
+
+/// Call Timer, on unless turned off: the call's clock beside the dock's
+/// status, and each person in a voice channel timed from when they were
+/// first seen there; someone gone is forgotten. Off, neither shows and
+/// nobody is timed.
+#[test]
+fn call_timer_times_the_call_and_each_person_in_voice() {
+    use std::sync::Arc;
+    let (mut app, _folder, room) = in_call();
+    let sam = backcord_core::chat::VoicePerson {
+        id: "sam".into(),
+        name: "Sam".into(),
+        ..Default::default()
+    };
+    let riley = backcord_core::chat::VoicePerson {
+        id: "riley".into(),
+        name: "Riley".into(),
+        ..Default::default()
+    };
+    let people = |app: &mut App, people: Vec<backcord_core::chat::VoicePerson>| {
+        let room = room.clone();
+        change(app, move |state| {
+            let lounge = state.rooms.iter_mut().find(|found| found.id == room);
+            Arc::make_mut(lounge.expect("the Lounge")).people = people;
+        });
+    };
+    people(&mut app, vec![sam.clone()]);
+    assert!(app.call.since.is_some(), "the call is timed");
+    let since = app.call.seen.since(&room, "sam").expect("Sam is timed");
+    assert_eq!(clocks(&app), 2, "the dock's clock and Sam's");
+    // Riley comes: Sam keeps his time, and she starts hers.
+    people(&mut app, vec![sam.clone(), riley.clone()]);
+    assert_eq!(app.call.seen.since(&room, "sam"), Some(since));
+    assert!(app.call.seen.since(&room, "riley").is_some());
+    assert_eq!(clocks(&app), 3);
+    // Sam leaves and comes back: timed again from then.
+    people(&mut app, vec![riley.clone()]);
+    assert_eq!(app.call.seen.since(&room, "sam"), None, "forgotten");
+    people(&mut app, vec![riley, sam]);
+    assert!(
+        app.call
+            .seen
+            .since(&room, "sam")
+            .is_some_and(|again| again > since)
+    );
+    // Off: no clocks, and nobody kept.
+    app.layout.prefs.call_timer = Some(false);
+    let _ = app.sync();
+    assert_eq!(clocks(&app), 0);
+    assert_eq!(app.call.seen.since(&room, "riley"), None);
+}
+
+/// VC Panel Settings, off unless turned on: the dock shows the input and
+/// output volumes, which set them as the device menus do, and the devices
+/// in use, which open their menus.
+#[test]
+fn vc_panel_settings_puts_the_volumes_and_devices_in_the_dock() {
+    let (mut app, _folder, _room) = in_call();
+    assert!(!shows(&app, "Input Volume"), "off unless turned on");
+    app.layout.prefs.vc_panel_settings = Some(true);
+    assert!(shows(&app, "Input Volume"));
+    assert!(shows(&app, "Output Volume"));
+    let _ = crate::call::update(&mut app, Event::DeviceVolume(false, 150, true));
+    assert_eq!(app.layout.voice.speaker_volume, Some(150));
+    let voice = &app.client.state().voice;
+    let (rows, current) =
+        crate::call::popups::device_rows(&voice.microphones, voice.microphone.as_deref());
+    let name = current
+        .and_then(|current| rows.into_iter().nth(current))
+        .unwrap_or_else(|| "System default".to_owned());
+    interact(&mut app, |ui| {
+        ui.click(name.as_str()).expect("the microphone in use");
+    });
+    assert_eq!(app.call.popup, Some(Popup::Input), "the microphone's menu");
 }

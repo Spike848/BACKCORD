@@ -79,6 +79,67 @@ pub struct Room {
     /// A Discord DM's close button on its row, by its label: Close DM, or
     /// Leave Group for a group.
     pub close: Option<&'static str>,
+    /// Unread Count Badge's count of its unread messages ("3", "3+",
+    /// "50+"); empty for none.
+    pub count: String,
+    /// Message Peek: a DM's latest message on one line, and when it came.
+    pub peek: Option<(String, String)>,
+}
+
+/// What the plugins add to the rows, as their settings say.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Extras {
+    /// Unread Count Badge, and whether it counts in muted servers.
+    pub counts: bool,
+    pub counts_muted: bool,
+    /// Message Peek.
+    pub peek: bool,
+}
+
+impl Extras {
+    pub fn of(prefs: &crate::layout::Prefs) -> Self {
+        Self {
+            counts: prefs.unread_count_badge.unwrap_or(false),
+            counts_muted: prefs.unread_count_muted.unwrap_or(false),
+            peek: prefs.message_peek.unwrap_or(false),
+        }
+    }
+}
+
+/// The most unread messages a channel's count says: more show as "50+".
+pub const COUNT_MOST: u32 = 50;
+
+/// Unread Count Badge's count as a row shows it: `more` when there may be
+/// more than counted.
+pub fn count_label(messages: u32, more: bool) -> String {
+    if messages > COUNT_MOST {
+        format!("{COUNT_MOST}+")
+    } else if more {
+        format!("{messages}+")
+    } else {
+        messages.to_string()
+    }
+}
+
+/// Message Peek's line for a DM's latest message, and its time: the clock's
+/// today, else the day; none for a message with nothing to say.
+fn peek(preview: &backcord_core::chat::RequestPreview) -> Option<(String, String)> {
+    if preview.text.is_empty() {
+        return None;
+    }
+    let line = if preview.own {
+        backcord_iced_kit::i18n::t(format!("You: {}", preview.text))
+    } else {
+        preview.text.clone()
+    };
+    let seconds = preview.at / 1000;
+    let today = backcord_core::clock::date(backcord_core::clock::now_ms() / 1000);
+    let time = if backcord_core::clock::date(seconds) == today {
+        backcord_core::clock::time(seconds)
+    } else {
+        backcord_core::clock::short_day(seconds)
+    };
+    Some((line, time))
 }
 
 impl Room {
@@ -378,6 +439,7 @@ pub fn sidebar(
     filter: &str,
     dark: bool,
     sets_status: Option<&str>,
+    extras: Extras,
 ) -> Vec<SideRow> {
     let direct = state.navigation == Navigation::DirectMessages;
     let query = filter.to_lowercase();
@@ -405,11 +467,21 @@ pub fn sidebar(
             *mentions += room.mentions;
         }
     }
+    // A muted server's channels count only when asked.
+    let server_muted = match &state.navigation {
+        Navigation::Server(id) => state
+            .servers
+            .iter()
+            .any(|server| server.id == *id && server.muted),
+        Navigation::DirectMessages | Navigation::Favorites => false,
+    };
     let made = Made {
         dark,
         spots: &spots,
         posts: &posts,
         sets_status,
+        extras,
+        server_muted,
     };
     let mut rows = Vec::new();
     if direct {
@@ -630,6 +702,9 @@ pub(super) struct Made<'a> {
     pub(super) spots: &'a HashMap<&'a str, (&'a str, &'a str, &'a str)>,
     pub(super) posts: &'a HashMap<&'a str, (u64, u64)>,
     pub(super) sets_status: Option<&'a str>,
+    pub(super) extras: Extras,
+    /// The conversations' server is muted.
+    pub(super) server_muted: bool,
 }
 
 /// A conversation's row, in no DM folder, as the lists show it.
@@ -639,7 +714,10 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
         spots,
         posts,
         sets_status,
+        extras,
+        server_muted,
     } = *made;
+    let counted = extras.counts && (extras.counts_muted || !server_muted) && !room.muted;
     let cosmetics = state.cosmetics;
     let selected = state.selected.as_ref() == Some(&room.id);
     let unread = room.unread > 0;
@@ -765,6 +843,16 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
                 backcord_iced_kit::i18n::tr("Leave Group")
             },
         ),
+        count: room
+            .unread_count
+            .filter(|_| counted && !room.direct)
+            .map(|(messages, more)| count_label(messages, more))
+            .unwrap_or_default(),
+        peek: room
+            .preview
+            .as_deref()
+            .filter(|_| extras.peek && room.direct && !room.request)
+            .and_then(peek),
     }
 }
 

@@ -196,3 +196,80 @@ fn nothing_in_a_spoiler_comes_apart() {
 fn an_escaped_backtick_opens_no_code() {
     assert_eq!(split("\\```not code```"), None);
 }
+
+/// `markdown`'s blocks with tables, as [`shown`] has them.
+fn tabled(markdown: &str) -> Vec<(Kind, bool, String)> {
+    split_with(markdown, true)
+        .unwrap_or_default()
+        .iter()
+        .map(|block| (block.kind, block.quoted, block.text(markdown).into_owned()))
+        .collect()
+}
+
+#[test]
+fn a_table_is_its_head_its_dashes_and_its_rows_when_tables_are_on() {
+    let markdown = "before\n| a | b |\n|:--|--:|\n| 1 | 2 |\n| 3 | 4 |\n\nafter";
+    assert_eq!(
+        tabled(markdown),
+        [
+            text("before"),
+            (
+                Kind::Table,
+                false,
+                "| a | b |\n|:--|--:|\n| 1 | 2 |\n| 3 | 4 |".into()
+            ),
+            text("\nafter"),
+        ]
+    );
+    assert_eq!(split(markdown), None, "off, it's text");
+    // Rows end at a line with no `|`.
+    assert_eq!(
+        tabled("a | b\n- | -\nc | d\nthe end"),
+        [
+            (Kind::Table, false, "a | b\n- | -\nc | d".into()),
+            text("the end")
+        ]
+    );
+    // Inside a quote, too.
+    assert_eq!(
+        tabled("> | a |\n> | - |\n> | 1 |"),
+        [quoted((Kind::Table, false, "| a |\n| - |\n| 1 |".into()))]
+    );
+}
+
+#[test]
+fn a_table_that_isnt_one_stays_text() {
+    for markdown in [
+        // Cells the dashes don't count.
+        "| a | b | c |\n|---|---|\n| 1 | 2 | 3 |",
+        // No row of dashes.
+        "| a | b |\n| 1 | 2 |",
+        "| a | b |\n|---|-x-|",
+        // A head alone.
+        "| a | b |",
+        "a | b\n\n--- | ---",
+    ] {
+        assert!(
+            !tabled(markdown)
+                .iter()
+                .any(|(kind, ..)| *kind == Kind::Table),
+            "{markdown:?}"
+        );
+    }
+}
+
+#[test]
+fn a_tables_cells_and_columns_are_read_as_github_reads_them() {
+    assert_eq!(table_cells("| a | b |"), ["a", "b"]);
+    assert_eq!(table_cells("a|b"), ["a", "b"]);
+    assert_eq!(table_cells("| a || b |"), ["a", "", "b"]);
+    assert_eq!(table_cells("| `x | y` | z |"), ["`x | y`", "z"]);
+    assert_eq!(table_cells(r"| a \| b | c |"), [r"a \| b", "c"]);
+    assert_eq!(table_cells("| ||hidden|| | c |"), ["||hidden||", "c"]);
+    assert_eq!(
+        table_aligns("|:---|:-:|--:|---|"),
+        Some(vec![Align::Left, Align::Center, Align::Right, Align::Left])
+    );
+    assert_eq!(table_aligns("| a | - |"), None);
+    assert_eq!(table_aligns("| : |"), None);
+}

@@ -30,8 +30,8 @@ mod top;
 pub(crate) mod voice;
 
 pub use rows::{
-    EventPrompt, Room, SideHeader, SideRow, awaits_prompt, channel_name, lead_rows, room_icon,
-    side_header, sidebar,
+    EventPrompt, Extras, Room, SideHeader, SideRow, awaits_prompt, channel_name, lead_rows,
+    room_icon, side_header, sidebar,
 };
 
 /// The sidebar: its header and rows, its viewport, what's dragged in it,

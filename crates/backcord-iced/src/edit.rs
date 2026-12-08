@@ -152,18 +152,23 @@ pub fn inline_edit<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         tint,
         Some(Message::Write(Event::EditEmoji)),
     );
-    let line = row![
-        field,
-        container(crate::format::button(
-            ctx,
-            crate::format::Target::Writing(Writing::Edit)
-        ))
-        .padding(Padding::ZERO.bottom(BUTTON_INSET)),
-        container(emoji).padding(Padding::ZERO.bottom(BUTTON_INSET))
-    ]
-    .spacing(6)
-    .align_y(Alignment::End)
-    .padding(Padding::ZERO.left(10).right(12));
+    let mut line = row![field];
+    // Add Attachments: files go with the edit too.
+    if let Some(attach) = crate::composing::edit_attach_button(ctx) {
+        line = line.push(container(attach).padding(Padding::ZERO.bottom(BUTTON_INSET)));
+    }
+    let line = line
+        .push(
+            container(crate::format::button(
+                ctx,
+                crate::format::Target::Writing(Writing::Edit),
+            ))
+            .padding(Padding::ZERO.bottom(BUTTON_INSET)),
+        )
+        .push(container(emoji).padding(Padding::ZERO.bottom(BUTTON_INSET)))
+        .spacing(6)
+        .align_y(Alignment::End)
+        .padding(Padding::ZERO.left(10).right(12));
     let (ground, edge) = (theme.composer, theme.outline_field);
     let frame = container(line)
         .width(Length::Fill)
@@ -203,7 +208,7 @@ fn edit_files<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let theme = ctx.look.theme;
     let edit = ctx.state.edit()?;
     let message = ctx.state.message(&edit.item)?;
-    if message.own_files == 0 {
+    if message.own_files == 0 && edit.added.is_empty() {
         return None;
     }
     let chips = message
@@ -253,6 +258,8 @@ fn edit_files<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             .style(move |_| crate::style::outlined(theme.composer, theme.outline_field, 6.0))
             .into()
         });
+    // Then those added to it (Add Attachments).
+    let chips = chips.chain(crate::composing::added_chips(ctx));
     Some(
         iced::widget::Row::with_children(chips)
             .spacing(6)

@@ -89,6 +89,7 @@ fn notifications_name_the_place_and_open_it() {
             avatar: None,
             mention: false,
             english_body: false,
+            told: Default::default(),
         }));
         match effects.as_slice() {
             [Effect::Notify(alert)] => (alert.room.clone(), alert.title.clone()),
@@ -242,6 +243,11 @@ fn the_quick_switcher_finds_people_in_servers_in_common() {
         asks(&app.dispatch(Action::SearchSwitcher("#an".into()))),
         None,
         "channels"
+    );
+    assert_eq!(
+        asks(&app.dispatch(Action::SearchSwitcher(">mute".into()))),
+        None,
+        "the window's command palette"
     );
     assert_eq!(
         asks(&app.dispatch(Action::SearchSwitcher("@An".into()))).as_deref(),

@@ -633,6 +633,10 @@ async fn with_token(token: String, progress: impl Fn(Progress)) {
         Ok(()) => Progress::Linked,
         Err(error) => match error.downcast_ref::<Refused>() {
             Some(Refused(status)) if status.as_u16() == 401 => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "Discord refused the pasted token"
+                );
                 Progress::Failed("Discord didn't accept that token.".into())
             }
             _ => {

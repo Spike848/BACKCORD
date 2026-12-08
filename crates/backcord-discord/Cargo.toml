@@ -36,6 +36,8 @@ http-body = "1"
 # The gateway's zstd-stream compression, as Discord's desktop client asks.
 zstd-safe = { version = "7", default-features = false, features = ["std"] }
 futures-util.workspace = true
+# Keyword Notify's regular expressions.
+regex = "1"
 # The time zone the web client names in X-Discord-Timezone; chrono
 # already builds it.
 iana-time-zone = "0.1.65"

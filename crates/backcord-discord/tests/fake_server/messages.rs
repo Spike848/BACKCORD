@@ -525,6 +525,36 @@ async fn sends_edits_and_deletes_messages() {
             .await
             .is_err()
     );
+    // Add Attachments: an edit adds files after those it keeps, uploaded as
+    // a new message's are and named by their place among the uploads.
+    let added = discord
+        .edit_adding(
+            &general,
+            &files.id,
+            "with more",
+            &kept.attachment_ids,
+            vec![backcord_discord::api::NewFile {
+                name: "c.txt".into(),
+                data: b"c".to_vec(),
+                description: Some("The letter c".into()),
+            }],
+        )
+        .await
+        .unwrap();
+    let names: Vec<&str> = added
+        .attachments
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(names, ["b.txt", "c.txt"]);
+    assert_eq!(added.attachment_ids[0], kept.attachment_ids[0]);
+    assert_eq!(
+        added.attachments[1].description.as_deref(),
+        Some("The letter c")
+    );
+    assert_eq!(added.content, "with more");
+    let uploads = self::control(server, "GET", "/_control/edit-uploads", "");
+    assert_eq!(uploads, format!("[\"{} c.txt\"]", files.id));
     discord.delete(&general, &sent.id).await.unwrap();
     live_where(&mut live, |event| match event {
         Live::Deleted { id, .. } if id == sent.id => Some(()),

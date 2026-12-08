@@ -15,7 +15,24 @@ use crate::{
 /// The navigation's width beside the conversation: the rail and the
 /// sidebar, as wide as its edge was dragged.
 pub fn navigation(layout: &crate::layout::Layout) -> f32 {
+    if hides_channels(layout) {
+        return 0.0;
+    }
     crate::rail::shown(layout) + crate::sidebar::width(layout)
+}
+
+/// Collapsible UI: Focus View hides the channel list too.
+pub fn hides_channels(layout: &crate::layout::Layout) -> bool {
+    layout.focus_view
+        && layout.prefs.collapsible_ui.unwrap_or(false)
+        && layout.prefs.collapse_channels.unwrap_or(true)
+}
+
+/// Collapsible UI: Focus View hides the account card, the channels staying.
+pub fn hides_card(layout: &crate::layout::Layout) -> bool {
+    layout.focus_view
+        && layout.prefs.collapsible_ui.unwrap_or(false)
+        && layout.prefs.collapse_card.unwrap_or(false)
 }
 
 /// The conversation column: the header, the timeline and the composer,

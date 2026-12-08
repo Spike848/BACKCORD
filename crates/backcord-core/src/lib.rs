@@ -106,6 +106,7 @@ pub mod playback;
 pub mod plugins;
 pub mod push_to_talk;
 pub mod quests;
+pub mod quick_tools;
 #[cfg(feature = "discord")]
 pub mod recorder;
 pub mod relationship_alerts;
@@ -129,6 +130,7 @@ pub mod stream_media;
 #[cfg(feature = "discord")]
 pub mod stream_worker;
 pub mod studio;
+pub mod text_replace;
 pub mod theme;
 pub mod trace_route;
 pub mod udp_health;

@@ -4,6 +4,8 @@
 //! someone's card, a right click their menu (`person_menu.rs`).
 
 use crate::widgets::scroll_view;
+use std::collections::HashMap;
+
 use backcord_core::{
     application::{Action, AppState},
     chat::{ActivityKind, ChatMember, Presence},
@@ -58,6 +60,29 @@ pub struct Roster {
     pub hidden: bool,
     /// The width the list had as its edge was pressed, while it's dragged.
     pub drag: Option<f32>,
+    /// User Voice Show: where each person in a voice channel this account
+    /// sees is, by their id (the channel's room id, its name and its
+    /// server's); made again with the lists, empty while it's off.
+    pub voices: HashMap<String, (String, String, String)>,
+}
+
+/// User Voice Show's [`Roster::voices`]: none while it's off.
+pub fn voices(
+    state: &AppState,
+    prefs: &crate::layout::Prefs,
+) -> HashMap<String, (String, String, String)> {
+    if !prefs.user_voice_show.unwrap_or(false) {
+        return HashMap::new();
+    }
+    crate::people::voice_spots(state)
+        .into_iter()
+        .map(|(person, (room, channel, server))| {
+            (
+                person.to_owned(),
+                (room.to_owned(), channel.to_owned(), server.to_owned()),
+            )
+        })
+        .collect()
 }
 
 /// The member list beside the conversation, while it shows.
@@ -112,6 +137,7 @@ impl Roster {
             scroll: crate::sync::Scroll::new(height),
             hidden: false,
             drag: None,
+            voices: HashMap::new(),
         }
     }
 }
@@ -770,7 +796,12 @@ impl<'a> View<'a> {
                     .filter(|presence| *presence != Presence::Offline)
                     .map(|presence| (presence, rgb(theme.sidebar), Point::new(20.0, 20.0))),
             );
-        let color = faded(look.color.map_or(theme.secondary, hex), opacity);
+        let color = faded(
+            crate::user_colors::of(&self.cx.layout.prefs, &look.id)
+                .or(look.color)
+                .map_or(theme.secondary, hex),
+            opacity,
+        );
         let name = self.cx.person_name(
             &look.name,
             NameInk::new(16.0, 500, color).style(look.style.as_ref()),
@@ -808,6 +839,13 @@ impl<'a> View<'a> {
         if look.owner {
             let crown = self.cx.look.icon(Icon::Crown, 14, CROWN);
             name_line = name_line.push(Pic::square(crown, 14.0).opacity(opacity));
+        } else if let Some(staff) = look.staff {
+            name_line = name_line.push(crate::name_tags::staff_mark(
+                self.cx.look,
+                staff,
+                14.0,
+                opacity,
+            ));
         }
         if let Some(boosting) = &look.boosting
             && self.cx.layout.prefs.boost_gems.unwrap_or(true)
@@ -824,6 +862,14 @@ impl<'a> View<'a> {
         }
         if look.timed_out {
             name_line = name_line.push(self.cx.look.glyph(Icon::Clock, 14, theme.danger));
+        }
+        // User Voice Show: a speaker for someone in voice, which goes there.
+        if let Some((room, channel, server)) = self.s.voices.get(&look.id) {
+            name_line = name_line.push(self.cx.voice_spot(
+                (room.as_str(), channel.as_str(), server.as_str()),
+                13.0,
+                true,
+            ));
         }
         let mut person = Person::new(face, name_line);
         if !look.status.is_empty() {

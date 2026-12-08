@@ -111,6 +111,19 @@ impl App {
         self.settle()
     }
 
+    /// A settings event from outside Settings, as the command palette's:
+    /// the open Settings take it, else a scratch one, so a preference or
+    /// the theme changes with Settings closed.
+    pub fn settings_apply(&mut self, event: Event) -> Task<Message> {
+        if self.win.settings.is_open() {
+            return self.settings_event(event);
+        }
+        let mut scratch = Settings::default();
+        let mut cx = cx!(self);
+        let task = scratch.update(event, &mut cx);
+        Task::batch([task, self.settle()])
+    }
+
     pub fn settings_event(&mut self, event: Event) -> Task<Message> {
         // Open opens them where they're closed, as the update's notice and
         // a profile's Game Activity do.
@@ -321,6 +334,10 @@ impl App {
                 self.dirty = true;
             }
             Pref::Roster => self.show_roster(false),
+            Pref::Lists => {
+                self.lists_shown = None;
+                self.dirty = true;
+            }
             Pref::Keybinds => task = crate::keybinds::watch_keybinds(self),
             Pref::Theme => {
                 let shown = self

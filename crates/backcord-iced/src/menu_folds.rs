@@ -137,6 +137,9 @@ fn choice_fold(choice: MenuChoice, kind: &str) -> Fold {
         | C::Unignore
         | C::Block
         | C::Unblock
+        | C::AlwaysNotify
+        | C::SilencePings
+        | C::BypassDnd
         | C::ReportUser => Fold::Social,
         // Someone's voice menu in a call is about their voice.
         C::LocalMute

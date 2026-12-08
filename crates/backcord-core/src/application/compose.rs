@@ -107,7 +107,11 @@ impl Application {
             author: message.author.clone(),
             body,
             emoji,
-            ping: self.state.reply_ping,
+            // Reply Ping Control, in Extra Features: by whom it answers.
+            ping: crate::extras::reply_ping_for(
+                discord::sender_user(&message.sender),
+                self.state.reply_ping,
+            ),
         };
         self.state.compose.insert(id, reply);
         vec![]
@@ -137,6 +141,7 @@ impl Application {
             original: text.clone(),
             text,
             removed: Vec::new(),
+            added: Vec::new(),
         });
         vec![]
     }
@@ -160,7 +165,10 @@ impl Application {
         };
         if let Some(found) = edit.removed.iter().position(|taken| *taken == at) {
             edit.removed.remove(found);
-        } else if edit.removed.len() + 1 < own || !edit.text.trim().is_empty() {
+        } else if edit.removed.len() + 1 < own
+            || !edit.text.trim().is_empty()
+            || !edit.added.is_empty()
+        {
             edit.removed.push(at);
         }
         vec![]
@@ -194,11 +202,15 @@ impl Application {
         if self.state.sending.is_some() || !self.state.can_write_in(&edit.room) {
             return vec![];
         }
-        if edit.text.trim() == edit.original.trim() && edit.removed.is_empty() {
+        if edit.text.trim() == edit.original.trim()
+            && edit.removed.is_empty()
+            && edit.added.is_empty()
+        {
             self.state.edit = None;
             return vec![];
         }
         if edit.text.trim().is_empty()
+            && edit.added.is_empty()
             && !self
                 .state
                 .message(&edit.item)
@@ -223,6 +235,24 @@ impl Application {
                     !edit.removed.contains(&(at - 1))
                 });
                 message.own_files = own.saturating_sub(edit.removed.len());
+                // The files added go after its own, as Discord lists them.
+                let at = message.own_files;
+                let added = edit.added.iter().map(|file| chat::Attachment {
+                    name: file.name.clone(),
+                    size: Some(file.size),
+                    image: false,
+                    dimensions: None,
+                    preview: None,
+                    preview_failed: false,
+                    placement: chat::Placement::default(),
+                    spoiler: file.spoiler,
+                    video: false,
+                    gif: None,
+                    url: None,
+                    description: (!file.description.is_empty()).then(|| file.description.clone()),
+                });
+                message.attachments.splice(at..at, added);
+                message.own_files += edit.added.len();
             });
             self.state.edit = None;
             return vec![];
@@ -237,12 +267,74 @@ impl Application {
         self.state.sending = Some(edit.room.clone());
         self.state.notice = None;
         self.state.mention_query = None;
+        let added = edit.added.iter().map(outgoing_file).collect();
         vec![Effect::Backend(Command::Edit {
             room: edit.room,
             item: edit.item,
             body,
             removed: edit.removed,
+            added,
         })]
+    }
+
+    /// Add Attachments: files chosen while a Discord message of one's own is
+    /// edited go with the edit, after the files it keeps, as many as a
+    /// message carries and as large as the room takes; why any can't go
+    /// is the notice.
+    pub(super) fn add_edit_files(&mut self, paths: Vec<PathBuf>) -> Vec<Effect> {
+        let Some(edit) = &self.state.edit else {
+            return vec![];
+        };
+        let room = edit.room.clone();
+        if Network::of(&room) != Network::Discord || paths.is_empty() {
+            return vec![];
+        }
+        if self.disabled_in(&room).attachments {
+            self.state.notice = Some(Disabled::ATTACHMENTS.into());
+            return vec![];
+        }
+        let Some(limit) = self
+            .state
+            .rooms
+            .iter()
+            .find(|listed| listed.id == room)
+            .map(|listed| listed.upload_limit)
+        else {
+            return vec![];
+        };
+        let kept = self.state.message(&edit.item).map_or(0, |message| {
+            message.attachments.len().saturating_sub(edit.removed.len())
+        });
+        let Some(edit) = &mut self.state.edit else {
+            return vec![];
+        };
+        let mut problem = None;
+        for path in paths {
+            if kept + edit.added.len() >= chat::MAX_FILES {
+                problem = Some(format!(
+                    "A message carries up to {} files.",
+                    chat::MAX_FILES
+                ));
+                break;
+            }
+            match chat::Staged::read(path, limit) {
+                Ok(file) => edit.added.push(file),
+                Err(error) => problem = problem.or(Some(error)),
+            }
+        }
+        self.state.notice = problem;
+        vec![]
+    }
+
+    /// Takes a file added to the edit off again, by its place among those
+    /// added.
+    pub(super) fn remove_edit_added(&mut self, at: usize) -> Vec<Effect> {
+        if let Some(edit) = &mut self.state.edit
+            && at < edit.added.len()
+        {
+            edit.added.remove(at);
+        }
+        vec![]
     }
 
     /// What a message carries on the wire for text as typed in a room: links
@@ -250,6 +342,10 @@ impl Application {
     /// With Fake Nitro, an emoji this account may not use goes as a link to its
     /// picture.
     fn outgoing_body(&self, room: &str, text: &str) -> String {
+        // Text Replace, in Extra Features: the text as its rules change it,
+        // before anything else reads it.
+        let replaced = crate::text_replace::apply(text);
+        let text = &*replaced;
         // Invisible Characters, in Security: before anything else reads it.
         let text = if crate::security::strip_invisible() {
             crate::security::without_invisible(text)
@@ -260,6 +356,13 @@ impl Application {
         // OpSec Autocorrect, in Security: written the same tidy way.
         let text = if crate::security::opsec() {
             crate::opsec::corrected(text)
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
+        let text = &*text;
+        // Embedded URLs, in Plugins: posts' links to the sites that embed them.
+        let text = if crate::extras::embedded_urls() {
+            crate::links::embeddable(text)
         } else {
             std::borrow::Cow::Borrowed(text)
         };
@@ -474,7 +577,10 @@ impl Application {
             .strip_prefix("@silent")
             .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
             .filter(|_| Network::of(&id) == Network::Discord);
-        let silent = silent_text.is_some();
+        // Silent Message Toggle, in Extra Features: lit, what's sent notifies
+        // nobody, as `@silent` does.
+        let silent = silent_text.is_some()
+            || (self.state.silent_send && Network::of(&id) == Network::Discord);
         let text = silent_text.map_or(draft.as_str(), str::trim_start);
         // Discord's built-in commands written out: the message one makes,
         // or a nickname changed.
@@ -582,13 +688,7 @@ impl Application {
             .get(&id)
             .into_iter()
             .flatten()
-            .map(|file| chat::OutgoingFile {
-                path: file.path.clone(),
-                spoiler: file.spoiler,
-                name: file.renamed().map(str::to_owned),
-                description: (!file.description.is_empty()).then(|| file.description.clone()),
-                voice: None,
-            })
+            .map(outgoing_file)
             .collect();
         self.sent_files = files.iter().map(|file| file.path.clone()).collect();
         // A message goes after the newest, which show again for it.
@@ -763,6 +863,17 @@ impl Application {
     /// Leave reply mode.
     pub(super) fn finish_compose(&mut self, room: &str) {
         self.state.compose.remove(room);
+    }
+}
+
+/// A file waiting to go, as the network is handed it.
+fn outgoing_file(file: &chat::Staged) -> chat::OutgoingFile {
+    chat::OutgoingFile {
+        path: file.path.clone(),
+        spoiler: file.spoiler,
+        name: file.renamed().map(str::to_owned),
+        description: (!file.description.is_empty()).then(|| file.description.clone()),
+        voice: None,
     }
 }
 

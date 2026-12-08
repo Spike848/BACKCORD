@@ -866,6 +866,7 @@ impl Application {
         }
         effects.extend(requested);
         effects.extend(games);
+        effects.extend(self.follow_game());
         effects.extend(watched);
         self.refresh_browse();
         effects.extend(self.follow_server_settings());

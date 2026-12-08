@@ -59,6 +59,22 @@ it) and says "This voice channel is full." instead. While a Discord join
 waits for its server, another channel may be chosen: the switch leaves the
 join under way and asks for the new one.
 
+Waiting for a spot (Vencord's WaitForSlot): the notice a full channel raises
+offers "Wait for a spot" (`AppState::full_voice` remembers which channel,
+until the notice is dismissed), which joins as soon as there is room, and a
+full channel's menu offers "Notify me when a spot frees up" or "Join as soon
+as there is room" (`Action::WaitForSpot`, one channel at a time, on this
+device only). While waiting, a line over the conversation says which
+channel, with Stop waiting; the menu says "Stop waiting for a spot". Nothing
+is asked of Discord: the voice states it sends anyway (`VOICE_STATE_UPDATE`)
+change who the channel lists, and after each list change
+(`Application::watch_spot`) a channel with room again raises a notification,
+"A spot opened up" with the channel's name (`OwnNotice::Spot`), which plays
+the message sound even while the channel is in front, and, if asked, joins
+it as a click would, asking first when this account is in another call.
+Waiting stops then, or when the channel goes or this account joins it some
+other way; a join waits while another join or leave is under way.
+
 A join that fails says why in the dock. Discord's gateway errors are
 sentences of their own ("Discord disconnected while joining voice."); a
 voice server that fails says the step: "Couldn't connect to Discord voice:
@@ -981,6 +997,18 @@ which is in a server it shares with them, it leaves its call and joins
 theirs (`follow_into_voice`, after each list and voice change). It acts
 once per channel they go to, so leaving theirs by hand stays left until
 they move; going offline or leaving voice does nothing.
+
+## Idle calls and the AFK channel
+
+Discord's own client leaves a DM call by itself after a while alone in it,
+and moves an idle member into the server's AFK channel (the server's
+`afk_channel_id` after its `afk_timeout`, which docs.discord.food
+describes as where idle members are moved, without saying who moves them).
+Both are its client's own timers: Vencord's DisableCallIdle turns them off
+by patching that client. BACKCORD has neither: it never leaves a call or
+changes channel for being idle or alone, so a call lasts until this
+account leaves, is disconnected or the call ends. Being away only marks the
+session AFK in its presence (`settings::Away`), which moves nothing.
 
 ## Push to talk
 

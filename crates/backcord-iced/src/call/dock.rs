@@ -28,6 +28,83 @@ use backcord_iced_kit::widgets::flames::{self, Flame, Tone};
 const TILE: f32 = 32.0;
 pub(crate) const LEAD: f32 = TILE + 8.0;
 
+/// Call Timer is on: the call's length in the dock and each person's time
+/// in a voice channel (on unless turned off).
+pub fn call_timer(prefs: &crate::layout::Prefs) -> bool {
+    prefs.call_timer.unwrap_or(true)
+}
+
+/// Call Timer's people: since when each person in a voice channel or DM
+/// call has been seen there, by room and then user, taken in only as the
+/// room lists change. Someone already there as BACKCORD starts, or as
+/// Call Timer is turned on, counts from then.
+#[derive(Default)]
+pub struct Seen {
+    at: std::collections::HashMap<String, std::collections::HashMap<String, Instant>>,
+    /// The room lists' count of changes it was taken from.
+    changes: Option<u64>,
+}
+
+impl Seen {
+    /// Takes in who is where now, at `now`: newcomers from now, those
+    /// gone forgotten. Nothing is done while the lists are as they were.
+    pub fn take(
+        &mut self,
+        rooms: &[std::sync::Arc<backcord_core::chat::ChatRoom>],
+        changes: u64,
+        now: Instant,
+    ) {
+        if self.changes == Some(changes) {
+            return;
+        }
+        self.changes = Some(changes);
+        let busy = || rooms.iter().filter(|room| !room.people.is_empty());
+        let here: std::collections::HashSet<&str> = busy().map(|room| room.id.as_str()).collect();
+        self.at.retain(|id, _| here.contains(id.as_str()));
+        for room in busy() {
+            let users = match self.at.get_mut(room.id.as_str()) {
+                Some(users) => users,
+                None => self.at.entry(room.id.clone()).or_default(),
+            };
+            users.retain(|user, _| room.people.iter().any(|person| person.id == *user));
+            for person in &room.people {
+                if !users.contains_key(person.id.as_str()) {
+                    users.insert(person.id.clone(), now);
+                }
+            }
+        }
+    }
+
+    /// Since when `user` has been seen in `room`.
+    pub fn since(&self, room: &str, user: &str) -> Option<Instant> {
+        self.at.get(room)?.get(user).copied()
+    }
+
+    /// Forgets everyone, as Call Timer goes off.
+    pub fn clear(&mut self) {
+        *self = Seen::default();
+    }
+}
+
+/// While Call Timer is on, takes in who is in each voice channel.
+pub fn time_people(app: &mut App) {
+    if !call_timer(&app.layout.prefs) {
+        if app.call.seen.changes.is_some() {
+            app.call.seen.clear();
+        }
+        return;
+    }
+    let state = app.client.state();
+    app.call
+        .seen
+        .take(&state.rooms, state.list_changes, Instant::now());
+}
+
+/// How long since `since`, as a clock, read each second as it's drawn.
+pub fn clock<'a>(since: Instant) -> crate::widgets::LiveText<'a> {
+    crate::widgets::live_text(Duration::from_secs(1), move || elapsed(since.elapsed()))
+}
+
 /// The call's clock starts as it connects and stops as it ends, by
 /// its room.
 pub fn time_call(app: &mut App) {
@@ -46,7 +123,7 @@ pub fn time_call(app: &mut App) {
 }
 
 /// `0:42`, `12:05`, or `1:02:03`.
-fn elapsed(time: Duration) -> String {
+pub(crate) fn elapsed(time: Duration) -> String {
     let seconds = time.as_secs();
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if hours > 0 {
@@ -132,6 +209,13 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     ]
     .spacing(8)
     .align_y(Alignment::Center);
+    // Call Timer: the call's length beside its status, each second.
+    if active
+        && call_timer(&ctx.layout.prefs)
+        && let Some((_, since)) = &ctx.call.since
+    {
+        top = top.push(clock(*since).size(14).color(theme.secondary));
+    }
     let mut ends = row![].spacing(4).align_y(Alignment::Center);
     let discord = voice.room.as_deref().is_some_and(|room| {
         backcord_core::network::Network::of(room) == backcord_core::network::Network::Discord
@@ -180,6 +264,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     });
     if active && let Some(sharing) = &voice.sharing {
         dock = dock.push(sharing_line(ctx, voice, sharing));
+    }
+    // VC Panel Settings: the volumes and devices, under the call's line.
+    if active && ctx.layout.prefs.vc_panel_settings.unwrap_or(false) {
+        dock = dock.push(panel_settings(ctx));
     }
     let can_share = crate::call::stage::can_share(ctx);
     let sharing = voice.sharing.is_some();
@@ -516,6 +604,65 @@ fn sharing_line<'a>(
     ]
     .align_y(Alignment::Center)
     .into()
+}
+
+/// VC Panel Settings: for the microphone and then the speakers, the device
+/// in use, which opens its device menu as the account card's arrow does,
+/// and the volume's slider, as that menu has it.
+fn panel_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let voice = &ctx.state.voice;
+    let side = |input: bool| -> Element<'a, Message> {
+        let (devices, chosen, icon, popup, label) = if input {
+            (
+                &voice.microphones,
+                voice.microphone.as_deref(),
+                Icon::Mic,
+                Popup::Input,
+                backcord_iced_kit::i18n::tr("Input options"),
+            )
+        } else {
+            (
+                &voice.speakers,
+                voice.speaker.as_deref(),
+                Icon::Headphones,
+                Popup::Output,
+                backcord_iced_kit::i18n::tr("Output options"),
+            )
+        };
+        let (rows, current) = super::popups::device_rows(devices, chosen);
+        let name = current
+            .and_then(|current| rows.into_iter().nth(current))
+            .unwrap_or_else(|| backcord_iced_kit::i18n::tr("System default").to_owned());
+        let (rest, lit) = (theme.secondary, theme.text);
+        let device = button(
+            row![
+                ctx.look.glyph(icon, 16, rest),
+                crate::elide::elide(name).size(12).color(rest),
+                ctx.look.glyph(Icon::ChevronDown, 14, rest),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([2, 4])
+        .width(Length::Fill)
+        .on_press(Message::Call(Event::Open(popup)))
+        .style(move |_, status| iced::widget::button::Style {
+            text_color: if lights(status) { lit } else { rest },
+            border: crate::style::round(4),
+            ..Default::default()
+        });
+        let device = tooltip(
+            ctx.spot(device),
+            controls::tip(theme, label),
+            tooltip::Position::Top,
+        )
+        .gap(6);
+        column![device, super::popups::device::volume_slider(ctx, input)]
+            .spacing(2)
+            .into()
+    };
+    column![side(true), side(false)].spacing(8).into()
 }
 
 /// One of the dock's 32 px icon buttons: `ink` at rest, the text's under

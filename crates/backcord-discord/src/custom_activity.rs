@@ -57,7 +57,7 @@ pub struct CustomActivity {
 
 /// The application pictures and buttons go under when none is written:
 /// Discord's own Watch Together.
-const PICTURES_APP: &str = "880218394199220334";
+pub(crate) const PICTURES_APP: &str = "880218394199220334";
 
 /// `address` as the picture itself: an Imgur page's link, of one picture,
 /// as its file's; any other as it is.

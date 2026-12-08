@@ -1422,3 +1422,104 @@ fn a_servers_call_asks_each_new_persons_profile_once_for_their_tiles_colours() {
     ));
     assert!(asked(&effects).is_empty());
 }
+
+#[test]
+fn a_full_voice_channel_is_waited_on_and_told_of_or_joined_when_a_spot_frees_up() {
+    let mut app = connected();
+    app.state.discord_online = true;
+    let id = "discord:10:11";
+    let mut room = preview_room(id, "Lounge", false, 3);
+    room.network = Network::Discord;
+    room.voice = true;
+    room.voice_limit = 1;
+    room.people = vec![chat::VoicePerson {
+        id: "2".into(),
+        ..Default::default()
+    }];
+    app.state.rooms.push(Arc::new(room));
+    Arc::make_mut(&mut app.state.servers[0])
+        .channels
+        .push(id.into());
+    let set_people = |app: &mut Application, people: usize| {
+        let room = app.state.rooms.iter_mut().find(|room| room.id == id);
+        let room = Arc::make_mut(room.unwrap());
+        room.people = (0..people)
+            .map(|at| chat::VoicePerson {
+                id: at.to_string(),
+                ..Default::default()
+            })
+            .collect();
+    };
+    let choices = |app: &Application| app.state.menu_choices(id);
+    // Joining it is refused, and the notice remembers which one, to offer
+    // waiting.
+    assert!(app.dispatch(Action::RequestJoinVoice(id.into())).is_empty());
+    assert_eq!(app.state.notice.as_deref(), Some(FULL_VOICE_NOTICE));
+    assert_eq!(app.state.full_voice.as_deref(), Some(id));
+    assert!(choices(&app).contains(&MenuChoice::NotifyWhenFree));
+    assert!(choices(&app).contains(&MenuChoice::JoinWhenFree));
+    app.dispatch(Action::WaitForSpot(Some(SpotWait {
+        room: id.into(),
+        join: false,
+    })));
+    assert_eq!(app.state.notice, None, "waiting takes the notice's place");
+    assert_eq!(app.state.full_voice, None);
+    assert!(choices(&app).contains(&MenuChoice::StopWaitingForSpot));
+    assert!(!choices(&app).contains(&MenuChoice::NotifyWhenFree));
+    assert!(app.watch_spot().is_empty(), "still full");
+    // A spot frees up: a notification, once.
+    set_people(&mut app, 0);
+    let effects = app.watch_spot();
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Notify(alert)] if alert.room == id
+            && alert.notice == Some(chat::OwnNotice::Spot)
+            && alert.body == "Lounge"
+    ));
+    assert_eq!(app.state.spot_wait, None);
+    assert!(app.watch_spot().is_empty(), "once");
+    // Not full, it offers no waiting.
+    assert!(!choices(&app).contains(&MenuChoice::NotifyWhenFree));
+    assert!(
+        app.dispatch(Action::WaitForSpot(Some(SpotWait {
+            room: id.into(),
+            join: true,
+        })))
+        .is_empty()
+    );
+    assert_eq!(app.state.spot_wait, None, "nothing to wait for");
+    // Join as soon as there is room joins then.
+    set_people(&mut app, 1);
+    app.dispatch(Action::WaitForSpot(Some(SpotWait {
+        room: id.into(),
+        join: true,
+    })));
+    set_people(&mut app, 0);
+    let effects = app.watch_spot();
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Notify(_)))
+    );
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Voice(voice::Command::Join(room))) if room == id
+    )));
+    // Stopping waiting, or the channel going, forgets it.
+    set_people(&mut app, 1);
+    app.state.voice = Default::default();
+    app.dispatch(Action::WaitForSpot(Some(SpotWait {
+        room: id.into(),
+        join: false,
+    })));
+    assert!(app.state.spot_wait.is_some());
+    app.dispatch(Action::WaitForSpot(None));
+    assert_eq!(app.state.spot_wait, None);
+    app.dispatch(Action::WaitForSpot(Some(SpotWait {
+        room: id.into(),
+        join: false,
+    })));
+    app.state.rooms.retain(|room| room.id != id);
+    assert!(app.watch_spot().is_empty());
+    assert_eq!(app.state.spot_wait, None);
+}

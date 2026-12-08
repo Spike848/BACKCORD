@@ -519,8 +519,9 @@ impl Application {
             return vec![];
         };
         *switcher = query;
-        // A link pasted goes where it names, not to a search for people.
-        if self.state.switcher_link().is_some() {
+        // A link pasted goes where it names, not to a search for people;
+        // a search starting with `>` is the window's command palette.
+        if switcher.trim_start().starts_with('>') || self.state.switcher_link().is_some() {
             return vec![];
         }
         let (only, name) = self.state.switcher_search();

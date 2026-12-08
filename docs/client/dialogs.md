@@ -33,7 +33,36 @@ scrolls them when the window is shorter than they are.
   channel icon, where it is and its mentions; a Discord link pasted shows
   first the row `switcher_link` makes of it, with the link icon; Up, Down
   and Tab move to the place Enter goes to, keeping a section's heading in
-  view with its first place.
+  view with its first place. With Voice Channel Search on (Plugins, off
+  unless turned on), a search starting with `!` is the window's own
+  (`switcher::voice_places`): each voice channel of the servers whose
+  name, server or someone in it holds what follows (each one for nothing),
+  those with people first, the busiest first, else in the channel list's
+  order, each saying how many are in it and the first three names, with
+  Join, which closes the switcher and joins it there and then (none where
+  this account may not join or is in that call).
+- The command palette (`palette.rs`), as VS Code's and Raycast's: the
+  quick switcher with a search starting with `>`, which Ctrl+Shift+K
+  opens (pressed again, it closes), always there, in the same layer. It
+  lists what the app can do, each section headed before a search: the
+  app's own actions (`palette::ACTS`, a table: mute and deafen with
+  whether they're on, and out of a call how the next starts; in a call
+  disconnecting, the camera and Jump to Current Call; Stream Proof,
+  Friends, Direct Messages, the Inbox, New Message, Create or Join a
+  Server, Mark All as Read with its question, with a conversation open
+  the member list and its search, a custom status, Edit Profile, Add an
+  Account, Keyboard Combos, Restart BACKCORD), the four statuses with the
+  one set, every page of Settings in its column's order, every switch on
+  Plugins with whether it's on (gathered from the page itself,
+  `settings::plugin_switches`, so a card added there is listed too) and
+  the custom plugins, the themes with the one chosen, and the accounts
+  saved. A fuzzy search (`palette::fuzzy`: the letters in order, together
+  and at words' starts counting more; by the name, or less by its group
+  and name) puts the best first; Up, Down and Tab move, and Enter or a
+  click closes the palette and runs the command, a plugin's switch or a
+  theme as Settings would with Settings closed (`App::settings_apply`).
+  The commands are made once as it opens, and again when the accounts
+  saved come; the core asks Discord for no people for a `>` search.
 - New message, from the DM list's pencil: the people the core finds for
   what's typed, each with Message, and what the search came to.
 - Create a Poll, from the composer's + menu: the question with its count,

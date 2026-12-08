@@ -230,7 +230,8 @@ pub struct Conversation {
     pub activity: Option<String>,
     #[serde(skip)]
     pub activities: crate::activity::Activities,
-    /// A message request's latest message, as the requests list shows it.
+    /// A message request's latest message, as the requests list shows it;
+    /// with Message Peek on, any DM's, when it's known.
     #[serde(default)]
     pub preview: Option<Preview>,
 }
@@ -244,6 +245,9 @@ pub struct Preview {
     pub text: String,
     /// How many files it carries, said when it has no text.
     pub files: usize,
+    /// This account wrote it, which Message Peek says.
+    #[serde(default)]
+    pub own: bool,
 }
 
 /// A friend request, sent to this account or by it.
@@ -570,6 +574,10 @@ pub struct Snapshot {
     /// The game this account shows it plays now.
     #[serde(skip)]
     pub playing: Option<Arc<crate::own_activity::Playing>>,
+    /// Whether a game plays, as far as sharing shows it, even under the
+    /// Custom Activity; see `own_activity::start`.
+    #[serde(skip)]
+    pub game_running: bool,
     /// What the linked Spotify plays, paused or not, and whether a Spotify
     /// that shares what it plays is linked at all.
     #[serde(skip)]
@@ -847,10 +855,13 @@ pub enum Live {
     },
     Created(Message),
     /// A new message that should notify this account, by its notification settings,
-    /// in a server or, with none, a DM.
+    /// in a server or, with none, a DM; or that only says a keyword of
+    /// Keyword Notify, for its list. `verdict` says which, and why
+    /// ([`crate::notify_rules`]).
     Notify {
         guild: Option<String>,
         message: Message,
+        verdict: crate::notify_rules::Verdict,
     },
     Updated(Message),
     /// Someone reacted to this account's message, which notifies it by its
@@ -1621,8 +1632,15 @@ impl Discord {
             joiners: Mutex::default(),
         });
         let (found, detected) = watch::channel(None);
-        let activity =
-            crate::own_activity::start(api.clone(), watcher.clone(), shown, rpc.clone(), found);
+        let (gaming, game_running) = watch::channel(false);
+        let activity = crate::own_activity::start(
+            api.clone(),
+            watcher.clone(),
+            shown,
+            rpc.clone(),
+            found,
+            gaming,
+        );
         // Nothing is known of a linked Spotify until READY.
         let (spotify, accounts) = watch::channel(crate::spotify::Accounts::default());
         let player = crate::spotify::Music::default();
@@ -1633,7 +1651,12 @@ impl Discord {
             player.now.subscribe(),
             spotify.subscribe(),
         ));
-        let music = crate::spotify::start(api.clone(), accounts, player);
+        // Spotify's song, or Music Rich Presence's from Last.fm or
+        // ListenBrainz, as its settings say.
+        let music = crate::music_presence::start(
+            api.clone(),
+            crate::spotify::start(api.clone(), accounts, player),
+        );
         // The cache asks the session for what it keeps for the next
         // IDENTIFY as it saves.
         let (asks, asked) = mpsc::unbounded_channel();
@@ -1655,6 +1678,7 @@ impl Discord {
                 ),
                 presence,
                 activity,
+                game_running,
                 show_game,
                 music,
                 spotify,
@@ -2878,6 +2902,36 @@ impl Discord {
     ) -> Result<Message> {
         let value = self.api.edit(channel, id, content, keep).await?;
         message::parse(&value).ok_or_else(|| anyhow!("could not understand Discord's answer"))
+    }
+
+    /// Edits a message's text and adds `files` to it, after those of its
+    /// files named in `keep`, by id: each uploaded to Discord's storage as
+    /// a new message's are, then named in the edit's `attachments`. Uploads
+    /// the edit didn't take are thrown away.
+    pub async fn edit_adding(
+        &self,
+        channel: &str,
+        id: &str,
+        content: &str,
+        keep: &[String],
+        files: Vec<crate::api::NewFile>,
+    ) -> Result<Message> {
+        let (files, descriptions): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .map(|file| ((file.name, file.data), file.description))
+            .unzip();
+        let mut uploads = self.upload(channel, files, None).await?;
+        for (upload, description) in uploads.iter_mut().zip(descriptions) {
+            upload.description = description.filter(|text| !text.trim().is_empty());
+        }
+        let edited = self
+            .api
+            .edit_adding(channel, id, content, keep, &uploads)
+            .await;
+        if edited.is_err() {
+            self.discard(&uploads).await;
+        }
+        message::parse(&edited?).ok_or_else(|| anyhow!("could not understand Discord's answer"))
     }
 
     pub async fn delete(&self, channel: &str, id: &str) -> Result<()> {

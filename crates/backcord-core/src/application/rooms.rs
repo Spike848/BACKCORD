@@ -49,6 +49,11 @@ pub enum MenuChoice {
     CloseDm,
     /// Leave a Discord group DM, asking first.
     LeaveGroup,
+    /// Wait for a spot in a full Discord voice channel: be told when one
+    /// frees up, or join then; or stop waiting. See `calls.rs`.
+    NotifyWhenFree,
+    JoinWhenFree,
+    StopWaitingForSpot,
     /// A group DM's name and icon.
     EditGroup,
     /// Cancella tutto: delete every message this account sent in a Discord
@@ -72,6 +77,15 @@ pub enum MenuChoice {
     /// conversation from that day's first message. The window adds it to
     /// the menus [`AppState::may_jump_to_date`] allows.
     JumpToDate,
+    /// Jump to First Message: the conversation from its very first message,
+    /// after Jump to Date in the same menus.
+    JumpToFirst,
+    /// Mute All Servers: every Discord server muted and marked as read.
+    /// The window adds it to a server's menu while the plug-in is on.
+    MuteAllServers,
+    /// Server Info: a card of the server's facts, each copied by a click.
+    /// The window adds it to a server's menu while the plug-in is on.
+    ServerInfo,
     /// Send someone an invite to one of this account's Discord servers, in
     /// a submenu of them; see `places.rs`.
     InviteToServer,
@@ -113,6 +127,13 @@ pub enum MenuChoice {
     /// Follow them into voice, or stop, with its box ticked while it
     /// does; the window adds it while Extra Features turn Follow on.
     FollowVoice,
+    /// The notification plug-ins' boxes: Message Notifier's (every message
+    /// of theirs notifies), Silence Users' and Bypass Do Not Disturb's; the
+    /// window adds them to a Discord user's menu while each is on, and
+    /// Bypass to a Discord server's, channel's or DM's.
+    AlwaysNotify,
+    SilencePings,
+    BypassDnd,
     ViewIcon,
     /// A server's banner, large.
     ViewBanner,
@@ -244,6 +265,14 @@ pub enum MenuChoice {
     /// The window keeps both.
     CollapseAllCategories,
     CloseAllFolders,
+    /// Hide Servers: the server leaves the rail and the quick switcher
+    /// until Settings shows it again. Server Pinner: it stays at the top
+    /// of the rail, in the order pinned, or no more. Only the window keeps
+    /// them, and offers them in a server's menu.
+    HideServer,
+    ShowServer,
+    PinServer,
+    UnpinServer,
 }
 
 /// How long [`MenuChoice::Mute`] mutes for, as Discord's client offers.
@@ -407,6 +436,14 @@ impl AppState {
             choices.push(MenuChoice::JoinVoice);
             if self.join_sound_plays(room) {
                 choices.push(MenuChoice::JoinQuietly);
+            }
+        }
+        // A full one may be waited on.
+        if room.voice && !connected && !self.preview && self.voice_full(id) {
+            if self.spot_wait.as_ref().is_some_and(|wait| wait.room == id) {
+                choices.push(MenuChoice::StopWaitingForSpot);
+            } else {
+                choices.extend([MenuChoice::NotifyWhenFree, MenuChoice::JoinWhenFree]);
             }
         }
         if room.voice_chat() {
@@ -1454,6 +1491,7 @@ impl Application {
         effects.extend(self.unmute_myself());
         effects.extend(self.keep_voice_status());
         effects.extend(self.leave_group_calls());
+        effects.extend(self.watch_spot());
         effects
     }
 

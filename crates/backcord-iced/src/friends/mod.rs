@@ -100,6 +100,9 @@ pub enum Event {
     CloseAdd,
     /// Customize Friends List's menu, under its button.
     Customize,
+    /// Friends in Voice's menu, under its button: the friends in voice,
+    /// each joined by a click.
+    InVoice,
     /// A section folded, or unfolded, by its key.
     Fold(String),
     /// Create Friend Group, and Edit Group by its id; then the dialog's
@@ -253,6 +256,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::batch([app.sync(), crate::composer::refocus(app)]);
         }
         Event::Customize => return customize(app),
+        Event::InVoice => return in_voice_menu(app),
         Event::Fold(key) => {
             let collapsed = &mut app.layout.friends_list.collapsed;
             if !collapsed.remove(&key) {
@@ -394,9 +398,63 @@ fn customize(app: &mut App) -> Task<Message> {
     operation::focus(crate::app::NOBODY)
 }
 
+/// The key of Friends in Voice's rows: what follows is the voice channel
+/// to join.
+const JOIN_VOICE: &str = "join_voice:";
+
+/// Friends in Voice: the friends in a voice channel of a server this
+/// account is in, in the friends list's order, each with their avatar and
+/// the channel and server; a click joins them, greyed where this account
+/// may not join or is in that call already.
+pub fn in_voice(app: &App) -> Vec<crate::menus::MenuRow> {
+    use crate::menus::{MenuAct, MenuRow};
+    let state = app.client.state();
+    let spots = voice_spots(state);
+    let voice = &state.voice;
+    state
+        .friends
+        .iter()
+        .filter_map(|friend| {
+            let (room, channel, server) = spots.get(friend.id.as_str())?;
+            let here = voice.active() && voice.room.as_deref() == Some(*room);
+            Some(MenuRow {
+                subtitle: Some(format!("{channel} — {server}").into()),
+                picture: friend.avatar.clone(),
+                disabled: here || !state.can_join_voice(room),
+                ..MenuRow::plain(MenuAct::FriendsList, friend.name.clone())
+                    .key(format!("{JOIN_VOICE}{room}"))
+            })
+        })
+        .collect()
+}
+
+/// Opens Friends in Voice's menu where its button was pressed.
+fn in_voice_menu(app: &mut App) -> Task<Message> {
+    use crate::menus::{Menu, MenuAct, MenuRow};
+    let mut rows = in_voice(app);
+    if rows.is_empty() {
+        rows.push(MenuRow {
+            disabled: true,
+            ..MenuRow::plain(
+                MenuAct::FriendsList,
+                backcord_iced_kit::i18n::tr("No friends in voice right now"),
+            )
+        });
+    }
+    let at = app.pressed.get();
+    app.win.menu = Some(Menu::new(at, rows));
+    operation::focus(crate::app::NOBODY)
+}
+
 /// A row of Customize Friends List's menu chosen: an order, Group Friends
-/// in Voice (`ticked` its box's new state) or Create Friend Group.
+/// in Voice (`ticked` its box's new state) or Create Friend Group; or one
+/// of Friends in Voice's, which joins that friend's voice channel.
 pub fn choose(app: &mut App, key: &str, ticked: Option<bool>) -> Task<Message> {
+    if let Some(room) = key.strip_prefix(JOIN_VOICE) {
+        app.client
+            .dispatch(Action::RequestJoinVoice(room.to_owned()));
+        return app.sync();
+    }
     let list = &mut app.layout.friends_list;
     match key {
         "group_voice" => list.group_voice = ticked.unwrap_or(!list.group_voice),
@@ -553,6 +611,31 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
                 .height(32.0),
             )
         };
+        // Friends in Voice: how many friends are in voice, whose menu lists
+        // them to join.
+        if ctx.layout.prefs.friends_in_voice.unwrap_or(false) {
+            let spots = voice_spots(ctx.state);
+            let count = ctx
+                .state
+                .friends
+                .iter()
+                .filter(|friend| spots.contains_key(friend.id.as_str()))
+                .count();
+            head = head.push(
+                container(
+                    action(
+                        theme,
+                        backcord_iced_kit::i18n::t(format!("In Voice ({count})")),
+                        Kind::Plain,
+                        Some(Message::Friends(Event::InVoice)),
+                    )
+                    .icon(ctx.look.icon(Icon::Volume, 16, rgb(theme.live)))
+                    .small()
+                    .height(32.0),
+                )
+                .padding(Padding::ZERO.left(8)),
+            );
+        }
         head = head.push(Space::new().width(Length::Fill));
         // Discord's header ends with the button for a new group DM, which
         // opens the same chooser as a new message.

@@ -306,6 +306,7 @@ fn ghost_ping(
         avatar: Some(discord.avatar(entry.guild.as_deref(), &entry.author_id)),
         mention: true,
         english_body: true,
+        told: Default::default(),
     }));
 }
 

@@ -51,6 +51,12 @@ permission, Push to Talk (Priority) talks as push to talk does.
 In the window, Ctrl+Shift+Alt+V shows the call this account is in, as
 Discord's Jump to Current Call, and Alt+R records a voice message, as
 Discord's Record Voice Message ([writing](client/writing.md#voice-messages)).
+Ctrl+Shift+K opens the command palette, or closes it: the quick switcher
+(Ctrl+K) at `>`, which lists the app's actions, Settings' pages, the
+plugins' switches, the statuses, the themes and the accounts, and runs
+the one chosen ([dialogs](client/dialogs.md)). It isn't VS Code's
+Ctrl+Shift+P, which pins the channel tab in front. Keyboard Combos lists
+it.
 
 Settings → Voice & video records the push-to-talk keybind, as Discord's page
 does: it's watched beside the page's (see

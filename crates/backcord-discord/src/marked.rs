@@ -60,6 +60,10 @@ pub struct ChannelMarks {
     /// joined it. A forum post it never opened shows as new, rather than
     /// unread.
     pub opened: bool,
+    /// Its unread messages, as Unread Count Badge counted them while it's
+    /// unread; none otherwise.
+    #[serde(default)]
+    pub count: crate::unread::Count,
 }
 
 /// A channel or thread of a [`MarkedServer`], with its marks.

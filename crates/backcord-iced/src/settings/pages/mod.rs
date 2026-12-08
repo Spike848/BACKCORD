@@ -24,11 +24,23 @@ mod devices;
 mod discord;
 pub use discord::blocked_pictures;
 mod extras;
+#[cfg(test)]
+pub use extras::PluginGroup;
+pub(super) use extras::list_plugins;
+pub use extras::music_presence;
 pub use extras::{
-    AUTO_STATUS_FIELD, Extra, apply_av, apply_local_decoration, auto_bump, auto_delete,
-    auto_voice_status, custom_activity, emulate_platform, fake_nitro, relationship_notifier,
-    timed_messages,
+    AUTO_STATUS_FIELD, Extra, PluginSwitch, apply_av, apply_local_decoration, auto_bump,
+    auto_delete, auto_voice_status, custom_activity, emulate_platform, fake_nitro,
+    relationship_notifier, timed_messages,
 };
+mod composing;
+#[cfg(test)]
+pub use composing::Setting as ComposingSetting;
+pub use composing::{Drafts as ComposingDrafts, apply as apply_composing, scheduled_list};
+mod quick_tools;
+#[cfg(test)]
+pub use quick_tools::Setting as QuickSetting;
+pub use quick_tools::apply as apply_quick_tools;
 mod clip_editor;
 pub use clip_editor::{ClipEditor, EditorEvent};
 mod clips;
@@ -37,6 +49,7 @@ pub use clips::ClipsEvent;
 pub(super) use clips::list as clips_list;
 pub use data_privacy::DataEvent;
 mod games;
+pub use games::ignored_activities;
 mod inventory;
 pub(super) use inventory::{BOOST_SEARCH, gift_link, typed_code};
 mod language;
@@ -47,6 +60,12 @@ mod linked;
 pub use linked::app_pictures;
 mod messages;
 mod notifications;
+mod notify_plugins;
+#[cfg(test)]
+pub use notify_plugins::Setting as NotifySetting;
+pub use notify_plugins::{
+    People, listed_person, mark_person, notify_rules, offered as notify_menus, quiet_now,
+};
 mod privacy;
 pub use privacy::PrivacyEvent;
 mod questify;
@@ -92,6 +111,8 @@ pub enum Pref {
     UnreadBadge(bool),
     TaskbarFlashing(bool),
     FocusMode(bool),
+    /// One of the notification plug-ins' settings.
+    NotifyPlugin(notify_plugins::Setting),
     GameMode(bool),
     /// Leave a call when alone, by its place in [`LEAVE_ALONE`].
     LeaveAlone(usize),
@@ -223,10 +244,27 @@ pub enum Pref {
     QuoteImage(bool),
     TimedMessages(bool),
     TimedAfter(usize),
+    /// The plug-ins for writing and messages (`composing.rs`).
+    Composing(composing::Setting),
+    /// Quick Delete, Send Timestamps and Game Activity Toggle
+    /// (`quick_tools.rs`).
+    QuickTools(quick_tools::Setting),
     /// Portable mode: the data folder beside the program, from the next start.
     MakePortable,
     LocalDecoration(bool),
     RoleColorsEverywhere(bool),
+    /// Messages' Code block colours and Markdown Tables.
+    CodeColours(bool),
+    MarkdownTables(bool),
+    /// Show Me Your Name, and its format by its place in
+    /// `name_tags::NAME_FORMATS`.
+    ShowMeYourName(bool),
+    NameFormat(usize),
+    RolesInChat(bool),
+    /// Staff Tags, and one of the staff it marks by its place: the owner,
+    /// administrators, moderators.
+    StaffTags(bool),
+    StaffShown(usize, bool),
     MessagePreview(bool),
     VoiceNarrator(bool),
     VoiceStats(bool),
@@ -253,6 +291,12 @@ pub enum Pref {
     UnlockEmbeds(bool),
     CopyAnything(bool),
     VoiceWatch(bool),
+    /// Call Timer, Voice Channel Search, Friends in Voice and VC Panel
+    /// Settings: the window's alone.
+    CallTimer(bool),
+    VoiceChannelSearch(bool),
+    FriendsInVoice(bool),
+    VcPanelSettings(bool),
     VideoDownload(bool),
     NewChannelAlerts(bool),
     HiddenFlags(bool),
@@ -271,6 +315,44 @@ pub enum Pref {
     SoundPad(bool),
     StatusCycler(bool),
     TypingFriends(bool),
+    /// Hide Servers: on, its folder at the rail's end, and a server shown
+    /// again by its id.
+    HideServers(bool),
+    HiddenServersFolder(bool),
+    /// Folds a section of Plugins shut, or opens it, by its key.
+    FoldPluginGroup(&'static str),
+    ShowServer(String),
+    /// Server Pinner: on, and a server unpinned by its id.
+    ServerPinner(bool),
+    UnpinServer(String),
+    /// Unread Count Badge: on, and counting in muted servers too.
+    UnreadCountBadge(bool),
+    UnreadCountMuted(bool),
+    MessagePeek(bool),
+    UserVoiceShow(bool),
+    GifCollections(bool),
+    FavoriteMedia(bool),
+    Modes(bool),
+    ProfileSets(bool),
+    /// Collapsible UI: on, and what Focus View hides.
+    CollapsibleUi(bool),
+    CollapseChannels(bool),
+    CollapseCard(bool),
+    StatusPresets(bool),
+    /// Timezones: on, and its lines as written.
+    Timezones(bool),
+    UserTimezones(String),
+    /// Custom User Colors: on, and its lines as written.
+    CustomUserColors(bool),
+    UserColors(String),
+    InstantScreenshare(bool),
+    EmbeddedUrls(bool),
+    ServerInfo(bool),
+    /// Block Keywords: on, and its words as written.
+    BlockKeywords(bool),
+    BlockedWords(String),
+    NewUserIndicator(bool),
+    MuteAllServers(bool),
     StatusCyclerMinutes(u64),
     StatusCyclerRemove(usize),
     SoundPadAdd(Vec<std::path::PathBuf>),
@@ -295,6 +377,12 @@ pub enum Pref {
     CustomActivityText(usize, String),
     CustomActivityKind(u8),
     CustomActivityTimes(u8),
+    /// Music Rich Presence: on or off, its service, its username (0) or
+    /// Last.fm's key (1), and whether Spotify's song goes first.
+    MusicPresence(bool),
+    MusicPresenceService(u8),
+    MusicPresenceText(usize, String),
+    MusicPresenceSpotifyFirst(bool),
     MessageLinkPreviews(bool),
     /// Play videos in messages turned on or off.
     WebVideos(bool),
@@ -361,6 +449,14 @@ pub struct GameDraft {
 #[derive(Clone, Debug)]
 pub enum GameEvent {
     Show(bool),
+    /// Status while playing, on or off, and the status it sets, by its
+    /// place in `application::STATUSES_WHILE_PLAYING`.
+    StatusWhilePlaying(bool),
+    PlayingStatus(usize),
+    /// Ignore Activities: a game or activity, by name, shown or not.
+    ShowActivity(String, bool),
+    /// Only the games and activities turned on show.
+    OnlyAllowed(bool),
     Executable(String),
     Name(String),
     Edit(usize),
@@ -507,6 +603,7 @@ impl Settings {
                 prefs.focus_mode = on;
                 cx.keep("focus_mode", on);
             }
+            Pref::NotifyPlugin(setting) => notify_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
                 cx.keep("game_mode", on);
@@ -1025,6 +1122,50 @@ impl Settings {
                 backcord_core::extras::set_role_colors_everywhere(on);
                 cx.keep("role_colors_everywhere", on);
             }
+            Pref::CodeColours(on) => {
+                prefs.code_colours = Some(on);
+                crate::highlight::set_on(on);
+                cx.keep("code_colours", on);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::MarkdownTables(on) => {
+                prefs.markdown_tables = Some(on);
+                crate::markdown::set_tables(on);
+                cx.keep("markdown_tables", on);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::ShowMeYourName(on) => {
+                prefs.show_me_your_name = Some(on);
+                cx.keep("show_me_your_name", on);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::NameFormat(index) => {
+                prefs.name_format = Some(index);
+                cx.keep("name_format", index);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::RolesInChat(on) => {
+                prefs.roles_in_chat = Some(on);
+                cx.keep("roles_in_chat", on);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::StaffTags(on) => {
+                prefs.staff_tags = Some(on);
+                cx.keep("staff_tags", on);
+                cx.request(Request::Changed(Shown::Rows));
+                cx.request(Request::Changed(Shown::Roster));
+            }
+            Pref::StaffShown(index, on) => {
+                let (kept, key) = match index {
+                    0 => (&mut prefs.staff_owner, "staff_owner"),
+                    1 => (&mut prefs.staff_admin, "staff_admin"),
+                    _ => (&mut prefs.staff_moderator, "staff_moderator"),
+                };
+                *kept = Some(on);
+                cx.keep(key, on);
+                cx.request(Request::Changed(Shown::Rows));
+                cx.request(Request::Changed(Shown::Roster));
+            }
             Pref::MakePortable => match backcord_core::make_portable(cx.client.root()) {
                 Ok(folder) => {
                     tracing::info!(folder = %folder.display(), "BACKCORD is portable from its next start");
@@ -1059,6 +1200,8 @@ impl Settings {
                 backcord_core::extras::set_quote_image(on);
                 cx.keep("quote_image", on);
             }
+            Pref::Composing(setting) => composing::change(&mut self.composing, setting, cx),
+            Pref::QuickTools(setting) => quick_tools::change(setting, cx),
             Pref::TimedMessages(on) => {
                 prefs.timed_messages = Some(on);
                 timed_messages(prefs);
@@ -1206,6 +1349,22 @@ impl Settings {
                 apply_av(prefs);
                 cx.keep("voice_watch", on);
             }
+            Pref::CallTimer(on) => {
+                prefs.call_timer = Some(on);
+                cx.keep("call_timer", on);
+            }
+            Pref::VoiceChannelSearch(on) => {
+                prefs.voice_channel_search = Some(on);
+                cx.keep("voice_channel_search", on);
+            }
+            Pref::FriendsInVoice(on) => {
+                prefs.friends_in_voice = Some(on);
+                cx.keep("friends_in_voice", on);
+            }
+            Pref::VcPanelSettings(on) => {
+                prefs.vc_panel_settings = Some(on);
+                cx.keep("vc_panel_settings", on);
+            }
             Pref::CopyAnything(on) => {
                 prefs.copy_anything = Some(on);
                 apply_av(prefs);
@@ -1262,6 +1421,162 @@ impl Settings {
                 prefs.typing_friends = Some(on);
                 apply_av(prefs);
                 cx.keep("typing_friends", on);
+            }
+            Pref::HideServers(on) => {
+                prefs.hide_servers = Some(on);
+                cx.keep("hide_servers", on);
+                cx.request(Request::Changed(Shown::Lists));
+            }
+            Pref::FoldPluginGroup(key) => {
+                let folded = &mut prefs.folded_plugin_groups;
+                if let Some(at) = folded.iter().position(|one| one == key) {
+                    folded.remove(at);
+                } else {
+                    folded.push(key.to_owned());
+                }
+                let folded = folded.clone();
+                cx.keep("folded_plugin_groups", folded);
+            }
+            Pref::HiddenServersFolder(on) => {
+                prefs.hidden_servers_folder = Some(on);
+                cx.keep("hidden_servers_folder", on);
+                cx.request(Request::Changed(Shown::Lists));
+            }
+            Pref::ShowServer(id) => {
+                if crate::rail::keep_listed(&mut prefs.hidden_servers, &id, false) {
+                    let hidden = prefs.hidden_servers.clone();
+                    cx.keep("hidden_servers", hidden);
+                    cx.request(Request::Changed(Shown::Lists));
+                }
+            }
+            Pref::ServerPinner(on) => {
+                prefs.server_pinner = Some(on);
+                cx.keep("server_pinner", on);
+                cx.request(Request::Changed(Shown::Lists));
+            }
+            Pref::UnpinServer(id) => {
+                if crate::rail::keep_listed(&mut prefs.pinned_servers, &id, false) {
+                    let pinned = prefs.pinned_servers.clone();
+                    cx.keep("pinned_servers", pinned);
+                    cx.request(Request::Changed(Shown::Lists));
+                }
+            }
+            Pref::UnreadCountBadge(on) => {
+                prefs.unread_count_badge = Some(on);
+                apply_av(prefs);
+                cx.keep("unread_count_badge", on);
+                cx.request(Request::Changed(Shown::Lists));
+            }
+            Pref::UnreadCountMuted(on) => {
+                prefs.unread_count_muted = Some(on);
+                cx.keep("unread_count_muted", on);
+                cx.request(Request::Changed(Shown::Lists));
+            }
+            Pref::MessagePeek(on) => {
+                prefs.message_peek = Some(on);
+                apply_av(prefs);
+                cx.keep("message_peek", on);
+                cx.request(Request::Changed(Shown::Lists));
+            }
+            Pref::MuteAllServers(on) => {
+                prefs.mute_all_servers = Some(on);
+                cx.keep("mute_all_servers", on);
+            }
+            Pref::NewUserIndicator(on) => {
+                prefs.new_user_indicator = Some(on);
+                cx.request(Request::Changed(Shown::Rows));
+                cx.keep("new_user_indicator", on);
+            }
+            Pref::BlockKeywords(on) => {
+                prefs.block_keywords = Some(on);
+                backcord_core::extras::set_block_keywords(
+                    on,
+                    prefs.blocked_words.as_deref().unwrap_or_default(),
+                );
+                cx.keep("block_keywords", on);
+                cx.dispatch(Action::RefilterHidden);
+            }
+            Pref::BlockedWords(list) => {
+                backcord_core::extras::set_block_keywords(
+                    prefs.block_keywords.unwrap_or(false),
+                    &list,
+                );
+                prefs.blocked_words = Some(list.clone());
+                cx.keep("blocked_words", list);
+                cx.dispatch(Action::RefilterHidden);
+            }
+            Pref::ServerInfo(on) => {
+                prefs.server_info = Some(on);
+                cx.keep("server_info", on);
+            }
+            Pref::EmbeddedUrls(on) => {
+                prefs.embedded_urls = Some(on);
+                backcord_core::extras::set_embedded_urls(on);
+                cx.keep("embedded_urls", on);
+            }
+            Pref::InstantScreenshare(on) => {
+                prefs.instant_screenshare = Some(on);
+                cx.keep("instant_screenshare", on);
+            }
+            Pref::CustomUserColors(on) => {
+                prefs.custom_user_colors = Some(on);
+                cx.keep("custom_user_colors", on);
+                cx.request(Request::Changed(Shown::Rows));
+                cx.request(Request::Changed(Shown::Roster));
+            }
+            Pref::UserColors(text) => {
+                prefs.user_colors = Some(text.clone());
+                cx.keep("user_colors", text);
+                cx.request(Request::Changed(Shown::Rows));
+                cx.request(Request::Changed(Shown::Roster));
+            }
+            Pref::Timezones(on) => {
+                prefs.timezones = Some(on);
+                cx.keep("timezones", on);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::UserTimezones(text) => {
+                prefs.user_timezones = Some(text.clone());
+                cx.keep("user_timezones", text);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::StatusPresets(on) => {
+                prefs.status_presets_on = Some(on);
+                cx.keep("status_presets_on", on);
+            }
+            Pref::CollapsibleUi(on) => {
+                prefs.collapsible_ui = Some(on);
+                cx.keep("collapsible_ui", on);
+            }
+            Pref::CollapseChannels(on) => {
+                prefs.collapse_channels = Some(on);
+                cx.keep("collapse_channels", on);
+            }
+            Pref::CollapseCard(on) => {
+                prefs.collapse_card = Some(on);
+                cx.keep("collapse_card", on);
+            }
+            Pref::ProfileSets(on) => {
+                prefs.profile_sets = Some(on);
+                cx.keep("profile_sets", on);
+            }
+            Pref::Modes(on) => {
+                prefs.modes_on = Some(on);
+                cx.keep("modes_on", on);
+            }
+            Pref::FavoriteMedia(on) => {
+                prefs.favorite_media = Some(on);
+                backcord_core::extras::set_favorite_media(on);
+                cx.keep("favorite_media", on);
+            }
+            Pref::GifCollections(on) => {
+                prefs.gif_collections_on = Some(on);
+                cx.keep("gif_collections_on", on);
+            }
+            Pref::UserVoiceShow(on) => {
+                prefs.user_voice_show = Some(on);
+                cx.keep("user_voice_show", on);
+                cx.request(Request::Changed(Shown::Lists));
             }
             Pref::StatusCycler(on) => {
                 prefs.status_cycler = Some(on);
@@ -1358,6 +1673,28 @@ impl Settings {
                 crate::settings::custom_activity(prefs);
                 let kept = prefs.custom_activity_data.clone();
                 cx.keep("custom_activity_data", kept);
+            }
+            Pref::MusicPresence(on) => {
+                prefs.music_presence = Some(on);
+                music_presence(prefs);
+                cx.keep("music_presence", on);
+            }
+            Pref::MusicPresenceService(_)
+            | Pref::MusicPresenceText(..)
+            | Pref::MusicPresenceSpotifyFirst(_) => {
+                let data = prefs
+                    .music_presence_data
+                    .get_or_insert_with(Default::default);
+                match pref {
+                    Pref::MusicPresenceService(service) => data.service = service,
+                    Pref::MusicPresenceText(0, text) => data.username = text,
+                    Pref::MusicPresenceText(_, text) => data.api_key = text,
+                    Pref::MusicPresenceSpotifyFirst(on) => data.spotify_first = on,
+                    _ => {}
+                }
+                music_presence(prefs);
+                let kept = prefs.music_presence_data.clone();
+                cx.keep("music_presence_data", kept);
             }
             Pref::CustomActivityTimes(times) => {
                 prefs

@@ -6,11 +6,14 @@ use backcord_discord::message::MentionTarget;
 use backcord_discord::ready::Access;
 
 /// A new Discord message as a notification: who wrote it, by their name in the server,
-/// and what it says, or what it carries when it has no text.
+/// and what it says, or what it carries when it has no text. `verdict` is
+/// what BACKCORD's own rules made of it: a keyword notifies as a mention,
+/// and Anti Ping takes the mention away.
 pub(super) fn notification(
     discord: &Discord,
     guild: Option<&str>,
     message: &Message,
+    verdict: backcord_discord::notify_rules::Verdict,
 ) -> Notification {
     let snapshot = discord.snapshots().borrow().clone();
     let server = guild.and_then(|guild| snapshot.servers.iter().find(|server| server.id == guild));
@@ -72,11 +75,18 @@ pub(super) fn notification(
         author,
         body,
         avatar: Some(discord.avatar(guild, &message.author_id)),
-        mention: message.mentions_me(
-            snapshot.user_id.as_deref().unwrap_or_default(),
-            server.map(|server| &*server.marks),
-        ),
+        mention: verdict.keyword
+            || !verdict.ping_quieted
+                && message.mentions_me(
+                    snapshot.user_id.as_deref().unwrap_or_default(),
+                    server.map(|server| &*server.marks),
+                ),
         english_body,
+        told: crate::chat::Told {
+            bypass: verdict.bypass,
+            keyword: verdict.keyword.then(|| format!("d:{}", message.id)),
+            quiet: !verdict.notify,
+        },
     }
 }
 

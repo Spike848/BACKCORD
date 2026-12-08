@@ -122,6 +122,147 @@ fn the_quick_switchers_arrows_keep_the_lit_place_in_view() {
     assert!(app.quick.offset + height >= (last + 1) as f32 * 40.0);
 }
 
+/// Voice Channel Search, off unless turned on: `!` in the quick switcher
+/// lists each voice channel, those with people first, with who's in them;
+/// someone in one finds it; Join joins it there and then.
+#[test]
+fn voice_channel_search_lists_the_voice_channels_with_whos_in_them() {
+    let (mut app, _folder) = preview();
+    super::change(&mut app, |state| {
+        let party = state
+            .rooms
+            .iter_mut()
+            .find(|room| room.id == "party-voice")
+            .expect("the preview's Party");
+        std::sync::Arc::make_mut(party).people = ["Riley", "Sam", "Ann", "Bo"]
+            .map(|name| backcord_core::chat::VoicePerson {
+                id: name.to_lowercase(),
+                name: name.into(),
+                ..Default::default()
+            })
+            .to_vec();
+    });
+    let _ = app.update(Message::Switcher(SwitcherEvent::Toggle));
+    let _ = app.update(Message::Switcher(SwitcherEvent::Search("!".into())));
+    assert!(
+        app.quick.places.iter().all(|found| found.join.is_none()),
+        "off unless turned on"
+    );
+    app.layout.prefs.voice_channel_search = Some(true);
+    let _ = app.sync();
+    let names: Vec<&str> = app
+        .quick
+        .places
+        .iter()
+        .map(|found| found.name.as_str())
+        .collect();
+    assert_eq!(names, ["Party", "Lounge"], "those with people first");
+    let party = &app.quick.places[0];
+    assert_eq!(
+        (party.place.as_str(), party.detail.as_str()),
+        ("Co-op crew", "4 · Riley, Sam, Ann +1")
+    );
+    assert_eq!(party.join.as_deref(), Some("party-voice"));
+    assert!(shows(&app, "Join"));
+    // Someone in it finds it.
+    let _ = app.update(Message::Switcher(SwitcherEvent::Search("!bo".into())));
+    let names: Vec<&str> = app
+        .quick
+        .places
+        .iter()
+        .map(|found| found.name.as_str())
+        .collect();
+    assert_eq!(names, ["Party"]);
+    interact(&mut app, |ui| {
+        ui.click("Join").expect("Party's Join");
+    });
+    let state = app.client.state();
+    assert!(state.switcher.is_none(), "it closes");
+    assert_eq!(state.voice.room.as_deref(), Some("party-voice"), "joined");
+}
+
+/// The command palette: Ctrl+Shift+K opens the switcher at `>`, which
+/// lists the app's actions, Settings' pages, the plugins with whether each
+/// is on, the statuses and the themes; a fuzzy search finds one, and Enter
+/// runs it and closes the palette. Pressed again, it closes.
+#[test]
+fn the_command_palette_finds_a_command_and_runs_it() {
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    assert_eq!(app.client.state().switcher.as_deref(), Some(">"));
+    let names = |app: &App| -> Vec<String> {
+        app.quick
+            .places
+            .iter()
+            .map(|found| found.name.clone())
+            .collect()
+    };
+    for wanted in [
+        "Toggle Mute",
+        "Open Friends",
+        "Voice & Video",
+        "Plugins",
+        "Send Queue",
+        "Invisible",
+        "Discord Phoenix",
+    ] {
+        assert!(names(&app).iter().any(|name| name == wanted), "{wanted}");
+    }
+    assert!(
+        app.quick.places.iter().all(|found| found.run.is_some()),
+        "each runs a command"
+    );
+    assert!(shows(&app, "Toggle Mute"));
+    // Out of a call, leaving isn't offered.
+    assert!(
+        !names(&app)
+            .iter()
+            .any(|name| name == "Disconnect From Voice Channel")
+    );
+    // A plugin, with whether it's on, found by its letters.
+    let _ = app.update(Message::Switcher(SwitcherEvent::Search(">sndque".into())));
+    let first = &app.quick.places[0];
+    assert_eq!(
+        (first.name.as_str(), first.detail.as_str()),
+        ("Send Queue", "Off")
+    );
+    press(&mut app, key::Named::Enter);
+    assert!(app.client.state().switcher.is_none(), "it closes");
+    assert_eq!(app.layout.prefs.send_queue, Some(true), "turned on");
+    // Again, it shows on, and turns it off.
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    let _ = app.update(Message::Switcher(SwitcherEvent::Search(
+        ">send queue".into(),
+    )));
+    assert_eq!(app.quick.places[0].detail, "On");
+    let _ = app.update(Message::Switcher(SwitcherEvent::Go));
+    assert_eq!(app.layout.prefs.send_queue, Some(false), "turned off");
+    // A page of Settings.
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    let _ = app.update(Message::Switcher(SwitcherEvent::Search(
+        ">voice video".into(),
+    )));
+    assert_eq!(app.quick.places[0].name, "Voice & Video");
+    press(&mut app, key::Named::Enter);
+    assert!(app.win.settings.is_open());
+    assert_eq!(app.win.settings_section, crate::settings::Section::Voice);
+    let _ = app.close_settings();
+    // A theme, with Settings closed.
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    let _ = app.update(Message::Switcher(SwitcherEvent::Search(">phoenix".into())));
+    assert_eq!(app.quick.places[0].name, "Discord Phoenix");
+    press(&mut app, key::Named::Enter);
+    assert_eq!(app.themes.chosen_id(), "discord");
+    // Ctrl+Shift+K again closes it; Ctrl+K's search leaves the commands.
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    assert!(app.client.state().switcher.is_none());
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    let _ = app.update(Message::Switcher(SwitcherEvent::Search("gen".into())));
+    assert!(app.quick.commands.is_empty());
+    assert!(app.quick.places.iter().all(|found| found.run.is_none()));
+}
+
 #[test]
 fn the_quick_switcher_finds_a_place_and_goes_there() {
     let (mut app, _folder) = preview();

@@ -541,7 +541,8 @@ impl Matrix {
                 }
                 let _ = events.send(Event::SendResult { room, body, result });
             }
-            // Matrix offers no files to take off: `removed` stays empty.
+            // Matrix offers no files to take off or add: `removed` and
+            // `added` stay empty.
             Command::Edit {
                 room, item, body, ..
             } => {
@@ -1203,6 +1204,7 @@ async fn room_index(client: &Client) -> RoomIndex {
             // sync often delivers only the newest event, so this shows that something
             // is unread rather than how much; encrypted mentions are found the same way.
             unread: room.num_unread_messages(),
+            unread_count: None,
             mentions: room.num_unread_mentions(),
             muted: false,
             last_read: room
@@ -1827,6 +1829,7 @@ async fn notification_of(
             .iter()
             .any(|action| action.is_highlight()),
         english_body: false,
+        told: Default::default(),
     })
 }
 
@@ -3138,6 +3141,7 @@ mod tests {
                     item: original.item.clone(),
                     body: "edited *text*".into(),
                     removed: Vec::new(),
+                    added: Vec::new(),
                 })
                 .unwrap();
             receive(&mut events, |event| match event {

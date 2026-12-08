@@ -2,7 +2,7 @@
 //! its data is sample data, and what the core says needs saying
 //! (`AppState::notice`), until dismissed.
 
-use backcord_core::application::Action;
+use backcord_core::application::{Action, FULL_VOICE_NOTICE, SpotWait};
 use iced::{
     Alignment, Element, Length,
     widget::{container, row, text},
@@ -32,6 +32,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Me
         update_banner(ctx),
         view_as_banner(ctx),
         notice_banner(ctx),
+        spot_banner(ctx),
     ]
     .into_iter()
     .flatten()
@@ -49,6 +50,7 @@ pub fn height(ctx: crate::ctx::Ctx<'_>) -> f32 {
         update_banner(ctx).is_some(),
         view_as_banner(ctx).is_some(),
         notice_banner(ctx).is_some(),
+        spot_banner(ctx).is_some(),
     ]
     .into_iter()
     .filter(|shown| *shown)
@@ -246,10 +248,101 @@ pub fn view_as_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messag
     )
 }
 
-/// The core's notice, while there's one.
+/// The core's notice, while there's one. A join refused for a full voice
+/// channel offers to wait for a spot in it instead.
 pub fn notice_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let notice = ctx.state.notice.as_deref()?;
-    Some(banner(ctx, notice, Message::DismissNotice))
+    let state = ctx.state;
+    let full = state.full_voice.as_ref().filter(|room| {
+        notice == FULL_VOICE_NOTICE && state.spot_wait.is_none() && state.voice_full(room)
+    });
+    let Some(room) = full else {
+        return Some(banner(ctx, notice, Message::DismissNotice));
+    };
+    let theme = ctx.look.theme;
+    let wait = action(
+        theme,
+        backcord_iced_kit::i18n::tr("Wait for a spot"),
+        Kind::Primary,
+        Some(Message::WaitForSpot(Some(SpotWait {
+            room: room.clone(),
+            join: true,
+        }))),
+    )
+    .small();
+    Some(line(
+        ctx,
+        Icon::TriangleAlert,
+        backcord_iced_kit::i18n::t(notice),
+        [wait.into(), dismiss(ctx, Message::DismissNotice)],
+    ))
+}
+
+/// While a full voice channel is waited on for a spot, which one, with
+/// Stop waiting.
+pub fn spot_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    let wait = ctx.state.spot_wait.as_ref()?;
+    let room = ctx.state.rooms.iter().find(|room| room.id == wait.room)?;
+    let words = if wait.join {
+        backcord_iced_kit::i18n::t(format!(
+            "Waiting for a spot in {}: you'll join as soon as there is room.",
+            room.name
+        ))
+    } else {
+        backcord_iced_kit::i18n::t(format!(
+            "Waiting for a spot in {}: you'll be told when one frees up.",
+            room.name
+        ))
+    };
+    let stop = action(
+        ctx.look.theme,
+        backcord_iced_kit::i18n::tr("Stop waiting"),
+        Kind::Ghost,
+        Some(Message::WaitForSpot(None)),
+    )
+    .small();
+    Some(line(ctx, Icon::Clock, words, [stop.into()]))
+}
+
+/// A line with its icon, its words and its buttons.
+fn line<'a, const N: usize>(
+    ctx: crate::ctx::Ctx<'a>,
+    icon: Icon,
+    words: String,
+    buttons: [Element<'a, Message>; N],
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let raised = theme.raised;
+    container(
+        row![
+            ctx.look.glyph(icon, 18, theme.accent),
+            text(words).size(16).color(theme.text).width(Length::Fill),
+        ]
+        .extend(buttons)
+        .spacing(12)
+        .align_y(Alignment::Center),
+    )
+    .padding(iced::Padding {
+        top: 6.0,
+        bottom: 6.0,
+        left: 16.0,
+        right: 8.0,
+    })
+    .width(Length::Fill)
+    .style(move |_| fill(raised))
+    .into()
+}
+
+/// A line's Dismiss button.
+fn dismiss<'a>(ctx: crate::ctx::Ctx<'a>, dismissed: Message) -> Element<'a, Message> {
+    action(
+        ctx.look.theme,
+        backcord_iced_kit::i18n::tr("Dismiss"),
+        Kind::Ghost,
+        Some(dismissed),
+    )
+    .small()
+    .into()
 }
 
 /// The preview's note, which stays.

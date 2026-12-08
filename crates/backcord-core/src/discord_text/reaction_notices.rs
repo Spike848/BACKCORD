@@ -56,5 +56,6 @@ pub(super) fn notification(
         avatar: Some(discord.avatar(guild, user)),
         mention: false,
         english_body: false,
+        told: Default::default(),
     }
 }

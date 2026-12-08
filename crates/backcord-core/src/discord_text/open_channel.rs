@@ -1106,36 +1106,58 @@ impl OpenChannel {
         item: String,
         body: String,
         removed: &[usize],
+        added: Vec<OutgoingFile>,
     ) -> Result<(), &'static str> {
         let id = sent_id(&item)
             .ok_or("Only sent messages can be edited.")?
             .to_owned();
-        // The files that stay: all of them unless some are taken off, when
-        // Discord is told the ids of those to keep.
+        // The files that stay: all of them unless some are taken off, or
+        // more added, when Discord is told the ids of those to keep.
         let ids = self
             .message(id.parse().unwrap_or_default())
             .map(|message| message.attachment_ids.clone())
             .unwrap_or_default();
-        let keep: Option<Vec<String>> = (!removed.is_empty()).then(|| {
+        let keep: Option<Vec<String>> = (!removed.is_empty() || !added.is_empty()).then(|| {
             ids.iter()
                 .enumerate()
                 .filter(|(at, id)| !removed.contains(at) && !id.is_empty())
                 .map(|(_, id)| id.clone())
                 .collect()
         });
-        let files_stay = keep
-            .as_ref()
-            .map_or(!ids.is_empty(), |keep| !keep.is_empty());
+        let files_stay = !added.is_empty()
+            || keep
+                .as_ref()
+                .map_or(!ids.is_empty(), |keep| !keep.is_empty());
         if (body.trim().is_empty() && !files_stay) || body.chars().count() > MAX_CHARS {
             return Err("Discord messages must contain text and be at most 2,000 characters.");
+        }
+        if keep.as_ref().map_or(0, Vec::len) + added.len() > backcord_discord::api::MAX_FILES {
+            return Err("A Discord message carries up to 10 files.");
         }
         let (discord, done) = (discord.clone(), done.clone());
         let (room, channel) = (self.room.clone(), self.channel.clone());
         tokio::spawn(async move {
-            let result = discord
-                .edit(&channel, &id, &body, keep.as_deref())
-                .await
-                .map_err(|error| error.to_string());
+            let result = if added.is_empty() {
+                discord.edit(&channel, &id, &body, keep.as_deref()).await
+            } else {
+                // Add Attachments: the files read and uploaded as a new
+                // message's are, then named after those kept.
+                match read_files(&added).await {
+                    Ok(files) => {
+                        discord
+                            .edit_adding(
+                                &channel,
+                                &id,
+                                &body,
+                                keep.as_deref().unwrap_or_default(),
+                                files,
+                            )
+                            .await
+                    }
+                    Err(why) => Err(anyhow::anyhow!(why)),
+                }
+            }
+            .map_err(|error| error.to_string());
             let _ = done.send(Done::Edited { room, item, result });
         });
         Ok(())
@@ -2734,6 +2756,30 @@ async fn send_once(
         .send(guild, channel, body, sending, read)
         .await
         .map_err(failed)
+}
+
+/// Files to add to a message, read as a new message's are: each under the
+/// name it goes by, a spoiler's marked, with its description.
+async fn read_files(files: &[OutgoingFile]) -> Result<Vec<backcord_discord::api::NewFile>, String> {
+    let mut read = Vec::with_capacity(files.len());
+    for file in files {
+        let own = file
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let name = file.name.clone().unwrap_or(own);
+        let data = tokio::fs::read(&file.path)
+            .await
+            .map_err(|_| format!("BACKCORD could not read {name}."))?;
+        let (name, data) = crate::security::outgoing_file(&name, data);
+        read.push(backcord_discord::api::NewFile {
+            name: upload_name(&name, file.spoiler),
+            data,
+            description: file.description.clone(),
+        });
+    }
+    Ok(read)
 }
 
 pub(super) fn upload_name(name: &str, spoiler: bool) -> String {

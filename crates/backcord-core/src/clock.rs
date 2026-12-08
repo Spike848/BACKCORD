@@ -72,6 +72,13 @@ pub fn now_ms() -> u64 {
         })
 }
 
+/// Minutes into the local day now, 0 to 1439.
+pub fn local_minute() -> u16 {
+    use chrono::Timelike;
+    let now = Local::now();
+    (now.hour() * 60 + now.minute()) as u16
+}
+
 /// `text` with Discord's `<t:…>` timestamps written as times; as it is
 /// without Discord.
 pub fn render_timestamps(text: &str) -> String {

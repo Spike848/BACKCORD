@@ -223,7 +223,92 @@ fn viewer_sound(before: &voice::State, after: &voice::State) -> Option<Sound> {
     }
 }
 
+/// What a join refused for a full channel says.
+pub const FULL_VOICE_NOTICE: &str = "This voice channel is full.";
+
+/// A spot waited for in a full Discord voice channel: once one frees up,
+/// a notification tells of it, and the channel is joined when `join`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpotWait {
+    pub room: String,
+    pub join: bool,
+}
+
 impl Application {
+    /// Wait for a spot, from a full voice channel's menu or the notice a
+    /// join refused for it raised; none stops waiting. A new wait takes
+    /// the place of the one before.
+    pub(super) fn wait_for_spot(&mut self, wait: Option<SpotWait>) -> Vec<Effect> {
+        let Some(wait) = wait else {
+            self.state.spot_wait = None;
+            return vec![];
+        };
+        let choice = if wait.join {
+            MenuChoice::JoinWhenFree
+        } else {
+            MenuChoice::NotifyWhenFree
+        };
+        if !self.state.menu_choices(&wait.room).contains(&choice) {
+            return vec![];
+        }
+        if self.state.full_voice.as_ref() == Some(&wait.room) {
+            self.state.full_voice = None;
+            self.state.notice = None;
+        }
+        tracing::info!(
+            join = wait.join,
+            "Waiting for a spot in a full voice channel"
+        );
+        self.state.spot_wait = Some(wait);
+        vec![]
+    }
+
+    /// The spot waited for: once its channel has room, a notification with
+    /// its sound tells of it, and the channel is joined if asked. Waiting
+    /// stops then, or as the channel goes, or as this account joins it
+    /// some other way; a join waits while another is under way.
+    pub(super) fn watch_spot(&mut self) -> Vec<Effect> {
+        let Some(wait) = &self.state.spot_wait else {
+            return vec![];
+        };
+        let state = &self.state;
+        let here = state.voice.active() && state.voice.room.as_ref() == Some(&wait.room);
+        let Some(room) = state
+            .rooms
+            .iter()
+            .find(|room| room.id == wait.room && room.voice)
+            .filter(|_| !here)
+        else {
+            self.state.spot_wait = None;
+            return vec![];
+        };
+        if state.voice_full(&room.id) || (wait.join && state.voice_busy()) {
+            return vec![];
+        }
+        let alert = Effect::Notify(chat::Alert {
+            room: room.id.clone(),
+            title: "A spot opened up".into(),
+            body: room.name.clone(),
+            picture: None,
+            call: false,
+            mention: false,
+            relationship: false,
+            friend: None,
+            event: false,
+            notice: Some(chat::OwnNotice::Spot),
+            english_body: false,
+        });
+        let Some(wait) = self.state.spot_wait.take() else {
+            return vec![];
+        };
+        tracing::info!("A spot opened up in the voice channel waited on");
+        let mut effects = vec![alert];
+        if wait.join {
+            effects.extend(self.request_join_voice(wait.room));
+        }
+        effects
+    }
+
     pub(super) fn request_join_voice(&mut self, id: String) -> Vec<Effect> {
         if !self.state.can_join_voice(&id) {
             return vec![];
@@ -232,7 +317,8 @@ impl Application {
             return vec![];
         }
         if self.state.voice_full(&id) {
-            self.state.notice = Some("This voice channel is full.".into());
+            self.state.notice = Some(FULL_VOICE_NOTICE.into());
+            self.state.full_voice = Some(id);
             return vec![];
         }
         if self.state.voice.active() {
@@ -595,7 +681,8 @@ impl Application {
         }
         if self.state.voice_full(&id) {
             self.state.pending_watch = None;
-            self.state.notice = Some("This voice channel is full.".into());
+            self.state.notice = Some(FULL_VOICE_NOTICE.into());
+            self.state.full_voice = Some(id);
             return vec![];
         }
         // Leaving the call it's in keeps the stream it switches to watch.

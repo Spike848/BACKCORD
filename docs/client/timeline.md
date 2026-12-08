@@ -90,7 +90,21 @@ author who joined the server in the last week (`new_member`; not a bot, not
 one who left and came back, and not in a server itself under a week old, as
 Discord's client marks them), and, in a forum post, an "OP" tag for the
 post's author unless the APP tag is there; a reply's line quotes the
-author's tag a little smaller. A notice shows its icon in place of the avatar
+author's tag a little smaller. Extra Features' Show Me Your Name, Show
+Roles in Chat and Staff Tags (each off unless turned on) add, after the
+name, the author's other names in brackets (their username, display name
+or both, as its format says, leaving out a name shown already), the
+crown, ADMIN or MOD of the server's owner, an administrator or someone
+who may manage messages, kick, ban or time out (each of the three
+switched in its dialog), and their highest role on a faint chip of its
+colour (`name_tags.rs`). They're worked out with the rows, once for each
+author (`RowLook::author`), from the core's names and the server's roles
+and permissions (`Application::author_facts`, `Application::staff`), and
+not read at all while the three are off; a message the core makes anew,
+as names and roles change, gets them again. Staff Tags marks
+administrators and moderators in the member list too (its owner keeps the
+crown, whatever it says), by a name in a voice channel's list and on a
+profile in the server open. A notice shows its icon in place of the avatar
 and its words in Discord's wording: a green arrow for someone added or a
 channel followed, a red one for someone removed or leaving, a red phone for a
 missed call, a pink gem for a boost, a pink star for a subscription or an
@@ -384,8 +398,20 @@ links, and spoilers covered until clicked. A code block is coloured by the
 language its fence names (`highlight.rs`, a scanner of its own for about
 thirty languages, keywords, strings, comments, numbers and the like, in
 colours for a dark or a light theme; one over 32 KiB or in a language it
-doesn't know shows plain), and the pointer on it shows Copy at its top
-right, which copies its code. A web address opens the browser; a
+doesn't know shows plain, and Messages' Code block colours, on unless
+turned off, shows them all plain), and the pointer on it shows Copy at its
+top right, which copies its code. With Messages' Markdown tables on (off
+unless turned on), a GitHub table, a line of cells between `|` with a row
+of dashes under it of as many cells and the lines with a `|` after them,
+is a block of its own (the core's `blocks::split_with`): its head bold on
+the code's ground, every other row on a fainter one, each column aligned
+as its dashes say (`:-:` centred, `--:` right) and sharing the width by
+its widest cell, the whole as wide as its cells ask, up to the message's.
+Its cells have their inline styles, mentions, links, spoilers and emoji; a
+row with too few cells shows empty ones, one with too many loses the rest,
+and a table that isn't one (no row of dashes, or not as many cells as the
+head) shows as typed. Its text isn't selected; copying the message copies
+it as typed. A web address opens the browser; a
 mention or a notice's name opens the person's card, and a role's mention
 the role's card beside it (`info_cards.rs`):
 the role in its colour, then who BACKCORD has seen with it, each opening

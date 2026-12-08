@@ -82,6 +82,17 @@ pub(crate) fn offers_permissions(app: &App, user: &str) -> bool {
             .is_some_and(|place| core.offers_permissions(place))
 }
 
+/// Whether someone's menu may offer the notification plug-ins' boxes
+/// (Notify When They Write, Silence Pings, Notify in Do Not Disturb):
+/// another Discord user's.
+fn offers_notify_boxes(app: &App, user: &str) -> bool {
+    let state = &app.client.app.state;
+    state.discord_user.is_some()
+        && !user.is_empty()
+        && user.bytes().all(|b| b.is_ascii_digit())
+        && state.relation(user) != backcord_core::application::Relation::Me
+}
+
 /// Opens `user`'s menu at `at`, said to come from `location`.
 pub fn open_person_menu(
     app: &mut App,
@@ -110,6 +121,18 @@ pub fn open_person_menu(
     if offers_permissions(app, user) {
         choices.push(MenuChoice::Permissions);
     }
+    if offers_notify_boxes(app, user) {
+        let (notifier, silence, bypass) = crate::settings::notify_menus(&app.layout.prefs);
+        choices.extend(
+            [
+                (notifier, MenuChoice::AlwaysNotify),
+                (silence, MenuChoice::SilencePings),
+                (bypass, MenuChoice::BypassDnd),
+            ]
+            .into_iter()
+            .filter_map(|(on, choice)| on.then_some(choice)),
+        );
+    }
     choices.sort_by_key(|choice| discord_rank(*choice));
     let name = state
         .person(user)
@@ -120,6 +143,13 @@ pub fn open_person_menu(
         .any(|room| room.direct && room.person.as_deref() == Some(user) && !room.people.is_empty());
     let developer = app.layout.developer_mode;
     let ticked = voice_ticks(core, user);
+    let prefs = &app.layout.prefs;
+    let listed = |people| crate::settings::listed_person(prefs, people, user);
+    let (notified, silenced, bypassed) = (
+        listed(crate::settings::People::Notify),
+        listed(crate::settings::People::Silenced),
+        listed(crate::settings::People::BypassUsers),
+    );
     let video_off = app.layout.voice.video_off_people.contains(user);
     let mut group = None;
     let rows: Vec<MenuRow> = choices
@@ -144,7 +174,12 @@ pub fn open_person_menu(
             };
             let starts = crate::place_menus::group_of(choice);
             let separated = group.replace(starts).is_some_and(|last| last != starts);
-            let tick = ticked(choice);
+            let tick = match choice {
+                MenuChoice::AlwaysNotify => Some(notified),
+                MenuChoice::SilencePings => Some(silenced),
+                MenuChoice::BypassDnd => Some(bypassed),
+                choice => ticked(choice),
+            };
             let mut row = MenuRow {
                 icon: Some(crate::call::popups::person::video_icon(choice, video_off)),
                 danger: danger(choice),
@@ -334,6 +369,17 @@ pub fn choose_person(
             Some(Action::FollowVoice(follow.then(|| user.clone())))
         }
         MenuChoice::Call => Some(ask(PersonAsk::Call)),
+        MenuChoice::AlwaysNotify | MenuChoice::SilencePings | MenuChoice::BypassDnd => {
+            use crate::settings::{People, listed_person, mark_person};
+            let people = match choice {
+                MenuChoice::AlwaysNotify => People::Notify,
+                MenuChoice::SilencePings => People::Silenced,
+                _ => People::BypassUsers,
+            };
+            let on = ticked.unwrap_or(!listed_person(&app.layout.prefs, people, &user));
+            mark_person(&mut crate::ctx::cx!(app), people, &user, on);
+            return Task::none();
+        }
         MenuChoice::AddFriend | MenuChoice::AcceptFriend => Some(Action::Befriend(user.clone())),
         MenuChoice::CancelFriendRequest => Some(Action::RemoveFriendRequest(user.clone())),
         MenuChoice::AddNote => Some(ask(PersonAsk::Note)),
@@ -1092,6 +1138,7 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         | MenuChoice::CancelFriendRequest
         | MenuChoice::Unfriend => 12,
         MenuChoice::Ignore | MenuChoice::Unignore => 13,
+        MenuChoice::AlwaysNotify | MenuChoice::SilencePings | MenuChoice::BypassDnd => 14,
         MenuChoice::Block | MenuChoice::Unblock => 14,
         MenuChoice::ReportUser => 15,
         MenuChoice::ServerNickname => 20,

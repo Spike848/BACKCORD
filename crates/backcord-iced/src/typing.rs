@@ -225,6 +225,41 @@ pub fn list_dots<'a>(ink: Color, plays: bool) -> Element<'a, Message> {
     .into()
 }
 
+/// Who types, as a row's dots say it under the pointer.
+pub fn who_types(names: &[String]) -> String {
+    use backcord_iced_kit::i18n::{t, tr};
+    match names {
+        [] => String::new(),
+        [one] => t(format!("{one} is typing...")),
+        [one, two] => t(format!("{one} and {two} are typing...")),
+        [one, two, three] => t(format!("{one}, {two} and {three} are typing...")),
+        _ => tr("Several people are typing...").to_owned(),
+    }
+}
+
+/// A channel's or DM's row's dots while someone else types in `room`,
+/// with who in a tooltip; none while nobody does.
+pub fn row_typing<'a>(
+    ctx: &crate::ctx::Ctx<'a>,
+    room: &str,
+    ink: Color,
+) -> Option<Element<'a, Message>> {
+    if !typing_in(ctx, room) {
+        return None;
+    }
+    let names = ctx.state.typing.get(room)?;
+    let theme = ctx.look.theme;
+    Some(
+        iced::widget::tooltip(
+            list_dots(ink, ctx.plays),
+            crate::controls::tip(theme, who_types(names)),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6)
+        .into(),
+    )
+}
+
 /// The typing line, or none while nobody else types.
 pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     if ctx.layout.prefs.hide_others_typing.unwrap_or(false) {

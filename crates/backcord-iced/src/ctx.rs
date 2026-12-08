@@ -218,6 +218,9 @@ pub enum Pref {
     /// Noise suppression chosen: the call's switch puts back the last one
     /// that wasn't off.
     Noise,
+    /// The rail's and the sidebar's rows look otherwise: servers hidden
+    /// or pinned, unread counts, DMs' latest messages: they're made again.
+    Lists,
 }
 
 /// What an update works through: the core, what `layout.json` keeps, the

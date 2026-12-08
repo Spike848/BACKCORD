@@ -179,7 +179,10 @@ recording. Each change is kept at once in
   previews are off." where a card was the whole message), Spellcheck
   and, while it's on, its languages (see
   [Writing](writing.md#spellcheck)), long messages
-  folding, boost gems in the member list, sharing that this account types
+  folding, Code block colours (`code_colours`, on unless turned off:
+  `highlight::set_on`) and Markdown tables (`markdown_tables`, off unless
+  turned on: `markdown::set_tables`), each laying the rows out again (see
+  [the timeline](timeline.md)), boost gems in the member list, sharing that this account types
   (off, the core's typing commands go nowhere), mentioning those replied
   to and tracking taken out of links.
 - Notifications (desktop notifications on or off, in-app notifications,
@@ -306,7 +309,14 @@ recording. Each change is kept at once in
   goes to the account's email, or why a new one can't be asked for now
   (the email isn't verified, a staff account, or the date it can be
   asked again). See [data and email](../discord/README.md#data-and-email).
-- Game Activity: sharing the game played (Discord keeps it), and the games
+- Game Activity: sharing the game played (Discord keeps it), Status while
+  playing (`status_while_playing`, off unless turned on, and
+  `playing_status`: Do Not Disturb, Idle or Invisible, Do Not Disturb
+  unless chosen), ACTIVITIES SHOWN, Ignore Activities' list of the games
+  and activities seen this run and those listed, each with a switch
+  (`ignored_activities`, or with Show only the ones turned on,
+  `only_allowed_activities`, `allowed_activities`), see
+  [Game detection](../discord/people.md#game-detection), and the games
   named by hand, added, edited and removed, which detection takes at once.
 - Activity Privacy (`pages/privacy.rs`): which servers joined later see
   the activity (all, those of 200 members or fewer, none), a switch a
@@ -455,8 +465,16 @@ See [Server Boosts and gifts](../discord/README.md#server-boosts-and-gifts).
 
 Extra Features (`pages/extras.rs`), under its own group at the foot of the
 column, has a card for each feature, its switch with what it does and its
-own choices under it while it's on, each kept in `layout.json`. All of
-them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Anti Nickname Change, Anti Group Call, Room mode, Auto Delete, Auto-bump, Fake Nitro, Badge Spoofer and the ones listed
+own choices under it while it's on, each kept in `layout.json`. The cards
+are in sections, in this order: Writing and sending, Messages and chat,
+People and friends, Notification plugins, Servers and lists, Voice and
+calls, Streams and camera, Media and files, Status and activity, Profile
+and Nitro, Other tools. `PluginGroup::of` picks a card's section from its
+switch; a section the search leaves empty isn't shown, and a test fails
+for a card no section names. A click on a section's heading, which shows
+how many cards it has, folds it shut or opens it again; the folded ones
+are kept (`folded_plugin_groups`), and a search opens them all. All of
+them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Music Rich Presence, Anti Nickname Change, Anti Group Call, Room mode, Auto Delete, Auto-bump, Fake Nitro, Badge Spoofer, Show Me Your Name, Show Roles in Chat, Staff Tags and the ones listed
 last, from Screen Share Alert on, start on, Message Logger with Log my own
 messages, Silent Typing (not sharing this account's typing) and No Push To
 Talk included, and Stream Proof's button sits in the header bar, with
@@ -511,11 +529,39 @@ Local Blur and Auto Stream Proof on:
   Rich Presence and what detection finds, while sharing the game is on;
   an image's name is the application's own Rich Presence image, an address
   goes through Discord's media proxy (`/applications/{id}/external-assets`).
+  Music Rich Presence (`music_presence`, off by default, and
+  `music_presence_data`): its dialog chooses Last.fm or ListenBrainz, the
+  username and, for Last.fm, the account's API key, and whether the linked
+  Spotify's song goes first (on unless turned off). See
+  `backcord_discord::music_presence`: the service is asked every 20 s
+  while it's on (Last.fm's `user.getrecenttracks`, ListenBrainz's
+  `/1/user/{user}/playing-now`), and the song playing shows as Listening,
+  in the music's place beside the game, with its title, artist, album,
+  cover through Discord's media proxy and an Open song button; it goes
+  once nothing plays.
   Follow adds Follow, ticked while following them, to the menus of another
   Discord user, after Call: theirs in the member list, by a message, as a
   friend, and their voice menu in a channel's list or on a call's tile;
   turned off, it stops following.
 
+- Quick Reply (`quick_reply`), Message Click Actions (`click_actions`,
+  with `click_double` and `click_delete`, on), Reply Ping Control
+  (`reply_ping_control`, `reply_ping_mode`, `reply_ping_always`,
+  `reply_ping_never`), Silent Message Toggle (`silent_toggle`,
+  `silent_toggle_stays`), Text Replace (`text_replace`,
+  `text_replace_rules`) and Scheduled Messages (`scheduled_messages`),
+  all off by default (`pages/composing.rs`): see
+  [writing](writing.md#extra-features-for-writing).
+- Quick Delete (`quick_delete`), Send Timestamps (`send_timestamps`, with
+  `timestamp_keys` for its Alt+T) and Game Activity Toggle
+  (`game_activity_toggle`), all off by default (`pages/quick_tools.rs`,
+  the window's side `quick_tools.rs`): see
+  [writing](writing.md#extra-features-for-writing) for the first two.
+  Game Activity Toggle puts a gamepad on the account card, after the
+  microphone's and the headphones' pairs, while Discord is linked: it flips
+  Game activity's Share the game you play (`Action::ShowGame`, the
+  account's `show_current_game`), and is struck through and red while the
+  game isn't shared.
 - Clickable Roles (`clickable_roles`): a role's chip on a profile opens the
   card of who holds it (`info_cards.rs`), as a role mention does.
 - Permissions Viewer (`permissions_viewer`): a member's menu in a server
@@ -564,6 +610,15 @@ Local Blur and Auto Stream Proof on:
     for its kept files, Jump to message (closes Settings and opens it in
     its channel), Ignore user, channel or server (added to the fields
     above), and Remove. Clear log asks, then empties it, files and all.
+- Show Me Your Name (`show_me_your_name`, with `name_format` for its
+  dialog: Name (username), Name (display name) or Name (display name,
+  username)), Show Roles in Chat (`roles_in_chat`) and Staff Tags
+  (`staff_tags`, with `staff_owner`, `staff_admin` and `staff_moderator`
+  for its dialog's switches, each on), all off by default: what shows by
+  an author's name, and Staff Tags' marks in the member list, a voice
+  channel's list and a profile (`name_tags.rs`); see
+  [the timeline](timeline.md). A change lays the rows and the member list
+  out again.
 - Silent Typing: this account's typing is Messages' `share_typing`; Hide
   others typing (`hide_others_typing`) drops the typing line and the
   channel list's typing dots.
@@ -588,6 +643,33 @@ Local Blur and Auto Stream Proof on:
   `extras::set_relationship_alerts`, none while it's off. Its alerts list
   in the inbox's Friend Alerts tab (`window_bar.rs`), with Clear alerts; see
   [relationship alerts](../discord/people.md#relationship-alerts).
+- The notification plug-ins (`pages/notify_plugins.rs`, each off by
+  default, its settings in its dialog), handed to Discord's side as
+  `extras::set_notify_rules` (see [messages](../discord/messages.md)):
+  One Ping per DM (`one_ping`, with `one_ping_places`: DMs and group
+  DMs, Only DMs or Only group DMs, `one_ping_mentions`, on unless turned
+  off, and the ids it leaves out in `one_ping_excluded`); Bypass Do Not
+  Disturb (`bypass_dnd`, with the ids of `bypass_dnd_users`,
+  `bypass_dnd_channels` and `bypass_dnd_servers`, which the menus of
+  people, channels, DMs and servers add and take off with Notify in Do Not
+  Disturb); Quiet Hours (`quiet_hours`, from `quiet_from` to `quiet_to`,
+  23:00 to 08:00 unless written, the range crossing midnight when it ends
+  sooner than it starts): `Shell::alert` plays no message sound in it, and
+  with Hide notifications too (`quiet_popups`) shows no notification in the
+  window or on the desktop, while calls still ring; Keyword Notify
+  (`keyword_notify`, with `keywords` written apart by commas,
+  `keyword_pattern`, whose error shows under it, `keyword_case`,
+  `keyword_ignore_bots` and `keyword_ignore_own`, both on, and
+  `keyword_excluded`): its messages list in the inbox's Keywords tab while
+  it's on, each a click from where it is, with Clear keywords; Message
+  Notifier (`message_notifier`, the ids in `notify_people`) and Silence
+  Users (`silence_users`, the ids in `silenced_people`), whose people
+  someone's menu adds and takes off with Notify When They Write and
+  Silence Pings, each taking them off the other; and Anti Ping
+  (`anti_ping`, with the servers and people that still ping in
+  `anti_ping_servers` and `anti_ping_users`). Notifications' Volume and
+  each sound's own (A message, A mention) set the notification sounds'
+  loudness, apart from calls'.
 - Fake Nitro (`fake_nitro`, off by default, and `fake_nitro_size`,
   `fake_nitro_masked` and `fake_nitro_received` for its dialog): its
   emoji size (32 to 160 px, 48 by default), Use masked links and Show
@@ -625,6 +707,15 @@ Local Blur and Auto Stream Proof on:
   custom status becomes the next one listed (`Action::CycleStatus`), round
   and round. Typing Friends (`typing_friends`): the Friends list says
   "Typing to you…" for a friend typing in your DM, in place of their status.
+- Hide Servers (`hide_servers`, `hidden_servers`,
+  `hidden_servers_folder`), Server Pinner (`server_pinner`,
+  `pinned_servers`), Unread Count Badge (`unread_count_badge`,
+  `unread_count_muted`), Message Peek (`message_peek`) and User Voice
+  Show (`user_voice_show`), all off by default: see
+  [Counts, peeks and voice in the lists](navigation.md#counts-peeks-and-voice-in-the-lists)
+  and the rail's plugins in [Rail and sidebar](navigation.md). Hide
+  Servers' and Server Pinner's dialogs list their servers, each with Show
+  or Unpin.
 - Questify (`questify`, on by default, and `questify_settings`, an object
   with all its dialog's choices; `questify.rs` and `pages/questify.rs`,
   ported from Equicord's Questify by Etorix, GPL-3.0-or-later): its dialog

@@ -30,14 +30,23 @@ pub mod updates;
 #[cfg(test)]
 pub use pages::ClipsEvent;
 #[cfg(test)]
+pub use pages::ComposingSetting;
+#[cfg(test)]
 pub use pages::DataEvent;
 pub use pages::Extra;
 #[cfg(test)]
+pub use pages::GameEvent;
+#[cfg(test)]
+pub(crate) use pages::NotifySetting;
+#[cfg(test)]
+pub use pages::PluginGroup;
 pub(crate) use pages::Pref;
 #[cfg(test)]
 pub use pages::PrivacyEvent;
 #[cfg(test)]
 pub use pages::QuestifyChange;
+#[cfg(test)]
+pub use pages::QuickSetting;
 #[cfg(test)]
 pub use pages::SecurityEvent;
 /// What the tests change Translate Messages with.
@@ -47,10 +56,13 @@ pub use pages::apply_av;
 pub use pages::apply_local_decoration;
 pub use pages::message_size;
 pub use pages::timed_messages;
+pub(crate) use pages::{People, listed_person, mark_person, notify_menus, notify_rules, quiet_now};
 pub use pages::{
     app_pictures, auto_bump, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
     emulate_platform, fake_nitro, language, network, relationship_notifier,
 };
+pub use pages::{apply_composing, apply_quick_tools, scheduled_list};
+pub use pages::{ignored_activities, music_presence};
 pub mod voice;
 
 use crate::widgets::scroll_view;
@@ -76,7 +88,6 @@ use crate::{
 };
 
 use appearance::Editor;
-#[cfg(test)]
 pub use appearance::Event as ThemeEvent;
 #[cfg(test)]
 pub use theme_preview::LINGER;
@@ -405,6 +416,8 @@ pub struct Settings {
     pub lock_password: String,
     /// Status Cycler's field for the next status.
     pub status_draft: String,
+    /// Text Replace's fields for a new rule and its test.
+    pub composing: pages::ComposingDrafts,
     /// Extra Features: the feature whose settings' dialog is open.
     extra: Option<pages::Extra>,
     /// Auto Voice Status's status as it's written in its dialog, and as it
@@ -1359,6 +1372,27 @@ pub fn view<'a>(settings: &'a Settings, cx: Ctx<'a>) -> Element<'a, Message> {
     Page { s: settings, cx }.view()
 }
 
+/// Every page of Settings in the column's order, with its title and icon,
+/// as the command palette lists them.
+pub fn pages() -> impl Iterator<Item = (Section, &'static str, Icon)> {
+    GROUPS
+        .iter()
+        .flat_map(|(_, sections)| sections.iter())
+        .map(|&section| (section, section.title(), section.icon()))
+}
+
+/// Plugins' switches, as the command palette lists them. Plugins is laid
+/// out with a search that finds none, so no card is drawn for it.
+pub fn plugin_switches(cx: Ctx<'_>) -> Vec<pages::PluginSwitch> {
+    let scratch = Settings {
+        plugin_search: "\0".to_owned(),
+        ..Settings::default()
+    };
+    pages::list_plugins(|| {
+        let _ = Page { s: &scratch, cx }.extras_page();
+    })
+}
+
 /// Settings' state and what they read, as their pages draw them.
 #[derive(Clone, Copy)]
 struct Page<'a> {
@@ -1456,11 +1490,15 @@ impl<'a> Page<'a> {
             content
         ];
         // A feature's settings, over the rest.
-        let card: Element<'a, Message> = match settings.extra.filter(|_| section == Section::Extras)
-        {
-            Some(extra) => iced::widget::stack![card, self.extra_dialog(extra)].into(),
-            None => card.into(),
-        };
+        // Always a stack, with nothing over the card when no dialog is open:
+        // a card that became a stack's would lose its widgets' state, so the
+        // page would jump back to its top when a dialog opens or closes.
+        let extra: Element<'a, Message> =
+            match settings.extra.filter(|_| section == Section::Extras) {
+                Some(extra) => self.extra_dialog(extra),
+                None => iced::widget::Space::new().into(),
+            };
+        let card: Element<'a, Message> = iced::widget::stack![card, extra].into();
         // An account's dialog, or the question before signing out.
         let over = if ACCOUNT_PAGES.contains(&section) {
             self.account_dialog().or_else(|| self.log_out_dialog())
@@ -1471,10 +1509,8 @@ impl<'a> Page<'a> {
         } else {
             None
         };
-        let card: Element<'a, Message> = match over {
-            Some(over) => iced::widget::stack![card, over].into(),
-            None => card,
-        };
+        let over: Element<'a, Message> = over.unwrap_or_else(|| iced::widget::Space::new().into());
+        let card: Element<'a, Message> = iced::widget::stack![card, over].into();
         crate::sheet::backdrop(theme, card, MARGIN, Message::Settings(Event::Close))
     }
 

@@ -405,6 +405,57 @@ fn shares_the_game_as_the_account_settings_say() {
 
 #[test]
 #[cfg(feature = "discord")]
+fn the_status_chosen_while_playing_and_the_one_from_before_after() {
+    use backcord_discord::service::{Snapshot, Status};
+    let mut app = Application::default();
+    let snapshot = |presence: &str, game_running: bool| {
+        discord_event(Snapshot {
+            status: Status::Online,
+            user_id: Some("1".into()),
+            presence: presence.into(),
+            game_running,
+            ..Default::default()
+        })
+    };
+    let set = |effects: &[Effect]| -> Vec<String> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::Discord(DiscordCommand::SetStatus(status, None))) => {
+                    Some(status.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    // Off, a game changes nothing.
+    assert!(set(&app.apply(snapshot("idle", true))).is_empty());
+    app.apply(snapshot("idle", false));
+    let dnd = Action::StatusWhilePlaying(Some("dnd".into()));
+    assert!(set(&app.dispatch(dnd)).is_empty());
+    assert_eq!(set(&app.apply(snapshot("idle", true))), ["dnd"]);
+    assert!(set(&app.apply(snapshot("dnd", true))).is_empty());
+    assert_eq!(set(&app.apply(snapshot("dnd", false))), ["idle"], "back");
+    app.apply(snapshot("idle", false));
+    // Changed by hand during the game: it stays.
+    assert_eq!(set(&app.apply(snapshot("online", true))), ["dnd"]);
+    assert!(set(&app.apply(snapshot("idle", true))).is_empty());
+    assert!(set(&app.apply(snapshot("idle", false))).is_empty());
+    // Invisible stays invisible, and the status chosen as it is.
+    assert!(set(&app.apply(snapshot("invisible", true))).is_empty());
+    assert!(set(&app.apply(snapshot("invisible", false))).is_empty());
+    assert!(set(&app.apply(snapshot("dnd", true))).is_empty());
+    assert!(set(&app.apply(snapshot("dnd", false))).is_empty());
+    // Another status chosen, and turned on during a game: at once.
+    app.dispatch(Action::StatusWhilePlaying(None));
+    app.apply(snapshot("online", true));
+    let idle = Action::StatusWhilePlaying(Some("idle".into()));
+    assert_eq!(set(&app.dispatch(idle)), ["idle"]);
+    assert_eq!(set(&app.apply(snapshot("idle", false))), ["online"]);
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn sets_the_status_and_holds_notifications_while_busy() {
     use backcord_discord::service::{Snapshot, Status};
     let mut app = Application::default();
@@ -434,6 +485,7 @@ fn sets_the_status_and_holds_notifications_while_busy() {
             avatar: None,
             mention: false,
             english_body: false,
+            told: Default::default(),
         }))
     };
     assert!(
@@ -447,6 +499,64 @@ fn sets_the_status_and_holds_notifications_while_busy() {
         app.state.notice.as_deref(),
         Some("Couldn't change your status: Discord said no.")
     );
+}
+
+/// Bypass Do Not Disturb lets a notification through Do Not Disturb, and
+/// Keyword Notify's go to the inbox's Keywords, those only for it without
+/// notifying, each message once and the newest first; Clear empties them.
+#[test]
+#[cfg(feature = "discord")]
+fn bypass_and_keywords_go_where_they_should() {
+    use backcord_discord::service::{Snapshot, Status};
+    let mut app = Application::default();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        presence: "dnd".into(),
+        ..Default::default()
+    }));
+    let notify = |app: &mut Application, told: chat::Told| {
+        app.apply(Event::Notify(chat::Notification {
+            room: "dm".into(),
+            author: "Sam".into(),
+            body: "Deploy now?".into(),
+            avatar: None,
+            mention: false,
+            english_body: false,
+            told,
+        }))
+    };
+    assert!(notify(&mut app, chat::Told::default()).is_empty());
+    let bypass = chat::Told {
+        bypass: true,
+        ..Default::default()
+    };
+    assert_eq!(notify(&mut app, bypass).len(), 1, "it bypasses");
+    assert!(app.state.keyword_hits.is_empty());
+    let keyword = |item: &str, quiet: bool| chat::Told {
+        keyword: Some(item.into()),
+        quiet,
+        ..Default::default()
+    };
+    assert!(
+        notify(&mut app, keyword("d:5", true)).is_empty(),
+        "listed only"
+    );
+    assert!(notify(&mut app, keyword("d:5", true)).is_empty());
+    assert!(
+        notify(&mut app, keyword("d:6", false)).is_empty(),
+        "still busy"
+    );
+    let hits: Vec<&str> = app
+        .state
+        .keyword_hits
+        .iter()
+        .map(|hit| hit.item.as_str())
+        .collect();
+    assert_eq!(hits, ["d:6", "d:5"]);
+    assert_eq!(app.state.keyword_hits[0].body, "Deploy now?");
+    app.dispatch(Action::ClearKeywordHits);
+    assert!(app.state.keyword_hits.is_empty());
 }
 
 #[test]

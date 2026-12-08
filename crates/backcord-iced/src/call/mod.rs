@@ -200,6 +200,8 @@ pub struct Call {
     /// dock's channel line under the pointer.
     pub since: Option<(String, std::time::Instant)>,
     pub detail_lit: bool,
+    /// Call Timer's: since when each person in voice has been seen there.
+    pub seen: dock::Seen,
     /// The switch question's Don't show again is ticked.
     pub switch_ticked: bool,
     /// The noise suppression the dock's toggle turns back on.
@@ -899,12 +901,30 @@ pub fn call_sync(app: &mut App) {
     let ready = voice_ready(voice);
     if ready && !app.call.ready {
         let unmuted = app.layout.unmute_on_join.unwrap_or(true);
+        let (not_sharing, quality) = (voice.sharing.is_none(), voice.quality);
         if app.layout.deafen_on_join {
             if !voice.deafened {
                 app.client.dispatch(Action::DeafenOnJoin { unmuted });
             }
         } else if unmuted && voice.muted {
             app.client.dispatch(Action::UnmuteOnJoin);
+        }
+        // Instant Screenshare: a voice channel's call goes live at once.
+        let in_channel = app.client.state().voice.room.as_ref().is_some_and(|room| {
+            app.client
+                .state()
+                .rooms
+                .iter()
+                .any(|found| &found.id == room && !found.direct)
+        });
+        if app.layout.prefs.instant_screenshare.unwrap_or(false) && in_channel && not_sharing {
+            if !app.call.shared_before {
+                backcord_core::stream_worker::pick(backcord_core::stream_worker::Source::Screen);
+            }
+            app.client
+                .dispatch(Action::Voice(backcord_core::voice::Command::GoLive(
+                    quality, false,
+                )));
         }
     }
     app.call.ready = ready;
@@ -928,6 +948,7 @@ pub fn call_sync(app: &mut App) {
     }
     crate::call::stage::keep_focus(app);
     crate::call::dock::time_call(app);
+    crate::call::dock::time_people(app);
     ring(app);
     crate::call::stage::place_videos(app);
 }

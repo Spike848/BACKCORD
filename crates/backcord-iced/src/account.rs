@@ -444,6 +444,19 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
     ]
     .spacing(GAP)
     .align_y(Alignment::Center);
+    // Game Activity Toggle's gamepad, struck through while the game isn't
+    // shared.
+    let controls = match crate::quick_tools::game_button(ctx, account.linked) {
+        Some((icon, label, off, message)) => controls.push(tinted_button(
+            ctx,
+            icon,
+            label,
+            if off { theme.danger } else { theme.secondary },
+            20,
+            Some(message),
+        )),
+        None => controls,
+    };
     // Offline, Reconnect before Settings.
     let controls = if !state.preview && !state.online {
         controls.push(tinted_button(

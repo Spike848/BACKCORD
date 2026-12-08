@@ -19,6 +19,7 @@ use crate::{
     marked::{MarkedServer, ServerMarks},
     member_list::{self, ListedMember, Presence},
     message::{Message, Names},
+    notify_rules::Verdict,
     ready::{self, PRIVATE, Private, Server},
     settings::{self, CustomStatus},
     stream::{self, StreamServer},
@@ -206,6 +207,8 @@ pub(super) struct Tracker {
     reaction_notifications: u8,
     convert_emoticons: bool,
     pub(super) playing: Option<Arc<crate::own_activity::Playing>>,
+    /// Whether a game plays, Custom Activity or not.
+    pub(super) game_running: bool,
     /// What this session and another of this account's show it doing, and
     /// the two together as its own profile shows them.
     here: Vec<Value>,
@@ -417,6 +420,7 @@ impl Tracker {
             status_until: None,
             privacy: Arc::default(),
             playing: None,
+            game_running: false,
             here: Vec::new(),
             elsewhere: Vec::new(),
             own_activities: Default::default(),
@@ -1587,11 +1591,40 @@ impl Tracker {
             .filter(|private| private.request)
             .map(|private| private.id.as_str())
             .collect();
-        self.previews.retain(|id, _| requests.contains(id.as_str()));
+        let peeking = crate::peek::on();
+        self.previews
+            .retain(|id, _| peeking || requests.contains(id.as_str()));
         let wanted: Vec<String> = requests
             .into_iter()
             .filter(|id| !self.previews.contains_key(*id) && !self.previews_asked.contains(*id))
             .map(str::to_owned)
+            .collect();
+        self.previews_asked.extend(wanted.iter().cloned());
+        wanted
+    }
+
+    /// With Message Peek on, the latest DMs, of the first
+    /// [`crate::peek::ASKED`] the list shows, whose latest message is
+    /// neither known nor asked for: they count as asked for now.
+    pub(super) fn peeks_wanted(&mut self) -> Vec<String> {
+        if !crate::peek::on() {
+            return Vec::new();
+        }
+        let mut latest: Vec<(u64, &str)> = self
+            .private
+            .iter()
+            .filter(|private| !private.request)
+            .map(|private| (self.unreads.last_message(&private.id), private.id.as_str()))
+            .filter(|(last, _)| *last > 0)
+            .collect();
+        latest.sort_unstable_by_key(|(last, _)| std::cmp::Reverse(*last));
+        let wanted: Vec<String> = latest
+            .into_iter()
+            .take(crate::peek::ASKED)
+            .filter(|(_, id)| {
+                !self.previews.contains_key(*id) && !self.previews_asked.contains(*id)
+            })
+            .map(|(_, id)| id.to_owned())
             .collect();
         self.previews_asked.extend(wanted.iter().cloned());
         wanted
@@ -1609,15 +1642,21 @@ impl Tracker {
         changed
     }
 
-    /// Keeps a message in a message request as its preview, unless a newer
-    /// one is; returns whether the preview changed.
+    /// Keeps a message in a message request as its preview, or with
+    /// Message Peek on in any DM, unless a newer one is; returns whether
+    /// the preview changed.
     pub(super) fn preview(&mut self, message: &Message) -> bool {
         let channel = &message.channel_id;
-        if !self
+        let peeking = crate::peek::on();
+        let Some(request) = self
             .private
             .iter()
-            .any(|private| private.id == *channel && private.request)
-        {
+            .find(|private| private.id == *channel)
+            .map(|private| private.request)
+        else {
+            return false;
+        };
+        if !request && !peeking {
             return false;
         }
         if self
@@ -1634,8 +1673,14 @@ impl Tracker {
             .render(None, &message.content);
         let preview = Preview {
             id: message.id.clone(),
-            text,
+            // A peek shows one line: the rest isn't kept.
+            text: if request {
+                text
+            } else {
+                crate::peek::kept(text)
+            },
             files: message.attachments.len(),
+            own: message.author_id == self.me,
         };
         self.previews.insert(channel.clone(), preview.clone()) != Some(preview)
     }
@@ -1716,16 +1761,46 @@ impl Tracker {
         Some(members)
     }
 
-    /// Whether a new message should notify this account. Message requests and
-    /// spam don't, and nothing does while its status is Do Not Disturb.
+    /// Whether a new message should notify this account; see [`Self::verdict`].
+    #[cfg(test)]
     pub(super) fn notifies(&self, message: &Value) -> bool {
-        if self.status == DO_NOT_DISTURB {
-            return false;
-        }
+        self.verdict(message).notify
+    }
+
+    /// What a new message does: whether it notifies this account, and why.
+    /// Message requests, spam, people blocked and people silenced
+    /// ([`crate::notify_rules`]) never notify, and while the status is Do
+    /// Not Disturb only what Bypass Do Not Disturb lets through does.
+    /// Someone watched always notifies; else the account's settings decide,
+    /// without the mentions Anti Ping takes away, and One Ping per DM holds
+    /// back a DM's messages while it's unread. A keyword of Keyword Notify
+    /// notifies as a mention, and is told even when nothing notifies, for
+    /// its list.
+    pub(super) fn verdict(&self, message: &Value) -> Verdict {
+        let rules = crate::notify_rules::current();
         let channel = message["channel_id"].as_str().unwrap_or_default();
-        let server = message["guild_id"]
-            .as_str()
-            .and_then(|guild| self.servers.iter().find(|server| server.id == guild));
+        let guild = message["guild_id"].as_str();
+        let author = message["author"]["id"].as_str().unwrap_or_default();
+        let unwanted = self.blocked.iter().any(|blocked| blocked == author)
+            || self
+                .private
+                .iter()
+                .any(|private| private.id == channel && (private.request || private.spam));
+        if unwanted
+            || rules.silenced(author)
+            || !crate::message::written(message["type"].as_u64().unwrap_or_default())
+        {
+            return Verdict::default();
+        }
+        let keyword = rules.keyword(message, &self.me);
+        let told = Verdict {
+            keyword,
+            ..Verdict::default()
+        };
+        if author == self.me {
+            return told;
+        }
+        let server = guild.and_then(|guild| self.servers.iter().find(|server| server.id == guild));
         let known = server.and_then(|server| server.channel(channel));
         let thread = known.and_then(|known| known.thread.as_deref());
         // A thread notifies as its channel does, unless it says otherwise.
@@ -1733,20 +1808,42 @@ impl Tracker {
             (Some(_), Some(known)) => known.parent.as_deref().unwrap_or(channel),
             _ => channel,
         };
+        let bypass = self.status == DO_NOT_DISTURB;
+        if bypass && !rules.bypasses(author, channel, Some(place), guild) {
+            return told;
+        }
         let category = server
             .and_then(|server| server.channel(place))
             .filter(|known| known.thread.is_none())
             .and_then(|known| known.parent.as_deref());
-        let author = message["author"]["id"].as_str().unwrap_or_default();
-        let unwanted = self.blocked.iter().any(|blocked| blocked == author)
-            || self
+        let ping_quieted = rules.quiets_ping(guild, author);
+        let notify = rules.watched(author)
+            || keyword
+            || self.unreads.notifies(
+                message,
+                &self.me,
+                &self.my_roles,
+                (place, category, thread),
+                !ping_quieted,
+            ) && !self
                 .private
                 .iter()
-                .any(|private| private.id == channel && (private.request || private.spam));
-        !unwanted
-            && self
-                .unreads
-                .notifies(message, &self.me, &self.my_roles, place, category, thread)
+                .find(|private| private.id == channel)
+                .is_some_and(|private| {
+                    let mentioned = message["mentions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|user| user["id"] == self.me.as_str());
+                    let unread = self.unreads.private_marks(channel).1;
+                    rules.holds_back(author, private.group, unread, mentioned)
+                });
+        Verdict {
+            notify,
+            keyword,
+            bypass: bypass && notify,
+            ping_quieted,
+        }
     }
 
     /// Whether a MESSAGE_REACTION_ADD notifies this account: someone else's
@@ -2208,7 +2305,7 @@ impl Tracker {
         for user in ringing.into_iter().flatten() {
             (user, names.user_name(user), names.avatar_hash(user)).hash(&mut hasher);
         }
-        if private.request {
+        if private.request || crate::peek::on() {
             self.previews.get(&private.id).hash(&mut hasher);
         }
         hasher.finish()
@@ -2272,8 +2369,7 @@ impl Tracker {
                 color: None,
             })
             .collect();
-        let preview = private
-            .request
+        let preview = (private.request || crate::peek::on())
             .then(|| self.previews.get(&private.id).cloned())
             .flatten();
         Conversation {
@@ -2575,6 +2671,7 @@ impl Tracker {
             stream_previews_hidden: self.stream_previews_hidden,
             clips_voice_allowed: self.clips_voice_allowed,
             playing: self.playing.clone(),
+            game_running: self.game_running,
             // The service's Spotify follower keeps these; see
             // `Snapshot::keep_spotify`.
             now_playing: None,
@@ -3397,6 +3494,202 @@ mod tests {
     }
 
     #[test]
+    fn people_chosen_notify_always_never_or_once_per_dm() {
+        use crate::notify_rules::{NotifyRules, OnePing, set};
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [{"id": "10", "properties": {"name": "Test"}, "channels": [
+                {"id": "11", "name": "general", "type": 0, "position": 0},
+            ]}],
+            "private_channels": [
+                {"id": "20", "type": 1, "recipient_ids": ["2"], "last_message_id": "100"},
+                {"id": "30", "type": 3, "recipient_ids": ["2", "3"], "last_message_id": "100"},
+            ],
+            "read_state": {"entries": [
+                {"id": "20", "last_message_id": "100", "mention_count": 0},
+                {"id": "30", "last_message_id": "100", "mention_count": 0},
+            ], "partial": false},
+            "user_guild_settings": {"entries": [
+                {"guild_id": "10", "muted": true, "message_notifications": 2, "channel_overrides": []},
+            ]},
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let said = |id: u64, channel: &str, author: &str, mention: bool| {
+            let mut message = json!({"id": id.to_string(), "channel_id": channel, "type": 0,
+                "author": {"id": author}, "content": "hi", "mentions": []});
+            if channel == "11" {
+                message["guild_id"] = json!("10");
+            }
+            if mention {
+                message["mentions"] = json!([{"id": "1"}]);
+            }
+            message
+        };
+        // The server is muted and set to nothing, but someone watched notifies.
+        assert!(!tracker.notifies(&said(200, "11", "2", true)));
+        set(NotifyRules {
+            watched: vec!["2".into()],
+            silenced: vec!["3".into()],
+            ..NotifyRules::default()
+        });
+        assert!(tracker.notifies(&said(200, "11", "2", false)));
+        // Someone silenced doesn't, even mentioning this account, nor makes
+        // the group unread or counts as a mention there.
+        assert!(!tracker.notifies(&said(201, "30", "3", true)));
+        tracker.apply(&Event::MessageCreate, &said(201, "30", "3", true));
+        let (_, unread, mentions, _) = tracker.unreads.private_marks("30");
+        assert!(!unread && mentions == 0);
+        tracker.apply(&Event::MessageCreate, &said(202, "30", "2", false));
+        assert!(tracker.unreads.private_marks("30").1, "others' do");
+
+        // One Ping per DM: the first message after reading notifies, the
+        // next waits for the DM to be read, but for a mention.
+        set(NotifyRules {
+            one_ping: Some(OnePing {
+                dms: true,
+                groups: true,
+                mentions: true,
+                excluded: vec![],
+            }),
+            ..NotifyRules::default()
+        });
+        assert!(tracker.notifies(&said(300, "20", "2", false)));
+        tracker.apply(&Event::MessageCreate, &said(300, "20", "2", false));
+        assert!(!tracker.notifies(&said(301, "20", "2", false)));
+        assert!(tracker.notifies(&said(301, "20", "2", true)));
+        tracker.apply(
+            &Event::MessageAck,
+            &json!({"channel_id": "20", "message_id": "300", "mention_count": 0}),
+        );
+        assert!(tracker.notifies(&said(302, "20", "2", false)));
+        // Someone excluded always notifies.
+        assert!(!tracker.notifies(&said(303, "30", "2", false)));
+        set(NotifyRules {
+            one_ping: Some(OnePing {
+                dms: true,
+                groups: true,
+                mentions: false,
+                excluded: vec!["2".into()],
+            }),
+            ..NotifyRules::default()
+        });
+        assert!(tracker.notifies(&said(303, "30", "2", false)));
+        set(NotifyRules::default());
+    }
+
+    #[test]
+    fn bypass_anti_ping_and_keywords_decide_as_chosen() {
+        use crate::notify_rules::{AntiPing, Bypass, Keywords, NotifyRules, set};
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [
+                {"id": "10", "properties": {"name": "Test"}, "channels": [
+                    {"id": "11", "name": "general", "type": 0, "position": 0},
+                ]},
+                {"id": "40", "properties": {"name": "Friends"}, "channels": [
+                    {"id": "41", "name": "chat", "type": 0, "position": 0},
+                ]},
+            ],
+            "private_channels": [
+                {"id": "20", "type": 1, "recipient_ids": ["2"], "last_message_id": "100"},
+            ],
+            "read_state": {"entries": [
+                {"id": "11", "last_message_id": "100", "mention_count": 0},
+                {"id": "20", "last_message_id": "100", "mention_count": 0},
+            ], "partial": false},
+            "user_guild_settings": {"entries": [
+                {"guild_id": "10", "muted": false, "message_notifications": 1, "channel_overrides": []},
+                {"guild_id": "40", "muted": false, "message_notifications": 1, "channel_overrides": []},
+            ]},
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let said = |id: u64, channel: &str, author: &str, mention: bool, content: &str| {
+            let mut message = json!({"id": id.to_string(), "channel_id": channel, "type": 0,
+                "author": {"id": author}, "content": content, "mentions": []});
+            match channel {
+                "11" => message["guild_id"] = json!("10"),
+                "41" => message["guild_id"] = json!("40"),
+                _ => {}
+            }
+            if mention {
+                message["mentions"] = json!([{"id": "1"}]);
+            }
+            message
+        };
+        // Anti Ping: a server's mentions are quiet, but in a server or from
+        // someone let through, and in DMs.
+        set(NotifyRules {
+            anti_ping: Some(AntiPing {
+                servers: vec!["40".into()],
+                users: vec!["7".into()],
+            }),
+            ..NotifyRules::default()
+        });
+        let pinged = tracker.verdict(&said(200, "11", "2", true, "hi"));
+        assert!(!pinged.notify && pinged.ping_quieted);
+        assert!(tracker.notifies(&said(201, "11", "7", true, "hi")));
+        assert!(tracker.notifies(&said(202, "41", "2", true, "hi")));
+        assert!(tracker.notifies(&said(203, "20", "2", false, "hi")));
+        // Its badge counts only those let through.
+        let mentions = |tracker: &Tracker| {
+            let server = tracker
+                .servers
+                .iter()
+                .find(|server| server.id == "10")
+                .unwrap();
+            let channel = server.channel("11").unwrap();
+            tracker
+                .unreads
+                .channel("10", channel, ready::Access::Join)
+                .2
+        };
+        tracker.apply(&Event::MessageCreate, &said(200, "11", "2", true, "hi"));
+        assert_eq!(mentions(&tracker), 0);
+        tracker.apply(&Event::MessageCreate, &said(201, "11", "7", true, "hi"));
+        assert_eq!(mentions(&tracker), 1);
+        set(NotifyRules::default());
+        assert_eq!(mentions(&tracker), 2, "off, Discord's count shows");
+
+        // Do Not Disturb: nothing notifies but what Bypass lets through, as
+        // the settings say.
+        tracker.status = DO_NOT_DISTURB.into();
+        assert!(!tracker.notifies(&said(300, "20", "2", false, "hi")));
+        set(NotifyRules {
+            bypass: Some(Bypass {
+                users: vec!["2".into()],
+                channels: vec!["11".into()],
+                servers: vec![],
+            }),
+            ..NotifyRules::default()
+        });
+        let through = tracker.verdict(&said(300, "20", "2", false, "hi"));
+        assert!(through.notify && through.bypass);
+        assert!(tracker.notifies(&said(301, "11", "3", true, "hi")));
+        assert!(
+            !tracker.notifies(&said(302, "11", "3", false, "hi")),
+            "no mention"
+        );
+        assert!(!tracker.notifies(&said(303, "41", "3", true, "hi")));
+
+        // Keyword Notify: a keyword notifies as a mention would, and in Do
+        // Not Disturb, or one's own, goes only to the list.
+        let (keywords, _) = Keywords::new("deploy", "", false);
+        set(NotifyRules {
+            keywords: Some(keywords),
+            ..NotifyRules::default()
+        });
+        let busy = tracker.verdict(&said(400, "11", "3", false, "Deploy now"));
+        assert!(busy.keyword && !busy.notify);
+        tracker.status = "online".into();
+        let free = tracker.verdict(&said(400, "11", "3", false, "Deploy now"));
+        assert!(free.keyword && free.notify && !free.bypass);
+        assert!(!tracker.notifies(&said(401, "11", "3", false, "Deployed")));
+        let own = tracker.verdict(&said(402, "11", "1", false, "deploy"));
+        assert!(own.keyword && !own.notify);
+        set(NotifyRules::default());
+    }
+
+    #[test]
     fn reactions_to_its_messages_notify_as_its_settings_say() {
         let ready = json!({"user": {"id": "1", "username": "me"}, "guilds": []});
         let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
@@ -3998,6 +4291,41 @@ mod tests {
         );
         assert!(tracker.previews_wanted().is_empty());
         assert!(!tracker.preview(&message("505", "Hi")));
+
+        // Message Peek keeps any DM's latest message, short, saying whose
+        // it is, and asks for the latest DMs' with none known, once.
+        crate::peek::set_on(true);
+        tracker.apply(
+            &Event::ChannelCreate,
+            &json!({"id": "30", "type": 1, "last_message_id": "600",
+                    "recipients": [{"id": "5", "username": "bo"}]}),
+        );
+        assert_eq!(
+            tracker.peeks_wanted(),
+            ["30"],
+            "20 was asked for already, as a request"
+        );
+        assert!(tracker.peeks_wanted().is_empty());
+        let peek = |tracker: &mut Tracker| {
+            let snapshot = tracker.snapshot();
+            let dm = snapshot.conversations.iter().find(|dm| dm.id == "20");
+            dm.and_then(|dm| dm.preview.clone())
+        };
+        assert!(tracker.preview(&message("506", &"long ".repeat(60))));
+        let own = crate::message::parse(&json!({
+            "id": "507", "channel_id": "20", "content": "Mine",
+            "author": {"id": tracker.me.clone(), "username": "me"},
+        }))
+        .unwrap();
+        assert!(tracker.preview(&own));
+        let preview = peek(&mut tracker).unwrap();
+        assert_eq!((preview.text.as_str(), preview.own), ("Mine", true));
+        assert!(tracker.preview(&message("508", &"long ".repeat(60))));
+        let preview = peek(&mut tracker).unwrap();
+        assert!(!preview.own);
+        assert_eq!(preview.text.chars().count(), crate::peek::KEPT + 1);
+        crate::peek::set_on(false);
+        assert_eq!(peek(&mut tracker), None);
     }
 
     #[test]

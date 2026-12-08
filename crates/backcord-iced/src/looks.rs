@@ -59,6 +59,9 @@ pub struct MemberLook {
     pub tag: Option<(Arc<str>, Option<Arc<str>>)>,
     pub bot: bool,
     pub owner: bool,
+    /// Staff Tags' administrator or moderator mark (the owner has the
+    /// crown).
+    pub staff: Option<backcord_core::application::Staff>,
     /// Timed out in the server, marked with a clock; boosting it, a gem
     /// whose tooltip says since when.
     pub timed_out: bool,
@@ -137,16 +140,24 @@ pub struct LooksMadeWith {
     pub cosmetics: backcord_core::application::Cosmetics,
     pub hide_nameplates: bool,
     pub in_server: bool,
+    /// Which staff Staff Tags marks.
+    pub staff: [bool; 3],
 }
 
 impl LooksMadeWith {
-    pub fn of(state: &AppState, owner: Option<String>, dark: bool) -> Self {
+    pub fn of(
+        state: &AppState,
+        owner: Option<String>,
+        dark: bool,
+        tags: &crate::name_tags::Shown,
+    ) -> Self {
         Self {
             owner,
             dark,
             cosmetics: state.cosmetics,
             hide_nameplates: state.hide_nameplates,
             in_server: in_server(state.selected.as_deref()),
+            staff: tags.staff,
         }
     }
 }
@@ -155,13 +166,15 @@ impl LooksMadeWith {
 /// `owner` is the server owner's id (`Client::server_owner`). Each look of
 /// `before` (the members and lines shown, made with the same
 /// [`LooksMadeWith`]) whose member is as it was is kept: under presence
-/// churn most of a list stays.
+/// churn most of a list stays. `staff` is Staff Tags' mark for a member
+/// besides the owner's crown, asked only of looks made anew.
 pub fn member_lines(
     state: &AppState,
     members: &[ChatMember],
     owner: Option<&str>,
     dark: bool,
     before: Option<(&[ChatMember], &[MemberLine])>,
+    staff: impl Fn(&ChatMember) -> Option<backcord_core::application::Staff>,
 ) -> Vec<MemberLine> {
     let cosmetics = state.cosmetics;
     let in_server = in_server(state.selected.as_deref());
@@ -272,6 +285,7 @@ pub fn member_lines(
                 .map(|tag| (tag.text.clone(), tag.badge.clone())),
             bot: member.bot,
             owner: owner == Some(member.id.as_str()),
+            staff: staff(member).filter(|staff| *staff != backcord_core::application::Staff::Owner),
             timed_out: member.timed_out_until.is_some_and(|until| until > now),
             boosting: member.boosting_since.map(|since| {
                 backcord_iced_kit::i18n::t(format!(
@@ -743,7 +757,7 @@ mod tests {
             member("bob", Role::Member, None),
             member("cat", Role::Member, None),
         ];
-        let lines = member_lines(&state, &by_role, Some("ann"), true, None);
+        let lines = member_lines(&state, &by_role, Some("ann"), true, None, |_| None);
         assert_eq!(headings(&lines), ["ADMINS — 1", "MEMBERS — 2"]);
         assert_eq!(lines.len(), 5, "two headings and three rows");
         let owner: Vec<bool> = lines
@@ -760,7 +774,7 @@ mod tests {
             member("bob", Role::Member, Some("Online — 2")),
             member("cat", Role::Member, Some("Offline — 1")),
         ];
-        let lines = member_lines(&state, &grouped, None, true, None);
+        let lines = member_lines(&state, &grouped, None, true, None, |_| None);
         assert_eq!(headings(&lines), ["Online — 2", "Offline — 1"]);
     }
 
@@ -773,7 +787,7 @@ mod tests {
         let mut over = member("bob", Role::Member, None);
         over.timed_out_until = Some(now - 60_000);
         over.boosting_since = Some(1_700_000_000_000);
-        let lines = member_lines(&state, &[timed, over], None, true, None);
+        let lines = member_lines(&state, &[timed, over], None, true, None, |_| None);
         let looks: Vec<_> = lines
             .iter()
             .filter_map(|line| match line {
@@ -803,7 +817,7 @@ mod tests {
             member("bob", Role::Member, None),
             member("cat", Role::Member, None),
         ];
-        let lines = member_lines(&state, &before, None, true, None);
+        let lines = member_lines(&state, &before, None, true, None, |_| None);
         // Bob went idle, Dan came before Cat.
         let mut idle = member("bob", Role::Member, None);
         idle.presence = Some(Presence::Idle);
@@ -813,7 +827,9 @@ mod tests {
             member("dan", Role::Member, None),
             member("cat", Role::Member, None),
         ];
-        let new = member_lines(&state, &after, None, true, Some((&before, &lines)));
+        let new = member_lines(&state, &after, None, true, Some((&before, &lines)), |_| {
+            None
+        });
         let look = |lines: &[MemberLine], id: &str| match lines
             .iter()
             .find(|line| matches!(line, MemberLine::Member(look) if look.id == id))
@@ -837,7 +853,7 @@ mod tests {
         assert_eq!(headings(&new), ["MEMBERS — 4"]);
         assert_eq!(
             new,
-            member_lines(&state, &after, None, true, None),
+            member_lines(&state, &after, None, true, None, |_| None),
             "as made anew"
         );
     }

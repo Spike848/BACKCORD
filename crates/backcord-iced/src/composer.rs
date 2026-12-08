@@ -1046,6 +1046,7 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         Some(left) => Action::SendHeld(std::time::SystemTime::now() + left),
         None => Action::Send,
     });
+    crate::composing::sent(app);
     if let Some((room, every)) = slowed
         && app.client.state().sending.as_deref() == Some(room.as_str())
     {
@@ -1717,6 +1718,14 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
             if lit { theme.accent } else { theme.secondary },
             Some(Message::Write(Event::ToggleTimed)),
         )));
+    }
+    // Silent Message Toggle's bell and Scheduled Messages' calendar.
+    for button in crate::composing::composer_buttons(ctx, look.enabled) {
+        buttons = buttons.push(lift(button));
+    }
+    // Send Timestamps' button.
+    if let Some(button) = crate::quick_tools::composer_button(ctx, look.enabled) {
+        buttons = buttons.push(lift(button));
     }
     if let Some(mic) = crate::voice_note::button(ctx) {
         buttons = buttons.push(lift(mic));

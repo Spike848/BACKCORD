@@ -157,6 +157,69 @@ pub fn voice_watch() -> bool {
     VOICE_WATCH.load(Ordering::Relaxed)
 }
 
+/// Block Keywords: messages saying one of these words are left out of the
+/// timeline, here only. Kept lowercased; none while it's off.
+static BLOCKED_WORDS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// Block Keywords: on with the words as Settings has them, separated by
+/// commas; off, or with none, nothing is hidden.
+pub fn set_block_keywords(on: bool, list: &str) {
+    let words = if on {
+        list.split([',', ';', '\n'])
+            .map(|word| word.trim().to_lowercase())
+            .filter(|word| !word.is_empty())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    *BLOCKED_WORDS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = words;
+}
+
+/// Whether Block Keywords hides a message saying `body`: one of its words
+/// is in it, whatever the case.
+pub fn blocks_text(body: &str) -> bool {
+    let words = BLOCKED_WORDS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if words.is_empty() || body.is_empty() {
+        return false;
+    }
+    let body = body.to_lowercase();
+    words.iter().any(|word| body.contains(word.as_str()))
+}
+
+/// Whether Block Keywords has any word to hide.
+pub fn blocks_any() -> bool {
+    !BLOCKED_WORDS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_empty()
+}
+
+/// Embedded URLs: links to posts go to the sites that embed them.
+static EMBEDDED_URLS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_embedded_urls(on: bool) {
+    EMBEDDED_URLS.store(on, Ordering::Relaxed);
+}
+
+pub fn embedded_urls() -> bool {
+    EMBEDDED_URLS.load(Ordering::Relaxed)
+}
+
+/// Favorite Media: any picture or video can join the favourite GIFs.
+static FAVORITE_MEDIA: AtomicBool = AtomicBool::new(false);
+
+pub fn set_favorite_media(on: bool) {
+    FAVORITE_MEDIA.store(on, Ordering::Relaxed);
+}
+
+pub fn favorite_media() -> bool {
+    FAVORITE_MEDIA.load(Ordering::Relaxed)
+}
+
 /// New Channel Alerts: a notification when a server gets a channel.
 static NEW_CHANNEL_ALERTS: AtomicBool = AtomicBool::new(false);
 
@@ -301,6 +364,13 @@ pub fn anti_group_call() -> bool {
 #[cfg(feature = "discord")]
 pub use backcord_discord::custom_activity::{CustomActivity, preview, set_custom_activity};
 
+/// Music Rich Presence: the song Last.fm or ListenBrainz says plays, shown
+/// as Listening; see `backcord_discord::music_presence`.
+#[cfg(feature = "discord")]
+pub use backcord_discord::music_presence::{
+    LASTFM, LISTENBRAINZ, MusicPresence, set_music_presence,
+};
+
 /// Anti Nickname Change: someone else's change to this account's nickname
 /// in a server, where it may change its own, is set back; see
 /// `backcord_discord::service::set_keep_nickname`.
@@ -309,6 +379,12 @@ pub fn set_keep_nickname(on: bool) {
     backcord_discord::service::set_keep_nickname(on);
 }
 
+/// The notification plug-ins' rules, which Discord's side applies to each
+/// new message; see `backcord_discord::notify_rules`.
+#[cfg(feature = "discord")]
+pub use backcord_discord::notify_rules::{
+    AntiPing, Bypass, Keywords, NotifyRules, OnePing, set as set_notify_rules,
+};
 /// New Server Settings: the notification settings set in each server this
 /// account joins; see `backcord_discord::service::set_new_server_settings`.
 #[cfg(feature = "discord")]
@@ -722,4 +798,103 @@ pub fn timed_messages() -> Option<u64> {
 #[cfg(feature = "discord")]
 pub fn arm_timed(channel: &str, after_ms: u64) {
     backcord_discord::service::arm_timed(channel, after_ms);
+}
+
+/// Reply Ping Control: whether a new reply mentions the person it replies
+/// to, by who they are and then by its mode; [`ReplyPings::OFF`] leaves
+/// it to the usual (Settings' "Ping on reply" and the reply bar's @).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReplyPings {
+    pub mode: ReplyPingMode,
+    /// Discord user ids always mentioned, and never mentioned; a person in
+    /// both is never mentioned.
+    pub always: Vec<String>,
+    pub never: Vec<String>,
+}
+
+/// Reply Ping Control's mode for those in neither list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReplyPingMode {
+    /// As Settings' "Ping on reply" says.
+    #[default]
+    Usual,
+    Always,
+    Never,
+}
+
+impl ReplyPings {
+    pub const OFF: Self = Self {
+        mode: ReplyPingMode::Usual,
+        always: Vec::new(),
+        never: Vec::new(),
+    };
+
+    /// Whether a reply to `author` (a Discord user id, if known) mentions
+    /// them, `usual` being what it would without the feature.
+    pub fn ping(&self, author: Option<&str>, usual: bool) -> bool {
+        if let Some(author) = author {
+            if self.never.iter().any(|id| id == author) {
+                return false;
+            }
+            if self.always.iter().any(|id| id == author) {
+                return true;
+            }
+        }
+        match self.mode {
+            ReplyPingMode::Usual => usual,
+            ReplyPingMode::Always => true,
+            ReplyPingMode::Never => false,
+        }
+    }
+}
+
+static REPLY_PINGS: std::sync::RwLock<ReplyPings> = std::sync::RwLock::new(ReplyPings::OFF);
+
+#[cfg(test)]
+thread_local! {
+    /// A test's own Reply Ping Control: off unless the test turns it on.
+    static TEST_REPLY_PINGS: std::cell::RefCell<ReplyPings> = const { std::cell::RefCell::new(ReplyPings::OFF) };
+}
+
+/// Sets Reply Ping Control; [`ReplyPings::OFF`] turns it off.
+pub fn set_reply_pings(pings: ReplyPings) {
+    #[cfg(test)]
+    TEST_REPLY_PINGS.with(|kept| *kept.borrow_mut() = pings.clone());
+    *REPLY_PINGS
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = pings;
+}
+
+/// Whether a new reply to `author` mentions them, as Reply Ping Control
+/// decides; `usual` while it's off.
+pub fn reply_ping_for(author: Option<&str>, usual: bool) -> bool {
+    #[cfg(test)]
+    return TEST_REPLY_PINGS.with(|kept| kept.borrow().ping(author, usual));
+    #[cfg(not(test))]
+    REPLY_PINGS
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .ping(author, usual)
+}
+
+/// The Discord user ids in a list as written: runs of 17 to 20 digits,
+/// whatever is between them.
+pub fn user_ids(written: &str) -> Vec<String> {
+    written
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|run| (17..=20).contains(&run.len()))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Quick Reply: Ctrl+Up and Ctrl+Down pick the message to reply to, and
+/// with Shift one of this account's to edit.
+static QUICK_REPLY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_quick_reply(on: bool) {
+    QUICK_REPLY.store(on, Ordering::Relaxed);
+}
+
+pub fn quick_reply() -> bool {
+    QUICK_REPLY.load(Ordering::Relaxed)
 }

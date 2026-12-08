@@ -13,6 +13,25 @@ use crate::chat::NotifyLevel;
 #[cfg(feature = "discord")]
 use backcord_discord::{marked::MarkedServer, notifications::Level, ready::permission};
 
+/// Server Info: what a Discord server's card shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerInfo {
+    pub name: String,
+    /// When it was made, in Unix milliseconds, from its id.
+    pub created: u64,
+    /// Its owner's name, else their id, when known.
+    pub owner: Option<String>,
+    pub owner_id: Option<String>,
+    pub members: Option<u64>,
+    pub text_channels: usize,
+    pub voice_channels: usize,
+    pub categories: usize,
+    /// Its roles, @everyone left out.
+    pub roles: usize,
+    pub verified: bool,
+    pub community: bool,
+}
+
 /// The Discord server and, for a room id, the channel or category a place
 /// names: a server id or a room id.
 #[cfg(feature = "discord")]
@@ -96,6 +115,45 @@ impl Application {
         let (guild, channel) = place(at)?;
         let server = snapshot.servers.iter().find(|server| server.id == guild)?;
         Some((server, channel, snapshot.user_id.as_deref()?))
+    }
+
+    /// Server Info: the card of the Discord server `id`, when it's known.
+    pub fn server_info(&self, id: &str) -> Option<ServerInfo> {
+        #[cfg(feature = "discord")]
+        if let Some((server, None, _)) = self.discord_place(id) {
+            /// When Discord's snowflakes start, in Unix milliseconds.
+            const DISCORD_EPOCH: u64 = 1_420_070_400_000;
+            let created = server
+                .id
+                .parse::<u64>()
+                .map_or(0, |snowflake| (snowflake >> 22) + DISCORD_EPOCH);
+            let owner = server.owner_id.as_deref().map(|owner| {
+                let facts = self.author_facts(id, owner);
+                match (facts.display, facts.username) {
+                    (Some(display), Some(username)) if display != username => {
+                        format!("{display} ({username})")
+                    }
+                    (_, Some(username)) => username,
+                    (Some(display), None) => display,
+                    (None, None) => owner.to_owned(),
+                }
+            });
+            return Some(ServerInfo {
+                name: server.name.clone(),
+                created,
+                owner,
+                owner_id: server.owner_id.clone(),
+                members: server.member_count,
+                text_channels: server.text_channels.len(),
+                voice_channels: server.voice_channels.len(),
+                categories: server.categories.len(),
+                roles: server.roles.len().saturating_sub(1),
+                verified: server.verified,
+                community: server.community,
+            });
+        }
+        let _ = id;
+        None
     }
 
     /// The user id of the owner of the Discord server a place is in, when

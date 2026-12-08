@@ -166,6 +166,18 @@ impl<'a> Page<'a> {
                 Pref::CollapseLong,
             ),
             self.flip(
+                backcord_iced_kit::i18n::tr("Code block colours"),
+                backcord_iced_kit::i18n::tr("Code in a block whose fence names its language, such as ```rust, ```py or ```json, shows its keywords, strings, comments and numbers in colour, as a code editor does."),
+                prefs.code_colours.unwrap_or(true),
+                Pref::CodeColours,
+            ),
+            self.flip(
+                backcord_iced_kit::i18n::tr("Markdown tables"),
+                backcord_iced_kit::i18n::tr("A table written as on GitHub, its cells between | and a row of dashes under the first, shows as a table, its columns aligned as the dashes say (:-: centred, --: right). One that isn't well made shows as typed."),
+                prefs.markdown_tables.unwrap_or(false),
+                Pref::MarkdownTables,
+            ),
+            self.flip(
                 backcord_iced_kit::i18n::tr("Show boost gems"),
                 backcord_iced_kit::i18n::tr("A gem by the name of each member boosting their Discord server, in the member list."),
                 prefs.boost_gems.unwrap_or(true),

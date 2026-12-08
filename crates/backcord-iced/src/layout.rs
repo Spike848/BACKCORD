@@ -236,9 +236,58 @@ impl KeptSticker {
 /// Corners as drawn: [`Prefs::corners`] unless set.
 pub const CORNERS: u8 = 100;
 
+/// Modes' mode: a Discord status, a custom status and Focus Mode, set
+/// together with a click.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Mode {
+    pub label: String,
+    /// Discord's key: online, idle, dnd or invisible.
+    pub status: String,
+    /// The custom status's emoji and words; none clears it.
+    pub custom: Option<(Option<String>, String)>,
+    pub focus: bool,
+}
+
+/// Profile Sets' preset: the profile editor's texts, under a label.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ProfileSet {
+    pub label: String,
+    pub name: String,
+    pub pronouns: String,
+    pub bio: String,
+    pub colour: String,
+    pub theme_top: String,
+    pub theme_bottom: String,
+}
+
+impl ProfileSet {
+    /// Whether it keeps the same texts as `other`, whatever its label.
+    pub fn same(&self, other: &Self) -> bool {
+        Self {
+            label: String::new(),
+            ..self.clone()
+        } == Self {
+            label: String::new(),
+            ..other.clone()
+        }
+    }
+}
+
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    /// GIF Collections: on, and the collections, each a name and its
+    /// favourite GIFs' pages.
+    pub gif_collections_on: Option<bool>,
+    pub gif_collections: Vec<(String, Vec<String>)>,
+    /// Modes: on, and the modes kept.
+    pub modes_on: Option<bool>,
+    pub modes: Vec<Mode>,
+    /// Profile Sets: on, and the presets kept.
+    pub profile_sets: Option<bool>,
+    pub profile_set_list: Vec<ProfileSet>,
     /// Messages: the clock, its seconds, the date's order (an index into
     /// `clock::DateFormat::ALL`, following the clock unless chosen), the
     /// text's size (0 small, 1 default, 2 large), link previews, boost gems,
@@ -416,6 +465,49 @@ pub struct Prefs {
     /// message sounds, as Do Not Disturb, whatever the status; off unless
     /// turned on.
     pub focus_mode: bool,
+    /// The notification plug-ins (`settings/pages/notify_plugins.rs`),
+    /// each off unless turned on, with lists of Discord ids written apart.
+    /// Message Notifier and its people, whose every message notifies, even
+    /// where muted; Silence Users and its people, whose messages and
+    /// mentions neither notify nor show unread.
+    pub message_notifier: Option<bool>,
+    pub notify_people: Option<String>,
+    pub silence_users: Option<bool>,
+    pub silenced_people: Option<String>,
+    /// One Ping per DM, where it holds (by its place in `ONE_PING_PLACES`,
+    /// both DMs and groups unless chosen), whether mentions still notify
+    /// (on unless turned off), and the people it leaves out.
+    pub one_ping: Option<bool>,
+    pub one_ping_places: Option<usize>,
+    pub one_ping_mentions: Option<bool>,
+    pub one_ping_excluded: Option<String>,
+    /// Bypass Do Not Disturb: the people, channels (and DMs) and servers
+    /// that notify through Do Not Disturb.
+    pub bypass_dnd: Option<bool>,
+    pub bypass_dnd_users: Option<String>,
+    pub bypass_dnd_channels: Option<String>,
+    pub bypass_dnd_servers: Option<String>,
+    /// Quiet Hours: from and to, `HH:MM` (23:00 to 08:00 unless chosen),
+    /// and whether notifications hide too, not only their sounds.
+    pub quiet_hours: Option<bool>,
+    pub quiet_from: Option<String>,
+    pub quiet_to: Option<String>,
+    pub quiet_popups: Option<bool>,
+    /// Keyword Notify: its words, written apart by commas, and its regular
+    /// expression; matching case (off unless turned on), ignoring bots and
+    /// one's own messages (each on unless turned off), and the servers it
+    /// leaves out.
+    pub keyword_notify: Option<bool>,
+    pub keywords: Option<String>,
+    pub keyword_pattern: Option<String>,
+    pub keyword_case: Option<bool>,
+    pub keyword_ignore_bots: Option<bool>,
+    pub keyword_ignore_own: Option<bool>,
+    pub keyword_excluded: Option<String>,
+    /// Anti Ping, and the servers and people whose mentions still ping.
+    pub anti_ping: Option<bool>,
+    pub anti_ping_servers: Option<String>,
+    pub anti_ping_users: Option<String>,
     /// Phoenix's Game Mode: while a detected game runs and BACKCORD isn't
     /// in front, animations hold still and the window redraws less; on
     /// unless turned off.
@@ -447,6 +539,17 @@ pub struct Prefs {
     pub show_idle: Option<bool>,
     /// Game Activity's own games: an executable and what to show for it.
     pub game_executables: Vec<(String, String)>,
+    /// Game Activity's status while playing, off unless turned on, and the
+    /// status it sets (`application::STATUSES_WHILE_PLAYING`), Do Not
+    /// Disturb unless another is chosen.
+    pub status_while_playing: bool,
+    pub playing_status: Option<String>,
+    /// Ignore Activities: the games and activities kept off the profile by
+    /// name, and with `only_allowed_activities` (off unless turned on), the
+    /// only ones that show instead.
+    pub ignored_activities: Vec<String>,
+    pub allowed_activities: Vec<String>,
+    pub only_allowed_activities: bool,
     /// About: looking for releases, nightlies among them, the release
     /// skipped, and the last told of in a notification.
     /// On unless turned off: a newer release is told of in a notification.
@@ -508,6 +611,18 @@ pub struct Prefs {
     pub copy_anything: Option<bool>,
     /// Voice Watch: live streams and a voice log across servers; off unless turned on.
     pub voice_watch: Option<bool>,
+    /// Call Timer: the call's length in its dock, and how long each person
+    /// has been in a voice channel; on unless turned off.
+    pub call_timer: Option<bool>,
+    /// Voice Channel Search: `!` in the quick switcher lists every voice
+    /// channel with who's in it, and Join; off unless turned on.
+    pub voice_channel_search: Option<bool>,
+    /// Friends in Voice: the friends list's button listing the friends in
+    /// voice, to join; off unless turned on.
+    pub friends_in_voice: Option<bool>,
+    /// VC Panel Settings: the volumes and devices in the call's dock; off
+    /// unless turned on.
+    pub vc_panel_settings: Option<bool>,
     /// Video Download: links' menus save their video with yt-dlp; off unless turned on.
     pub video_download: Option<bool>,
     /// New Channel Alerts: a notification for each new server channel; off unless turned on.
@@ -568,14 +683,102 @@ pub struct Prefs {
     pub reveal_links: Option<bool>,
     pub long_as_file: Option<bool>,
     pub stream_peek: Option<bool>,
+    /// Hide Servers: on, the servers it hides by id, and the Hidden
+    /// servers folder at the rail's end.
+    pub hide_servers: Option<bool>,
+    pub hidden_servers: Vec<String>,
+    pub hidden_servers_folder: Option<bool>,
+    /// Server Pinner: on, and the servers at the rail's top by id, the
+    /// first pinned first.
+    pub server_pinner: Option<bool>,
+    pub pinned_servers: Vec<String>,
+    /// Plugins' sections folded shut, by [`crate::settings::PluginGroup`] key.
+    pub folded_plugin_groups: Vec<String>,
+    /// Unread Count Badge: on, and counting in muted servers too.
+    pub unread_count_badge: Option<bool>,
+    pub unread_count_muted: Option<bool>,
+    /// Message Peek: a DM's latest message under its name.
+    pub message_peek: Option<bool>,
+    /// User Voice Show: the member list marks who is in a voice channel.
+    pub user_voice_show: Option<bool>,
+    /// Favorite Media.
+    pub favorite_media: Option<bool>,
+    /// Collapsible UI: on, and what Focus View hides beside the server list:
+    /// the channel list (with the account card), else the account card.
+    pub collapsible_ui: Option<bool>,
+    pub collapse_channels: Option<bool>,
+    pub collapse_card: Option<bool>,
+    /// Status Presets: on, and the custom statuses kept, each its emoji and words.
+    pub status_presets_on: Option<bool>,
+    pub status_presets: Vec<(Option<String>, String)>,
+    /// Timezones: on, and its lines of an id and a UTC offset.
+    pub timezones: Option<bool>,
+    pub user_timezones: Option<String>,
+    /// Custom User Colors: on, and its lines of an id and a hex colour.
+    pub custom_user_colors: Option<bool>,
+    pub user_colors: Option<String>,
+    /// Instant Screenshare.
+    pub instant_screenshare: Option<bool>,
+    /// Embedded URLs.
+    pub embedded_urls: Option<bool>,
+    /// Server Info.
+    pub server_info: Option<bool>,
+    /// Block Keywords: on, and its words as written, separated by commas.
+    pub block_keywords: Option<bool>,
+    pub blocked_words: Option<String>,
+    /// New User Indicator.
+    pub new_user_indicator: Option<bool>,
+    /// Mute All Servers.
+    pub mute_all_servers: Option<bool>,
     pub quote_image: Option<bool>,
     pub timed_messages: Option<bool>,
     /// Timed Messages' time, a place in its choices.
     pub timed_after: Option<usize>,
+    /// The plug-ins for writing and messages (`settings/pages/composing.rs`),
+    /// each off unless turned on: Quick Reply; Message Click Actions, with
+    /// its double click and its click with Backspace held (on unless turned
+    /// off); Reply Ping Control, with its mode (0 as usual, 1 always, 2
+    /// never) and its lists of ids as written; Silent Message Toggle, and
+    /// whether its bell stays lit after a message; Text Replace and its
+    /// rules; Scheduled Messages.
+    pub quick_reply: Option<bool>,
+    pub click_actions: Option<bool>,
+    pub click_double: Option<bool>,
+    pub click_delete: Option<bool>,
+    pub reply_ping_control: Option<bool>,
+    pub reply_ping_mode: Option<u8>,
+    pub reply_ping_always: Option<String>,
+    pub reply_ping_never: Option<String>,
+    pub silent_toggle: Option<bool>,
+    pub silent_toggle_stays: Option<bool>,
+    pub text_replace: Option<bool>,
+    pub text_replace_rules: Option<Vec<backcord_core::text_replace::Rule>>,
+    pub scheduled_messages: Option<bool>,
+    /// Quick Delete, Send Timestamps with its key that turns the times
+    /// written in the draft into timestamps, and Game Activity Toggle
+    /// (`settings/pages/quick_tools.rs`), each off unless turned on.
+    pub quick_delete: Option<bool>,
+    pub send_timestamps: Option<bool>,
+    pub timestamp_keys: Option<bool>,
+    pub game_activity_toggle: Option<bool>,
     pub local_decoration_on: Option<bool>,
     /// Local Decoration's SKU.
     pub local_decoration: Option<String>,
     pub role_colors_everywhere: Option<bool>,
+    /// Messages' Code block colours (on unless turned off) and Markdown
+    /// Tables (off unless turned on).
+    pub code_colours: Option<bool>,
+    pub markdown_tables: Option<bool>,
+    /// Show Me Your Name with its format (a place in
+    /// `name_tags::NAME_FORMATS`), Show Roles in Chat, and Staff Tags with
+    /// the staff it marks (each of those on unless turned off).
+    pub show_me_your_name: Option<bool>,
+    pub name_format: Option<usize>,
+    pub roles_in_chat: Option<bool>,
+    pub staff_tags: Option<bool>,
+    pub staff_owner: Option<bool>,
+    pub staff_admin: Option<bool>,
+    pub staff_moderator: Option<bool>,
     pub message_preview: Option<bool>,
     pub voice_narrator: Option<bool>,
     pub voice_stats: Option<bool>,
@@ -625,6 +828,10 @@ pub struct Prefs {
     /// Custom Activity (off unless turned on), and what it shows.
     pub custom_activity: Option<bool>,
     pub custom_activity_data: Option<backcord_core::extras::CustomActivity>,
+    /// Music Rich Presence (off unless turned on), and its service, name
+    /// and key.
+    pub music_presence: Option<bool>,
+    pub music_presence_data: Option<backcord_core::extras::MusicPresence>,
     /// Anti Nickname Change (off unless turned on).
     pub keep_nickname: Option<bool>,
     /// Anti Group Call (off unless turned on).
@@ -723,6 +930,18 @@ pub enum Animate {
 }
 
 impl Prefs {
+    /// The status a game played sets: none while it's off.
+    pub fn status_while_playing(&self) -> Option<String> {
+        self.status_while_playing.then(|| {
+            self.playing_status
+                .clone()
+                .filter(|status| {
+                    backcord_core::application::STATUSES_WHILE_PLAYING.contains(&status.as_str())
+                })
+                .unwrap_or_else(|| "dnd".to_owned())
+        })
+    }
+
     /// Badge Spoofer's settings, as the core takes them.
     pub fn badge_spoofer(&self) -> backcord_core::badge_spoofer::BadgeSpoofer {
         use backcord_core::badge_spoofer::{BOOSTS, BadgeSpoofer, HOUSES, NITRO};
@@ -1056,6 +1275,7 @@ impl Layout {
             Action::ReplyPing(self.prefs.reply_ping.unwrap_or(true)),
             Action::SetCosmetics(self.prefs.cosmetics()),
             Action::StripTracking(self.prefs.strip_tracking.unwrap_or(true)),
+            Action::StatusWhilePlaying(self.prefs.status_while_playing()),
             Action::HideNameplates(!self.prefs.nameplates.unwrap_or(true)),
             Action::AntiDisconnect(self.prefs.anti_disconnect.unwrap_or(false)),
             Action::AutoUnmute(self.prefs.auto_unmute.unwrap_or(false)),

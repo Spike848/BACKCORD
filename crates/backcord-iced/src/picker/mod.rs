@@ -98,6 +98,13 @@ pub enum Event {
     Tone(u8),
     /// The Super Reaction toggle beside the search, for a reaction.
     SuperReactions,
+    /// GIF Collections: a collection shown in Favorites (none for all), a
+    /// new one named as the search field reads, one deleted, and a tile's
+    /// GIF put in the collection last chosen or taken out of the one shown.
+    Collection(Option<usize>),
+    NewCollection,
+    DeleteCollection(usize),
+    Collect(usize),
 }
 
 /// The expression picker's own width, and its height, as Discord's; its
@@ -364,6 +371,64 @@ impl Picker {
                     Tab::Gifs => self.gif_star(index, cx),
                     Tab::Stickers => self.sticker_star(index, cx),
                 }
+                cx.touch();
+                Task::none()
+            }
+            Event::Collection(at) => {
+                if let Some(tab) = &mut self.gifs {
+                    tab.collection = at;
+                    if at.is_some() {
+                        tab.last_collection = at;
+                    }
+                }
+                self.built = 0;
+                cx.touch();
+                Task::none()
+            }
+            Event::NewCollection => {
+                let named = self.field.text().trim().to_owned();
+                let collections = &mut cx.layout.prefs.gif_collections;
+                let name = if named.is_empty() {
+                    format!(
+                        "{} {}",
+                        backcord_iced_kit::i18n::tr("Collection"),
+                        collections.len() + 1
+                    )
+                } else {
+                    named
+                };
+                if collections.len() < 30 && !collections.iter().any(|(kept, _)| *kept == name) {
+                    collections.push((name, Vec::new()));
+                    let at = collections.len() - 1;
+                    let kept = collections.clone();
+                    cx.keep("gif_collections", kept);
+                    if let Some(tab) = &mut self.gifs {
+                        tab.collection = Some(at);
+                        tab.last_collection = Some(at);
+                    }
+                }
+                self.built = 0;
+                cx.touch();
+                Task::none()
+            }
+            Event::DeleteCollection(at) => {
+                let collections = &mut cx.layout.prefs.gif_collections;
+                if at < collections.len() {
+                    collections.remove(at);
+                }
+                let kept = collections.clone();
+                cx.keep("gif_collections", kept);
+                if let Some(tab) = &mut self.gifs {
+                    tab.collection = None;
+                    tab.last_collection = None;
+                }
+                self.built = 0;
+                cx.touch();
+                Task::none()
+            }
+            Event::Collect(index) => {
+                self.gif_collect(index, cx);
+                self.built = 0;
                 cx.touch();
                 Task::none()
             }

@@ -34,7 +34,9 @@ member list, the DMs, and the lists still to come build on it.
   the friend and block choices, Mute, Open in Mod View, Timeout, Kick
   and Ban by name, Pin, for a Discord user Copy Profile Link, Copy Avatar
   Image Link and (once their profile has come with a banner) Copy Banner
-  Image Link (`person_menu::copy_links`),
+  Image Link (`person_menu::copy_links`), Notify When They Write, Silence
+  Pings and Notify in Do Not Disturb, each while its notification plug-in
+  is on, boxes ticked while it lists them (see [settings](settings.md)),
   and Copy ID, each row with its icon (`place_menus::icon`, one for a
   choice in every menu that offers it). Roles, Invite to server, Mute and Apps open submenus built
   as the menu opens: the server's roles this account may give or take
@@ -236,7 +238,11 @@ member list, the DMs, and the lists still to come build on it.
 - The friends list (`friends/`, the Requests screen in `friends/requests.rs`), from Friends on the DM home: the
   header's Online, All and Pending tabs (Pending goes to Requests), Add Friend, which
   takes the list's place with Discord's Add Friend page (below), and at its end a button for a
-  new group DM, which opens the same chooser as a new message; under it,
+  new group DM, which opens the same chooser as a new message; with Friends in Voice on
+  (Plugins, off unless turned on), In Voice (N) after Add Friend, whose menu lists the friends
+  in a server's voice channel with their avatar and "{channel} — {server}", a click on one
+  joining that channel (greyed where this account may not join or is in that call;
+  `friends::in_voice`); under it,
   once some account is blocked or ignored, a note that they are in the
   settings ("Go to Settings"; closed by its x for the session), a search box with a magnifier and
   Phoenix's Customize Friends List beside it, then the list in sections (`friends/sections.rs`), each

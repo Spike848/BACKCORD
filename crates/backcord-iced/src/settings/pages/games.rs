@@ -10,10 +10,35 @@ use super::{GameDraft, GameEvent};
 use crate::settings::{Event, Page, Settings};
 use crate::{
     app::Message,
-    controls::{Kind, action},
+    controls::{Kind, action, choices},
     ctx::Cx,
     form::{self, switch},
 };
+
+/// Status while playing's choices: each label, in the order of
+/// `application::STATUSES_WHILE_PLAYING`.
+const PLAYING_STATUSES: [&str; 3] = ["Do Not Disturb", "Idle", "Invisible"];
+
+/// Hands Discord's side Ignore Activities' lists.
+pub fn ignored_activities(prefs: &crate::layout::Prefs) {
+    let only = prefs.only_allowed_activities;
+    let names = if only {
+        &prefs.allowed_activities
+    } else {
+        &prefs.ignored_activities
+    };
+    backcord_core::discord::set_ignored_activities(names, only);
+}
+
+/// Whether `name` shows on the profile, as Ignore Activities' lists say.
+fn activity_shown(prefs: &crate::layout::Prefs, name: &str) -> bool {
+    let same = |listed: &String| backcord_core::discord::same_activity(listed, name);
+    if prefs.only_allowed_activities {
+        prefs.allowed_activities.iter().any(same)
+    } else {
+        !prefs.ignored_activities.iter().any(same)
+    }
+}
 
 /// A custom game's name, at its longest.
 pub(super) const GAME_NAME: usize = 128;
@@ -65,6 +90,44 @@ impl Settings {
         let draft = &mut self.game;
         match event {
             GameEvent::Show(on) => cx.dispatch(Action::ShowGame(on)),
+            GameEvent::StatusWhilePlaying(on) => {
+                cx.layout.prefs.status_while_playing = on;
+                cx.keep("status_while_playing", on);
+                cx.dispatch(Action::StatusWhilePlaying(
+                    cx.layout.prefs.status_while_playing(),
+                ));
+            }
+            GameEvent::PlayingStatus(at) => {
+                let Some(status) = backcord_core::application::STATUSES_WHILE_PLAYING.get(at)
+                else {
+                    return;
+                };
+                cx.layout.prefs.playing_status = Some((*status).to_owned());
+                cx.keep("playing_status", status);
+                cx.dispatch(Action::StatusWhilePlaying(
+                    cx.layout.prefs.status_while_playing(),
+                ));
+            }
+            GameEvent::ShowActivity(name, show) => {
+                let prefs = &mut cx.layout.prefs;
+                let (list, key, listed) = if prefs.only_allowed_activities {
+                    (&mut prefs.allowed_activities, "allowed_activities", show)
+                } else {
+                    (&mut prefs.ignored_activities, "ignored_activities", !show)
+                };
+                list.retain(|other| !backcord_core::discord::same_activity(other, &name));
+                if listed {
+                    list.push(name);
+                }
+                let kept = list.clone();
+                ignored_activities(prefs);
+                cx.keep(key, kept);
+            }
+            GameEvent::OnlyAllowed(on) => {
+                cx.layout.prefs.only_allowed_activities = on;
+                ignored_activities(&cx.layout.prefs);
+                cx.keep("only_allowed_activities", on);
+            }
             GameEvent::Executable(text) => draft.executable = text,
             GameEvent::Name(text) => draft.name = text,
             GameEvent::Edit(index) => {
@@ -130,12 +193,15 @@ impl<'a> Page<'a> {
             .description(backcord_iced_kit::i18n::tr("BACKCORD looks for games among the programs running, and on Linux takes the Rich Presence games send. Your Discord account keeps this setting, so it's the same in Discord's apps."))
             .locked(backcord_iced_kit::i18n::tr("Link a Discord account first."))
             .view(self.cx.look),
+        ];
+        self.playing_parts(&mut parts, linked);
+        parts.extend([
             form::heading(theme, backcord_iced_kit::i18n::tr("CUSTOM GAMES")),
             form::note(
                 theme,
                 backcord_iced_kit::i18n::tr("Name a game by its executable, a file name or a full path, and what to show after Playing. These come before the games BACKCORD knows, but a game's Rich Presence comes first."),
             ),
-        ];
+        ]);
         for (index, (executable, name)) in self.cx.layout.prefs.game_executables.iter().enumerate()
         {
             parts.push(
@@ -224,5 +290,81 @@ impl<'a> Page<'a> {
         }
         parts.push(form::buttons(buttons));
         form::page(parts)
+    }
+
+    /// Status while playing, and Ignore Activities' list: each game and
+    /// activity seen this run or listed, with a switch that shows it.
+    fn playing_parts(&self, parts: &mut Vec<Element<'a, Message>>, linked: bool) {
+        let tr = backcord_iced_kit::i18n::tr;
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let on = prefs.status_while_playing;
+        parts.push(
+            switch(
+                tr("Status while playing"),
+                on,
+                linked.then(|| game_message(GameEvent::StatusWhilePlaying(!on))),
+            )
+            .description(tr("While a game plays, your status turns to the one chosen here, and goes back to the one before once it stops, unless you changed it meanwhile. Invisible stays invisible. It needs Share the game you play."))
+            .locked(tr("Link a Discord account first."))
+            .view(self.cx.look),
+        );
+        if on {
+            let chosen = prefs.status_while_playing().unwrap_or_default();
+            let current = backcord_core::application::STATUSES_WHILE_PLAYING
+                .iter()
+                .position(|status| *status == chosen)
+                .unwrap_or(0);
+            parts.push(choices(theme, &PLAYING_STATUSES.map(tr), current, |at| {
+                game_message(GameEvent::PlayingStatus(at))
+            }));
+        }
+        parts.push(form::heading(theme, tr("ACTIVITIES SHOWN")));
+        parts.push(form::note(
+            theme,
+            tr("The games and activities seen since BACKCORD started, and those you chose. One turned off never shows on your profile: the next game found shows instead. Your Custom Activity always shows."),
+        ));
+        let only = prefs.only_allowed_activities;
+        parts.push(
+            switch(
+                tr("Show only the ones turned on"),
+                only,
+                Some(game_message(GameEvent::OnlyAllowed(!only))),
+            )
+            .description(tr("Every other game and activity stays off your profile."))
+            .view(self.cx.look),
+        );
+        let seen = backcord_core::discord::seen_activities();
+        let mut names: Vec<&str> = Vec::new();
+        let listed = prefs
+            .ignored_activities
+            .iter()
+            .chain(&prefs.allowed_activities);
+        for name in seen.iter().chain(listed).map(|name| name.trim()) {
+            if !name.is_empty()
+                && !names
+                    .iter()
+                    .any(|known| backcord_core::discord::same_activity(known, name))
+            {
+                names.push(name);
+            }
+        }
+        if names.is_empty() {
+            parts.push(form::note(theme, tr("No game seen yet.")));
+        }
+        for name in names {
+            let shown = activity_shown(prefs, name);
+            parts.push(
+                switch(
+                    name.to_owned(),
+                    shown,
+                    Some(game_message(GameEvent::ShowActivity(
+                        name.to_owned(),
+                        !shown,
+                    ))),
+                )
+                .view(self.cx.look),
+            );
+        }
     }
 }

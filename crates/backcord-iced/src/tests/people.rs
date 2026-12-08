@@ -246,6 +246,7 @@ fn requests_list_someone_once_with_their_message() {
             preview: Some(Box::new(RequestPreview {
                 text: "Hi from Lena".into(),
                 at: 1_700_000_000_000,
+                own: false,
             })),
             ..template
         }));
@@ -1284,6 +1285,30 @@ fn a_friends_voice_channel_clicked_on_the_friends_screen_goes_to_it() {
     assert_eq!(state.selected.as_deref(), Some("party-voice"));
 }
 
+/// Friends in Voice, off unless turned on: the friends list's In Voice,
+/// with how many friends are in voice, lists each with the channel and
+/// server, and a click joins them.
+#[test]
+fn friends_in_voice_lists_the_friends_in_voice_and_joins_them() {
+    let (mut app, _folder) = preview();
+    riley_in_party(&mut app);
+    assert!(!shows(&app, "In Voice (1)"), "off unless turned on");
+    app.layout.prefs.friends_in_voice = Some(true);
+    assert!(shows(&app, "In Voice (1)"));
+    interact(&mut app, |ui| {
+        ui.click("In Voice (1)").expect("the button");
+    });
+    assert_eq!(menu_rows(&app), ["Riley"]);
+    let row = &app.win.menu.as_ref().expect("its menu").rows[0];
+    assert_eq!(row.subtitle.as_deref(), Some("Party — Co-op crew"));
+    assert!(!row.disabled);
+    let _ = app.update(Message::Menu(crate::menus::Event::Choose(0)));
+    let voice = &app.client.state().voice;
+    assert_eq!(voice.room.as_deref(), Some("party-voice"), "joined");
+    // In that call, her row can't join it again.
+    assert!(friends::in_voice(&app)[0].disabled);
+}
+
 #[test]
 fn a_voice_row_of_an_active_now_card_goes_to_its_channel() {
     let (mut app, _folder) = preview();
@@ -1322,6 +1347,7 @@ fn a_message_requests_time_today_follows_the_12_hour_clock() {
             preview: Some(Box::new(RequestPreview {
                 text: "Hi from Lena".into(),
                 at: now,
+                own: false,
             })),
             ..template
         }));

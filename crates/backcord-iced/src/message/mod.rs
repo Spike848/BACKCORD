@@ -940,11 +940,15 @@ fn author_line<'a>(
         ctx.in_server,
         theme.dark,
     );
-    let color = message.color.map_or(theme.channel_white, hex);
+    // Custom User Colors: a colour of your own for them, before any other.
+    let own_color = crate::user_colors::of(&ctx.layout.prefs, &message.sender);
+    let color = own_color.or(message.color).map_or(theme.channel_white, hex);
     // Out of a server a whole style shows; its first colour stands in
     // for the effect in a timeline row.
     let color = match &style {
-        Some(style) if !ctx.in_server => style.colors.first().map_or(color, |rgb| hex(*rgb)),
+        Some(style) if !ctx.in_server && own_color.is_none() => {
+            style.colors.first().map_or(color, |rgb| hex(*rgb))
+        }
         _ => color,
     };
     let font = style_font(style.as_ref().and_then(crate::looks::NameLook::font), 500);
@@ -955,10 +959,12 @@ fn author_line<'a>(
     .into_owned();
     // A gradient or holographic role draws the name in its colours.
     let spans = match (message.gradient, message.color) {
-        (Some(rest), Some(first)) if ctx.in_server => gradient_letters(&shown, first, rest)
-            .into_iter()
-            .map(|(letter, rgb)| span(letter).font(font).color(hex(rgb)))
-            .collect(),
+        (Some(rest), Some(first)) if ctx.in_server && own_color.is_none() => {
+            gradient_letters(&shown, first, rest)
+                .into_iter()
+                .map(|(letter, rgb)| span(letter).font(font).color(hex(rgb)))
+                .collect()
+        }
         _ => vec![span(shown).font(font)],
     };
     let name = Piece::new(spans, index, 0, Message::Link, Message::Select)
@@ -991,6 +997,48 @@ fn author_line<'a>(
     let mut line = row![person_menu(ctx, index, message, name)]
         .spacing(8)
         .align_y(Alignment::Center);
+    // Show Me Your Name's other names, Show Roles in Chat's role and Staff
+    // Tags' mark, as worked out with the row.
+    let tags = ctx.row_look(index).and_then(|look| look.author.as_deref());
+    if let Some(tags) = tags {
+        if let Some(names) = &tags.names {
+            line = line.push(text(names.as_str()).size(text_size(ctx)).color(theme.muted));
+        }
+        if let Some(staff) = tags.staff {
+            line = line.push(crate::name_tags::staff_mark(ctx.look, staff, 14.0, 1.0));
+        }
+        if let Some(days) = tags.new_days {
+            line = line.push(crate::name_tags::new_mark(ctx.look, days, 14.0));
+        }
+        if let Some((role, color)) = &tags.role {
+            line = line.push(crate::name_tags::role_chip(
+                ctx.look,
+                role,
+                *color,
+                text_size(ctx) * 0.75,
+            ));
+        }
+    }
+    // Timezones: the author's own time when they wrote it.
+    if let Some(offset) = crate::user_colors::offset_of(&ctx.layout.prefs, &message.sender)
+        && message.timestamp != 0
+    {
+        let local = crate::user_colors::local_time(
+            message.timestamp,
+            offset,
+            ctx.layout.prefs.twelve_hour_clock,
+        );
+        line = line.push(
+            iced::widget::tooltip(
+                text(format!("🕒 {local}"))
+                    .size(text_size(ctx) * 0.8)
+                    .color(theme.muted),
+                controls::tip(theme, backcord_iced_kit::i18n::tr("Their local time")),
+                iced::widget::tooltip::Position::Top,
+            )
+            .gap(6),
+        );
+    }
     if let Some(tag) = cosmetics.tag(message.tag.as_ref()) {
         let size = text_size(ctx) * 0.72;
         let chip = ctx.tag_chip(

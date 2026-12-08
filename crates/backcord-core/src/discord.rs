@@ -89,6 +89,35 @@ pub fn allow_discord_pages(on: bool) {
     let _ = on;
 }
 
+/// Ignore Activities: the games and activities kept off the profile by
+/// name, or with `only`, the only ones that show; see
+/// `backcord_discord::own_activity::Ignored`.
+pub fn set_ignored_activities(names: &[String], only: bool) {
+    #[cfg(feature = "discord")]
+    backcord_discord::own_activity::set_ignored(backcord_discord::own_activity::Ignored {
+        names: names.to_vec(),
+        only,
+    });
+    #[cfg(not(feature = "discord"))]
+    let _ = (names, only);
+}
+
+/// The games and activities seen this run, for Ignore Activities' list.
+pub fn seen_activities() -> std::sync::Arc<[String]> {
+    #[cfg(feature = "discord")]
+    return backcord_discord::own_activity::seen();
+    #[cfg(not(feature = "discord"))]
+    std::sync::Arc::default()
+}
+
+/// Whether two activity names are the same, but for case.
+pub fn same_activity(a: &str, b: &str) -> bool {
+    a.trim()
+        .chars()
+        .flat_map(char::to_lowercase)
+        .eq(b.trim().chars().flat_map(char::to_lowercase))
+}
+
 pub fn set_custom_games(games: &[(String, String)]) {
     #[cfg(feature = "discord")]
     backcord_discord::game_detection::custom_games::set(
@@ -990,6 +1019,13 @@ pub fn item_order(item: &str) -> Option<u64> {
     item.strip_prefix("d:")?.parse().ok()
 }
 
+/// A Discord channel's unread messages as Unread Count Badge counted
+/// them, while it's unread and they were counted.
+#[cfg(feature = "discord")]
+fn unread_count(marks: &backcord_discord::marked::ChannelMarks) -> Option<(u32, bool)> {
+    (marks.unread && marks.count.messages > 0).then_some((marks.count.messages, marks.count.more))
+}
+
 /// A DM or group DM as the DM list shows it.
 #[cfg(feature = "discord")]
 fn dm_room(snapshot: &Snapshot, dm: &Conversation, premium: u8, me: &str) -> ChatRoom {
@@ -1004,6 +1040,7 @@ fn dm_room(snapshot: &Snapshot, dm: &Conversation, premium: u8, me: &str) -> Cha
         members: dm.people as u64,
         online: None,
         unread: u64::from(dm.unread),
+        unread_count: None,
         mentions: dm.mentions,
         muted: dm.muted,
         last_read: read_item(dm.last_read),
@@ -1063,6 +1100,7 @@ fn dm_room(snapshot: &Snapshot, dm: &Conversation, premium: u8, me: &str) -> Cha
                     (text, _) => one_line(&chat::notification_text(text)),
                 },
                 at: backcord_discord::message::snowflake_ms(&preview.id),
+                own: preview.own,
             })
         }),
         voice_started: None,
@@ -1180,6 +1218,7 @@ fn server_rooms(
                     .map_or(0, |members| members.len() as u64),
                 online: None,
                 unread: u64::from(marks.unread),
+                unread_count: unread_count(&marks),
                 mentions: marks.mentions,
                 muted: marks.muted,
                 last_read: read_item(marks.last_read),
@@ -1246,6 +1285,7 @@ fn server_rooms(
                 members: listed.map_or(0, |listed| listed.count),
                 online: listed.and_then(|listed| listed.online),
                 unread: u64::from(marks.unread),
+                unread_count: unread_count(&marks),
                 mentions: marks.mentions,
                 // Muted itself or through its category.
                 muted: marks.muted,
@@ -1453,6 +1493,7 @@ fn thread_room(
         members: 0,
         online: None,
         unread: u64::from(thread.marks.unread),
+        unread_count: unread_count(&thread.marks),
         mentions: thread.marks.mentions,
         muted: thread.marks.muted,
         last_read: read_item(thread.marks.last_read),

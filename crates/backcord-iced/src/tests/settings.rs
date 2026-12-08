@@ -1254,6 +1254,10 @@ fn the_mic_test_without_a_call_deafens_nothing() {
 fn relationship_notifier_chooses_what_it_tells_of_and_keeps_it() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Extras);
+    // The card list is long: the search brings this card into view.
+    let _ = app.update(Message::Settings(Event::PluginSearch(
+        "Relationship Notifier".into(),
+    )));
     assert!(shows(&app, "Relationship Notifier"));
     let _ = app.update(Message::Settings(Event::Extra(Some(
         crate::settings::Extra::RelationshipNotifier,
@@ -1283,6 +1287,8 @@ fn relationship_notifier_chooses_what_it_tells_of_and_keeps_it() {
 fn fake_nitro_starts_off_and_keeps_its_settings() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Extras);
+    // The card list is long: the search brings this card into view.
+    let _ = app.update(Message::Settings(Event::PluginSearch("Fake Nitro".into())));
     assert!(shows(&app, "Fake Nitro"));
     assert_eq!(app.layout.prefs.fake_nitro, None, "off unless turned on");
     let _ = app.update(Message::Settings(Event::Extra(Some(
@@ -1333,6 +1339,10 @@ fn badge_spoofer_starts_off_and_dresses_only_ones_own_profile() {
     };
     let (mut app, folder) = preview();
     open(&mut app, Section::Extras);
+    // The card list is long: the search brings this card into view.
+    let _ = app.update(Message::Settings(Event::PluginSearch(
+        "Badge Spoofer".into(),
+    )));
     assert!(shows(&app, "Badge Spoofer"));
     assert_eq!(app.layout.prefs.badge_spoofer, None, "off unless turned on");
     assert!(!app.client.state().badge_spoofer.on);
@@ -1452,6 +1462,105 @@ fn badge_spoofer_starts_off_and_dresses_only_ones_own_profile() {
     assert!(badges(&app).is_empty());
 }
 
+/// Game Activity's status while playing: off as it starts, Do Not Disturb
+/// once on, another status chosen, all kept and handed to the core.
+#[test]
+fn status_while_playing_starts_off_and_keeps_its_status() {
+    use crate::settings::GameEvent;
+    let game = |event| Message::Settings(Event::Game(event));
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Games);
+    assert!(shows(&app, "Status while playing"));
+    assert!(!shows(&app, "Do Not Disturb"), "its statuses only once on");
+    assert_eq!(app.client.state().status_while_playing, None);
+    let _ = app.update(game(GameEvent::StatusWhilePlaying(true)));
+    assert!(shows(&app, "Do Not Disturb"));
+    assert_eq!(
+        app.client.state().status_while_playing.as_deref(),
+        Some("dnd")
+    );
+    let _ = app.update(game(GameEvent::PlayingStatus(1)));
+    assert_eq!(
+        app.client.state().status_while_playing.as_deref(),
+        Some("idle")
+    );
+    let layout = stored(&folder);
+    assert_eq!(layout["status_while_playing"], true);
+    assert_eq!(layout["playing_status"], "idle");
+    let again = start(&folder, true);
+    assert_eq!(
+        again.client.state().status_while_playing.as_deref(),
+        Some("idle")
+    );
+    let _ = app.update(game(GameEvent::StatusWhilePlaying(false)));
+    assert_eq!(app.client.state().status_while_playing, None);
+}
+
+/// Ignore Activities: a game turned off is listed and kept, and with only
+/// those turned on showing, the list it keeps is the other one.
+#[test]
+fn games_turned_off_are_kept_and_listed() {
+    use crate::settings::GameEvent;
+    let game = |event| Message::Settings(Event::Game(event));
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Games);
+    assert!(shows(&app, "Show only the ones turned on"));
+    let _ = app.update(game(GameEvent::ShowActivity("Some Game".into(), false)));
+    assert_eq!(app.layout.prefs.ignored_activities, ["Some Game"]);
+    assert!(shows(&app, "Some Game"), "listed to turn on again");
+    let _ = app.update(game(GameEvent::ShowActivity("some game".into(), true)));
+    assert!(app.layout.prefs.ignored_activities.is_empty(), "case aside");
+    let _ = app.update(game(GameEvent::OnlyAllowed(true)));
+    let _ = app.update(game(GameEvent::ShowActivity("Other".into(), true)));
+    assert_eq!(app.layout.prefs.allowed_activities, ["Other"]);
+    assert!(app.layout.prefs.ignored_activities.is_empty());
+    let layout = stored(&folder);
+    assert_eq!(layout["only_allowed_activities"], true);
+    assert_eq!(layout["allowed_activities"], serde_json::json!(["Other"]));
+}
+
+/// Music Rich Presence's card, off as it starts, and its dialog: Last.fm's
+/// key only for Last.fm, what's written kept.
+#[test]
+fn music_rich_presence_starts_off_and_keeps_its_account() {
+    use crate::settings::Pref;
+    let set = |pref| Message::Settings(Event::Pref(pref));
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Extras);
+    // The card list is long: the search brings this card into view.
+    let _ = app.update(Message::Settings(Event::PluginSearch(
+        "Music Rich Presence".into(),
+    )));
+    assert!(shows(&app, "Music Rich Presence"));
+    assert_eq!(
+        app.layout.prefs.music_presence, None,
+        "off unless turned on"
+    );
+    let _ = app.update(Message::Settings(Event::Extra(Some(
+        crate::settings::Extra::MusicPresence,
+    ))));
+    assert!(shows(&app, "Last.fm API key"));
+    assert!(shows(&app, "Spotify first"));
+    let _ = app.update(set(Pref::MusicPresence(true)));
+    let _ = app.update(set(Pref::MusicPresenceText(0, "someone".into())));
+    let _ = app.update(set(Pref::MusicPresenceText(1, "key".into())));
+    let _ = app.update(set(Pref::MusicPresenceSpotifyFirst(false)));
+    let data = app.layout.prefs.music_presence_data.clone().expect("kept");
+    assert_eq!(
+        (data.username.as_str(), data.api_key.as_str()),
+        ("someone", "key")
+    );
+    assert!(!data.spotify_first);
+    let _ = app.update(set(Pref::MusicPresenceService(
+        backcord_core::extras::LISTENBRAINZ,
+    )));
+    assert!(!shows(&app, "Last.fm API key"), "ListenBrainz needs none");
+    let layout = stored(&folder);
+    assert_eq!(layout["music_presence"], true);
+    assert_eq!(layout["music_presence_data"]["username"], "someone");
+    assert_eq!(layout["music_presence_data"]["service"], 1);
+}
+
 /// Auto Delete's card in Extra Features, off as it starts, and its dialog's
 /// times, kept across a restart.
 #[test]
@@ -1484,6 +1593,7 @@ fn auto_bump_starts_off_warns_and_checks_its_channel() {
     let set = |pref| Message::Settings(Event::Pref(pref));
     let (mut app, folder) = preview();
     open(&mut app, Section::Extras);
+    let _ = app.update(Message::Settings(Event::PluginSearch("Auto-bump".into())));
     assert!(shows(&app, "Auto-bump"));
     assert_eq!(app.layout.prefs.auto_bump, None, "off unless turned on");
     let _ = app.update(Message::Settings(Event::Extra(Some(
@@ -3032,4 +3142,102 @@ fn status_cycler_keeps_the_statuses_added() {
         again.layout.prefs.status_cycler_statuses,
         Some(vec!["Gaming".to_owned()])
     );
+}
+
+/// Messages' Code block colours (on) and Markdown tables (off) as they
+/// start, each switched and kept.
+#[test]
+fn code_colours_and_markdown_tables_switch_from_messages() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Messages);
+    assert!(shows(&app, "Code block colours") && shows(&app, "Markdown tables"));
+    assert!(crate::highlight::on() && !crate::markdown::tables());
+    interact(&mut app, |ui| {
+        ui.click("Markdown tables").expect("the switch");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Code block colours").expect("the switch");
+    });
+    assert_eq!(app.layout.prefs.markdown_tables, Some(true));
+    assert_eq!(app.layout.prefs.code_colours, Some(false));
+    assert!(crate::markdown::tables() && !crate::highlight::on());
+    assert_eq!(stored(&folder)["markdown_tables"], true);
+    assert_eq!(stored(&folder)["code_colours"], false);
+    crate::markdown::set_tables(false);
+    crate::highlight::set_on(true);
+}
+
+/// Show Me Your Name, Show Roles in Chat and Staff Tags in Extra Features,
+/// off as they start; Show Me Your Name's format and the staff Staff Tags
+/// marks, kept.
+#[test]
+fn name_tags_start_off_and_keep_their_settings() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Extras);
+    for name in ["Show Me Your Name", "Show Roles in Chat", "Staff Tags"] {
+        assert!(shows(&app, name), "{name}");
+    }
+    let prefs = &app.layout.prefs;
+    assert_eq!(
+        (
+            prefs.show_me_your_name,
+            prefs.roles_in_chat,
+            prefs.staff_tags
+        ),
+        (None, None, None),
+        "off unless turned on"
+    );
+    let _ = app.update(Message::Settings(Event::Extra(Some(
+        crate::settings::Extra::ShowMeYourName,
+    ))));
+    assert!(shows(&app, "Name (username)"));
+    interact(&mut app, |ui| {
+        ui.click("Name (display name, username)")
+            .expect("the format");
+    });
+    assert_eq!(app.layout.prefs.name_format, Some(2));
+    let _ = app.update(Message::Settings(Event::Extra(Some(
+        crate::settings::Extra::StaffTags,
+    ))));
+    for name in ["Owner", "Administrators", "Moderators"] {
+        assert!(shows(&app, name), "{name}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("Moderators").expect("the switch");
+    });
+    assert_eq!(app.layout.prefs.staff_moderator, Some(false));
+    assert_eq!(stored(&folder)["staff_moderator"], false);
+    assert_eq!(stored(&folder)["name_format"], 2);
+}
+
+/// Plugins shows its cards in sections, and every card has one: a card
+/// added with no section fails here until [`PluginGroup::of`] names it.
+#[test]
+fn every_plugin_card_is_in_a_section() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Extras);
+    assert!(shows(&app, "Writing and sending"));
+    // A section folds shut on a click on its heading, kept, and opens again.
+    interact(&mut app, |ui| {
+        ui.click("Writing and sending").expect("the heading");
+    });
+    assert_eq!(app.layout.prefs.folded_plugin_groups, ["writing"]);
+    assert!(!shows(&app, "Send Queue"), "folded shut");
+    assert!(shows(&app, "Clickable Roles"), "the next section moves up");
+    interact(&mut app, |ui| {
+        ui.click("Writing and sending").expect("the heading");
+    });
+    assert!(app.layout.prefs.folded_plugin_groups.is_empty());
+    let switches = crate::settings::plugin_switches(app.ctx());
+    assert!(switches.len() > 80, "the cards are listed");
+    // The title counts the cards on and all of them, whatever the search.
+    let on = switches.iter().filter(|switch| switch.on).count();
+    let count = format!("{on} on, {} in all", switches.len());
+    assert!(shows(&app, &count), "{count}");
+    let missing: Vec<String> = switches
+        .into_iter()
+        .filter(|switch| crate::settings::PluginGroup::of(&switch.flip).is_none())
+        .map(|switch| switch.name)
+        .collect();
+    assert!(missing.is_empty(), "no section for {missing:?}");
 }

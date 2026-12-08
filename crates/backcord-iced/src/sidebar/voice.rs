@@ -183,12 +183,41 @@ impl<'a> super::View<'a> {
                 opacity,
             ));
         }
+        // Staff Tags' mark, asked only while it marks someone.
+        let tags = crate::name_tags::Shown::of(&self.cx.layout.prefs);
+        if tags.staff.contains(&true)
+            && let Some(staff) = self
+                .cx
+                .app
+                .staff(room, &person.id)
+                .filter(|staff| tags.marks(*staff))
+        {
+            name = name.push(crate::name_tags::staff_mark(
+                self.cx.look,
+                staff,
+                14.0,
+                opacity,
+            ));
+        }
         let name = container(name).width(Length::Fill);
         // The name takes the room, its marks at the row's end.
         let mut face = row![avatar, name,]
             // The avatar's frame is 6 px wider than it, which this takes back.
             .spacing(2)
             .align_y(Alignment::Center);
+        // Call Timer: how long they've been in the channel, each second.
+        if crate::call::dock::call_timer(&self.cx.layout.prefs)
+            && let Some(since) = self.cx.call.seen.since(room, &person.id)
+        {
+            face = face.push(
+                container(
+                    crate::call::dock::clock(since)
+                        .size(12)
+                        .color(faded(theme.muted, opacity)),
+                )
+                .padding([0, 4]),
+            );
+        }
         if !person.elsewhere {
             if person.video {
                 face = face.push(self.cx.look.glyph(Icon::Video, 16, theme.muted));

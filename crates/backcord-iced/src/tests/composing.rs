@@ -1,0 +1,211 @@
+//! The plug-ins for writing and messages: Quick Reply's keys, Message Click
+//! Actions' double click and click to delete, Text Replace's rules in its
+//! dialog, and the question about scheduled messages missed.
+
+use backcord_core::application::{Compose, ScheduledMessage};
+use iced::keyboard::{self, key};
+
+use super::{change, interact, preview, shows};
+use crate::app::Message;
+
+/// Riley's message and one of this account's in the preview.
+const RILEYS: &str = "Yep. I should be free after dinner.";
+const OWN: &str = "Nice, let's get a game going.";
+
+fn ctrl(app: &mut crate::app::App, named: key::Named, shift: bool) {
+    let modifiers = if shift {
+        keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT
+    } else {
+        keyboard::Modifiers::CTRL
+    };
+    let _ = app.update(Message::Key(keyboard::Key::Named(named), modifiers));
+}
+
+fn replying_to(app: &crate::app::App) -> Option<String> {
+    match app.client.state().compose() {
+        Some(Compose::Reply { item, .. }) => Some(item.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn quick_reply_steps_up_and_down_and_with_shift_edits() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.quick_reply = Some(true);
+    crate::settings::apply_composing(&app.layout.prefs);
+    let messages = app.timeline.messages.clone();
+    let newest = messages
+        .iter()
+        .rev()
+        .find(|message| message.can_reply && !message.deleted)
+        .expect("a message to reply to");
+    ctrl(&mut app, key::Named::ArrowUp, false);
+    assert_eq!(
+        replying_to(&app).as_deref(),
+        Some(newest.item.as_str()),
+        "Up takes the newest"
+    );
+    ctrl(&mut app, key::Named::ArrowUp, false);
+    let above = replying_to(&app).expect("still replying");
+    assert_ne!(above, newest.item, "a second Up goes above it");
+    ctrl(&mut app, key::Named::ArrowDown, false);
+    assert_eq!(replying_to(&app).as_deref(), Some(newest.item.as_str()));
+    ctrl(&mut app, key::Named::ArrowDown, false);
+    assert!(replying_to(&app).is_none(), "Down past the newest lets go");
+
+    ctrl(&mut app, key::Named::ArrowUp, true);
+    let item = app.composer.editing.clone().expect("Ctrl+Shift+Up edits");
+    assert!(app.client.state().message(&item).expect("the message").own);
+    ctrl(&mut app, key::Named::ArrowDown, true);
+    assert!(
+        app.composer.editing.is_none(),
+        "Down past one's newest stops editing"
+    );
+}
+
+#[test]
+fn a_double_click_replies_to_others_and_edits_ones_own() {
+    let (mut app, _folder) = preview();
+    let double = |app: &mut crate::app::App, text: &str| {
+        interact(app, |ui| {
+            ui.click(text).expect("the message");
+            ui.click(text).expect("the message again");
+        });
+    };
+    // Off, as it starts: nothing.
+    double(&mut app, RILEYS);
+    assert!(replying_to(&app).is_none());
+
+    app.layout.prefs.click_actions = Some(true);
+    double(&mut app, RILEYS);
+    let item = replying_to(&app).expect("a double click replies");
+    assert_eq!(app.client.state().message(&item).expect("it").body, RILEYS);
+    let _ = app.update(Message::Write(crate::composer::Event::CancelReply));
+    double(&mut app, OWN);
+    assert!(app.composer.editing.is_some(), "one's own is edited");
+    let _ = app.update(Message::Write(crate::composer::Event::CancelEdit));
+
+    // Its double click turned off in its settings.
+    app.layout.prefs.click_double = Some(false);
+    double(&mut app, RILEYS);
+    assert!(replying_to(&app).is_none());
+}
+
+#[test]
+fn a_click_with_backspace_held_deletes_ones_own_at_once() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.click_actions = Some(true);
+    let own = |app: &crate::app::App| {
+        app.timeline
+            .messages
+            .iter()
+            .find(|message| message.body == OWN)
+            .map(|message| message.item.clone())
+    };
+    let item = own(&app).expect("one's own message");
+    // Someone else's isn't touched, and neither is one's own unheld.
+    let _ = app.update(Message::Composing(crate::composing::Event::DeleteHeld(
+        true,
+    )));
+    interact(&mut app, |ui| {
+        ui.click(RILEYS).expect("Riley's message");
+    });
+    assert!(shows(&app, RILEYS));
+    let _ = app.update(Message::Composing(crate::composing::Event::DeleteHeld(
+        false,
+    )));
+    interact(&mut app, |ui| {
+        ui.click(OWN).expect("the message");
+    });
+    assert!(own(&app).is_some());
+
+    let _ = app.update(Message::Composing(crate::composing::Event::DeleteHeld(
+        true,
+    )));
+    interact(&mut app, |ui| {
+        ui.click(OWN).expect("the message");
+    });
+    assert!(
+        app.client.state().confirm_delete.is_none(),
+        "it isn't asked about"
+    );
+    let gone = app
+        .client
+        .state()
+        .message(&item)
+        .is_none_or(|message| message.deleted);
+    assert!(gone, "the click deleted it");
+}
+
+#[test]
+fn text_replaces_dialog_adds_a_rule_and_tries_it() {
+    use crate::settings::{Extra, Pref};
+    let (mut app, _folder) = preview();
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(Message::Settings(crate::settings::Event::Open(
+        crate::settings::Section::Extras,
+    )));
+    assert!(shows(&app, "Text Replace"), "its card");
+    let _ = app.update(Message::Settings(crate::settings::Event::Extra(Some(
+        Extra::TextReplace,
+    ))));
+    let set = |app: &mut crate::app::App, setting| {
+        let _ = app.update(Message::Settings(crate::settings::Event::Pref(
+            Pref::Composing(setting),
+        )));
+    };
+    use crate::settings::ComposingSetting as Setting;
+    set(&mut app, Setting::TextReplace(true));
+    set(&mut app, Setting::RuleFind("(\\d+)c".into()));
+    set(&mut app, Setting::RuleRegex(true));
+    set(&mut app, Setting::RuleReplace("$1 °C".into()));
+    set(&mut app, Setting::RuleSample("it's 20c out".into()));
+    assert!(
+        shows(&app, "it's 20 °C out"),
+        "the rule is tried as it's written"
+    );
+    set(&mut app, Setting::RuleAdd);
+    let rules = app.layout.prefs.text_replace_rules.clone().expect("kept");
+    assert_eq!(rules.len(), 1);
+    assert_eq!(
+        backcord_core::text_replace::apply("20c"),
+        "20 °C",
+        "the core has it"
+    );
+    set(&mut app, Setting::TextReplace(false));
+    assert_eq!(backcord_core::text_replace::apply("20c"), "20c");
+}
+
+#[test]
+fn scheduled_messages_missed_while_closed_are_asked_about() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.scheduled.list = vec![ScheduledMessage {
+            id: 1,
+            room: "discord:10:11".into(),
+            place: "general".into(),
+            text: "Good morning".into(),
+            silent: false,
+            due_ms: 1,
+        }];
+        state.scheduled.missed = vec![1];
+        state.scheduled.asking = true;
+    });
+    assert!(
+        !shows(&app, "Scheduled messages not sent"),
+        "only while it's on"
+    );
+    app.layout.prefs.scheduled_messages = Some(true);
+    assert!(shows(&app, "Scheduled messages not sent"));
+    assert!(shows(&app, "Good morning"));
+    let _ = app.update(Message::Key(
+        keyboard::Key::Named(key::Named::Escape),
+        keyboard::Modifiers::default(),
+    ));
+    assert!(
+        !shows(&app, "Scheduled messages not sent"),
+        "Escape puts it off"
+    );
+    assert_eq!(app.client.state().scheduled.missed, [1], "unsent");
+}

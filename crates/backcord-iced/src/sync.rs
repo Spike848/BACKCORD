@@ -133,7 +133,7 @@ impl App {
     /// again, keeping each that comes out the same.
     pub(crate) fn make_lists(&mut self) {
         let state = self.client.state();
-        let mut rail = rail(state, &self.layout.open_folders);
+        let mut rail = rail(state, crate::rail::Local::of(&self.layout));
         crate::questify::rail_tile(&mut rail, state, &self.layout.prefs);
         if self.rail.items != rail {
             self.rail.items = rail;
@@ -161,6 +161,7 @@ impl App {
                 self.theme.dark,
                 self.client.app.voice_status_offered(),
                 new_category,
+                crate::sidebar::Extras::of(&self.layout.prefs),
             ));
         } else {
             side.extend(sidebar(
@@ -170,6 +171,7 @@ impl App {
                 &self.sidebar.filter,
                 self.theme.dark,
                 self.client.app.voice_status_offered(),
+                crate::sidebar::Extras::of(&self.layout.prefs),
             ));
         }
         // A stage channel's live stage, for its card.
@@ -183,6 +185,11 @@ impl App {
         }
         if self.sidebar.rows != side {
             self.sidebar.rows = side;
+        }
+        // User Voice Show: who in the member list is in voice, and where.
+        let voices = crate::members::voices(state, &self.layout.prefs);
+        if self.roster.voices != voices {
+            self.roster.voices = voices;
         }
         let discord = match &state.navigation {
             Navigation::Server(server) => state
@@ -363,7 +370,13 @@ impl App {
         }
         self.cards.sync(&self.client.app, &self.profiles);
         crate::friends::friends_sync(self);
-        self.quick.sync(self.client.state());
+        if !crate::palette::sync(self) {
+            self.quick.sync(
+                self.client.state(),
+                self.layout.prefs.voice_channel_search.unwrap_or(false),
+                crate::rail::hidden_servers(&self.layout.prefs),
+            );
+        }
         crate::active_now::active_now_sync(self);
         {
             let height = self.window.height;
@@ -640,7 +653,8 @@ impl App {
             return;
         }
         let owner = self.client.server_owner();
-        let made = looks::LooksMadeWith::of(state, owner.clone(), self.theme.dark);
+        let tags = crate::name_tags::Shown::of(&self.layout.prefs);
+        let made = looks::LooksMadeWith::of(state, owner.clone(), self.theme.dark, &tags);
         // The looks of members who didn't change stay as made.
         let before = self
             .roster
@@ -650,7 +664,23 @@ impl App {
             .map(|members| (members.as_slice(), self.roster.lines.as_slice()));
         self.roster.lines = match &members {
             Some(members) => {
-                looks::member_lines(state, members, owner.as_deref(), self.theme.dark, before)
+                let place = state.selected.as_deref().unwrap_or_default();
+                let app = &self.client.app;
+                looks::member_lines(
+                    state,
+                    members,
+                    owner.as_deref(),
+                    self.theme.dark,
+                    before,
+                    |member| {
+                        // The owner's crown shows whatever Staff Tags says.
+                        if !(tags.staff[1] || tags.staff[2]) {
+                            return None;
+                        }
+                        app.staff(place, &member.id)
+                            .filter(|staff| tags.marks(*staff))
+                    },
+                )
             }
             None => Vec::new(),
         };
@@ -761,6 +791,10 @@ impl App {
             twelve_hour: prefs.twelve_hour_clock,
             seconds: prefs.clock_seconds,
         };
+        // Show Me Your Name's, Show Roles in Chat's and Staff Tags': the
+        // thread beside a channel is in its server.
+        let tags = crate::name_tags::Shown::of(prefs);
+        let place = self.client.state().selected.as_deref().unwrap_or_default();
         let looks = timeline::row_looks(
             messages,
             marks,
@@ -775,6 +809,7 @@ impl App {
                     spoilers || revealed.contains(&format!("{}/{spoiler}", message.item))
                 }))
             },
+            |message| crate::name_tags::author_tags(&self.client.app, place, &tags, message),
         );
         let heights: Vec<f32> = looks
             .iter()

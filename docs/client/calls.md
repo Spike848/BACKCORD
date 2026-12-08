@@ -282,6 +282,13 @@ The call's views and what they do are in `call/`.
   their senders film smaller; streams come at their streamer's quality and
   are shown no larger and no oftener (`Control::Limit`), every frame
   still decoded; and the soundboard. Then an error, with Dismiss.
+  With Call Timer on (Plugins, on unless turned off), the call's time
+  shows beside the status too, a `LiveText` read each second
+  (`dock::clock`). With VC Panel Settings on (Plugins, off unless turned
+  on), the dock shows, under the channel's line, the microphone and then
+  the speakers: the device in use, which opens its device menu as the
+  account card's arrows do, and its volume's slider, the device menus' own
+  (`popups::device::volume_slider`, kept as the drag lets go).
 - A new audio device (`call/new_device.rs`): over the dock, at the top
   of the account's card, Discord Phoenix's suggestion as a headset or a
   microphone is plugged in while BACKCORD runs: "Switch audio to

@@ -328,6 +328,8 @@ mod chat_export;
 mod commands;
 mod composer;
 #[cfg(feature = "discord")]
+mod composer_extras;
+#[cfg(feature = "discord")]
 mod data_privacy;
 mod direct_messages;
 mod discord_account;

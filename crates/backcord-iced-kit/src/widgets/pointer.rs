@@ -1,8 +1,8 @@
 //! What the pointer does to a child: the timeline's presses ([`Watch`]),
 //! a right press ([`RightPress`]), what shows under it ([`Hover`]), where a
 //! button is as it's pressed ([`Spot`]), the wheel with Ctrl
-//! ([`CtrlWheel`]), and a child that keeps the pointer's moves over it from
-//! what it floats over ([`Holds`]).
+//! ([`CtrlWheel`]), a double press ([`DoublePress`]), and a child that
+//! keeps the pointer's moves over it from what it floats over ([`Holds`]).
 
 use iced::{
     Element, Length, Point, Rectangle, Size, Theme, Vector,
@@ -238,6 +238,74 @@ impl<M: Clone> Hooks<M> for CtrlPress<M> {
             }
         }
         child.update(shell);
+    }
+}
+
+/// Its child, and a message a double left press on it sends after what the
+/// press does in the child, unless the child took that press for something
+/// of its own: a button pressed (taken, sending nothing yet) or a message
+/// `through` doesn't let by, such as a link followed; a text selection
+/// starting is let by.
+pub struct DoublePress<M> {
+    on: M,
+    through: fn(&M) -> bool,
+}
+
+impl<'a, M: Clone + 'a> DoublePress<M> {
+    pub fn new(
+        child: impl Into<Element<'a, M>>,
+        on: M,
+        through: fn(&M) -> bool,
+    ) -> Wrap<'a, Self, M> {
+        Wrap::new(child, Self { on, through })
+    }
+}
+
+/// A [`DoublePress`]'s last press, which the next may follow.
+#[derive(Default)]
+pub struct LastClick(Option<mouse::Click>);
+
+impl<M: Clone> Hooks<M> for DoublePress<M> {
+    type State = LastClick;
+
+    fn update(
+        &mut self,
+        state: &mut LastClick,
+        event: &iced::Event,
+        at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        let iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event else {
+            return child.update(shell);
+        };
+        let Some(position) = at
+            .cursor
+            .position_over(at.bounds)
+            .filter(|position| at.viewport.contains(*position))
+        else {
+            return child.update(shell);
+        };
+        let click = mouse::Click::new(position, mouse::Button::Left, state.0);
+        state.0 = Some(click);
+        if click.kind() != mouse::click::Kind::Double || shell.is_event_captured() {
+            return child.update(shell);
+        }
+        let mut published = Vec::new();
+        let mut inner = Shell::new(&mut published);
+        child.update(&mut inner);
+        let (captured, quiet) = (inner.is_event_captured(), inner.is_empty());
+        let stopped = std::cell::Cell::new(false);
+        let through = self.through;
+        shell.merge(inner, |message| {
+            if !through(&message) {
+                stopped.set(true);
+            }
+            message
+        });
+        if !(captured && (quiet || stopped.get())) {
+            shell.publish(self.on.clone());
+        }
     }
 }
 

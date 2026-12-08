@@ -96,6 +96,10 @@ pub struct ChatRoom {
     pub online: Option<u64>,
     pub unread: u64,
     pub mentions: u64,
+    /// How many of a Discord channel's messages are unread, as Unread
+    /// Count Badge counted them while it's on and the channel is unread,
+    /// and whether there are more than that; none when not counted.
+    pub unread_count: Option<(u32, bool)>,
     /// Muted in the network's notification settings: a Discord DM.
     pub muted: bool,
     /// The timeline item of the last message this account read here, which
@@ -260,13 +264,16 @@ pub enum MarkKind {
     Rules,
 }
 
-/// A Discord message request's latest message, as the requests list shows it.
+/// A Discord message request's latest message, as the requests list shows
+/// it; with Message Peek on, any DM's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RequestPreview {
     /// Plain text on one line, or what files it carries.
     pub text: String,
     /// When it came, in Unix milliseconds.
     pub at: u64,
+    /// This account wrote it: Message Peek's "You: ".
+    pub own: bool,
 }
 
 /// The most files one message carries, as Discord allows.
@@ -2447,6 +2454,29 @@ pub struct Attachment {
     pub description: Option<String>,
 }
 
+impl Attachment {
+    /// Favorite Media: a picture or video as a favourite GIF, which Discord
+    /// keeps whatever it shows; its own GIF when it has one.
+    pub fn as_gif(&self) -> Option<Gif> {
+        if let Some(gif) = &self.gif {
+            return Some(gif.clone());
+        }
+        if !(self.image || self.video) {
+            return None;
+        }
+        let url = self.url.as_deref()?.to_owned();
+        let (width, height) = self.dimensions.unwrap_or((0, 0));
+        Some(Gif {
+            src: url.clone(),
+            gif_src: url.clone(),
+            url,
+            width,
+            height,
+            ..Gif::default()
+        })
+    }
+}
+
 /// What [`Command::Video`] tells the video playing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VideoCommand {
@@ -3374,12 +3404,14 @@ pub enum Command {
         files: Vec<OutgoingFile>,
     },
     /// Edit an item's text; `removed` takes those of its own files off, by
-    /// their place among its attachments.
+    /// their place among its attachments, and `added` (Discord's alone)
+    /// puts more after those it keeps.
     Edit {
         room: String,
         item: String,
         body: String,
         removed: Vec<usize>,
+        added: Vec<OutgoingFile>,
     },
     /// Forward an item of the open room to `target`, then send `note` there
     /// as a message of its own, if any. On Discord, `silent` notifies
@@ -8793,6 +8825,35 @@ pub struct Notification {
     /// The body is BACKCORD's English, such as an activity invite's, not
     /// what was written: see [`Alert::english_body`].
     pub english_body: bool,
+    /// What BACKCORD's own notification rules made of it.
+    pub told: Told,
+}
+
+/// What BACKCORD's own notification rules made of a Discord message's
+/// notification (`backcord_discord::notify_rules`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Told {
+    /// Bypass Do Not Disturb lets it notify while the status is Do Not
+    /// Disturb.
+    pub bypass: bool,
+    /// Keyword Notify found one of its words in it: its timeline item, for
+    /// the inbox's Keywords.
+    pub keyword: Option<String>,
+    /// It goes only to the inbox's Keywords, and doesn't notify.
+    pub quiet: bool,
+}
+
+/// A message Keyword Notify found one of its words in, as the inbox's
+/// Keywords lists it: where it is, titled as its notification, what it
+/// says, its author's picture, and when it came, in Unix milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeywordHit {
+    pub room: String,
+    pub item: String,
+    pub title: String,
+    pub body: String,
+    pub avatar: Option<String>,
+    pub at: u64,
 }
 
 /// A notification ready to show: its conversation, a title naming who wrote where, the
@@ -8843,6 +8904,9 @@ pub enum OwnNotice {
     QuestCompleted,
     NewQuests,
     NewExcludedQuests,
+    /// A spot opened up in the full voice channel waited on; its body is
+    /// the channel's name.
+    Spot,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

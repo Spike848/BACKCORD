@@ -56,6 +56,7 @@ impl ServerMarks {
                 last_read: unreads.last_read(&server.id, &channel.id),
                 quiet: false,
                 opened: false,
+                count: count(unreads, &channel.id, unread),
             });
         }
         for thread in &server.threads {
@@ -70,6 +71,7 @@ impl ServerMarks {
                 last_read: unreads.last_read(&server.id, &thread.id),
                 quiet: quiet(thread, now),
                 opened: unreads.opened(&thread.id),
+                count: count(unreads, &thread.id, unread),
             });
         }
         let (suppress_everyone, suppress_roles) = unreads.suppressed(&server.id);
@@ -103,6 +105,7 @@ impl ServerMarks {
             marks.last_read = unreads.last_read(&server.id, &channel.id);
             marks.quiet = quiet(channel, now);
             marks.opened = channel.thread.is_some() && unreads.opened(&channel.id);
+            marks.count = count(unreads, &channel.id, marks.unread);
             if marks != *was {
                 changed.get_or_insert_with(|| self.channels.clone())[at] = marks;
             }
@@ -122,6 +125,15 @@ impl ServerMarks {
             suppress_roles,
             channels: changed.unwrap_or_else(|| self.channels.clone()),
         })
+    }
+}
+
+/// A channel's count of unread messages while it's `unread`.
+fn count(unreads: &Unreads, channel: &str, unread: bool) -> crate::unread::Count {
+    if unread {
+        unreads.count(channel)
+    } else {
+        crate::unread::Count::default()
     }
 }
 

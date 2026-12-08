@@ -35,6 +35,7 @@ pub enum Extra {
     AutoBump,
     AutoVoiceStatus,
     CustomActivity,
+    MusicPresence,
     MicBitrate,
     StreamBitrate,
     StreamPreview,
@@ -44,13 +45,50 @@ pub enum Extra {
     FileHost,
     VoiceStats,
     TimedMessages,
+    ShowMeYourName,
+    StaffTags,
+    /// The plug-ins for writing and messages (`composing.rs`).
+    ClickActions,
+    ReplyPings,
+    SilentToggle,
+    TextReplace,
+    ScheduledMessages,
+    /// Send Timestamps' key (`quick_tools.rs`).
+    SendTimestamps,
     /// Custom plug-ins' console.
     PluginConsole,
     Questify,
     BulkActions,
     VoiceWatch,
     VirtualCamera,
+    /// The notification plug-ins (`notify_plugins.rs`).
+    OnePing,
+    BypassDnd,
+    QuietHours,
+    KeywordNotify,
+    MessageNotifier,
+    SilenceUsers,
+    AntiPing,
+    HideServers,
+    ServerPinner,
+    UnreadCountBadge,
+    BlockKeywords,
+    CustomUserColors,
+    Timezones,
+    CollapsibleUi,
 }
+
+/// Collapsible UI's card and dialog text.
+const COLLAPSIBLE_ABOUT: &str = "Focus View (the meditating person by the Inbox) hides more than the server list: the channel list, or your account card, as you choose here. Click it again to bring them back.";
+
+/// Timezones' card and dialog text.
+const TIMEZONES_ABOUT: &str = "Shows, beside a message's time, what time it was for its author where they live, for the people you give a timezone.";
+
+/// Custom User Colors' card and dialog text.
+const USER_COLORS_ABOUT: &str = "Gives the people you choose a colour of your own for their name in chat and in the member list, in place of their role's, only here.";
+
+/// Block Keywords' card and dialog text.
+const BLOCK_KEYWORDS_ABOUT: &str = "Hides messages that say one of the words you choose, in every channel and DM, only here. Turn it off to see them again.";
 
 /// Hands the core and Discord's side the audio and video extras as
 /// `prefs` has them, each off unless turned on.
@@ -69,6 +107,12 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
         prefs.unlock_embeds.unwrap_or(false),
     );
     backcord_core::extras::set_copy_anything(prefs.copy_anything.unwrap_or(false));
+    backcord_core::extras::set_favorite_media(prefs.favorite_media.unwrap_or(false));
+    backcord_core::extras::set_embedded_urls(prefs.embedded_urls.unwrap_or(false));
+    backcord_core::extras::set_block_keywords(
+        prefs.block_keywords.unwrap_or(false),
+        prefs.blocked_words.as_deref().unwrap_or_default(),
+    );
     backcord_core::extras::set_voice_watch(prefs.voice_watch.unwrap_or(false));
     backcord_core::extras::set_new_channel_alerts(prefs.new_channel_alerts.unwrap_or(false));
     backcord_core::extras::set_hidden_flags(prefs.hidden_flags.unwrap_or(false));
@@ -77,6 +121,8 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     backcord_core::extras::set_soundboard_everywhere(prefs.soundboard_everywhere.unwrap_or(false));
     backcord_core::extras::set_free_voice_activity(prefs.free_voice_activity.unwrap_or(false));
     backcord_core::extras::set_typing_friends(prefs.typing_friends.unwrap_or(false));
+    backcord_core::backcord_discord::unread::set_counts(prefs.unread_count_badge.unwrap_or(false));
+    backcord_core::backcord_discord::peek::set_on(prefs.message_peek.unwrap_or(false));
     opus::set_mic_bitrate(
         prefs
             .mic_bitrate
@@ -115,6 +161,15 @@ pub fn custom_activity(prefs: &crate::layout::Prefs) {
     let on = prefs.custom_activity.unwrap_or(false);
     backcord_core::extras::set_custom_activity(prefs.custom_activity_data.clone().filter(|_| on));
 }
+
+/// Hands Discord's side Music Rich Presence: none while it's off.
+pub fn music_presence(prefs: &crate::layout::Prefs) {
+    let on = prefs.music_presence.unwrap_or(false);
+    backcord_core::extras::set_music_presence(prefs.music_presence_data.clone().filter(|_| on));
+}
+
+/// Music Rich Presence's services, in the order of their numbers.
+const MUSIC_SERVICES: [&str; 2] = ["Last.fm", "ListenBrainz"];
 
 /// Custom Activity's texts, in the order `Pref::CustomActivityText`
 /// numbers them: each field's id, heading and placeholder.
@@ -498,6 +553,214 @@ fn show(extra: Option<Extra>) -> Message {
     Message::Settings(Event::Extra(extra))
 }
 
+/// The sections of Plugins, in the order they show: each card goes in the
+/// one its switch belongs to ([`PluginGroup::of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluginGroup {
+    Writing,
+    Reading,
+    People,
+    Notifications,
+    Servers,
+    Voice,
+    Streams,
+    Media,
+    Activity,
+    Profile,
+    Tools,
+}
+
+impl PluginGroup {
+    pub const ALL: [PluginGroup; 11] = [
+        PluginGroup::Writing,
+        PluginGroup::Reading,
+        PluginGroup::People,
+        PluginGroup::Notifications,
+        PluginGroup::Servers,
+        PluginGroup::Voice,
+        PluginGroup::Streams,
+        PluginGroup::Media,
+        PluginGroup::Activity,
+        PluginGroup::Profile,
+        PluginGroup::Tools,
+    ];
+
+    /// The section's key, as `layout.json` keeps it folded.
+    pub fn key(self) -> &'static str {
+        match self {
+            PluginGroup::Writing => "writing",
+            PluginGroup::Reading => "reading",
+            PluginGroup::People => "people",
+            PluginGroup::Notifications => "notifications",
+            PluginGroup::Servers => "servers",
+            PluginGroup::Voice => "voice",
+            PluginGroup::Streams => "streams",
+            PluginGroup::Media => "media",
+            PluginGroup::Activity => "activity",
+            PluginGroup::Profile => "profile",
+            PluginGroup::Tools => "tools",
+        }
+    }
+
+    /// The section's heading, in English for [`backcord_iced_kit::i18n::tr`].
+    pub fn title(self) -> &'static str {
+        match self {
+            PluginGroup::Writing => "Writing and sending",
+            PluginGroup::Reading => "Messages and chat",
+            PluginGroup::People => "People and friends",
+            PluginGroup::Notifications => "Notification plugins",
+            PluginGroup::Servers => "Servers and lists",
+            PluginGroup::Voice => "Voice and calls",
+            PluginGroup::Streams => "Streams and camera",
+            PluginGroup::Media => "Media and files",
+            PluginGroup::Activity => "Status and activity",
+            PluginGroup::Profile => "Profile and Nitro",
+            PluginGroup::Tools => "Other tools",
+        }
+    }
+
+    /// The section of the card whose switch is `flip`; none for a switch
+    /// no section names yet, which then shows under Other Tools (a test
+    /// checks every card has one).
+    pub fn of(flip: &Pref) -> Option<Self> {
+        use super::quick_tools::Setting as Quick;
+        Some(match flip {
+            Pref::QuickTools(Quick::GameActivityToggle(..)) => PluginGroup::Activity,
+            Pref::Composing(..)
+            | Pref::QuickTools(..)
+            | Pref::SplitLongMessages(..)
+            | Pref::SendQueue(..)
+            | Pref::LongAsFile(..)
+            | Pref::TimedMessages(..)
+            | Pref::QuoteImage(..)
+            | Pref::ShareTyping(..)
+            | Pref::FakeTyping(..)
+            | Pref::GifCollections(..)
+            | Pref::EmbeddedUrls(..)
+            | Pref::AutoDelete(..) => PluginGroup::Writing,
+            Pref::MessageLogger(..)
+            | Pref::RevealLinks(..)
+            | Pref::MessageLinkPreviews(..)
+            | Pref::ShowMeYourName(..)
+            | Pref::RolesInChat(..)
+            | Pref::StaffTags(..)
+            | Pref::RoleColorsEverywhere(..)
+            | Pref::ClickableRoles(..)
+            | Pref::CopyAnything(..)
+            | Pref::UnlockEmbeds(..)
+            | Pref::FavoriteMedia(..)
+            | Pref::CollapsibleUi(..)
+            | Pref::BlockKeywords(..)
+            | Pref::NewUserIndicator(..)
+            | Pref::WebVideos(..) => PluginGroup::Reading,
+            Pref::LocalNicknames(..)
+            | Pref::NameHistory(..)
+            | Pref::TypingFriends(..)
+            | Pref::HiddenFlags(..)
+            | Pref::KeepNickname(..)
+            | Pref::RelationshipNotifier(..)
+            | Pref::Modes(..)
+            | Pref::ProfileSets(..)
+            | Pref::StatusPresets(..)
+            | Pref::Timezones(..)
+            | Pref::CustomUserColors(..)
+            | Pref::BulkActions(..) => PluginGroup::People,
+            Pref::NotifyPlugin(..) | Pref::NewChannelAlerts(..) => PluginGroup::Notifications,
+            Pref::ShowHiddenChannels(..)
+            | Pref::PermissionsViewer(..)
+            | Pref::AutoBump(..)
+            | Pref::HideServers(..)
+            | Pref::ServerPinner(..)
+            | Pref::ServerInfo(..)
+            | Pref::MuteAllServers(..)
+            | Pref::UnreadCountBadge(..)
+            | Pref::MessagePeek(..) => PluginGroup::Servers,
+            Pref::AntiDisconnect(..)
+            | Pref::RejoinVoice(..)
+            | Pref::FollowVoice(..)
+            | Pref::AutoUnmute(..)
+            | Pref::AutoVoiceStatus(..)
+            | Pref::AntiGroupCall(..)
+            | Pref::RoomMode(..)
+            | Pref::NoPushToTalk(..)
+            | Pref::VoiceNarrator(..)
+            | Pref::VoiceStats(..)
+            | Pref::CallTimer(..)
+            | Pref::InstantScreenshare(..)
+            | Pref::VoiceChannelSearch(..)
+            | Pref::FriendsInVoice(..)
+            | Pref::VcPanelSettings(..)
+            | Pref::FreeVoiceActivity(..)
+            | Pref::SoundboardEverywhere(..)
+            | Pref::VoiceWatch(..)
+            | Pref::SilentCalls(..)
+            | Pref::MicBitrateOn(..)
+            | Pref::SoundPad(..)
+            | Pref::UserVoiceShow(..) => PluginGroup::Voice,
+            Pref::StreamPeek(..)
+            | Pref::StreamProof(..)
+            | Pref::ScreenShareAlert(..)
+            | Pref::VirtualCamera(..)
+            | Pref::StreamBitrateOn(..)
+            | Pref::StreamPreviewOn(..) => PluginGroup::Streams,
+            Pref::OriginalImages(..)
+            | Pref::ReverseImageSearch(..)
+            | Pref::SaveAllAttachments(..)
+            | Pref::ZipPreview(..)
+            | Pref::PdfPreview(..)
+            | Pref::AutoZip(..)
+            | Pref::SplitFiles(..)
+            | Pref::FileHosts(..)
+            | Pref::ViewIcons(..)
+            | Pref::VideoDownload(..)
+            | Pref::PictureInPicture(..) => PluginGroup::Media,
+            Pref::Questify(..)
+            | Pref::PlatformIndicators(..)
+            | Pref::CustomActivity(..)
+            | Pref::MusicPresence(..)
+            | Pref::StatusCycler(..) => PluginGroup::Activity,
+            Pref::FakeNitro(..) | Pref::BadgeSpoofer(..) | Pref::LocalDecoration(..) => {
+                PluginGroup::Profile
+            }
+            Pref::AccountWindows(..) | Pref::LinkCheck(..) => PluginGroup::Tools,
+            _ => return None,
+        })
+    }
+}
+
+/// A plugin card: the section it goes in, whether it's on, and the card
+/// laid out, unless the search leaves it out.
+pub(super) struct Card<'a> {
+    group: PluginGroup,
+    on: bool,
+    element: Option<Element<'a, Message>>,
+}
+
+/// A plugin card's switch, as the command palette lists it: the card's
+/// name, whether it's on, and the preference that flips it.
+#[derive(Clone, Debug)]
+pub struct PluginSwitch {
+    pub name: String,
+    pub on: bool,
+    pub flip: Pref,
+}
+
+thread_local! {
+    /// The plugin cards' switches, gathered while [`list_plugins`] lays
+    /// out Plugins; none otherwise.
+    static LISTED: std::cell::RefCell<Option<Vec<PluginSwitch>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The switches of the plugin cards `lay_out` lays out, in their order.
+/// Plugins is the one list of them, so a card added there is in the
+/// command palette too.
+pub fn list_plugins(lay_out: impl FnOnce()) -> Vec<PluginSwitch> {
+    LISTED.set(Some(Vec::new()));
+    lay_out();
+    LISTED.take().unwrap_or_default()
+}
+
 impl<'a> Page<'a> {
     pub(in crate::settings) fn extras_page(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
@@ -517,6 +780,9 @@ impl<'a> Page<'a> {
         let split_files = prefs.split_files.unwrap_or(false);
         let account_windows = prefs.account_windows.unwrap_or(false);
         let reveal_links = prefs.reveal_links.unwrap_or(false);
+        let show_names = prefs.show_me_your_name.unwrap_or(false);
+        let roles_in_chat = prefs.roles_in_chat.unwrap_or(false);
+        let staff_tags = prefs.staff_tags.unwrap_or(false);
         let long_as_file = prefs.long_as_file.unwrap_or(false);
         let stream_peek = prefs.stream_peek.unwrap_or(false);
         let quote_image = prefs.quote_image.unwrap_or(false);
@@ -525,6 +791,10 @@ impl<'a> Page<'a> {
         let role_colors = prefs.role_colors_everywhere.unwrap_or(false);
         let voice_narrator = prefs.voice_narrator.unwrap_or(false);
         let voice_stats = prefs.voice_stats.unwrap_or(false);
+        let call_timer = prefs.call_timer.unwrap_or(true);
+        let voice_search = prefs.voice_channel_search.unwrap_or(false);
+        let friends_in_voice = prefs.friends_in_voice.unwrap_or(false);
+        let vc_panel = prefs.vc_panel_settings.unwrap_or(false);
         let auto_zip = prefs.auto_zip.unwrap_or(false);
         let file_hosts = prefs.file_hosts.unwrap_or(false);
         let pdf_preview = prefs.pdf_preview.unwrap_or(false);
@@ -539,6 +809,7 @@ impl<'a> Page<'a> {
         let auto_unmute = prefs.auto_unmute.unwrap_or(false);
         let auto_status = prefs.auto_voice_status.unwrap_or(false);
         let custom_activity = prefs.custom_activity.unwrap_or(false);
+        let music_presence = prefs.music_presence.unwrap_or(false);
         let keep_nickname = prefs.keep_nickname.unwrap_or(false);
         let anti_group_call = prefs.anti_group_call.unwrap_or(false);
         let room_mode = prefs.room_mode.unwrap_or(false);
@@ -571,8 +842,27 @@ impl<'a> Page<'a> {
         let soundpad = prefs.soundpad.unwrap_or(false);
         let status_cycler = prefs.status_cycler.unwrap_or(false);
         let typing_friends = prefs.typing_friends.unwrap_or(false);
+        let hide_servers = prefs.hide_servers.unwrap_or(false);
+        let server_pinner = prefs.server_pinner.unwrap_or(false);
+        let unread_counts = prefs.unread_count_badge.unwrap_or(false);
+        let message_peek = prefs.message_peek.unwrap_or(false);
+        let user_voice_show = prefs.user_voice_show.unwrap_or(false);
+        let gif_collections_on = prefs.gif_collections_on.unwrap_or(false);
+        let favorite_media = prefs.favorite_media.unwrap_or(false);
+        let modes_on = prefs.modes_on.unwrap_or(false);
+        let profile_sets = prefs.profile_sets.unwrap_or(false);
+        let status_presets_on = prefs.status_presets_on.unwrap_or(false);
+        let instant_screenshare = prefs.instant_screenshare.unwrap_or(false);
+        let embedded_urls = prefs.embedded_urls.unwrap_or(false);
+        let server_info = prefs.server_info.unwrap_or(false);
+        let block_keywords = prefs.block_keywords.unwrap_or(false);
+        let custom_user_colors = prefs.custom_user_colors.unwrap_or(false);
+        let timezones = prefs.timezones.unwrap_or(false);
+        let collapsible_ui = prefs.collapsible_ui.unwrap_or(false);
+        let new_user_indicator = prefs.new_user_indicator.unwrap_or(false);
+        let mute_all_servers = prefs.mute_all_servers.unwrap_or(false);
         let questify = crate::questify::on(prefs);
-        let cards: Vec<Element<'a, Message>> = [
+        let cards: Vec<Card<'a>> = [
             self.plugin(
                 tr("Questify"),
                 tr("Enhances Quests: a Quests button with the count of unclaimed Quests, notifications of new and completed Quests, tile colours, sorting by status, ignored Quests and auto-enroll."),
@@ -621,6 +911,13 @@ impl<'a> Page<'a> {
                 custom_activity,
                 Pref::CustomActivity(!custom_activity),
                 Some(Extra::CustomActivity),
+            ),
+            self.plugin(
+                tr("Music Rich Presence"),
+                tr("Shows the song Last.fm or ListenBrainz says you're listening to as Listening on your profile, with its artist, album, cover and a button to it, gone once you stop."),
+                music_presence,
+                Pref::MusicPresence(!music_presence),
+                Some(Extra::MusicPresence),
             ),
             self.plugin(
                 tr("Auto Voice Status"),
@@ -811,12 +1108,48 @@ impl<'a> Page<'a> {
                 Pref::TimedMessages(!timed),
                 Some(Extra::TimedMessages),
             ),
+        ]
+        .into_iter()
+        .chain(
+            super::composing::cards(prefs)
+                .map(|(name, description, on, flip, settings)| {
+                    self.plugin(name, description, on, flip, settings)
+                }),
+        )
+        .chain(
+            super::quick_tools::cards(prefs)
+                .map(|(name, description, on, flip, settings)| {
+                    self.plugin(name, description, on, flip, settings)
+                }),
+        )
+        .chain([
             self.plugin(
                 tr("Reveal Links"),
                 tr("A masked link, whose text hides its address, shows the site it really goes to beside it, so a link that says one site and opens another shows."),
                 reveal_links,
                 Pref::RevealLinks(!reveal_links),
                 None,
+            ),
+            self.plugin(
+                tr("Show Me Your Name"),
+                tr("Beside the name on each message, the person's other names in brackets: their username, their display name or both, as you choose, when they aren't the name shown already."),
+                show_names,
+                Pref::ShowMeYourName(!show_names),
+                Some(Extra::ShowMeYourName),
+            ),
+            self.plugin(
+                tr("Show Roles in Chat"),
+                tr("Beside the name on each message in a server, the author's highest role, in its colour."),
+                roles_in_chat,
+                Pref::RolesInChat(!roles_in_chat),
+                None,
+            ),
+            self.plugin(
+                tr("Staff Tags"),
+                tr("Marks a server's staff by their name on messages, in the member list, on profiles and in voice channels: the owner's crown, ADMIN for administrators and MOD for those who may delete messages, kick, ban or time out."),
+                staff_tags,
+                Pref::StaffTags(!staff_tags),
+                Some(Extra::StaffTags),
             ),
             self.plugin(
                 tr("Long Messages as Files"),
@@ -845,6 +1178,34 @@ impl<'a> Page<'a> {
                 voice_stats,
                 Pref::VoiceStats(!voice_stats),
                 Some(Extra::VoiceStats),
+            ),
+            self.plugin(
+                tr("Call Timer"),
+                tr("Shows how long you've been in the call beside its dock's status, and beside each person in a voice channel how long they've been in it, since BACKCORD saw them join."),
+                call_timer,
+                Pref::CallTimer(!call_timer),
+                None,
+            ),
+            self.plugin(
+                tr("Voice Channel Search"),
+                tr("Type ! in the quick switcher (Ctrl+K) to list the voice channels of all your servers, those with people first, with who's in each and Join. The search also finds a channel by the people in it."),
+                voice_search,
+                Pref::VoiceChannelSearch(!voice_search),
+                None,
+            ),
+            self.plugin(
+                tr("Friends in Voice"),
+                tr("The Friends list gets an In Voice button: it lists your friends in voice channels, with the channel and server, and a click joins them."),
+                friends_in_voice,
+                Pref::FriendsInVoice(!friends_in_voice),
+                None,
+            ),
+            self.plugin(
+                tr("VC Panel Settings"),
+                tr("While you're in a call, its dock shows your input and output volumes as sliders, and the devices in use, which open the device menus to choose another, without opening Settings."),
+                vc_panel,
+                Pref::VcPanelSettings(!vc_panel),
+                None,
             ),
             self.plugin(
                 tr("External Upload"),
@@ -1056,8 +1417,141 @@ impl<'a> Page<'a> {
                 Pref::TypingFriends(!typing_friends),
                 None,
             ),
-        ]
-        .into_iter()
+            self.plugin(
+                tr("Hide Servers"),
+                tr("Adds Hide Server to a server's menu: it leaves the server list and the quick switcher. Its settings list them to show them again, and can keep them in a Hidden servers folder at the end of the list."),
+                hide_servers,
+                Pref::HideServers(!hide_servers),
+                Some(Extra::HideServers),
+            ),
+            self.plugin(
+                tr("Server Pinner"),
+                tr("Adds Pin to Top to a server's menu: pinned servers stay at the top of the server list, under the DMs, in the order you pinned them, out of their folders. Only on this PC: Discord's order doesn't change."),
+                server_pinner,
+                Pref::ServerPinner(!server_pinner),
+                Some(Extra::ServerPinner),
+            ),
+            self.plugin(
+                tr("Unread Count Badge"),
+                tr("Shows how many messages are unread beside each channel, not only mentions. Discord doesn't say how many, so BACKCORD counts those that come while it's open: a channel already unread before shows the count with a +."),
+                unread_counts,
+                Pref::UnreadCountBadge(!unread_counts),
+                Some(Extra::UnreadCountBadge),
+            ),
+            self.plugin(
+                tr("Message Peek"),
+                tr("Shows each DM's latest message under its name in the DM list, with its time; yours start with You. The latest DMs' are loaded once, one message each; the others show as messages come."),
+                message_peek,
+                Pref::MessagePeek(!message_peek),
+                None,
+            ),
+            self.plugin(
+                tr("User Voice Show"),
+                tr("Shows a speaker beside people in the member list who are in a voice channel you can see. Point at it for the channel and its server; click it to go there."),
+                user_voice_show,
+                Pref::UserVoiceShow(!user_voice_show),
+                None,
+            ),
+            self.plugin(
+                tr("Mute All Servers"),
+                tr("Adds Mute All Servers to a server's menu: every server is muted and marked as read in one click. Each server can still be unmuted from its own menu."),
+                mute_all_servers,
+                Pref::MuteAllServers(!mute_all_servers),
+                None,
+            ),
+            self.plugin(
+                tr("New User Indicator"),
+                tr("Marks accounts created in the last two weeks with NEW beside their name in chat; point at it for how many days old the account is."),
+                new_user_indicator,
+                Pref::NewUserIndicator(!new_user_indicator),
+                None,
+            ),
+            self.plugin(
+                tr("Block Keywords"),
+                tr(BLOCK_KEYWORDS_ABOUT),
+                block_keywords,
+                Pref::BlockKeywords(!block_keywords),
+                Some(Extra::BlockKeywords),
+            ),
+            self.plugin(
+                tr("Server Info"),
+                tr("Adds Server Info to a server's menu: when it was made, its owner, how many members, channels, categories and roles it has, and whether it's verified or a Community. Click a line to copy it."),
+                server_info,
+                Pref::ServerInfo(!server_info),
+                None,
+            ),
+            self.plugin(
+                tr("Embedded URLs"),
+                tr("Links you send to X, Twitter, Bluesky and Reddit posts go as fixupx, fxtwitter, fxbsky and rxddit links, which show the post, its pictures and videos embedded in Discord."),
+                embedded_urls,
+                Pref::EmbeddedUrls(!embedded_urls),
+                None,
+            ),
+            self.plugin(
+                tr("Instant Screenshare"),
+                tr("Starts sharing your screen as soon as you join a voice channel, at your stream quality: what you shared last in this run, else your whole screen. Not in DM calls."),
+                instant_screenshare,
+                Pref::InstantScreenshare(!instant_screenshare),
+                None,
+            ),
+            self.plugin(
+                tr("Custom User Colors"),
+                tr(USER_COLORS_ABOUT),
+                custom_user_colors,
+                Pref::CustomUserColors(!custom_user_colors),
+                Some(Extra::CustomUserColors),
+            ),
+            self.plugin(
+                tr("Timezones"),
+                tr(TIMEZONES_ABOUT),
+                timezones,
+                Pref::Timezones(!timezones),
+                Some(Extra::Timezones),
+            ),
+            self.plugin(
+                tr("Status Presets"),
+                tr("Adds Saved Statuses to the custom status dialog: keep the status you wrote with Save as preset, then set any kept one again with a click."),
+                status_presets_on,
+                Pref::StatusPresets(!status_presets_on),
+                None,
+            ),
+            self.plugin(
+                tr("Collapsible UI"),
+                tr(COLLAPSIBLE_ABOUT),
+                collapsible_ui,
+                Pref::CollapsibleUi(!collapsible_ui),
+                Some(Extra::CollapsibleUi),
+            ),
+            self.plugin(
+                tr("Profile Sets"),
+                tr("Adds Profile Presets to the profile editor: keep its name, pronouns, bio and colours with Save as preset, then load any kept one into the editor with a click and save it. Pictures aren't kept."),
+                profile_sets,
+                Pref::ProfileSets(!profile_sets),
+                None,
+            ),
+            self.plugin(
+                tr("Modes"),
+                tr("Adds Modes to your account's popover: Save Current as Mode keeps your status, custom status and Focus Mode together, and a click on a mode sets them all again."),
+                modes_on,
+                Pref::Modes(!modes_on),
+                None,
+            ),
+            self.plugin(
+                tr("Favorite Media"),
+                tr("Puts the favourites star on every picture and video in chat, not only GIFs: they join your favourite GIFs, in the GIF picker's Favorites. Discord's links to attachments can stop working after a while."),
+                favorite_media,
+                Pref::FavoriteMedia(!favorite_media),
+                None,
+            ),
+            self.plugin(
+                tr("GIF Collections"),
+                tr("Sorts your favourite GIFs into collections: in the GIF picker's Favorites, + New makes one named as the search box reads, and the + on a GIF puts it in the collection last chosen; − takes it out."),
+                gif_collections_on,
+                Pref::GifCollections(!gif_collections_on),
+                None,
+            ),
+        ])
+        .chain(self.notify_cards())
         .flatten()
         .collect();
         let search = form::field(
@@ -1067,14 +1561,64 @@ impl<'a> Page<'a> {
             &self.s.plugin_search,
         )
         .on_input(|query| Message::Settings(Event::PluginSearch(query)));
-        let none_found = cards.is_empty();
+        let total = cards.len();
+        let active = cards.iter().filter(|card| card.on).count();
+        let mut none_found = true;
+        let mut sections: Vec<Vec<Element<'a, Message>>> =
+            PluginGroup::ALL.iter().map(|_| Vec::new()).collect();
+        for card in cards {
+            if let Some(element) = card.element {
+                none_found = false;
+                sections[card.group as usize].push(element);
+            }
+        }
         let mut grid = column![].spacing(12);
-        let mut cards = cards.into_iter();
-        while let Some(first) = cards.next() {
-            let second = cards
-                .next()
-                .unwrap_or_else(|| Space::new().width(Length::Fill).into());
-            grid = grid.push(row![first, second].spacing(12));
+        for (group, section) in PluginGroup::ALL.into_iter().zip(sections) {
+            if section.is_empty() {
+                continue;
+            }
+            // A search opens every section, so what it finds shows.
+            let folded = self.s.plugin_search.trim().is_empty()
+                && prefs
+                    .folded_plugin_groups
+                    .iter()
+                    .any(|key| key == group.key());
+            let chevron = if folded {
+                Icon::ChevronRight
+            } else {
+                Icon::ChevronDown
+            };
+            let head = row![
+                self.cx.look.glyph(chevron, 18, theme.muted),
+                text(tr(group.title()))
+                    .size(19)
+                    .font(BOLD)
+                    .color(theme.text),
+                text(section.len().to_string()).size(14).color(theme.muted),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            grid = grid.push(
+                iced::widget::button(container(head).padding([6, 8]).width(Length::Fill))
+                    .padding(0)
+                    .width(Length::Fill)
+                    .on_press(pref(Pref::FoldPluginGroup(group.key())))
+                    .style(backcord_iced_kit::controls::lit_style(
+                        None,
+                        theme.wash(0.06),
+                        6.0,
+                    )),
+            );
+            if folded {
+                continue;
+            }
+            let mut section = section.into_iter();
+            while let Some(first) = section.next() {
+                let second = section
+                    .next()
+                    .unwrap_or_else(|| Space::new().width(Length::Fill).into());
+                grid = grid.push(row![first, second].spacing(12));
+            }
         }
         if none_found {
             grid = grid.push(
@@ -1084,7 +1628,17 @@ impl<'a> Page<'a> {
             );
         }
         let mut parts = vec![
-            form::title(theme, tr("Plugins")),
+            row![
+                form::title(theme, tr("Plugins")),
+                text(backcord_iced_kit::i18n::t(format!(
+                    "{active} on, {total} in all"
+                )))
+                .size(15)
+                .color(theme.secondary),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .into(),
             search.into(),
             grid.into(),
         ];
@@ -1268,16 +1822,31 @@ impl<'a> Page<'a> {
     /// A plugin's card, if the search finds it: its name, its info button,
     /// its gear when it has settings and its switch on top, and what it does
     /// under them while its info is open.
-    fn plugin(
+    pub(super) fn plugin(
         self,
         name: &'a str,
         description: &'a str,
         on: bool,
         flip: Pref,
         settings: Option<Extra>,
-    ) -> Option<Element<'a, Message>> {
+    ) -> Option<Card<'a>> {
+        let group = PluginGroup::of(&flip).unwrap_or(PluginGroup::Tools);
+        LISTED.with_borrow_mut(|listed| {
+            if let Some(listed) = listed {
+                listed.push(PluginSwitch {
+                    name: name.to_owned(),
+                    on,
+                    flip: flip.clone(),
+                });
+            }
+        });
         if !plugin_found(&self.s.plugin_search, name, description) {
-            return None;
+            // Still counted in Plugins' title.
+            return Some(Card {
+                group,
+                on,
+                element: None,
+            });
         }
         let theme = self.cx.look.theme;
         let open = self.s.plugin_info.as_deref() == Some(name);
@@ -1323,13 +1892,55 @@ impl<'a> Page<'a> {
                     .width(Length::Fill),
             );
         }
-        Some(
-            container(card)
-                .padding(16)
-                .width(Length::Fill)
-                .style(move |_| crate::style::rounded(ground, 8))
-                .into(),
-        )
+        Some(Card {
+            group,
+            on,
+            element: Some(
+                container(card)
+                    .padding(16)
+                    .width(Length::Fill)
+                    .style(move |_| crate::style::rounded(ground, 8))
+                    .into(),
+            ),
+        })
+    }
+
+    /// The servers of `ids` that this account is in, each by its name with
+    /// a button that does `act` to it; `none` when there are none.
+    fn server_list(
+        self,
+        ids: &[String],
+        label: &'static str,
+        act: fn(String) -> Pref,
+        none: &'static str,
+    ) -> Vec<Element<'a, Message>> {
+        let theme = self.cx.look.theme;
+        let rows: Vec<Element<'a, Message>> = ids
+            .iter()
+            .filter_map(|id| self.cx.state.servers.iter().find(|server| server.id == *id))
+            .map(|server| {
+                row![
+                    text(server.name.clone())
+                        .size(15)
+                        .color(theme.text)
+                        .width(Length::Fill),
+                    action(
+                        theme,
+                        label,
+                        Kind::Plain,
+                        Some(pref(act(server.id.clone())))
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into()
+            })
+            .collect();
+        if rows.is_empty() {
+            vec![form::note(theme, none)]
+        } else {
+            rows
+        }
     }
 
     /// A feature's settings, in a dialog over Settings: its name and Close,
@@ -1340,6 +1951,13 @@ impl<'a> Page<'a> {
         let prefs = &self.cx.layout.prefs;
         let tr = backcord_iced_kit::i18n::tr;
         let (name, description, options): (&str, &str, Vec<Element<'a, Message>>) = match extra {
+            Extra::OnePing
+            | Extra::BypassDnd
+            | Extra::QuietHours
+            | Extra::KeywordNotify
+            | Extra::MessageNotifier
+            | Extra::SilenceUsers
+            | Extra::AntiPing => self.notify_extra(extra),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);
                 let mut options = vec![
@@ -2016,6 +2634,72 @@ impl<'a> Page<'a> {
                     ],
                 )
             }
+            Extra::ShowMeYourName => {
+                let chosen = prefs
+                    .name_format
+                    .unwrap_or(0)
+                    .min(crate::name_tags::NAME_FORMATS.len() - 1);
+                let options = vec![
+                    form::heading(theme, tr("FORMAT")),
+                    choices(
+                        theme,
+                        &crate::name_tags::NAME_FORMATS.map(tr),
+                        chosen,
+                        |index| pref(Pref::NameFormat(index)),
+                    ),
+                ];
+                (
+                    tr("Show Me Your Name"),
+                    tr(
+                        "What shows in brackets after the name on each message. A name already shown isn't shown twice.",
+                    ),
+                    options,
+                )
+            }
+            Extra::StaffTags => {
+                let kinds = [
+                    (
+                        prefs.staff_owner,
+                        "Owner",
+                        "The server's owner, with a crown.",
+                    ),
+                    (
+                        prefs.staff_admin,
+                        "Administrators",
+                        "Those whose roles give Administrator, marked ADMIN.",
+                    ),
+                    (
+                        prefs.staff_moderator,
+                        "Moderators",
+                        "Those who may manage messages, kick, ban or time out members, marked MOD.",
+                    ),
+                ];
+                let options = kinds
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (kept, name, about))| {
+                        let on = kept.unwrap_or(true);
+                        switch(tr(name), on, Some(pref(Pref::StaffShown(index, !on))))
+                            .description(tr(about))
+                            .view(look)
+                    })
+                    .collect();
+                (
+                    tr("Staff Tags"),
+                    tr(
+                        "Which of a server's staff are marked by their name. The member list always crowns the owner.",
+                    ),
+                    options,
+                )
+            }
+            Extra::ClickActions
+            | Extra::ReplyPings
+            | Extra::SilentToggle
+            | Extra::TextReplace
+            | Extra::ScheduledMessages => {
+                super::composing::dialog(self.cx, &self.s.composing, extra)
+            }
+            Extra::SendTimestamps => super::quick_tools::dialog(self.cx),
             Extra::TimedMessages => {
                 let chosen = timed_after(prefs);
                 let row = |from: usize| {
@@ -2068,6 +2752,93 @@ impl<'a> Page<'a> {
                     rows,
                 )
             }
+            Extra::CollapsibleUi => {
+                let channels = prefs.collapse_channels.unwrap_or(true);
+                let card = prefs.collapse_card.unwrap_or(false);
+                (
+                    tr("Collapsible UI"),
+                    tr(COLLAPSIBLE_ABOUT),
+                    vec![
+                        switch(
+                            tr("Hide the channel list"),
+                            channels,
+                            Some(pref(Pref::CollapseChannels(!channels))),
+                        )
+                        .description(tr("The channels and your account card go too: only the chat and the member list stay."))
+                        .view(look),
+                        switch(
+                            tr("Hide your account card"),
+                            card,
+                            Some(pref(Pref::CollapseCard(!card))),
+                        )
+                        .description(tr("The card at the foot of the channel list, with your mic and headphones, while the channels stay."))
+                        .view(look),
+                    ],
+                )
+            }
+            Extra::Timezones => (
+                tr("Timezones"),
+                tr(TIMEZONES_ABOUT),
+                vec![
+                    form::heading(theme, tr("TIMEZONES")),
+                    form::field(
+                        theme,
+                        "user-timezones",
+                        "123456789012345678 +1",
+                        prefs.user_timezones.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::UserTimezones(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr(
+                            "A user ID and their offset from UTC for each person, separated by commas: 123456789012345678 +1, 987654321098765432 -5:30. Discord doesn't share people's timezones, so you write them.",
+                        ),
+                    ),
+                ],
+            ),
+            Extra::CustomUserColors => (
+                tr("Custom User Colors"),
+                tr(USER_COLORS_ABOUT),
+                vec![
+                    form::heading(theme, tr("COLOURS")),
+                    form::field(
+                        theme,
+                        "user-colors",
+                        "123456789012345678 #ff8800",
+                        prefs.user_colors.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::UserColors(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr(
+                            "A user ID and a hex colour for each person, separated by commas: 123456789012345678 #ff8800, 987654321098765432 #33ccff. Copy ID is in a person's menu with Developer Mode on.",
+                        ),
+                    ),
+                ],
+            ),
+            Extra::BlockKeywords => (
+                tr("Block Keywords"),
+                tr(BLOCK_KEYWORDS_ABOUT),
+                vec![
+                    form::heading(theme, tr("WORDS")),
+                    form::field(
+                        theme,
+                        "blocked-words",
+                        tr("spoiler, giveaway"),
+                        prefs.blocked_words.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::BlockedWords(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr(
+                            "Words or phrases separated by commas; case doesn't matter. Your own messages always show.",
+                        ),
+                    ),
+                ],
+            ),
             Extra::AutoZip => {
                 let list: &'a str = prefs
                     .auto_zip_types
@@ -2386,6 +3157,81 @@ impl<'a> Page<'a> {
                     ],
                 )
             }
+            Extra::MusicPresence => {
+                use backcord_core::extras::{LASTFM, LISTENBRAINZ, MusicPresence};
+                let kept = prefs.music_presence_data.as_ref();
+                let lastfm = kept.is_none_or(|data| data.service == LASTFM);
+                let spotify_first = kept.is_none_or(|data| data.spotify_first);
+                let text = |pick: fn(&MusicPresence) -> &str| kept.map(pick).unwrap_or_default();
+                let mut account = vec![
+                    choices_within(
+                        theme,
+                        &MUSIC_SERVICES,
+                        usize::from(!lastfm),
+                        CARD_CHOICES,
+                        |at| {
+                            pref(Pref::MusicPresenceService(if at == 0 {
+                                LASTFM
+                            } else {
+                                LISTENBRAINZ
+                            }))
+                        },
+                    ),
+                    form::field(
+                        theme,
+                        "music-username",
+                        tr("Username"),
+                        text(|data| &data.username),
+                    )
+                    .padding([8.0, 10.0])
+                    .on_input(|typed| pref(Pref::MusicPresenceText(0, typed)))
+                    .into(),
+                ];
+                if lastfm {
+                    account.push(
+                        form::field(
+                            theme,
+                            "music-api-key",
+                            tr("Last.fm API key"),
+                            text(|data| &data.api_key),
+                        )
+                        .padding([8.0, 10.0])
+                        .on_input(|typed| pref(Pref::MusicPresenceText(1, typed)))
+                        .into(),
+                    );
+                }
+                (
+                    tr("Music Rich Presence"),
+                    tr(
+                        "Shows the song Last.fm or ListenBrainz says you're listening to as Listening on your profile, with its artist, album, cover and a button to it, gone once you stop.",
+                    ),
+                    vec![
+                        setting_card(
+                            theme,
+                            tr("Account"),
+                            Some(if lastfm {
+                                tr(
+                                    "Last.fm needs your username and an API key of yours, made at last.fm/api/account/create. It's asked every 20 seconds.",
+                                )
+                            } else {
+                                tr(
+                                    "ListenBrainz needs only your username. It's asked every 20 seconds.",
+                                )
+                            }),
+                            account,
+                        ),
+                        switch(
+                            tr("Spotify first"),
+                            spotify_first,
+                            Some(pref(Pref::MusicPresenceSpotifyFirst(!spotify_first))),
+                        )
+                        .description(tr(
+                            "While your linked Spotify shares a song, that one shows instead.",
+                        ))
+                        .view(look),
+                    ],
+                )
+            }
             Extra::BulkActions => {
                 use backcord_core::application::{MassInput, MassKind};
                 let bulk = |input: MassInput| Message::Settings(Event::Mass(input));
@@ -2665,6 +3511,62 @@ impl<'a> Page<'a> {
                         "A picture or an animated GIF sent in place of your camera. Turn your camera off and on again in a call for a new choice to show.",
                     ),
                     options,
+                )
+            }
+            Extra::HideServers => {
+                let folder = prefs.hidden_servers_folder.unwrap_or(false);
+                let mut options = vec![
+                    switch(
+                        tr("Hidden servers folder"),
+                        folder,
+                        Some(pref(Pref::HiddenServersFolder(!folder))),
+                    )
+                    .description(tr("The hidden servers show in a folder of their own at the end of the server list."))
+                    .view(look),
+                    form::heading(theme, tr("HIDDEN SERVERS")),
+                ];
+                options.extend(self.server_list(
+                    &prefs.hidden_servers,
+                    tr("Show"),
+                    Pref::ShowServer,
+                    tr("No server is hidden. Hide one from its menu in the server list."),
+                ));
+                (
+                    tr("Hide Servers"),
+                    tr(
+                        "Hidden servers leave the server list and the quick switcher. Show one again here.",
+                    ),
+                    options,
+                )
+            }
+            Extra::ServerPinner => {
+                let mut options = vec![form::heading(theme, tr("PINNED SERVERS"))];
+                options.extend(self.server_list(
+                    &prefs.pinned_servers,
+                    tr("Unpin"),
+                    Pref::UnpinServer,
+                    tr("No server is pinned. Pin one from its menu in the server list."),
+                ));
+                (
+                    tr("Server Pinner"),
+                    tr("Pinned servers stay at the top of the server list, in the order pinned."),
+                    options,
+                )
+            }
+            Extra::UnreadCountBadge => {
+                let muted = prefs.unread_count_muted.unwrap_or(false);
+                (
+                    tr("Unread Count Badge"),
+                    tr("Shows how many messages are unread beside each channel, up to 50+."),
+                    vec![
+                        switch(
+                            tr("Count in muted servers"),
+                            muted,
+                            Some(pref(Pref::UnreadCountMuted(!muted))),
+                        )
+                        .description(tr("Muted channels never show a count; muted servers' channels do only with this on."))
+                        .view(look),
+                    ],
                 )
             }
             Extra::VoiceWatch => {

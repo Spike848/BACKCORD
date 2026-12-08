@@ -98,14 +98,16 @@ fn filter() -> tracing_subscriber::filter::FilterFn<impl Fn(&tracing::Metadata<'
     })
 }
 
-/// Whether `target` is BACKCORD's own: `backcord`, `backcord_core` and
-/// their modules, as `Targets` matched them.
+/// Whether `target` is BACKCORD's own: `backcord`, `backcord_core`,
+/// `backcord_discord` and their modules, as `Targets` matched them.
 fn ours(target: &str) -> bool {
-    ["backcord", "backcord_core"].iter().any(|crate_name| {
-        target
-            .strip_prefix(crate_name)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
-    })
+    ["backcord", "backcord_core", "backcord_discord"]
+        .iter()
+        .any(|crate_name| {
+            target
+                .strip_prefix(crate_name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+        })
 }
 
 #[cfg(test)]
@@ -116,7 +118,8 @@ mod tests {
     fn only_backcords_own_lines_are_logged() {
         assert!(super::ours("backcord"));
         assert!(super::ours("backcord_core::voice"));
-        assert!(!super::ours("backcord_discord::api"));
+        assert!(super::ours("backcord_discord::api"));
+        assert!(!super::ours("backcord_discordx"));
         assert!(!super::ours("reqwest::connect"));
     }
 

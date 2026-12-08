@@ -48,6 +48,9 @@ pub enum Message {
     Timeline(crate::timeline::Event),
     /// The core's notice over the conversation, dismissed.
     DismissNotice,
+    /// Wait for a spot in a full voice channel, or stop waiting
+    /// (`banners.rs`).
+    WaitForSpot(Option<backcord_core::application::SpotWait>),
     /// The gate before an age-restricted channel (`age_gate.rs`).
     AgeGate(crate::age_gate::Event),
     /// The bar's Back to Roles Settings, while a Discord server is viewed
@@ -200,6 +203,11 @@ pub enum Message {
     /// Link Check's dialog (`link_check.rs`).
     LinkCheck(crate::link_check::Event),
     StatusCycler(crate::status_cycler::Event),
+    /// The plug-ins for writing and messages (`composing.rs`).
+    Composing(crate::composing::Event),
+    /// Send Timestamps' dialog and Game Activity Toggle's button
+    /// (`quick_tools.rs`).
+    QuickTools(crate::quick_tools::Event),
     /// Stream Proof's button (`stream_proof.rs`).
     StreamProof(crate::stream_proof::Event),
     /// The thread beside the channel, or the New Thread form (`thread.rs`).

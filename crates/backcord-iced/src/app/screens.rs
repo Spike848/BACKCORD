@@ -128,8 +128,35 @@ impl App {
     /// and an answer's emoji opens the picker beside it.
     pub fn switcher_event(&mut self, event: crate::switcher::Event) -> Task<Message> {
         use crate::switcher::Event;
+        // Enter in the command palette runs the command lit.
+        let event = match event {
+            Event::Go => self.quick.chosen_run().map_or(Event::Go, Event::Run),
+            event => event,
+        };
         match event {
-            Event::Toggle if self.win.settings.is_open() || self.leaving.is_some() => Task::none(),
+            Event::Toggle | Event::Commands
+                if self.win.settings.is_open() || self.leaving.is_some() =>
+            {
+                Task::none()
+            }
+            // The command palette's command: the switcher closes, then it
+            // runs.
+            Event::Run(index) => {
+                if self.client.state().switcher.is_none() {
+                    return Task::none();
+                }
+                let Some(run) = self
+                    .quick
+                    .commands
+                    .get(index)
+                    .map(|command| command.run.clone())
+                else {
+                    return Task::none();
+                };
+                let mut cx = cx!(self);
+                let close = self.quick.update(Event::Close, &mut cx);
+                Task::batch([close, crate::palette::run(self, run)])
+            }
             Event::PollEmoji(index) => {
                 let at = self.pressed.get();
                 crate::picker::open_picker(

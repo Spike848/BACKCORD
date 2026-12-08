@@ -116,6 +116,80 @@ were. Starting an edit gives the field the keys and scrolls the row into
 view; Enter saves (the core asks whether to delete a message emptied),
 Escape cancels.
 
+In a Discord channel, the edit's + (Add Attachments, always there where
+files may go and fewer than ten are kept) opens the file dialog: the files
+chosen join the edit as chips after the message's own, each with its X,
+and go with it when it's saved (`Action::AddEditFiles`,
+`Editing::added`), checked against the room's upload limit as a message's
+files are; the message keeps the files it had unless they're taken off.
+See [messages](../discord/messages.md) for what Discord is sent.
+
+### Extra Features for writing
+
+Each off until its card in Extra Features turns it on
+(`settings/pages/composing.rs`; the window's side is `composing.rs`):
+
+- Quick Reply: Ctrl+Up and Ctrl+Down, wherever the window's keys go,
+  pick the message to reply to, Up from the newest, lit as the reply's
+  message always is and scrolled into view; Down past the newest lets go,
+  as Escape does. With Shift they pick one of this account's to edit in
+  its row.
+- Message Click Actions: a double click on a message (not in the thread
+  beside) replies to it, or edits it when it's this account's
+  (`widgets::DoublePress`, which lets a link or a button have the click).
+  While Backspace or Delete is held (heard only while the option is on), a
+  click on one of this account's messages deletes it without asking
+  (`Action::DeleteNow`). Both are switches in its dialog, on. Backspace
+  held in a focused field still deletes text there.
+- Reply Ping Control: whether a reply starts with its mention on: as
+  usual (the reply bar's last choice), always or never, and two lists of
+  Discord user IDs to always or never mention (never wins). It sets the
+  reply bar's @ as a reply starts (`extras::reply_ping_for`), which
+  still switches it for that reply.
+- Silent Message Toggle: a bell beside the composer's emoji in a Discord
+  channel; struck through and lit, the next message goes with
+  SUPPRESS_NOTIFICATIONS (4096), as `@silent` sends it
+  (`AppState::silent_send`). It rings again after a message unless its
+  dialog's "Stay on after sending" is on.
+- Text Replace: rules, a text or a regular expression (`$1` for its
+  groups in the replacement) and what goes in its place, applied in order
+  to a message and an edit before they go (`backcord_core::text_replace`,
+  compiled once as they change). Its dialog lists, edits and removes them,
+  up to 100, adds one (a pattern that doesn't compile says why), and
+  tries them all on a text written there as it's typed.
+- Scheduled Messages: a calendar beside the composer in a Discord channel
+  opens Schedule Message with the draft (which it then clears): the text,
+  a delay (5 or 30 minutes, 1 or 3 hours, a day) or a day and a time,
+  and Send silently. They're kept, encrypted for the login, in
+  `discord-scheduled-messages.json` (`application/scheduled.rs`), and
+  sent one by one as their time comes, checked every ten seconds, every
+  second once one is near, only while the plug-in is on. Those whose time
+  passed while BACKCORD was closed aren't sent: on connecting it asks,
+  each to Send or Discard, or Send All, Discard All or Later. Its dialog
+  in Settings, and the Schedule dialog under its form, list those waiting
+  with Edit and Cancel. Text only: no reply or files go with them.
+
+Three more, from `settings/pages/quick_tools.rs` (the window's side is
+`quick_tools.rs`, the core's `backcord_core::quick_tools`):
+
+- Quick Delete: Ctrl+Shift+Delete, wherever the window's keys go (a field
+  hands it on), deletes this account's newest message in the open channel
+  that may be deleted, at once and without asking (`Action::DeleteNow`);
+  one still sending or failed is passed by. Keyboard Combos lists it while
+  it's on. It's a key of the window, not one of [Keybinds](../keybinds.md),
+  which are heard in every app.
+- Send Timestamps: a calendar with a clock beside the composer in a Discord
+  channel opens Insert a Timestamp: a date and a time on this computer's
+  clock (now at first, and with Now), and Discord's seven styles, each
+  shown as it will read, the long date and time chosen first. Insert puts
+  `<t:SECONDS:STYLE>` at the caret; a date or a time that doesn't read
+  says so and leaves Insert greyed. It shares Schedule Message's layer, as
+  the two never open together. Times written in a message stay as written:
+  only with its dialog's "Turn written times into timestamps with Alt+T"
+  on does Alt+T turn the times in the draft (15:30, 3pm, 3:30 PM, 9 a.m.)
+  into `<t:SECONDS:t>` for today, leaving what's in backticks, longer
+  numbers and other timestamps alone (`quick_tools::times_to_timestamps`).
+
 Over the field typed in last (`suggest.rs`), an `@` or `#` word suggests
 the people, roles and channels the core finds, and a `:name` word of two
 letters or more the emoji whose names hold it, a server's own first

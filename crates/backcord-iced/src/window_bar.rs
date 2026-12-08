@@ -4,8 +4,8 @@
 //! maximize and close. Pressing and moving it moves the
 //! window, a double click maximizes it, and its edges resize it. The Inbox
 //! opens its popout under it: the channels and conversations with unread
-//! messages, those that mention this account, or Relationship Notifier's
-//! Friend Alerts.
+//! messages, those that mention this account, Relationship Notifier's
+//! Friend Alerts, or Keyword Notify's Keywords.
 //!
 //! Whether BACKCORD draws it is the desktop's way (`frame.rs`) until
 //! Appearance's "Use the system title bar" chooses. A window is made with
@@ -97,6 +97,8 @@ pub enum Event {
     InboxReload,
     /// Empty Friend Alerts.
     InboxClearAlerts,
+    /// Empty Keywords.
+    InboxClearKeywords,
     /// A bookmarked message, by its room and item: shown where it is.
     InboxJump(String, String),
     /// Remove Bookmark, by the message's item.
@@ -135,7 +137,8 @@ pub enum Event {
 }
 
 /// The inbox's tabs, as Discord's: Unreads, Mentions, Bookmarks and
-/// Reminders, then Relationship Notifier's Friend Alerts.
+/// Reminders, then Relationship Notifier's Friend Alerts and, while Keyword
+/// Notify is on, its Keywords.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
@@ -144,6 +147,7 @@ pub enum Tab {
     Bookmarks,
     Reminders,
     FriendAlerts,
+    Keywords,
 }
 
 /// The inbox Mentions' filters, as Discord's list offers them.
@@ -374,6 +378,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .dispatch(backcord_core::application::Action::ClearRelationshipAlerts);
             app.sync()
         }
+        Event::InboxClearKeywords => {
+            app.client
+                .dispatch(backcord_core::application::Action::ClearKeywordHits);
+            app.sync()
+        }
         Event::InboxRead(room) => {
             app.client
                 .dispatch(backcord_core::application::Action::MarkRead(room));
@@ -543,7 +552,7 @@ fn load_inbox(app: &mut App) {
     let Some(inbox) = app
         .inbox
         .as_ref()
-        .filter(|inbox| inbox.tab != Tab::FriendAlerts)
+        .filter(|inbox| !matches!(inbox.tab, Tab::FriendAlerts | Tab::Keywords))
     else {
         return;
     };
@@ -578,7 +587,7 @@ pub fn mark_top_read(app: &mut App) -> Task<Message> {
             .messages
             .first()
             .map(|message| backcord_core::application::Action::MarkMentionRead(message.id.clone())),
-        Tab::Bookmarks | Tab::Reminders | Tab::FriendAlerts => None,
+        Tab::Bookmarks | Tab::Reminders | Tab::FriendAlerts | Tab::Keywords => None,
     };
     let Some(action) = action else {
         return Task::none();
@@ -607,6 +616,10 @@ pub fn inbox_pictures(app: &App) -> Vec<String> {
     if inbox.tab == Tab::FriendAlerts {
         let alerts = &app.client.state().relationship_alerts;
         urls.extend(alerts.iter().filter_map(|alert| alert.avatar.clone()));
+    }
+    if inbox.tab == Tab::Keywords {
+        let hits = &app.client.state().keyword_hits;
+        urls.extend(hits.iter().filter_map(|hit| hit.avatar.clone()));
     }
     urls
 }
@@ -652,7 +665,8 @@ pub fn inbox_sync(app: &mut App) {
         }
     };
     let feed = &state.inbox;
-    let alerts = inbox.tab == Tab::FriendAlerts;
+    // Friend Alerts and Keywords list no channels, from the core's own.
+    let alerts = matches!(inbox.tab, Tab::FriendAlerts | Tab::Keywords);
     let saved = matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders);
     let messages: Vec<backcord_core::chat::InboxMessage> = if saved {
         state
@@ -1182,6 +1196,7 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         .into()
     };
     let alerts = inbox.tab == Tab::FriendAlerts;
+    let keywords = inbox.tab == Tab::Keywords;
     let mut head = row![
         app.look().glyph(Icon::Inbox, 20, theme.text).boxed(20.0),
         text(backcord_iced_kit::i18n::tr("Inbox"))
@@ -1195,6 +1210,12 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
             Icon::Trash,
             backcord_iced_kit::i18n::tr("Clear alerts"),
             Event::InboxClearAlerts,
+        ))
+    } else if keywords {
+        head.push(tool(
+            Icon::Trash,
+            backcord_iced_kit::i18n::tr("Clear keywords"),
+            Event::InboxClearKeywords,
         ))
     } else if matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders) {
         head.push(tool(Icon::Refresh, "Aggiorna", Event::InboxReload))
@@ -1220,7 +1241,7 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         .padding([0, 16])
         .height(56)
         .align_y(Alignment::Center);
-    let tabs = row![
+    let mut tabs = row![
         tab(backcord_iced_kit::i18n::tr("Unreads"), Tab::Unreads),
         tab(backcord_iced_kit::i18n::tr("Mentions"), Tab::Mentions),
         tab(backcord_iced_kit::i18n::tr("Bookmarks"), Tab::Bookmarks),
@@ -1232,6 +1253,9 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
     ]
     .spacing(4)
     .padding([0, 12]);
+    if app.layout.prefs.keyword_notify.unwrap_or(false) {
+        tabs = tabs.push(tab(backcord_iced_kit::i18n::tr("Keywords"), Tab::Keywords));
+    }
     // Discord's empty inbox: its header, and a tip under it.
     let caught_up = |header: &'static str, tip: &'static str| -> Element<'_, Message> {
         container(
@@ -1267,7 +1291,16 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         .align_y(Alignment::Center)
         .into()
     };
-    let body: Element<'_, Message> = if alerts {
+    let body: Element<'_, Message> = if keywords {
+        keyword_hits(app).unwrap_or_else(|| {
+            note(
+                backcord_iced_kit::i18n::tr(
+                    "When a message says one of Keyword Notify's keywords, it shows up here.",
+                )
+                .to_owned(),
+            )
+        })
+    } else if alerts {
         friend_alerts(app).unwrap_or_else(|| {
             note(
                 backcord_iced_kit::i18n::tr(
@@ -1491,6 +1524,69 @@ fn friend_alerts(app: &App) -> Option<Element<'_, Message>> {
             .padding(8)
             .width(Length::Fill)
             .style(move |_| crate::style::outlined(ground, edge, 10.0)),
+        );
+    }
+    Some(
+        scroll_view(list)
+            .style(scrollbar(theme))
+            .height(Length::Fill)
+            .into(),
+    )
+}
+
+/// Keyword Notify's Keywords, the newest first: each message's author's
+/// picture, who wrote where, when, and what it says; a click shows it
+/// where it is. None while there are none.
+fn keyword_hits(app: &App) -> Option<Element<'_, Message>> {
+    let hits = &app.client.state().keyword_hits;
+    if hits.is_empty() {
+        return None;
+    }
+    let theme = &app.theme;
+    let ctx = app.ctx();
+    let twelve = app.layout.prefs.twelve_hour_clock;
+    let ground = theme.wash(0.03);
+    let mut list = column![].spacing(8).padding(12);
+    for hit in hits {
+        let when = crate::place_menus::until(hit.at / 1000, twelve);
+        let words = column![
+            row![
+                elide(hit.title.as_str())
+                    .size(16)
+                    .font(BOLD)
+                    .color(theme.text)
+                    .shrink(),
+                text(when).size(12).color(theme.muted),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            text(hit.body.as_str()).size(14).color(theme.secondary),
+        ]
+        .spacing(2)
+        .width(Length::Fill);
+        list = list.push(
+            button(
+                row![
+                    ctx.avatar_tinted(
+                        hit.avatar.as_deref(),
+                        &hit.title,
+                        &hit.room,
+                        32.0,
+                        16.0,
+                        1.0
+                    ),
+                    words
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+            .padding(8)
+            .width(Length::Fill)
+            .on_press(Message::Bar(Event::InboxJump(
+                hit.room.clone(),
+                hit.item.clone(),
+            )))
+            .style(lit_style(Some(ground), theme.wash(0.06), 10.0)),
         );
     }
     Some(

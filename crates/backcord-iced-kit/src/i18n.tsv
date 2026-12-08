@@ -180,7 +180,6 @@ CHANNEL TOPIC	ARGOMENTO DEL CANALE
 CHANNEL TYPE	TIPO DI CANALE
 CLEAR AFTER	CANCELLA DOPO
 CLOCK	OROLOGIO
-COLOURS	COLORI
 CUSTOM GAMES	GIOCHI PERSONALIZZATI
 Cancel	Annulla
 Cancel friend request	Annulla richiesta di amicizia
@@ -225,6 +224,10 @@ Close thread	Chiudi thread
 Close to tray	Riduci nell'area di notifica alla chiusura
 Codec:	Codec:
 Collapse long messages	Comprimi i messaggi lunghi
+Code block colours	Colori nei blocchi di codice
+Code in a block whose fence names its language, such as ```rust, ```py or ```json, shows its keywords, strings, comments and numbers in colour, as a code editor does.	Il codice in un blocco che indica il linguaggio, come ```rust, ```py o ```json, mostra parole chiave, stringhe, commenti e numeri a colori, come in un editor di codice.
+Markdown tables	Tabelle Markdown
+A table written as on GitHub, its cells between | and a row of dashes under the first, shows as a table, its columns aligned as the dashes say (:-: centred, --: right). One that isn't well made shows as typed.	Una tabella scritta come su GitHub, con le celle tra | e una riga di trattini sotto la prima, si vede come tabella, con le colonne allineate come dicono i trattini (:-: al centro, --: a destra). Una scritta male resta com'è.
 Colour	Colore
 Colours and effects don't show in servers, and may look different across Discord.	Colori ed effetti non compaiono nei server e possono apparire diversi su Discord.
 Confirm	Conferma
@@ -278,7 +281,6 @@ DeepFilterNet	DeepFilterNet
 DeepFilterNet also takes out typing and other sudden noise. RNNoise uses less processing. Off sends your microphone as it is, for a quiet room. A call going on switches straight away.	DeepFilterNet elimina anche il rumore della tastiera e altri rumori improvvisi. RNNoise usa meno risorse. "Off" invia il microfono così com'è, per una stanza silenziosa. Una chiamata in corso cambia subito.
 Default	Predefinito
 Default Permissions	Permessi predefiniti
-Delete	Elimina
 Delete Channel	Elimina canale
 Delete Message	Elimina messaggio
 Delete Server	Elimina server
@@ -449,6 +451,14 @@ Join the call	Entra nella chiamata
 Join thread	Entra nel thread
 Join voice	Entra in vocale
 Join Without Entrance Sound	Entra senza suono d'ingresso
+Notify me when a spot frees up	Avvisami quando si libera un posto
+Join as soon as there is room	Entra appena c'è posto
+Stop waiting for a spot	Smetti di aspettare un posto
+A spot opened up	Si è liberato un posto
+Wait for a spot	Aspetta un posto
+Stop waiting	Smetti di aspettare
+Waiting for a spot in {}: you'll join as soon as there is room.	In attesa di un posto in {}: entrerai appena c'è posto.
+Waiting for a spot in {}: you'll be told when one frees up.	In attesa di un posto in {}: verrai avvisato quando se ne libera uno.
 Joining voice...	Ingresso in vocale...
 Journal	Diario
 Jump	Vai
@@ -655,7 +665,6 @@ Maybe spam	Forse spam
 Medium	Media
 Member	Membro
 Member Since	Membro dal
-Members	Membri
 Members cannot be manually added or removed from this role	I membri non possono essere aggiunti o rimossi manualmente da questo ruolo
 Members use the color of the highest role they have on the roles list.	I membri usano il colore del ruolo più alto che hanno nell'elenco dei ruoli.
 Members use the color of the highest role they have on this list. Drag roles to reorder them.	I membri usano il colore del ruolo più alto che hanno in questo elenco. Trascina i ruoli per riordinarli.
@@ -1028,7 +1037,6 @@ Retry saved session	Riprova la sessione salvata
 Revoke Ban	Revoca il ban
 Right 	Destra 
 Role/Member	Ruolo/Membro
-Roles	Ruoli
 SCREEN	SCHERMO
 SCREENS	SCHERMI
 SENSITIVE CONTENT FILTERS	FILTRI PER CONTENUTI SENSIBILI
@@ -1171,6 +1179,13 @@ What are we chatting about?	Di cosa stiamo parlando?
 Let others know what you're up to in the voice channel!	Fai sapere agli altri cosa stai facendo nel canale vocale!
 Settings	Impostazioni
 Share the game you play	Condividi il gioco a cui giochi
+Status while playing	Stato mentre giochi
+While a game plays, your status turns to the one chosen here, and goes back to the one before once it stops, unless you changed it meanwhile. Invisible stays invisible. It needs Share the game you play.	Mentre giochi, il tuo stato passa a quello scelto qui e torna a quello di prima quando il gioco si chiude, se nel frattempo non l'hai cambiato. Invisibile resta invisibile. Serve Condividi il gioco a cui giochi.
+ACTIVITIES SHOWN	ATTIVITÀ MOSTRATE
+The games and activities seen since BACKCORD started, and those you chose. One turned off never shows on your profile: the next game found shows instead. Your Custom Activity always shows.	I giochi e le attività visti dall'avvio di BACKCORD e quelli che hai scelto. Uno spento non compare mai sul tuo profilo: al suo posto compare il gioco successivo trovato. L'attività personalizzata compare sempre.
+Show only the ones turned on	Mostra solo quelli accesi
+Every other game and activity stays off your profile.	Tutti gli altri giochi e attività restano fuori dal tuo profilo.
+No game seen yet.	Ancora nessun gioco visto.
 Share your screen	Condividi lo schermo
 Shorter slowmode	Slowmode più breve
 Show Boost progress bar	Mostra la barra di avanzamento dei boost
@@ -1202,6 +1217,52 @@ Shows a red badge on the app icon when you have unread messages.	Mostra un badge
 Enable Taskbar Flashing	Attiva il lampeggiamento della barra delle applicazioni
 Flashes the app in your taskbar when you have new notifications.	Fa lampeggiare l'app nella barra delle applicazioni quando hai nuove notifiche.
 Focus Mode	Modalità Concentrazione
+One Ping per DM	Un solo avviso per messaggio diretto
+DMs and group DMs	Messaggi diretti e gruppi
+Only DMs	Solo messaggi diretti
+Only group DMs	Solo gruppi
+Mentions still notify	Le menzioni inviano comunque una notifica
+ALWAYS PING FOR	AVVISA SEMPRE PER
+Silence Pings	Silenzia menzioni
+WHERE	DOVE
+Message Notifier	Avviso messaggi
+Add someone with Notify When They Write in their menu, or by their user ID.	Aggiungi qualcuno con Avvisami quando scrive nel suo menu, o con il suo ID utente.
+Silence Users	Silenzia utenti
+Add someone with Silence Pings in their menu, or by their user ID.	Aggiungi qualcuno con Silenzia menzioni nel suo menu, o con il suo ID utente.
+Bypass Do Not Disturb	Scavalca Non disturbare
+Add them with Notify in Do Not Disturb in the menu of a person, a channel, a DM or a server, or by their ID.	Aggiungili con Notifiche anche in Non disturbare nel menu di una persona, di un canale, di un messaggio diretto o di un server, o con il loro ID.
+CHANNELS AND DMS	CANALI E MESSAGGI DIRETTI
+SERVERS	SERVER
+Quiet Hours	Ore di silenzio
+FROM	DALLE
+TO	ALLE
+Write each time as HH:MM, such as 23:00.	Scrivi ogni orario come HH:MM, ad esempio 23:00.
+Hide notifications too	Nascondi anche le notifiche
+Not only their sounds: no notification shows, in the window or on the desktop. Calls still ring.	Non solo i suoni: nessuna notifica appare, né nella finestra né sul desktop. Le chiamate squillano comunque.
+Keyword Notify	Notifica parole chiave
+Whole words, separated by commas.	Parole intere, separate da virgole.
+release, my name	uscita, il mio nome
+REGULAR EXPRESSION	ESPRESSIONE REGOLARE
+Optional: a message that matches it notifies too.	Facoltativa: anche un messaggio che vi corrisponde invia una notifica.
+Match case	Distingui maiuscole e minuscole
+Messages from bots and webhooks don't count.	I messaggi di bot e webhook non contano.
+Ignore my messages	Ignora i miei messaggi
+SERVERS LEFT OUT	SERVER ESCLUSI
+Anti Ping	Anti menzioni
+SERVERS THAT STILL PING	SERVER CHE MENZIONANO COMUNQUE
+PEOPLE WHO STILL PING	PERSONE CHE MENZIONANO COMUNQUE
+A DM notifies once, then stays quiet until you read it: no more sounds or notifications for its next messages.	Un messaggio diretto invia una notifica una sola volta, poi resta in silenzio finché non lo leggi: niente più suoni né notifiche per i messaggi successivi.
+Notifies you whenever the people you choose write a message, in any channel you receive, even in muted servers, channels and DMs.	Ti avvisa ogni volta che le persone che scegli scrivono un messaggio, in qualsiasi canale che ricevi, anche in server, canali e messaggi diretti silenziati.
+The people you choose never notify you: their messages and mentions play no sound, show no notification, count as no mention and don't mark a channel unread. Unlike blocking, their messages still show.	Le persone che scegli non ti avvisano mai: i loro messaggi e le loro menzioni non riproducono suoni, non mostrano notifiche, non contano come menzioni e non segnano i canali come non letti. A differenza del blocco, i loro messaggi restano visibili.
+The people, channels, DMs and servers you choose notify you even while your status is Do Not Disturb, as your notification settings say.	Le persone, i canali, i messaggi diretti e i server che scegli ti avvisano anche quando il tuo stato è Non disturbare, come dicono le tue impostazioni di notifica.
+Between the times you choose, every day, message notifications play no sound; the hours may cross midnight.	Ogni giorno, tra gli orari che scegli, le notifiche dei messaggi non riproducono suoni; la fascia può scavalcare la mezzanotte.
+A message saying one of your keywords, in any channel you receive, notifies you as a mention, and is listed in the inbox's Keywords.	Un messaggio che contiene una delle tue parole chiave, in qualsiasi canale che ricevi, ti avvisa come una menzione e finisce in Parole chiave nella posta in arrivo.
+In servers, mentions of you play no sound, show no notification and count no badge, without muting the servers. DMs stay as they are.	Nei server, le menzioni non riproducono suoni, non mostrano notifiche e non contano nel badge, senza silenziare i server. I messaggi diretti restano come sono.
+Notify When They Write	Avvisami quando scrive
+Notify in Do Not Disturb	Notifiche anche in Non disturbare
+Keywords	Parole chiave
+Clear keywords	Cancella parole chiave
+When a message says one of Keyword Notify's keywords, it shows up here.	Quando un messaggio contiene una delle parole chiave di Notifica parole chiave, compare qui.
 Disables desktop notifications & message sounds.	Disattiva le notifiche desktop e i suoni dei messaggi.
 Switch to Online?	Passare a Online?
 With Focus Mode, BACKCORD will no longer show in-app, desktop notifications or play message sounds, just like with DND. Would you like to switch to Online?	Con la Modalità Concentrazione, BACKCORD non mostrerà più le notifiche nell'app e sul desktop né riprodurrà i suoni dei messaggi, proprio come con Non disturbare. Vuoi passare a Online?
@@ -1527,7 +1588,6 @@ Add pronouns	Aggiungi pronomi
 Add search filters	Aggiungi filtri di ricerca
 Adding...	Aggiunta...
 After	Dopo
-All	Tutti
 All Actions	Tutte le azioni
 All Friends	Tutti gli amici
 Customize Friends List	Personalizza l'elenco amici
@@ -2645,7 +2705,6 @@ This is the start of the #{} channel.	Questo è l'inizio del canale #{}.
 Welcome to #{}	Benvenuto in #{}
 This is the start of the {} thread. No messages here yet.	Questo è l'inizio del thread {}. Ancora nessun messaggio.
 This is the start of #{}. No messages here yet.	Questo è l'inizio di #{}. Ancora nessun messaggio.
-NEW	NUOVO
 For 15 minutes	Per 15 minuti
 For 15 Minutes	Per 15 minuti
 For 1 Hour	Per 1 ora
@@ -4981,6 +5040,33 @@ Trying to reorder channels?	Vuoi riordinare i canali?
 Turn on Show All Channels in your server menu. You can reorder channels when this view is enabled.	Attiva Mostra tutti i canali nel menu del server. Puoi riordinare i canali quando questa vista è attiva.
 Take Me There	Portami lì
 Close All Folders	Chiudi tutte le cartelle
+Pin to Top	Fissa in alto
+Unpin from Top	Togli dall'alto
+Hide Server	Nascondi server
+Show Server	Mostra server
+Hidden servers	Server nascosti
+Hide Servers	Nascondi server
+Adds Hide Server to a server's menu: it leaves the server list and the quick switcher. Its settings list them to show them again, and can keep them in a Hidden servers folder at the end of the list.	Aggiunge Nascondi server al menu di un server: sparisce dalla lista dei server e dal Quick Switcher. Le sue impostazioni li elencano per mostrarli di nuovo, e possono tenerli in una cartella Server nascosti in fondo alla lista.
+Server Pinner	Server fissati
+Adds Pin to Top to a server's menu: pinned servers stay at the top of the server list, under the DMs, in the order you pinned them, out of their folders. Only on this PC: Discord's order doesn't change.	Aggiunge Fissa in cima al menu di un server: i server fissati restano in cima alla lista dei server, sotto i messaggi diretti, nell'ordine in cui li hai fissati, fuori dalle loro cartelle. Solo su questo PC: l'ordine di Discord non cambia.
+Unread Count Badge	Contatore non letti
+Shows how many messages are unread beside each channel, not only mentions. Discord doesn't say how many, so BACKCORD counts those that come while it's open: a channel already unread before shows the count with a +.	Mostra accanto a ogni canale quanti messaggi non hai letto, non solo le menzioni. Discord non dice quanti sono, quindi BACKCORD conta quelli che arrivano mentre è aperto: un canale che era già non letto mostra il conteggio con un +.
+Message Peek	Anteprima messaggi
+Shows each DM's latest message under its name in the DM list, with its time; yours start with You. The latest DMs' are loaded once, one message each; the others show as messages come.	Mostra l'ultimo messaggio di ogni conversazione sotto il suo nome nella lista dei messaggi diretti, con l'orario; i tuoi iniziano con Tu. Per le conversazioni più recenti viene caricato una volta un messaggio ciascuna; le altre lo mostrano quando arrivano messaggi.
+User Voice Show	Persone in vocale
+Shows a speaker beside people in the member list who are in a voice channel you can see. Point at it for the channel and its server; click it to go there.	Mostra un altoparlante accanto alle persone dell'elenco membri che sono in un canale vocale che puoi vedere. Passaci sopra per vedere il canale e il server; cliccalo per andarci.
+Hidden servers folder	Cartella Server nascosti
+The hidden servers show in a folder of their own at the end of the server list.	I server nascosti compaiono in una cartella tutta loro in fondo alla lista dei server.
+HIDDEN SERVERS	SERVER NASCOSTI
+No server is hidden. Hide one from its menu in the server list.	Nessun server nascosto. Puoi nasconderne uno dal suo menu nella lista dei server.
+Hidden servers leave the server list and the quick switcher. Show one again here.	I server nascosti spariscono dalla lista dei server e dal Quick Switcher. Da qui puoi mostrarli di nuovo.
+PINNED SERVERS	SERVER FISSATI
+No server is pinned. Pin one from its menu in the server list.	Nessun server fissato. Puoi fissarne uno dal suo menu nella lista dei server.
+Pinned servers stay at the top of the server list, in the order pinned.	I server fissati restano in cima alla lista dei server, nell'ordine in cui li hai fissati.
+Shows how many messages are unread beside each channel, up to 50+.	Mostra accanto a ogni canale quanti messaggi non hai letto, fino a 50+.
+Count in muted servers	Conta anche nei server silenziati
+Muted channels never show a count; muted servers' channels do only with this on.	I canali silenziati non mostrano mai il conteggio; i canali dei server silenziati lo mostrano solo con questa opzione attiva.
+You: {}	Tu: {}
 {} conversations picked	{} conversazioni selezionate
 You haven't blocked anyone.	Non hai bloccato nessuno.
 Show Hidden Channels	Mostra canali nascosti
@@ -5253,6 +5339,26 @@ Mark channel as read	Segna il canale come letto
 Mark server read	Segna il server come letto
 Jump to oldest unread message	Vai al messaggio non letto più vecchio
 Toggle QuickSwitcher	Apri o chiudi il Quick Switcher
+No command goes by that name.	Nessun comando con questo nome.
+Enter runs the command lit. Without the > the switcher finds places.	Invio esegue il comando evidenziato. Senza > lo switcher trova i luoghi.
+Jump to Current Call	Vai alla chiamata in corso
+Open Friends	Apri Amici
+Open Direct Messages	Apri Messaggi diretti
+Open Inbox	Apri Posta in arrivo
+New Message	Nuovo messaggio
+Create or Join a Server	Crea un server o unisciti a uno
+Mark All as Read	Segna tutto come letto
+Toggle Member List	Mostra o nascondi l'elenco membri
+Search Messages	Cerca nei messaggi
+Set a Custom Status	Imposta uno stato personalizzato
+App	App
+Go to	Vai a
+Plugin	Plug-in
+Custom plugin	Plug-in personale
+Actions	Azioni
+Accounts	Account
+Current	Attuale
+Toggle Command Palette	Apri o chiudi la palette dei comandi
 Create a private group	Crea un gruppo privato
 Create or join a server	Crea un server o unisciti a uno
 Create a thread	Crea un thread
@@ -6116,6 +6222,13 @@ HOW IT SHOWS	COME SI VEDE
 {} characters too many	{} caratteri di troppo
 Pick an emoji for the channel's status.	Scegli un'emoji per lo stato del canale.
 Custom Activity	Attività personalizzata
+Music Rich Presence	Rich Presence musicale
+Shows the song Last.fm or ListenBrainz says you're listening to as Listening on your profile, with its artist, album, cover and a button to it, gone once you stop.	Mostra sul tuo profilo come «Sta ascoltando» il brano che Last.fm o ListenBrainz dice che stai ascoltando, con artista, album, copertina e un pulsante per aprirlo; sparisce quando smetti.
+Last.fm API key	Chiave API di Last.fm
+Last.fm needs your username and an API key of yours, made at last.fm/api/account/create. It's asked every 20 seconds.	Last.fm vuole il tuo nome utente e una tua chiave API, da creare su last.fm/api/account/create. Viene interrogato ogni 20 secondi.
+ListenBrainz needs only your username. It's asked every 20 seconds.	ListenBrainz vuole solo il tuo nome utente. Viene interrogato ogni 20 secondi.
+Spotify first	Prima Spotify
+While your linked Spotify shares a song, that one shows instead.	Mentre lo Spotify collegato condivide un brano, compare quello.
 Shows a Rich Presence you make on your profile: a game, a stream, music, a show or a match, with two lines, times, pictures, a party and two buttons.	Mostra sul tuo profilo una Rich Presence creata da te: un gioco, una diretta, musica, uno show o una partita, con due righe, tempi, immagini, un gruppo e due pulsanti.
 TYPE	TIPO
 Competing	In gara
@@ -6303,8 +6416,6 @@ Bytes	Byte
 Buf.	Buf.
 Target	Obiettivo
 Rebuf.	Ribuf.
-Yes	Sì
-No	No
 On	Attivo
 Echo canceller	Cancellatore d'eco
 Echo canceller and leftover turned down	Cancellatore d'eco e residuo abbassato
@@ -6808,6 +6919,18 @@ Enter queues it · {}	Invio lo mette in coda · {}
 With Send Queue, a message sent now waits and goes by itself when the slowmode ends.	Con la coda di invio, un messaggio inviato ora aspetta e parte da solo alla fine della modalità lenta.
 Plugins	Plug-in
 Search plugins	Cerca plug-in
+{} on, {} in all	{} attivi, {} in tutto
+Writing and sending	Scrittura e invio
+Messages and chat	Messaggi e chat
+People and friends	Persone e amici
+Notification plugins	Plugin delle notifiche
+Servers and lists	Server e liste
+Voice and calls	Voce e chiamate
+Streams and camera	Stream e videocamera
+Media and files	Media e file
+Status and activity	Stato e attività
+Profile and Nitro	Profilo e Nitro
+Other tools	Altri strumenti
 No plugins found.	Nessun plug-in trovato.
 What it does	Cosa fa
 PLUGINS	PLUG-IN
@@ -6866,6 +6989,16 @@ Voice Narrator	Narratore vocale
 Windows' voice says aloud who joins and who leaves the voice channel you're in.	La voce di Windows annuncia ad alta voce chi entra e chi esce dal canale vocale in cui sei.
 Voice Stats	Statistiche vocali
 Counts how long you spend in voice, by channel and by day, only on this PC. Its panel shows today, the last 7 days, the total and your top channels.	Conta quanto tempo passi in vocale, per canale e per giorno, solo su questo PC. Il pannello mostra oggi, gli ultimi 7 giorni, il totale e i canali più usati.
+Call Timer	Timer chiamata
+Shows how long you've been in the call beside its dock's status, and beside each person in a voice channel how long they've been in it, since BACKCORD saw them join.	Mostra da quanto sei nella chiamata accanto al suo stato nel pannello vocale e, accanto a ogni persona in un canale vocale, da quanto ci è dentro, da quando BACKCORD l'ha vista entrare.
+Voice Channel Search	Ricerca canali vocali
+Type ! in the quick switcher (Ctrl+K) to list the voice channels of all your servers, those with people first, with who's in each and Join. The search also finds a channel by the people in it.	Scrivi ! nel Quick Switcher (Ctrl+K) per elencare i canali vocali di tutti i tuoi server, prima quelli con persone, con chi c'è in ognuno ed Entra. La ricerca trova un canale anche dalle persone che ci sono dentro.
+Friends in Voice	Amici in vocale
+The Friends list gets an In Voice button: it lists your friends in voice channels, with the channel and server, and a click joins them.	L'elenco Amici ottiene il pulsante In vocale: elenca i tuoi amici nei canali vocali, con canale e server, e un clic ti fa entrare dove sono.
+VC Panel Settings	Impostazioni pannello vocale
+While you're in a call, its dock shows your input and output volumes as sliders, and the devices in use, which open the device menus to choose another, without opening Settings.	Mentre sei in chiamata, il pannello vocale mostra i volumi di ingresso e di uscita come cursori e i dispositivi in uso, che aprono i menu dei dispositivi per sceglierne un altro, senza aprire le Impostazioni.
+In Voice ({})	In vocale ({})
+No friends in voice right now	Nessun amico in vocale al momento
 TIME IN VOICE	TEMPO IN VOCALE
 TOP CHANNELS	CANALI PIÙ USATI
 Last 7 days	Ultimi 7 giorni
@@ -6893,6 +7026,86 @@ Switch Accounts shows a + beside each saved account that opens it in a window of
 Quote as Image	Citazione come immagine
 A message's menu offers Quote as Image: a picture of it, with the avatar, the name and the text, ready to send in the composer.	Il menu di un messaggio offre Citazione come immagine: un'immagine con avatar, nome e testo, pronta da inviare nella casella di scrittura.
 Timed Messages	Messaggi a tempo
+Quick Reply	Risposta rapida
+Ctrl+Up and Ctrl+Down pick the message to reply to, from the newest up, lit as it's picked; Escape lets go. Ctrl+Shift+Up and Ctrl+Shift+Down pick one of yours to edit.	Ctrl+Su e Ctrl+Giù scelgono il messaggio a cui rispondere, dal più recente in su, evidenziato mentre lo scegli; Esc annulla. Ctrl+Maiusc+Su e Ctrl+Maiusc+Giù scelgono uno dei tuoi da modificare.
+Message Click Actions	Azioni al clic sui messaggi
+Double-click a message to reply to it, or to edit it if it's yours. Hold Backspace or Delete and click one of your messages to delete it without being asked.	Fai doppio clic su un messaggio per rispondere, o per modificarlo se è tuo. Tieni premuto Backspace o Canc e fai clic su un tuo messaggio per eliminarlo senza conferma.
+Reply Ping Control	Controllo menzioni nelle risposte
+Chooses whether your replies mention the person you reply to: as usual, always or never, with people you always or never mention whatever the rest.	Sceglie se le tue risposte menzionano la persona a cui rispondi: come al solito, sempre o mai, con persone da menzionare sempre o mai in ogni caso.
+Silent Message Toggle	Interruttore messaggi silenziosi
+A bell beside the composer: struck through, what you send notifies nobody, as @silent does.	Una campanella accanto al compositore: barrata, ciò che invii non notifica nessuno, come fa @silent.
+Text Replace	Sostituzione testo
+Rules that change what you write before it's sent or saved: a text, or a regular expression, and what goes in its place.	Regole che cambiano ciò che scrivi prima che venga inviato o salvato: un testo, o un'espressione regolare, e cosa metterci al suo posto.
+Scheduled Messages	Messaggi programmati
+A calendar beside the composer schedules what you wrote to be sent at a time you choose. They're kept on this computer until then; those due while BACKCORD was closed wait for you to send or discard them.	Un calendario accanto al compositore programma ciò che hai scritto per inviarlo all'ora che scegli. Restano su questo computer fino ad allora; quelli scaduti mentre BACKCORD era chiuso aspettano che tu li invii o li scarti.
+What a click on a message does, beside what it always does.	Cosa fa un clic su un messaggio, oltre a ciò che fa sempre.
+Double-click to reply or edit	Doppio clic per rispondere o modificare
+A double click on someone's message replies to it; on yours, it edits it.	Un doppio clic sul messaggio di qualcuno risponde; su uno tuo, lo modifica.
+Click to delete while holding Backspace	Clic per eliminare tenendo premuto Backspace
+While Backspace or Delete is held, a click on one of your messages deletes it at once, without asking.	Mentre tieni premuto Backspace o Canc, un clic su un tuo messaggio lo elimina subito, senza chiedere.
+Whether your replies mention the person you reply to. The reply bar's @ still switches it for one reply.	Se le tue risposte menzionano la persona a cui rispondi. La @ nella barra della risposta lo cambia comunque per una singola risposta.
+MENTION IN REPLIES	MENZIONA NELLE RISPOSTE
+ALWAYS MENTION	MENZIONA SEMPRE
+NEVER MENTION	NON MENZIONARE MAI
+Discord user IDs. Someone in both lists is never mentioned.	ID utente di Discord. Chi è in entrambe le liste non viene mai menzionato.
+Stay on after sending	Resta attivo dopo l'invio
+Off, the bell turns back on by itself once a message is sent silently.	Se disattivato, la campanella torna normale da sola dopo l'invio di un messaggio silenzioso.
+Each rule changes what you write, in this order, before a message is sent or an edit saved.	Ogni regola cambia ciò che scrivi, in quest'ordine, prima che un messaggio venga inviato o una modifica salvata.
+Messages waiting to be sent. They go only while BACKCORD is open and this plug-in is on.	Messaggi in attesa di invio. Partono solo mentre BACKCORD è aperto e questo plugin è attivo.
+RULES	REGOLE
+No rules yet.	Ancora nessuna regola.
+ADD A RULE	AGGIUNGI UNA REGOLA
+Find	Trova
+Replace with	Sostituisci con
+Regular expression	Espressione regolare
+Find is a regular expression; the replacement may use its groups, as $1.	Trova è un'espressione regolare; la sostituzione può usarne i gruppi, come $1.
+TRY THEM	PROVALE
+Write something to see what the rules make of it	Scrivi qualcosa per vedere cosa ne fanno le regole
+WAITING	IN ATTESA
+Nothing is scheduled.	Nessun messaggio programmato.
+Send with notifications	Invia con notifiche
+Send silently	Invia in silenzio
+Schedule message	Programma messaggio
+Edit Scheduled Message	Modifica messaggio programmato
+Schedule Message	Programma messaggio
+Write the message	Scrivi il messaggio
+SEND IN	INVIA TRA
+Schedule	Programma
+Scheduled messages not sent	Messaggi programmati non inviati
+Their time came while BACKCORD was closed. Send them now, or discard them.	La loro ora è arrivata mentre BACKCORD era chiuso. Inviali ora, o scartali.
+Discard	Scarta
+Discard All	Scarta tutti
+Send All	Invia tutti
+Add attachments	Aggiungi allegati
+Sends in #{}	Invia in #{}
+As usual	Come al solito
+3 hours	3 ore
+Write a message to schedule.	Scrivi un messaggio da programmare.
+Quick Delete	Eliminazione rapida
+Ctrl+Shift+Delete deletes your newest message in the open channel at once, without asking.	Ctrl+Maiusc+Canc elimina subito il tuo messaggio più recente nel canale aperto, senza chiedere.
+Send Timestamps	Invia orari
+A button beside the composer inserts a timestamp for a date and time you choose, which everyone sees in their own time zone, in the format you pick.	Un pulsante accanto al compositore inserisce un orario per la data e l'ora che scegli, che ognuno vede nel proprio fuso orario, nel formato che preferisci.
+Game Activity Toggle	Interruttore attività di gioco
+A gamepad beside your microphone and headphones turns sharing the game you play on and off, as Share the game you play does in Game activity. Struck through, it's off.	Un gamepad accanto a microfono e cuffie attiva e disattiva la condivisione del gioco a cui giochi, come fa Condividi il gioco a cui giochi in Attività di gioco. Barrato, è disattivata.
+The button beside the composer inserts a timestamp. Times you write stay as written unless you turn them into timestamps yourself.	Il pulsante accanto al compositore inserisce un orario. Gli orari che scrivi restano come li hai scritti, a meno che non sia tu a trasformarli.
+Turn written times into timestamps with Alt+T	Trasforma gli orari scritti con Alt+T
+Alt+T in the composer turns the times written in your message, as 15:30 or 3pm, into timestamps for today. Nothing changes by itself while you type, and what's in backticks stays as written.	Alt+T nel compositore trasforma gli orari scritti nel messaggio, come 15:30 o 3pm, in orari di oggi che ognuno vede nel proprio fuso orario. Niente cambia da solo mentre scrivi, e ciò che è tra apici inversi resta com'è.
+Insert a timestamp	Inserisci un orario
+Insert a Timestamp	Inserisci un orario
+Everyone sees it in their own time zone and language.	Ognuno lo vede nel proprio fuso orario e nella propria lingua.
+Now	Adesso
+Insert	Inserisci
+Short time	Ora breve
+Long time	Ora estesa
+Short date	Data breve
+Long date	Data estesa
+Short date and time	Data e ora brevi
+Long date and time	Data e ora estese
+Relative	Relativo
+Stop sharing your game activity	Smetti di condividere la tua attività di gioco
+Share your game activity	Condividi la tua attività di gioco
+Delete your last message	Elimina il tuo ultimo messaggio
+Turn written times into timestamps	Trasforma gli orari scritti
 A clock beside the composer: while it's lit, each message you send is deleted after the time you choose, even with BACKCORD closed meanwhile (it goes when it next connects).	Un orologio accanto alla casella di scrittura: quando è acceso, ogni messaggio che invii si cancella dopo il tempo scelto, anche se nel frattempo chiudi BACKCORD (viene cancellato alla riconnessione).
 While the clock beside the composer is lit, each message you send is deleted after this time.	Mentre l'orologio accanto alla casella di scrittura è acceso, ogni messaggio che invii si cancella dopo questo tempo.
 5 seconds	5 secondi
@@ -6900,6 +7113,23 @@ While the clock beside the composer is lit, each message you send is deleted aft
 Stop timing messages	Smetti di cancellare i messaggi
 Time messages: they delete themselves	Messaggi a tempo: si cancellano da soli
 Reveal Links	Mostra link nascosti
+Show Me Your Name	Mostra il mio nome
+Beside the name on each message, the person's other names in brackets: their username, their display name or both, as you choose, when they aren't the name shown already.	Accanto al nome su ogni messaggio, gli altri nomi della persona tra parentesi: il nome utente, il nome visualizzato o entrambi, come scegli tu, se non sono già il nome mostrato.
+What shows in brackets after the name on each message. A name already shown isn't shown twice.	Cosa compare tra parentesi dopo il nome su ogni messaggio. Un nome già mostrato non compare due volte.
+Name (username)	Nome (nome utente)
+Name (display name)	Nome (nome visualizzato)
+Name (display name, username)	Nome (nome visualizzato, nome utente)
+Show Roles in Chat	Ruoli nella chat
+Beside the name on each message in a server, the author's highest role, in its colour.	Accanto al nome su ogni messaggio in un server, il ruolo più alto dell'autore, nel suo colore.
+Staff Tags	Etichette staff
+Marks a server's staff by their name on messages, in the member list, on profiles and in voice channels: the owner's crown, ADMIN for administrators and MOD for those who may delete messages, kick, ban or time out.	Segna lo staff di un server accanto al nome nei messaggi, nella lista membri, nei profili e nei canali vocali: la corona del proprietario, ADMIN per gli amministratori e MOD per chi può eliminare messaggi, espellere, bannare o mettere in timeout.
+Which of a server's staff are marked by their name. The member list always crowns the owner.	Chi dello staff di un server viene segnato accanto al nome. Nella lista membri il proprietario ha sempre la corona.
+The server's owner, with a crown.	Il proprietario del server, con la corona.
+Administrators	Amministratori
+Those whose roles give Administrator, marked ADMIN.	Chi ha un ruolo con il permesso Amministratore, segnato ADMIN.
+Moderators	Moderatori
+Those who may manage messages, kick, ban or time out members, marked MOD.	Chi può gestire i messaggi, espellere, bannare o mettere in timeout i membri, segnato MOD.
+Server Owner	Proprietario del server
 A masked link, whose text hides its address, shows the site it really goes to beside it, so a link that says one site and opens another shows.	Accanto a un link mascherato, il cui testo nasconde l'indirizzo, compare il sito a cui porta davvero: così vedi subito un link che dice un sito e ne apre un altro.
 Long Messages as Files	Messaggi lunghi come file
 A message you type past Discord's limit goes as message.txt instead of being refused, as a long paste already does.	Un messaggio scritto oltre il limite di Discord parte come message.txt invece di essere rifiutato, come già succede quando incolli un testo lungo.
@@ -7252,3 +7482,69 @@ No picture chosen yet.	Nessuna immagine scelta.
 Choose a picture or GIF	Scegli un'immagine o una GIF
 A picture or an animated GIF sent in place of your camera. Turn your camera off and on again in a call for a new choice to show.	Un'immagine o una GIF animata mandata al posto della webcam. In chiamata spegni e riaccendi la camera perché si veda la nuova scelta.
 Couldn't read the Virtual Camera's file: {}	Impossibile leggere il file della camera virtuale: {}
+Jump to First Message	Vai al primo messaggio
+Mute All Servers	Silenzia tutti i server
+Adds Mute All Servers to a server's menu: every server is muted and marked as read in one click. Each server can still be unmuted from its own menu.	Aggiunge Silenzia tutti i server al menu di un server: tutti i server vengono silenziati e segnati come letti con un clic. Ogni server si può sempre riattivare dal suo menu.
+Mute all servers	Silenzia tutti i server
+New User Indicator	Indicatore nuovi utenti
+Marks accounts created in the last two weeks with NEW beside their name in chat; point at it for how many days old the account is.	Segna con NUOVO accanto al nome in chat gli account creati nelle ultime due settimane; passaci sopra per vedere quanti giorni ha l'account.
+NEW	NUOVO
+Account created today	Account creato oggi
+Account created yesterday	Account creato ieri
+Account created {days} days ago	Account creato {days} giorni fa
+Block Keywords	Blocca parole chiave
+Hides messages that say one of the words you choose, in every channel and DM, only here. Turn it off to see them again.	Nasconde i messaggi che contengono una delle parole che scegli, in tutti i canali e DM, solo qui. Spegnilo per rivederli.
+WORDS	PAROLE
+spoiler, giveaway	spoiler, giveaway
+Words or phrases separated by commas; case doesn't matter. Your own messages always show.	Parole o frasi separate da virgole; maiuscole e minuscole non contano. I tuoi messaggi si vedono sempre.
+Adds Server Info to a server's menu: when it was made, its owner, how many members, channels, categories and roles it has, and whether it's verified or a Community. Click a line to copy it.	Aggiunge Info server al menu di un server: quando è stato creato, il proprietario, quanti membri, canali, categorie e ruoli ha, e se è verificato o una Community. Clicca una riga per copiarla.
+Server Info	Info server
+Created	Creato
+Owner	Proprietario
+Members	Membri
+Text channels	Canali testuali
+Voice channels	Canali vocali
+Categories	Categorie
+Roles	Ruoli
+Verified or Partnered	Verificato o Partner
+Community	Community
+Yes	Sì
+No	No
+Copy Owner ID	Copia ID proprietario
+Embedded URLs	Link incorporabili
+Links you send to X, Twitter, Bluesky and Reddit posts go as fixupx, fxtwitter, fxbsky and rxddit links, which show the post, its pictures and videos embedded in Discord.	I link che mandi a post di X, Twitter, Bluesky e Reddit partono come link fixupx, fxtwitter, fxbsky e rxddit, che mostrano il post con immagini e video incorporati in Discord.
+Instant Screenshare	Condivisione schermo immediata
+Starts sharing your screen as soon as you join a voice channel, at your stream quality: what you shared last in this run, else your whole screen. Not in DM calls.	Avvia la condivisione dello schermo appena entri in un canale vocale, con la tua qualità di stream: quello che hai condiviso per ultimo in questa sessione, altrimenti tutto lo schermo. Non nelle chiamate nei DM.
+Custom User Colors	Colori utente personalizzati
+Gives the people you choose a colour of your own for their name in chat and in the member list, in place of their role's, only here.	Dà alle persone che scegli un colore tuo per il nome in chat e nella lista membri, al posto di quello del ruolo, solo qui.
+COLOURS	COLORI
+A user ID and a hex colour for each person, separated by commas: 123456789012345678 #ff8800, 987654321098765432 #33ccff. Copy ID is in a person's menu with Developer Mode on.	Un ID utente e un colore esadecimale per ogni persona, separati da virgole: 123456789012345678 #ff8800, 987654321098765432 #33ccff. Copia ID è nel menu di una persona con la Modalità sviluppatore attiva.
+Timezones	Fusi orari
+Shows, beside a message's time, what time it was for its author where they live, for the people you give a timezone.	Mostra, accanto all'ora di un messaggio, che ora era per chi l'ha scritto dove vive, per le persone a cui dai un fuso orario.
+TIMEZONES	FUSI ORARI
+A user ID and their offset from UTC for each person, separated by commas: 123456789012345678 +1, 987654321098765432 -5:30. Discord doesn't share people's timezones, so you write them.	Un ID utente e la sua differenza da UTC per ogni persona, separati da virgole: 123456789012345678 +1, 987654321098765432 -5:30. Discord non condivide i fusi orari delle persone, quindi li scrivi tu.
+Their local time	La sua ora locale
+Status Presets	Preset di stato
+Adds Saved Statuses to the custom status dialog: keep the status you wrote with Save as preset, then set any kept one again with a click.	Aggiunge Stati salvati alla finestra dello stato personalizzato: tieni lo stato che hai scritto con Salva come preset, poi rimetti quelli salvati con un clic.
+SAVED STATUSES	STATI SALVATI
+Save as preset	Salva come preset
+Collapsible UI	Interfaccia comprimibile
+Focus View (the meditating person by the Inbox) hides more than the server list: the channel list, or your account card, as you choose here. Click it again to bring them back.	La Modalità focus (la persona che medita accanto alla Posta) nasconde più della lista server: la lista dei canali, o il riquadro del tuo account, come scegli qui. Cliccala di nuovo per riaverli.
+Hide the channel list	Nascondi la lista dei canali
+The channels and your account card go too: only the chat and the member list stay.	Spariscono anche i canali e il riquadro del tuo account: restano solo la chat e la lista membri.
+Hide your account card	Nascondi il riquadro del tuo account
+The card at the foot of the channel list, with your mic and headphones, while the channels stay.	Il riquadro in fondo alla lista dei canali, con microfono e cuffie, mentre i canali restano.
+Profile Sets	Set di profilo
+Adds Profile Presets to the profile editor: keep its name, pronouns, bio and colours with Save as preset, then load any kept one into the editor with a click and save it. Pictures aren't kept.	Aggiunge Preset profilo all'editor del profilo: tieni nome, pronomi, bio e colori con Salva come preset, poi carica un preset nell'editor con un clic e salvalo. Le immagini non vengono tenute.
+Profile Presets	Preset profilo
+Modes	Modalità
+Adds Modes to your account's popover: Save Current as Mode keeps your status, custom status and Focus Mode together, and a click on a mode sets them all again.	Aggiunge le Modalità al popover del tuo account: Salva come modalità tiene insieme stato, stato personalizzato e Modalità focus, e un clic su una modalità li rimette tutti.
+Save Current as Mode	Salva come modalità
+Favorite Media	Media preferiti
+Puts the favourites star on every picture and video in chat, not only GIFs: they join your favourite GIFs, in the GIF picker's Favorites. Discord's links to attachments can stop working after a while.	Mette la stella dei preferiti su ogni immagine e video in chat, non solo sulle GIF: finiscono tra le GIF preferite, nei Preferiti del selettore GIF. I link di Discord agli allegati possono smettere di funzionare dopo un po'.
+GIF Collections	Raccolte di GIF
+Sorts your favourite GIFs into collections: in the GIF picker's Favorites, + New makes one named as the search box reads, and the + on a GIF puts it in the collection last chosen; − takes it out.	Divide le tue GIF preferite in raccolte: nei Preferiti del selettore GIF, + Nuova ne crea una col nome scritto nella ricerca, e il + su una GIF la mette nell'ultima raccolta scelta; il − la toglie.
+Collection	Raccolta
++ New	+ Nuova
+Delete	Elimina
+All	Tutti

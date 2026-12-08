@@ -683,6 +683,30 @@ pub fn jump_to_date(app: &mut App, room: String) -> Task<Message> {
     Task::batch([sync, operation::focus(crate::search::FIELD)])
 }
 
+/// The conversation's menu's Jump to First Message: it opens, unless it's
+/// open, and shows from its first message (Discord's epoch, snowflake 0).
+pub fn jump_to_first(app: &mut App, room: String) -> Task<Message> {
+    /// When Discord's snowflakes start, in Unix seconds.
+    const DISCORD_EPOCH: u64 = 1_420_070_400;
+    let state = app.client.state();
+    if state.selected.as_deref() != Some(room.as_str()) || !state.shows_text() {
+        let voice = state
+            .rooms
+            .iter()
+            .any(|known| known.id == room && known.voice);
+        app.client.dispatch(if voice {
+            Action::OpenChat(room.clone())
+        } else {
+            Action::Open(room.clone())
+        });
+    }
+    let state = app.client.state();
+    if state.selected.as_deref() == Some(room.as_str()) && state.may_jump_to_date(&room) {
+        app.client.dispatch(Action::JumpToDate(DISCORD_EPOCH));
+    }
+    app.sync()
+}
+
 fn this_month() -> (i32, u32) {
     let today = chrono::Local::now().date_naive();
     (today.year(), today.month())

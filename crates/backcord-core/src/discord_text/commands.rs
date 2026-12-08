@@ -388,8 +388,9 @@ pub fn command(
             item,
             body,
             removed,
+            added,
         } => {
-            if let Err(error) = channel.edit(discord, done, item.clone(), body, &removed) {
+            if let Err(error) = channel.edit(discord, done, item.clone(), body, &removed, added) {
                 let _ = events.send(Event::EditResult {
                     room,
                     item,
@@ -951,11 +952,17 @@ pub fn live(
         )));
         return;
     }
-    if let Ok(Live::Notify { guild, message }) = &event {
+    if let Ok(Live::Notify {
+        guild,
+        message,
+        verdict,
+    }) = &event
+    {
         let _ = events.send(Event::Notify(notification(
             discord,
             guild.as_deref(),
             message,
+            *verdict,
         )));
         return;
     }

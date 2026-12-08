@@ -190,9 +190,13 @@ fn cells<'a>(
         if own
             && pointed
             && !covered
-            && let Some(gif) = &attachment.gif
+            && let Some(gif) = if backcord_core::extras::favorite_media() {
+                attachment.as_gif()
+            } else {
+                attachment.gif.clone()
+            }
         {
-            shot = iced::widget::hover(shot, favorite_star(ctx, message, at, gif));
+            shot = iced::widget::hover(shot, favorite_star(ctx, message, at, &gif));
         }
         cells = cells.push(placed(shot, cell.x, cell.y));
     }

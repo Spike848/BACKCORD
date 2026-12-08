@@ -337,7 +337,9 @@ struct Drop {
 /// Where `moved` dragged to `y` drops: onto the middle of another server
 /// or a folder, a server goes into a folder with it, as on Discord;
 /// otherwise before the row whose top half it's in.
-fn drop_target(items: &[RailItem], moved: &str, y: f32) -> Drop {
+/// What BACKCORD places itself (`placed`: pinned servers, hidden ones
+/// and their folder) takes no drop.
+fn drop_target(items: &[RailItem], moved: &str, y: f32, placed: &dyn Fn(&str) -> bool) -> Drop {
     let folder = items
         .iter()
         .any(|item| item.id == moved && matches!(item.kind, Kind::Folder { .. }));
@@ -347,13 +349,8 @@ fn drop_target(items: &[RailItem], moved: &str, y: f32) -> Drop {
         let movable = matches!(
             item.kind,
             Kind::Server | Kind::Folder { .. } | Kind::Nested { .. }
-        );
-        let joins = !folder
-            && item.id != moved
-            && matches!(
-                item.kind,
-                Kind::Server | Kind::Folder { .. } | Kind::Nested { .. }
-            );
+        ) && !placed(&item.id);
+        let joins = !folder && item.id != moved && movable;
         let face = height - GAP;
         if joins && y >= top + face * 0.25 && y < top + face * 0.75 {
             return Drop {
@@ -653,10 +650,76 @@ pub fn home(state: &AppState) -> Home {
     }
 }
 
+/// The id of Hide Servers' folder at the rail's end.
+pub const HIDDEN: &str = "hidden-servers";
+/// Its colour: Discord's grey.
+const HIDDEN_TINT: u32 = 0x0080_848E;
+
+/// What the window keeps of the rail, apart from Discord's order: the
+/// folders open, and the servers Hide Servers hides and Server Pinner
+/// pins, while each is on, and whether the hidden ones show in a folder
+/// of their own at the rail's end.
+#[derive(Clone, Copy)]
+pub struct Local<'a> {
+    pub open_folders: &'a BTreeSet<String>,
+    pub hidden: &'a [String],
+    pub pinned: &'a [String],
+    pub hidden_folder: bool,
+}
+
+impl<'a> Local<'a> {
+    pub fn of(layout: &'a crate::layout::Layout) -> Self {
+        Self {
+            open_folders: &layout.open_folders,
+            hidden: hidden_servers(&layout.prefs),
+            pinned: pinned_servers(&layout.prefs),
+            hidden_folder: layout.prefs.hidden_servers_folder.unwrap_or(false),
+        }
+    }
+
+    /// A row BACKCORD places, not Discord's order: a server pinned or
+    /// hidden, or the hidden ones' folder. It neither drags nor takes a
+    /// drop.
+    pub fn placed(&self, id: &str) -> bool {
+        id == HIDDEN
+            || self.hidden.iter().any(|one| one == id)
+            || self.pinned.iter().any(|one| one == id)
+    }
+}
+
+/// The servers Hide Servers hides, by id: none while it's off.
+pub fn hidden_servers(prefs: &crate::layout::Prefs) -> &[String] {
+    if prefs.hide_servers.unwrap_or(false) {
+        &prefs.hidden_servers
+    } else {
+        &[]
+    }
+}
+
+/// The servers Server Pinner keeps at the rail's top, by id, the first
+/// pinned first: none while it's off.
+pub fn pinned_servers(prefs: &crate::layout::Prefs) -> &[String] {
+    if prefs.server_pinner.unwrap_or(false) {
+        &prefs.pinned_servers
+    } else {
+        &[]
+    }
+}
+
 /// The rail's rows, from the core's state: the unread DMs (in the core's
-/// order, latest first), a line, then each server, and each folder with its
-/// servers after it while it's open.
-pub fn rail(state: &AppState, open_folders: &BTreeSet<String>) -> Vec<RailItem> {
+/// order, latest first), a line, then the servers pinned, each server, and
+/// each folder with its servers after it while it's open, then the hidden
+/// servers' folder. Hidden servers show only there, and pinned ones only
+/// at the top, out of their folders.
+pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
+    let Local {
+        open_folders,
+        hidden,
+        pinned,
+        hidden_folder,
+    } = local;
+    let is_hidden = |server: &ChatServer| hidden.contains(&server.id);
+    let is_pinned = |server: &ChatServer| pinned.contains(&server.id);
     let rooms: HashMap<&str, &Arc<ChatRoom>> = state
         .rooms
         .iter()
@@ -835,10 +898,26 @@ pub fn rail(state: &AppState, open_folders: &BTreeSet<String>) -> Vec<RailItem> 
         marks
     };
     let selected = |server: &ChatServer| state.navigation == Navigation::Server(server.id.clone());
+    // Server Pinner's, in the order pinned, out of their folders.
+    for id in pinned {
+        if let Some(server) = state
+            .servers
+            .iter()
+            .find(|server| server.id == *id && !is_hidden(server))
+        {
+            items.push(RailItem {
+                call: in_call(server),
+                ..RailItem::server(server, selected(server), marks(server))
+            });
+        }
+    }
     // A folder's servers needn't sit side by side in the list: the folder
     // takes the place of its first, with all of them.
     let mut folders_done: HashSet<&str> = HashSet::new();
     for server in &state.servers {
+        if is_hidden(server) || is_pinned(server) {
+            continue;
+        }
         let Some(folder) = &server.folder else {
             items.push(RailItem {
                 call: in_call(server),
@@ -857,6 +936,8 @@ pub fn rail(state: &AppState, open_folders: &BTreeSet<String>) -> Vec<RailItem> 
                     .folder
                     .as_ref()
                     .is_some_and(|other| other.id == folder.id)
+                    && !is_hidden(other)
+                    && !is_pinned(other)
             })
             .collect();
         let open = open_folders.contains(&folder.id);
@@ -908,6 +989,54 @@ pub fn rail(state: &AppState, open_folders: &BTreeSet<String>) -> Vec<RailItem> 
                 items.push(RailItem {
                     kind: Kind::Nested {
                         tint,
+                        last: index == last,
+                    },
+                    call: in_call(server),
+                    ..RailItem::server(server, selected(server), marks(server))
+                });
+            }
+        }
+    }
+    // Hide Servers' folder, at the end: quiet, as its servers are meant
+    // to be, unless opened.
+    let hidden: Vec<&Arc<ChatServer>> = if hidden_folder {
+        state
+            .servers
+            .iter()
+            .filter(|server| is_hidden(server))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !hidden.is_empty() {
+        let open = open_folders.contains(HIDDEN);
+        items.push(RailItem {
+            id: HIDDEN.into(),
+            name: backcord_iced_kit::i18n::tr("Hidden servers").into(),
+            icon: None,
+            kind: Kind::Folder {
+                open,
+                tint: HIDDEN_TINT,
+                preview: hidden
+                    .iter()
+                    .take(4)
+                    .map(|server| (server_initials(&server.name), server.icon.clone()))
+                    .collect(),
+            },
+            selected: hidden.iter().any(|server| selected(server)),
+            unread: false,
+            badge: String::new(),
+            call: false,
+            media: None,
+            busy: Busy::default(),
+            unavailable: false,
+        });
+        if open {
+            let last = hidden.len() - 1;
+            for (index, server) in hidden.into_iter().enumerate() {
+                items.push(RailItem {
+                    kind: Kind::Nested {
+                        tint: HIDDEN_TINT,
                         last: index == last,
                     },
                     call: in_call(server),
@@ -1040,9 +1169,45 @@ pub fn close_all_folders(app: &mut App) -> Task<Message> {
     app.lists_shown = None;
     app.layout.open_folders.clear();
     crate::layout::store(app.client.root(), "open_folders", &app.layout.open_folders);
-    app.rail.items = rail(app.client.state(), &app.layout.open_folders);
+    app.rail.items = rail(app.client.state(), Local::of(&app.layout));
     crate::questify::rail_tile(&mut app.rail.items, app.client.state(), &app.layout.prefs);
     app.ask()
+}
+
+/// Hide Servers, from a server's menu: the server hidden, or shown again.
+pub fn hide_server(app: &mut App, id: &str, hide: bool) -> Task<Message> {
+    let hidden = &mut app.layout.prefs.hidden_servers;
+    if !keep_listed(hidden, id, hide) {
+        return Task::none();
+    }
+    crate::layout::store(app.client.root(), "hidden_servers", &*hidden);
+    app.lists_shown = None;
+    app.sync()
+}
+
+/// Server Pinner, from a server's menu: the server pinned after those
+/// pinned before, or unpinned.
+pub fn pin_server(app: &mut App, id: &str, pin: bool) -> Task<Message> {
+    let pinned = &mut app.layout.prefs.pinned_servers;
+    if !keep_listed(pinned, id, pin) {
+        return Task::none();
+    }
+    crate::layout::store(app.client.root(), "pinned_servers", &*pinned);
+    app.lists_shown = None;
+    app.sync()
+}
+
+/// `id` put at the end of `list`, or taken out of it; whether that
+/// changed it.
+pub fn keep_listed(list: &mut Vec<String>, id: &str, listed: bool) -> bool {
+    match (listed, list.iter().position(|one| one == id)) {
+        (true, None) => list.push(id.to_owned()),
+        (false, Some(at)) => {
+            list.remove(at);
+        }
+        _ => return false,
+    }
+    true
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -1075,7 +1240,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.layout.open_folders.insert(id);
             }
             crate::layout::store(app.client.root(), "open_folders", &app.layout.open_folders);
-            app.rail.items = rail(app.client.state(), &app.layout.open_folders);
+            app.rail.items = rail(app.client.state(), Local::of(&app.layout));
             crate::questify::rail_tile(&mut app.rail.items, app.client.state(), &app.layout.prefs);
             return app.ask();
         }
@@ -1091,6 +1256,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Menu(id, _) if id == QUESTS => {
             return crate::questify::update(app, crate::questify::Event::Click(2));
         }
+        // The hidden servers' folder has no menu: Settings has its list.
+        Event::Menu(id, _) if id == HIDDEN => return Task::none(),
         Event::Menu(id, at) => {
             // On one of several picked servers, the menu of them all.
             if app.rail.picked.len() > 1 && app.rail.picked.contains(&id) {
@@ -1180,7 +1347,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     },
                 );
             }
-            let Drop { before, into, .. } = drop_target(&app.rail.items, &drag.id, drag.y());
+            // What BACKCORD places itself stays where it's placed.
+            let local = Local::of(&app.layout);
+            if local.placed(&drag.id) {
+                return Task::none();
+            }
+            let Drop { before, into, .. } =
+                drop_target(&app.rail.items, &drag.id, drag.y(), &|id| local.placed(id));
             tracing::debug!(
                 moved = drag.id,
                 ?before,
@@ -1234,8 +1407,10 @@ impl<'a> View<'a> {
         // dragged, a line where it would drop.
         let rows: Element<'a, Message> = match &self.s.drag {
             Some(drag) => {
-                if drag.moved {
-                    let drop = drop_target(&self.s.items, &drag.id, drag.y());
+                let local = Local::of(self.cx.layout);
+                if drag.moved && !local.placed(&drag.id) {
+                    let drop =
+                        drop_target(&self.s.items, &drag.id, drag.y(), &|id| local.placed(id));
                     if drop.into.is_some() {
                         // A ring round the tile it goes into a folder with.
                         let (top, height) = drop.tile;

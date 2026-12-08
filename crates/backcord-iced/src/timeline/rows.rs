@@ -60,6 +60,9 @@ pub struct RowLook {
     /// When it was sent, on the clock Messages' settings chose, shared
     /// with the look it was worked out for.
     pub time: Arc<str>,
+    /// What shows after its author's name: Show Me Your Name's, Show
+    /// Roles in Chat's and Staff Tags' (`name_tags`), shared by their rows.
+    pub author: Option<Arc<crate::name_tags::AuthorTags>>,
 }
 
 /// A message's text laid out: its body, which it derefs to, and its
@@ -120,14 +123,18 @@ pub struct Marks<'a> {
 }
 
 /// The rows' looks: a message's text laid out and its date are those of
-/// its `old` look, or made (`body`).
+/// its `old` look, or made (`body`); a group's first row has its author's
+/// tags (`author`, asked once for each sender).
 pub fn row_looks<'a>(
     messages: &[Arc<ChatMessage>],
     marks: Marks<'_>,
     clock: Clock,
     old: impl Fn(usize) -> Option<&'a RowLook>,
     mut body: impl FnMut(usize) -> Arc<Laid>,
+    mut author: impl FnMut(&ChatMessage) -> Option<Arc<crate::name_tags::AuthorTags>>,
 ) -> Vec<RowLook> {
+    let mut authors: std::collections::HashMap<&str, Option<Arc<crate::name_tags::AuthorTags>>> =
+        std::collections::HashMap::new();
     let first_new = chat::first_new(messages, marks.seen);
     let now = backcord_core::clock::now_ms() / 1000;
     let mut before_date = None;
@@ -154,11 +161,20 @@ pub fn row_looks<'a>(
             before_date = date;
             // The author shows again below the "New" divider.
             let unread_start = marks.first_unread == Some(message.item.as_str());
+            let first =
+                new_day || unread_start || before.is_none_or(|before| !continues(before, message));
+            let author = if first {
+                authors
+                    .entry(message.sender.as_str())
+                    .or_insert_with(|| author(message))
+                    .clone()
+            } else {
+                None
+            };
             RowLook {
                 item,
-                first: new_day
-                    || unread_start
-                    || before.is_none_or(|before| !continues(before, message)),
+                first,
+                author,
                 day: new_day.then(|| backcord_core::clock::day(message.timestamp)),
                 unread_start,
                 highlighted: message.highlighted(index >= first_new),

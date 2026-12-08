@@ -133,6 +133,11 @@ pub enum Event {
     Side(bool),
     Undo,
     Save,
+    /// Profile Sets: a preset loaded into the editor, the editor kept as
+    /// one, and one forgotten, by its place.
+    LoadSet(usize),
+    KeepSet,
+    ForgetSet(usize),
     Nitro,
     CopyId,
     Status,
@@ -684,6 +689,66 @@ impl Editor {
             Event::Save => {
                 editor.editing = None;
                 cx.dispatch(Action::SaveProfile);
+            }
+            Event::LoadSet(at) => {
+                let Some(set) = cx.layout.prefs.profile_set_list.get(at).cloned() else {
+                    return Task::none();
+                };
+                editor.editing = None;
+                let main = cx
+                    .state()
+                    .profile_editor
+                    .as_ref()
+                    .is_some_and(ProfileEditor::main);
+                let mut fields = vec![
+                    (ProfileText::Name, set.name),
+                    (ProfileText::Pronouns, set.pronouns),
+                    (ProfileText::Bio, set.bio),
+                ];
+                if main {
+                    fields.extend([
+                        (ProfileText::Colour, set.colour),
+                        (ProfileText::ThemeTop, set.theme_top),
+                        (ProfileText::ThemeBottom, set.theme_bottom),
+                    ]);
+                }
+                for (field, text) in fields {
+                    cx.dispatch(Action::WriteProfile { field, text });
+                }
+            }
+            Event::KeepSet => {
+                let Some(core) = cx.state().profile_editor.as_ref() else {
+                    return Task::none();
+                };
+                let label = if core.name.trim().is_empty() {
+                    format!("Preset {}", cx.layout.prefs.profile_set_list.len() + 1)
+                } else {
+                    core.name.trim().to_owned()
+                };
+                let set = crate::layout::ProfileSet {
+                    label,
+                    name: core.name.clone(),
+                    pronouns: core.pronouns.clone(),
+                    bio: core.bio.clone(),
+                    colour: core.colour.clone(),
+                    theme_top: core.theme_top.clone(),
+                    theme_bottom: core.theme_bottom.clone(),
+                };
+                let sets = &mut cx.layout.prefs.profile_set_list;
+                if sets.len() >= 20 || sets.iter().any(|kept| kept.same(&set)) {
+                    return Task::none();
+                }
+                sets.push(set);
+                let sets = sets.clone();
+                cx.keep("profile_set_list", sets);
+            }
+            Event::ForgetSet(at) => {
+                let sets = &mut cx.layout.prefs.profile_set_list;
+                if at < sets.len() {
+                    sets.remove(at);
+                }
+                let sets = sets.clone();
+                cx.keep("profile_set_list", sets);
             }
             Event::Nitro => cx.dispatch(Action::UnlockNitro),
             Event::CopyId => {

@@ -61,6 +61,11 @@ pub(super) fn editor_middle<'a>(
         body = body.push(nitro_offer(ctx, core));
     }
     body = body.push(editor_bio(ctx, editor, core, inks, ready));
+    // Profile Sets: the presets kept, each loaded into the editor with a
+    // click, and Save as preset.
+    if ctx.layout.prefs.profile_sets.unwrap_or(false) {
+        body = body.push(profile_sets(ctx, main, inks));
+    }
     let profile = editor.shown.look.profile();
     if profile.created.is_some() || profile.joined.is_some() {
         body = body.push(
@@ -656,6 +661,41 @@ pub(super) fn nitro_offer<'a>(
     )
     .padding(12)
     .style(move |_| rounded(sunken, 8))
+    .into()
+}
+
+/// Profile Sets' section: a button for each preset kept, its cross, and
+/// Save as preset.
+fn profile_sets<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    main: bool,
+    inks: &crate::profile::look::Inks,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let mut list = column![heading(
+        main,
+        backcord_iced_kit::i18n::tr("Profile Presets"),
+        inks
+    )]
+    .spacing(6);
+    for (at, set) in ctx.layout.prefs.profile_set_list.iter().enumerate() {
+        let load = iced::widget::button(text(set.label.as_str()).size(14).color(theme.text))
+            .padding([6, 10])
+            .width(Length::Fill)
+            .style(crate::controls::lit_style(None, theme.active, 4.0))
+            .on_press(message(Event::LoadSet(at)));
+        let forget = iced::widget::button(ctx.look.glyph(Icon::X, 14, theme.muted))
+            .padding(6)
+            .style(crate::controls::lit_style(None, theme.active, 4.0))
+            .on_press(message(Event::ForgetSet(at)));
+        list = list.push(row![load, forget].align_y(Alignment::Center));
+    }
+    list.push(crate::controls::action(
+        theme,
+        backcord_iced_kit::i18n::tr("Save as preset"),
+        crate::controls::Kind::Ghost,
+        Some(message(Event::KeepSet)),
+    ))
     .into()
 }
 

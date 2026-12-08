@@ -60,6 +60,62 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
             choices.insert(at_end, MenuChoice::ViewIcon);
         }
     }
+    // Server Pinner and Hide Servers: a server's menu, before View Icons
+    // and copying.
+    if !header && core.state.servers.iter().any(|server| server.id == id) {
+        let prefs = &app.layout.prefs;
+        let mut local = Vec::new();
+        if prefs.server_pinner.unwrap_or(false) {
+            local.push(if prefs.pinned_servers.iter().any(|one| one == id) {
+                MenuChoice::UnpinServer
+            } else {
+                MenuChoice::PinServer
+            });
+        }
+        if prefs.server_info.unwrap_or(false) {
+            local.push(MenuChoice::ServerInfo);
+        }
+        if prefs.mute_all_servers.unwrap_or(false) {
+            local.push(MenuChoice::MuteAllServers);
+        }
+        if prefs.hide_servers.unwrap_or(false) {
+            local.push(if prefs.hidden_servers.iter().any(|one| one == id) {
+                MenuChoice::ShowServer
+            } else {
+                MenuChoice::HideServer
+            });
+        }
+        let at_end = choices
+            .iter()
+            .position(|choice| {
+                matches!(
+                    choice,
+                    MenuChoice::ViewIcon
+                        | MenuChoice::ViewBanner
+                        | MenuChoice::CopyLink
+                        | MenuChoice::CopyId
+                )
+            })
+            .unwrap_or(choices.len());
+        choices.splice(at_end..at_end, local);
+    }
+    // Bypass Do Not Disturb: a Discord server's, channel's or DM's box,
+    // before View Icons and copying, while the plug-in is on.
+    if !header && crate::settings::notify_menus(&app.layout.prefs).2 && bypassable(core, id) {
+        let at_end = choices
+            .iter()
+            .position(|choice| {
+                matches!(
+                    choice,
+                    MenuChoice::ViewIcon
+                        | MenuChoice::ViewBanner
+                        | MenuChoice::CopyLink
+                        | MenuChoice::CopyId
+                )
+            })
+            .unwrap_or(choices.len());
+        choices.insert(at_end, MenuChoice::BypassDnd);
+    }
     // Cancella tutto: a DM's and a server's menu, before View Icons and
     // copying; Stop while it's going on.
     if !header {
@@ -119,6 +175,7 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
             })
             .unwrap_or(choices.len());
         choices.insert(at_end, MenuChoice::JumpToDate);
+        choices.insert(at_end + 1, MenuChoice::JumpToFirst);
     }
     if !header && core.state.may_export_chat(id) {
         let at_end = choices
@@ -185,8 +242,92 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
     place_menu(app, id, at, header, choices)
 }
 
+/// Whether Bypass Do Not Disturb may list the place `id`: a Discord
+/// server, or a Discord channel, DM or group with messages.
+fn bypassable(core: &backcord_core::application::Application, id: &str) -> bool {
+    let state = &core.state;
+    state
+        .servers
+        .iter()
+        .any(|server| server.id == id && server.discord)
+        || state.may_export_chat(id)
+}
+
+/// The list Bypass Do Not Disturb keeps the place `id` in, and its id
+/// there.
+fn bypass_list(app: &App, id: &str) -> (crate::settings::People, String) {
+    let server = app
+        .client
+        .state()
+        .servers
+        .iter()
+        .any(|server| server.id == id);
+    let people = if server {
+        crate::settings::People::BypassServers
+    } else {
+        crate::settings::People::BypassChannels
+    };
+    (people, network_id(id).to_owned())
+}
+
 /// A thread's header's More, beside its channel or in full view: its
 /// menu without Mark as read.
+/// Server Info's card, where the server's menu was: a line for each fact,
+/// which a click copies.
+pub fn open_server_info(app: &mut App, server: String, at: Point) -> Task<Message> {
+    use backcord_iced_kit::i18n::tr;
+    let Some(info) = app.client.app.server_info(&server) else {
+        return Task::none();
+    };
+    let created = chrono::DateTime::from_timestamp_millis(i64::try_from(info.created).unwrap_or(0))
+        .map(|when| {
+            when.with_timezone(&chrono::Local)
+                .format("%d/%m/%Y %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default();
+    let yes_no = |on: bool| if on { tr("Yes") } else { tr("No") };
+    let mut facts: Vec<(&'static str, String)> = vec![("Created", created)];
+    if let Some(owner) = &info.owner {
+        facts.push(("Owner", owner.clone()));
+    }
+    if let Some(members) = info.members {
+        facts.push(("Members", members.to_string()));
+    }
+    facts.extend([
+        ("Text channels", info.text_channels.to_string()),
+        ("Voice channels", info.voice_channels.to_string()),
+        ("Categories", info.categories.to_string()),
+        ("Roles", info.roles.to_string()),
+        ("Verified or Partnered", yes_no(info.verified).to_owned()),
+        ("Community", yes_no(info.community).to_owned()),
+    ]);
+    let mut rows = vec![MenuRow {
+        disabled: true,
+        ..MenuRow::plain(MenuAct::CopyWords, info.name.clone())
+    }];
+    rows.extend(
+        facts
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, value))| MenuRow {
+                separated: index == 0,
+                subtitle: Some(value.clone().into()),
+                key: value,
+                ..MenuRow::plain(MenuAct::CopyWords, tr(name))
+            }),
+    );
+    if let Some(owner) = info.owner_id {
+        rows.push(MenuRow {
+            separated: true,
+            key: owner,
+            ..MenuRow::plain(MenuAct::CopyWords, tr("Copy Owner ID"))
+        });
+    }
+    app.win.menu = Some(Menu::new(at, rows).width(crate::menus::FIELD_WIDTH));
+    operation::focus(NOBODY)
+}
+
 pub fn open_thread_more(app: &mut App, room: &str, at: Point) -> Task<Message> {
     let choices = app.client.app.thread_more_choices(room);
     place_menu(app, room, at, false, choices)
@@ -254,6 +395,10 @@ fn place_menu(
         .iter()
         .find(|room| room.id == id)
         .and_then(|room| room.person.as_deref());
+    let bypassed = choices.contains(&MenuChoice::BypassDnd) && {
+        let (people, id) = bypass_list(app, id);
+        crate::settings::listed_person(&app.layout.prefs, people, &id)
+    };
     let mut group = None;
     let rows: Vec<MenuRow> = choices
         .into_iter()
@@ -344,6 +489,7 @@ fn place_menu(
                     crate::person_menu::submenu(core, &mut row, choice, person, Some(id), None);
                 }
                 MenuChoice::Unmute => row.act = MenuAct::MuteDm(Muting::Off),
+                MenuChoice::BypassDnd => row.check = Check::Box(bypassed),
                 MenuChoice::StopDeleteAll => {
                     row.subtitle = state.deleting_all(id).map(|going| {
                         backcord_iced_kit::i18n::tr("{count} deleted")
@@ -413,6 +559,13 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         MenuChoice::MarkRead => Action::MarkRead(place),
         MenuChoice::JoinVoice => Action::RequestJoinVoice(place),
         MenuChoice::JoinQuietly => Action::JoinVoiceQuietly(place),
+        MenuChoice::NotifyWhenFree | MenuChoice::JoinWhenFree => {
+            Action::WaitForSpot(Some(backcord_core::application::SpotWait {
+                room: place,
+                join: choice == MenuChoice::JoinWhenFree,
+            }))
+        }
+        MenuChoice::StopWaitingForSpot => Action::WaitForSpot(None),
         MenuChoice::OpenChat => Action::OpenChat(place),
         MenuChoice::Profile => Action::ShowDmProfile(place),
         MenuChoice::Call => Action::RequestJoinVoice(place),
@@ -444,6 +597,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             return crate::secret_chat::update(app, crate::secret_chat::Event::Open(place));
         }
         MenuChoice::JumpToDate => return crate::search_popout::jump_to_date(app, place),
+        MenuChoice::JumpToFirst => return crate::search_popout::jump_to_first(app, place),
         MenuChoice::EditServerProfile => Action::EditServerProfile(place),
         MenuChoice::ServerSettings => Action::OpenServerSettings(place),
         MenuChoice::ServerNotifications => Action::OpenNotificationSettings(place),
@@ -455,6 +609,32 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             return Task::none();
         }
         MenuChoice::CloseAllFolders => return crate::rail::close_all_folders(app),
+        MenuChoice::ServerInfo => return open_server_info(app, place, Point::ORIGIN),
+        MenuChoice::MuteAllServers => {
+            use backcord_core::chat::{Muting, NotificationChange};
+            let servers: Vec<String> = app
+                .client
+                .state()
+                .servers
+                .iter()
+                .filter(|server| server.id.starts_with("discord:"))
+                .map(|server| server.id.clone())
+                .collect();
+            for server in servers {
+                app.client.dispatch(Action::MarkRead(server.clone()));
+                app.client.dispatch(Action::ChangeNotifications {
+                    place: server,
+                    change: NotificationChange::Mute(Muting::Always),
+                });
+            }
+            return app.sync();
+        }
+        MenuChoice::HideServer | MenuChoice::ShowServer => {
+            return crate::rail::hide_server(app, &place, choice == MenuChoice::HideServer);
+        }
+        MenuChoice::PinServer | MenuChoice::UnpinServer => {
+            return crate::rail::pin_server(app, &place, choice == MenuChoice::PinServer);
+        }
         MenuChoice::ChannelsRoles => Action::OpenMembership(place),
         MenuChoice::EditChannel => Action::OpenChannelSettings(place),
         MenuChoice::Invite => Action::OpenInvite(place),
@@ -501,6 +681,12 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             room: place,
             choice,
         },
+        MenuChoice::BypassDnd => {
+            let (people, id) = bypass_list(app, &place);
+            let on = !crate::settings::listed_person(&app.layout.prefs, people, &id);
+            crate::settings::mark_person(&mut crate::ctx::cx!(app), people, &id, on);
+            return Task::none();
+        }
         MenuChoice::CopyLink => return iced::clipboard::write(network_link(&place)),
         MenuChoice::CopyId => return iced::clipboard::write(network_id(&place).to_owned()),
         MenuChoice::ViewIcon => {
@@ -956,6 +1142,7 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::MuteServer
         | MenuChoice::UnmuteServer
         | MenuChoice::ServerNotifications
+        | MenuChoice::MuteAllServers
         | MenuChoice::ShowAllChannels
         | MenuChoice::HideMuted => 2,
         MenuChoice::CopyLink
@@ -979,7 +1166,8 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::RemoveFromChannelList
         | MenuChoice::UnfollowCategory
         | MenuChoice::SetChannelStatus => 3,
-        MenuChoice::ServerNickname
+        MenuChoice::ServerInfo
+        | MenuChoice::ServerNickname
         | MenuChoice::Roles
         | MenuChoice::Permissions
         | MenuChoice::ModView
@@ -987,7 +1175,8 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::ExportChat
         | MenuChoice::RemoveDeleted
         | MenuChoice::EncryptionPassword
-        | MenuChoice::JumpToDate => 4,
+        | MenuChoice::JumpToDate
+        | MenuChoice::JumpToFirst => 4,
         MenuChoice::Apps => 10,
         MenuChoice::LocalMute
         | MenuChoice::SoundboardMute
@@ -1026,6 +1215,10 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::DeleteDmFolder
         | MenuChoice::DeleteFavoriteCategory => 7,
         MenuChoice::CollapseAllCategories | MenuChoice::CloseAllFolders => 12,
+        MenuChoice::PinServer
+        | MenuChoice::UnpinServer
+        | MenuChoice::HideServer
+        | MenuChoice::ShowServer => 13,
         _ => 0,
     }
 }
@@ -1041,7 +1234,11 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::RemoveDeleted => Icon::Trash,
         C::EncryptionPassword => Icon::Lock,
         C::JumpToDate => Icon::Calendar,
-        C::JoinVoice | C::Call => Icon::Phone,
+        C::JumpToFirst => Icon::ChevronUp,
+        C::ServerInfo => Icon::CircleInfoFilled,
+        C::JoinVoice | C::Call | C::JoinWhenFree => Icon::Phone,
+        C::NotifyWhenFree => Icon::Bell,
+        C::StopWaitingForSpot => Icon::X,
         C::JoinQuietly => Icon::VolumeOff,
         C::OpenChat => Icon::ForumPost,
         C::Profile => Icon::User,
@@ -1076,7 +1273,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::ShowAllChannels | C::AddToChannelList => Icon::Eye,
         C::Block | C::Unblock => Icon::Ban,
         C::ReportUser => Icon::Flag,
-        C::Mute | C::ChannelMute | C::MuteServer => Icon::BellOff,
+        C::Mute | C::ChannelMute | C::MuteServer | C::MuteAllServers => Icon::BellOff,
         C::Unmute | C::ChannelNotifications | C::UnmuteServer | C::ServerNotifications => {
             Icon::Bell
         }
@@ -1086,6 +1283,9 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::CopyProfileLink | C::CopyAvatarLink | C::CopyBannerLink => Icon::Link,
         C::CopyName | C::CopyUsername | C::CopyStatus => Icon::Copy,
         C::FollowVoice => Icon::Headphones,
+        C::AlwaysNotify => Icon::Bell,
+        C::SilencePings => Icon::BellOff,
+        C::BypassDnd => Icon::Bell,
         C::Mention => Icon::AtSign,
         C::ServerNickname | C::EditChannel | C::EditServerProfile => Icon::Pencil,
         C::Roles | C::ModView => Icon::Shield,
@@ -1112,6 +1312,10 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::LockThread(_) | C::UnlockThread(_) => Icon::Lock,
         C::FolderColour => Icon::Folder,
         C::CollapseAllCategories | C::CloseAllFolders => Icon::ChevronUp,
+        C::PinServer => Icon::Pin,
+        C::UnpinServer => Icon::PinOff,
+        C::HideServer => Icon::EyeOff,
+        C::ShowServer => Icon::Eye,
     }
 }
 
@@ -1122,6 +1326,9 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::MarkRead => backcord_iced_kit::i18n::tr("Mark as read"),
         MenuChoice::JoinVoice => backcord_iced_kit::i18n::tr("Join voice"),
         MenuChoice::JoinQuietly => backcord_iced_kit::i18n::tr("Join Without Entrance Sound"),
+        MenuChoice::NotifyWhenFree => backcord_iced_kit::i18n::tr("Notify me when a spot frees up"),
+        MenuChoice::JoinWhenFree => backcord_iced_kit::i18n::tr("Join as soon as there is room"),
+        MenuChoice::StopWaitingForSpot => backcord_iced_kit::i18n::tr("Stop waiting for a spot"),
         MenuChoice::OpenChat => backcord_iced_kit::i18n::tr("Open chat"),
         MenuChoice::Profile => backcord_iced_kit::i18n::tr("Profile"),
         MenuChoice::Message => backcord_iced_kit::i18n::tr("Message"),
@@ -1154,6 +1361,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::RemoveDeleted => backcord_iced_kit::i18n::tr("Remove deleted messages"),
         MenuChoice::EncryptionPassword => backcord_iced_kit::i18n::tr("Encryption Password…"),
         MenuChoice::JumpToDate => backcord_iced_kit::i18n::tr("Jump to Date"),
+        MenuChoice::JumpToFirst => backcord_iced_kit::i18n::tr("Jump to First Message"),
         MenuChoice::InviteToServer => backcord_iced_kit::i18n::tr("Invite to server"),
         MenuChoice::AddToGroup => backcord_iced_kit::i18n::tr("Add to group"),
         MenuChoice::Apps => backcord_iced_kit::i18n::tr("Apps"),
@@ -1175,6 +1383,9 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::CopyStatus => backcord_iced_kit::i18n::tr("Copy Status"),
         MenuChoice::CopyBannerLink => backcord_iced_kit::i18n::tr("Copy Banner Image Link"),
         MenuChoice::FollowVoice => backcord_iced_kit::i18n::tr("Follow"),
+        MenuChoice::AlwaysNotify => backcord_iced_kit::i18n::tr("Notify When They Write"),
+        MenuChoice::SilencePings => backcord_iced_kit::i18n::tr("Silence Pings"),
+        MenuChoice::BypassDnd => backcord_iced_kit::i18n::tr("Notify in Do Not Disturb"),
         MenuChoice::ViewIcon => backcord_iced_kit::i18n::tr("View Icon"),
         MenuChoice::ViewBanner => backcord_iced_kit::i18n::tr("View Banner"),
         MenuChoice::Mention => backcord_iced_kit::i18n::tr("Mention"),
@@ -1202,6 +1413,8 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::ChannelMute => backcord_iced_kit::i18n::tr("Mute"),
         MenuChoice::ChannelNotifications => backcord_iced_kit::i18n::tr("Notification settings"),
         MenuChoice::MuteServer => backcord_iced_kit::i18n::tr("Mute server"),
+        MenuChoice::MuteAllServers => backcord_iced_kit::i18n::tr("Mute all servers"),
+        MenuChoice::ServerInfo => backcord_iced_kit::i18n::tr("Server Info"),
         MenuChoice::UnmuteServer => backcord_iced_kit::i18n::tr("Unmute server"),
         MenuChoice::ServerNotifications => backcord_iced_kit::i18n::tr("Notification settings"),
         MenuChoice::ShowAllChannels => backcord_iced_kit::i18n::tr("Show all channels"),
@@ -1238,5 +1451,9 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::FolderColour => backcord_iced_kit::i18n::tr("Folder colour"),
         MenuChoice::CollapseAllCategories => backcord_iced_kit::i18n::tr("Collapse All Categories"),
         MenuChoice::CloseAllFolders => backcord_iced_kit::i18n::tr("Close All Folders"),
+        MenuChoice::PinServer => backcord_iced_kit::i18n::tr("Pin to Top"),
+        MenuChoice::UnpinServer => backcord_iced_kit::i18n::tr("Unpin from Top"),
+        MenuChoice::HideServer => backcord_iced_kit::i18n::tr("Hide Server"),
+        MenuChoice::ShowServer => backcord_iced_kit::i18n::tr("Show Server"),
     }
 }

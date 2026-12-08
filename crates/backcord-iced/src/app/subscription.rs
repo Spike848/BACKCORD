@@ -132,7 +132,8 @@ impl App {
         // Ctrl+K opens the quick switcher wherever the keys are, Ctrl+F
         // or Ctrl+Shift+F goes to the conversation's search, as Discord's
         // binds are: Ctrl+F fills in a server channel's `in:` first, and
-        // Ctrl+Shift+Alt+V shows the call this account is in. Ctrl+T,
+        // Ctrl+Shift+Alt+V shows the call this account is in. Ctrl+Shift+K
+        // opens the command palette. Ctrl+T,
         // Ctrl+W, Ctrl+Shift+P and Ctrl+Tab are the channel tabs'.
         if crate::signin::workspace(self) {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
@@ -159,8 +160,13 @@ impl App {
                 }) if modifiers.control() && !modifiers.alt() => {
                     // Channel tabs' keys, as Discord binds them.
                     let tabs = |event| Some(Message::Bar(crate::window_bar::Event::Tabs(event)));
-                    if is_letter(&key, physical_key, "k", key::Code::KeyK) && !modifiers.shift() {
-                        Some(Message::Switcher(crate::switcher::Event::Toggle))
+                    if is_letter(&key, physical_key, "k", key::Code::KeyK) {
+                        Some(Message::Switcher(if modifiers.shift() {
+                            // The command palette.
+                            crate::switcher::Event::Commands
+                        } else {
+                            crate::switcher::Event::Toggle
+                        }))
                     } else if is_letter(&key, physical_key, "t", key::Code::KeyT)
                         && !modifiers.shift()
                     {
@@ -293,6 +299,7 @@ impl App {
         subscriptions.push(crate::away::away_subscription(self));
         subscriptions.extend(crate::app_lock::subscription(self));
         subscriptions.extend(crate::status_cycler::subscription(self));
+        subscriptions.extend(crate::composing::subscriptions(self));
         subscriptions.push(crate::keybinds::window_talk_keys());
         if self.call.grab.is_some() {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {

@@ -2116,3 +2116,58 @@ fn compact_puts_the_author_before_the_text_and_the_time_in_the_gutter() {
         .expect("a clock");
     assert!(shows(&app, clock), "the time in the gutter: {clock}");
 }
+
+/// What Show Me Your Name, Show Roles in Chat and Staff Tags worked out
+/// for a row shows after its author's name: the other names, the role and
+/// the mark.
+#[test]
+fn an_authors_other_names_role_and_staff_mark_show_by_their_name() {
+    use backcord_core::application::Staff;
+    let (mut app, _folder) = preview();
+    let head = app
+        .timeline
+        .looks
+        .iter()
+        .rposition(|look| look.first)
+        .expect("a group's first row");
+    assert!(
+        app.timeline.looks.iter().all(|look| look.author.is_none()),
+        "nothing while they're off"
+    );
+    app.timeline.looks[head].author = Some(Arc::new(crate::name_tags::AuthorTags {
+        names: Some("(ann.lee)".into()),
+        role: Some(("Wardens".into(), Some(0x3498db))),
+        staff: Some(Staff::Admin),
+        new_days: None,
+    }));
+    for text in ["(ann.lee)", "Wardens", "ADMIN"] {
+        assert!(shows(&app, text), "{text:?} shows");
+    }
+}
+
+/// A GitHub table in a message shows as a table once Markdown Tables is on:
+/// each cell a text of its own, and as typed while it's off.
+#[test]
+fn a_markdown_table_shows_its_cells_once_tables_are_on() {
+    let (mut app, _folder) = preview();
+    let typed = "| Fruit | Count |\n|---|--:|\n| Pear | 12 |";
+    change(&mut app, |state| {
+        let mut message = (**state.messages.last().expect("a message")).clone();
+        message.id = "table".into();
+        message.item = "table".into();
+        message.body = typed.into();
+        message.formatted = true;
+        message.reactions = Vec::new();
+        message.reply = None;
+        let mut messages = (*state.messages).clone();
+        messages.push(Arc::new(message));
+        state.messages = Arc::new(messages);
+    });
+    assert!(!shows(&app, "Pear"), "off, the table is one text");
+    crate::markdown::set_tables(true);
+    app.measure(&Default::default(), true);
+    for cell in ["Fruit", "Count", "Pear", "12"] {
+        assert!(shows(&app, cell), "{cell:?} in a cell of its own");
+    }
+    crate::markdown::set_tables(false);
+}

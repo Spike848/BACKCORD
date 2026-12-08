@@ -36,6 +36,8 @@ const ROW: f32 = 40.0;
 const DOT: f32 = 20.0;
 const DIALOG: f32 = 460.0;
 pub const FIELD: &str = "status-text";
+/// The most statuses Status Presets keeps.
+const MOST_PRESETS: usize = 20;
 /// What Clear After offers, as minutes where it's a time.
 const CLEAR: [&str; 5] = ["Never", "30 min", "1 hour", "4 hours", "Today"];
 /// How long Idle, Do Not Disturb and Invisible last, as Discord's status
@@ -100,6 +102,15 @@ pub enum Event {
     Save,
     Clear,
     Cancel,
+    /// Status Presets: a kept status set at once, the draft kept as one,
+    /// and one forgotten, by its place.
+    UsePreset(usize),
+    /// Modes: one set, the state now kept as one, one forgotten.
+    UseMode(usize),
+    KeepMode,
+    ForgetMode(usize),
+    KeepPreset,
+    ForgetPreset(usize),
 }
 
 /// Turns Focus Mode on or off and keeps it, as Settings → Notifications'
@@ -269,6 +280,106 @@ impl Status {
                 });
             }
             Event::Clear => cx.dispatch(Action::ClearCustomStatus),
+            Event::UseMode(at) => {
+                let Some(mode) = cx.layout.prefs.modes.get(at).cloned() else {
+                    return Task::none();
+                };
+                self.popover = None;
+                cx.dispatch(Action::SetStatus(mode.status));
+                match mode.custom {
+                    Some((emoji, text)) => cx.dispatch(Action::SetCustomStatus {
+                        emoji,
+                        text,
+                        clear_after: ClearAfter::Never,
+                    }),
+                    None => cx.dispatch(Action::ClearCustomStatus),
+                }
+                set_focus_mode(cx, mode.focus);
+            }
+            Event::KeepMode => {
+                let state = cx.state();
+                let status = state
+                    .discord_presence
+                    .clone()
+                    .unwrap_or_else(|| "online".into());
+                let custom = state.custom_status.as_ref().map(|custom| {
+                    let emoji = match (&custom.emoji, &custom.emoji_id) {
+                        (Some(name), Some(id)) => Some(format!("{name}:{id}")),
+                        (Some(emoji), None) => Some(emoji.clone()),
+                        _ => None,
+                    };
+                    (emoji, custom.text.clone())
+                });
+                let focus = cx.layout.prefs.focus_mode;
+                let name = STATUSES
+                    .iter()
+                    .find(|(key, _, _)| *key == status)
+                    .map_or("Online", |(_, name, _)| *name);
+                let mut label = backcord_iced_kit::i18n::tr(name).to_owned();
+                if let Some((_, words)) = &custom
+                    && !words.is_empty()
+                {
+                    label = format!("{label} · {words}");
+                }
+                if focus {
+                    label = format!("{label} · {}", backcord_iced_kit::i18n::tr("Focus Mode"));
+                }
+                let mode = crate::layout::Mode {
+                    label,
+                    status,
+                    custom,
+                    focus,
+                };
+                let modes = &mut cx.layout.prefs.modes;
+                if modes.len() >= 12 || modes.contains(&mode) {
+                    return Task::none();
+                }
+                modes.push(mode);
+                let modes = modes.clone();
+                cx.keep("modes", modes);
+            }
+            Event::ForgetMode(at) => {
+                let modes = &mut cx.layout.prefs.modes;
+                if at < modes.len() {
+                    modes.remove(at);
+                }
+                let modes = modes.clone();
+                cx.keep("modes", modes);
+            }
+            Event::UsePreset(at) => {
+                let Some((emoji, text)) = cx.layout.prefs.status_presets.get(at).cloned() else {
+                    return Task::none();
+                };
+                cx.dispatch(Action::SetCustomStatus {
+                    emoji,
+                    text,
+                    clear_after: ClearAfter::Never,
+                });
+            }
+            Event::KeepPreset => {
+                let Some(draft) = &self.draft else {
+                    return Task::none();
+                };
+                let kept = (draft.emoji.clone(), draft.text.trim().to_owned());
+                let presets = &mut cx.layout.prefs.status_presets;
+                if (kept.0.is_none() && kept.1.is_empty())
+                    || presets.contains(&kept)
+                    || presets.len() >= MOST_PRESETS
+                {
+                    return Task::none();
+                }
+                presets.push(kept);
+                let presets = presets.clone();
+                cx.keep("status_presets", presets);
+            }
+            Event::ForgetPreset(at) => {
+                let presets = &mut cx.layout.prefs.status_presets;
+                if at < presets.len() {
+                    presets.remove(at);
+                }
+                let presets = presets.clone();
+                cx.keep("status_presets", presets);
+            }
             Event::Cancel => {
                 cx.dispatch(Action::CloseStatusEditor);
                 cx.request(Request::Focus(Focus::Default));
@@ -387,6 +498,34 @@ impl<'a> View<'a> {
             first = first.push(options);
         }
         first = first.push(self.focus_row(popover.focus_asks));
+        // Modes: each kept mode, set with a click, and Save Current as Mode.
+        if self.cx.layout.prefs.modes_on.unwrap_or(false) {
+            let theme = self.cx.look.theme;
+            for (at, mode) in self.cx.layout.prefs.modes.iter().enumerate() {
+                let pick = button(
+                    row![
+                        self.cx.look.glyph(Icon::Users, 16, theme.secondary),
+                        text(mode.label.as_str()).size(14).color(theme.secondary),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 8])
+                .width(Length::Fill)
+                .style(controls::lit_style(None, theme.active, 4.0))
+                .on_press(message(Event::UseMode(at)));
+                let forget = button(self.cx.look.glyph(Icon::X, 14, theme.muted))
+                    .padding(4)
+                    .style(controls::lit_style(None, theme.active, 4.0))
+                    .on_press(message(Event::ForgetMode(at)));
+                first = first.push(row![pick, forget].align_y(Alignment::Center));
+            }
+            first = first.push(self.popover_row(
+                backcord_iced_kit::i18n::tr("Save Current as Mode"),
+                Icon::Plus,
+                message(Event::KeepMode),
+            ));
+        }
         first = first.push(self.popover_row(
             if custom {
                 backcord_iced_kit::i18n::tr("Change custom status")
@@ -953,6 +1092,38 @@ impl<'a> View<'a> {
         ]
         .spacing(12)
         .padding(20);
+        // Status Presets: the statuses kept, each set with a click.
+        if self.cx.layout.prefs.status_presets_on.unwrap_or(false) {
+            body = body.push(
+                text(backcord_iced_kit::i18n::tr("SAVED STATUSES"))
+                    .size(12)
+                    .font(BOLD)
+                    .color(theme.muted),
+            );
+            let mut presets = column![].spacing(4);
+            for (at, (emoji, words)) in self.cx.layout.prefs.status_presets.iter().enumerate() {
+                let shown = match emoji {
+                    Some(emoji) if !emoji.contains(':') => format!("{emoji} {words}"),
+                    _ => words.clone(),
+                };
+                let pick = button(text(shown).size(14).color(theme.text))
+                    .padding([6, 10])
+                    .width(Length::Fill)
+                    .style(controls::lit_style(None, theme.active, 4.0))
+                    .on_press_maybe((!editor.saving).then(|| message(Event::UsePreset(at))));
+                let forget = button(self.cx.look.glyph(Icon::X, 14, theme.muted))
+                    .padding(6)
+                    .style(controls::lit_style(None, theme.active, 4.0))
+                    .on_press(message(Event::ForgetPreset(at)));
+                presets = presets.push(row![pick, forget].align_y(Alignment::Center));
+            }
+            body = body.push(presets).push(action(
+                theme,
+                backcord_iced_kit::i18n::tr("Save as preset"),
+                Kind::Ghost,
+                Some(message(Event::KeepPreset)),
+            ));
+        }
         if let Some(error) = &editor.error {
             body = body.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
         }

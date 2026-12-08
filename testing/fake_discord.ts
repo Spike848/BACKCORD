@@ -166,7 +166,10 @@
 // each, as "message emoji" ("all" for every one). A PATCH of a message's
 // flags alone (Remove All Embeds) is its author's or a moderator's, and
 // takes only SUPPRESS_EMBEDS, which empties its embeds; GET
-// /_control/flag-edits lists each, as "message flags".
+// /_control/flag-edits lists each, as "message flags". A PATCH of a
+// message's `attachments` keeps the files it names by id and adds those
+// named by uploaded_filename after them, as Add Attachments sends them; GET
+// /_control/edit-uploads lists each added, as "message filename".
 // POST /_control/poll makes Bob post a poll in #general that Carol and Dave
 // voted in, for one answer, or with ?multi several; with ?alice it's Alice's,
 // and with ?closed its time ran out. It answers with the message's id. POST
@@ -2410,6 +2413,9 @@ const threadSettings: Record<string, unknown>[] = [];
 /** Each PATCH /channels/{id} of a thread's `archived` and `locked`, as GET
  *  /_control/thread-states lists them: the thread and the body sent. */
 const threadStates: Record<string, unknown>[] = [];
+/** Each file an edit added to a message, as "message filename", which GET
+ *  /_control/edit-uploads lists. */
+const editUploads: string[] = [];
 /** Each thread Alice started: the channel, the message, if any, and the body
  *  she sent, as GET /_control/thread-creates lists them. */
 const threadCreates: Record<string, unknown>[] = [];
@@ -9500,18 +9506,37 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     }
     if (method === "PATCH") {
       const body: any = await req.json();
-      message.content = body.content ?? message.content;
-      // `attachments` lists the files to keep, by id; any other id is refused.
+      const content = body.content ?? message.content;
+      let files = message.files;
+      // `attachments` lists the files to keep, by id, and files uploaded
+      // for it, by uploaded_filename, which go after them; any other id is
+      // refused.
       if (Array.isArray(body.attachments)) {
-        const keep = body.attachments.map((file: any) => String(file?.id));
+        const uploaded = body.attachments.filter((file: any) => typeof file?.uploaded_filename === "string");
+        const keep = body.attachments
+          .filter((file: any) => typeof file?.uploaded_filename !== "string")
+          .map((file: any) => String(file?.id));
         if (keep.some((id: string) => !message.files.some((file) => file.id === id))) {
           return json({ message: "Invalid Form Body", code: 50035 }, 400);
         }
-        message.files = message.files.filter((file) => keep.includes(file.id));
+        if (keep.length + uploaded.length > 10) {
+          return json({ message: "Invalid Form Body", code: 50035 }, 400);
+        }
+        files = message.files.filter((file) => keep.includes(file.id));
+        if (!content && files.length === 0 && uploaded.length === 0) {
+          return json({ message: "Cannot send an empty message", code: 50006 }, 400);
+        }
+        const added = takeUploads(uploaded, message.channel);
+        if (!added) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+        files = [...files, ...added];
+        for (const file of added) editUploads.push(`${message.id} ${file.filename}`);
       }
-      if (!message.content && message.files.length === 0) {
+      // Nothing changes on a refusal.
+      if (!content && files.length === 0) {
         return json({ message: "Cannot send an empty message", code: 50006 }, 400);
       }
+      message.content = content;
+      message.files = files;
       message.edited = Date.now();
       dispatch("MESSAGE_UPDATE", dispatched(message, origin));
       return json(wireMessage(message, origin));
@@ -13146,6 +13171,9 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "GET" && path === "/_control/flag-edits") {
       return Response.json(flagEdits);
+    }
+    if (req.method === "GET" && path === "/_control/edit-uploads") {
+      return Response.json(editUploads);
     }
     if (req.method === "GET" && path === "/_control/searches") {
       return Response.json(searches);

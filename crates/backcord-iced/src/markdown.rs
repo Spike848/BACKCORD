@@ -10,7 +10,9 @@
 //! underlined, as in Discord, and `**text**` bold. `*text *` is italic
 //! as in Discord, though CommonMark won't close on a space.
 //! Custom emoji ([`with_emoji`]) take the room of their picture in the
-//! text, which is drawn there.
+//! text, which is drawn there. With Messages' Markdown Tables on, GitHub's
+//! tables show as tables ([`Table`]), their columns aligned as their row of
+//! dashes says; one that isn't well made stays text.
 
 use std::ops::Range;
 
@@ -95,40 +97,42 @@ pub fn highlight(body: &mut Body, words: &backcord_core::search_words::Words) {
         if part.shape == Shape::Code {
             continue;
         }
-        let mut runs = Vec::with_capacity(part.runs.len());
-        for run in std::mem::take(&mut part.runs) {
-            let marks = if run.emoji.is_some() || run.hidden {
-                Vec::new()
-            } else {
-                words.marks(&run.text)
-            };
-            if marks.is_empty() {
-                runs.push(run);
-                continue;
-            }
-            let mut at = 0;
-            for mark in marks {
-                if mark.start > at {
+        for each in each_runs(part) {
+            let mut runs = Vec::with_capacity(each.len());
+            for run in std::mem::take(each) {
+                let marks = if run.emoji.is_some() || run.hidden {
+                    Vec::new()
+                } else {
+                    words.marks(&run.text)
+                };
+                if marks.is_empty() {
+                    runs.push(run);
+                    continue;
+                }
+                let mut at = 0;
+                for mark in marks {
+                    if mark.start > at {
+                        runs.push(Run {
+                            text: run.text[at..mark.start].to_owned(),
+                            ..run.clone()
+                        });
+                    }
                     runs.push(Run {
-                        text: run.text[at..mark.start].to_owned(),
+                        text: run.text[mark.clone()].to_owned(),
+                        highlight: true,
                         ..run.clone()
                     });
+                    at = mark.end;
                 }
-                runs.push(Run {
-                    text: run.text[mark.clone()].to_owned(),
-                    highlight: true,
-                    ..run.clone()
-                });
-                at = mark.end;
+                if at < run.text.len() {
+                    runs.push(Run {
+                        text: run.text[at..].to_owned(),
+                        ..run
+                    });
+                }
             }
-            if at < run.text.len() {
-                runs.push(Run {
-                    text: run.text[at..].to_owned(),
-                    ..run
-                });
-            }
+            *each = runs;
         }
-        part.runs = runs;
     }
 }
 
@@ -204,6 +208,87 @@ pub enum Shape {
     Heading(u8),
     Subtext,
     Code,
+    /// A GitHub table: its cells are in [`Part::table`].
+    Table,
+}
+
+/// Messages' Markdown Tables (off unless turned on), read as a body is laid
+/// out; the rows are laid out again when it changes.
+#[cfg(not(test))]
+static TABLES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    /// A test's own Markdown Tables, off unless it turns them on.
+    static TEST_TABLES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn set_tables(on: bool) {
+    #[cfg(test)]
+    TEST_TABLES.set(on);
+    #[cfg(not(test))]
+    TABLES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn tables() -> bool {
+    #[cfg(test)]
+    return TEST_TABLES.get();
+    #[cfg(not(test))]
+    TABLES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A table laid out: how each column lines up, its rows (its head first),
+/// each as many cells as it has columns, and each column's share of the
+/// width, by its widest cell's characters.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Table {
+    pub aligns: Vec<blocks::Align>,
+    pub rows: Vec<Vec<Vec<Run>>>,
+    pub weights: Vec<u16>,
+}
+
+/// The fewest and most characters a column's share counts.
+const COLUMN_SHARE: (u16, u16) = (3, 40);
+
+impl Table {
+    /// The table in `marked`, a table block's Markdown with its mentions
+    /// and spoilers marked: its head, row of dashes and rows, each cell's
+    /// inline styles read. A row with too few cells has empty ones added;
+    /// one with too many loses those past the head's, as GitHub's.
+    fn of(marked: &str) -> Self {
+        let mut lines = marked.split('\n');
+        let head = lines.next().unwrap_or_default();
+        let aligns = lines
+            .next()
+            .and_then(blocks::table_aligns)
+            .unwrap_or_default();
+        let columns = aligns.len().max(1);
+        let mut weights = vec![COLUMN_SHARE.0; columns];
+        let mut rows = Vec::new();
+        for line in std::iter::once(head).chain(lines) {
+            let mut cells = Vec::with_capacity(columns);
+            for (column, cell) in blocks::table_cells(line)
+                .into_iter()
+                .take(columns)
+                .enumerate()
+            {
+                let runs = inline(&discord_emphasis(&links::mark_masked(&links::linkify(
+                    cell,
+                ))));
+                let width: usize = runs.iter().map(|run| run.text.chars().count()).sum();
+                let width = u16::try_from(width).unwrap_or(u16::MAX).min(COLUMN_SHARE.1);
+                weights[column] = weights[column].max(width);
+                cells.push(runs);
+            }
+            cells.resize(columns, Vec::new());
+            rows.push(cells);
+        }
+        Self {
+            aligns,
+            rows,
+            weights,
+        }
+    }
 }
 
 /// One block of a body, with the space Discord's client leaves above it
@@ -216,7 +301,10 @@ pub struct Part {
     pub quote_end: bool,
     pub margin: f32,
     pub padding: f32,
+    /// Its text: a table's as typed, which copies and searches.
     pub runs: Vec<Run>,
+    /// A table's cells, laid out.
+    pub table: Option<Box<Table>>,
 }
 
 impl Part {
@@ -231,6 +319,15 @@ impl Part {
             .iter()
             .filter_map(|run| run.emoji.as_ref().map(|(_, name)| name.as_str()))
     }
+}
+
+/// A part's runs, and each of its table's cells'.
+fn each_runs(part: &mut Part) -> impl Iterator<Item = &mut Vec<Run>> {
+    let cells = part
+        .table
+        .iter_mut()
+        .flat_map(|table| table.rows.iter_mut().flatten());
+    std::iter::once(&mut part.runs).chain(cells)
 }
 
 /// A message's or topic's text, laid out.
@@ -262,7 +359,7 @@ pub fn parse(
     item: &str,
     revealed: impl Fn(usize) -> bool,
 ) -> Body {
-    let split = blocks::split(markdown).unwrap_or_else(|| {
+    let split = blocks::split_with(markdown, tables()).unwrap_or_else(|| {
         vec![Block {
             kind: Kind::Text,
             quoted: false,
@@ -273,6 +370,7 @@ pub fn parse(
     let mut parts = Vec::with_capacity(split.len());
     for (index, block) in split.iter().enumerate() {
         let typed = block.text(markdown);
+        let mut table = None;
         let runs = if block.kind == Kind::Code {
             let language = block
                 .runs
@@ -306,9 +404,17 @@ pub fn parse(
             let linked = mention::linked(&typed, &here, link_color);
             let marked = spoiler::mark(&linked, item, spoilers, &revealed);
             spoilers += spoiler::count(&linked);
-            inline(&discord_emphasis(&links::mark_masked(&links::linkify(
-                &marked,
-            ))))
+            if block.kind == Kind::Table {
+                table = Some(Box::new(Table::of(&marked)));
+                vec![Run {
+                    text: typed.into_owned(),
+                    ..Run::default()
+                }]
+            } else {
+                inline(&discord_emphasis(&links::mark_masked(&links::linkify(
+                    &marked,
+                ))))
+            }
         };
         let (margin, padding) = spacing(&split, index);
         parts.push(Part {
@@ -317,6 +423,7 @@ pub fn parse(
                 Kind::Heading(level) => Shape::Heading(level),
                 Kind::Subtext => Shape::Subtext,
                 Kind::Code => Shape::Code,
+                Kind::Table => Shape::Table,
             },
             quoted: block.quoted,
             quote_start: block.quoted && !(index > 0 && split[index - 1].quoted),
@@ -324,6 +431,7 @@ pub fn parse(
             margin,
             padding,
             runs,
+            table,
         });
     }
     let body = Body {
@@ -365,32 +473,34 @@ pub fn with_emoji(body: &mut Body, emoji: &[backcord_core::chat::CustomEmoji]) {
         if part.shape == Shape::Code {
             continue;
         }
-        let mut runs = Vec::with_capacity(part.runs.len());
-        for run in part.runs.drain(..) {
-            if run.code || run.hidden {
-                runs.push(run);
-                continue;
+        for each in each_runs(part) {
+            let mut runs = Vec::with_capacity(each.len());
+            for run in each.drain(..) {
+                if run.code || run.hidden {
+                    runs.push(run);
+                    continue;
+                }
+                let parts = split_emoji(&run.text, emoji);
+                if let [InlinePart::Text(_)] = parts[..] {
+                    runs.push(run);
+                    continue;
+                }
+                for part in parts {
+                    runs.push(match part {
+                        InlinePart::Text(text) => Run {
+                            text: text.to_owned(),
+                            ..run.clone()
+                        },
+                        InlinePart::Emoji(found) => Run {
+                            text: EMOJI_MARK.to_string(),
+                            emoji: Some((found.picture.clone(), found.text.clone())),
+                            ..run.clone()
+                        },
+                    });
+                }
             }
-            let parts = split_emoji(&run.text, emoji);
-            if let [InlinePart::Text(_)] = parts[..] {
-                runs.push(run);
-                continue;
-            }
-            for part in parts {
-                runs.push(match part {
-                    InlinePart::Text(text) => Run {
-                        text: text.to_owned(),
-                        ..run.clone()
-                    },
-                    InlinePart::Emoji(found) => Run {
-                        text: EMOJI_MARK.to_string(),
-                        emoji: Some((found.picture.clone(), found.text.clone())),
-                        ..run.clone()
-                    },
-                });
-            }
+            *each = runs;
         }
-        part.runs = runs;
     }
     body.jumbo = only_emoji(&body.plain().replace(EMOJI_MARK, "🙂"));
 }
@@ -399,32 +509,34 @@ pub fn with_emoji(body: &mut Body, emoji: &[backcord_core::chat::CustomEmoji]) {
 /// the site it really goes to, in the colour of a comment.
 pub fn reveal_links(body: &mut Body) {
     for part in &mut body.parts {
-        let mut runs = Vec::with_capacity(part.runs.len());
-        let mut index = 0;
-        while index < part.runs.len() {
-            let link = part.runs[index].link.clone();
-            let mut end = index;
-            while end + 1 < part.runs.len() && part.runs[end + 1].link == link {
-                end += 1;
+        for each in each_runs(part) {
+            let mut runs = Vec::with_capacity(each.len());
+            let mut index = 0;
+            while index < each.len() {
+                let link = each[index].link.clone();
+                let mut end = index;
+                while end + 1 < each.len() && each[end + 1].link == link {
+                    end += 1;
+                }
+                let group = &each[index..=end];
+                runs.extend_from_slice(group);
+                if let Some(site) = link.as_deref().and_then(|url| masked_site(group, url)) {
+                    runs.push(Run {
+                        text: format!(" ({site})"),
+                        link: None,
+                        bold: false,
+                        italic: false,
+                        underline: false,
+                        color: None,
+                        emoji: None,
+                        tint: Some(crate::highlight::Tint::Comment),
+                        ..group[end - index].clone()
+                    });
+                }
+                index = end + 1;
             }
-            let group = &part.runs[index..=end];
-            runs.extend_from_slice(group);
-            if let Some(site) = link.as_deref().and_then(|url| masked_site(group, url)) {
-                runs.push(Run {
-                    text: format!(" ({site})"),
-                    link: None,
-                    bold: false,
-                    italic: false,
-                    underline: false,
-                    color: None,
-                    emoji: None,
-                    tint: Some(crate::highlight::Tint::Comment),
-                    ..group[end - index].clone()
-                });
-            }
-            index = end + 1;
+            *each = runs;
         }
-        part.runs = runs;
     }
 }
 
@@ -460,55 +572,57 @@ pub fn link_emoji(
         if part.shape == Shape::Code {
             continue;
         }
-        let mut runs = Vec::with_capacity(part.runs.len());
-        for mut run in part.runs.drain(..) {
-            if let Some((_, name)) = &run.emoji
-                && run.link.is_none()
-            {
-                run.link = custom
-                    .iter()
-                    .find(|emoji| &emoji.text == name)
-                    .map(|emoji| backcord_core::emoji::card::custom_link(&emoji.id));
-            }
-            if run.code || run.hidden || run.link.is_some() || run.emoji.is_some() {
-                runs.push(run);
-                continue;
-            }
-            let mut plain = String::new();
-            let mut rest = run.text.as_str();
-            while let Some(next) = rest.chars().next() {
-                let found = if could_be_emoji(next) {
-                    Some(emoji_at(rest))
-                        .filter(|&length| length > 0)
-                        .map(|length| (length, &rest[..length]))
-                } else if next == ':' {
-                    shortcode_at(rest)
-                } else {
-                    None
-                };
-                if let Some((length, emoji)) = found.filter(|(_, emoji)| drawn(emoji)) {
-                    if !plain.is_empty() {
-                        runs.push(Run {
-                            text: std::mem::take(&mut plain),
-                            ..run.clone()
-                        });
-                    }
-                    runs.push(Run {
-                        text: emoji.to_owned(),
-                        link: Some(backcord_core::emoji::card::unicode_link(emoji)),
-                        ..run.clone()
-                    });
-                    rest = &rest[length..];
+        for each in each_runs(part) {
+            let mut runs = Vec::with_capacity(each.len());
+            for mut run in each.drain(..) {
+                if let Some((_, name)) = &run.emoji
+                    && run.link.is_none()
+                {
+                    run.link = custom
+                        .iter()
+                        .find(|emoji| &emoji.text == name)
+                        .map(|emoji| backcord_core::emoji::card::custom_link(&emoji.id));
+                }
+                if run.code || run.hidden || run.link.is_some() || run.emoji.is_some() {
+                    runs.push(run);
                     continue;
                 }
-                plain.push(next);
-                rest = &rest[next.len_utf8()..];
+                let mut plain = String::new();
+                let mut rest = run.text.as_str();
+                while let Some(next) = rest.chars().next() {
+                    let found = if could_be_emoji(next) {
+                        Some(emoji_at(rest))
+                            .filter(|&length| length > 0)
+                            .map(|length| (length, &rest[..length]))
+                    } else if next == ':' {
+                        shortcode_at(rest)
+                    } else {
+                        None
+                    };
+                    if let Some((length, emoji)) = found.filter(|(_, emoji)| drawn(emoji)) {
+                        if !plain.is_empty() {
+                            runs.push(Run {
+                                text: std::mem::take(&mut plain),
+                                ..run.clone()
+                            });
+                        }
+                        runs.push(Run {
+                            text: emoji.to_owned(),
+                            link: Some(backcord_core::emoji::card::unicode_link(emoji)),
+                            ..run.clone()
+                        });
+                        rest = &rest[length..];
+                        continue;
+                    }
+                    plain.push(next);
+                    rest = &rest[next.len_utf8()..];
+                }
+                if !plain.is_empty() {
+                    runs.push(Run { text: plain, ..run });
+                }
             }
-            if !plain.is_empty() {
-                runs.push(Run { text: plain, ..run });
-            }
+            *each = runs;
         }
-        part.runs = runs;
     }
 }
 
@@ -594,6 +708,7 @@ pub fn plain(text: &str) -> Body {
             margin: 0.0,
             padding: 0.0,
             runs,
+            table: None,
         }],
     }
 }
@@ -679,6 +794,7 @@ pub fn notice(message: &ChatMessage, notice: &Notice, text: u32, muted: u32) -> 
             margin: 0.0,
             padding: 0.0,
             runs,
+            table: None,
         }],
     }
 }
@@ -696,7 +812,7 @@ fn spacing(blocks: &[Block], index: usize) -> (f32, f32) {
         Kind::Heading(3) if first => 4.0,
         Kind::Heading(_) if first => 8.0,
         Kind::Heading(_) => 16.0,
-        Kind::Code => 6.0,
+        Kind::Code | Kind::Table => 6.0,
         Kind::Text | Kind::Subtext => 0.0,
     };
     let below = |kind: Kind| {
@@ -1128,84 +1244,91 @@ impl<'c> crate::ctx::Ctx<'c> {
                 Shape::Heading(_) => (look.size, theme.text),
                 Shape::Subtext => (look.size * 0.875, theme.secondary),
                 Shape::Code => (look.size * 0.875, theme.text),
-                Shape::Text if part.quoted => (look.size, theme.secondary),
+                Shape::Table | Shape::Text if part.quoted => (look.size, theme.secondary),
+                Shape::Table => (look.size, look.ink),
                 Shape::Text if body.jumbo => (look.size * 2.2, look.ink),
                 Shape::Text => (look.size, look.ink),
             };
-            let side = (size * EMOJI_SCALE).round();
-            let mut pictures = Vec::new();
-            let mut moving: Vec<(usize, Box<dyn crate::piece::Moving + 'c>)> = Vec::new();
-            let spans: Vec<_> = part
-                .runs
-                .iter()
-                .enumerate()
-                .map(|(index, run)| {
-                    let span = self.run_span(run, ink);
-                    if let Some((url, _)) = &run.emoji {
-                        let playing = self.playing_emoji(url, side as u32, &self.pictures.players);
-                        if let Some(playing) = playing {
-                            moving.push((index, Box::new(playing)));
-                        } else if let Some(picture) =
-                            self.picture(url, side as u32, side as u32, false)
-                        {
-                            pictures.push((index, picture));
-                        }
-                        return span.size(side);
-                    }
-                    match part.shape {
-                        Shape::Heading(_) => span.font(BOLD),
-                        Shape::Code => span.background(Color::TRANSPARENT),
-                        _ => span,
-                    }
-                })
-                .collect();
-            let piece = Piece::new(spans, row, number, Message::Link, Message::Select)
-                .unlined(backcord_core::emoji::card::LINK)
-                .item(item.clone())
-                .pictures(pictures)
-                .moving(moving)
-                .size(size, (size * ratio).round())
-                .color(ink)
-                .fill()
-                // Text in no timeline's row (a found card's) selects
-                // nothing: a press on it is the card's.
-                .starts(row != usize::MAX)
-                .selection(
-                    self.lanes.selected(row, number),
-                    self.lanes.timeline.selecting,
-                    theme.selection,
-                )
-                .spot(self.link_spot)
-                .titles(link_title, theme.tooltip, theme.text)
-                .link_menu(|link| Message::Timeline(crate::timeline::Event::RowLink(link)));
-            let shown: Element<'c, Message> = if part.shape == Shape::Code {
-                let (ground, line) = (theme.panel, theme.line);
-                let block = container(piece)
-                    .padding(size / 2.0)
-                    .width(Length::Fill)
-                    .style(move |_| container::Style {
-                        background: Some(ground.into()),
-                        border: crate::style::edge(line, 4.0),
-                        ..container::Style::default()
-                    });
-                // Copy, at its top right while the pointer is on it.
-                let copy = self
-                    .look
-                    .icon_button(
-                        crate::pictures::Icon::Copy,
-                        backcord_iced_kit::i18n::tr("Copy"),
-                        Message::Timeline(crate::timeline::Event::CopyCode(part.plain())),
-                    )
-                    .size(24.0, 16);
-                iced::widget::hover(
-                    block,
-                    container(copy)
-                        .width(Length::Fill)
-                        .align_x(iced::Alignment::End)
-                        .padding(4),
-                )
+            let shown: Element<'c, Message> = if let Some(table) = &part.table {
+                self.table_view(table, size, (size * ratio).round(), ink)
             } else {
-                piece.into()
+                let side = (size * EMOJI_SCALE).round();
+                let mut pictures = Vec::new();
+                let mut moving: Vec<(usize, Box<dyn crate::piece::Moving + 'c>)> = Vec::new();
+                let spans: Vec<_> = part
+                    .runs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, run)| {
+                        let span = self.run_span(run, ink);
+                        if let Some((url, _)) = &run.emoji {
+                            let playing =
+                                self.playing_emoji(url, side as u32, &self.pictures.players);
+                            if let Some(playing) = playing {
+                                moving.push((index, Box::new(playing)));
+                            } else if let Some(picture) =
+                                self.picture(url, side as u32, side as u32, false)
+                            {
+                                pictures.push((index, picture));
+                            }
+                            return span.size(side);
+                        }
+                        match part.shape {
+                            Shape::Heading(_) => span.font(BOLD),
+                            Shape::Code => span.background(Color::TRANSPARENT),
+                            _ => span,
+                        }
+                    })
+                    .collect();
+                let piece = Piece::new(spans, row, number, Message::Link, Message::Select)
+                    .unlined(backcord_core::emoji::card::LINK)
+                    .item(item.clone())
+                    .pictures(pictures)
+                    .moving(moving)
+                    .size(size, (size * ratio).round())
+                    .color(ink)
+                    .fill()
+                    // Text in no timeline's row (a found card's) selects
+                    // nothing: a press on it is the card's.
+                    .starts(row != usize::MAX)
+                    .selection(
+                        self.lanes.selected(row, number),
+                        self.lanes.timeline.selecting,
+                        theme.selection,
+                    )
+                    .spot(self.link_spot)
+                    .titles(link_title, theme.tooltip, theme.text)
+                    .link_menu(|link| Message::Timeline(crate::timeline::Event::RowLink(link)));
+                let shown: Element<'c, Message> = if part.shape == Shape::Code {
+                    let (ground, line) = (theme.panel, theme.line);
+                    let block = container(piece)
+                        .padding(size / 2.0)
+                        .width(Length::Fill)
+                        .style(move |_| container::Style {
+                            background: Some(ground.into()),
+                            border: crate::style::edge(line, 4.0),
+                            ..container::Style::default()
+                        });
+                    // Copy, at its top right while the pointer is on it.
+                    let copy = self
+                        .look
+                        .icon_button(
+                            crate::pictures::Icon::Copy,
+                            backcord_iced_kit::i18n::tr("Copy"),
+                            Message::Timeline(crate::timeline::Event::CopyCode(part.plain())),
+                        )
+                        .size(24.0, 16);
+                    iced::widget::hover(
+                        block,
+                        container(copy)
+                            .width(Length::Fill)
+                            .align_x(iced::Alignment::End)
+                            .padding(4),
+                    )
+                } else {
+                    piece.into()
+                };
+                shown
             };
             let shown = container(shown).padding(Padding {
                 top: part.padding,
@@ -1234,6 +1357,98 @@ impl<'c> crate::ctx::Ctx<'c> {
             }));
         }
         parts.into()
+    }
+
+    /// A table: its head bold on the code's ground, every other row on a
+    /// fainter one, each cell aligned as its column says, the columns
+    /// sharing the width by their widest cells, inside a thin edge. Its
+    /// cells' links and spoilers work; its text isn't selected (Copy Text
+    /// copies it as typed).
+    fn table_view(
+        self,
+        table: &'c Table,
+        size: f32,
+        line_height: f32,
+        ink: Color,
+    ) -> Element<'c, Message> {
+        let theme = self.look.theme;
+        let side = (size * EMOJI_SCALE).round();
+        let mut rows = column![].width(Length::Fill);
+        for (index, cells) in table.rows.iter().enumerate() {
+            let mut line = row![].width(Length::Fill);
+            for (column, runs) in cells.iter().enumerate() {
+                let mut pictures = Vec::new();
+                let spans: Vec<_> = runs
+                    .iter()
+                    .enumerate()
+                    .map(|(at, run)| {
+                        let span = self.run_span(run, ink);
+                        if let Some((url, _)) = &run.emoji {
+                            if let Some(picture) =
+                                self.picture(url, side as u32, side as u32, false)
+                            {
+                                pictures.push((at, picture));
+                            }
+                            return span.size(side);
+                        }
+                        if index == 0 { span.font(BOLD) } else { span }
+                    })
+                    .collect();
+                let piece = Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
+                    .unlined(backcord_core::emoji::card::LINK)
+                    .pictures(pictures)
+                    .size(size, line_height)
+                    .color(ink)
+                    .starts(false)
+                    .titles(link_title, theme.tooltip, theme.text)
+                    .link_menu(|link| Message::Timeline(crate::timeline::Event::RowLink(link)));
+                let align = match table.aligns.get(column) {
+                    Some(blocks::Align::Center) => iced::alignment::Horizontal::Center,
+                    Some(blocks::Align::Right) => iced::alignment::Horizontal::Right,
+                    _ => iced::alignment::Horizontal::Left,
+                };
+                line = line.push(
+                    container(piece)
+                        .padding([TABLE_PAD.0, TABLE_PAD.1])
+                        .width(Length::FillPortion(
+                            table.weights.get(column).copied().unwrap_or(1),
+                        ))
+                        .align_x(align),
+                );
+            }
+            let ground = match index {
+                0 => Some(theme.panel),
+                _ if index % 2 == 0 => Some(Color {
+                    a: 0.5,
+                    ..theme.panel
+                }),
+                _ => None,
+            };
+            rows =
+                rows.push(
+                    container(line)
+                        .width(Length::Fill)
+                        .style(move |_| container::Style {
+                            background: ground.map(Into::into),
+                            ..container::Style::default()
+                        }),
+                );
+        }
+        // As wide as its columns' characters ask, up to the message's width.
+        let wide: f32 = table
+            .weights
+            .iter()
+            .map(|weight| f32::from(*weight) * size * 0.6 + TABLE_PAD.1 * 2.0)
+            .sum();
+        let edge = theme.line;
+        container(rows)
+            .max_width(wide)
+            .clip(true)
+            .style(move |_| container::Style {
+                border: crate::style::edge(edge, 4.0),
+                ..container::Style::default()
+            })
+            .into()
     }
 
     /// Single-line plain text with inline custom emoji pictures (animating
@@ -1292,6 +1507,9 @@ impl<'c> crate::ctx::Ctx<'c> {
             .into()
     }
 }
+
+/// The room inside a table's cell, above and below, and at either side.
+const TABLE_PAD: (f32, f32) = (4.0, 8.0);
 
 /// A quote's bar, and the room its text keeps from it.
 const QUOTE_BAR: f32 = 4.0;
@@ -1501,6 +1719,48 @@ let x;
             |_| false,
         );
         assert!(plain.parts[0].runs.iter().all(|run| run.tint.is_none()));
+        // With Messages' code colours off, nothing is.
+        crate::highlight::set_on(false);
+        let off = parse("```rust\nlet x = 1;\n```", &[], 0, "m", |_| false);
+        crate::highlight::set_on(true);
+        assert!(off.parts[0].runs.iter().all(|run| run.tint.is_none()));
+        assert_eq!(off.parts[0].plain(), "let x = 1;");
+    }
+
+    #[test]
+    fn a_table_shows_its_cells_in_their_columns_with_markdown_tables_on() {
+        let typed = "Scores:\n| Name | **Points** | Note |\n|:-----|:-:|--:|\n| Ann | 3 | [site](https://example.com) |\n| Bob |\nafter";
+        let off = parse(typed, &[], 0, "m", |_| false);
+        assert!(off.parts.iter().all(|part| part.table.is_none()), "off");
+        set_tables(true);
+        let mut body = parse(typed, &[], 0, "m", |_| false);
+        set_tables(false);
+        let shapes: Vec<_> = body.parts.iter().map(|part| part.shape).collect();
+        assert_eq!(shapes, [Shape::Text, Shape::Table, Shape::Text]);
+        let part = &body.parts[1];
+        assert!(part.plain().starts_with("| Name |"), "copied as typed");
+        let table = part.table.as_deref().expect("a table");
+        use backcord_core::blocks::Align;
+        assert_eq!(table.aligns, [Align::Left, Align::Center, Align::Right]);
+        let cell = |row: usize, column: usize| -> String {
+            table.rows[row][column]
+                .iter()
+                .map(|run| run.text.as_str())
+                .collect()
+        };
+        assert_eq!(
+            (cell(0, 0), cell(0, 1), cell(1, 0), cell(1, 2)),
+            ("Name".into(), "Points".into(), "Ann".into(), "site".into())
+        );
+        assert!(table.rows[0][1][0].bold, "a cell's own styles");
+        assert!(table.rows[1][2][0].link.is_some(), "and links");
+        assert_eq!(table.rows[2].len(), 3, "a short row is filled out");
+        assert!(table.weights.iter().all(|weight| *weight >= 3));
+        // A search's marks reach the cells.
+        let words = backcord_core::search_words::Words::of("ann");
+        highlight(&mut body, &words);
+        let table = body.parts[1].table.as_deref().expect("a table");
+        assert!(table.rows[1][0].iter().any(|run| run.highlight));
     }
 
     #[test]

@@ -3,6 +3,8 @@
 //! and clients compare it with each channel's last message themselves.
 //! See <https://docs.discord.food/topics/read-state>.
 
+#[cfg(not(test))]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{collections::HashMap, sync::Arc};
 
 use serde_json::Value;
@@ -13,6 +15,48 @@ use crate::{
     notifications::{Level, Notifications},
     ready::{Access, Channel, PRIVATE, Thread},
 };
+
+/// Unread Count Badge: whether channels' marks count their unread
+/// messages. Off, nothing is counted.
+#[cfg(not(test))]
+static COUNTS: AtomicBool = AtomicBool::new(false);
+
+// Each test has its own, as tests run side by side.
+#[cfg(test)]
+thread_local! {
+    static COUNTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Turns Unread Count Badge's counting on or off.
+pub fn set_counts(on: bool) {
+    #[cfg(not(test))]
+    COUNTS.store(on, Ordering::Relaxed);
+    #[cfg(test)]
+    COUNTS.set(on);
+}
+
+/// Whether Unread Count Badge counts.
+#[cfg(not(test))]
+pub fn counts() -> bool {
+    COUNTS.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub fn counts() -> bool {
+    COUNTS.get()
+}
+
+/// How many written messages came in a channel after the last one read,
+/// as the gateway brought them while counting was on. Discord doesn't say
+/// how many a channel's unread messages are, only up to where it was read,
+/// so a channel already unread before the first counted has `more`.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct Count {
+    pub messages: u32,
+    pub more: bool,
+}
 
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct Read {
@@ -38,6 +82,19 @@ pub struct Unreads {
     settings: HashMap<String, Arc<Notifications>>,
     /// Each server's default notification level, for accounts that kept it.
     default_levels: HashMap<String, Level>,
+    /// Channels read but for messages from people silenced
+    /// ([`crate::notify_rules`]), by id: the message read up to when the
+    /// first came, and the newest of them. Such a channel stays read while
+    /// it's still read up to there and has nothing newer.
+    quiet: HashMap<String, (u64, u64)>,
+    /// Mentions Anti Ping let through, by channel, since it was last read:
+    /// those that show while it hides the server's others
+    /// ([`crate::notify_rules`]).
+    #[serde(skip)]
+    pinged: HashMap<String, u64>,
+    /// Unread Count Badge's counts, by channel, while it's on; never kept.
+    #[serde(skip)]
+    counts: HashMap<String, Count>,
 }
 
 /// Discord sends some lists as `{"entries": [...]}` with versioning capabilities.
@@ -213,6 +270,9 @@ impl Unreads {
         let reads = &self.reads;
         self.last_messages
             .retain(|channel, _| known(channel) || reads.contains_key(channel));
+        let last_messages = &self.last_messages;
+        self.quiet
+            .retain(|channel, _| last_messages.contains_key(channel));
     }
 
     fn newer(&mut self, channel: &str, message: u64) {
@@ -245,9 +305,21 @@ impl Unreads {
                 };
                 let guild = data["guild_id"].as_str().unwrap_or(PRIVATE);
                 let before = self.state(guild, channel);
+                let author = data["author"]["id"].as_str().unwrap_or_default();
+                let read_to = self.read_state(guild, channel).last;
                 self.newer(channel, id);
-                if data["author"]["id"] == me {
+                if author != me && crate::notify_rules::silenced(author) {
+                    // Someone silenced: neither unread nor a mention.
+                    if !before.0 {
+                        self.quiet.insert(channel.to_owned(), (read_to, id));
+                    }
+                    return before != self.state(guild, channel);
+                }
+                self.quiet.remove(channel);
+                let mut counted = false;
+                if author == me {
                     // Sending reads the channel.
+                    self.pinged.remove(channel);
                     self.reads.insert(
                         channel.to_owned(),
                         Read {
@@ -255,11 +327,29 @@ impl Unreads {
                             mentions: 0,
                         },
                     );
-                } else if guild == PRIVATE || self.mentions_me(guild, data, me, roles.get(guild)) {
-                    // Every message in a DM counts as a mention, as in Discord.
-                    self.read(guild, channel).mentions += 1;
+                    self.counts.remove(channel);
+                } else {
+                    if guild == PRIVATE || self.mentions_me(guild, data, me, roles.get(guild)) {
+                        // Every message in a DM counts as a mention, as in Discord.
+                        self.read(guild, channel).mentions += 1;
+                        let rules = crate::notify_rules::current();
+                        if guild != PRIVATE
+                            && rules.hides_pings(guild)
+                            && !rules.quiets_ping(Some(guild), author)
+                        {
+                            *self.pinged.entry(channel.to_owned()).or_default() += 1;
+                        }
+                    }
+                    if counts() && crate::message::written(data["type"].as_u64().unwrap_or(0)) {
+                        let count = self.counts.entry(channel.to_owned()).or_insert(Count {
+                            messages: 0,
+                            more: before.0,
+                        });
+                        count.messages = count.messages.saturating_add(1);
+                        counted = true;
+                    }
                 }
-                before != self.state(guild, channel)
+                counted || before != self.state(guild, channel)
             }
             Event::MessageAck => {
                 let (Some(channel), Some(id)) =
@@ -267,6 +357,8 @@ impl Unreads {
                 else {
                     return false;
                 };
+                self.quiet.remove(channel);
+                self.pinged.remove(channel);
                 self.reads.insert(
                     channel.to_owned(),
                     Read {
@@ -274,6 +366,7 @@ impl Unreads {
                         mentions: data["mention_count"].as_u64().unwrap_or_default(),
                     },
                 );
+                self.counts.remove(channel);
                 true
             }
             Event::ChannelCreate | Event::ChannelUpdate => {
@@ -340,15 +433,15 @@ impl Unreads {
     /// pins and the like. A thread's message follows `thread`'s own settings, else
     /// those of `place`, its channel, and only mentions notify from one this account
     /// isn't in; any other message's `place` is its channel. `category` is the
-    /// channel's.
+    /// channel's. Without `pings` (Anti Ping), a mention in a server
+    /// notifies only where every message does.
     pub fn notifies(
         &self,
         message: &Value,
         me: &str,
         roles: &HashMap<String, Vec<String>>,
-        place: &str,
-        category: Option<&str>,
-        thread: Option<&Thread>,
+        (place, category, thread): (&str, Option<&str>, Option<&Thread>),
+        pings: bool,
     ) -> bool {
         let kind = message["type"].as_u64().unwrap_or_default();
         if message["author"]["id"] == me || !crate::message::written(kind) {
@@ -365,7 +458,7 @@ impl Unreads {
                 .is_some_and(|settings| settings.channel_muted(channel, now));
         };
         if thread.is_some_and(|thread| !thread.joined) {
-            return self.mentions_me(guild, message, me, roles.get(guild));
+            return pings && self.mentions_me(guild, message, me, roles.get(guild));
         }
         let settings = self.settings.get(guild);
         let default = self.default_levels.get(guild).copied().unwrap_or_default();
@@ -383,7 +476,7 @@ impl Unreads {
         match level {
             Level::Nothing => false,
             Level::All if !muted => true,
-            _ => self.mentions_me(guild, message, me, roles.get(guild)),
+            _ => pings && self.mentions_me(guild, message, me, roles.get(guild)),
         }
     }
 
@@ -419,10 +512,15 @@ impl Unreads {
     }
 
     /// Whether a channel has unread messages, and how many mention this account.
+    /// Messages from people silenced alone leave it read.
     fn state(&self, guild: &str, channel: &str) -> (bool, u64) {
-        let last = self.last_messages.get(channel).copied().unwrap_or_default();
+        let last = self.last_message(channel);
         let read = self.read_state(guild, channel);
-        (last > read.last, read.mentions)
+        let quiet = self
+            .quiet
+            .get(channel)
+            .is_some_and(|&(from, newest)| read.last >= from && last <= newest);
+        (last > read.last && !quiet, read.mentions)
     }
 
     fn read_state(&self, guild: &str, channel: &str) -> Read {
@@ -456,22 +554,39 @@ impl Unreads {
 
     /// Marks a channel read up to its newest message. Returns that message's
     /// id when this changed anything, for acknowledging it on Discord.
+    /// Messages from people silenced are read with the rest, as Discord's
+    /// client reads them.
     pub fn mark_read(&mut self, guild: &str, channel: &str) -> Option<String> {
-        let (unread, mentions) = self.state(guild, channel);
-        if !unread && mentions == 0 {
+        let last = self.last_messages.get(channel).copied()?;
+        let read = self.read_state(guild, channel);
+        self.quiet.remove(channel);
+        self.pinged.remove(channel);
+        if last <= read.last && read.mentions == 0 {
             return None;
         }
-        let last = self.last_messages.get(channel).copied()?;
         self.reads
             .insert(channel.to_owned(), Read { last, mentions: 0 });
+        self.counts.remove(channel);
         Some(last.to_string())
+    }
+
+    /// A channel's unread messages as Unread Count Badge counted them;
+    /// none while it's off.
+    pub fn count(&self, channel: &str) -> Count {
+        if !counts() {
+            return Count::default();
+        }
+        self.counts.get(channel).copied().unwrap_or_default()
     }
 
     /// Marks a channel unread after `last`, with `mentions` of the messages
     /// after it calling on this account, as Mark Unread does.
     pub fn mark_unread(&mut self, channel: &str, last: u64, mentions: u64) {
+        self.quiet.remove(channel);
+        self.pinged.remove(channel);
         self.reads
             .insert(channel.to_owned(), Read { last, mentions });
+        self.counts.remove(channel);
     }
 
     /// Whether the notification settings keep @everyone and @here, and role
@@ -490,7 +605,8 @@ impl Unreads {
     }
 
     /// A server's text channel's muted, unread and mention state, for an
-    /// account with `access` to it, as a snapshot marks it.
+    /// account with `access` to it, as a snapshot marks it. While Anti Ping
+    /// hides the server's mentions, only those it let through count.
     pub fn channel(&self, guild: &str, channel: &Channel, access: Access) -> (bool, bool, u64) {
         let settings = self.settings.get(guild);
         let now = now();
@@ -503,7 +619,15 @@ impl Unreads {
                 .thread
                 .as_ref()
                 .is_some_and(|thread| thread.mute.active(now));
-        let (unread, mentions) = self.state(guild, &channel.id);
+        let (unread, mut mentions) = self.state(guild, &channel.id);
+        if mentions > 0 && crate::notify_rules::current().hides_pings(guild) {
+            mentions = self
+                .pinged
+                .get(&channel.id)
+                .copied()
+                .unwrap_or_default()
+                .min(mentions);
+        }
         let readable = access != Access::Hidden;
         (
             muted,
@@ -566,7 +690,7 @@ mod tests {
         };
         let notifies = |message: &Value, category: Option<&str>| {
             let place = message["channel_id"].as_str().unwrap();
-            unreads.notifies(message, "1", &roles, place, category, None)
+            unreads.notifies(message, "1", &roles, (place, category, None), true)
         };
         let ping = json!({"mentions": [{"id": "1"}]});
         // The server's default: every message.
@@ -602,6 +726,79 @@ mod tests {
             let quiet = json!({"type": kind, "author": {"id": "3", "bot": true}});
             assert!(!notifies(&message(Some("20"), "21", quiet), None));
         }
+    }
+
+    #[test]
+    fn counts_unread_messages_while_on() {
+        let ready = json!({
+            "guilds": [{"id": "10", "properties": {"name": "Test"}, "channels": [
+                {"id": "11", "type": 0, "last_message_id": "500"},
+                {"id": "12", "type": 0, "last_message_id": "500"},
+            ]}],
+            "read_state": {"entries": [
+                {"id": "11", "last_message_id": "500", "mention_count": 0},
+                {"id": "12", "last_message_id": "400", "mention_count": 0},
+            ], "partial": false, "version": 1},
+        });
+        let mut unreads = Unreads::from_ready(&ready);
+        let roles = HashMap::new();
+        let message = |id: &str, channel: &str, author: &str| {
+            json!({"id": id, "channel_id": channel, "guild_id": "10", "type": 0,
+                   "author": {"id": author}})
+        };
+        let send = |unreads: &mut Unreads, id: &str, channel: &str, author: &str| {
+            unreads.apply(
+                &Event::MessageCreate,
+                &message(id, channel, author),
+                "1",
+                &roles,
+            )
+        };
+        // Off, nothing is counted.
+        send(&mut unreads, "600", "11", "2");
+        assert_eq!(unreads.count("11"), Count::default());
+        // On, each message from someone else counts; one read before is
+        // exact, one unread already counts at least so many.
+        set_counts(true);
+        assert!(send(&mut unreads, "601", "11", "2"));
+        assert!(
+            send(&mut unreads, "602", "11", "2"),
+            "an unread channel counts on"
+        );
+        assert!(send(&mut unreads, "603", "12", "2"));
+        assert_eq!(
+            unreads.count("11"),
+            Count {
+                messages: 2,
+                more: true
+            }
+        );
+        assert_eq!(
+            unreads.count("12"),
+            Count {
+                messages: 1,
+                more: true
+            }
+        );
+        unreads.mark_read("10", "11");
+        assert_eq!(unreads.count("11"), Count::default());
+        send(&mut unreads, "604", "11", "2");
+        assert_eq!(
+            unreads.count("11"),
+            Count {
+                messages: 1,
+                more: false
+            }
+        );
+        // Sending, or reading elsewhere, reads it.
+        send(&mut unreads, "605", "11", "1");
+        assert_eq!(unreads.count("11"), Count::default());
+        let ack = json!({"channel_id": "12", "message_id": "603"});
+        unreads.apply(&Event::MessageAck, &ack, "1", &roles);
+        assert_eq!(unreads.count("12"), Count::default());
+        set_counts(false);
+        send(&mut unreads, "606", "12", "2");
+        assert_eq!(unreads.count("12"), Count::default());
     }
 
     #[test]

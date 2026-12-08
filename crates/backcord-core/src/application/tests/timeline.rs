@@ -669,6 +669,7 @@ fn notifications_say_whether_they_mention_this_account() {
         avatar: None,
         mention: true,
         english_body: false,
+        told: Default::default(),
     }));
     assert!(matches!(effects.as_slice(), [Effect::Notify(alert)] if alert.mention && !alert.call));
 }

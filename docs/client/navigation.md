@@ -64,6 +64,20 @@ default colour), Cancel and Save, greyed until something changed. Enter in
 either field saves; Escape or a click outside closes it. It also offers
 Discord's Close All Folders, which closes every folder of the rail.
 
+Two plugins place servers on the rail apart from Discord's order, kept
+only in `layout.json` (`rail::Local`). Hide Servers (`hide_servers`,
+`hidden_servers`) adds Hide Server to a server's menu: the server leaves
+the rail and the quick switcher, its channels too, until its dialog in
+Extra Features (which lists them, each with Show) or the server's menu
+(Show Server) shows it again; with `hidden_servers_folder` the hidden
+servers show in a grey folder of their own, Hidden servers, at the rail's
+end, quiet while closed and with no menu. Server Pinner (`server_pinner`,
+`pinned_servers`) adds Pin to Top and Unpin from Top: pinned servers
+come right after the Favorites, in the order pinned, out of their
+folders (a folder left with none of its servers goes). What these place
+(`Local::placed`) neither drags nor takes a drop, so Discord's order
+never moves for them.
+
 The sidebar's right edge and the member list's left are each a kit
 `Splitter` laid over the panel's edge (`app/view.rs`, `members.rs`): a drag
 sets `sidebar_width` or `members_width` in the layout, within the panel's
@@ -266,7 +280,9 @@ open on the section they last showed (`Window::settings_section`), My
 Account at first. While
 BACKCORD is offline (not in the preview), Reconnect stands before Settings
 and connects again at once (`Action::RetrySync`), greyed while a sync
-runs. The call's
+runs. With Game Activity Toggle on and Discord linked, a gamepad after the
+pairs shares the game played or stops, struck through and red while it
+doesn't ([settings](settings.md)). The call's
 dock is described with [calls](calls.md).
 
 In a voice channel someone is in, each person's row shows them speaking
@@ -274,7 +290,12 @@ In a voice channel someone is in, each person's row shows them speaking
 where a server's moderator did, which wins when both did, each mark named
 in its tooltip: Muted, Server Muted, Deafened, Server Deafened, as
 Phoenix's; `sidebar::voice::person_marks`), and LIVE while they stream, which
-watches the stream on a click, joining the call first. A click on the
+watches the stream on a click, joining the call first. With Call Timer
+on (Plugins, on unless turned off), each row shows how long they've been
+in the channel, as `12:05` or `1:02:03`, each second: counted from when
+BACKCORD first saw them there (`call::dock::Seen`, taken in only as the
+room lists change; someone there already as BACKCORD starts counts from
+then), and forgotten as they leave. A click on the
 row opens their card at the pointer, and a right click their voice menu.
 With Themes' Speaking lights in profile colours on, the speaking ring and
 its glow take the person's profile colours, lit as neon, instead of green
@@ -346,6 +367,11 @@ underlined. Under a dialog that takes the keys none fires.
   Ctrl+Shift+T opens New message for a group; Ctrl+Shift+N, Add a server.
 - Shift+Tab in the composer steps into the messages (see
   [the timeline](timeline.md)).
+- While their plug-ins are on: Ctrl+Shift+Delete deletes this account's
+  newest message in the open channel (Quick Delete), and Alt+T turns the
+  times written in the draft into timestamps (Send Timestamps); see
+  [writing](writing.md#extra-features-for-writing). Keyboard Combos lists
+  them only then.
 - Ctrl+/ (Ctrl+Shift+/ where / takes Shift, as on an Italian keyboard)
   opens Keyboard Combos, Discord's list of the shortcuts (its title and
   line under it, then each shortcut BACKCORD has with its keys on caps, in
@@ -361,4 +387,31 @@ someone else types in it, from the same `AppState::typing` the typing line
 above the composer reads: the core keeps every conversation's typers, each
 for 10 seconds unless they type again, and no longer forgets the others on
 switching channels. Typing comes for DMs and for the servers opened this
-session. Silent Typing's Hide others typing hides the dots too.
+session. Silent Typing's Hide others typing hides the dots too. Under the
+pointer the dots say who types (`typing::row_typing`).
+
+## Counts, peeks and voice in the lists
+
+- A voice channel's row counts who is in it of how many it takes
+  ("2/5", "1/∞" without a limit), red once full.
+- Unread Count Badge (`unread_count_badge`, off by default) shows a
+  channel's unread messages in a grey pill before its mentions: "3", "3+"
+  when the channel was already unread before the first one counted, at
+  most "50+" (`sidebar::count_label`). Discord doesn't send how many are
+  unread, so the Discord side counts the written messages from others the
+  gateway brings while it's on (`unread::Count`, in the channel's marks
+  and `ChatRoom::unread_count`); reading, sending or an ack elsewhere
+  clears it. Muted channels show no count; a muted server's channels only
+  with `unread_count_muted`.
+- Message Peek (`message_peek`, off by default) shows a DM's latest
+  message under its name, "You: …" for this account's, and its time
+  (today's clock, else the day) at the row's end; the voice channel the
+  person is in shrinks to its speaker. It comes from `ChatRoom::preview`,
+  which the Discord side keeps for every DM while it's on
+  (`backcord_discord::peek`): each message the gateway brings, and for the
+  latest 15 DMs with none known, one message each asked for once.
+- User Voice Show (`user_voice_show`, off by default) puts the speaker
+  of `Ctx::voice_spot` by the name of each member in a voice channel this
+  account sees: its tooltip names the channel and server, a click goes
+  there. The DM list, the friends list and profiles show it already.
+  `Roster::voices` is made with the lists, not on each view.

@@ -45,6 +45,8 @@ pub(super) struct Shared {
     pub(super) presence: Value,
     /// The game this account plays, as Rich Presence or detection says.
     pub(super) activity: watch::Receiver<Option<Arc<Value>>>,
+    /// Whether a game plays, Custom Activity or not.
+    pub(super) game_running: watch::Receiver<bool>,
     /// Whether the account shares it, which runs or stops what finds it.
     pub(super) show_game: watch::Sender<bool>,
     /// The song this account plays, from what follows its linked Spotify,
@@ -455,6 +457,10 @@ impl Session<'_> {
                 }
                 () = activity_changed(&mut self.shared.activity) => self.show_presence().await,
                 () = activity_changed(&mut self.shared.music) => self.show_presence().await,
+                () = flag_changed(&mut self.shared.game_running) => {
+                    self.show_game_running();
+                    Ok(())
+                }
                 () = self.away_changes.as_mut(), if self.away_change.is_some() => {
                     self.show_presence().await
                 }
@@ -905,11 +911,17 @@ impl Session<'_> {
             self.publisher.changed();
         }
         if *event == Event::MessageCreate
-            && self.tracker.notifies(data)
             && let Some(message) = message
         {
-            let guild = data["guild_id"].as_str().map(str::to_owned);
-            let _ = self.shared.live.send(Live::Notify { guild, message });
+            let verdict = self.tracker.verdict(data);
+            if verdict.notify || verdict.keyword {
+                let guild = data["guild_id"].as_str().map(str::to_owned);
+                let _ = self.shared.live.send(Live::Notify {
+                    guild,
+                    message,
+                    verdict,
+                });
+            }
         }
         if *event == Event::MessageReactionAdd
             && self.tracker.notifies_reaction(data)
@@ -1022,6 +1034,7 @@ impl Session<'_> {
     /// Asks Discord for the latest message of each message request that
     /// shows none, 25 at a time, as its requests list does.
     fn ask_previews(&mut self) {
+        self.ask_peeks();
         let wanted = self.tracker.previews_wanted();
         if wanted.is_empty() {
             return;
@@ -1035,6 +1048,36 @@ impl Session<'_> {
                     }
                     Err(error) => {
                         tracing::warn!(%error, "could not load message requests' messages");
+                    }
+                }
+            }
+        });
+    }
+
+    /// Message Peek: asks for the latest message of each of the latest DMs
+    /// that shows none, one at a time, in the shape of the requests'
+    /// supplemental data.
+    fn ask_peeks(&mut self) {
+        let wanted = self.tracker.peeks_wanted();
+        if wanted.is_empty() {
+            return;
+        }
+        let (api, found) = (self.shared.api.clone(), self.previews.0.clone());
+        tokio::spawn(async move {
+            for channel in wanted {
+                match api.messages_before(&channel, None, 1).await {
+                    Ok(messages) => {
+                        let latest: Vec<Value> = messages
+                            .into_iter()
+                            .take(1)
+                            .map(|message| serde_json::json!({ "message_preview": message }))
+                            .collect();
+                        if !latest.is_empty() {
+                            let _ = found.send(Value::Array(latest));
+                        }
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "could not load a DM's latest message");
                     }
                 }
             }
@@ -1085,6 +1128,16 @@ impl Session<'_> {
         let playing = activity.and_then(crate::own_activity::Playing::of);
         if self.tracker.playing.as_deref() != playing.as_ref() {
             self.tracker.playing = playing.map(Arc::new);
+            self.publisher.changed();
+        }
+        self.show_game_running();
+    }
+
+    /// Publishes whether a game plays, when that changed.
+    fn show_game_running(&mut self) {
+        let running = *self.shared.game_running.borrow_and_update();
+        if self.tracker.game_running != running {
+            self.tracker.game_running = running;
             self.publisher.changed();
         }
     }
@@ -1141,6 +1194,13 @@ impl Session<'_> {
 /// A stopped activity bridge must not spin the session loop.
 async fn activity_changed(activity: &mut watch::Receiver<Option<Arc<Value>>>) {
     if activity.changed().await.is_ok() {
+        return;
+    }
+    std::future::pending::<()>().await;
+}
+
+async fn flag_changed(flag: &mut watch::Receiver<bool>) {
+    if flag.changed().await.is_ok() {
         return;
     }
     std::future::pending::<()>().await;
@@ -1273,6 +1333,7 @@ mod tests {
             lists: MemberLists::new(vec![], live, names, Presence::Online),
             presence,
             activity,
+            game_running: watch::channel(false).1,
             show_game,
             music: music_seen,
             spotify,

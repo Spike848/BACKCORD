@@ -1008,9 +1008,19 @@ impl App {
             }
         };
         let focused = self.shell.focused;
-        let reading = focused && self.client.state().selected.as_ref() == Some(&alert.room);
+        // A spot that opened up tells even in front of its channel.
+        let reading = focused
+            && alert.notice != Some(OwnNotice::Spot)
+            && self.client.state().selected.as_ref() == Some(&alert.room);
         // Focus Mode holds back what Do Not Disturb does, but a call rings.
-        let quiet = self.layout.prefs.focus_mode && !alert.call;
+        // Quiet Hours hold back a message's sound, and with Hide
+        // notifications too, the notification.
+        let (hushed, hidden) = if alert.call {
+            (false, false)
+        } else {
+            crate::settings::quiet_now(&self.layout.prefs)
+        };
+        let quiet = (self.layout.prefs.focus_mode && !alert.call) || hidden;
         // Questify's: the sound chosen for it, and a notification if chosen.
         let quest = crate::questify::told(alert.notice);
         if let Some(kind) = quest {
@@ -1021,7 +1031,7 @@ impl App {
                 return Task::none();
             }
         }
-        if !alert.call && !reading && !quiet && quest.is_none() {
+        if !alert.call && !reading && !quiet && !hushed && quest.is_none() {
             crate::call::play(
                 self,
                 if alert.mention {
