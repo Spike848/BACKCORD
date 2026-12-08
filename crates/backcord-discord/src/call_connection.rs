@@ -293,21 +293,26 @@ fn catches_up(read: usize, taken: Duration) -> bool {
     read < CATCH_UP && taken < CATCH_UP_TIME
 }
 
-/// Takes the next 20 ms of the microphone into `pcm`, in both channels,
-/// and says whether a whole frame waited; if not, it takes nothing.
 /// Fills `pcm` with the frame to send: the microphone's frame while its
 /// voice gate is open (`microphone`), SoundPad's sound with it or alone,
-/// and Parla con Loquendo's speech over both, which goes with the gate
-/// closed too. Says whether there was anything to send.
-fn fill_frame(pcm: &mut [f32], microphone: Option<&mut VecDeque<f32>>) -> bool {
-    let Some(buffer) = microphone else {
-        return crate::soundpad::mix_spoken(pcm, false);
-    };
-    let heard = take_frame(buffer, pcm);
-    let sound = crate::soundpad::mix(pcm, heard);
-    crate::soundpad::mix_spoken(pcm, heard || sound) || sound || heard
+/// silence with neither; and `speech` with Parla con Loquendo's, which
+/// goes with the gate closed too and is added once the microphone's own
+/// effects are done (`soundpad::add_spoken`). Says whether there was
+/// anything to send.
+fn fill_frame(pcm: &mut [f32], speech: &mut [f32], microphone: Option<&mut VecDeque<f32>>) -> bool {
+    let spoke = crate::soundpad::take_spoken(speech);
+    let sent = microphone.is_some_and(|buffer| {
+        let heard = take_frame(buffer, pcm);
+        crate::soundpad::mix(pcm, heard) || heard
+    });
+    if !sent {
+        pcm.fill(0.0);
+    }
+    sent || spoke
 }
 
+/// Takes the next 20 ms of the microphone into `pcm`, in both channels,
+/// and says whether a whole frame waited; if not, it takes nothing.
 fn take_frame(buffer: &mut VecDeque<f32>, pcm: &mut [f32]) -> bool {
     if buffer.len() < FRAME {
         return false;
@@ -351,6 +356,8 @@ struct Media {
     bitrate: i32,
     /// One frame of the microphone, in both channels, and its Opus packet.
     pcm: Vec<f32>,
+    /// One frame of Parla con Loquendo's speech, added after the widener.
+    speech: Vec<f32>,
     packet: Vec<u8>,
     sequence: u16,
     /// Goes on 20 ms every tick, sending or not, as a microphone's clock
@@ -522,6 +529,7 @@ impl Media {
             studio: false,
             bitrate: BITRATE,
             pcm: vec![0.0; FRAME * 2],
+            speech: vec![0.0; FRAME * 2],
             packet: vec![0; 1500],
             sequence: rand::random(),
             timestamp: rand::random(),
@@ -819,11 +827,15 @@ impl Media {
                     let mut buffer = lock(&sending.buffer);
                     let dropped = sending.dropped.swap(0, Ordering::Relaxed);
                     self.diagnostics.microphone(buffer.len(), dropped);
-                    Some(fill_frame(&mut self.pcm, Some(&mut buffer)))
+                    Some(fill_frame(
+                        &mut self.pcm,
+                        &mut self.speech,
+                        Some(&mut buffer),
+                    ))
                 }
                 // Parla con Loquendo's speech goes out with the voice gate
                 // closed too, as if pushing to talk, and lights the ring.
-                Some(_) => fill_frame(&mut self.pcm, None).then_some(true),
+                Some(_) => fill_frame(&mut self.pcm, &mut self.speech, None).then_some(true),
                 None => None,
             }
         };
@@ -887,6 +899,9 @@ impl Media {
                 self.encoder.force_stereo(stereo);
             }
             self.spatial.process(&mut self.pcm);
+            // The speech is clean: the widener, the bit crusher and the
+            // lower rate are the microphone's, so it goes in after them.
+            crate::soundpad::add_spoken(&mut self.pcm, &self.speech);
             let length = self.encoder.encode_float(&self.pcm, &mut self.packet)?;
             let opus = &self.packet[..length];
             // The packet's first byte says whether it's stereo.
@@ -2119,19 +2134,25 @@ mod tests {
         crate::soundpad::stop_speaking();
         // The gate closed and nothing said: nothing goes.
         let mut pcm = vec![0.0f32; FRAME * 2];
-        assert!(!fill_frame(&mut pcm, None));
-        // Said with the gate closed, it goes alone.
+        let mut speech = vec![0.0f32; FRAME * 2];
+        assert!(!fill_frame(&mut pcm, &mut speech, None));
+        // Said with the gate closed, it goes alone, over silence.
         crate::soundpad::speak(&[16384; 4], 1.0);
-        assert!(fill_frame(&mut pcm, None));
-        assert_eq!(pcm[..6], [0.5, 0.5, 0.5, 0.5, 0.0, 0.0]);
-        // With the gate open, over the microphone's frame.
+        pcm.fill(0.3);
+        assert!(fill_frame(&mut pcm, &mut speech, None));
+        assert!(pcm.iter().all(|sample| *sample == 0.0));
+        assert_eq!(speech[..6], [0.5, 0.5, 0.5, 0.5, 0.0, 0.0]);
+        // With the gate open, beside the microphone's frame, and added
+        // over it once the widener's done.
         crate::soundpad::speak(&[16384; 2], 1.0);
         let mut microphone: VecDeque<f32> = std::iter::repeat_n(0.25, FRAME).collect();
-        assert!(fill_frame(&mut pcm, Some(&mut microphone)));
+        assert!(fill_frame(&mut pcm, &mut speech, Some(&mut microphone)));
+        assert_eq!(pcm[..4], [0.25; 4]);
+        crate::soundpad::add_spoken(&mut pcm, &speech);
         assert_eq!(pcm[..4], [0.75, 0.75, 0.25, 0.25]);
         assert!(microphone.is_empty() && !crate::soundpad::speaking());
         // A microphone short of a frame with nothing said sends nothing.
         let mut short: VecDeque<f32> = std::iter::repeat_n(0.25, FRAME / 2).collect();
-        assert!(!fill_frame(&mut pcm, Some(&mut short)));
+        assert!(!fill_frame(&mut pcm, &mut speech, Some(&mut short)));
     }
 }

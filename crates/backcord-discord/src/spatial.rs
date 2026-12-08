@@ -80,6 +80,21 @@ pub fn sample_rate() -> u32 {
     SAMPLE_RATE.load(Ordering::Relaxed)
 }
 
+/// Where [`soft_limit`] starts to bend.
+const KNEE: f32 = 0.8;
+
+/// `sample` as it is up to [`KNEE`], and above it bent smoothly towards 1,
+/// never reaching it: loud sums and peaks round off instead of clipping,
+/// which a hard clamp does with a crackle.
+pub fn soft_limit(sample: f32) -> f32 {
+    let size = sample.abs();
+    if size <= KNEE {
+        return sample;
+    }
+    let over = (size - KNEE) / (1.0 - KNEE);
+    (KNEE + (1.0 - KNEE) * over.tanh()).copysign(sample)
+}
+
 /// Rounds each sample to `bits`: 1 keeps only its sign, at half the
 /// loudest, a hush staying silent.
 fn crush(pcm: &mut [f32], bits: u32) {
@@ -316,8 +331,8 @@ impl Spatial {
             } else {
                 (frame[0], frame[1])
             };
-            frame[0] = (left * left_gain).clamp(-1.0, 1.0);
-            frame[1] = (right * right_gain).clamp(-1.0, 1.0);
+            frame[0] = soft_limit(left * left_gain);
+            frame[1] = soft_limit(right * right_gain);
         }
     }
 }

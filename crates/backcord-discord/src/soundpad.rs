@@ -6,7 +6,9 @@
 //!
 //! Parla con Loquendo's speech waits apart (`speak`): one sentence after
 //! another rather than in place of the last, and the call takes it even
-//! while the voice gate is closed (`mix_spoken`), as if pushing to talk.
+//! while the voice gate is closed (`take_spoken`), as if pushing to talk,
+//! adding it after the microphone's own effects (`add_spoken`): it's
+//! clean already, and widening a synthetic voice only makes it phasey.
 
 use std::{collections::VecDeque, sync::Mutex};
 
@@ -90,9 +92,22 @@ pub fn mix(pcm: &mut [f32], mixed: bool) -> bool {
     mix_from(&mut queue(), pcm, mixed)
 }
 
-/// As [`mix`], with the speech.
-pub fn mix_spoken(pcm: &mut [f32], mixed: bool) -> bool {
-    mix_from(&mut spoken(), pcm, mixed)
+/// Puts the next frame of the speech in `speech` (interleaved stereo),
+/// silence past its end or with none; says whether there was any. Frames
+/// follow one another with nothing dropped or doubled between them.
+pub fn take_spoken(speech: &mut [f32]) -> bool {
+    let spoke = mix_from(&mut spoken(), speech, false);
+    if !spoke {
+        speech.fill(0.0);
+    }
+    spoke
+}
+
+/// Adds a frame of `speech` over the call's frame in `pcm`, limited softly.
+pub fn add_spoken(pcm: &mut [f32], speech: &[f32]) {
+    for (out, spoken) in pcm.iter_mut().zip(speech) {
+        *out = crate::spatial::soft_limit(*out + spoken);
+    }
 }
 
 fn mix_from(queue: &mut VecDeque<f32>, pcm: &mut [f32], mixed: bool) -> bool {
@@ -107,7 +122,7 @@ fn mix_from(queue: &mut VecDeque<f32>, pcm: &mut [f32], mixed: bool) -> bool {
             0.0
         };
         *out = if mixed {
-            (*out + sound).clamp(-1.0, 1.0)
+            crate::spatial::soft_limit(*out + sound)
         } else {
             sound
         };
@@ -140,11 +155,48 @@ mod tests {
         speak(&[-16384; 2], 0.5);
         assert!(speaking());
         let mut pcm = [0.0; 4];
-        assert!(mix_spoken(&mut pcm, false));
+        assert!(take_spoken(&mut pcm));
         assert_eq!(pcm, [0.5, 0.5, -0.25, -0.25]);
         assert!(!speaking());
         speak(&[16384; 8], 1.0);
         stop_speaking();
-        assert!(!mix_spoken(&mut pcm, true));
+        assert!(!take_spoken(&mut pcm));
+        assert_eq!(pcm, [0.0; 4]);
+    }
+
+    #[test]
+    fn speech_goes_out_in_whole_frames_with_no_gaps() {
+        let _testing = testing();
+        stop_speaking();
+        // Five frames and a bit of a ramp: what comes out, frame after
+        // frame, is the ramp itself and then silence.
+        let said: Vec<i16> = (0..960 * 2 * 5 + 300)
+            .map(|at| (at % 30_000) as i16)
+            .collect();
+        speak(&said, 1.0);
+        let mut heard = Vec::new();
+        let mut frame = vec![0.0; 960 * 2];
+        while take_spoken(&mut frame) {
+            heard.extend_from_slice(&frame);
+        }
+        assert_eq!(heard.len(), 960 * 2 * 6);
+        for (heard, said) in heard.iter().zip(&said) {
+            assert_eq!(*heard, f32::from(*said) / 32768.0);
+        }
+        assert!(heard[said.len()..].iter().all(|sample| *sample == 0.0));
+    }
+
+    #[test]
+    fn loud_sums_are_limited_softly() {
+        let _testing = testing();
+        stop_speaking();
+        // Quiet ones add as they are; loud ones bend under 1, never cut.
+        let mut pcm = [0.25, -0.25, 0.9, -0.9];
+        add_spoken(&mut pcm, &[0.25, -0.25, 0.9, -0.9]);
+        assert_eq!(pcm[..2], [0.5, -0.5]);
+        assert!(pcm[2] < 1.0 && pcm[2] > 0.95 && pcm[3] == -pcm[2]);
+        let mut louder = [0.9];
+        add_spoken(&mut louder, &[0.5]);
+        assert!(louder[0] < pcm[2], "1.4 bends under 1.8");
     }
 }

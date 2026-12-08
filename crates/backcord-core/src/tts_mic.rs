@@ -221,7 +221,7 @@ fn play_here(samples: &[i16], speaker: Option<&str>, stopped: &dyn Fn() -> bool)
             return Ok(());
         }
         for (sample, value) in chunk.iter_mut().zip(part) {
-            *sample = (f32::from(*value) * MONITOR) as i16;
+            *sample = (f32::from(*value) * MONITOR).round() as i16;
         }
         output
             .write(&chunk[..part.len()])
@@ -234,9 +234,27 @@ fn play_here(samples: &[i16], speaker: Option<&str>, stopped: &dyn Fn() -> bool)
 /// `text` said by Roberto at its own speed, 48 kHz interleaved stereo:
 /// Windows' speech writes it to a file through the 32-bit PowerShell,
 /// which sees Loquendo's 32-bit voice, the text going in the environment,
-/// never in the script.
+/// never in the script. The voice is asked for its own format first, as
+/// Windows' own conversion to 48 kHz stereo is a rough one and [`wave`]
+/// does it better; only if that can't be read is Windows asked for 48 kHz.
 #[cfg(windows)]
 fn synthesize(text: &str) -> Result<Vec<i16>> {
+    match speak_to_file(text, false).and_then(|data| wave(&data)) {
+        Ok(samples) => Ok(samples),
+        Err(error) => {
+            tracing::debug!(
+                error = format!("{error:#}"),
+                "Loquendo's own format didn't do; asking for 48 kHz"
+            );
+            wave(&speak_to_file(text, true)?)
+        }
+    }
+}
+
+/// The WAV file Windows' speech makes of `text`, in the voice's own format
+/// or, `converted`, at 48 kHz 16-bit stereo.
+#[cfg(windows)]
+fn speak_to_file(text: &str, converted: bool) -> Result<Vec<u8>> {
     use std::os::windows::process::CommandExt;
     /// CREATE_NO_WINDOW: no console flashes up.
     const NO_WINDOW: u32 = 0x0800_0000;
@@ -246,24 +264,27 @@ fn synthesize(text: &str) -> Result<Vec<i16>> {
         .tempfile()
         .context("could not make the voice's file")?
         .into_temp_path();
+    let output = if converted {
+        "$format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000, \
+             [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, \
+             [System.Speech.AudioFormat.AudioChannel]::Stereo); \
+         $voice.SetOutputToWaveFile($env:BACKCORD_SAY_FILE, $format);"
+    } else {
+        "$voice.SetOutputToWaveFile($env:BACKCORD_SAY_FILE);"
+    };
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'; \
+         Add-Type -AssemblyName System.Speech; \
+         $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
+         $voice.SelectVoice('Roberto'); \
+         $voice.Rate = 0; \
+         $voice.Volume = 100; \
+         {output} \
+         $voice.Speak($env:BACKCORD_SAY); \
+         $voice.Dispose()"
+    );
     let made = std::process::Command::new(crate::narrator::powershell_32())
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "$ErrorActionPreference = 'Stop'; \
-             Add-Type -AssemblyName System.Speech; \
-             $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
-             $voice.SelectVoice('Roberto'); \
-             $voice.Rate = 0; \
-             $voice.Volume = 100; \
-             $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000, \
-                 [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, \
-                 [System.Speech.AudioFormat.AudioChannel]::Stereo); \
-             $voice.SetOutputToWaveFile($env:BACKCORD_SAY_FILE, $format); \
-             $voice.Speak($env:BACKCORD_SAY); \
-             $voice.Dispose()",
-        ])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .env("BACKCORD_SAY", text)
         .env("BACKCORD_SAY_FILE", &*file)
         .creation_flags(NO_WINDOW)
@@ -275,8 +296,7 @@ fn synthesize(text: &str) -> Result<Vec<i16>> {
             String::from_utf8_lossy(&made.stderr).trim()
         );
     }
-    let data = std::fs::read(&file).context("could not read the voice's file")?;
-    wave(&data)
+    std::fs::read(&file).context("could not read the voice's file")
 }
 
 #[cfg(not(windows))]
@@ -284,7 +304,17 @@ fn synthesize(_text: &str) -> Result<Vec<i16>> {
     bail!("Loquendo speaks on Windows only")
 }
 
-/// A WAV file's 16-bit PCM as 48 kHz interleaved stereo, up to two minutes.
+/// The loudest the speech goes into the call, about -3 dBFS: room for the
+/// microphone and SoundPad beside it, and for the widener's phase turns,
+/// which raise a voice's peaks, before anything has to be limited.
+const HEADROOM: f32 = 0.708;
+/// How long the speech fades in and out, so it never starts or ends on a
+/// click: 5 ms.
+const FADE: usize = RATE as usize / 200;
+
+/// A WAV file's 8- or 16-bit PCM as 48 kHz interleaved stereo, up to two
+/// minutes: resampled band-limited when the voice gave another rate, its
+/// DC taken off, faded in and out, and no louder than [`HEADROOM`].
 pub fn wave(data: &[u8]) -> Result<Vec<i16>> {
     if data.len() < 12 || &data[..4] != b"RIFF" || &data[8..12] != b"WAVE" {
         bail!("not a WAV file");
@@ -304,10 +334,14 @@ pub fn wave(data: &[u8]) -> Result<Vec<i16>> {
                 let rate = u32::from_le_bytes([body[4], body[5], body[6], body[7]]);
                 let bits = u16::from_le_bytes([body[14], body[15]]);
                 // PCM, or WAVE_FORMAT_EXTENSIBLE around it.
-                if !matches!(kind, 1 | 0xFFFE) || bits != 16 || channels == 0 || rate == 0 {
-                    bail!("the voice's file isn't 16-bit PCM");
+                if !matches!(kind, 1 | 0xFFFE)
+                    || !matches!(bits, 8 | 16)
+                    || channels == 0
+                    || rate == 0
+                {
+                    bail!("the voice's file isn't 8- or 16-bit PCM");
                 }
-                format = Some((channels as usize, rate));
+                format = Some((channels as usize, rate, bits as usize / 8));
             }
             b"data" => samples = Some(body),
             _ => {}
@@ -318,41 +352,154 @@ pub fn wave(data: &[u8]) -> Result<Vec<i16>> {
             .saturating_add(size)
             .saturating_add(size & 1);
     }
-    let ((channels, rate), body) = format.zip(samples).context("the WAV file has no sound")?;
-    let frames: Vec<[f32; 2]> = body
-        .chunks_exact(2 * channels)
-        .map(|frame| {
-            let sample = |channel: usize| {
-                f32::from(i16::from_le_bytes([
-                    frame[2 * channel],
-                    frame[2 * channel + 1],
-                ]))
-            };
-            if channels == 1 {
-                [sample(0); 2]
-            } else {
-                [sample(0), sample(1)]
-            }
-        })
-        .collect();
-    if frames.is_empty() {
+    let ((channels, rate, bytes), body) =
+        format.zip(samples).context("the WAV file has no sound")?;
+    // No more than two minutes are kept, so no more are resampled.
+    let most = LONGEST_SECONDS * rate as usize + 1;
+    let sample = |frame: &[u8], channel: usize| -> f32 {
+        if bytes == 1 {
+            (f32::from(frame[channel]) - 128.0) / 128.0
+        } else {
+            f32::from(i16::from_le_bytes([
+                frame[2 * channel],
+                frame[2 * channel + 1],
+            ])) / 32768.0
+        }
+    };
+    let frames = body.chunks_exact(bytes * channels).take(most);
+    let left: Vec<f32> = frames.clone().map(|frame| sample(frame, 0)).collect();
+    if left.is_empty() {
         bail!("the voice said nothing");
     }
-    // Linear steps to 48 kHz, when the voice gave another rate.
+    let mut left = resample(&left, rate, RATE);
+    // A voice is one channel: the other ear is its copy.
+    let mut right = if channels == 1 {
+        None
+    } else {
+        let right: Vec<f32> = frames.map(|frame| sample(frame, 1)).collect();
+        Some(resample(&right, rate, RATE))
+    };
     let longest = LONGEST_SECONDS * RATE as usize;
-    let count = ((frames.len() as u64 * u64::from(RATE)) / u64::from(rate)).max(1) as usize;
-    let step = f64::from(rate) / f64::from(RATE);
-    let mut out = Vec::with_capacity(count.min(longest) * 2);
-    for index in 0..count.min(longest) {
-        let place = index as f64 * step;
-        let first = place.floor() as usize;
-        let part = (place - first as f64) as f32;
-        let [left, right] = frames[first.min(frames.len() - 1)];
-        let [next_left, next_right] = frames[(first + 1).min(frames.len() - 1)];
-        out.push((left + (next_left - left) * part).round() as i16);
-        out.push((right + (next_right - right) * part).round() as i16);
+    left.truncate(longest);
+    if let Some(right) = &mut right {
+        right.truncate(left.len());
     }
-    Ok(out)
+    finish(&mut left);
+    if let Some(right) = &mut right {
+        finish(right);
+    }
+    // Both ears down by the same, so the louder fits.
+    let peak = left
+        .iter()
+        .chain(right.iter().flatten())
+        .fold(0f32, |peak, sample| peak.max(sample.abs()));
+    let gain = if peak > HEADROOM {
+        HEADROOM / peak
+    } else {
+        1.0
+    };
+    let to_i16 = |sample: f32| (sample * gain * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
+    let right = right.as_deref().unwrap_or(&left);
+    Ok(left
+        .iter()
+        .zip(right)
+        .flat_map(|(left, right)| [to_i16(*left), to_i16(*right)])
+        .collect())
+}
+
+/// Takes the DC off one ear's speech and fades it in and out.
+fn finish(samples: &mut [f32]) {
+    let mean = samples.iter().map(|sample| f64::from(*sample)).sum::<f64>() / samples.len() as f64;
+    for sample in samples.iter_mut() {
+        *sample -= mean as f32;
+    }
+    let fade = FADE.min(samples.len() / 2);
+    let length = samples.len();
+    for at in 0..fade {
+        let gain = (std::f32::consts::FRAC_PI_2 * at as f32 / fade as f32)
+            .sin()
+            .powi(2);
+        samples[at] *= gain;
+        samples[length - 1 - at] *= gain;
+    }
+}
+
+/// Zero crossings of the resampling filter on either side, at the lower
+/// of the two rates: 48 taps a sample, sharp enough to leave next to
+/// nothing of the voice's mirror images above its own band.
+const ZEROS: usize = 24;
+/// Where the filter cuts, as a share of the lower rate's Nyquist frequency.
+const CUTOFF: f64 = 0.95;
+/// Kaiser's window's shape: about 90 dB down outside the band.
+const BETA: f64 = 9.0;
+/// Steps the filter is worked out at between two input samples; read
+/// between them linearly.
+const PHASES: usize = 256;
+
+/// `input` at `from` Hz resampled to `to` Hz through a Kaiser-windowed
+/// sinc, band-limited both ways: no mirror images going up, no aliases
+/// going down, where linear steps leave both.
+fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == to || input.is_empty() {
+        return input.to_vec();
+    }
+    // Going down, the filter cuts below the new rate's Nyquist frequency.
+    let scale = (f64::from(to) / f64::from(from)).min(1.0);
+    let cutoff = CUTOFF * scale;
+    let half = (ZEROS as f64 / scale).ceil() as usize;
+    let window_scale = bessel_i0(BETA);
+    let table: Vec<f32> = (0..half * PHASES + 2)
+        .map(|at| {
+            let distance = at as f64 / PHASES as f64;
+            if distance >= half as f64 {
+                return 0.0;
+            }
+            let ratio = distance / half as f64;
+            let window = bessel_i0(BETA * (1.0 - ratio * ratio).sqrt()) / window_scale;
+            let angle = std::f64::consts::PI * cutoff * distance;
+            let sinc = if distance == 0.0 {
+                1.0
+            } else {
+                angle.sin() / angle
+            };
+            (cutoff * sinc * window) as f32
+        })
+        .collect();
+    let count = (input.len() as u64 * u64::from(to) / u64::from(from)).max(1) as usize;
+    let step = f64::from(from) / f64::from(to);
+    let last = input.len() as isize - 1;
+    (0..count)
+        .map(|index| {
+            let place = index as f64 * step;
+            let first = place.floor() as isize;
+            let low = (first - half as isize + 1).max(0);
+            let high = (first + half as isize).min(last);
+            let mut sum = 0f32;
+            for at in low..=high {
+                let distance = (place - at as f64).abs() * PHASES as f64;
+                let entry = distance as usize;
+                let part = (distance - entry as f64) as f32;
+                let weight = table[entry] + (table[entry + 1] - table[entry]) * part;
+                sum += input[at as usize] * weight;
+            }
+            sum
+        })
+        .collect()
+}
+
+/// The modified Bessel function of the first kind, order zero, as Kaiser's
+/// window wants it.
+fn bessel_i0(x: f64) -> f64 {
+    let half = x / 2.0;
+    let (mut sum, mut term) = (1.0, 1.0);
+    for k in 1..64 {
+        term *= (half / k as f64).powi(2);
+        sum += term;
+        if term < sum * 1e-12 {
+            break;
+        }
+    }
+    sum
 }
 
 #[cfg(test)]
@@ -412,15 +559,100 @@ mod tests {
 
     #[test]
     fn reads_the_voices_file_as_48_khz_stereo() {
-        // As asked of Windows: 48 kHz stereo, as it is.
-        let stereo = wave(&wav(&[1, 2, 3, 4], 48_000, 2)).unwrap();
-        assert_eq!(stereo, [1, 2, 3, 4]);
+        // As asked of Windows: 48 kHz stereo, as many frames.
+        let stereo = wave(&wav(&[1000, -1000, 2000, -2000], 48_000, 2)).unwrap();
+        assert_eq!(stereo.len(), 4);
         // A voice's own 16 kHz mono: three times as many frames, both ears.
-        let mono = wave(&wav(&[0, 300, 600, 900], 16_000, 1)).unwrap();
-        assert_eq!(mono.len(), 4 * 3 * 2);
-        assert_eq!(&mono[..6], &[0, 0, 100, 100, 200, 200]);
+        let tone: Vec<i16> = (0..1600)
+            .map(|at| ((at as f32 * 0.3).sin() * 8000.0) as i16)
+            .collect();
+        let mono = wave(&wav(&tone, 16_000, 1)).unwrap();
+        assert_eq!(mono.len(), 1600 * 3 * 2);
+        assert!(mono.chunks(2).all(|frame| frame[0] == frame[1]));
+        // Eight bits too.
+        let mut eight = wav(&[], 16_000, 1);
+        eight[34] = 8;
+        eight.extend([128u8, 200, 60, 128]);
+        let size = 4u32.to_le_bytes();
+        let data = eight.len() - 8;
+        eight[data..data + 4].copy_from_slice(&size);
+        assert_eq!(wave(&eight).unwrap().len(), 4 * 3 * 2);
         assert!(wave(b"not a sound").is_err());
         assert!(wave(&wav(&[], 48_000, 2)).is_err());
+    }
+
+    /// A tone of `pitch` Hz, `seconds` long at `rate`, at `level` of the loudest.
+    fn tone(pitch: f64, rate: u32, seconds: f64, level: f64) -> Vec<i16> {
+        (0..(f64::from(rate) * seconds) as usize)
+            .map(|at| {
+                let phase = std::f64::consts::TAU * pitch * at as f64 / f64::from(rate);
+                (phase.sin() * level * 32767.0).round() as i16
+            })
+            .collect()
+    }
+
+    /// The power of `pitch` in one ear of `samples` (48 kHz stereo), Hann
+    /// windowed, by Goertzel's algorithm.
+    fn power(samples: &[i16], pitch: f64) -> f64 {
+        let ear: Vec<f64> = samples.chunks(2).map(|frame| f64::from(frame[0])).collect();
+        let length = ear.len() as f64;
+        let coefficient = 2.0 * (std::f64::consts::TAU * pitch / 48_000.0).cos();
+        let (mut last, mut before) = (0.0, 0.0);
+        for (at, sample) in ear.iter().enumerate() {
+            let window = 0.5 - 0.5 * (std::f64::consts::TAU * at as f64 / length).cos();
+            let next = sample * window + coefficient * last - before;
+            before = last;
+            last = next;
+        }
+        last * last + before * before - coefficient * last * before
+    }
+
+    #[test]
+    fn going_up_to_48_khz_leaves_no_mirror_images() {
+        // A 5 kHz tone at 16 kHz mirrors at 11, 21, 27 and 37 kHz when it's
+        // stepped up linearly; band-limited, the images are gone.
+        let up = wave(&wav(&tone(5_000.0, 16_000, 1.0, 0.5), 16_000, 1)).unwrap();
+        let tone_power = power(&up, 5_000.0);
+        for image in [11_000.0, 21_000.0] {
+            let down = 10.0 * (power(&up, image) / tone_power).log10();
+            assert!(down < -70.0, "{image} Hz only {down} dB down");
+        }
+        // And it's the same tone, as loud, where it isn't fading.
+        let level = 0.5 * 32767.0;
+        let ideal = tone(5_000.0, 48_000, 1.0, 0.5);
+        let worst = up
+            .chunks(2)
+            .zip(&ideal)
+            .skip(1_000)
+            .take(46_000)
+            .map(|(frame, ideal)| (f64::from(frame[0]) - f64::from(*ideal)).abs())
+            .fold(0f64, f64::max);
+        assert!(worst / level < 0.01, "off by {worst}");
+    }
+
+    #[test]
+    fn the_speech_fades_in_and_out_without_dc_and_with_headroom() {
+        // Near full scale, with some DC: the loudest is brought down to the
+        // headroom, the DC taken off, and the ends are silent.
+        let loud: Vec<i16> = tone(440.0, 48_000, 0.5, 0.95)
+            .into_iter()
+            .map(|sample| sample.saturating_add(1_500))
+            .collect();
+        let said = wave(&wav(&loud, 48_000, 1)).unwrap();
+        let peak = said
+            .iter()
+            .map(|sample| sample.unsigned_abs())
+            .max()
+            .unwrap();
+        assert!(f32::from(peak) <= HEADROOM * 32768.0 + 1.0, "peak {peak}");
+        assert!(peak > 20_000, "not brought down too far: {peak}");
+        let mean = said.iter().map(|sample| f64::from(*sample)).sum::<f64>() / said.len() as f64;
+        assert!(mean.abs() < 50.0, "DC left: {mean}");
+        assert_eq!(&said[..2], &[0, 0]);
+        assert_eq!(&said[said.len() - 2..], &[0, 0]);
+        // A click's worth in: still fading.
+        let early = said[2 * (FADE / 4)].unsigned_abs();
+        assert!(early < 8_000, "{early} a millisecond in");
     }
 
     #[test]
