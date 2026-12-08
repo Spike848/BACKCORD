@@ -73,6 +73,10 @@ pub(super) async fn run(
     mut requests: mpsc::UnboundedReceiver<Request>,
     mut shared: Shared,
 ) {
+    tracing::info!(
+        login = %crate::token::fingerprint(&token),
+        "the Discord session starts"
+    );
     let snapshots = shared.snapshots.clone();
     let mut reconnects = Reconnects::default();
     // Auto Delete's deleter, for as long as the service runs.
@@ -137,7 +141,12 @@ pub(super) async fn run(
             }
             Err(error) => (error, None),
         };
-        tracing::warn!(%error, "Discord connection ended");
+        tracing::warn!(
+            %error,
+            login = %crate::token::fingerprint(&token),
+            lasted_s = up.map(|up| up.as_secs()),
+            "Discord connection ended"
+        );
         // Discord may end the session of a login it replaced, such as the
         // one a new password replaced; the new one connects again.
         let replaced = {

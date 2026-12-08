@@ -667,6 +667,11 @@ impl Api {
 
     /// Asks with `token` from now on: Discord refreshed the login to it.
     pub fn relogin(&self, token: &str) {
+        tracing::info!(
+            from = %crate::token::fingerprint(&self.token()),
+            to = %crate::token::fingerprint(token),
+            "the login BACKCORD sends changed"
+        );
         // Refusals of the login before don't hold for this one.
         self.refusals.relogin();
         token.clone_into(
@@ -4868,6 +4873,7 @@ impl Api {
             .get(header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
+        let path = request.url().path().to_owned();
         let mut retried = !again;
         loop {
             match self.refusals.check() {
@@ -4949,6 +4955,14 @@ impl Api {
                 // Discord's answer to a login it no longer takes, rather than
                 // to one request.
                 let current = !replaced_login(sent_with.as_deref(), &self.token());
+                tracing::warn!(
+                    %path,
+                    sent = %sent_with.as_deref().map_or_else(|| "none".to_owned(), crate::token::fingerprint),
+                    now = %crate::token::fingerprint(&self.token()),
+                    code = %body["code"],
+                    message = %body["message"],
+                    "Discord answered 401"
+                );
                 if !current {
                     tracing::info!(
                         "a 401 for a login Discord already replaced; the new one goes on"

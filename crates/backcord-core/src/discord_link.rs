@@ -246,7 +246,9 @@ async fn with_mfa(
                 let options = passkey
                     .as_deref()
                     .context("Discord didn't offer a passkey for this sign-in.")?;
+                tracing::info!("asking Windows to sign the passkey's two-factor request");
                 let credential = webauthn::sign(options).await?;
+                tracing::info!("Windows signed it; sending it to Discord");
                 api.webauthn_login(&ticket, &credential).await
             }
         }
@@ -288,6 +290,10 @@ async fn with_passkey(progress: impl Fn(Progress)) {
         |page| progress(Progress::Captcha(page.to_owned())),
     )
     .await;
+    tracing::info!(
+        started = started.is_ok(),
+        "Discord's passkey sign-in started"
+    );
     let signed = match started {
         Ok(started) => webauthn::sign(&started.challenge)
             .await
@@ -304,6 +310,7 @@ async fn with_passkey(progress: impl Fn(Progress)) {
             return progress(Progress::Failed(words(&error)));
         }
     };
+    tracing::info!("Windows signed the passkey sign-in; sending it to Discord");
     let (started_ref, credential_ref) = (&started, &credential);
     let sent = captcha::solving(
         |solved| async move {
@@ -764,6 +771,10 @@ async fn with_token(token: String, progress: impl Fn(Progress)) {
         Ok(token) => token,
         Err(error) => return progress(Progress::Failed(error.to_string())),
     };
+    tracing::info!(
+        login = %backcord_discord::token::fingerprint(&token),
+        "Discord gave a login; checking it before linking"
+    );
     let checked = async {
         let api = Api::new(token.clone())?;
         api.learn_build_number().await;

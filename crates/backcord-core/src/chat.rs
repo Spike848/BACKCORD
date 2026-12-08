@@ -8957,6 +8957,11 @@ pub async fn run(
         Ok(discord) => (discord, None),
         Err(error) => (None, Some(discord_failed(&error))),
     };
+    #[cfg(feature = "discord")]
+    tracing::info!(
+        linked = discord.is_some(),
+        "BACKCORD's chat starts, Discord with it when linked"
+    );
     // Voice reaches Discord through this, so linking and unlinking reach it too.
     #[cfg(feature = "discord")]
     let linked =
@@ -9056,6 +9061,10 @@ pub async fn run(
                 #[cfg(feature = "discord")]
                 Route::Discord => match command {
                     Command::Discord(DiscordCommand::Start) => {
+                        tracing::info!(
+                            running = discord.is_some(),
+                            "asked to start Discord after linking"
+                        );
                         if discord.is_none() {
                             // Linking saved the login just before.
                             let started = crate::discord_text::Chat::start().and_then(|started| {
@@ -9078,6 +9087,7 @@ pub async fn run(
                         }
                     }
                     Command::Discord(DiscordCommand::Unlink) => {
+                        tracing::info!("asked to unlink Discord");
                         unlink_discord(&mut discord, &linked, &voice);
                         discord_error = None;
                         let _ = events.send(Event::DiscordUnlinked);
@@ -9103,6 +9113,7 @@ pub async fn run(
                         let _ = events.send(Event::SavedAccounts(saved_accounts()));
                     }
                     Command::Discord(DiscordCommand::Switch { current, to }) => {
+                        tracing::info!(to = ?to, "asked to switch Discord accounts");
                         let restart = switch_account(&mut discord, &linked, &voice, current, to);
                         let _ = events.send(Event::AccountSwitched { restart });
                         break;

@@ -25,6 +25,20 @@ const SAVED_TOKEN: &str = "discord-token-";
 /// The most accounts kept.
 const MOST_SAVED: usize = 20;
 
+/// A short fingerprint of a login for the log: it tells two logins apart
+/// without showing either.
+pub fn fingerprint(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    if token.is_empty() {
+        return "none".to_owned();
+    }
+    let hash = Sha256::digest(token.as_bytes());
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}",
+        hash[0], hash[1], hash[2], hash[3]
+    )
+}
+
 /// What is kept of a saved account under its own entry.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Kept {

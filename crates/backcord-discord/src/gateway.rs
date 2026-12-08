@@ -358,6 +358,10 @@ impl Gateway {
         connection.greeted().await?;
         crate::startup::hello();
         reconnects.identify(Instant::now())?;
+        tracing::info!(
+            login = %crate::token::fingerprint(token),
+            "identifying with Discord's gateway"
+        );
         let identify = json!({
             "token": token,
             "capabilities": CAPABILITIES,
@@ -943,6 +947,11 @@ impl Connection {
         self.inflater = Decompressor::default();
         self.limiter.sent.clear();
         self.greeted().await?;
+        tracing::info!(
+            login = %crate::token::fingerprint(&self.token),
+            seq = ?self.sequence,
+            "resuming with Discord's gateway"
+        );
         let resume = json!({
             "token": self.token,
             "session_id": session_id,
@@ -964,6 +973,7 @@ impl Connection {
                     self.wire += text.len() as u64;
                     self.json = text.len() as u64;
                     return serde_json::from_str(&text)
+                        .inspect_err(|error| unreadable(error, text.as_bytes()))
                         .context("could not understand Discord's gateway");
                 }
                 Message::Binary(data) => {
@@ -977,6 +987,12 @@ impl Connection {
                     let (code, reason) = frame
                         .map(|frame| (frame.code, frame.reason.to_string()))
                         .unwrap_or((CloseCode::Status, String::new()));
+                    tracing::warn!(
+                        code = u16::from(code),
+                        %reason,
+                        login = %crate::token::fingerprint(&self.token),
+                        "Discord's gateway closed the connection"
+                    );
                     return Err(Closed {
                         code: u16::from(code),
                         reason,
@@ -987,6 +1003,24 @@ impl Connection {
             }
         }
     }
+}
+
+/// Logs a gateway payload BACKCORD couldn't read: how long it was and how
+/// it starts and ends, cut before any login it may carry.
+fn unreadable(error: &serde_json::Error, payload: &[u8]) {
+    let text = String::from_utf8_lossy(payload);
+    let safe = text.find("token").map_or(&*text, |at| &text[..at]);
+    let start: String = safe.chars().take(300).collect();
+    let shown = safe.chars().count().saturating_sub(200);
+    let end: String = safe.chars().skip(shown).collect();
+    tracing::warn!(
+        %error,
+        bytes = payload.len(),
+        cut_at_login = safe.len() < text.len(),
+        %start,
+        %end,
+        "a gateway payload BACKCORD couldn't read"
+    );
 }
 
 /// The gateway's zstd-stream compression, as Discord's desktop client asks
@@ -1059,6 +1093,7 @@ impl Decompressor {
             // A payload that goes on in the next message.
             Err(error) if error.is_eof() => return Ok(None),
             Err(error) => {
+                unreadable(&error, &self.decompressed);
                 self.decompressed.clear();
                 return Err(error).context("could not understand Discord's gateway");
             }
