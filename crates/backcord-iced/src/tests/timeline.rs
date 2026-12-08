@@ -2146,9 +2146,22 @@ fn an_authors_other_names_role_and_staff_mark_show_by_their_name() {
         pronouns: Some("they/them".into()),
         cover: None,
         badges: Vec::new(),
-        left: true,
+        left: false,
     }));
-    for text in ["(ann.lee)", "Wardens", "ADMIN", "Guild lead", "they/them", "LEFT"] {
+    for text in ["(ann.lee)", "Wardens", "ADMIN", "Guild lead", "they/them"] {
+        assert!(shows(&app, text), "{text:?} shows");
+    }
+    // Dead Members' mark, with the line short enough to hold it.
+    let mut tags = app.timeline.looks[head]
+        .author
+        .as_deref()
+        .expect("the tags")
+        .clone();
+    tags.pronouns = None;
+    tags.flag = None;
+    tags.left = true;
+    app.timeline.looks[head].author = Some(Arc::new(tags));
+    for text in ["(ann.lee)", "Wardens", "ADMIN", "LEFT"] {
         assert!(shows(&app, text), "{text:?} shows");
     }
 }

@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::{
         PoisonError, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -131,15 +131,36 @@ static STREAKS_ON: AtomicBool = AtomicBool::new(false);
 static REMEMBER_ON: AtomicBool = AtomicBool::new(false);
 /// Counts the changes to what names and avatars show, which
 /// [`crate::message::Names::version`] adds in.
-static GENERATION: AtomicU64 = AtomicU64::new(0);
+#[cfg(not(test))]
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+// Each test counts its own, so one test's changes don't show in another's
+// [`crate::message::Names::version`].
+#[cfg(test)]
+thread_local! {
+    static GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(not(test))]
 fn changed() {
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
+#[cfg(test)]
+fn changed() {
+    GENERATION.with(|count| count.set(count.get() + 1));
+}
+
 /// How many times what they show changed.
+#[cfg(not(test))]
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
+}
+
+/// How many times what they show changed.
+#[cfg(test)]
+pub fn generation() -> u64 {
+    GENERATION.with(std::cell::Cell::get)
 }
 
 /// Turns them on or off: local avatars (User PFP or Edit Users), local
