@@ -278,6 +278,10 @@ impl ProfileSet {
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    /// The risky plug-ins (`settings/pages/risky_plugins.rs`): on, and
+    /// their settings as written, by key.
+    pub risky_on: BTreeMap<String, bool>,
+    pub risky_text: BTreeMap<String, String>,
     /// GIF Collections: on, and the collections, each a name and its
     /// favourite GIFs' pages.
     pub gif_collections_on: Option<bool>,

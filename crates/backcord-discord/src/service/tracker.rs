@@ -1396,6 +1396,24 @@ impl Tracker {
         busy
     }
 
+    /// This account's roles in `guild`.
+    pub(super) fn roles_in(&self, guild: &str) -> &[String] {
+        self.my_roles.get(guild).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Whether `user` is this account's friend.
+    pub(super) fn is_friend(&self, user: &str) -> bool {
+        self.friends.iter().any(|friend| friend == user)
+    }
+
+    /// Who owns the group DM `channel`.
+    pub(super) fn owner_of_group(&self, channel: &str) -> Option<&str> {
+        self.private
+            .iter()
+            .find(|private| private.id == channel)
+            .and_then(|private| private.owner.as_deref())
+    }
+
     pub(super) fn voice_channel(&self, guild: &str) -> Option<&str> {
         self.voice
             .get(&(guild.to_owned(), self.me.clone()))

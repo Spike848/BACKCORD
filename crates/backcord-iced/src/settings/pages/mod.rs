@@ -61,6 +61,7 @@ pub use linked::app_pictures;
 mod messages;
 mod notifications;
 mod notify_plugins;
+pub mod risky_plugins;
 #[cfg(test)]
 pub use notify_plugins::Setting as NotifySetting;
 pub use notify_plugins::{
@@ -113,6 +114,8 @@ pub enum Pref {
     FocusMode(bool),
     /// One of the notification plug-ins' settings.
     NotifyPlugin(notify_plugins::Setting),
+    /// A risky plug-in's switch or setting (`risky_plugins.rs`).
+    Risky(risky_plugins::Setting),
     GameMode(bool),
     /// Leave a call when alone, by its place in [`LEAVE_ALONE`].
     LeaveAlone(usize),
@@ -613,6 +616,7 @@ impl Settings {
                 cx.keep("focus_mode", on);
             }
             Pref::NotifyPlugin(setting) => notify_plugins::set(setting, cx),
+            Pref::Risky(setting) => risky_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
                 cx.keep("game_mode", on);

@@ -33,6 +33,7 @@ use crate::{
 };
 
 mod auto_delete;
+pub mod automate;
 mod client_state;
 mod community;
 mod keep_nick;
@@ -2677,6 +2678,7 @@ impl Discord {
     /// Adds `users` to a group DM, one at a time, as Discord's client does.
     pub async fn add_to_group(&self, channel: &str, users: &[String]) -> Result<()> {
         for user in users {
+            automate::expect_member(channel, user);
             self.api.add_recipient(channel, user).await?;
         }
         Ok(())
