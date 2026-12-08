@@ -295,6 +295,16 @@ pub enum MenuAct {
     SaveAllAttachments,
     /// Quote as Image: a picture of the message, staged to send.
     QuoteImage,
+    /// Quick Mention: the message's author mentioned in the composer.
+    Mention,
+    /// Export Message: the message saved to a file in Downloads.
+    ExportMessage,
+    /// Find Reply: the first loaded reply to the message jumped to.
+    FindReply,
+    /// Hide Messages: the message hidden here until BACKCORD closes.
+    HideMessage,
+    /// Last Active: the newest loaded message of its author jumped to.
+    LastActive,
     /// Link Check: where the message's links go.
     CheckLinks,
     /// A link in the message's text, its address in the row's `key`:
@@ -804,6 +814,38 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             Icon::Link,
         ));
     }
+    let prefs = &app.layout.prefs;
+    if prefs.find_reply.unwrap_or(false) && index < crate::timeline::ASIDE {
+        rows.push(row(
+            MenuAct::FindReply,
+            backcord_iced_kit::i18n::tr("Find Reply"),
+            Icon::Reply,
+        ));
+    }
+    if prefs.last_active.unwrap_or(false)
+        && index < crate::timeline::ASIDE
+        && !message.sender.is_empty()
+    {
+        rows.push(row(
+            MenuAct::LastActive,
+            backcord_iced_kit::i18n::tr("Author's Last Message"),
+            Icon::History,
+        ));
+    }
+    if prefs.export_message.unwrap_or(false) && !state.preview {
+        rows.push(row(
+            MenuAct::ExportMessage,
+            backcord_iced_kit::i18n::tr("Export Message"),
+            Icon::Download,
+        ));
+    }
+    if prefs.hide_messages.unwrap_or(false) && index < crate::timeline::ASIDE {
+        rows.push(row(
+            MenuAct::HideMessage,
+            backcord_iced_kit::i18n::tr("Hide Message"),
+            Icon::EyeOff,
+        ));
+    }
     // Last, as Discord's client puts it.
     if link.is_some() {
         rows.push(MenuRow {
@@ -822,7 +864,13 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
         item: Some(message.item.clone()),
         apps_due,
         reactions: if reacts {
-            app.client.app.frequent_reactions(QUICK)
+            // Custom Quick Reactions: up to six of its own.
+            let most = if app.layout.prefs.quick_reactions_on.unwrap_or(false) {
+                6
+            } else {
+                QUICK
+            };
+            crate::message::hover_bar::quick_keys(&app.layout.prefs, &app.client.app, most)
         } else {
             Vec::new()
         },
@@ -1318,6 +1366,64 @@ pub fn act(
             crate::link_check::update(app, crate::link_check::Event::Open(item)),
         ]),
         MenuAct::QuoteImage => Task::batch([focus, crate::quote::quote(app, &item)]),
+        MenuAct::Mention => {
+            let Some(sender) = app
+                .client
+                .state()
+                .message(&item)
+                .map(|message| message.sender.clone())
+                .filter(|sender| !sender.is_empty())
+            else {
+                return focus;
+            };
+            let user = backcord_core::discord::sender_user(&sender)
+                .unwrap_or(&sender)
+                .to_owned();
+            app.client.dispatch(Action::MentionPerson(user));
+            let draft = app.client.state().draft().to_owned();
+            app.composer.draft.reset(&draft);
+            app.composer.draft_known = draft;
+            Task::batch([app.sync(), operation::focus(crate::composer::COMPOSER)])
+        }
+        MenuAct::ExportMessage => {
+            let notice = match crate::message_tools::export(app.client.state(), &item) {
+                Ok(path) => backcord_iced_kit::i18n::tr("Saved {name}.")
+                    .replace("{name}", &path.display().to_string()),
+                Err(error) => format!(
+                    "{} {error}",
+                    backcord_iced_kit::i18n::tr("Could not export the message:")
+                ),
+            };
+            app.client.dispatch(Action::Notice(notice));
+            Task::batch([app.sync(), focus])
+        }
+        MenuAct::FindReply => {
+            match crate::message_tools::first_reply(&app.timeline.messages, &item) {
+                Some(found) => app.client.dispatch(Action::Jump(found)),
+                None => app.client.dispatch(Action::Notice(
+                    backcord_iced_kit::i18n::tr("No reply to this message among those loaded.")
+                        .to_owned(),
+                )),
+            }
+            Task::batch([app.sync(), focus])
+        }
+        MenuAct::LastActive => {
+            if let Some(found) = crate::message_tools::last_of_author(&app.timeline.messages, &item) {
+                app.client.dispatch(Action::Jump(found));
+            }
+            Task::batch([app.sync(), focus])
+        }
+        MenuAct::HideMessage => {
+            backcord_core::extras::hide_item(&item);
+            app.client.dispatch(Action::RefilterHidden);
+            app.client.dispatch(Action::Notice(
+                backcord_iced_kit::i18n::tr(
+                    "Message hidden until BACKCORD closes. Turn Hide Messages off to show it again.",
+                )
+                .to_owned(),
+            ));
+            Task::batch([app.sync(), focus])
+        }
         MenuAct::SaveAllAttachments => Task::batch([
             focus,
             crate::image_viewer::save_all(item, app.client.state()),

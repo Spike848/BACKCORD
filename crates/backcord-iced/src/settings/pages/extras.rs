@@ -8,7 +8,7 @@ use iced::{
     widget::{Space, button, column, container, opaque, row, stack, text},
 };
 
-use super::{Pref, pref};
+use super::{Pref, TcSwitch, pref};
 use crate::settings::{Event, Page};
 use crate::{
     app::Message,
@@ -77,7 +77,16 @@ pub enum Extra {
     Timezones,
     CollapsibleUi,
     ClientBlock,
+    QuickReactions,
+    ContentWarning,
+    UrlHighlighter,
+    AutoTranslate,
+    WhitelistedEmojis,
 }
+
+/// Whitelisted Emojis' card and dialog text.
+const WHITELIST_ABOUT: &str =
+    "Emoji in messages show as their :name: in plain text, but those on your list.";
 
 /// Client Side Block's card and dialog text.
 const CLIENT_BLOCK_ABOUT: &str = "Hides the people you choose here only, without blocking them on Discord: their messages leave every chat and they leave the member list. They aren't told.";
@@ -116,6 +125,9 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
         prefs.client_blocked.as_deref().unwrap_or_default(),
     );
     backcord_core::extras::set_fast_pfp(prefs.fast_pfp.unwrap_or(false));
+    for switch in TcSwitch::ALL {
+        switch.apply(prefs);
+    }
     backcord_core::extras::set_open_in_app(prefs.open_in_app.unwrap_or(false));
     backcord_core::extras::set_favorite_media(prefs.favorite_media.unwrap_or(false));
     backcord_core::extras::set_embedded_urls(prefs.embedded_urls.unwrap_or(false));
@@ -659,6 +671,7 @@ impl PluginGroup {
             | Pref::CopyAnything(..)
             | Pref::UnlockEmbeds(..)
             | Pref::ChannelGallery(..)
+            | Pref::Tc(..)
             | Pref::AutoTranslate(..)
             | Pref::FloatingNotes(..)
             | Pref::BlurNsfw(..)
@@ -1614,7 +1627,7 @@ impl<'a> Page<'a> {
                 tr("Adds Auto Translate to a channel's or DM's menu: there, the newest messages of others are translated as they come, with the translation service chosen in Settings → Language; those already in your language are left alone."),
                 auto_translate,
                 Pref::AutoTranslate(!auto_translate),
-                None,
+                Some(Extra::AutoTranslate),
             ),
             self.plugin(
                 tr("Channel Gallery"),
@@ -1622,6 +1635,170 @@ impl<'a> Page<'a> {
                 channel_gallery,
                 Pref::ChannelGallery(!channel_gallery),
                 None,
+            ),
+            self.plugin(
+                tr("No Edited Timestamp"),
+                tr("Hides the (edited) mark under every edited message."),
+                TcSwitch::NoEdited.on(prefs),
+                Pref::Tc(TcSwitch::NoEdited, !TcSwitch::NoEdited.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Pin Icon"),
+                tr("Puts a pin under the messages pinned in their channel."),
+                TcSwitch::PinIcon.on(prefs),
+                Pref::Tc(TcSwitch::PinIcon, !TcSwitch::PinIcon.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Word Count"),
+                tr("Shows how many words a message has, small, under it."),
+                TcSwitch::WordCount.on(prefs),
+                Pref::Tc(TcSwitch::WordCount, !TcSwitch::WordCount.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Reply Timestamp"),
+                tr("Shows when the message a reply answers was sent, on the line that quotes it."),
+                TcSwitch::ReplyTimestamp.on(prefs),
+                Pref::Tc(TcSwitch::ReplyTimestamp, !TcSwitch::ReplyTimestamp.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Tone Indicators"),
+                tr("Under a message with tone indicators such as /srs or /j, says what each means."),
+                TcSwitch::ToneIndicators.on(prefs),
+                Pref::Tc(TcSwitch::ToneIndicators, !TcSwitch::ToneIndicators.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Rich Magnet Links"),
+                tr("Shows each magnet link in a message as a card with its name and size, to copy or open."),
+                TcSwitch::MagnetCards.on(prefs),
+                Pref::Tc(TcSwitch::MagnetCards, !TcSwitch::MagnetCards.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Song Link"),
+                tr("Under Spotify, Apple Music, YouTube Music, Deezer, Tidal and SoundCloud links, a button that opens the song on song.link, for every other streaming service."),
+                TcSwitch::SongLink.on(prefs),
+                Pref::Tc(TcSwitch::SongLink, !TcSwitch::SongLink.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Sort Reactions"),
+                tr("Shows a message's reactions with the most used first."),
+                TcSwitch::SortReactions.on(prefs),
+                Pref::Tc(TcSwitch::SortReactions, !TcSwitch::SortReactions.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Custom Quick Reactions"),
+                tr("The hover bar and a message's menu offer the reactions you choose, more than three, instead of your most used."),
+                TcSwitch::QuickReactions.on(prefs),
+                Pref::Tc(TcSwitch::QuickReactions, !TcSwitch::QuickReactions.on(prefs)),
+                Some(Extra::QuickReactions),
+            ),
+            self.plugin(
+                tr("Show All Message Buttons"),
+                tr("A message's hover bar always shows Pin, Create Thread and Reply too, without holding Shift."),
+                TcSwitch::AllMessageButtons.on(prefs),
+                Pref::Tc(TcSwitch::AllMessageButtons, !TcSwitch::AllMessageButtons.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Quick Mention"),
+                tr("Adds a button to a message's hover bar that mentions its author in the composer."),
+                TcSwitch::QuickMention.on(prefs),
+                Pref::Tc(TcSwitch::QuickMention, !TcSwitch::QuickMention.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Export Message"),
+                tr("Adds Export Message to a message's menu: its text, author, time and attachments' links saved to a file in Downloads."),
+                TcSwitch::ExportMessage.on(prefs),
+                Pref::Tc(TcSwitch::ExportMessage, !TcSwitch::ExportMessage.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Find Reply"),
+                tr("Adds Find Reply to a message's menu: it jumps to the first reply to it among the messages loaded."),
+                TcSwitch::FindReply.on(prefs),
+                Pref::Tc(TcSwitch::FindReply, !TcSwitch::FindReply.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Hide Messages"),
+                tr("Adds Hide Message to a message's menu: it leaves the chat here only, until BACKCORD closes or this is turned off."),
+                TcSwitch::HideMessages.on(prefs),
+                Pref::Tc(TcSwitch::HideMessages, !TcSwitch::HideMessages.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Last Active"),
+                tr("Adds Author's Last Message to a message's menu: it jumps to the newest loaded message of the same person."),
+                TcSwitch::LastActive.on(prefs),
+                Pref::Tc(TcSwitch::LastActive, !TcSwitch::LastActive.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Content Warning"),
+                tr("Covers the messages that say one of the words you choose with a blur: a click shows them."),
+                TcSwitch::ContentWarning.on(prefs),
+                Pref::Tc(TcSwitch::ContentWarning, !TcSwitch::ContentWarning.on(prefs)),
+                Some(Extra::ContentWarning),
+            ),
+            self.plugin(
+                tr("URL Highlighter"),
+                tr("Highlights the links whose address has one of the words you choose."),
+                TcSwitch::UrlHighlighter.on(prefs),
+                Pref::Tc(TcSwitch::UrlHighlighter, !TcSwitch::UrlHighlighter.on(prefs)),
+                Some(Extra::UrlHighlighter),
+            ),
+            self.plugin(
+                tr("Unindent"),
+                tr("Takes off the indent all the lines of a code block share, so pasted code starts at the edge."),
+                TcSwitch::Unindent.on(prefs),
+                Pref::Tc(TcSwitch::Unindent, !TcSwitch::Unindent.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("More Jumbo Emoji"),
+                tr("A message of nothing but emoji shows them large up to 200 rather than Discord's 30."),
+                TcSwitch::MoreJumbo.on(prefs),
+                Pref::Tc(TcSwitch::MoreJumbo, !TcSwitch::MoreJumbo.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Message Colors"),
+                tr("Puts a square of the colour after each #rrggbb colour code written in a message."),
+                TcSwitch::MessageColors.on(prefs),
+                Pref::Tc(TcSwitch::MessageColors, !TcSwitch::MessageColors.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Don't Round My Timestamps"),
+                tr("Relative times in messages count whole units, rounded down: 7.6 years read as 7 years, not 8."),
+                TcSwitch::FloorRelative.on(prefs),
+                Pref::Tc(TcSwitch::FloorRelative, !TcSwitch::FloorRelative.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("ImageLink"),
+                tr("A message of nothing but a picture's link keeps the link over the picture, rather than leaving it out as Discord does. For messages that come from now on."),
+                TcSwitch::ImageLink.on(prefs),
+                Pref::Tc(TcSwitch::ImageLink, !TcSwitch::ImageLink.on(prefs)),
+                None,
+            ),
+            self.plugin(
+                tr("Whitelisted Emojis"),
+                tr(WHITELIST_ABOUT),
+                TcSwitch::WhitelistedEmojis.on(prefs),
+                Pref::Tc(
+                    TcSwitch::WhitelistedEmojis,
+                    !TcSwitch::WhitelistedEmojis.on(prefs),
+                ),
+                Some(Extra::WhitelistedEmojis),
             ),
         ])
         .chain(self.notify_cards())
@@ -2825,6 +3002,110 @@ impl<'a> Page<'a> {
                     rows,
                 )
             }
+            Extra::QuickReactions => (
+                tr("Custom Quick Reactions"),
+                tr(
+                    "The hover bar and a message's menu offer the reactions you choose, more than three, instead of your most used.",
+                ),
+                vec![
+                    form::heading(theme, tr("REACTIONS")),
+                    form::field(
+                        theme,
+                        "quick-reactions",
+                        "👍 ❤️ 😂 🔥 👀 🎉",
+                        prefs.quick_reactions.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::QuickReactions(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr(
+                            "Emoji separated by spaces; the hover bar shows up to six. Empty: your six most used.",
+                        ),
+                    ),
+                ],
+            ),
+            Extra::ContentWarning => (
+                tr("Content Warning"),
+                tr(
+                    "Covers the messages that say one of the words you choose with a blur: a click shows them.",
+                ),
+                vec![
+                    form::heading(theme, tr("WORDS")),
+                    form::field(
+                        theme,
+                        "content-warned",
+                        "spoiler, gore",
+                        prefs.content_warned.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::ContentWarned(typed)))
+                    .into(),
+                    form::note(theme, tr("Words separated by commas; case doesn't matter.")),
+                ],
+            ),
+            Extra::UrlHighlighter => (
+                tr("URL Highlighter"),
+                tr("Highlights the links whose address has one of the words you choose."),
+                vec![
+                    form::heading(theme, tr("WORDS")),
+                    form::field(
+                        theme,
+                        "url-patterns",
+                        "github.com, docs.rs",
+                        prefs.url_patterns.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::UrlPatterns(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr(
+                            "Words separated by commas; a link whose address has one is highlighted.",
+                        ),
+                    ),
+                ],
+            ),
+            Extra::AutoTranslate => (
+                tr("Auto Translate"),
+                tr(
+                    "Adds Auto Translate to a channel's or DM's menu: there, the newest messages of others are translated as they come, with the translation service chosen in Settings → Language; those already in your language are left alone.",
+                ),
+                vec![
+                    form::heading(theme, tr("PEOPLE")),
+                    form::field(
+                        theme,
+                        "auto-translate-people",
+                        "123456789012345678",
+                        prefs.auto_translate_people.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::AutoTranslatePeople(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr(
+                            "Their newest messages are translated in every channel and DM, as those of the channels turned on are. User IDs separated by commas.",
+                        ),
+                    ),
+                ],
+            ),
+            Extra::WhitelistedEmojis => (
+                tr("Whitelisted Emojis"),
+                tr(WHITELIST_ABOUT),
+                vec![
+                    form::heading(theme, tr("EMOJI")),
+                    form::field(
+                        theme,
+                        "emoji-whitelist",
+                        "👍 ❤️ :kekw:",
+                        prefs.emoji_whitelist.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::EmojiWhitelist(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr("Emoji or their names, separated by spaces or commas."),
+                    ),
+                ],
+            ),
             Extra::ClientBlock => (
                 tr("Client Side Block"),
                 tr(CLIENT_BLOCK_ABOUT),

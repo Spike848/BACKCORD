@@ -81,6 +81,7 @@ mod found;
 mod frame;
 mod link_check;
 mod message_log;
+mod message_tools;
 mod mod_view;
 mod modify_attachment;
 mod pip;

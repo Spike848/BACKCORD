@@ -332,6 +332,15 @@ pub enum Pref {
     UserVoiceShow(bool),
     ChannelGallery(bool),
     AutoTranslate(bool),
+    /// Auto Translate's people, as written.
+    AutoTranslatePeople(String),
+    /// Testcord 68-124: switches that need only to be kept (`Tc`), those
+    /// whose text is laid out again (`TcRows`), and the lists written.
+    Tc(TcSwitch, bool),
+    QuickReactions(String),
+    ContentWarned(String),
+    UrlPatterns(String),
+    EmojiWhitelist(String),
     FloatingNotes(bool),
     /// Client Side Block: on, and its ids as written.
     ClientBlock(bool),
@@ -1625,6 +1634,52 @@ impl Settings {
                 prefs.auto_translate = Some(on);
                 cx.keep("auto_translate", on);
             }
+            Pref::AutoTranslatePeople(list) => {
+                prefs.auto_translate_people = Some(list.clone());
+                cx.keep("auto_translate_people", list);
+            }
+            Pref::Tc(switch, on) => {
+                *switch.slot(prefs) = Some(on);
+                switch.apply(prefs);
+                cx.keep(switch.key(), on);
+                if switch.relays() {
+                    cx.request(Request::Changed(Shown::Rows));
+                }
+                if switch == TcSwitch::HideMessages && !on {
+                    backcord_core::extras::unhide_items();
+                    cx.dispatch(Action::RefilterHidden);
+                }
+            }
+            Pref::QuickReactions(list) => {
+                prefs.quick_reactions = Some(list.clone());
+                cx.keep("quick_reactions", list);
+            }
+            Pref::ContentWarned(list) => {
+                backcord_core::extras::set_content_warning(
+                    prefs.content_warning.unwrap_or(false),
+                    &list,
+                );
+                prefs.content_warned = Some(list.clone());
+                cx.keep("content_warned", list);
+            }
+            Pref::EmojiWhitelist(list) => {
+                backcord_core::extras::set_emoji_whitelist(
+                    prefs.emoji_whitelist_on.unwrap_or(false),
+                    &list,
+                );
+                prefs.emoji_whitelist = Some(list.clone());
+                cx.keep("emoji_whitelist", list);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::UrlPatterns(list) => {
+                backcord_core::extras::set_url_patterns(
+                    prefs.url_highlighter.unwrap_or(false),
+                    &list,
+                );
+                prefs.url_patterns = Some(list.clone());
+                cx.keep("url_patterns", list);
+                cx.request(Request::Changed(Shown::Rows));
+            }
             Pref::ChannelGallery(on) => {
                 prefs.channel_gallery = Some(on);
                 cx.keep("channel_gallery", on);
@@ -2086,5 +2141,197 @@ pub fn message_size(text_size: Option<i32>) -> f32 {
         Some(0) => 14.0,
         Some(2) => 18.0,
         _ => 15.0,
+    }
+}
+
+/// Testcord 68-124's plugins for messages in chat that are only a switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TcSwitch {
+    NoEdited,
+    PinIcon,
+    WordCount,
+    ReplyTimestamp,
+    ToneIndicators,
+    MagnetCards,
+    SongLink,
+    SortReactions,
+    QuickReactions,
+    AllMessageButtons,
+    QuickMention,
+    ExportMessage,
+    FindReply,
+    HideMessages,
+    LastActive,
+    ContentWarning,
+    UrlHighlighter,
+    Unindent,
+    MoreJumbo,
+    MessageColors,
+    FloorRelative,
+    ImageLink,
+    WhitelistedEmojis,
+}
+
+impl TcSwitch {
+    /// Every one, in the order Plugins lists them.
+    pub const ALL: [TcSwitch; 23] = [
+        TcSwitch::NoEdited,
+        TcSwitch::PinIcon,
+        TcSwitch::WordCount,
+        TcSwitch::ReplyTimestamp,
+        TcSwitch::ToneIndicators,
+        TcSwitch::MagnetCards,
+        TcSwitch::SongLink,
+        TcSwitch::SortReactions,
+        TcSwitch::QuickReactions,
+        TcSwitch::AllMessageButtons,
+        TcSwitch::QuickMention,
+        TcSwitch::ExportMessage,
+        TcSwitch::FindReply,
+        TcSwitch::HideMessages,
+        TcSwitch::LastActive,
+        TcSwitch::ContentWarning,
+        TcSwitch::UrlHighlighter,
+        TcSwitch::Unindent,
+        TcSwitch::MoreJumbo,
+        TcSwitch::MessageColors,
+        TcSwitch::FloorRelative,
+        TcSwitch::ImageLink,
+        TcSwitch::WhitelistedEmojis,
+    ];
+
+    /// Its place in the preferences.
+    pub fn slot(self, prefs: &mut crate::layout::Prefs) -> &mut Option<bool> {
+        match self {
+            TcSwitch::NoEdited => &mut prefs.no_edited,
+            TcSwitch::PinIcon => &mut prefs.pin_icon,
+            TcSwitch::WordCount => &mut prefs.word_count,
+            TcSwitch::ReplyTimestamp => &mut prefs.reply_timestamp,
+            TcSwitch::ToneIndicators => &mut prefs.tone_indicators,
+            TcSwitch::MagnetCards => &mut prefs.magnet_cards,
+            TcSwitch::SongLink => &mut prefs.song_link,
+            TcSwitch::SortReactions => &mut prefs.sort_reactions,
+            TcSwitch::QuickReactions => &mut prefs.quick_reactions_on,
+            TcSwitch::AllMessageButtons => &mut prefs.all_message_buttons,
+            TcSwitch::QuickMention => &mut prefs.quick_mention,
+            TcSwitch::ExportMessage => &mut prefs.export_message,
+            TcSwitch::FindReply => &mut prefs.find_reply,
+            TcSwitch::HideMessages => &mut prefs.hide_messages,
+            TcSwitch::LastActive => &mut prefs.last_active,
+            TcSwitch::ContentWarning => &mut prefs.content_warning,
+            TcSwitch::UrlHighlighter => &mut prefs.url_highlighter,
+            TcSwitch::Unindent => &mut prefs.unindent,
+            TcSwitch::MoreJumbo => &mut prefs.more_jumbo,
+            TcSwitch::MessageColors => &mut prefs.message_colors,
+            TcSwitch::FloorRelative => &mut prefs.floor_relative,
+            TcSwitch::ImageLink => &mut prefs.image_link,
+            TcSwitch::WhitelistedEmojis => &mut prefs.emoji_whitelist_on,
+        }
+    }
+
+    /// Whether it's on in `prefs`; each starts off.
+    pub fn on(self, prefs: &crate::layout::Prefs) -> bool {
+        match self {
+            TcSwitch::NoEdited => prefs.no_edited,
+            TcSwitch::PinIcon => prefs.pin_icon,
+            TcSwitch::WordCount => prefs.word_count,
+            TcSwitch::ReplyTimestamp => prefs.reply_timestamp,
+            TcSwitch::ToneIndicators => prefs.tone_indicators,
+            TcSwitch::MagnetCards => prefs.magnet_cards,
+            TcSwitch::SongLink => prefs.song_link,
+            TcSwitch::SortReactions => prefs.sort_reactions,
+            TcSwitch::QuickReactions => prefs.quick_reactions_on,
+            TcSwitch::AllMessageButtons => prefs.all_message_buttons,
+            TcSwitch::QuickMention => prefs.quick_mention,
+            TcSwitch::ExportMessage => prefs.export_message,
+            TcSwitch::FindReply => prefs.find_reply,
+            TcSwitch::HideMessages => prefs.hide_messages,
+            TcSwitch::LastActive => prefs.last_active,
+            TcSwitch::ContentWarning => prefs.content_warning,
+            TcSwitch::UrlHighlighter => prefs.url_highlighter,
+            TcSwitch::Unindent => prefs.unindent,
+            TcSwitch::MoreJumbo => prefs.more_jumbo,
+            TcSwitch::MessageColors => prefs.message_colors,
+            TcSwitch::FloorRelative => prefs.floor_relative,
+            TcSwitch::ImageLink => prefs.image_link,
+            TcSwitch::WhitelistedEmojis => prefs.emoji_whitelist_on,
+        }
+        .unwrap_or(false)
+    }
+
+    /// The name its preference is kept under.
+    pub fn key(self) -> &'static str {
+        match self {
+            TcSwitch::NoEdited => "no_edited",
+            TcSwitch::PinIcon => "pin_icon",
+            TcSwitch::WordCount => "word_count",
+            TcSwitch::ReplyTimestamp => "reply_timestamp",
+            TcSwitch::ToneIndicators => "tone_indicators",
+            TcSwitch::MagnetCards => "magnet_cards",
+            TcSwitch::SongLink => "song_link",
+            TcSwitch::SortReactions => "sort_reactions",
+            TcSwitch::QuickReactions => "quick_reactions_on",
+            TcSwitch::AllMessageButtons => "all_message_buttons",
+            TcSwitch::QuickMention => "quick_mention",
+            TcSwitch::ExportMessage => "export_message",
+            TcSwitch::FindReply => "find_reply",
+            TcSwitch::HideMessages => "hide_messages",
+            TcSwitch::LastActive => "last_active",
+            TcSwitch::ContentWarning => "content_warning",
+            TcSwitch::UrlHighlighter => "url_highlighter",
+            TcSwitch::Unindent => "unindent",
+            TcSwitch::MoreJumbo => "more_jumbo",
+            TcSwitch::MessageColors => "message_colors",
+            TcSwitch::FloorRelative => "floor_relative",
+            TcSwitch::ImageLink => "image_link",
+            TcSwitch::WhitelistedEmojis => "emoji_whitelist_on",
+        }
+    }
+
+    /// Whether the messages' text is laid out again as it turns.
+    pub fn relays(self) -> bool {
+        matches!(
+            self,
+            TcSwitch::NoEdited
+                | TcSwitch::PinIcon
+                | TcSwitch::WordCount
+                | TcSwitch::ReplyTimestamp
+                | TcSwitch::ToneIndicators
+                | TcSwitch::MagnetCards
+                | TcSwitch::SongLink
+                | TcSwitch::SortReactions
+                | TcSwitch::ContentWarning
+                | TcSwitch::UrlHighlighter
+                | TcSwitch::Unindent
+                | TcSwitch::MoreJumbo
+                | TcSwitch::MessageColors
+                | TcSwitch::FloorRelative
+                | TcSwitch::WhitelistedEmojis
+        )
+    }
+
+    /// The core's part of those it acts in, as `prefs` say now.
+    pub fn apply(self, prefs: &crate::layout::Prefs) {
+        let on = self.on(prefs);
+        match self {
+            TcSwitch::ContentWarning => backcord_core::extras::set_content_warning(
+                on,
+                prefs.content_warned.as_deref().unwrap_or_default(),
+            ),
+            TcSwitch::UrlHighlighter => backcord_core::extras::set_url_patterns(
+                on,
+                prefs.url_patterns.as_deref().unwrap_or_default(),
+            ),
+            TcSwitch::Unindent => backcord_core::extras::set_unindent(on),
+            TcSwitch::MoreJumbo => backcord_core::extras::set_more_jumbo(on),
+            TcSwitch::MessageColors => backcord_core::extras::set_message_colors(on),
+            TcSwitch::FloorRelative => backcord_core::extras::set_floor_relative(on),
+            TcSwitch::ImageLink => backcord_core::extras::set_keep_image_links(on),
+            TcSwitch::WhitelistedEmojis => backcord_core::extras::set_emoji_whitelist(
+                on,
+                prefs.emoji_whitelist.as_deref().unwrap_or_default(),
+            ),
+            _ => {}
+        }
     }
 }

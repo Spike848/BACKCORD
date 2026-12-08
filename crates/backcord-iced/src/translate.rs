@@ -258,9 +258,17 @@ pub fn auto(app: &mut App) -> Task<Message> {
     let Some(room) = state.selected.as_ref() else {
         return Task::none();
     };
-    if !prefs.auto_translate_rooms.contains(room) {
+    // Auto Translate's people: their messages wherever they write.
+    let people =
+        backcord_core::message_log::ids(prefs.auto_translate_people.as_deref().unwrap_or_default());
+    let whole_room = prefs.auto_translate_rooms.contains(room);
+    if !whole_room && people.is_empty() {
         return Task::none();
     }
+    let chosen = |sender: &str| {
+        let user = backcord_core::discord::sender_user(sender).unwrap_or(sender);
+        people.iter().any(|id| id == user)
+    };
     let Some(service) = service(prefs) else {
         return Task::none();
     };
@@ -268,7 +276,11 @@ pub fn auto(app: &mut App) -> Task<Message> {
     let asked = &mut app.timeline.translations.auto_asked;
     let mut tasks = Vec::new();
     for message in state.messages.iter().rev().take(AUTO_LATEST) {
-        if message.own || message.body.trim().is_empty() || asked.contains(&message.item) {
+        if message.own
+            || message.body.trim().is_empty()
+            || asked.contains(&message.item)
+            || !(whole_room || chosen(&message.sender))
+        {
             continue;
         }
         asked.insert(message.item.clone());

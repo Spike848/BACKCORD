@@ -738,6 +738,37 @@ pub struct Prefs {
     pub instant_screenshare: Option<bool>,
     /// Embedded URLs.
     pub embedded_urls: Option<bool>,
+    /// Testcord 68-124, messages in chat: each plugin's switch, and the
+    /// lists some of them keep as written.
+    pub no_edited: Option<bool>,
+    pub pin_icon: Option<bool>,
+    pub word_count: Option<bool>,
+    pub reply_timestamp: Option<bool>,
+    pub tone_indicators: Option<bool>,
+    pub magnet_cards: Option<bool>,
+    pub song_link: Option<bool>,
+    pub sort_reactions: Option<bool>,
+    pub quick_reactions_on: Option<bool>,
+    pub quick_reactions: Option<String>,
+    pub all_message_buttons: Option<bool>,
+    pub quick_mention: Option<bool>,
+    pub export_message: Option<bool>,
+    pub find_reply: Option<bool>,
+    pub hide_messages: Option<bool>,
+    pub last_active: Option<bool>,
+    pub content_warning: Option<bool>,
+    pub content_warned: Option<String>,
+    pub url_highlighter: Option<bool>,
+    pub url_patterns: Option<String>,
+    pub unindent: Option<bool>,
+    pub more_jumbo: Option<bool>,
+    pub message_colors: Option<bool>,
+    pub floor_relative: Option<bool>,
+    pub image_link: Option<bool>,
+    pub emoji_whitelist_on: Option<bool>,
+    pub emoji_whitelist: Option<String>,
+    /// Auto Translate's people, translated wherever they write: ids as written.
+    pub auto_translate_people: Option<String>,
     /// Server Info.
     pub server_info: Option<bool>,
     /// Block Keywords: on, and its words as written, separated by commas.

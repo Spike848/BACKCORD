@@ -956,3 +956,297 @@ pub fn set_quick_reply(on: bool) {
 pub fn quick_reply() -> bool {
     QUICK_REPLY.load(Ordering::Relaxed)
 }
+
+/// Unindent: code blocks lose the indent all their lines share.
+static UNINDENT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_unindent(on: bool) {
+    UNINDENT.store(on, Ordering::Relaxed);
+}
+
+pub fn unindent() -> bool {
+    UNINDENT.load(Ordering::Relaxed)
+}
+
+/// `text` without the leading whitespace all its non-blank lines share,
+/// tabs counted as one character each.
+pub fn unindented(text: &str) -> std::borrow::Cow<'_, str> {
+    let shared = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.len() - line.trim_start_matches([' ', '\t']).len())
+        .min()
+        .unwrap_or(0);
+    if shared == 0 {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let cut = line
+            .char_indices()
+            .take_while(|(at, c)| *at < shared && (*c == ' ' || *c == '\t'))
+            .count();
+        out.push_str(&line[cut..]);
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// More Jumbo Emoji: a message of nothing but emoji shows them large up to
+/// this many rather than Discord's 30.
+static MORE_JUMBO: AtomicBool = AtomicBool::new(false);
+
+pub fn set_more_jumbo(on: bool) {
+    MORE_JUMBO.store(on, Ordering::Relaxed);
+}
+
+/// The most emoji a message of nothing but emoji shows large.
+pub fn jumbo_limit() -> usize {
+    if MORE_JUMBO.load(Ordering::Relaxed) {
+        200
+    } else {
+        30
+    }
+}
+
+/// Message Colors: a swatch after each `#rrggbb` colour in messages.
+static MESSAGE_COLORS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_message_colors(on: bool) {
+    MESSAGE_COLORS.store(on, Ordering::Relaxed);
+}
+
+pub fn message_colors() -> bool {
+    MESSAGE_COLORS.load(Ordering::Relaxed)
+}
+
+/// The `#rgb` and `#rrggbb` colours written in `text`, each where it ends
+/// and its colour as `0xrrggbb`; not inside a longer word or number.
+pub fn colors_in(text: &str) -> Vec<(usize, u32)> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(offset) = text[at..].find('#') {
+        let start = at + offset;
+        at = start + 1;
+        if start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'&') {
+            continue;
+        }
+        let digits = bytes[start + 1..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_hexdigit())
+            .count();
+        if digits != 6 && digits != 3 {
+            continue;
+        }
+        let end = start + 1 + digits;
+        if bytes
+            .get(end)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        {
+            continue;
+        }
+        let hex = &text[start + 1..end];
+        let full: String = if digits == 3 {
+            hex.chars().flat_map(|c| [c, c]).collect()
+        } else {
+            hex.to_owned()
+        };
+        if let Ok(rgb) = u32::from_str_radix(&full, 16) {
+            found.push((end, rgb));
+        }
+        at = end;
+    }
+    found
+}
+
+/// URL Highlighter: the words links are highlighted for, lowercased; none
+/// while it's off.
+static URL_PATTERNS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// URL Highlighter: on with the words as Settings has them, separated by
+/// commas or lines.
+pub fn set_url_patterns(on: bool, list: &str) {
+    let words = if on { word_list(list) } else { Vec::new() };
+    *URL_PATTERNS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = words;
+}
+
+/// Whether URL Highlighter highlights the link `url`.
+pub fn url_highlighted(url: &str) -> bool {
+    let patterns = URL_PATTERNS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if patterns.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
+        return false;
+    }
+    let url = url.to_lowercase();
+    patterns
+        .iter()
+        .any(|pattern| url.contains(pattern.as_str()))
+}
+
+/// Whether URL Highlighter has anything to highlight.
+pub fn highlights_urls() -> bool {
+    !URL_PATTERNS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_empty()
+}
+
+/// The words of a Settings list: separated by commas or lines, trimmed,
+/// lowercased, the empty ones left out.
+pub fn word_list(list: &str) -> Vec<String> {
+    list.split([',', '\n'])
+        .map(|word| word.trim().to_lowercase())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// Content Warning: the words that cover a message until it's clicked,
+/// lowercased; none while it's off.
+static WARNED_WORDS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// Content Warning: on with the words as Settings has them.
+pub fn set_content_warning(on: bool, list: &str) {
+    let words = if on { word_list(list) } else { Vec::new() };
+    *WARNED_WORDS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = words;
+}
+
+/// Whether Content Warning covers a message saying `body`.
+pub fn content_warned(body: &str) -> bool {
+    let words = WARNED_WORDS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if words.is_empty() || body.is_empty() {
+        return false;
+    }
+    let body = body.to_lowercase();
+    words.iter().any(|word| body.contains(word.as_str()))
+}
+
+/// Hide Messages: the messages hidden here, by item, until BACKCORD
+/// closes.
+static HIDDEN_ITEMS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// Hide Messages: `item` hidden until BACKCORD closes.
+pub fn hide_item(item: &str) {
+    let mut hidden = HIDDEN_ITEMS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !hidden.iter().any(|known| known == item) {
+        hidden.push(item.to_owned());
+    }
+}
+
+/// Hide Messages: every message hidden shows again.
+pub fn unhide_items() {
+    HIDDEN_ITEMS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+}
+
+/// How many messages Hide Messages hides.
+pub fn hidden_items() -> usize {
+    HIDDEN_ITEMS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len()
+}
+
+/// Whether Hide Messages hides the message `item`.
+pub fn hides_item(item: &str) -> bool {
+    HIDDEN_ITEMS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|known| known == item)
+}
+
+/// ImageLink: a message of a picture's link alone keeps its link.
+pub fn set_keep_image_links(on: bool) {
+    #[cfg(feature = "discord")]
+    backcord_discord::message::set_keep_image_links(on);
+    #[cfg(not(feature = "discord"))]
+    let _ = on;
+}
+
+/// Don't Round My Timestamps: Discord's relative times (`<t:…:R>`) count
+/// whole units, rounded down, so 7.6 years read as 7.
+pub fn set_floor_relative(on: bool) {
+    #[cfg(feature = "discord")]
+    backcord_discord::message::set_floor_relative(on);
+    #[cfg(not(feature = "discord"))]
+    let _ = on;
+}
+
+#[cfg(test)]
+mod tc2_tests {
+    use super::*;
+
+    #[test]
+    fn unindent_takes_off_the_shared_indent() {
+        assert_eq!(unindented("    a\n      b\n\n    c"), "a\n  b\n\nc");
+        assert_eq!(unindented("a\n  b"), "a\n  b");
+        assert_eq!(unindented("\tx\n\ty"), "x\ny");
+    }
+
+    #[test]
+    fn colours_are_found_where_they_stand_alone() {
+        assert_eq!(colors_in("red #ff0000!"), vec![(11, 0xff0000)]);
+        assert_eq!(colors_in("#abc"), vec![(4, 0xaabbcc)]);
+        assert!(colors_in("issue#123456 #12345 #ff00001 &#123;").is_empty());
+    }
+
+    #[test]
+    fn word_lists_split_on_commas_and_lines() {
+        assert_eq!(word_list(" Spoiler, gore\n\nX "), ["spoiler", "gore", "x"]);
+    }
+}
+
+/// Whitelisted Emojis: the emoji that still show as emoji in messages, by
+/// their character or name without colons; none while it's off.
+static EMOJI_WHITELIST: std::sync::RwLock<Option<Vec<String>>> = std::sync::RwLock::new(None);
+
+/// Whitelisted Emojis: on with the emoji as Settings has them, separated
+/// by spaces or commas.
+pub fn set_emoji_whitelist(on: bool, list: &str) {
+    let allowed = on.then(|| {
+        list.split([' ', ',', '\n'])
+            .map(|word| word.trim().trim_matches(':').to_owned())
+            .filter(|word| !word.is_empty())
+            .collect()
+    });
+    *EMOJI_WHITELIST
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = allowed;
+}
+
+/// Whether Whitelisted Emojis leaves any emoji out.
+pub fn limits_emoji() -> bool {
+    EMOJI_WHITELIST
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some()
+}
+
+/// Whether an emoji, by its character or `:name:` and its shortcode,
+/// still shows as an emoji.
+pub fn emoji_allowed(emoji: &str, shortcode: &str) -> bool {
+    let allowed = EMOJI_WHITELIST
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(allowed) = allowed.as_ref() else {
+        return true;
+    };
+    let (emoji, shortcode) = (emoji.trim_matches(':'), shortcode.trim_matches(':'));
+    allowed
+        .iter()
+        .any(|word| word == emoji || word.eq_ignore_ascii_case(shortcode))
+}

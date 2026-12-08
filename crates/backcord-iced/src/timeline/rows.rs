@@ -236,6 +236,15 @@ pub fn body_of(
         if backcord_core::extras::reveal_links() {
             markdown::reveal_links(&mut body);
         }
+        if backcord_core::extras::limits_emoji() {
+            markdown::limit_emoji(&mut body);
+        }
+        if backcord_core::extras::message_colors() {
+            markdown::swatch_colors(&mut body);
+        }
+        if backcord_core::extras::highlights_urls() {
+            markdown::highlight_urls(&mut body);
+        }
         body
     };
     // An embed's Markdown shows its mentions as links and its custom emoji

@@ -11,6 +11,29 @@ use crate::{app::Message, controls, menus::MenuAct, pictures::Icon};
 
 use super::BAR_BUTTON;
 
+/// The quick reactions offered, `most` at most: Custom Quick Reactions'
+/// own (eight at most), else the most used.
+pub fn quick_keys(
+    prefs: &crate::layout::Prefs,
+    app: &backcord_core::application::Application,
+    most: usize,
+) -> Vec<String> {
+    if prefs.quick_reactions_on.unwrap_or(false) {
+        let chosen: Vec<String> = prefs
+            .quick_reactions
+            .as_deref()
+            .unwrap_or_default()
+            .split_whitespace()
+            .take(most.min(8))
+            .map(str::to_owned)
+            .collect();
+        if !chosen.is_empty() {
+            return chosen;
+        }
+    }
+    app.frequent_reactions(most)
+}
+
 /// Where the picker and the menu of row `index`'s message open, from
 /// its hover bar or the keys: under the bar's right end.
 pub fn bar_menu_at(ctx: crate::ctx::Ctx<'_>, index: usize) -> Point {
@@ -64,8 +87,12 @@ pub fn hover_bar<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Option<Element<'
     } else {
         crate::composer::composer_look(ctx).enabled
     };
-    let quick = ctx.modifiers.shift() && !opened_from(ctx, item);
-    let deletes = quick && message.can_delete && writes;
+    let shift = ctx.modifiers.shift() && !opened_from(ctx, item);
+    let deletes = shift && message.can_delete && writes;
+    // Show All Message Buttons: Shift's buttons always, beside the
+    // reactions.
+    let all = ctx.layout.prefs.all_message_buttons.unwrap_or(false);
+    let quick = shift || all;
     let act = |act: MenuAct| Message::Menu(crate::menus::Event::Act(act, item.clone(), at));
     let button = |icon: Icon, label: &'static str, message: Message| {
         ctx.look
@@ -109,8 +136,13 @@ pub fn hover_bar<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Option<Element<'
         ));
     }
     if message.can_react && super::reaction_chips::reacts(ctx, index) == chat::Reacts::Any {
-        if !quick {
-            for key in ctx.app.frequent_reactions(quick_reactions) {
+        if !shift {
+            let quick_reactions = if ctx.layout.prefs.quick_reactions_on.unwrap_or(false) {
+                quick_reactions + quick_reactions
+            } else {
+                quick_reactions
+            };
+            for key in quick_keys(&ctx.layout.prefs, ctx.app, quick_reactions) {
                 buttons = buttons.push(crate::suggest::emoji_button(
                     ctx,
                     &key,
@@ -143,6 +175,19 @@ pub fn hover_bar<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Option<Element<'
             Icon::Reply,
             backcord_iced_kit::i18n::tr("Reply"),
             act(MenuAct::Reply),
+        ));
+    }
+    // Quick Mention: its author mentioned in the composer.
+    if ctx.layout.prefs.quick_mention.unwrap_or(false)
+        && !message.own
+        && !message.sender.is_empty()
+        && writes
+        && index < crate::timeline::ASIDE
+    {
+        buttons = buttons.push(button(
+            Icon::AtSign,
+            backcord_iced_kit::i18n::tr("Mention"),
+            act(MenuAct::Mention),
         ));
     }
     // Beside Reply, as in Discord, whether or not Shift is held.
