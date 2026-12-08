@@ -6221,10 +6221,15 @@ impl std::fmt::Debug for AccountAnswer {
     }
 }
 
+/// Whether this build can confirm with a passkey or security key: on
+/// Windows, whose WebAuthn API shows its own dialog. Elsewhere a passkey
+/// isn't offered.
+pub const PASSKEYS: bool = cfg!(windows);
+
 /// A way to confirm with two-factor authentication, as Discord offers them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MfaMethod {
-    /// A passkey or security key, which takes Discord's app.
+    /// A passkey or security key, which Windows asks for ([`PASSKEYS`]).
     Passkey,
     /// A code from an authenticator app.
     App,

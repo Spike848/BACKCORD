@@ -334,7 +334,8 @@ fn entry<'a>(cx: Ctx<'a>, entry: Entry<'a>) -> Element<'a, Message> {
 /// A password reset's two-factor step, as Discord's "Multi-Factor
 /// Authentication" asks it: the code of the method in use (an
 /// authenticator's, a texted one, a backup code), or the list of methods
-/// to choose from. A passkey or security key needs Discord's app.
+/// to choose from. A passkey or security key is Windows' to ask for, once
+/// Confirm is pressed.
 fn reset_mfa<'a>(cx: Ctx<'a>, mfa: &'a ResetMfa) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let form = cx.sign_in;
@@ -393,9 +394,16 @@ fn reset_mfa<'a>(cx: Ctx<'a>, mfa: &'a ResetMfa) -> Element<'a, Message> {
             tr("Enter one of your 8-digit backup codes. Each works only once.").to_owned(),
             tr("Backup code"),
         )),
+        Some(MfaMethod::Passkey) if mfa.usable().any(|method| method == MfaMethod::Passkey) => {
+            panel = panel.push(note(
+                tr("Press Confirm, then use your passkey or security key in the window Windows shows.")
+                    .to_owned(),
+            ));
+            None
+        }
         Some(MfaMethod::Passkey | MfaMethod::Password) => {
             panel = panel.push(note(
-                tr("BACKCORD can't use a passkey or security key. Use another method, or reset your password in Discord's app.")
+                tr("Passkeys and security keys work in BACKCORD on Windows only. Use another method, or reset your password in Discord's app.")
                     .to_owned(),
             ));
             None
@@ -412,13 +420,16 @@ fn reset_mfa<'a>(cx: Ctx<'a>, mfa: &'a ResetMfa) -> Element<'a, Message> {
         panel = panel
             .push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)).width(Length::Fill));
     }
-    if asks.is_some() {
+    let passkey = mfa.method == Some(MfaMethod::Passkey)
+        && mfa.usable().any(|method| method == MfaMethod::Passkey);
+    if asks.is_some() || passkey {
         panel = panel.push(
             action(
                 theme,
                 tr("Confirm"),
                 Kind::Primary,
-                (!form.recover.trim().is_empty()).then_some(Message::SignIn(Event::RecoverStep)),
+                (passkey || !form.recover.trim().is_empty())
+                    .then_some(Message::SignIn(Event::RecoverStep)),
             )
             .wide(40.0),
         );

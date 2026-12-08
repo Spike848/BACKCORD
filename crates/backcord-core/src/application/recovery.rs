@@ -108,12 +108,20 @@ pub struct ResetMfa {
     /// Where Discord texted a code, once it did.
     pub phone: Option<String>,
     pub error: Option<String>,
+    /// The options of a passkey's request, when Discord offers one.
+    pub passkey: Option<String>,
 }
 
 impl ResetMfa {
     /// The reset's confirmation, on the first method BACKCORD can use, or
-    /// on the list when there's none (only a passkey).
-    pub fn new(token: Secret, password: Secret, ticket: Secret, methods: Vec<MfaMethod>) -> Self {
+    /// on the list when there's none (only a passkey, without Windows).
+    pub fn new(
+        token: Secret,
+        password: Secret,
+        ticket: Secret,
+        methods: Vec<MfaMethod>,
+        passkey: Option<String>,
+    ) -> Self {
         let mut mfa = Self {
             token,
             password,
@@ -122,24 +130,26 @@ impl ResetMfa {
             method: None,
             phone: None,
             error: None,
+            passkey,
         };
         let first = mfa.usable().next();
         mfa.method = first;
         mfa
     }
 
-    /// The methods BACKCORD can confirm with: all but a passkey, which
-    /// needs Discord's app or a browser.
+    /// The methods BACKCORD can confirm with: all but a passkey where
+    /// there's no Windows to ask for one, or no request of Discord's.
     pub fn usable(&self) -> impl Iterator<Item = MfaMethod> + '_ {
+        let passkey = crate::chat::PASSKEYS && self.passkey.is_some();
         self.methods
             .iter()
             .copied()
-            .filter(|method| *method != MfaMethod::Passkey)
+            .filter(move |method| *method != MfaMethod::Passkey || passkey)
     }
 
     /// The code as Discord takes it for the method in use: six digits
-    /// without spaces, a backup code without its dashes. None for no
-    /// method, or a passkey.
+    /// without spaces, a backup code without its dashes; nothing for a
+    /// passkey, which Windows asks for once sent. None for no method.
     pub fn answer(&self, code: &str) -> Option<String> {
         let code: String = code
             .chars()
@@ -149,6 +159,7 @@ impl ResetMfa {
             .collect();
         match self.method? {
             MfaMethod::App | MfaMethod::Sms | MfaMethod::Backup if !code.is_empty() => Some(code),
+            MfaMethod::Passkey if self.passkey.is_some() => Some(String::new()),
             _ => None,
         }
     }

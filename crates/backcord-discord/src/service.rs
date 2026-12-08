@@ -3129,7 +3129,9 @@ impl Discord {
             let Some(required) = error.downcast_ref::<mfa::Required>() else {
                 return Err(error);
             };
-            let (id, answered) = self.mfa.ask(required.ticket.clone());
+            let (id, answered) = self
+                .mfa
+                .ask(required.ticket.clone(), required.webauthn.clone());
             let _ = self.live.send(Live::MfaRequired {
                 id,
                 methods: required.methods.clone(),
@@ -3144,13 +3146,25 @@ impl Discord {
     }
 
     /// Confirms a prompt of [`Live::MfaRequired`] with a code, password or
-    /// backup code; the request waiting on it goes again. A confirmation
+    /// backup code, or with a passkey, which Windows asks for here (`data`
+    /// unused); the request waiting on it goes again. A confirmation
     /// Discord refuses fails here and leaves the prompt open.
     pub async fn finish_mfa(&self, id: u64, method: mfa::Method, data: &str) -> Result<()> {
         let ticket = self
             .mfa
             .ticket(id)
             .context("That confirmation is no longer waiting.")?;
+        let signed;
+        let data = if method == mfa::Method::Webauthn {
+            let options = self
+                .mfa
+                .webauthn(id)
+                .context("Discord didn't offer a passkey for this.")?;
+            signed = crate::webauthn::sign(&options).await?;
+            signed.as_str()
+        } else {
+            data
+        };
         let token = self.api.finish_mfa(&ticket, method, data).await?;
         self.mfa.answer(id, mfa::Answer::Token(token));
         Ok(())

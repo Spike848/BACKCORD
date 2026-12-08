@@ -266,6 +266,29 @@ impl Application {
             .collect()
     }
 
+    /// Signs in with a passkey: on the two-factor step, when Discord offered
+    /// one, as its second factor; on the sign-in form, with no password.
+    pub(super) fn link_passkey(&mut self) -> Vec<Effect> {
+        if self.state.preview || self.state.discord_linked || !cfg!(feature = "discord") {
+            return vec![];
+        }
+        let effect = match &self.state.discord_link {
+            Some(DiscordLink::Mfa {
+                ticket,
+                passkey: Some(passkey),
+                ..
+            }) => Effect::LinkDiscordMfa {
+                ticket: ticket.clone(),
+                passkey: Some(passkey.clone()),
+                code: None,
+            },
+            None | Some(DiscordLink::Failed(_)) => Effect::LinkDiscordPasskey,
+            _ => return vec![],
+        };
+        self.state.discord_link = Some(DiscordLink::Checking);
+        vec![effect]
+    }
+
     /// How linking a Discord account goes, from [`Effect::LinkDiscord`].
     #[cfg(feature = "discord")]
     pub fn linking(&mut self, progress: crate::discord_link::Progress) -> Vec<Effect> {
@@ -277,7 +300,17 @@ impl Application {
         match progress {
             Progress::Code(address) => *link = DiscordLink::Code(address),
             Progress::Scanned(name) => *link = DiscordLink::Scanned(name),
-            Progress::Mfa { ticket, error } => *link = DiscordLink::Mfa { ticket, error },
+            Progress::Mfa {
+                ticket,
+                passkey,
+                error,
+            } => {
+                *link = DiscordLink::Mfa {
+                    ticket,
+                    passkey,
+                    error,
+                }
+            }
             Progress::Location {
                 login,
                 password,

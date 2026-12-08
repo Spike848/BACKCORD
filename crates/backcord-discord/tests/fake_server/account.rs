@@ -1944,7 +1944,7 @@ async fn signs_in_and_recovers_accounts_without_a_login() {
     );
 
     // Two-factor authentication still finishes with its ticket.
-    let PasswordLogin::Mfa { ticket } = api
+    let PasswordLogin::Mfa { ticket, webauthn } = api
         .password_login("mfa@example.com", "password", None)
         .await
         .unwrap()
@@ -1954,6 +1954,41 @@ async fn signs_in_and_recovers_accounts_without_a_login() {
     assert!(api.mfa_login(&ticket, "000000").await.is_err());
     assert_eq!(
         api.mfa_login(&ticket, "123456").await.unwrap(),
+        client::TEST_TOKEN
+    );
+    // Or with the account's passkey, whose request came with the ticket:
+    // the credential Windows would give for the fake's key, not another's.
+    let options = webauthn.expect("the passkey's request");
+    assert!(
+        api.webauthn_login(&ticket, &passkey(&options, b"other-key"))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        api.webauthn_login(&ticket, &passkey(&options, b"key-one"))
+            .await
+            .unwrap(),
+        client::TEST_TOKEN
+    );
+
+    // A passkey alone signs in: its request names no key, and the
+    // credential must answer that request's challenge.
+    let started = api.passwordless_start(None).await.unwrap();
+    assert!(
+        backcord_discord::webauthn::Request::parse(&started.challenge)
+            .unwrap()
+            .allow
+            .is_empty()
+    );
+    assert!(
+        api.passwordless_finish(&started, &passkey(&options, b"key-one"), None)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        api.passwordless_finish(&started, &passkey(&started.challenge, b"key-one"), None)
+            .await
+            .unwrap(),
         client::TEST_TOKEN
     );
 
@@ -2157,8 +2192,15 @@ async fn resets_a_password_with_two_factor_authentication() {
         reset(answer(Method::Backup, "12345678")).await,
         Ok(Reset::Token(_))
     ));
-    // A passkey can't be answered here, and a wrong ticket is a form error.
+    // A passkey: its credential for the reset's request, not anything else.
+    let options = required.webauthn.as_deref().expect("the passkey's request");
+    let credential: &'static str = Box::leak(passkey(options, b"key-one").into_boxed_str());
+    assert!(matches!(
+        reset(answer(Method::Webauthn, credential)).await,
+        Ok(Reset::Token(_))
+    ));
     assert!(reset(answer(Method::Webauthn, "{}")).await.is_err());
+    // A wrong ticket is a form error.
     let ticket = reset(Some(ResetMfa {
         ticket: "old-ticket",
         method: Method::Totp,
@@ -2297,4 +2339,20 @@ async fn reports_a_message_and_a_user_through_the_menus() {
     assert_eq!(taken[0]["breadcrumbs"], json!([1, 2, 5]));
     assert_eq!(taken[0]["message_id"], bobs.id);
     assert_eq!(taken[1]["user_id"], fixture.bob);
+}
+
+/// The credential Windows would give for a passkey `key` answering Discord's
+/// request `options`: well-formed, its signature made up (the fake checks
+/// none).
+fn passkey(options: &str, key: &[u8]) -> String {
+    use backcord_discord::webauthn::{Assertion, Request};
+    let request = Request::parse(options).expect("a passkey's request");
+    Assertion {
+        credential_id: key.to_vec(),
+        authenticator_data: vec![0; 37],
+        signature: vec![1; 64],
+        user_handle: None,
+        client_data_json: request.client_data_json(),
+    }
+    .credential_json()
 }

@@ -439,7 +439,12 @@
 // POST /safety-hub/suspended/@me trades for a suspended standing with a
 // violation, whose review PUT /safety-hub/suspended/request-review/{id}
 // asks with the token, a `signal` and a note; and mfa@example.com, whose
-// ticket "login-ticket" POST /auth/mfa/totp finishes with the code 123456.
+// ticket "login-ticket" POST /auth/mfa/totp finishes with the code 123456,
+// or POST /auth/mfa/webauthn with a passkey's well-formed credential for the
+// login's challenge (key "key-one"; no signature is checked). POST
+// /auth/passwordless/start gives the ticket "passkey-ticket" and a request
+// naming no key, which POST /auth/conditional/finish takes with such a
+// credential and the fingerprint, answering with the token.
 // POST /auth/forgot answers {"method": "one_time_login"} for
 // once@example.com, 70007 for the phone number and 204 otherwise; POST
 // /auth/one-time-login takes the ticket "once-token", POST /auth/reset
@@ -449,7 +454,7 @@
 // with the ticket "reset-ticket" and totp, sms, backup and webauthn, and
 // the reset goes again with the ticket, a `method` and its `code`: totp
 // 123456, backup 12345678, or sms 135790 once POST /auth/mfa/sms/send
-// texted it for the ticket (webauthn never works here); a wrong code is
+// texted it for the ticket, or webauthn with a passkey's credential; a wrong code is
 // 60008, and three in a row are rate limited (429) until a right one.
 // POST /auth/revert "revert-token" with a password and
 // answers with alice@example.com, and POST /reporting/review
@@ -3113,6 +3118,30 @@ function needsMfa(method: string, path: string): boolean {
   return method !== "GET" && /^\/guilds\/\d+\/(members|bans)\/\d+/.test(path);
 }
 
+/** The options of a passkey's request with `challenge` (base64url), as
+ * Discord sends them stringified; `allow` names the keys it takes. */
+function passkeyOptions(challenge: string, allow: string[]): string {
+  return JSON.stringify({ publicKey: { challenge, timeout: 60000, rpId: "discord.com", allowCredentials: allow.map((id) => ({ type: "public-key", id })), userVerification: "preferred" } });
+}
+/** The fake's one passkey: "key-one", in base64url. */
+const PASSKEY_ID = "a2V5LW9uZQ";
+
+/** Whether `sent` is a well-formed PublicKeyCredential's JSON answering
+ * `challenge` as a browser on discord.com would: no signature is checked. */
+function passkeyAnswers(sent: unknown, challenge: string, allow: string[] = [PASSKEY_ID]): boolean {
+  try {
+    const credential = JSON.parse(String(sent));
+    const response = credential.response ?? {};
+    const text = (field: unknown) => typeof field === "string" && field.length > 0;
+    if (credential.type !== "public-key" || !text(credential.id) || credential.rawId !== credential.id) return false;
+    if (!allow.includes(credential.id) || !text(response.authenticatorData) || !text(response.signature)) return false;
+    const client = JSON.parse(Buffer.from(String(response.clientDataJSON), "base64url").toString("utf8"));
+    return client.type === "webauthn.get" && client.challenge === challenge && client.origin === "https://discord.com" && client.crossOrigin === false;
+  } catch {
+    return false;
+  }
+}
+
 /** Discord's 401 for a request held back for 2FA, unless it carries a token. */
 function heldForMfa(req: Request): Response | null {
   const token = req.headers.get("x-discord-mfa-authorization");
@@ -3122,7 +3151,7 @@ function heldForMfa(req: Request): Response | null {
   return json({
     message: "Two factor is required for this operation",
     code: 60003,
-    mfa: { ticket, methods: mfa.methods.map((type) => ({ type, backup_codes_allowed: true })) },
+    mfa: { ticket, methods: mfa.methods.map((type) => (type === "webauthn" ? { type, challenge: passkeyOptions("c3Vkbw", [PASSKEY_ID]) } : { type, backup_codes_allowed: true })) },
   }, 401);
 }
 
@@ -7764,7 +7793,7 @@ async function signInRoutes(req: Request, method: string, path: string): Promise
       return json({ message: "Your account has been suspended", code: 40002, user_id: ALICE, suspended_user_token: SUSPENDED_TOKEN }, 403);
     }
     if (login === "mfa@example.com") {
-      return json({ user_id: ALICE, mfa: true, totp: true, sms: false, backup: true, webauthn: null, ticket: "login-ticket", login_instance_id: "instance" });
+      return json({ user_id: ALICE, mfa: true, totp: true, sms: false, backup: true, webauthn: passkeyOptions("bG9naW4", [PASSKEY_ID]), ticket: "login-ticket", login_instance_id: "instance" });
     }
     return json({ user_id: ALICE, token: TOKEN, user_settings: { locale: "en-US", theme: "dark" } });
   }
@@ -7772,6 +7801,21 @@ async function signInRoutes(req: Request, method: string, path: string): Promise
     note();
     if (body.ticket !== "login-ticket" || body.code !== "123456") return json({ message: "Invalid two-factor code", code: 60008 }, 400);
     return json({ token: TOKEN, user_settings: { locale: "en-US", theme: "dark" } });
+  }
+  if (method === "POST" && path === "/auth/mfa/webauthn") {
+    note();
+    if (body.ticket !== "login-ticket" || !passkeyAnswers(body.code, "bG9naW4")) return json({ message: "Invalid two-factor code", code: 60008 }, 400);
+    return json({ token: TOKEN, user_settings: { locale: "en-US", theme: "dark" } });
+  }
+  if (method === "POST" && path === "/auth/passwordless/start") {
+    note();
+    return json({ ticket: "passkey-ticket", challenge: passkeyOptions("cGFzc2tleQ", []) });
+  }
+  if (method === "POST" && path === "/auth/conditional/finish") {
+    note();
+    if (req.headers.get("x-fingerprint") !== "fake-fingerprint") return json({ message: "Invalid fingerprint", code: 50035 }, 400);
+    if (body.ticket !== "passkey-ticket" || !passkeyAnswers(body.credential, "cGFzc2tleQ")) return json({ message: "Invalid passkey", code: 60008 }, 400);
+    return json({ user_id: ALICE, token: TOKEN, user_settings: { locale: "en-US", theme: "dark" } });
   }
   if (method === "POST" && path === "/phone-verifications/verify") {
     note();
@@ -7809,13 +7853,13 @@ async function signInRoutes(req: Request, method: string, path: string): Promise
     if (!password(body.password)) return invalid("password", "Must be between 8 and 72 in length.");
     if (!twoFactor) return json({ token: TOKEN, user_id: ALICE });
     if (body.ticket === undefined) {
-      const webauthn = JSON.stringify({ publicKey: { challenge: "ZmFrZQ", timeout: 60000, rpId: "discord.com", allowCredentials: [] } });
+      const webauthn = passkeyOptions("ZmFrZQ", [PASSKEY_ID]);
       return json({ user_id: ALICE, mfa: true, ticket: RESET_TICKET, totp: true, sms: true, backup: true, webauthn });
     }
     if (body.ticket !== RESET_TICKET) return invalid("ticket", "Invalid two-factor auth ticket");
     if (resetMisses >= 3) return json({ message: "You are being rate limited.", retry_after: 120, global: false }, 429);
     const code = String(body.code);
-    const right = body.method === "totp" ? code === "123456" : body.method === "backup" ? code === "12345678" : body.method === "sms" ? resetTexted && code === RESET_SMS_CODE : false;
+    const right = body.method === "totp" ? code === "123456" : body.method === "backup" ? code === "12345678" : body.method === "sms" ? resetTexted && code === RESET_SMS_CODE : body.method === "webauthn" ? passkeyAnswers(code, "ZmFrZQ") : false;
     if (!right) {
       resetMisses++;
       return json({ message: "Invalid two-factor code", code: 60008 }, 400);
@@ -7950,7 +7994,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     const [type, data] = [String(body.mfa_type), String(body.data ?? "")];
     mfa.tried.push({ mfa_type: type, data });
     if (!mfa.tickets.has(String(body.ticket))) return json({ message: "Invalid two-factor auth ticket", code: 60006 }, 400);
-    const right = type === "password" ? data === "password" : type === "backup" ? data === "12345678" : data === mfa.code;
+    const right = type === "password" ? data === "password" : type === "backup" ? data === "12345678" : type === "webauthn" ? passkeyAnswers(data, "c3Vkbw") : data === mfa.code;
     if (!mfa.methods.includes(type) || !right) return json({ message: "Invalid two-factor code", code: 60008 }, 400);
     mfa.tickets.delete(String(body.ticket));
     const token = `mfa-token-${mfa.tried.length}`;

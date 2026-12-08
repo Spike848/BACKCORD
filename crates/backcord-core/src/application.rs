@@ -296,9 +296,11 @@ pub enum DiscordLink {
     /// The code to scan, as the address it carries.
     Code(String),
     /// Discord wants a two-factor code to finish a password sign-in: the
-    /// ticket it sent, and what was wrong with the last code.
+    /// ticket it sent, the options of a passkey's request when the account
+    /// has one, and what was wrong with the last try.
     Mfa {
         ticket: String,
+        passkey: Option<String>,
         error: Option<String>,
     },
     /// Someone scanned it, by their username, and confirms on their phone.
@@ -3214,6 +3216,9 @@ pub enum Action {
         password: String,
     },
     LinkDiscordMfa(String),
+    /// Sign in to Discord with a passkey: on the two-factor step, as its
+    /// second factor; on the sign-in form, with no password.
+    LinkDiscordPasskey,
     /// Open the forgotten-password screen (true), or the one that takes a
     /// link from one of Discord's emails: a login link, an account recovery
     /// link, a report's review link.
@@ -3542,10 +3547,15 @@ pub enum Effect {
         login: String,
         password: String,
     },
+    /// The two-factor step's answer: the code, or with none the passkey
+    /// whose request `passkey` is.
     LinkDiscordMfa {
         ticket: String,
-        code: String,
+        passkey: Option<String>,
+        code: Option<String>,
     },
+    /// Sign in with a passkey alone, its progress arriving as the others'.
+    LinkDiscordPasskey,
     /// Send a step of the sign-in phases that ask for a link, code or new
     /// password; its progress arrives as the others'.
     LinkDiscordStep(LinkStep),
@@ -5801,16 +5811,24 @@ impl Application {
                 vec![Effect::LinkDiscordPassword { login, password }]
             }
             Action::LinkDiscordMfa(code) => {
-                let Some(DiscordLink::Mfa { ticket, .. }) = &self.state.discord_link else {
+                let Some(DiscordLink::Mfa {
+                    ticket, passkey, ..
+                }) = &self.state.discord_link
+                else {
                     return vec![];
                 };
                 if code.trim().is_empty() {
                     return vec![];
                 }
-                let ticket = ticket.clone();
+                let (ticket, passkey) = (ticket.clone(), passkey.clone());
                 self.state.discord_link = Some(DiscordLink::Checking);
-                vec![Effect::LinkDiscordMfa { ticket, code }]
+                vec![Effect::LinkDiscordMfa {
+                    ticket,
+                    passkey,
+                    code: Some(code),
+                }]
             }
+            Action::LinkDiscordPasskey => self.link_passkey(),
             Action::OpenDiscordRecover(forgot) => self.open_recover(forgot),
             Action::DiscordStep { text, password } => self.discord_step(text, password),
             Action::DiscordResend => self.discord_resend(),
