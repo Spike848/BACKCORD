@@ -54,6 +54,9 @@ pub struct Stage<'a> {
     /// Those whose cameras this account doesn't show, by their
     /// [`Participant::person`].
     pub video_off: Option<&'a std::collections::BTreeSet<String>>,
+    /// Disable Cameras: while it's on, those whose cameras show anyway;
+    /// everyone else's camera is off.
+    pub video_on: Option<&'a std::collections::BTreeSet<String>>,
     /// The grid without this account's own tile while it films, and
     /// without those whose camera doesn't show.
     pub hide_own: bool,
@@ -83,6 +86,7 @@ impl<'a> Stage<'a> {
             },
             sharing: voice.sharing.is_some(),
             video_off: None,
+            video_on: None,
             hide_own: false,
             hide_unfilmed: false,
         }
@@ -198,12 +202,22 @@ impl<'a> Stage<'a> {
         self
     }
 
+    /// Disable Cameras: only `people`'s cameras show, but this account's own.
+    pub fn video_on(mut self, people: &'a std::collections::BTreeSet<String>) -> Self {
+        self.video_on = Some(people);
+        self
+    }
+
     /// Whether `person`'s camera shows: it's on, and not turned off here.
     pub fn filmed(&self, person: &Participant) -> bool {
         person.video.is_some()
             && !self
                 .video_off
                 .is_some_and(|people| people.contains(&person.person))
+            && (person.local
+                || !self
+                    .video_on
+                    .is_some_and(|people| !people.contains(&person.person)))
     }
 
     /// The corner shows what's large if it moves, else the stream watched,
@@ -416,6 +430,12 @@ pub fn speaking(person: &Participant) -> bool {
     person.speaking && !person.muted && person.connected
 }
 
+/// Fake Mute Detector: someone else heard speaking while they show as
+/// muted or deafened, so their client still sends their voice.
+pub fn fake_muted(person: &Participant) -> bool {
+    !person.local && person.speaking && person.connected && (person.muted || person.deafened)
+}
+
 /// What this account's sharing is doing, in words.
 pub fn share_status(voice: &voice::State) -> &'static str {
     match voice.sharing.as_ref().map(|sharing| sharing.phase) {
@@ -528,6 +548,7 @@ mod tests {
             participants: &people,
             sharing: true,
             video_off: None,
+            video_on: None,
             hide_own: false,
             hide_unfilmed: false,
         };
@@ -573,6 +594,7 @@ mod tests {
             participants: &people,
             sharing: false,
             video_off: None,
+            video_on: None,
             hide_own: false,
             hide_unfilmed: false,
         };
@@ -617,6 +639,7 @@ mod tests {
             participants: &people,
             sharing: false,
             video_off: None,
+            video_on: None,
             hide_own: false,
             hide_unfilmed: false,
         };

@@ -231,6 +231,8 @@ pub struct App {
     pub notes: crate::floating_notes::Notes,
     /// Channel Gallery: open over the window.
     pub gallery_open: bool,
+    /// Record My Mic: the microphone being recorded, until stopped.
+    pub mic_recording: Option<backcord_core::recorder::Recording>,
     /// The thread beside the channel, while it shows, the last message it
     /// had read, and the side composers' fields (`thread.rs`).
     pub aside: Option<Box<crate::thread::Aside>>,
@@ -509,6 +511,7 @@ impl App {
             stream_proof: Default::default(),
             notes: Default::default(),
             gallery_open: false,
+            mic_recording: None,
             icons_ahead: Default::default(),
             aside: None,
             seen_aside: None,

@@ -718,6 +718,40 @@ pub struct Prefs {
     pub blur_nsfw: Option<bool>,
     /// Open in App.
     pub open_in_app: Option<bool>,
+    /// Force Mono: calls play the same in both ears.
+    pub force_mono: Option<bool>,
+    /// Solo Audio: on, and the only people heard, by id as written.
+    pub solo_audio: Option<bool>,
+    pub solo_people: Option<String>,
+    /// Universal Volume: on, and everyone's volume on the slider's scale
+    /// (100 as they come).
+    pub universal_volume: Option<bool>,
+    pub universal_volume_level: Option<u32>,
+    /// Stereo Guard: those sending stereo sound are silenced here.
+    pub stereo_guard: Option<bool>,
+    /// Ignore Calls: on, and the people and groups whose calls don't ring.
+    pub ignore_calls: Option<bool>,
+    pub ignored_callers: Option<String>,
+    /// Camera Sounds: a sound as someone's camera turns on or off.
+    pub camera_sounds: Option<bool>,
+    /// Fake Mute Detector: a mark on those heard while muted.
+    pub fake_mute_detector: Option<bool>,
+    /// Disable Cameras: others' cameras off until turned on, one by one.
+    pub disable_cameras: Option<bool>,
+    /// Voice Double Click: a voice channel joins on a double click.
+    pub voice_double_click: Option<bool>,
+    /// Full Avatar Tiles: a call's tile without a camera filled with the avatar.
+    pub full_avatar_tiles: Option<bool>,
+    /// Click to Unmute: the mark of someone muted here unmutes them.
+    pub click_to_unmute: Option<bool>,
+    /// Random Voice: the command palette joins a random voice channel.
+    pub random_voice: Option<bool>,
+    /// Mic Test Button: the account card starts the mic test.
+    pub mic_test_button: Option<bool>,
+    /// Record My Mic: the command palette records the microphone to a file.
+    pub record_mic: Option<bool>,
+    /// Bigger Stream Preview: Stream Peek's preview twice as large.
+    pub bigger_stream_preview: Option<bool>,
     /// Favorite Media.
     pub favorite_media: Option<bool>,
     /// Collapsible UI: on, and what Focus View hides beside the server list:
@@ -1088,6 +1122,8 @@ pub struct Voice {
     pub soundboard_muted_people: BTreeSet<String>,
     /// Those whose cameras this account doesn't show or ask for.
     pub video_off_people: BTreeSet<String>,
+    /// Disable Cameras: those whose cameras show anyway.
+    pub video_on_people: BTreeSet<String>,
     /// The call's grid: this account's own tile while it films, and those
     /// without a camera showing, each shown unless turned off; the names
     /// on people's tiles, hidden once chosen.

@@ -399,6 +399,8 @@ pub enum Event {
     /// Someone's row in a voice channel, by its room, clicked: with Ctrl,
     /// picked along with others (`picks.rs`), else their card.
     Click(String, String),
+    /// Click to Unmute: someone muted here, by their id, unmuted.
+    Unmute(String),
     /// The call's channel or DM shown, from the dock or the corner; the
     /// dock's line to it under the pointer.
     OpenCall,
@@ -730,6 +732,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Pitch(value, done) => {
             crate::call::popups::person::person_pitch(app, value, done);
+            return Task::none();
+        }
+        Event::Unmute(user) => {
+            crate::call::popups::person::local_mute(app, &user, false);
             return Task::none();
         }
         Event::Click(room, user) => {

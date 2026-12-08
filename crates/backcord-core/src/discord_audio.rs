@@ -48,6 +48,8 @@ pub struct Hearing {
     pitched: Mutex<Pitched>,
     /// Room mode's places and reverb, while it's on.
     room: Mutex<crate::room::Room>,
+    /// Stereo Guard: those it silenced, with the 20 ms frames left.
+    guarded: Mutex<HashMap<u64, u32>>,
     ended: UnboundedSender<String>,
 }
 
@@ -73,6 +75,7 @@ impl Hearing {
             effects: Mutex::default(),
             pitched: Mutex::default(),
             room: Mutex::default(),
+            guarded: Mutex::default(),
             ended,
         }
     }
@@ -156,7 +159,28 @@ impl Listener for Hearing {
             || voices.iter().any(|(user, samples)| {
                 backcord_discord::priority::is_priority(*user) && decibels(samples) > SPEAKING_FLOOR
             });
+        // Stereo Guard: who sent stereo lately stays silent for 3 s.
+        let guarded = {
+            let mut guarded = self.guarded.lock().unwrap();
+            if crate::volume::stereo_guard() {
+                guarded.retain(|_, left| {
+                    *left = left.saturating_sub(1);
+                    *left > 0
+                });
+                for (user, samples) in voices {
+                    if crate::volume::stereo_spread(samples) > crate::volume::STEREO_SPREAD {
+                        guarded.insert(*user, STEREO_GUARD_FRAMES);
+                    }
+                }
+            } else {
+                guarded.clear();
+            }
+            guarded.keys().copied().collect::<Vec<u64>>()
+        };
         let volume = |user: u64| {
+            if guarded.contains(&user) {
+                return 0.0;
+            }
             crate::volume::heard(crate::volume::Kind::Voice, &user.to_string())
                 * backcord_discord::priority::duck(user, ducking)
         };
@@ -215,6 +239,10 @@ impl Listener for Hearing {
         );
         if room_on {
             room.reverberate(&mut frame, crate::room::reverb());
+        }
+        // Force Mono: the same in both ears.
+        if crate::volume::force_mono() {
+            crate::volume::fold_mono(&mut frame);
         }
         drop(room);
         drop(sounds);
@@ -279,6 +307,10 @@ impl Chosen {
         self.high_pass || self.gate.is_some() || self.compress
     }
 }
+
+/// How long Stereo Guard silences someone after their last stereo frame:
+/// 3 s of 20 ms frames.
+const STEREO_GUARD_FRAMES: u32 = 150;
 
 /// A voice not heard for this many 20 ms frames, a second, is forgotten.
 const FORGET_AFTER: u32 = 50;

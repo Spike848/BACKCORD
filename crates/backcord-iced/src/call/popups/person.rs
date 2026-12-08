@@ -359,14 +359,42 @@ pub(crate) fn video_icon(choice: MenuChoice, video_off: bool) -> crate::pictures
 /// picture, and the call is asked for it no more, as Discord's Disable
 /// Video. Kept by their Discord or Matrix id, across calls.
 pub fn show_video(app: &mut App, person: &str, shown: bool) {
-    let people = &mut app.layout.voice.video_off_people;
+    let default_off = app.layout.prefs.disable_cameras.unwrap_or(false);
+    let voice = &mut app.layout.voice;
     if shown {
-        people.remove(person);
+        voice.video_off_people.remove(person);
+        // Disable Cameras: theirs shows from now on.
+        if default_off {
+            voice.video_on_people.insert(person.to_owned());
+        }
     } else {
-        people.insert(person.to_owned());
+        voice.video_off_people.insert(person.to_owned());
+        voice.video_on_people.remove(person);
     }
-    crate::layout::store(app.client.root(), "video_off_people", &*people);
+    crate::layout::store(app.client.root(), "video_off_people", &voice.video_off_people);
+    crate::layout::store(app.client.root(), "video_on_people", &voice.video_on_people);
     crate::call::stage::place_videos(app);
+}
+
+/// Mutes `user` for this account alone, or unmutes them, and keeps it.
+pub fn local_mute(app: &mut App, user: &str, muted: bool) {
+    backcord_core::volume::mute(user, muted);
+    let people = &mut app.layout.voice.muted_people;
+    if muted {
+        people.insert(user.to_owned());
+    } else {
+        people.remove(user);
+    }
+    crate::layout::store(app.client.root(), "muted_people", &*people);
+}
+
+/// Whether `person`'s camera is off here: Disable Video turned it off, or
+/// Disable Cameras keeps everyone's off but those it lets through.
+pub fn video_hidden(app: &App, person: &str) -> bool {
+    let voice = &app.layout.voice;
+    voice.video_off_people.contains(person)
+        || (app.layout.prefs.disable_cameras.unwrap_or(false)
+            && !voice.video_on_people.contains(person))
 }
 
 /// A row of someone's voice menu: a checkbox's new state, or what the
@@ -387,14 +415,7 @@ pub fn choose_voice(
     };
     let action = match (choice, ticked) {
         (MenuChoice::LocalMute, Some(muted)) => {
-            backcord_core::volume::mute(&user, muted);
-            let people = &mut app.layout.voice.muted_people;
-            if muted {
-                people.insert(user.clone());
-            } else {
-                people.remove(&user);
-            }
-            crate::layout::store(&root, "muted_people", &*people);
+            local_mute(app, &user, muted);
             None
         }
         (MenuChoice::SoundboardMute, Some(muted)) => {
@@ -409,11 +430,7 @@ pub fn choose_voice(
             None
         }
         (MenuChoice::DisableVideo, _) => {
-            show_video(
-                app,
-                &user,
-                app.layout.voice.video_off_people.contains(&user),
-            );
+            show_video(app, &user, video_hidden(app, &user));
             None
         }
         (MenuChoice::BypassEffects, Some(bypassed)) => {

@@ -1072,9 +1072,11 @@ fn dm_room(snapshot: &Snapshot, dm: &Conversation, premium: u8, me: &str) -> Cha
             .filter(|person| person.user_id != me)
             .map(voice_person)
             .collect(),
-        // Anti Group Call: a group's call never rings.
+        // Anti Group Call: a group's call never rings; Ignore Calls: nor
+        // do those of the people and groups it lists.
         incoming: dm.ringing.iter().any(|person| person.user_id == me)
-            && !(dm.person.is_none() && crate::extras::anti_group_call()),
+            && !(dm.person.is_none() && crate::extras::anti_group_call())
+            && !crate::extras::ignores_call(&dm.id, dm.person.as_deref()),
         avatar: dm.avatar.clone(),
         decoration: dm.decoration.clone(),
         nameplate: dm.nameplate.clone().map(|plate| Arc::new(plate.into())),

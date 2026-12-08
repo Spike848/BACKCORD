@@ -6458,6 +6458,18 @@ impl Application {
                     .map(|known| known.name.clone())
                     .unwrap_or_default();
                 crate::voice_stats::in_call(in_room.map(|room| (room, room_name.as_str())));
+                // And the time with each other person in it.
+                let with: Vec<(String, String)> = if in_room.is_some() {
+                    state
+                        .participants
+                        .iter()
+                        .filter(|person| !person.local && person.connected)
+                        .map(|person| (person.person.clone(), person.user.clone()))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                crate::voice_stats::with_people(&with);
                 // A call that got connected and ended with an error, not
                 // left: someone disconnected this account, or the connection
                 // dropped. It leaves on its way out, so the error comes after

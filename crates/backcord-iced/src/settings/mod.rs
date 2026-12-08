@@ -104,6 +104,15 @@ pub fn theme_linger() -> Message {
     Message::Settings(Event::Theme(appearance::Event::Linger))
 }
 
+/// Mic Test Button: Voice & video opened, then its mic test started (or
+/// stopped, while it runs).
+pub fn mic_test_messages() -> [Message; 2] {
+    [
+        Message::Settings(Event::Open(Section::Voice)),
+        Message::Settings(Event::Voice(voice::Event::MicTest)),
+    ]
+}
+
 /// A beat while the mic test runs: why it hears nothing, looked at again.
 pub fn silence_beat() -> Message {
     Message::Settings(Event::Voice(voice::Event::Silence))

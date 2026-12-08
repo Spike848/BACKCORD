@@ -68,6 +68,8 @@ pub enum Act {
     AddAccount,
     Combos,
     Restart,
+    RandomVoice,
+    RecordMic,
 }
 
 /// When an action is offered.
@@ -78,6 +80,10 @@ enum When {
     InCall,
     /// With a conversation open.
     Open,
+    /// While the Random Voice plugin is on.
+    RandomVoice,
+    /// While the Record My Mic plugin is on.
+    RecordMic,
 }
 
 /// An action as the palette lists it.
@@ -221,6 +227,20 @@ const ACTS: &[Entry] = &[
         when: When::Always,
     },
     Entry {
+        act: Act::RandomVoice,
+        name: "Join a Random Voice Channel",
+        group: "Voice",
+        icon: Icon::Voice,
+        when: When::RandomVoice,
+    },
+    Entry {
+        act: Act::RecordMic,
+        name: "Record My Microphone",
+        group: "Voice",
+        icon: Icon::Mic,
+        when: When::RecordMic,
+    },
+    Entry {
         act: Act::Restart,
         name: "Restart BACKCORD",
         group: "App",
@@ -310,6 +330,8 @@ pub fn commands(app: &App) -> Vec<Command> {
             When::Always => true,
             When::InCall => in_call,
             When::Open => open,
+            When::RandomVoice => app.layout.prefs.random_voice.unwrap_or(false),
+            When::RecordMic => app.layout.prefs.record_mic.unwrap_or(false),
         };
         if !offered {
             continue;
@@ -317,6 +339,7 @@ pub fn commands(app: &App) -> Vec<Command> {
         let detail = match entry.act {
             Act::Mute => on_off(app.account.muted),
             Act::Deafen => on_off(app.account.deafened),
+            Act::RecordMic => on_off(app.mic_recording.is_some()),
             _ => String::new(),
         };
         add(
@@ -550,12 +573,107 @@ fn act(app: &mut App, chosen: Act) -> Task<Message> {
             Task::none()
         }
         Act::Restart => app.update(Message::Shell(crate::shell::Event::Restart)),
+        Act::RecordMic => {
+            let notice = match app.mic_recording.take() {
+                Some(recording) => save_mic_recording(recording),
+                None => {
+                    let microphone = app.client.state().voice.microphone.clone();
+                    app.mic_recording = Some(backcord_core::recorder::Recording::start(
+                        microphone.as_deref(),
+                        backcord_core::recorder::Keep::VoiceMessage,
+                    ));
+                    "Recording your microphone: choose Record My Microphone again to stop and save it.".to_owned()
+                }
+            };
+            app.client.dispatch(Action::Notice(notice));
+            app.sync()
+        }
+        Act::RandomVoice => {
+            let state = app.client.state();
+            let in_server = matches!(state.navigation, Navigation::Server(_));
+            let current = state.voice.room.as_deref();
+            let candidates: Vec<(&str, usize)> = state
+                .rooms
+                .iter()
+                .filter(|room| {
+                    room.voice
+                        && !room.direct
+                        && !room.locked
+                        && !room.join_locked
+                        && Some(room.id.as_str()) != current
+                        && (!in_server || state.in_scope(room))
+                })
+                .map(|room| (room.id.as_str(), room.people.len()))
+                .collect();
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.subsec_nanos() as u64 ^ since.as_secs());
+            match pick_voice(&candidates, seed).map(str::to_owned) {
+                // The core's `SelectRoom` joins a voice channel's call.
+                Some(room) => {
+                    app.client.dispatch(Action::SelectRoom(room));
+                    app.sync()
+                }
+                None => Task::none(),
+            }
+        }
     }
+}
+
+/// Record My Mic: stops the recording and saves it in Downloads as an
+/// Ogg Opus file; what to tell of it.
+fn save_mic_recording(recording: backcord_core::recorder::Recording) -> String {
+    let recorded = match recording.stop() {
+        Ok(recorded) if !recorded.ogg.is_empty() => recorded,
+        Ok(_) => return "The microphone recorded nothing.".to_owned(),
+        Err(error) => return format!("Couldn't record the microphone: {error:#}"),
+    };
+    let Some(folder) = backcord_core::chat_export::downloads() else {
+        return "Couldn't find the Downloads folder.".to_owned();
+    };
+    let name = format!(
+        "Microphone {}.ogg",
+        chrono::Local::now().format("%Y-%m-%d %H-%M-%S")
+    );
+    match std::fs::write(folder.join(&name), &recorded.ogg) {
+        Ok(()) => format!("Your microphone's recording is saved in Downloads: {name}"),
+        Err(error) => format!("Couldn't save the recording: {error}"),
+    }
+}
+
+/// Random Voice: a voice channel among `candidates` (id and how many are
+/// in it), picked by `seed`: one with people in it, if any has.
+fn pick_voice<'a>(candidates: &[(&'a str, usize)], seed: u64) -> Option<&'a str> {
+    let busy: Vec<&'a str> = candidates
+        .iter()
+        .filter(|(_, people)| *people > 0)
+        .map(|(id, _)| *id)
+        .collect();
+    let pool: Vec<&'a str> = if busy.is_empty() {
+        candidates.iter().map(|(id, _)| *id).collect()
+    } else {
+        busy
+    };
+    if pool.is_empty() {
+        return None;
+    }
+    Some(pool[(seed % pool.len() as u64) as usize])
 }
 
 #[cfg(test)]
 mod tests {
     use super::fuzzy;
+
+    #[test]
+    fn random_voice_picks_a_busy_channel_first() {
+        let busy = [("a", 0), ("b", 2), ("c", 0), ("d", 1)];
+        for seed in 0..8 {
+            let picked = super::pick_voice(&busy, seed).expect("one");
+            assert!(picked == "b" || picked == "d", "{picked}");
+        }
+        assert_eq!(super::pick_voice(&[("a", 0), ("c", 0)], 3), Some("c"));
+        assert_eq!(super::pick_voice(&[], 3), None);
+    }
 
     #[test]
     fn the_fuzzy_search_takes_letters_in_order_and_likes_word_starts() {

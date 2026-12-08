@@ -238,15 +238,25 @@ impl<'a> super::View<'a> {
                         room.to_owned(),
                         person.id.clone(),
                     )));
+                    // Bigger Stream Preview: twice as large.
+                    let (wide, high) =
+                        if self.cx.layout.prefs.bigger_stream_preview.unwrap_or(false) {
+                            (640, 360)
+                        } else {
+                            (320, 180)
+                        };
                     let preview: Element<'a, Message> = match self
                         .cx
                         .state
                         .stream_previews
                         .get(&person.id)
-                        .and_then(|url| self.cx.picture(url, 320, 180, true))
+                        .and_then(|url| self.cx.picture(url, wide, high, true))
                     {
                         Some(picture) => {
-                            crate::widgets::Pic::new(picture, iced::Size::new(320.0, 180.0))
+                            crate::widgets::Pic::new(
+                                picture,
+                                iced::Size::new(wide as f32, high as f32),
+                            )
                                 .radius(6.0)
                                 .into()
                         }
@@ -278,6 +288,44 @@ impl<'a> super::View<'a> {
                         crate::pictures::neon_on(self.cx.look, &self.cx.layout.prefs)
                             .glyph(icon, 16, ink),
                         controls::tip(theme, label),
+                        tooltip::Position::Top,
+                    )
+                    .gap(4),
+                );
+            }
+            let prefs = &self.cx.layout.prefs;
+            // Fake Mute Detector: heard while they show as muted.
+            if prefs.fake_mute_detector.unwrap_or(false)
+                && live.is_some_and(crate::call::stage::fake_muted)
+            {
+                face = face.push(
+                    tooltip(
+                        self.cx.look.glyph(Icon::TriangleAlert, 16, theme.danger),
+                        controls::tip(
+                            theme,
+                            backcord_iced_kit::i18n::tr("Speaking while muted"),
+                        ),
+                        tooltip::Position::Top,
+                    )
+                    .gap(4),
+                );
+            }
+            // Click to Unmute: muted here, a click unmutes them.
+            if prefs.click_to_unmute.unwrap_or(false)
+                && !live.is_some_and(|live| live.local)
+                && backcord_core::volume::muted(&person.id)
+            {
+                face = face.push(
+                    tooltip(
+                        mouse_area(self.cx.look.glyph(Icon::VolumeOff, 16, theme.danger))
+                            .interaction(iced::mouse::Interaction::Pointer)
+                            .on_press(Message::Call(crate::call::Event::Unmute(
+                                person.id.clone(),
+                            ))),
+                        controls::tip(
+                            theme,
+                            backcord_iced_kit::i18n::tr("Muted for you: click to unmute"),
+                        ),
                         tooltip::Position::Top,
                     )
                     .gap(4),

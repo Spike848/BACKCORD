@@ -339,6 +339,24 @@ pub enum Pref {
     FastPfp(bool),
     BlurNsfw(bool),
     OpenInApp(bool),
+    ForceMono(bool),
+    SoloAudio(bool),
+    SoloPeople(String),
+    UniversalVolume(bool),
+    UniversalVolumeLevel(u32),
+    StereoGuard(bool),
+    IgnoreCalls(bool),
+    IgnoredCallers(String),
+    CameraSounds(bool),
+    FakeMuteDetector(bool),
+    DisableCameras(bool),
+    VoiceDoubleClick(bool),
+    FullAvatarTiles(bool),
+    ClickToUnmute(bool),
+    RandomVoice(bool),
+    MicTestButton(bool),
+    RecordMic(bool),
+    BiggerStreamPreview(bool),
     GifCollections(bool),
     FavoriteMedia(bool),
     Modes(bool),
@@ -1581,6 +1599,87 @@ impl Settings {
             Pref::GifCollections(on) => {
                 prefs.gif_collections_on = Some(on);
                 cx.keep("gif_collections_on", on);
+            }
+            Pref::ForceMono(on) => {
+                prefs.force_mono = Some(on);
+                apply_av(prefs);
+                cx.keep("force_mono", on);
+            }
+            Pref::SoloAudio(on) => {
+                prefs.solo_audio = Some(on);
+                apply_av(prefs);
+                cx.keep("solo_audio", on);
+            }
+            Pref::SoloPeople(list) => {
+                prefs.solo_people = Some(list.clone());
+                apply_av(prefs);
+                cx.keep("solo_people", list);
+            }
+            Pref::UniversalVolume(on) => {
+                prefs.universal_volume = Some(on);
+                apply_av(prefs);
+                cx.keep("universal_volume", on);
+            }
+            Pref::UniversalVolumeLevel(level) => {
+                prefs.universal_volume_level = Some(level);
+                apply_av(prefs);
+                cx.keep("universal_volume_level", level);
+            }
+            Pref::StereoGuard(on) => {
+                prefs.stereo_guard = Some(on);
+                apply_av(prefs);
+                cx.keep("stereo_guard", on);
+            }
+            Pref::IgnoreCalls(on) => {
+                prefs.ignore_calls = Some(on);
+                apply_av(prefs);
+                cx.keep("ignore_calls", on);
+            }
+            Pref::IgnoredCallers(list) => {
+                prefs.ignored_callers = Some(list.clone());
+                apply_av(prefs);
+                cx.keep("ignored_callers", list);
+            }
+            Pref::CameraSounds(on) => {
+                prefs.camera_sounds = Some(on);
+                apply_av(prefs);
+                cx.keep("camera_sounds", on);
+            }
+            Pref::FakeMuteDetector(on) => {
+                prefs.fake_mute_detector = Some(on);
+                cx.keep("fake_mute_detector", on);
+            }
+            Pref::DisableCameras(on) => {
+                prefs.disable_cameras = Some(on);
+                cx.keep("disable_cameras", on);
+            }
+            Pref::VoiceDoubleClick(on) => {
+                prefs.voice_double_click = Some(on);
+                cx.keep("voice_double_click", on);
+            }
+            Pref::FullAvatarTiles(on) => {
+                prefs.full_avatar_tiles = Some(on);
+                cx.keep("full_avatar_tiles", on);
+            }
+            Pref::ClickToUnmute(on) => {
+                prefs.click_to_unmute = Some(on);
+                cx.keep("click_to_unmute", on);
+            }
+            Pref::RandomVoice(on) => {
+                prefs.random_voice = Some(on);
+                cx.keep("random_voice", on);
+            }
+            Pref::MicTestButton(on) => {
+                prefs.mic_test_button = Some(on);
+                cx.keep("mic_test_button", on);
+            }
+            Pref::RecordMic(on) => {
+                prefs.record_mic = Some(on);
+                cx.keep("record_mic", on);
+            }
+            Pref::BiggerStreamPreview(on) => {
+                prefs.bigger_stream_preview = Some(on);
+                cx.keep("bigger_stream_preview", on);
             }
             Pref::OpenInApp(on) => {
                 prefs.open_in_app = Some(on);

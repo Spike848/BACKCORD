@@ -43,6 +43,8 @@ pub struct Sidebar {
     /// The busy voice channel's card under the pointer was put away by a
     /// click or its menu, until the pointer leaves the row.
     pub voice_card_off: bool,
+    /// Voice Double Click: the voice channel last clicked once, and when.
+    pub voice_click: Option<(String, std::time::Instant)>,
     /// The rows' places to drag a channel or category among, and the drag
     /// going on.
     pub places: crate::arrange::Places,
@@ -105,6 +107,7 @@ impl Sidebar {
             rows: Vec::new(),
             scroll: crate::sync::Scroll::new(height),
             voice_card_off: false,
+            voice_click: None,
             places: Default::default(),
             arranging: None,
             moving_person: None,
@@ -495,6 +498,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         // shows it once in it.
         Event::Voice(id) => {
             app.sidebar.voice_card_off = true;
+            // Voice Double Click: a call not yet joined waits for the
+            // second click.
+            if app.layout.prefs.voice_double_click.unwrap_or(false)
+                && app.client.state().voice.room.as_deref() != Some(id.as_str())
+                && !double_clicked(&mut app.sidebar.voice_click, &id, std::time::Instant::now())
+            {
+                return Task::none();
+            }
             app.client.dispatch(Action::SelectRoom(id));
         }
         Event::Toggle(fold) => {
@@ -702,5 +713,39 @@ impl<'a> View<'a> {
             .clip(true)
             .style(move |_| rounded(ground, corners([12.0, 0.0, 0.0, 0.0])))
             .into()
+    }
+}
+
+/// Voice Double Click: whether this click on the voice channel `id` is the
+/// second of a double click; a first one is kept in `last` for the next.
+pub(crate) fn double_clicked(
+    last: &mut Option<(String, std::time::Instant)>,
+    id: &str,
+    now: std::time::Instant,
+) -> bool {
+    const BETWEEN: std::time::Duration = std::time::Duration::from_millis(500);
+    match last.take() {
+        Some((room, at)) if room == id && now.duration_since(at) <= BETWEEN => true,
+        _ => {
+            *last = Some((id.to_owned(), now));
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod voice_double_click_tests {
+    use super::double_clicked;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_voice_channel_joins_on_the_second_click_only() {
+        let start = Instant::now();
+        let mut last = None;
+        assert!(!double_clicked(&mut last, "lounge", start));
+        assert!(double_clicked(&mut last, "lounge", start + Duration::from_millis(200)));
+        assert!(!double_clicked(&mut last, "lounge", start + Duration::from_secs(1)));
+        assert!(!double_clicked(&mut last, "other", start + Duration::from_millis(1100)));
+        assert!(!double_clicked(&mut last, "lounge", start + Duration::from_secs(3)), "too slow");
     }
 }
