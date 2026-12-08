@@ -67,6 +67,7 @@ pub use linked::app_pictures;
 mod messages;
 mod notifications;
 mod notify_plugins;
+pub(crate) mod tweaks;
 #[cfg(test)]
 pub use notify_plugins::Setting as NotifySetting;
 pub use notify_plugins::{
@@ -381,6 +382,10 @@ pub enum Pref {
     RecordMic(bool),
     BiggerStreamPreview(bool),
     VoiceButtons(bool),
+    /// One of Testcord's small plugins on or off, and its text
+    /// (`tweaks.rs`).
+    Tweak(backcord_core::tweaks::Tweak, bool),
+    TweakText(backcord_core::tweaks::Tweak, String),
     GifCollections(bool),
     FavoriteMedia(bool),
     OfficePreview(bool),
@@ -1795,6 +1800,20 @@ impl Settings {
             Pref::VoiceButtons(on) => {
                 prefs.voice_buttons = Some(on);
                 cx.keep("voice_buttons", on);
+            }
+            Pref::Tweak(tweak, on) => {
+                prefs.tweaks.insert(tweak.key().to_owned(), on);
+                tweak.set(on);
+                let kept = prefs.tweaks.clone();
+                cx.keep("tweaks", kept);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::TweakText(tweak, typed) => {
+                tweak.set_text(&typed);
+                prefs.tweak_texts.insert(tweak.key().to_owned(), typed);
+                let kept = prefs.tweak_texts.clone();
+                cx.keep("tweak_texts", kept);
+                cx.request(Request::Changed(Shown::Rows));
             }
             Pref::OpenInApp(on) => {
                 prefs.open_in_app = Some(on);

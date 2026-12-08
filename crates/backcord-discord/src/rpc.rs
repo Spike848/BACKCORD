@@ -56,6 +56,7 @@ pub(crate) fn start(
         // the desktop. An explicit directory also helps Wine/sandbox bridges.
         let directory = std::env::var_os("BACKCORD_DISCORD_RPC_DIR");
         let disabled = std::env::var_os("BACKCORD_DISCORD_RPC").is_some_and(|v| v == "0")
+            || crate::own_activity::local_rpc_off()
             || (crate::client::test_server().is_some() && directory.is_none());
         if !disabled {
             #[cfg(unix)]

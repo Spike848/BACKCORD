@@ -23,7 +23,7 @@ const CACHE_KEY: &str = "discord-cache-key";
 const SAVED: &str = "discord-accounts";
 const SAVED_TOKEN: &str = "discord-token-";
 /// The most accounts kept.
-const MOST_SAVED: usize = 8;
+const MOST_SAVED: usize = 20;
 
 /// What is kept of a saved account under its own entry.
 #[derive(serde::Serialize, serde::Deserialize)]

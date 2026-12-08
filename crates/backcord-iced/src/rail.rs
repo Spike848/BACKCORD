@@ -1465,9 +1465,31 @@ impl<'a> View<'a> {
             })
             .forced(self.cx.modifiers.control());
         let line = container(bar(theme.outline, 32, 1)).center_x(WIDTH);
-        let items = column![self.home_tile(), line, list]
-            .spacing(GAP)
-            .width(WIDTH);
+        let mut items = column![self.home_tile()].spacing(GAP).width(WIDTH);
+        // Online Friends Count: how many friends are online, under the home.
+        if backcord_core::tweaks::Tweak::OnlineCount.on() {
+            let online = self
+                .cx
+                .state
+                .friends
+                .iter()
+                .filter(|friend| {
+                    friend
+                        .presence
+                        .is_some_and(|presence| presence != backcord_core::chat::Presence::Offline)
+                })
+                .count();
+            items = items.push(
+                container(
+                    text(backcord_iced_kit::i18n::t(format!("{online} online")))
+                        .size(10)
+                        .font(BOLD)
+                        .color(theme.secondary),
+                )
+                .center_x(WIDTH),
+            );
+        }
+        let items = items.push(line).push(list);
         container(items.padding(Padding {
             bottom: 12.0,
             ..Padding::ZERO
@@ -1491,10 +1513,25 @@ impl<'a> View<'a> {
             Some(logo) => container(Pic::square(logo, TILE)).center(TILE).into(),
             None => self.glyph_tile(Icon::Logo, lit),
         };
+        // Home Typing: someone typing in a DM shows on the button.
+        let typing = backcord_core::tweaks::Tweak::HomeTyping.on()
+            && self.cx.state.rooms.iter().any(|room| {
+                room.direct
+                    && self
+                        .cx
+                        .state
+                        .typing
+                        .get(&room.id)
+                        .is_some_and(|names| !names.is_empty())
+            });
         let marks = Marks {
             selected: home.selected,
             unread: home.unread,
-            badge: &home.badge,
+            badge: if typing && home.badge.is_empty() {
+                "•••"
+            } else {
+                &home.badge
+            },
             pointed,
             ..Marks::default()
         };
@@ -1644,7 +1681,8 @@ impl<'a> View<'a> {
         pointed: bool,
     ) -> Element<'a, Message> {
         let tint = hex(tint);
-        if open {
+        // Plain Folder Icon: a closed folder is its glyph too.
+        if open || backcord_core::tweaks::Tweak::PlainFolderIcon.on() {
             return self
                 .cx
                 .look

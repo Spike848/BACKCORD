@@ -60,6 +60,7 @@ pub mod encode;
 #[cfg(feature = "matrix")]
 pub mod experiment;
 pub mod extras;
+pub mod tweaks;
 pub mod fake_nitro;
 pub mod frames;
 pub mod keybinds;

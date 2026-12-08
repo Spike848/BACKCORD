@@ -784,6 +784,10 @@ pub struct Prefs {
     pub bigger_stream_preview: Option<bool>,
     /// Voice Buttons: Message and Mute beside someone in a voice channel.
     pub voice_buttons: Option<bool>,
+    /// Testcord's small plugins (`backcord_core::tweaks`): on or off by
+    /// key, and their texts by key.
+    pub tweaks: BTreeMap<String, bool>,
+    pub tweak_texts: BTreeMap<String, String>,
     /// Favorite Media.
     pub favorite_media: Option<bool>,
     /// Collapsible UI: on, and what Focus View hides beside the server list:

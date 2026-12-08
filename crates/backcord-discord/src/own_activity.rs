@@ -139,6 +139,19 @@ impl Playing {
     }
 }
 
+/// No RPC: the local RPC server isn't started, from the next start.
+static LOCAL_RPC_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// No RPC: `off` keeps the local RPC server (Rich Presence for games and
+/// apps) from starting with the next session.
+pub fn set_local_rpc_off(off: bool) {
+    LOCAL_RPC_OFF.store(off, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn local_rpc_off() -> bool {
+    LOCAL_RPC_OFF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Runs the local RPC server, and detection while `shown` holds, and gives
 /// the activity they make while it holds, until the receiver goes. `found`
 /// hears the game detection alone finds running, which quests count: never

@@ -627,6 +627,10 @@ pub(super) fn nitro_offer<'a>(
     ctx: crate::ctx::Ctx<'a>,
     core: &'a ProfileEditor,
 ) -> Element<'a, Message> {
+    // No Nitro Upsell: the offer goes.
+    if backcord_core::tweaks::Tweak::NoNitroUpsell.on() {
+        return iced::widget::Space::new().into();
+    }
     let theme = ctx.look.theme;
     let sunken = theme.sunken;
     container(

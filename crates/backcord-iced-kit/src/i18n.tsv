@@ -7929,3 +7929,65 @@ Use the current theme for the day	Usa il tema attuale per il giorno
 Use the current theme for the night	Usa il tema attuale per la notte
 THE DAY STARTS AT	IL GIORNO INIZIA ALLE
 THE NIGHT STARTS AT	LA NOTTE INIZIA ALLE
+Custom Timestamps	Orari personalizzati
+Hide Chat Buttons	Nascondi pulsanti chat
+IRC Colors	Colori IRC
+Loading Quotes	Frasi di caricamento
+macOS Buttons	Pulsanti macOS
+Plain Folder Icon	Icona cartella semplice
+Plugins Shortcut	Scorciatoia plugin
+Quick Theme Switcher	Cambio tema rapido
+Window Title	Titolo finestra
+Home Typing	Scrittura su Home
+Online Friends Count	Conteggio amici online
+No Nitro Upsell	Niente pubblicità Nitro
+View Raw	Vedi grezzo
+Decode Base64	Decodifica Base64
+Unit Converter	Convertitore di unità
+Search Selection	Cerca selezione
+Custom Idle	Inattività personalizzata
+Message times in a format of your own (strftime, as %H:%M:%S or %d/%m %H:%M), on every day.	Orari dei messaggi in un formato tuo (strftime, come %H:%M:%S o %d/%m %H:%M), in ogni giorno.
+Hides the chat bar's buttons you choose: formatting, GIFs and stickers, emoji, voice message.	Nasconde i pulsanti della barra chat che scegli: formattazione, GIF e sticker, emoji, messaggio vocale.
+Names without a role colour get a colour of their own, the same for each person everywhere, as IRC clients do.	I nomi senza colore di ruolo ricevono un colore proprio, lo stesso per ogni persona ovunque, come nei client IRC.
+The start-up screen shows your own lines in place of Discord's tips.	La schermata di avvio mostra le tue frasi al posto dei consigli di Discord.
+The window's minimize, maximize and close become macOS's yellow, green and red dots (with BACKCORD's own title bar).	Riduci, ingrandisci e chiudi della finestra diventano i pallini giallo, verde e rosso di macOS (con la barra del titolo di BACKCORD).
+Closed server folders show a plain folder in their colour, not their servers' tiny icons.	Le cartelle server chiuse mostrano una semplice cartella nel loro colore, non le mini icone dei server.
+Adds Plugins to your account's menu (a click on your avatar at the bottom left): it opens this page.	Aggiunge Plug-in al menu del tuo account (un clic sul tuo avatar in basso a sinistra): apre questa pagina.
+Ctrl+Alt+T moves to the next theme, built in or your own; Ctrl+Alt+Shift+T to the one before.	Ctrl+Alt+T passa al tema successivo, integrato o tuo; Ctrl+Alt+Maiusc+T a quello precedente.
+The window's title says what you write here in place of BACKCORD.	Il titolo della finestra dice quello che scrivi qui al posto di BACKCORD.
+The Direct Messages button at the top of the server list shows ••• while someone types to you in a DM.	Il pulsante Messaggi diretti in cima alla lista server mostra ••• mentre qualcuno ti scrive in un DM.
+Under the Direct Messages button, how many of your friends are online.	Sotto il pulsante Messaggi diretti, quanti dei tuoi amici sono online.
+Hides Nitro's adverts: Get Nitro and Upgrade buttons, and the Super Reaction prompt in the emoji picker.	Nasconde le pubblicità di Nitro: i pulsanti Ottieni Nitro e Aggiorna, e l'invito alle Super Reazioni nel selettore emoji.
+Adds View Raw to a message's menu: its text as written, with the markdown, and its ids, to read and copy.	Aggiunge Vedi grezzo al menu di un messaggio: il testo così come è scritto, col markdown, e i suoi ID, da leggere e copiare.
+Adds Decode Base64 to the menu of a message with base64 in it: what it decodes to, to read and copy.	Aggiunge Decodifica Base64 al menu di un messaggio che contiene base64: il testo decodificato, da leggere e copiare.
+Adds Convert Units to the menu of a message with measures in it: metric to imperial and back (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal).	Aggiunge Converti unità al menu di un messaggio con delle misure: da metrico a imperiale e viceversa (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal).
+With text selected in a message, its menu offers to search it on the web with the engine chosen, on Wikipedia, or in the dictionary.	Con del testo selezionato in un messaggio, il menu offre di cercarlo sul web col motore scelto, su Wikipedia o nel dizionario.
+Choose after how many minutes without using BACKCORD you show as idle (Discord's is 10).	Scegli dopo quanti minuti senza usare BACKCORD risulti inattivo (Discord usa 10).
+Write a format to see it here.	Scrivi un formato per vederlo qui.
+Now: {}	Ora: {}
+BACKCORD can't read this format: the usual times show.	BACKCORD non riesce a leggere questo formato: restano gli orari soliti.
+%H hours, %M minutes, %S seconds, %d day, %m month, %Y year, %a weekday, %b month's name, %p AM or PM, %I hours on a 12-hour clock.	%H ore, %M minuti, %S secondi, %d giorno, %m mese, %Y anno, %a giorno della settimana, %b nome del mese, %p AM o PM, %I ore nel formato 12 ore.
+LINES	FRASI
+Separate the lines with |: one is chosen at random at each start. None written, Discord's tips show.	Separa le frasi con |: a ogni avvio ne viene scelta una a caso. Se non ne scrivi, restano i consigli di Discord.
+TITLE	TITOLO
+The mentions waiting still show before it, as (3).	Le menzioni in attesa restano davanti, come (3).
+MINUTES	MINUTI
+From 1 to 1440. To never show as idle, turn off Show me as idle when I'm away in Settings → Account Status.	Da 1 a 1440. Per non risultare mai inattivo, disattiva Mostrami inattivo quando sono via in Impostazioni → Stato account.
+BUTTONS TO HIDE	PULSANTI DA NASCONDERE
+None chosen, all of them go.	Se non ne scegli nessuno, spariscono tutti.
+Formatting	Formattazione
+GIFs and stickers	GIF e sticker
+SEARCH ENGINE	MOTORE DI RICERCA
+Convert Units	Converti unità
+Message ID	ID messaggio
+Author ID	ID autore
+Sent (Unix time)	Inviato (tempo Unix)
+Search the Web	Cerca sul web
+Look up on Wikipedia	Cerca su Wikipedia
+Define	Definizione
+Probably a rickroll: it ends at Never Gonna Give You Up.	Probabilmente un rickroll: finisce su Never Gonna Give You Up.
+No RPC	Niente RPC
+Turns off the local Rich Presence server games and apps talk to, from BACKCORD's next start: they can't show what you do or ask for your account. Detected games still show.	Spegne il server locale di Rich Presence con cui parlano giochi e app, dal prossimo avvio di BACKCORD: non possono mostrare cosa fai né chiedere il tuo account. I giochi rilevati si vedono ancora.
+Icon Export	Esporta icone
+Adds Copy Emoji List to a server's menu: its custom emoji as a Markdown list of names and picture links, to paste anywhere.	Aggiunge Copia elenco emoji al menu di un server: le sue emoji personalizzate come elenco Markdown di nomi e link alle immagini, da incollare dove vuoi.
+Copy Emoji List	Copia elenco emoji

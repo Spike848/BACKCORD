@@ -841,8 +841,22 @@ pub struct Away {
     pub idle_since: Option<u64>,
 }
 
-/// The web client shows its account idle after 10 minutes without input.
+/// The web client shows its account idle after 10 minutes without input;
+/// Custom Idle chooses another time ([`set_idle_after_minutes`]).
 const IDLE_AFTER_MS: u64 = 10 * 60 * 1000;
+static IDLE_AFTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(IDLE_AFTER_MS);
+
+/// Custom Idle: shown idle after `minutes` without input (10 by default).
+pub fn set_idle_after_minutes(minutes: u64) {
+    IDLE_AFTER.store(
+        minutes.clamp(1, 1440) * 60 * 1000,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+fn idle_after_ms() -> u64 {
+    IDLE_AFTER.load(std::sync::atomic::Ordering::Relaxed)
+}
 /// The AFK timeout the settings hold when they say none, in seconds.
 pub const AFK_TIMEOUT: u64 = 60;
 
@@ -860,8 +874,9 @@ impl Away {
         let Some(since) = inactive_since else {
             return (Self::default(), None);
         };
-        let afk_at = since + afk_timeout.saturating_mul(1000).min(IDLE_AFTER_MS);
-        let idle_at = since + IDLE_AFTER_MS;
+        let idle_after = idle_after_ms();
+        let afk_at = since + afk_timeout.saturating_mul(1000).min(idle_after);
+        let idle_at = since + idle_after;
         let away = Self {
             afk: now_ms >= afk_at,
             idle_since: (show_idle && now_ms >= idle_at).then_some(since),

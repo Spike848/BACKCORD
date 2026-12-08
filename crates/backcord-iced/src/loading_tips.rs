@@ -35,6 +35,18 @@ pub fn tip(seed: u64) -> &'static str {
     backcord_iced_kit::i18n::tr(TIPS[(seed % TIPS.len() as u64) as usize])
 }
 
+/// The line the start-up screen shows: one of Loading Quotes' own while
+/// it's on and has some, else Discord's tip.
+pub fn shown_tip(seed: u64) -> String {
+    if let Some(text) = backcord_core::tweaks::Tweak::LoadingQuotes.text_if_on() {
+        let quotes = backcord_core::tweaks::quotes(&text);
+        if !quotes.is_empty() {
+            return quotes[(seed % quotes.len() as u64) as usize].to_owned();
+        }
+    }
+    tip(seed).to_owned()
+}
+
 /// The seed for this start: the clock's milliseconds.
 pub fn seed() -> u64 {
     backcord_core::clock::now_ms()

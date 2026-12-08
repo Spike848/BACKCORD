@@ -1721,7 +1721,8 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     // As Discord's: the GIFs, the stickers, then the emoji, in one
     // picker, in a Discord room.
     let mut buttons = row![].spacing(6).align_y(Alignment::End);
-    if look.enabled {
+    use backcord_core::tweaks::hides_chat_button as hidden;
+    if look.enabled && !hidden("format") {
         buttons = buttons.push(lift(crate::format::button(
             ctx,
             crate::format::Target::Writing(Writing::Draft),
@@ -1732,7 +1733,7 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     // stickers where there are no GIFs), its picker's tabs move between
     // them, and it's lit, and closes the picker, while either shows.
     let (gifs, stickers) = (state.can_pick_gifs(), state.can_pick_stickers());
-    if gifs || stickers {
+    if (gifs || stickers) && !hidden("gifs") {
         let tab = match shown {
             Some(tab @ (Tab::Gifs | Tab::Stickers)) => tab,
             _ if gifs => Tab::Gifs,
@@ -1803,7 +1804,7 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     if let Some(button) = crate::quick_tools::composer_button(ctx, look.enabled) {
         buttons = buttons.push(lift(button));
     }
-    if let Some(mic) = crate::voice_note::button(ctx) {
+    if let Some(mic) = crate::voice_note::button(ctx).filter(|_| !hidden("mic")) {
         buttons = buttons.push(lift(mic));
     }
     // Compact Compose: the buttons wait until the field has the keys or a
@@ -1814,6 +1815,9 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         && ctx.composer.draft.text().is_empty();
     let emoji = if compact {
         row![]
+    }
+    let emoji = if hidden("emoji") {
+        buttons
     } else {
         buttons.push(lift(composer_button(
             ctx,

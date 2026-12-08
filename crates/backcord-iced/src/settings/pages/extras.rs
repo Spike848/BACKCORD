@@ -94,6 +94,8 @@ pub enum Extra {
     IgnoreCalls,
     /// A tweak's settings (`tweaks.rs`).
     Tweak(super::tweaks::Tweak),
+    /// One of Testcord's small plugins (`tweaks.rs`).
+    Tweak(backcord_core::tweaks::Tweak),
 }
 
 /// Whitelisted Emojis' card and dialog text.
@@ -177,6 +179,7 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     );
     backcord_core::extras::set_camera_sounds(prefs.camera_sounds.unwrap_or(false));
     backcord_core::extras::set_open_in_app(prefs.open_in_app.unwrap_or(false));
+    super::tweaks::apply_tweaks(prefs);
     backcord_core::extras::set_favorite_media(prefs.favorite_media.unwrap_or(false));
     backcord_core::extras::set_office_preview(prefs.office_preview.unwrap_or(false));
     backcord_core::extras::set_fix_file_extensions(prefs.fix_file_extensions.unwrap_or(false));
@@ -699,6 +702,7 @@ impl PluginGroup {
     pub fn of(flip: &Pref) -> Option<Self> {
         use super::quick_tools::Setting as Quick;
         Some(match flip {
+            Pref::Tweak(tweak, _) => super::tweaks::group(*tweak),
             Pref::QuickTools(Quick::GameActivityToggle(..)) => PluginGroup::Activity,
             Pref::Composing(..)
             | Pref::ComposePlus(..)
@@ -3479,6 +3483,7 @@ impl<'a> Page<'a> {
                     ],
                 )
             }
+            Extra::Tweak(tweak) => self.tweak_extra(tweak),
             Extra::ClientBlock => (
                 tr("Client Side Block"),
                 tr(CLIENT_BLOCK_ABOUT),
