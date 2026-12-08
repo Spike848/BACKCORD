@@ -34,10 +34,12 @@ pub enum Switch {
     ServerProfilesToolbox,
     AccountServerProfile,
     RememberYou,
+    BetterImageEditor,
+    UnlockedAvatarZoom,
 }
 
 /// Every one, in the order Plugins lists them.
-pub const ALL: [Switch; 10] = [
+pub const ALL: [Switch; 12] = [
     Switch::UserPfp,
     Switch::EditUsers,
     Switch::Disguise,
@@ -48,6 +50,8 @@ pub const ALL: [Switch; 10] = [
     Switch::ServerProfilesToolbox,
     Switch::AccountServerProfile,
     Switch::RememberYou,
+    Switch::BetterImageEditor,
+    Switch::UnlockedAvatarZoom,
 ];
 
 impl Switch {
@@ -64,6 +68,8 @@ impl Switch {
             Switch::ServerProfilesToolbox => "server_profiles_toolbox",
             Switch::AccountServerProfile => "account_panel_server_profile",
             Switch::RememberYou => "i_remember_you",
+            Switch::BetterImageEditor => "better_image_editor",
+            Switch::UnlockedAvatarZoom => "unlocked_avatar_zoom",
         }
     }
 
@@ -115,6 +121,14 @@ impl Switch {
             Switch::RememberYou => (
                 "I Remember You",
                 "Keeps on this PC everyone and every server your account had among its friends, DMs and servers, with their names, in case one is lost: its settings list them.",
+            ),
+            Switch::BetterImageEditor => (
+                "Better Image Editor",
+                "A new avatar or banner is framed before it goes on: drag it, zoom it, and it's cut to shape. The last picture and its framing are remembered for each profile and open again next time.",
+            ),
+            Switch::UnlockedAvatarZoom => (
+                "Unlocked Avatar Zoom",
+                "Framing a new avatar or banner zooms in up to 12 times rather than 3, for a small part of a large picture.",
             ),
         }
     }

@@ -833,6 +833,9 @@ pub struct Prefs {
     /// The people plug-ins kept on this PC (`settings/pages/people_plus.rs`):
     /// on or off by key.
     pub people_plus: BTreeMap<String, bool>,
+    /// Better Image Editor: the last picture and framing of each profile's
+    /// avatar and banner (`crop_step.rs`).
+    pub image_framings: BTreeMap<String, crate::crop_step::Framing>,
     /// Favorite Media.
     pub favorite_media: Option<bool>,
     /// Collapsible UI: on, and what Focus View hides beside the server list:
