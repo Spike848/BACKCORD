@@ -7,13 +7,14 @@
 //! the moment (a key starting with `~`) isn't kept.
 
 use std::{
+    collections::HashMap,
     fmt::Write as _,
     sync::Mutex,
     time::{Duration, Instant},
 };
 
 use backcord_core::backcord_discord::{live_watch, obs, webhook_send};
-use backcord_core::{calendar, message_stats, plugin_url, tool_track};
+use backcord_core::{calendar, member_profiles, message_stats, plugin_url, tool_track};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Element, Subscription, Task,
@@ -111,7 +112,7 @@ impl Tool {
                 "A calendar of your own in its settings: events with a note, once or every day, week, month or year, and a notification when each comes, or the minutes before it you choose."
             }
             Tool::MemberExport => {
-                "Saves the open channel's member list, as far as it's loaded, to a JSON or CSV file: ids, names, avatars, roles, status, server tags and boosts."
+                "Saves the open channel's member list, as far as it's loaded, to a JSON or CSV file: ids, names, avatars, roles, status, server tags and boosts; with Include profiles, bios and badges too."
             }
             Tool::FetchTimer => {
                 "Beside the channel's name, how long its messages took to come when you opened it: those kept on this PC, then Discord's."
@@ -439,6 +440,12 @@ static SOCKET_SENT: Mutex<Option<Instant>> = Mutex::new(None);
 /// listener.
 pub fn subscriptions(prefs: &Prefs) -> Vec<Subscription<Message>> {
     let mut subscriptions = Vec::new();
+    // Member Export's progress, while profiles are asked for.
+    if member_profiles::progress().is_some() {
+        subscriptions.push(
+            iced::time::every(Duration::from_millis(500)).map(|_| Message::ToolJob(Job::Progress)),
+        );
+    }
     if is_on(prefs, Tool::Calendar) {
         subscriptions
             .push(iced::time::every(Duration::from_secs(20)).map(|_| Message::ToolJob(Job::Tick)));
@@ -531,8 +538,12 @@ pub enum Job {
     /// Webhook Send's Send, and how it went.
     SendWebhook,
     WebhookSent(Result<(), String>),
-    /// Member Export's Export.
+    /// Member Export's Export; Stop for Include profiles, its progress
+    /// shown again, and the members to save.
     ExportMembers,
+    StopProfiles,
+    Progress,
+    SaveMembers(Box<MembersOut>),
     /// OBS Remote Control: an ask, and OBS's answer.
     Obs(obs::Ask),
     ObsAnswered(Result<String, String>),
@@ -623,21 +634,58 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             }
         },
         Job::ExportMembers => {
-            if !is_on(prefs, Tool::MemberExport) {
+            if !is_on(prefs, Tool::MemberExport) || member_profiles::progress().is_some() {
                 return Task::none();
             }
+            let with_profiles = !text_of(prefs, "member_export_profiles").is_empty();
             let state = app.client.state();
             let Some(Ok(members)) = state.members.clone() else {
                 return notice("Open a channel whose member list has loaded first.");
             };
+            let room = state.selected.clone().unwrap_or_default();
             let place = state
-                .selected
-                .as_deref()
-                .and_then(|room| state.rooms.iter().find(|known| known.id == room))
+                .rooms
+                .iter()
+                .find(|known| known.id == room)
                 .map(|room| room.name.clone())
                 .unwrap_or_default();
-            let json = members_json(&members);
-            let csv = members_csv(&members);
+            let members = members.to_vec();
+            if !with_profiles {
+                return Task::done(Message::ToolJob(Job::SaveMembers(Box::new(MembersOut {
+                    members,
+                    place,
+                    profiles: None,
+                }))));
+            }
+            let guild = backcord_core::discord::parse_room(&room)
+                .map(|(guild, _)| guild.to_owned())
+                .filter(|guild| guild.bytes().all(|b| b.is_ascii_digit()));
+            let users: Vec<String> = members
+                .iter()
+                .filter(|member| !member.bot)
+                .map(|member| member.id.clone())
+                .collect();
+            Task::perform(member_profiles::fetch(users, guild), move |profiles| {
+                Message::ToolJob(Job::SaveMembers(Box::new(MembersOut {
+                    members,
+                    place,
+                    profiles: Some(profiles),
+                })))
+            })
+        }
+        Job::StopProfiles => {
+            member_profiles::stop();
+            Task::none()
+        }
+        Job::Progress => Task::none(),
+        Job::SaveMembers(out) => {
+            let MembersOut {
+                members,
+                place,
+                profiles,
+            } = *out;
+            let json = members_json(&members, profiles.as_ref());
+            let csv = members_csv(&members, profiles.as_ref());
             let count = members.len();
             Task::perform(
                 async move {
@@ -854,9 +902,22 @@ fn file_safe(name: &str) -> String {
     }
 }
 
-/// What Member Export saves of each member.
-fn member_fields(member: &backcord_core::chat::ChatMember) -> serde_json::Value {
-    serde_json::json!({
+/// Member Export's members, with their profiles when Include profiles
+/// asked for them, to save.
+#[derive(Clone, Debug)]
+pub struct MembersOut {
+    members: Vec<backcord_core::chat::ChatMember>,
+    place: String,
+    profiles: Option<HashMap<String, member_profiles::Profile>>,
+}
+
+/// What Member Export saves of each member: with `profiles`, their bio
+/// and badges too.
+fn member_fields(
+    member: &backcord_core::chat::ChatMember,
+    profiles: Option<&HashMap<String, member_profiles::Profile>>,
+) -> serde_json::Value {
+    let mut fields = serde_json::json!({
         "id": member.id,
         "username": member.username,
         "display_name": member.name,
@@ -870,16 +931,35 @@ fn member_fields(member: &backcord_core::chat::ChatMember) -> serde_json::Value 
         "server_tag": member.tag.as_ref().map(|tag| tag.text.to_string()),
         "boosting_since": member.boosting_since,
         "timed_out_until": member.timed_out_until,
-    })
+    });
+    if let Some(profiles) = profiles {
+        let profile = profiles.get(&member.id);
+        fields["bio"] = serde_json::json!(profile.map(|profile| profile.bio.clone()));
+        fields["badges"] = serde_json::json!(
+            profile
+                .map(|profile| profile.badges.clone())
+                .unwrap_or_default()
+        );
+    }
+    fields
 }
 
-fn members_json(members: &[backcord_core::chat::ChatMember]) -> String {
-    let list: Vec<serde_json::Value> = members.iter().map(member_fields).collect();
+fn members_json(
+    members: &[backcord_core::chat::ChatMember],
+    profiles: Option<&HashMap<String, member_profiles::Profile>>,
+) -> String {
+    let list: Vec<serde_json::Value> = members
+        .iter()
+        .map(|member| member_fields(member, profiles))
+        .collect();
     serde_json::to_string_pretty(&list).unwrap_or_default()
 }
 
-fn members_csv(members: &[backcord_core::chat::ChatMember]) -> String {
-    const COLUMNS: [&str; 10] = [
+fn members_csv(
+    members: &[backcord_core::chat::ChatMember],
+    profiles: Option<&HashMap<String, member_profiles::Profile>>,
+) -> String {
+    let mut columns = vec![
         "id",
         "username",
         "display_name",
@@ -891,11 +971,14 @@ fn members_csv(members: &[backcord_core::chat::ChatMember]) -> String {
         "server_tag",
         "boosting_since",
     ];
-    let mut csv = COLUMNS.join(",");
+    if profiles.is_some() {
+        columns.extend(["bio", "badges"]);
+    }
+    let mut csv = columns.join(",");
     csv.push('\n');
     for member in members {
-        let fields = member_fields(member);
-        let line: Vec<String> = COLUMNS
+        let fields = member_fields(member, profiles);
+        let line: Vec<String> = columns
             .iter()
             .map(|column| csv_cell(&fields[*column]))
             .collect();
@@ -1185,17 +1268,45 @@ impl<'a> Page<'a> {
             Tool::MemberExport => {
                 options.push(form::note(
                     theme,
-                    tr("Open a channel and its member list first: what's loaded of it is saved. Badges and bios aren't part of Discord's member list, so they aren't in the file."),
+                    tr("Open a channel and its member list first: what's loaded of it is saved."),
                 ));
+                let profiles = !text_of(prefs, "member_export_profiles").is_empty();
+                options.push(
+                    form::switch(
+                        tr("Include profiles (bio, badges)"),
+                        profiles,
+                        Some(set(Setting::Text(
+                            "member_export_profiles",
+                            if profiles { String::new() } else { "1".to_owned() },
+                        ))),
+                    )
+                    .description(tr(
+                        "Asks Discord for each member's profile, one after another, and adds their bio and badges to the file.",
+                    ))
+                    .view(self.cx.look),
+                );
+                let running = member_profiles::progress();
                 options.push(
                     action(
                         theme,
                         tr("Export Members…"),
                         Kind::Primary,
-                        job(Job::ExportMembers),
+                        job(Job::ExportMembers).filter(|_| running.is_none()),
                     )
                     .into(),
                 );
+                if let Some((done, total)) = running {
+                    options.push(small(t(format!("Profiles: {done} of {total}"))));
+                    options.push(
+                        action(
+                            theme,
+                            tr("Stop"),
+                            Kind::Danger,
+                            Some(Message::ToolJob(Job::StopProfiles)),
+                        )
+                        .into(),
+                    );
+                }
             }
             Tool::MessageStats => {
                 let goal = number(prefs, "message_goal", 0) as u32;
@@ -1591,7 +1702,12 @@ mod tests {
         assert_eq!(csv_cell(&serde_json::json!(["1", "2"])), "1 2");
         assert_eq!(csv_cell(&serde_json::Value::Null), "");
         assert_eq!(csv_cell(&serde_json::json!(false)), "false");
-        assert!(members_csv(&[]).starts_with("id,username,display_name"));
+        assert!(members_csv(&[], None).starts_with("id,username,display_name"));
+        assert!(
+            members_csv(&[], Some(&HashMap::new()))
+                .trim_end()
+                .ends_with("bio,badges")
+        );
         assert_eq!(file_safe("général chat!"), "général-chat");
     }
 }

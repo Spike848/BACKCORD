@@ -8266,3 +8266,8 @@ Write a message or fill in the embed first.	Scrivi prima un messaggio o compila 
 Discord answered {}: {}	Discord ha risposto {}: {}
 Star	Stella
 Starred	Preferiti
+Saves the open channel's member list, as far as it's loaded, to a JSON or CSV file: ids, names, avatars, roles, status, server tags and boosts; with Include profiles, bios and badges too.	Salva la lista membri del canale aperto, per quanto è caricata, in un file JSON o CSV: ID, nomi, avatar, ruoli, stato, tag del server e potenziamenti; con Includi profili, anche bio e badge.
+Open a channel and its member list first: what's loaded of it is saved.	Apri prima un canale e la sua lista membri: si salva quello che ne è caricato.
+Include profiles (bio, badges)	Includi profili (bio, badge)
+Asks Discord for each member's profile, one after another, and adds their bio and badges to the file.	Chiede a Discord il profilo di ogni membro, uno dopo l'altro, e aggiunge bio e badge al file.
+Profiles: {} of {}	Profili: {} di {}
