@@ -61,6 +61,7 @@ pub use linked::app_pictures;
 mod messages;
 mod notifications;
 mod notify_plugins;
+pub(crate) mod tweaks;
 #[cfg(test)]
 pub use notify_plugins::Setting as NotifySetting;
 pub use notify_plugins::{
@@ -339,6 +340,10 @@ pub enum Pref {
     FastPfp(bool),
     BlurNsfw(bool),
     OpenInApp(bool),
+    /// One of Testcord's small plugins on or off, and its text
+    /// (`tweaks.rs`).
+    Tweak(backcord_core::tweaks::Tweak, bool),
+    TweakText(backcord_core::tweaks::Tweak, String),
     GifCollections(bool),
     FavoriteMedia(bool),
     Modes(bool),
@@ -1581,6 +1586,18 @@ impl Settings {
             Pref::GifCollections(on) => {
                 prefs.gif_collections_on = Some(on);
                 cx.keep("gif_collections_on", on);
+            }
+            Pref::Tweak(tweak, on) => {
+                prefs.tweaks.insert(tweak.key().to_owned(), on);
+                tweak.set(on);
+                cx.keep("tweaks", &prefs.tweaks);
+                cx.request(Request::Changed(Shown::Rows));
+            }
+            Pref::TweakText(tweak, typed) => {
+                tweak.set_text(&typed);
+                prefs.tweak_texts.insert(tweak.key().to_owned(), typed);
+                cx.keep("tweak_texts", &prefs.tweak_texts);
+                cx.request(Request::Changed(Shown::Rows));
             }
             Pref::OpenInApp(on) => {
                 prefs.open_in_app = Some(on);

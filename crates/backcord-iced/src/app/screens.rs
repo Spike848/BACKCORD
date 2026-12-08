@@ -177,6 +177,7 @@ impl App {
     pub fn status_event(&mut self, event: crate::status::Event) -> Task<Message> {
         use crate::status::Event;
         let settings = matches!(event, Event::Settings);
+        let plugins = matches!(event, Event::Plugins);
         if matches!(event, Event::Emoji) {
             let at = self.pressed.get();
             return crate::picker::open_picker(
@@ -189,6 +190,9 @@ impl App {
         let task = self.status.update(event, &mut cx);
         if settings {
             return self.open_settings(crate::settings::Section::Account);
+        }
+        if plugins {
+            return self.open_settings(crate::settings::Section::Extras);
         }
         task
     }

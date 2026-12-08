@@ -1215,10 +1215,16 @@ impl App {
             .iter()
             .map(|room| room.mentions)
             .sum();
+        // Window Title: the person's own words in place of the name.
+        let name = backcord_core::tweaks::Tweak::WindowTitle
+            .text_if_on()
+            .map(|title| title.trim().to_owned());
+        let name = name.as_deref().unwrap_or("BACKCORD");
         match waiting {
-            0 => backcord_iced_kit::i18n::tr("BACKCORD").to_owned(),
-            1..=99 => format!("({waiting}) BACKCORD"),
-            _ => "(99+) BACKCORD".to_owned(),
+            0 if name == "BACKCORD" => backcord_iced_kit::i18n::tr("BACKCORD").to_owned(),
+            0 => name.to_owned(),
+            1..=99 => format!("({waiting}) {name}"),
+            _ => format!("(99+) {name}"),
         }
     }
 

@@ -39,6 +39,17 @@ impl DateFormat {
     }
 }
 
+/// Custom Timestamps' format (checked by `tweaks::format_ok`), while on.
+static CUSTOM_FORMAT: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Custom Timestamps: message times in `format`, a strftime format chrono
+/// writes, or as usual for none.
+pub fn set_custom_format(format: Option<String>) {
+    *CUSTOM_FORMAT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = format;
+}
+
 const AUTO_FORMAT: u8 = 0;
 static FORMAT: AtomicU8 = AtomicU8::new(AUTO_FORMAT);
 
@@ -288,6 +299,14 @@ where
 /// clock and `10/20/2026 9:41 PM` on a 12-hour one, as British and American
 /// English write it, unless a date format is chosen.
 pub fn sent(seconds: u64, now: u64, twelve_hour: bool, with_seconds: bool) -> String {
+    // Custom Timestamps: the person's own format, on every day.
+    if let Some(format) = CUSTOM_FORMAT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_deref()
+    {
+        return at(&Local, seconds).format(format).to_string();
+    }
     sent_in(
         &Local,
         seconds,

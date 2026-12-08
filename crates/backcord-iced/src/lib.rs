@@ -80,6 +80,7 @@ mod forward;
 mod found;
 mod frame;
 mod link_check;
+mod text_tools;
 mod message_log;
 mod mod_view;
 mod modify_attachment;

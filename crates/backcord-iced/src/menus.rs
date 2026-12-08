@@ -297,6 +297,11 @@ pub enum MenuAct {
     QuoteImage,
     /// Link Check: where the message's links go.
     CheckLinks,
+    /// View Raw, Decode Base64 or Unit Converter (`text_tools.rs`).
+    TextTool(crate::text_tools::Tool),
+    /// Search Selection: the words selected searched on the engine chosen
+    /// (0), Wikipedia (1) or Wiktionary (2).
+    SearchWeb(u8),
     /// A link in the message's text, its address in the row's `key`:
     /// copied or opened.
     CopyTextLink,
@@ -641,6 +646,20 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             backcord_iced_kit::i18n::tr("Copy selection"),
             Icon::TextSelect,
         ));
+        // Search Selection: the words on the web.
+        if backcord_core::tweaks::Tweak::SearchSelection.on() {
+            for (place, label, icon) in [
+                (0, "Search the Web", Icon::Search),
+                (1, "Look up on Wikipedia", Icon::Globe),
+                (2, "Define", Icon::StickyNote),
+            ] {
+                rows.push(row(
+                    MenuAct::SearchWeb(place),
+                    backcord_iced_kit::i18n::tr(label),
+                    icon,
+                ));
+            }
+        }
     }
     if message.poll.as_ref().is_some_and(|poll| poll.can_end) {
         rows.push(row(
@@ -803,6 +822,15 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             backcord_iced_kit::i18n::tr("Check Links"),
             Icon::Link,
         ));
+    }
+    if !state.preview {
+        for (tool, label, icon) in crate::text_tools::rows(&message.body) {
+            rows.push(row(
+                MenuAct::TextTool(tool),
+                backcord_iced_kit::i18n::tr(label),
+                icon,
+            ));
+        }
     }
     // Last, as Discord's client puts it.
     if link.is_some() {
@@ -1247,6 +1275,16 @@ pub fn act(
             Some(copied) => Task::batch([iced::clipboard::write(copied), focus]),
             None => focus,
         },
+        MenuAct::SearchWeb(place) => {
+            if let Some(words) = crate::timeline::selection::copied_selection(app) {
+                crate::browser::open(&backcord_core::tweaks::search_page(place, &words));
+            }
+            focus
+        }
+        MenuAct::TextTool(tool) => Task::batch([
+            focus,
+            crate::text_tools::update(app, crate::text_tools::Event::Open(tool, item)),
+        ]),
         MenuAct::Delete => {
             app.client.dispatch(Action::RequestDelete(item));
             app.confirm_focus = true;

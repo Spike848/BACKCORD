@@ -610,6 +610,10 @@ impl<'a> View<'a> {
         use backcord_iced_kit::i18n::tr;
         let theme = self.cx.look.theme;
         let nitro = self.cx.app.discord_nitro();
+        // No Nitro Upsell: without Nitro there's no toggle to offer it.
+        if !nitro && backcord_core::tweaks::Tweak::NoNitroUpsell.on() {
+            return iced::widget::Space::new().into();
+        }
         let on = on && nitro;
         let tint = if on { theme.accent } else { theme.secondary };
         let glyph = self.cx.look.glyph(Icon::Gem, 20, tint);

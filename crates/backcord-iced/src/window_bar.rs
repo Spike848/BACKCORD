@@ -1037,6 +1037,36 @@ fn bar_button<'a>(
 /// do, so the close box is 2 px narrower and its glyph keeps its place.
 fn caption_button(app: &App, icon: Icon, event: Event, close: bool) -> Element<'_, Message> {
     let theme = &app.theme;
+    // macOS Buttons: a red, yellow or green dot, a shade lighter pointed.
+    if backcord_core::tweaks::Tweak::MacButtons.on() {
+        let rgb = match event {
+            Event::Close => 0x00FF_5F57,
+            Event::Minimize => 0x00FE_BC2E,
+            _ => 0x0028_C840,
+        };
+        let colour = iced::Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+        let dot = move |alpha: f32| {
+            container(Space::new())
+                .width(13)
+                .height(13)
+                .style(move |_| iced::widget::container::Style {
+                    background: Some(iced::Background::Color(iced::Color { a: alpha, ..colour })),
+                    border: iced::Border {
+                        radius: 7.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+        };
+        let face: Element<'_, Message> = Hover::new(dot(0.85), dot(1.0)).into();
+        return button(container(face).center(Length::Fill))
+            .padding(0)
+            .width(24)
+            .height(HEIGHT)
+            .on_press(Message::Bar(event))
+            .style(lit_style(None, iced::Color::TRANSPARENT, 0.0))
+            .into();
+    }
     let size = CAPTION_GLYPH as f32;
     let base = app
         .look()

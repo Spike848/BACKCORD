@@ -381,6 +381,9 @@ impl App {
         if let Some(dialog) = crate::link_check::view(self.link_check.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::LinkCheck), dialog));
         }
+        if let Some(dialog) = crate::text_tools::view(self.text_tool.as_ref(), self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::TextTool), dialog));
+        }
         if let Some(dialog) = crate::secret_chat::view(self.secret_chat.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::SecretChat), dialog));
         }

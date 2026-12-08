@@ -223,6 +223,8 @@ pub struct App {
     pub file_host_uploading: Option<String>,
     /// Link Check's dialog, while it's open.
     pub link_check: Option<crate::link_check::Shown>,
+    /// View Raw's, Decode Base64's or Unit Converter's dialog, while open.
+    pub text_tool: Option<crate::text_tools::Shown>,
     /// View Icons: the large pictures already downloaded ahead, once each.
     pub icons_ahead: std::collections::HashSet<String>,
     /// Stream Proof, while on.
@@ -506,6 +508,7 @@ impl App {
             anonli_uploading: None,
             file_host_uploading: None,
             link_check: None,
+            text_tool: None,
             stream_proof: Default::default(),
             notes: Default::default(),
             gallery_open: false,
@@ -739,6 +742,7 @@ impl App {
             Message::AnonLi(event) => crate::anonli::update(self, event),
             Message::FileHost(event) => crate::file_hosts::update(self, event),
             Message::LinkCheck(event) => crate::link_check::update(self, event),
+            Message::TextTool(event) => crate::text_tools::update(self, event),
             Message::StatusCycler(event) => crate::status_cycler::update(self, event),
             Message::Composing(event) => crate::composing::update(self, event),
             Message::QuickTools(event) => crate::quick_tools::update(self, event),

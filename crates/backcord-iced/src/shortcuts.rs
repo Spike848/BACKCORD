@@ -45,6 +45,9 @@ pub enum Shortcut {
     JumpToFirstUnread,
     /// Ctrl+I.
     Inbox,
+    /// Quick Theme Switcher: Ctrl+Alt+T to the next theme, with Shift to
+    /// the one before.
+    NextTheme(bool),
     /// Ctrl+Shift+E, with the inbox open.
     MarkTopInboxRead,
     /// Ctrl+P.
@@ -124,6 +127,11 @@ pub fn of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
                 ("n", true, true, true) => Some(Shortcut::CreateThread),
                 ("t", true, false, true) => Some(Shortcut::CreateGroup),
                 ("n", true, false, true) => Some(Shortcut::CreateServer),
+                ("t", true, true, back)
+                    if backcord_core::tweaks::Tweak::ThemeSwitcher.on() =>
+                {
+                    Some(Shortcut::NextTheme(back))
+                }
                 ("t", false, true, false) if backcord_core::quick_tools::convert_times() => {
                     Some(Shortcut::ConvertTimes)
                 }
@@ -167,6 +175,20 @@ impl App {
                 self.sync()
             }
             Shortcut::Inbox => self.update(Message::Bar(crate::window_bar::Event::Inbox)),
+            Shortcut::NextTheme(back) => {
+                let custom: Vec<String> = self.themes.custom.iter().map(|c| c.id.clone()).collect();
+                let ids: Vec<&str> = backcord_core::theme::BUILT_IN
+                    .iter()
+                    .map(|built_in| built_in.id)
+                    .chain(custom.iter().map(String::as_str))
+                    .collect();
+                let current = self.themes.chosen_id().to_owned();
+                if let Some(next) = backcord_core::tweaks::next_in(&ids, &current, back) {
+                    let next = next.to_owned();
+                    self.choose_theme(&next);
+                }
+                Task::none()
+            }
             Shortcut::MarkTopInboxRead => {
                 self.update(Message::Bar(crate::window_bar::Event::InboxMarkTopRead))
             }

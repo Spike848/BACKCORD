@@ -718,6 +718,10 @@ pub struct Prefs {
     pub blur_nsfw: Option<bool>,
     /// Open in App.
     pub open_in_app: Option<bool>,
+    /// Testcord's small plugins (`backcord_core::tweaks`): on or off by
+    /// key, and their texts by key.
+    pub tweaks: BTreeMap<String, bool>,
+    pub tweak_texts: BTreeMap<String, String>,
     /// Favorite Media.
     pub favorite_media: Option<bool>,
     /// Collapsible UI: on, and what Focus View hides beside the server list:

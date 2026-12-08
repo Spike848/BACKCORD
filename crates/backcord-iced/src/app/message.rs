@@ -202,6 +202,9 @@ pub enum Message {
     FileHost(crate::file_hosts::Event),
     /// Link Check's dialog (`link_check.rs`).
     LinkCheck(crate::link_check::Event),
+    /// View Raw's, Decode Base64's and Unit Converter's dialog
+    /// (`text_tools.rs`).
+    TextTool(crate::text_tools::Event),
     StatusCycler(crate::status_cycler::Event),
     /// The plug-ins for writing and messages (`composing.rs`).
     Composing(crate::composing::Event),

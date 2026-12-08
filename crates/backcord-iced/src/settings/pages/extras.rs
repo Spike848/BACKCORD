@@ -77,6 +77,8 @@ pub enum Extra {
     Timezones,
     CollapsibleUi,
     ClientBlock,
+    /// One of Testcord's small plugins (`tweaks.rs`).
+    Tweak(backcord_core::tweaks::Tweak),
 }
 
 /// Client Side Block's card and dialog text.
@@ -117,6 +119,7 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     );
     backcord_core::extras::set_fast_pfp(prefs.fast_pfp.unwrap_or(false));
     backcord_core::extras::set_open_in_app(prefs.open_in_app.unwrap_or(false));
+    super::tweaks::apply_tweaks(prefs);
     backcord_core::extras::set_favorite_media(prefs.favorite_media.unwrap_or(false));
     backcord_core::extras::set_embedded_urls(prefs.embedded_urls.unwrap_or(false));
     backcord_core::extras::set_block_keywords(
@@ -635,6 +638,7 @@ impl PluginGroup {
     pub fn of(flip: &Pref) -> Option<Self> {
         use super::quick_tools::Setting as Quick;
         Some(match flip {
+            Pref::Tweak(tweak, _) => super::tweaks::group(*tweak),
             Pref::QuickTools(Quick::GameActivityToggle(..)) => PluginGroup::Activity,
             Pref::Composing(..)
             | Pref::QuickTools(..)
@@ -1625,6 +1629,7 @@ impl<'a> Page<'a> {
             ),
         ])
         .chain(self.notify_cards())
+        .chain(self.tweak_cards())
         .flatten()
         .collect();
         let search = form::field(
@@ -2825,6 +2830,7 @@ impl<'a> Page<'a> {
                     rows,
                 )
             }
+            Extra::Tweak(tweak) => self.tweak_extra(tweak),
             Extra::ClientBlock => (
                 tr("Client Side Block"),
                 tr(CLIENT_BLOCK_ABOUT),

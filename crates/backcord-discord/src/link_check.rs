@@ -89,7 +89,46 @@ fn warnings_of(url: &Url) -> Vec<&'static str> {
     if !url.username().is_empty() {
         warnings.push("The address hides a name before @, a common trick.");
     }
+    if rickroll(url) {
+        warnings.push("Probably a rickroll: it ends at Never Gonna Give You Up.");
+    }
     warnings
+}
+
+/// The YouTube videos of Never Gonna Give You Up and its best-known copies.
+const RICKROLLS: [&str; 8] = [
+    "dQw4w9WgXcQ",
+    "oHg5SJYRHA0",
+    "xvFZjo5PgG0",
+    "iik25wqIuFo",
+    "ub82Xb1C8os",
+    "j5a0jTc9S10",
+    "6_b7RDuLwcI",
+    "EE-xtCF3T94",
+];
+
+/// AntiRickroll: whether `url` is one of [`RICKROLLS`], however it's
+/// written (youtu.be, watch?v=, shorts, embed).
+pub fn rickroll(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_start_matches("www.").trim_start_matches("m.");
+    if !matches!(host, "youtube.com" | "youtu.be" | "music.youtube.com" | "youtube-nocookie.com") {
+        return false;
+    }
+    let from_query = url
+        .query_pairs()
+        .find(|(name, _)| name == "v")
+        .map(|(_, value)| value.into_owned());
+    let from_path = url
+        .path_segments()
+        .and_then(|mut segments| segments.next_back())
+        .map(str::to_owned);
+    [from_query, from_path]
+        .into_iter()
+        .flatten()
+        .any(|id| RICKROLLS.contains(&id.as_str()))
 }
 
 /// Follows `link` a redirect at a time, up to [`MOST_HOPS`].
@@ -169,6 +208,19 @@ pub async fn trace(link: &str) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rickrolls_are_told_however_written() {
+        for link in [
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ?t=1",
+            "https://m.youtube.com/shorts/oHg5SJYRHA0",
+        ] {
+            assert!(rickroll(&Url::parse(link).unwrap()), "{link}");
+        }
+        assert!(!rickroll(&Url::parse("https://www.youtube.com/watch?v=abcdefghijk").unwrap()));
+        assert!(!rickroll(&Url::parse("https://example.com/dQw4w9WgXcQ").unwrap()));
+    }
 
     #[test]
     fn links_are_found_once_and_tricks_are_named() {

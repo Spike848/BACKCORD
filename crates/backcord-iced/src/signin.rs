@@ -465,7 +465,7 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
                 ))
                 .size(14)
                 .color(theme.muted),
-                text(crate::loading_tips::tip(cx.sign_in.tip))
+                text(crate::loading_tips::shown_tip(cx.sign_in.tip))
                     .size(14)
                     .color(theme.muted)
                     .align_x(Alignment::Center),

@@ -78,6 +78,8 @@ pub enum Event {
     CustomStatus,
     CopyId,
     Settings,
+    /// Plugins Shortcut: Settings' Plugins.
+    Plugins,
     /// Switch Accounts: the accounts kept show or go.
     Accounts,
     /// A saved account, by its id, to switch to.
@@ -202,7 +204,7 @@ impl Status {
                 return iced::clipboard::write(id);
             }
             // The root opens Settings.
-            Event::Settings => self.popover = None,
+            Event::Settings | Event::Plugins => self.popover = None,
             Event::Accounts => {
                 if let Some(popover) = &mut self.popover {
                     popover.accounts = !popover.accounts;
@@ -558,6 +560,13 @@ impl<'a> View<'a> {
             Icon::Settings,
             message(Event::Settings),
         ));
+        if backcord_core::tweaks::Tweak::PluginsButton.on() {
+            second = second.push(self.popover_row(
+                backcord_iced_kit::i18n::tr("Plugins"),
+                Icon::CirclePlus,
+                message(Event::Plugins),
+            ));
+        }
         if state.discord_user.is_some() {
             second = second.push(self.accounts_row(popover.accounts));
             if popover.accounts {

@@ -390,7 +390,8 @@ fn details<'a>(directory: &'a BadgeDirectory, cx: Ctx<'a>) -> Element<'a, Messag
                 .width(Length::Fill),
         );
     }
-    if !directory.nitro && directory.is_nitro(badge) {
+    let upsell = !backcord_core::tweaks::Tweak::NoNitroUpsell.on();
+    if upsell && !directory.nitro && directory.is_nitro(badge) {
         if badge.description.is_empty() {
             how = how.push(Space::new().width(Length::Fill));
         }
@@ -401,7 +402,8 @@ fn details<'a>(directory: &'a BadgeDirectory, cx: Ctx<'a>) -> Element<'a, Messag
             Some(Message::Link(NITRO_PAGE.to_owned(), Point::ORIGIN)),
         ));
     }
-    let has_how = !badge.description.is_empty() || !directory.nitro && directory.is_nitro(badge);
+    let has_how =
+        !badge.description.is_empty() || upsell && !directory.nitro && directory.is_nitro(badge);
     if has_how {
         boxed = boxed.push(how);
     }
