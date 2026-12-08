@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs crates/backcord-discord/tests/fake_server/, fake_interactions.rs and
 # fake_commands.rs, then backcord-core's ignored
-# discord_text, discord_voice and discord_link tests, against testing/fake_discord.ts, then
+# discord_text, discord_voice and discord_link tests and Switch Accounts' app
+# test (application::tests::discord_account), against testing/fake_discord.ts, then
 # crates/backcord-discord/tests/fake_env.rs against it with an environment.
 # Usage: scripts/test-fake-discord [FILTER…], test names or parts of them
 # (`scripts/test-fake-discord forum`), passed to each test binary.
@@ -71,6 +72,10 @@ fi
 start_fake target/fake-discord.log
 BACKCORD_DISCORD_TEST_SERVER=$server \
   cargo test --locked --profile fast -p backcord-core -- --ignored discord_text::tests discord_voice::tests discord_link::tests "$@"
+# Switch Accounts unlinks and links again the login the others' sessions
+# share, so it runs alone.
+BACKCORD_DISCORD_TEST_SERVER=$server \
+  cargo test --locked --profile fast -p backcord-core -- --ignored application::tests::discord_account
 # The example environment, in a fake of its own.
 start_fake target/fake-discord-env.log --env testing/envs/example.json
 BACKCORD_DISCORD_TEST_SERVER=$server \
