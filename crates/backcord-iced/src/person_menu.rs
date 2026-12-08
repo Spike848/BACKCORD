@@ -557,12 +557,17 @@ impl Dialog {
                 if dialog.text.is_none() || dialog.saving {
                     return Task::none();
                 }
+                // User Flags: the timeline's rows show the new label.
+                let relabel = dialog.ask == PersonAsk::LocalFlag;
                 if dialog.ask == PersonAsk::Call && self.ticked {
                     cx.dispatch(Action::SkipCallPrompt(true));
                     cx.keep("skip_call_prompt", true);
                 }
                 let text = std::mem::take(&mut self.text);
                 cx.dispatch(Action::AnswerPerson(text));
+                if relabel {
+                    cx.request(Request::Changed(crate::ctx::Pref::Rows));
+                }
             }
             Event::Close => cx.dispatch(Action::ClosePersonDialog),
         }
