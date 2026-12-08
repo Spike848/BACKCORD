@@ -8581,3 +8581,18 @@ This build of BACKCORD doesn't include Loquendo.	Questa build di BACKCORD non in
 Loquendo speaks on Windows only.	Loquendo parla solo su Windows.
 Toggle Speak with Loquendo	Apri/chiudi Parla con Loquendo
 Open or close the panel where Loquendo says what you type, into the call through your microphone.	Apre o chiude il pannello dove Loquendo dice ciò che scrivi, nella chiamata attraverso il tuo microfono.
+Bot Accounts	Account bot
+Adds Add a Bot Account to Switch Accounts: a bot's token becomes an account beside yours, marked BOT, to read and write as the bot.	Aggiunge Aggiungi un account bot a Cambia account: il token di un bot diventa un account accanto ai tuoi, segnato BOT, per leggere e scrivere come il bot.
+Add a Bot Account	Aggiungi un account bot
+Bot token	Token del bot
+Checking the bot's token...	Controllo il token del bot...
+Added the bot {}: pick it in Switch Accounts.	Bot {} aggiunto: sceglilo in Cambia account.
+Discord refused this bot token.	Discord ha rifiutato questo token di bot.
+That doesn't look like a bot token.	Non sembra un token di bot.
+Bot accounts can't do this.	Gli account bot non possono farlo.
+HOW IT WORKS	COME FUNZIONA
+Open your account's menu (a click on your avatar at the bottom left), then Switch Accounts → Add a Bot Account, and paste the token from Discord's Developer Portal. It stays in the system's credential store.	Apri il menu del tuo account (un clic sul tuo avatar in basso a sinistra), poi Cambia account → Aggiungi un account bot, e incolla il token dal Developer Portal di Discord. Resta nell'archivio credenziali del sistema.
+As a bot, BACKCORD reads, sends, edits and deletes messages, reacts, moderates and joins voice. Friends, the DM list, search, quests, Nitro and read marks on Discord are only for people, so they hide or stay on this device.	Come bot, BACKCORD legge, invia, modifica ed elimina messaggi, reagisce, modera ed entra in vocale. Amici, lista dei DM, ricerca, missioni, Nitro e segni di lettura su Discord sono solo per le persone: si nascondono o restano su questo dispositivo.
+PRIVILEGED INTENTS	INTENT PRIVILEGIATI
+This bot has every privileged intent BACKCORD asks for.	Questo bot ha tutti gli intent privilegiati che BACKCORD chiede.
+This bot lacks privileged intents: {}. Turn them on in Discord's Developer Portal (Bot → Privileged Gateway Intents) to get what they carry.	A questo bot mancano degli intent privilegiati: {}. Attivali nel Developer Portal di Discord (Bot → Privileged Gateway Intents) per ricevere ciò che portano.

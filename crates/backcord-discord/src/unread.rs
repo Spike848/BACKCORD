@@ -404,6 +404,16 @@ impl Unreads {
             }
             Event::GuildCreate => {
                 self.learn_server(data);
+                // Bot Accounts: a bot has no read states on Discord, so
+                // what a server holds as it arrives counts as read.
+                if crate::botlogin::active() {
+                    for (channel, last) in &self.last_messages {
+                        self.reads.entry(channel.clone()).or_insert(Read {
+                            last: *last,
+                            mentions: 0,
+                        });
+                    }
+                }
                 true
             }
             Event::UserGuildSettingsUpdate => {

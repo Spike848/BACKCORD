@@ -578,6 +578,26 @@ const TOKEN = "backcord-test-token";
 // changes through the next READY.
 let apiToken = TOKEN;
 let refreshingTo: string | null = null;
+// Bot Accounts: Alice's account as a bot's. "Bot backcord-test-bot-token"
+// signs requests and the bare token identifies, with intents: READY then
+// lists the servers unavailable and a GUILD_CREATE brings each, as a bot
+// gets them. backcord-test-bot-limited is a bot whose application has only
+// the Server Members privileged intent (GET /applications/@me says so in
+// its flags): an IDENTIFY asking for another closes with 4014. A command
+// only a person's client may send closes a bot's gateway with 4001. GET
+// /_control/bot says what the bots identified with, asked, and sent amiss.
+const BOT_TOKEN = "backcord-test-bot-token";
+const BOT_LIMITED_TOKEN = "backcord-test-bot-limited";
+const BOT_PRIVILEGED = (1 << 1) | (1 << 8) | (1 << 15);
+/** The privileged intents each bot's application has. */
+const botIntents = (token: string) => (token === BOT_LIMITED_TOKEN ? 1 << 1 : BOT_PRIVILEGED);
+const isBotToken = (token: unknown) => token === BOT_TOKEN || token === BOT_LIMITED_TOKEN;
+const botSeen = {
+  identifies: [] as Record<string, unknown>[],
+  requests: [] as { method: string; path: string; client: string[]; agent: string }[],
+  amiss: [] as number[],
+  refused: 0,
+};
 /** Whether Alice has Nitro: `--nitro`, or POST /_control/nitro, with ?off
  *  to take it away again, which tells her session with USER_UPDATE. */
 let nitro = args.nitro;
@@ -2607,6 +2627,8 @@ type SocketData = {
   zstdStarted?: boolean;
   /** A remote login: the client's key, the nonce it must prove, and the code. */
   remoteAuth?: { key?: CryptoKey; nonce?: Uint8Array; fingerprint?: string; scanned?: boolean; timer?: Timer };
+  /** Bot Accounts: the session identified as a bot. */
+  bot?: boolean;
 };
 type Socket = ServerWebSocket<SocketData>;
 const sockets = new Set<Socket>();
@@ -5160,11 +5182,62 @@ function gatewayMessage(ws: Socket, text: string) {
     return;
   }
   const d = payload.d ?? {};
+  // Bot Accounts: Discord closes a bot's gateway for a command only a
+  // person's client sends, and for members asked of several servers at once.
+  if (ws.data.bot && (![1, 3, 4, 6, 8, 31].includes(payload.op ?? -1) || (payload.op === 8 && typeof d.guild_id !== "string"))) {
+    botSeen.amiss.push(payload.op ?? -1);
+    ws.close(4001, "Unknown opcode.");
+    return;
+  }
   switch (payload.op) {
     case 1: // Heartbeat
       send(ws, 11, null);
       break;
     case 2: // Identify
+      if (isBotToken(d.token)) {
+        const { token: _, ...sent } = d;
+        botSeen.identifies.push(sent);
+        if (typeof d.intents !== "number") {
+          ws.close(4013, "Invalid intent(s).");
+          return;
+        }
+        if (d.intents & BOT_PRIVILEGED & ~botIntents(d.token)) {
+          botSeen.refused++;
+          ws.close(4014, "Disallowed intent(s).");
+          return;
+        }
+        ws.data.identified = true;
+        ws.data.bot = true;
+        sessionCounts.identifies++;
+        const servers = [...(leftServer ? [] : [guild()]), ...fillers];
+        send(ws, 0, {
+          v: 9,
+          user: { ...wireUser(users.alice), bot: true, verified: true, mfa_enabled: false, flags: 0, email: null },
+          guilds: servers.map((server) => ({ id: server.id, unavailable: true })),
+          session_id: ws.data.session,
+          resume_gateway_url: `${ws.data.origin.replace(/^http/, "ws")}`,
+          shard: [0, 1],
+          application: { id: "1290000000000000999", flags: 0 },
+        }, "READY");
+        for (const server of servers) {
+          const here = server.id === GUILD;
+          send(ws, 0, {
+            ...server,
+            joined_at: "2024-01-01T00:00:00+00:00",
+            large: false,
+            unavailable: false,
+            members: here ? Object.values(users).filter((user) => !removed.has(user.id)).map((user) => member(user)) : [member(users.alice)],
+            voice_states: here
+              ? [...voice].filter(([, state]) => state.guild === GUILD).map(([userId, state]) => {
+                  const { guild_id: _, ...wire } = wireVoiceState(userId, state);
+                  return wire;
+                })
+              : [],
+            presences: [],
+          }, "GUILD_CREATE");
+        }
+        break;
+      }
       if (d.token !== apiToken) {
         console.error("gateway: identify with an unexpected token; closing");
         ws.close(4004, "Authentication failed.");
@@ -5195,7 +5268,7 @@ function gatewayMessage(ws: Socket, text: string) {
       // allow the handoff directly from that connection as well as parked.
       const previous = [...sockets].find(other => other !== ws && other.data.identified && other.data.session === d.session_id);
       const session = parked.get(d.session_id) ?? (previous ? { sequence: previous.data.sequence, missed: [] } : undefined);
-      if (d.token !== apiToken || !session || d.seq !== session.sequence) {
+      if ((d.token !== apiToken && !isBotToken(d.token)) || !session || d.seq !== session.sequence) {
         console.error(`gateway: can't resume ${d.session_id} at ${d.seq} (parked sequence ${session?.sequence}, token matches: ${d.token === apiToken})`);
         send(ws, 9, false);
         return;
@@ -5208,6 +5281,7 @@ function gatewayMessage(ws: Socket, text: string) {
       ws.data.session = d.session_id;
       ws.data.sequence = session.sequence;
       ws.data.identified = true;
+      ws.data.bot = isBotToken(d.token);
       sessionCounts.resumes++;
       console.log(`gateway: resumed ${d.session_id}, replaying ${session.missed.length} events`);
       for (const event of session.missed) send(ws, 0, event.data, event.name);
@@ -7969,7 +8043,24 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   }
   const signedIn = await signInRoutes(req, req.method, path);
   if (signedIn) return signedIn;
-  if (req.headers.get("authorization") !== apiToken) {
+  // Bot Accounts: a bot's requests, which Discord answers as Alice's here,
+  // kept with what they carried of a person's client.
+  const botAuthorization = (req.headers.get("authorization") ?? "").match(/^Bot (.+)$/);
+  if (botAuthorization && isBotToken(botAuthorization[1])) {
+    botSeen.requests.push({
+      method: req.method,
+      path,
+      client: ["x-super-properties", "x-discord-locale", "x-discord-timezone", "cookie", "sec-ch-ua", "x-fingerprint"]
+        .filter((name) => req.headers.has(name)),
+      agent: req.headers.get("user-agent") ?? "",
+    });
+    if (req.method === "GET" && path === "/applications/@me") {
+      const has = botIntents(botAuthorization[1]!);
+      // The "limited" flags of a bot in under 100 servers.
+      const flags = (has & (1 << 8) ? 1 << 13 : 0) | (has & (1 << 1) ? 1 << 15 : 0) | (has & (1 << 15) ? 1 << 19 : 0);
+      return json({ id: "1290000000000000999", name: "Alice", flags, bot: { ...wireUser(users.alice), bot: true } });
+    }
+  } else if (req.headers.get("authorization") !== apiToken) {
     return json({ message: "401: Unauthorized", code: 0 }, 401);
   }
   const url = new URL(req.url);
@@ -13004,6 +13095,7 @@ const server = Bun.serve<SocketData>({
       for (const ws of sockets) if (ws.data.identified) send(ws, 9, false);
       return new Response("deleted it while Alice was away\n");
     }
+    if (path === "/_control/bot") return Response.json(botSeen);
     if (req.method === "POST" && path === "/_control/refresh-token") {
       refreshingTo = (await req.text()).trim();
       // Op 9, not resumable: the client identifies again, and gets the new

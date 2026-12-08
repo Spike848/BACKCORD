@@ -581,6 +581,7 @@ fn redraw(app: &App) {
 
 mod arrange;
 mod badges;
+mod botlogin;
 mod calls;
 mod cards;
 mod channel_settings;

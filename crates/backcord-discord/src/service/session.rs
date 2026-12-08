@@ -108,7 +108,7 @@ pub(super) async fn run(
         let connect = async {
             // Without one kept, the page goes first, so the first identify
             // says the current build.
-            if !crate::client::has_build_number() {
+            if !crate::client::has_build_number() && !crate::botlogin::is_bot(&token) {
                 shared.api.learn_build_number().await;
             }
             let playing = *shared.show_game.borrow();
@@ -147,6 +147,11 @@ pub(super) async fn run(
             lasted_s = up.map(|up| up.as_secs()),
             "Discord connection ended"
         );
+        // Bot Accounts: a bot refused for its privileged intents identifies
+        // again without those its application lacks.
+        if crate::botlogin::without_refused_intents(&shared.api, &token, &error).await {
+            continue;
+        }
         // Discord may end the session of a login it replaced, such as the
         // one a new password replaced; the new one connects again.
         let replaced = {

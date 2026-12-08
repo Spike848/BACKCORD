@@ -111,6 +111,8 @@ pub use backcord_discord::platforms;
 #[cfg(feature = "discord")]
 pub mod activity_host;
 #[cfg(feature = "discord")]
+pub mod botlogin;
+#[cfg(feature = "discord")]
 pub mod dearrow;
 #[cfg(feature = "discord")]
 pub mod friend_link;

@@ -562,7 +562,8 @@ pub fn sidebar(
     };
     let mut rows = Vec::new();
     if direct {
-        if state.discord_linked && !state.preview {
+        // Bot Accounts: friends, requests and the shop are a person's.
+        if state.discord_linked && !state.preview && !backcord_core::botlogin::active() {
             rows.push(SideRow::Screens {
                 friends: state.dm_screen == Some(DmScreen::Friends),
                 requests: state.dm_screen == Some(DmScreen::Requests),

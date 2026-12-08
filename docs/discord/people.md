@@ -1825,3 +1825,40 @@ feature, or at boost level 2 or 3, shows them: Discord keeps a role's icon when
 a server loses its boosts, and its client stops drawing it, so BACKCORD does too.
 GUILD_UPDATE brings the change. Unicode-emoji role icons and the icon beside a
 message author aren't drawn.
+
+## Bot accounts
+
+Bot Accounts (Plugins → Tools, off by default) adds Add a Bot Account to
+Switch Accounts: a bot's token, checked with `GET /users/@me`, becomes a
+saved account beside the people's, marked BOT there and on the sign-in
+screen. The code is `backcord_discord::botlogin`.
+
+A bot's login is kept as `Bot <token>`, the value of its requests'
+`Authorization`, and that start is how every layer tells it from a person's:
+
+- **Requests** carry the bot's `User-Agent` alone: no `X-Super-Properties`,
+  client hints, locale, time zone or cookies. Only the routes Discord
+  documents for bots leave BACKCORD (`botlogin::verdict`): the rest, such as
+  search, relationships, quests, billing and profiles, fail here with
+  `BotOnly`, as Discord would answer them 401 or 403 and stop answering an
+  address that collects many. Read acks, the account's settings and
+  logging out are answered here as done, so what BACKCORD shows read stays
+  read on this device only.
+- **The gateway** identifies with `intents` and the properties `os`,
+  `browser` and `device` all `BACKCORD`, without `capabilities`,
+  `client_state` or Emulate Platforms. When Discord closes it with 4014,
+  BACKCORD reads the application's flags (`GET /applications/@me`),
+  identifies again with only the privileged intents it has, and names the
+  missing ones in a notice and in the plugin's settings. Commands only a
+  person's client sends (subscriptions, streams, deleted-entity requests)
+  aren't sent, and members are asked one server a request.
+- **READY** lists a bot's servers as unavailable and each arrives in a
+  GUILD_CREATE, with its members, voice states and threads; it has no read
+  states, relationships, settings or DMs. What a server holds as it arrives
+  counts as read.
+
+While BACKCORD runs as a bot, the rail's Add a server, Quests and Explore
+and the DM list's Friends, Requests and Shop hide. Member lists stay empty,
+as they come only to a subscribed person's session. The fake's bots are
+`backcord-test-bot-token` and `backcord-test-bot-limited`
+(`tests/fake_server/botlogin.rs`).

@@ -30,10 +30,11 @@ pub enum Tweak {
     CustomIdle,
     NoRpc,
     IconExport,
+    BotAccounts,
 }
 
 impl Tweak {
-    pub const ALL: [Tweak; 19] = [
+    pub const ALL: [Tweak; 20] = [
         Tweak::CustomTimestamps,
         Tweak::HideChatButtons,
         Tweak::IrcColors,
@@ -53,6 +54,7 @@ impl Tweak {
         Tweak::CustomIdle,
         Tweak::NoRpc,
         Tweak::IconExport,
+        Tweak::BotAccounts,
     ];
 
     /// Its key in `layout.json`.
@@ -77,6 +79,7 @@ impl Tweak {
             Tweak::CustomIdle => "custom_idle",
             Tweak::NoRpc => "no_rpc",
             Tweak::IconExport => "icon_export",
+            Tweak::BotAccounts => "bot_accounts",
         }
     }
 
@@ -102,6 +105,7 @@ impl Tweak {
             Tweak::CustomIdle => "Custom Idle",
             Tweak::NoRpc => "No RPC",
             Tweak::IconExport => "Icon Export",
+            Tweak::BotAccounts => "Bot Accounts",
         }
     }
 
@@ -164,6 +168,9 @@ impl Tweak {
             }
             Tweak::IconExport => {
                 "Adds Copy Emoji List to a server's menu: its custom emoji as a Markdown list of names and picture links, to paste anywhere."
+            }
+            Tweak::BotAccounts => {
+                "Adds Add a Bot Account to Switch Accounts: a bot's token becomes an account beside yours, marked BOT, to read and write as the bot."
             }
         }
     }
@@ -232,7 +239,7 @@ impl Tweak {
     }
 }
 
-static FLAGS: [AtomicBool; 19] = [const { AtomicBool::new(false) }; 19];
+static FLAGS: [AtomicBool; 20] = [const { AtomicBool::new(false) }; 20];
 static TEXTS: RwLock<Vec<(Tweak, String)>> = RwLock::new(Vec::new());
 
 /// Whether `format` is a strftime format chrono can write.
