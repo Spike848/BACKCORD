@@ -449,7 +449,11 @@ impl Application {
                 if let Some(draft) = page
                     .security
                     .as_mut()
-                    .filter(|draft| PAUSE_HOURS.contains(&hours) && !draft.saving)
+                    .filter(|draft| {
+                        (PAUSE_HOURS.contains(&hours)
+                            || (hours == 0 && crate::extras::pause_forever()))
+                            && !draft.saving
+                    })
                 {
                     draft.hours = hours;
                 }

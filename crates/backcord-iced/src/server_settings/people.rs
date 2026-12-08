@@ -914,20 +914,23 @@ impl<'a> View<'a> {
         let draft = page.security.as_ref()?;
         let theme = self.cx.look.theme;
         let ready = !draft.saving;
+        // Pause Invites Forever adds a pause with no end (hours 0).
+        let mut lengths: Vec<u8> = PAUSE_HOURS.to_vec();
+        let mut names: Vec<String> = PAUSES
+            .iter()
+            .map(|name| backcord_iced_kit::i18n::tr(name).to_owned())
+            .collect();
+        if backcord_core::extras::pause_forever() {
+            lengths.push(0);
+            names.push(backcord_iced_kit::i18n::tr("Forever").to_owned());
+        }
+        let chosen = lengths.iter().position(|hours| *hours == draft.hours).unwrap_or(1);
         let hours = form::dropdown(
-            PAUSES
-                .iter()
-                .map(|name| backcord_iced_kit::i18n::tr(name).to_owned())
-                .collect(),
-            Some(
-                PAUSE_HOURS
-                    .iter()
-                    .position(|hours| *hours == draft.hours)
-                    .unwrap_or(1),
-            ),
+            names,
+            Some(chosen),
             screen.open == Some(Drop::PauseHours),
             message(Settings::Drop(Drop::PauseHours)),
-            |index| invite(InviteInput::Hours(PAUSE_HOURS[index])),
+            move |index| invite(InviteInput::Hours(lengths.get(index).copied().unwrap_or(1))),
         )
         .enabled(ready)
         .view(self.cx.look);

@@ -105,6 +105,25 @@ impl MembershipDialog {
     }
 }
 
+/// No Onboarding's answers: those picked before, and the first choice of
+/// each question that requires one and has none.
+pub(crate) fn skipped_choices(gate: &Membership) -> Vec<String> {
+    let mut chosen = gate.chosen.clone();
+    for question in &gate.questions {
+        let answered = question
+            .options
+            .iter()
+            .any(|option| chosen.contains(&option.id));
+        if question.required
+            && !answered
+            && let Some(first) = question.options.first()
+        {
+            chosen.push(first.id.clone());
+        }
+    }
+    chosen
+}
+
 impl Application {
     /// Opens Channels & Roles of a Discord server, from its menu.
     pub(super) fn open_membership(&mut self, server: String) -> Vec<Effect> {
@@ -155,14 +174,18 @@ impl Application {
         ))]
     }
 
-    pub(super) fn membership_loaded(&mut self, server: String, result: Result<Membership, String>) {
+    pub(super) fn membership_loaded(
+        &mut self,
+        server: String,
+        result: Result<Membership, String>,
+    ) -> Vec<Effect> {
         let Some(dialog) = self
             .state
             .membership
             .as_mut()
             .filter(|dialog| dialog.loading && dialog.server == server)
         else {
-            return;
+            return vec![];
         };
         dialog.loading = false;
         let gate = match result {
@@ -173,7 +196,7 @@ impl Application {
                 } else {
                     self.state.membership = None;
                 }
-                return;
+                return vec![];
             }
         };
         if dialog.name.is_empty()
@@ -190,11 +213,30 @@ impl Application {
         };
         if dialog.step == MembershipStep::Nothing && !dialog.asked {
             self.state.membership = None;
-            return;
+            return vec![];
         }
         dialog.answers = vec![MemberAnswer::Nothing; gate.form.len()];
         dialog.chosen.clone_from(&gate.chosen);
+        // No Onboarding (Testcord 490): a server just joined that only asks
+        // its questions gets the first choice of each it requires, sent at
+        // once, and the dialog doesn't wait for anyone.
+        let skip = crate::extras::no_onboarding()
+            && !dialog.asked
+            && dialog.step == MembershipStep::Question(0);
+        if skip {
+            dialog.chosen = skipped_choices(&gate);
+            dialog.sending = true;
+        }
         dialog.gate = Some(gate);
+        if !skip {
+            return vec![];
+        }
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::AnswerOnboarding {
+                server: dialog.server.clone(),
+                chosen: dialog.chosen.clone(),
+            },
+        ))]
     }
 
     /// Answers a field of the form, by its index.
@@ -456,5 +498,48 @@ impl Application {
         vec![Effect::OpenPage(format!(
             "https://discord.com/channels/{guild}"
         ))]
+    }
+}
+
+#[cfg(test)]
+mod no_onboarding_tests {
+    use super::*;
+    use crate::chat::{MemberOption, MemberQuestion};
+
+    fn question(id: &str, required: bool, options: &[&str]) -> MemberQuestion {
+        MemberQuestion {
+            id: id.into(),
+            title: id.into(),
+            single: false,
+            required,
+            dropdown: false,
+            options: options
+                .iter()
+                .map(|option| MemberOption {
+                    id: (*option).into(),
+                    title: (*option).into(),
+                    description: None,
+                    emoji: None,
+                    emoji_picture: None,
+                    channels: vec![],
+                    roles: vec![],
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn required_questions_get_their_first_choice() {
+        let gate = Membership {
+            description: None,
+            form: vec![],
+            questions: vec![
+                question("q1", true, &["a", "b"]),
+                question("q2", false, &["c"]),
+                question("q3", true, &["d", "e"]),
+            ],
+            chosen: vec!["e".into()],
+        };
+        assert_eq!(skipped_choices(&gate), ["e", "a"]);
     }
 }

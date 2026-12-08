@@ -3488,6 +3488,38 @@ impl Discord {
         dms: bool,
         hours: u8,
     ) -> Result<(Option<u64>, Option<u64>)> {
+        // Pause Invites Forever: hours 0 turns on the server's old
+        // INVITES_DISABLED, which has no end; resuming takes it off.
+        if hours == 0 || !invites {
+            let guild_now = self.api.guild(guild).await?;
+            let mut features: Vec<String> = guild_now["features"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            let had = features.iter().any(|known| known == "INVITES_DISABLED");
+            let wanted = invites && hours == 0;
+            if had != wanted {
+                features.retain(|known| known != "INVITES_DISABLED");
+                if wanted {
+                    features.push("INVITES_DISABLED".to_owned());
+                }
+                self.api
+                    .modify_guild(guild, &serde_json::json!({"features": features}))
+                    .await?;
+            }
+            if wanted {
+                // DMs can't pause for ever: a day.
+                let (_, dms_until) = if dms {
+                    Box::pin(self.pause_server(guild, false, true, 24)).await?
+                } else {
+                    (None, None)
+                };
+                return Ok((Some(u64::MAX), dms_until));
+            }
+        }
         let until = (invites || dms).then(|| {
             let end = std::time::SystemTime::now()
                 + std::time::Duration::from_secs(u64::from(hours) * 3600);

@@ -256,6 +256,30 @@ pub fn favorite_media() -> bool {
     FAVORITE_MEDIA.load(Ordering::Relaxed)
 }
 
+/// No Onboarding (Testcord 490): a server just joined skips its onboarding
+/// questions, answering what it requires with its first choices.
+static NO_ONBOARDING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_no_onboarding(on: bool) {
+    NO_ONBOARDING.store(on, Ordering::Relaxed);
+}
+
+pub fn no_onboarding() -> bool {
+    NO_ONBOARDING.load(Ordering::Relaxed)
+}
+
+/// Pause Invites Forever (Testcord 457): Security Actions offers pausing
+/// invites with no end.
+static PAUSE_FOREVER: AtomicBool = AtomicBool::new(false);
+
+pub fn set_pause_forever(on: bool) {
+    PAUSE_FOREVER.store(on, Ordering::Relaxed);
+}
+
+pub fn pause_forever() -> bool {
+    PAUSE_FOREVER.load(Ordering::Relaxed)
+}
+
 /// Open in App: Spotify and Steam links open in their apps.
 static OPEN_IN_APP: AtomicBool = AtomicBool::new(false);
 

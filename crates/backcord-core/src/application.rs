@@ -6688,7 +6688,9 @@ impl Application {
                 saved,
             } => return self.explore_page(source, result, saved),
             Event::ExploreInvite { guild, result } => return self.explore_invite(guild, result),
-            Event::Membership { server, result } => self.membership_loaded(server, result),
+            Event::Membership { server, result } => {
+                return self.membership_loaded(server, result);
+            }
             Event::MemberFormSent { server, result } => self.member_form_sent(server, result),
             Event::OnboardingAnswered { server, result } => {
                 self.onboarding_answered(server, result);

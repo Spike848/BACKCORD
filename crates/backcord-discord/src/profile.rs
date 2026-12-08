@@ -516,6 +516,50 @@ fn color(value: &Value) -> Option<u32> {
     value.as_u64().and_then(|color| u32::try_from(color).ok())
 }
 
+/// Fake Profile Themes (Testcord 456): a theme hidden in a bio, in the
+/// 3y3 code other clients' plug-ins write, shows as the profile's theme.
+static FAKE_THEMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fake_themes(on: bool) {
+    FAKE_THEMES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Where 3y3's invisible characters start: each stands for the ASCII
+/// character this far below it.
+const TAGS: u32 = 0xE0000;
+
+/// `text` in 3y3: invisible, to put in a bio.
+pub fn to_3y3(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_ascii() && *c != ' ')
+        .filter_map(|c| char::from_u32(c as u32 + TAGS))
+        .collect()
+}
+
+/// The theme `[#rrggbb,#rrggbb]` written in 3y3 in `bio`, and the bio
+/// without it.
+pub fn hidden_theme(bio: &str) -> Option<([u32; 2], String)> {
+    let decoded: String = bio
+        .chars()
+        .map(|c| {
+            let code = c as u32;
+            if (TAGS + 0x20..TAGS + 0x7F).contains(&code) {
+                char::from_u32(code - TAGS).unwrap_or(' ')
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let start = decoded.find("[#")?;
+    let end = start + decoded[start..].find(']')?;
+    let (first, second) = decoded[start + 1..end].split_once(',')?;
+    let color = |hex: &str| u32::from_str_radix(hex.trim().strip_prefix('#')?, 16).ok();
+    let colors = [color(first)?, color(second)?];
+    let chars: Vec<char> = bio.chars().collect();
+    let shown = chars[..start].iter().chain(&chars[end + 1..]).collect();
+    Some((colors, shown))
+}
+
 /// A profile's theme: `theme_colors`, two colours as numbers.
 fn theme_colors(value: &Value) -> Option<[u32; 2]> {
     let colors = value.as_array()?;
@@ -562,10 +606,11 @@ pub fn parse(value: &Value, guild: Option<&str>) -> Option<Profile> {
         pronouns: text(&server["pronouns"])
             .or_else(|| text(&own["pronouns"]))
             .map(str::to_owned),
+        // A theme hidden in it doesn't show.
         bio: text(&server["bio"])
             .or_else(|| text(&own["bio"]))
             .or_else(|| text(&user["bio"]))
-            .map(str::to_owned),
+            .map(|bio| hidden_theme(bio).map_or_else(|| bio.to_owned(), |(_, shown)| shown)),
         roles: member["roles"]
             .as_array()
             .into_iter()
@@ -600,7 +645,17 @@ pub fn parse(value: &Value, guild: Option<&str>) -> Option<Profile> {
             .collect(),
         tag: Tag::parse(&user["primary_guild"]),
         effect: profile_effect::sku(value, guild.is_some()),
-        theme: theme_colors(&server["theme_colors"]).or_else(|| theme_colors(&own["theme_colors"])),
+        theme: theme_colors(&server["theme_colors"])
+            .or_else(|| theme_colors(&own["theme_colors"]))
+            .or_else(|| {
+                if !FAKE_THEMES.load(std::sync::atomic::Ordering::Relaxed) {
+                    return None;
+                }
+                let bio = text(&server["bio"])
+                    .or_else(|| text(&own["bio"]))
+                    .or_else(|| text(&user["bio"]))?;
+                hidden_theme(bio).map(|(colors, _)| colors)
+            }),
         private: value["private"].as_bool().unwrap_or(false),
         badges: value["badges"]
             .as_array()
@@ -996,5 +1051,22 @@ mod tests {
             parse(&json!({"user": {"id": "1"}}), None).unwrap().theme,
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod hidden_theme_tests {
+    use super::*;
+
+    #[test]
+    fn a_theme_hides_in_a_bio_and_comes_back() {
+        let bio = format!("Hello{} there", to_3y3("[#ff0000,#00ff80]"));
+        assert_ne!(bio, "Hello there");
+        let (colors, shown) = hidden_theme(&bio).expect("a theme");
+        assert_eq!(colors, [0xFF0000, 0x00FF80]);
+        assert_eq!(shown, "Hello there");
+        assert_eq!(hidden_theme("Hello there"), None);
+        // England's flag keeps its tag characters.
+        assert_eq!(hidden_theme("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), None);
     }
 }

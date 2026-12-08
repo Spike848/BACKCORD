@@ -10,7 +10,8 @@ use iced::Element;
 
 use super::extras::{Card, Extra, PluginGroup};
 use super::{Pref, pref};
-use crate::settings::Page;
+use crate::controls::{Kind, action};
+use crate::settings::{Event, Page};
 use crate::{app::Message, ctx::Cx, form, layout::Prefs};
 
 /// The warning each automation's card ends with.
@@ -30,10 +31,13 @@ pub enum Risky {
     ClanSwitcher,
     GodMode,
     FreeWill,
+    PauseForever,
+    ProfileThemes,
+    NoOnboarding,
 }
 
 impl Risky {
-    pub const ALL: [Risky; 11] = [
+    pub const ALL: [Risky; 14] = [
         Risky::AutoReact,
         Risky::AutoReply,
         Risky::DmAway,
@@ -45,6 +49,9 @@ impl Risky {
         Risky::ClanSwitcher,
         Risky::GodMode,
         Risky::FreeWill,
+        Risky::PauseForever,
+        Risky::ProfileThemes,
+        Risky::NoOnboarding,
     ];
 
     /// Its key in `risky_on`.
@@ -61,6 +68,9 @@ impl Risky {
             Risky::ClanSwitcher => "clan_switcher",
             Risky::GodMode => "god_mode",
             Risky::FreeWill => "free_will",
+            Risky::PauseForever => "pause_forever",
+            Risky::ProfileThemes => "fake_profile_themes",
+            Risky::NoOnboarding => "no_onboarding",
         }
     }
 
@@ -77,6 +87,9 @@ impl Risky {
             Risky::ClanSwitcher => "Clan Switcher",
             Risky::GodMode => "Better God Mode",
             Risky::FreeWill => "Permission Free Will",
+            Risky::PauseForever => "Pause Invites Forever",
+            Risky::ProfileThemes => "Fake Profile Themes",
+            Risky::NoOnboarding => "No Onboarding",
         }
     }
 
@@ -94,6 +107,9 @@ impl Risky {
             Risky::ClanSwitcher => "Wears the server tags of the servers you list in turn, changing every so many minutes (5 at least). Ban risk: it automates your account.",
             Risky::GodMode => "Shows every server as if you had every permission: all buttons and menus, here only. Discord still refuses what you may not do. It takes hold as Discord's next updates come.",
             Risky::FreeWill => "Lifts the role order's limits on roles and members in server settings and menus, here only: you may try to edit roles and people above you. Discord still refuses what you may not do.",
+            Risky::PauseForever => "Adds Forever to the pauses of Security Actions (Invites in server settings): invites stay off until you enable them, through the server's old INVITES_DISABLED feature, which Discord no longer offers.",
+            Risky::ProfileThemes => "Profile themes without Nitro: the two colours you choose go in your bio as invisible 3y3 code, and profiles with such a code show its theme here. Only those with this plug-in (here or in Vencord-like clients) see yours.",
+            Risky::NoOnboarding => "A server you join that only asks its onboarding questions doesn't stop you: the questions it requires get their first choice, sent at once. Change them later with Channels & Roles in the server's menu. Ban risk: it automates your account.",
         }
     }
 
@@ -144,7 +160,11 @@ impl Risky {
                 ),
                 ("clan_switcher_minutes", "30", "Minutes between changes; 5 at least."),
             ],
-            Risky::GodMode | Risky::FreeWill => &[],
+            Risky::ProfileThemes => &[
+                ("fake_theme_primary", "#5865f2", "The primary colour, as #rrggbb."),
+                ("fake_theme_accent", "#eb459e", "The accent colour, as #rrggbb."),
+            ],
+            Risky::GodMode | Risky::FreeWill | Risky::PauseForever | Risky::NoOnboarding => &[],
         }
     }
 
@@ -152,9 +172,15 @@ impl Risky {
         match self {
             Risky::AutoReact | Risky::AutoReply | Risky::DmAway => PluginGroup::Writing,
             Risky::LanguageBlock | Risky::LockGroup => PluginGroup::People,
-            Risky::MultiBan | Risky::GodMode | Risky::FreeWill => PluginGroup::Servers,
+            Risky::MultiBan
+            | Risky::GodMode
+            | Risky::FreeWill
+            | Risky::PauseForever
+            | Risky::NoOnboarding => {
+                PluginGroup::Servers
+            }
             Risky::VoiceBan | Risky::RejoinGuard => PluginGroup::Voice,
-            Risky::ClanSwitcher => PluginGroup::Profile,
+            Risky::ClanSwitcher | Risky::ProfileThemes => PluginGroup::Profile,
         }
     }
 }
@@ -167,6 +193,18 @@ pub fn is_on(prefs: &Prefs, risky: Risky) -> bool {
 /// A setting as written.
 fn text<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
     prefs.risky_text.get(key).map_or("", String::as_str)
+}
+
+/// Fake Profile Themes' code for the colours chosen, when both are colours.
+pub fn theme_code(prefs: &Prefs) -> Option<String> {
+    let color = |key| {
+        let hex = text(prefs, key).trim().trim_start_matches('#');
+        (hex.len() == 6 && u32::from_str_radix(hex, 16).is_ok()).then(|| hex.to_lowercase())
+    };
+    let (primary, accent) = (color("fake_theme_primary")?, color("fake_theme_accent")?);
+    Some(backcord_core::backcord_discord::profile::to_3y3(&format!(
+        "[#{primary},#{accent}]"
+    )))
 }
 
 /// A risky plug-in's setting changed.
@@ -243,6 +281,9 @@ pub fn apply(prefs: &Prefs) {
     });
     ready::set_god_mode(on(Risky::GodMode));
     ready::set_free_will(on(Risky::FreeWill));
+    backcord_core::extras::set_pause_forever(on(Risky::PauseForever));
+    backcord_core::extras::set_no_onboarding(on(Risky::NoOnboarding));
+    backcord_core::backcord_discord::profile::set_fake_themes(on(Risky::ProfileThemes));
 }
 
 impl<'a> Page<'a> {
@@ -281,6 +322,20 @@ impl<'a> Page<'a> {
             );
             options.push(form::note(theme, tr(note)));
         }
+        if risky == Risky::ProfileThemes {
+            let code = theme_code(prefs);
+            options.push(action(
+                theme,
+                tr("Copy Code for Your Bio"),
+                Kind::Primary,
+                code.map(|code| Message::Settings(Event::CopyText(code))),
+            )
+            .into());
+            options.push(form::note(
+                theme,
+                tr("Paste it anywhere in your bio, in the profile editor, and save: it doesn't show."),
+            ));
+        }
         (tr(risky.name()), tr(risky.about()), options)
     }
 }
@@ -294,7 +349,10 @@ mod tests {
         let prefs = Prefs::default();
         for risky in Risky::ALL {
             assert!(!is_on(&prefs, risky), "{risky:?}");
-            if !matches!(risky, Risky::GodMode | Risky::FreeWill) {
+            if !matches!(
+                risky,
+                Risky::GodMode | Risky::FreeWill | Risky::PauseForever | Risky::ProfileThemes
+            ) {
                 assert!(risky.about().ends_with(BAN_RISK), "{risky:?}");
             }
         }
@@ -302,5 +360,18 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), Risky::ALL.len());
+    }
+
+    #[test]
+    fn the_theme_code_hides_both_colours() {
+        let mut prefs = Prefs::default();
+        assert_eq!(theme_code(&prefs), None);
+        prefs.risky_text.insert("fake_theme_primary".into(), "#FF0000".into());
+        prefs.risky_text.insert("fake_theme_accent".into(), "00ff80".into());
+        let code = theme_code(&prefs).expect("a code");
+        let (colors, shown) =
+            backcord_core::backcord_discord::profile::hidden_theme(&code).expect("a theme");
+        assert_eq!(colors, [0xFF0000, 0x00FF80]);
+        assert!(shown.is_empty());
     }
 }
