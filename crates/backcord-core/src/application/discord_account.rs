@@ -207,7 +207,7 @@ impl Application {
         #[cfg(feature = "discord")]
         effects.extend(self.new_channel_alerts());
         #[cfg(feature = "discord")]
-        self.watch_voice();
+        effects.extend(self.watch_voice());
         effects.extend(self.show_lists());
         effects
     }

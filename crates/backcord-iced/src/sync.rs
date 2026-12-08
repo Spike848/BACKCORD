@@ -684,6 +684,12 @@ impl App {
             }
             None => Vec::new(),
         };
+        // No Role Headers: the members alone, without their groups' headings.
+        if crate::settings::Tweak::NoRoleHeaders.on(&self.layout.prefs) {
+            self.roster
+                .lines
+                .retain(|line| !matches!(line, looks::MemberLine::Heading { .. }));
+        }
         self.roster.made = members.is_some().then_some(made);
         self.roster.members = members;
         self.roster.shown = Some(Instant::now());

@@ -1024,6 +1024,30 @@ impl<'a> super::View<'a> {
         }
         let name = elide(room.name.as_str()).size(16).font(MEDIUM).color(ink);
         face = face.push(column![name].width(Length::Fill));
+        // Channel Badges: its kind's, small, after its name.
+        for kind in &room.kinds {
+            let ground = if *kind == "NSFW" {
+                theme.danger
+            } else {
+                theme.raised
+            };
+            let words = if *kind == "NSFW" {
+                Color::WHITE
+            } else {
+                theme.secondary
+            };
+            face = face.push(
+                container(
+                    text(backcord_iced_kit::i18n::tr(kind))
+                        .size(10)
+                        .font(BOLD)
+                        .color(faded(words, opacity))
+                        .wrapping(text::Wrapping::None),
+                )
+                .padding([1, 4])
+                .style(move |_| rounded(ground, 4.0)),
+            );
+        }
         // Someone else typing in it, as dots before its counts, who in
         // their tooltip.
         if !room.voice

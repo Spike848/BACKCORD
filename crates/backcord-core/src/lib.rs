@@ -150,6 +150,7 @@ mod voice_message;
 pub mod voice_roster;
 pub mod voice_stats;
 pub mod volume;
+pub mod watch_alerts;
 pub mod web_video;
 pub mod zoom;
 

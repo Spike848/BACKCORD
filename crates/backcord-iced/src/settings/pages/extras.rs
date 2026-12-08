@@ -77,6 +77,8 @@ pub enum Extra {
     Timezones,
     CollapsibleUi,
     ClientBlock,
+    /// A tweak's settings (`tweaks.rs`).
+    Tweak(super::tweaks::Tweak),
 }
 
 /// Client Side Block's card and dialog text.
@@ -151,6 +153,7 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     if let Err(why) = backcord_core::extras::set_custom_stream_preview(picture) {
         tracing::warn!(why, "Custom Stream Preview's picture wasn't taken");
     }
+    super::tweaks::apply(prefs);
 }
 
 /// Hands Discord's side Local Decoration's SKU: none while it's off.
@@ -740,6 +743,7 @@ impl PluginGroup {
                 PluginGroup::Profile
             }
             Pref::AccountWindows(..) | Pref::LinkCheck(..) => PluginGroup::Tools,
+            Pref::Tweak(super::tweaks::Setting::On(tweak, _)) => tweak.group(),
             _ => return None,
         })
     }
@@ -1478,7 +1482,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Mute All Servers"),
-                tr("Adds Mute All Servers to a server's menu: every server is muted and marked as read in one click. Each server can still be unmuted from its own menu."),
+                tr("Adds Mute All Servers and Unmute All Servers to a server's menu: every server is muted and marked as read, or unmuted again, in one click. Each server can still be changed from its own menu."),
                 mute_all_servers,
                 Pref::MuteAllServers(!mute_all_servers),
                 None,
@@ -1625,6 +1629,7 @@ impl<'a> Page<'a> {
             ),
         ])
         .chain(self.notify_cards())
+        .chain(self.tweak_cards())
         .flatten()
         .collect();
         let search = form::field(
@@ -2031,6 +2036,7 @@ impl<'a> Page<'a> {
             | Extra::MessageNotifier
             | Extra::SilenceUsers
             | Extra::AntiPing => self.notify_extra(extra),
+            Extra::Tweak(tweak) => self.tweak_extra(tweak),
             Extra::EmulatePlatforms => {
                 let chosen = prefs.emulated_platform.unwrap_or(0);
                 let mut options = vec![

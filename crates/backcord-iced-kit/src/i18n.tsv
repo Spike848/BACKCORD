@@ -7572,3 +7572,43 @@ Gallery	Galleria
 No pictures or videos in the messages loaded. Scroll the chat up to load older ones.	Nessuna immagine o video nei messaggi caricati. Scorri la chat verso l'alto per caricare quelli più vecchi.
 Opening the account in another window...	Apro l'account in un'altra finestra...
 Could not open another window:	Impossibile aprire un'altra finestra:
+Channel Badges	Badge dei canali
+Clean Channel Names	Nomi dei canali puliti
+Cleaner Channel Groups	Categorie chiuse più pulite
+No Role Headers	Niente intestazioni dei ruoli
+Member Count	Conteggio membri
+No Pending Count	Niente contatore richieste
+No DM While Streaming	Niente DM mentre trasmetti
+XSOverlay	XSOverlay
+Voice Alerts	Avvisi vocali
+Anti Mod	Anti Mod
+Typing Alerts	Avvisi di scrittura
+Marks each channel in the channel list with a small badge of its kind: NEWS, FORUM, MEDIA, VOICE, STAGE, RULES, THREAD, and NSFW or PRIVATE where it is.	Segna ogni canale nella lista con un piccolo badge del suo tipo: NOTIZIE, FORUM, MEDIA, VOCALE, STAGE, REGOLE, THREAD, e NSFW o PRIVATO dove lo è.
+Channel and category names in the channel list show without their emoji, symbols and decorations, such as ┃・🎮︱gaming becoming gaming. Only here: Discord's names don't change.	I nomi di canali e categorie nella lista si vedono senza emoji, simboli e decorazioni: ┃・🎮︱gaming diventa gaming. Solo qui: i nomi su Discord non cambiano.
+A folded category hides all of its channels, also those with unread messages or people in voice; only the channel open and your voice channel stay.	Una categoria chiusa nasconde tutti i suoi canali, anche quelli con messaggi non letti o persone in vocale; restano solo il canale aperto e il tuo canale vocale.
+The member list shows its members without the headings of their roles and of online and offline.	La lista membri mostra i membri senza le intestazioni dei ruoli e di online e offline.
+The member list's count line also says how many people are in the server's voice channels.	La riga dei conteggi della lista membri dice anche quante persone sono nei canali vocali del server.
+Takes the count of friend requests waiting off Requests in the DM list.	Toglie il numero delle richieste di amicizia in attesa da Richieste nella lista dei DM.
+While you share your screen, messages in DMs and groups don't notify or play a sound; they wait unread.	Mentre condividi lo schermo, i messaggi nei DM e nei gruppi non notificano né suonano; restano da leggere.
+Sends your notifications to XSOverlay too, so they show in VR. XSOverlay has to be running on this PC.	Invia le notifiche anche a XSOverlay, così le vedi in VR. XSOverlay deve essere in esecuzione su questo PC.
+Notifies you when your friends, or the people you list, join, leave or move between voice channels in your servers.	Ti avvisa quando i tuoi amici, o le persone che elenchi, entrano, escono o si spostano tra i canali vocali dei tuoi server.
+Notifies you, with the mention sound, when someone who can moderate the server joins the voice channel you're in.	Ti avvisa, con il suono delle menzioni, quando entra nel tuo canale vocale qualcuno che può moderare il server.
+Notifies you when one of the people you list starts typing in a channel or DM you can see, even the one open.	Ti avvisa quando una delle persone che elenchi inizia a scrivere in un canale o DM che vedi, anche quello aperto.
+All my friends	Tutti i miei amici
+Copy ID is in a person's menu with Developer Mode on. Nothing notifies in Do Not Disturb.	Copia ID è nel menu di una persona con la Modalità sviluppatore attiva. In Non disturbare non arriva nessun avviso.
+NAMES	NOMI
+Alice, Bob	Alice, Bob
+Names as the chat shows them, separated by commas; case doesn't matter. Discord tells who types only where you can see the channel.	Nomi come li mostra la chat, separati da virgole; maiuscole e minuscole non contano. Discord dice chi scrive solo dove vedi il canale.
+THREAD	THREAD
+STAGE	STAGE
+VOICE	VOCALE
+MEDIA	MEDIA
+FORUM	FORUM
+NEWS	NOTIZIE
+NSFW	NSFW
+PRIVATE	PRIVATO
+In voice — {}	In vocale — {}
+Unmute all servers	Riattiva tutti i server
+Adds Mute All Servers and Unmute All Servers to a server's menu: every server is muted and marked as read, or unmuted again, in one click. Each server can still be changed from its own menu.	Aggiunge Silenzia tutti i server e Riattiva tutti i server al menu di un server: tutti i server vengono silenziati e segnati come letti, o riattivati, in un clic. Ogni server si può ancora cambiare dal suo menu.
+{} joined {} and can moderate it.	{} è entrato in {} e può moderarlo.
+{} started typing in {}	{} ha iniziato a scrivere in {}

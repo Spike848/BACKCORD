@@ -747,6 +747,26 @@ pub struct Prefs {
     pub new_user_indicator: Option<bool>,
     /// Mute All Servers.
     pub mute_all_servers: Option<bool>,
+    /// The tweaks of `settings/pages/tweaks.rs`, each off unless turned on:
+    /// Channel Badges, Clean Channel Names, Cleaner Channel Groups, No Role
+    /// Headers, Member Count, No Pending Count, No DM While Streaming,
+    /// XSOverlay, Voice Alerts (with its friends, on unless turned off, and
+    /// its people's ids as written), Anti Mod and Typing Alerts (with its
+    /// names as written).
+    pub channel_badges: Option<bool>,
+    pub clean_channel_names: Option<bool>,
+    pub cleaner_channel_groups: Option<bool>,
+    pub no_role_headers: Option<bool>,
+    pub member_count_voice: Option<bool>,
+    pub no_pending_count: Option<bool>,
+    pub no_dm_while_streaming: Option<bool>,
+    pub xs_overlay: Option<bool>,
+    pub voice_alerts: Option<bool>,
+    pub voice_alerts_friends: Option<bool>,
+    pub voice_alert_people: Option<String>,
+    pub anti_mod: Option<bool>,
+    pub typing_alerts: Option<bool>,
+    pub typing_alert_names: Option<String>,
     pub quote_image: Option<bool>,
     pub timed_messages: Option<bool>,
     /// Timed Messages' time, a place in its choices.

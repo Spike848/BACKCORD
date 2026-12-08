@@ -77,6 +77,7 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
         }
         if prefs.mute_all_servers.unwrap_or(false) {
             local.push(MenuChoice::MuteAllServers);
+            local.push(MenuChoice::UnmuteAllServers);
         }
         if prefs.hide_servers.unwrap_or(false) {
             local.push(if prefs.hidden_servers.iter().any(|one| one == id) {
@@ -655,6 +656,24 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             crate::layout::store(app.client.root(), "auto_translate_rooms", kept);
             return app.sync();
         }
+        MenuChoice::UnmuteAllServers => {
+            use backcord_core::chat::{Muting, NotificationChange};
+            let servers: Vec<String> = app
+                .client
+                .state()
+                .servers
+                .iter()
+                .filter(|server| server.id.starts_with("discord:") && server.muted)
+                .map(|server| server.id.clone())
+                .collect();
+            for server in servers {
+                app.client.dispatch(Action::ChangeNotifications {
+                    place: server,
+                    change: NotificationChange::Mute(Muting::Off),
+                });
+            }
+            return app.sync();
+        }
         MenuChoice::MuteAllServers => {
             use backcord_core::chat::{Muting, NotificationChange};
             let servers: Vec<String> = app
@@ -1188,6 +1207,7 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::UnmuteServer
         | MenuChoice::ServerNotifications
         | MenuChoice::MuteAllServers
+        | MenuChoice::UnmuteAllServers
         | MenuChoice::ShowAllChannels
         | MenuChoice::HideMuted => 2,
         MenuChoice::CopyLink
@@ -1324,7 +1344,11 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::Block | C::Unblock => Icon::Ban,
         C::ReportUser => Icon::Flag,
         C::Mute | C::ChannelMute | C::MuteServer | C::MuteAllServers => Icon::BellOff,
-        C::Unmute | C::ChannelNotifications | C::UnmuteServer | C::ServerNotifications => {
+        C::Unmute
+        | C::ChannelNotifications
+        | C::UnmuteServer
+        | C::ServerNotifications
+        | C::UnmuteAllServers => {
             Icon::Bell
         }
         C::CopyLink => Icon::Copy,
@@ -1464,6 +1488,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::ChannelNotifications => backcord_iced_kit::i18n::tr("Notification settings"),
         MenuChoice::MuteServer => backcord_iced_kit::i18n::tr("Mute server"),
         MenuChoice::MuteAllServers => backcord_iced_kit::i18n::tr("Mute all servers"),
+        MenuChoice::UnmuteAllServers => backcord_iced_kit::i18n::tr("Unmute all servers"),
         MenuChoice::ServerInfo => backcord_iced_kit::i18n::tr("Server Info"),
         MenuChoice::AutoTranslateOn => backcord_iced_kit::i18n::tr("Turn On Auto Translate"),
         MenuChoice::Gallery => backcord_iced_kit::i18n::tr("Gallery"),

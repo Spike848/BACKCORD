@@ -6598,10 +6598,51 @@ impl Application {
                 })];
             }
             Event::Typing { room, names } => {
+                // Typing Alerts: those watched who start typing notify.
+                let started = crate::watch_alerts::started_typing(
+                    self.state
+                        .typing
+                        .get(&room)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default(),
+                    &names,
+                    &crate::watch_alerts::typing_alerts(),
+                );
+                let alerts: Vec<Effect> = if self.state.do_not_disturb() {
+                    Vec::new()
+                } else {
+                    let place = self
+                        .state
+                        .rooms
+                        .iter()
+                        .find(|known| known.id == room)
+                        .map_or_else(|| "a conversation".to_owned(), |known| known.name.clone());
+                    started
+                        .into_iter()
+                        .map(|name| {
+                            Effect::Notify(chat::Alert {
+                                room: room.clone(),
+                                title: "Typing Alerts".into(),
+                                body: format!("{name} started typing in {place}"),
+                                picture: None,
+                                call: false,
+                                mention: false,
+                                relationship: false,
+                                friend: None,
+                                event: false,
+                                notice: Some(chat::OwnNotice::Watched),
+                                english_body: true,
+                            })
+                        })
+                        .collect()
+                };
                 if names.is_empty() {
                     self.state.typing.remove(&room);
                 } else {
                     self.state.typing.insert(room, names);
+                }
+                if !alerts.is_empty() {
+                    return alerts;
                 }
             }
             #[cfg(feature = "discord")]
