@@ -102,6 +102,8 @@ pub enum Extra {
     BetterBanReasons,
     /// A risky plug-in (`risky_plugins.rs`).
     Risky(super::risky_plugins::Risky),
+    /// I Remember You's list (`people_plus.rs`).
+    RememberYou,
 }
 
 /// Whitelisted Emojis' card and dialog text.
@@ -776,7 +778,8 @@ impl PluginGroup {
             | Pref::PunishmentCommands(..)
             | Pref::BetterBanReasons(..)
             | Pref::BulkActions(..)
-            | Pref::ProfilePlugins(..) => PluginGroup::People,
+            | Pref::ProfilePlugins(..)
+            | Pref::PeoplePlus(..) => PluginGroup::People,
             Pref::NotifyPlugin(..) | Pref::NewChannelAlerts(..) => PluginGroup::Notifications,
             Pref::ShowHiddenChannels(..)
             | Pref::PermissionsViewer(..)
@@ -1320,6 +1323,13 @@ impl<'a> Page<'a> {
         )
         .chain(
             super::profile_plugins::cards(prefs)
+                .into_iter()
+                .map(|(name, description, on, flip, settings)| {
+                    self.plugin(name, description, on, flip, settings)
+                }),
+        )
+        .chain(
+            super::people_plus::cards(prefs)
                 .into_iter()
                 .map(|(name, description, on, flip, settings)| {
                     self.plugin(name, description, on, flip, settings)
@@ -3646,6 +3656,7 @@ impl<'a> Page<'a> {
                 )
             }
             Extra::UiTweak(tweak) => self.ui_tweak_extra(tweak),
+            Extra::RememberYou => super::people_plus::dialog(self.cx),
             Extra::ClientBlock => (
                 tr("Client Side Block"),
                 tr(CLIENT_BLOCK_ABOUT),

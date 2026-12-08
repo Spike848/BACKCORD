@@ -1241,6 +1241,12 @@ impl App {
                 continue;
             }
             want(message.avatar.as_deref());
+            // Message Listening Cover's album cover.
+            want(
+                look.and_then(|look| look.author.as_deref())
+                    .and_then(|tags| tags.cover.as_ref())
+                    .map(|(cover, _)| cover.as_str()),
+            );
             let decoration = cosmetics.decoration(message.decoration.as_deref());
             want(decoration);
             want(

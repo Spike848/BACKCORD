@@ -1104,6 +1104,17 @@ fn author_line<'a>(
         if let Some(days) = tags.new_days {
             line = line.push(crate::name_tags::new_mark(ctx.look, days, 14.0));
         }
+        // User Messages Pronouns and Message Listening Cover.
+        if let Some(pronouns) = &tags.pronouns {
+            line = line.push(
+                text(pronouns.as_str())
+                    .size(text_size(ctx) * 0.8)
+                    .color(theme.muted),
+            );
+        }
+        if let Some((cover, song)) = &tags.cover {
+            line = line.push(crate::people_plus::cover(ctx, cover, song, 16.0));
+        }
         if let Some((role, color)) = &tags.role {
             line = line.push(crate::name_tags::role_chip(
                 ctx.look,

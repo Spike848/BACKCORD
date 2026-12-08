@@ -8118,3 +8118,58 @@ Discord's passkey request isn't readable.	La richiesta di passkey di Discord non
 Discord's passkey request has no challenge.	La richiesta di passkey di Discord non ha una sfida.
 Discord didn't start the passkey sign-in.	Discord non ha avviato l'accesso con passkey.
 The passkey prompt stopped.	La richiesta della passkey si è interrotta.
+User PFP	User PFP
+Adds Local avatar to people's menus, yours too: a picture link of your choice (a GIF moves) shown as their avatar everywhere in BACKCORD, only to you.	Aggiunge Avatar locale ai menu delle persone, anche al tuo: il link di un'immagine a tua scelta (una GIF si muove) mostrato come loro avatar ovunque in BACKCORD, solo a te.
+Edit Users	Edit Users
+Adds Local avatar and Local banner to people's menus: pictures of your choice in place of theirs, only here. Local Nicknames changes their name.	Aggiunge Avatar locale e Banner locale ai menu delle persone: immagini a tua scelta al posto delle loro, solo qui. Il nome lo cambia Nickname locali.
+Disguise	Travestimento
+Adds Disguise to people's menus: they show with the name and avatar of another person you choose, by their user ID, only to you.	Aggiunge Travestimento ai menu delle persone: appaiono con il nome e l'avatar di un'altra persona che scegli tramite il suo ID utente, solo a te.
+Friend Tags	Friend Tags
+Adds Friend tags to people's menus: tags of your own, separated by commas. In the quick switcher (Ctrl+K), & and a tag lists the people with it.	Aggiunge Tag amici ai menu delle persone: tag tuoi, separati da virgole. Nel selettore rapido (Ctrl+K), & seguito da un tag elenca le persone che lo hanno.
+Streaks	Streaks
+Beside a DM in the list, a flame with how many days in a row you and the other person both wrote there, as BACKCORD saw it.	Accanto a un DM nell'elenco, una fiamma con quanti giorni di fila tu e l'altra persona vi siete scritti lì, per quanto ha visto BACKCORD.
+User Messages Pronouns	User Messages Pronouns
+Beside the author's name on messages, their pronouns, as their profile said when you last opened it.	Accanto al nome dell'autore nei messaggi, i suoi pronomi, come diceva il suo profilo l'ultima volta che l'hai aperto.
+Message Listening Cover	Message Listening Cover
+Beside the author's name on messages, the cover of the album they're listening to on Spotify right now.	Accanto al nome dell'autore nei messaggi, la copertina dell'album che sta ascoltando su Spotify in questo momento.
+Server Profiles Toolbox	Server Profiles Toolbox
+The profile editor gets a Profile Toolbox: Copy Profile, Paste Profile and, in a server's profile, Reset Server Profile, so name, pronouns and bio go from one profile to another.	L'editor del profilo ha gli Strumenti profilo: Copia profilo, Incolla profilo e, nel profilo di un server, Reimposta profilo server, così nome, pronomi e bio passano da un profilo all'altro.
+Account Panel Server Profile	Account Panel Server Profile
+A right click on your name in the account panel, at the bottom left, opens your profile as the server you're in shows it.	Un clic destro sul tuo nome nel pannello account, in basso a sinistra, apre il tuo profilo come lo mostra il server in cui sei.
+I Remember You	I Remember You
+Keeps on this PC everyone and every server your account had among its friends, DMs and servers, with their names, in case one is lost: its settings list them.	Conserva su questo PC tutte le persone e tutti i server che il tuo account ha avuto tra amici, DM e server, con i loro nomi, nel caso uno vada perso: le sue impostazioni li elencano.
+Turn it on to start keeping them: what's already kept stays.	Attivalo per iniziare a conservarli: quanto già conservato resta.
+PEOPLE: {count}	PERSONE: {count}
+SERVERS: {count}	SERVER: {count}
+None yet.	Ancora nessuno.
+no longer here	non più presente
+Local avatar	Avatar locale
+Local banner	Banner locale
+Friend tags	Tag amici
+Local avatar for {}	Avatar locale per {}
+Local banner for {}	Banner locale per {}
+Disguise {}	Travesti {}
+Friend tags for {}	Tag amici per {}
+A link to a picture (https://…, a GIF moves), shown as their avatar everywhere in BACKCORD, only to you. Leave it empty to remove it.	Il link di un'immagine (https://…, una GIF si muove), mostrato come suo avatar ovunque in BACKCORD, solo a te. Lascialo vuoto per toglierlo.
+A link to a picture (https://…), shown as their profile's banner, only to you. Leave it empty to remove it.	Il link di un'immagine (https://…), mostrato come banner del suo profilo, solo a te. Lascialo vuoto per toglierlo.
+The user ID of the person they should look like: their name and avatar show in place of theirs, only to you. Leave it empty to remove it.	L'ID utente della persona a cui deve somigliare: il suo nome e il suo avatar appaiono al posto dei suoi, solo a te. Lascialo vuoto per toglierlo.
+Your own tags, separated by commas, such as school, gaming. In the quick switcher, & and a tag finds everyone with it. Leave it empty to remove them.	Tag tuoi, separati da virgole, come scuola, gaming. Nel selettore rapido, & seguito da un tag trova tutti quelli che lo hanno. Lascialo vuoto per toglierli.
+Picture link	Link dell'immagine
+User ID	ID utente
+Tags	Tag
+Listening to {} by {}	Ascolta {} di {}
+Days in a row you both wrote here	Giorni di fila in cui vi siete scritti qui
+Profile Toolbox	Strumenti profilo
+Copy Profile	Copia profilo
+Paste Profile	Incolla profilo
+Reset Server Profile	Reimposta profilo server
+Better Image Editor	Better Image Editor
+A new avatar or banner is framed before it goes on: drag it, zoom it, and it's cut to shape. The last picture and its framing are remembered for each profile and open again next time.	Un nuovo avatar o banner viene inquadrato prima di essere applicato: trascinalo, ingrandiscilo e viene ritagliato nella forma giusta. L'ultima immagine e la sua inquadratura vengono ricordate per ogni profilo e si riaprono la volta dopo.
+Unlocked Avatar Zoom	Unlocked Avatar Zoom
+Framing a new avatar or banner zooms in up to 12 times rather than 3, for a small part of a large picture.	Inquadrando un nuovo avatar o banner lo zoom arriva fino a 12 volte invece di 3, per prendere una piccola parte di un'immagine grande.
+Edit Avatar	Modifica avatar
+Edit Banner	Modifica banner
+Another Picture	Un'altra immagine
+Use Original	Usa l'originale
+BACKCORD couldn't make the picture.	BACKCORD non è riuscito a creare l'immagine.
+Drag the picture to move it; the wheel or the slider zooms. A GIF stops moving once cut: Use Original keeps it whole.	Trascina l'immagine per spostarla; la rotellina o il cursore la ingrandiscono. Una GIF ritagliata smette di muoversi: Usa l'originale la tiene intera.

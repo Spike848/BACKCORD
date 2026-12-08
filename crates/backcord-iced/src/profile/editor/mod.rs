@@ -138,6 +138,10 @@ pub enum Event {
     LoadSet(usize),
     KeepSet,
     ForgetSet(usize),
+    /// Better Image Editor and Unlocked Avatar Zoom: in the framing.
+    Crop(crate::crop_step::Event),
+    /// Server Profiles Toolbox: copy, paste or reset the profile.
+    Toolbox(crate::people_plus::Tool),
     Nitro,
     CopyId,
     Status,
@@ -212,6 +216,9 @@ pub struct Editor {
     confirming: bool,
     /// The badges' window, while it's open.
     badges: Option<badges::Draft>,
+    /// Better Image Editor and Unlocked Avatar Zoom: a new picture being
+    /// framed.
+    crop: Option<crate::crop_step::Crop>,
     /// The core's editor and lists changes its card was made at.
     made: (u64, u64),
 }
@@ -238,6 +245,7 @@ impl Editor {
             shop_shown: wardrobe::SHOP_PAGE,
             confirming: false,
             badges: None,
+            crop: None,
             made: (0, 0),
         }
     }
@@ -557,6 +565,10 @@ impl Editor {
             }
             Event::Pick(kind) => {
                 editor.pop = None;
+                // Better Image Editor: the last picture, framed as it was.
+                if let Some(task) = open_remembered(editor, kind, cx) {
+                    return task;
+                }
                 let title = match kind {
                     ProfilePicture::Avatar => backcord_iced_kit::i18n::tr("Change Avatar"),
                     ProfilePicture::Banner => backcord_iced_kit::i18n::tr("Change Banner"),
@@ -580,7 +592,14 @@ impl Editor {
                 );
             }
             Event::Picked(kind, path) => {
+                if let Some(task) = open_crop(editor, kind, path.clone(), cx) {
+                    return task;
+                }
                 cx.dispatch(Action::PickProfilePicture { kind, path });
+            }
+            Event::Crop(event) => {
+                return crate::crop_step::update(&mut editor.crop, event, cx)
+                    .map(|event| message(Event::Crop(event)));
             }
             Event::Reset(kind) => {
                 editor.pop = None;
@@ -750,6 +769,10 @@ impl Editor {
                 let sets = sets.clone();
                 cx.keep("profile_set_list", sets);
             }
+            Event::Toolbox(tool) => {
+                editor.editing = None;
+                crate::people_plus::use_tool(tool, cx);
+            }
             Event::Nitro => cx.dispatch(Action::UnlockNitro),
             Event::CopyId => {
                 editor.pop = None;
@@ -790,6 +813,9 @@ impl Editor {
     /// editor.
     pub fn escape(&mut self, cx: &mut Cx<'_>) -> Task<Message> {
         if crate::profile::name_style::escape(self) {
+            return Task::none();
+        }
+        if self.crop.take().is_some() {
             return Task::none();
         }
         if let Some(draft) = self.badges.as_mut() {
@@ -1170,6 +1196,10 @@ pub fn profile_editor_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, M
     if let Some(draft) = &editor.badges {
         layers = layers.push(badges::view(ctx, draft));
     }
+    if let Some(crop) = &editor.crop {
+        layers =
+            layers.push(crate::crop_step::view(ctx, crop).map(|event| message(Event::Crop(event))));
+    }
     if let Some(kind) = editor.wardrobe {
         layers = layers.push(wardrobe::view(
             ctx,
@@ -1305,4 +1335,62 @@ fn editor_tabs<'a>(
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
+}
+
+/// Better Image Editor and Unlocked Avatar Zoom: frames the picture chosen
+/// at `path` before it goes on; none with both off, when it goes as it is.
+fn open_crop(
+    editor: &mut Editor,
+    kind: ProfilePicture,
+    path: std::path::PathBuf,
+    cx: &Cx<'_>,
+) -> Option<Task<Message>> {
+    use crate::settings::people_plus::Switch;
+    let prefs = &cx.layout.prefs;
+    let remember = Switch::BetterImageEditor.on(prefs);
+    let unlocked = Switch::UnlockedAvatarZoom.on(prefs);
+    if !remember && !unlocked {
+        return None;
+    }
+    let server = cx
+        .state()
+        .profile_editor
+        .as_ref()
+        .and_then(|core| core.server.clone());
+    let target = crate::crop_step::target(kind, server.as_deref());
+    let kept = remember
+        .then(|| prefs.image_framings.get(&target))
+        .flatten();
+    let most = if unlocked {
+        crate::crop_step::UNLOCKED_ZOOM
+    } else {
+        crate::crop_step::ZOOM
+    };
+    let (crop, task) = crate::crop_step::Crop::open(kind, target, path, kept, most, remember);
+    editor.crop = Some(crop);
+    Some(task.map(|event| message(Event::Crop(event))))
+}
+
+/// Better Image Editor: the last picture of this profile's `kind`, opened
+/// framed as it was, while its file is still there.
+fn open_remembered(
+    editor: &mut Editor,
+    kind: ProfilePicture,
+    cx: &Cx<'_>,
+) -> Option<Task<Message>> {
+    use crate::settings::people_plus::Switch;
+    if !Switch::BetterImageEditor.on(&cx.layout.prefs) {
+        return None;
+    }
+    let server = cx
+        .state()
+        .profile_editor
+        .as_ref()
+        .and_then(|core| core.server.clone());
+    let target = crate::crop_step::target(kind, server.as_deref());
+    let path = std::path::PathBuf::from(&cx.layout.prefs.image_framings.get(&target)?.path);
+    if !path.is_file() {
+        return None;
+    }
+    open_crop(editor, kind, path, cx)
 }

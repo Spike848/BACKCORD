@@ -47,6 +47,9 @@ pub enum MenuChoice {
     /// account sees, here.
     LocalNote,
     LocalFlag,
+    /// User PFP, Edit Users, Disguise and Friend Tags: a look of theirs only
+    /// this account sees, here.
+    LocalLook(crate::people_plus::LocalLook),
     /// Name History: the names they went by.
     NameHistory,
     /// Close a one-to-one Discord DM.
@@ -509,6 +512,7 @@ impl AppState {
             if crate::extras::user_flags() {
                 choices.push(MenuChoice::LocalFlag);
             }
+            choices.extend(crate::people_plus::menu_choices());
             #[cfg(feature = "discord")]
             if backcord_discord::name_history::on() {
                 choices.push(MenuChoice::NameHistory);

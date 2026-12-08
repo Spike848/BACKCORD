@@ -835,7 +835,10 @@ pub(super) fn chat_profile(
     let bio_emoji = profile.bio.as_deref().map(emoji_in).unwrap_or_default();
     Profile {
         name: profile.name,
-        avatar: Some(profile.avatar),
+        // User PFP and Edit Users: the avatar and banner chosen here.
+        avatar: Some(
+            backcord_discord::people_plus::avatar(&profile.user_id).unwrap_or(profile.avatar),
+        ),
         decoration: discord.decoration(Some(guild), &profile.user_id),
         style: discord
             .style(Some(guild), &profile.user_id)
@@ -847,7 +850,7 @@ pub(super) fn chat_profile(
         theme: profile.theme,
         private: profile.private,
         flags: profile.flags,
-        banner: profile.banner,
+        banner: backcord_discord::people_plus::banner(&profile.user_id).or(profile.banner),
         accent: profile.accent,
         pronouns: profile.pronouns.unwrap_or_default(),
         bio: profile
