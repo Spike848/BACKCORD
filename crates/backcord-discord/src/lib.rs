@@ -12,6 +12,7 @@ mod call_connection;
 pub mod call_stats;
 pub mod call_video;
 pub mod captcha;
+pub mod chat_marks;
 pub mod client;
 pub mod collectibles;
 pub mod commands;

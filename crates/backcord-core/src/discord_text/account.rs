@@ -1568,6 +1568,8 @@ pub(super) fn command(
                 channel_type: preview.channel_type,
                 members: preview.members,
                 online: preview.online,
+                expires: preview.expires,
+                inviter: preview.inviter.clone(),
             }
         });
         match (discord, invite) {
@@ -2950,6 +2952,8 @@ fn invite_preview(preview: &backcord_discord::invite::Preview) -> InvitePreview 
         voice: preview.voice(),
         members: preview.members,
         online: preview.online,
+        expires: preview.expires,
+        inviter: preview.inviter.clone(),
     }
 }
 

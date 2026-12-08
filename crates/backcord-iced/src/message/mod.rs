@@ -1104,6 +1104,18 @@ fn author_line<'a>(
         if let Some(days) = tags.new_days {
             line = line.push(crate::name_tags::new_mark(ctx.look, days, 14.0));
         }
+        // Show Badges in Chat's badges and Dead Members' mark.
+        for (hash, name) in &tags.badges {
+            if let Some(badge) = crate::server_plugins::badge_mark(ctx, hash, name, 16.0) {
+                line = line.push(badge);
+            }
+        }
+        if tags.left {
+            line = line.push(crate::server_plugins::left_mark(
+                ctx.look,
+                text_size(ctx) * 0.7,
+            ));
+        }
         if let Some((role, color)) = &tags.role {
             line = line.push(crate::name_tags::role_chip(
                 ctx.look,

@@ -933,6 +933,9 @@ impl Session<'_> {
                 });
             }
         }
+        if *event == Event::MessageReactionAdd {
+            crate::chat_marks::saw_reaction(data, &self.tracker.me);
+        }
         if *event == Event::MessageReactionAdd
             && self.tracker.notifies_reaction(data)
             && let Some((key, _)) = message::emoji(&data["emoji"])

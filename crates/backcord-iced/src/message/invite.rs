@@ -171,6 +171,15 @@ pub(super) fn invite_card<'a>(
             None,
         ),
     };
+    // Better Invites: who made it and when it runs out, after the heading.
+    let note = match ctx.state.invite_cards.get(code) {
+        Some(InviteCard::Found(preview)) => crate::server_plugins::invite_note(
+            &ctx.layout.prefs,
+            preview,
+            backcord_core::clock::now_ms(),
+        ),
+        _ => None,
+    };
     let mut line = row![picture, words]
         .spacing(16)
         .align_y(Alignment::Center)
@@ -184,7 +193,19 @@ pub(super) fn invite_card<'a>(
             // Holds the card at least INVITE_CARD tall, as estimated.
             Space::new().width(0).height(INVITE_CARD - 32.0),
             column![
-                container(heading(&head)).width(Length::Fill).clip(true),
+                container(
+                    row![heading(&head)]
+                        .push(note.map(|note| {
+                            text(note)
+                                .size(12)
+                                .color(theme.muted)
+                                .wrapping(text::Wrapping::None)
+                        }))
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                )
+                .width(Length::Fill)
+                .clip(true),
                 line
             ]
             .spacing(12)

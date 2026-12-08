@@ -504,6 +504,8 @@ fn an_invite_link_shows_its_servers_card_under_the_message() {
         voice: false,
         members: Some(42),
         online: Some(7),
+        expires: None,
+        inviter: None,
     };
     change(&mut app, |state| {
         let mut message = (**state.messages.last().expect("a message")).clone();
@@ -2141,8 +2143,10 @@ fn an_authors_other_names_role_and_staff_mark_show_by_their_name() {
         new_days: None,
         bond: Some(crate::name_tags::Bond::Friend),
         flag: Some("Guild lead".into()),
+        badges: Vec::new(),
+        left: true,
     }));
-    for text in ["(ann.lee)", "Wardens", "ADMIN", "Guild lead"] {
+    for text in ["(ann.lee)", "Wardens", "ADMIN", "Guild lead", "LEFT"] {
         assert!(shows(&app, text), "{text:?} shows");
     }
 }

@@ -354,6 +354,7 @@ impl App {
         crate::settings::apply_compose_plus(&layout.prefs);
         crate::settings::apply_quick_tools(&layout.prefs);
         crate::settings::apply_profile_plugins(&layout.prefs);
+        crate::settings::apply_server_plugins(&layout.prefs);
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
         backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
         crate::highlight::set_on(layout.prefs.code_colours.unwrap_or(true));

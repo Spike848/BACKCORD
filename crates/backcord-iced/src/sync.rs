@@ -1208,6 +1208,14 @@ impl App {
                 .map(move |index| (&aside.messages[index], aside.looks.get(index)))
         });
         for (message, look) in main.chain(aside) {
+            // Show Badges in Chat's badges by the author's name.
+            for (hash, _) in look
+                .and_then(|look| look.author.as_deref())
+                .into_iter()
+                .flat_map(|tags| &tags.badges)
+            {
+                want(Some(crate::server_plugins::badge_url(hash).as_str()));
+            }
             if let Some(reply) = &message.reply {
                 want(reply.avatar.as_deref());
                 for emoji in &reply.emoji {

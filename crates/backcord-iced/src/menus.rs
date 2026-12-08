@@ -82,6 +82,7 @@ pub struct Menu {
 impl Menu {
     /// A menu of `rows` opening at the pointer at `at`.
     pub fn new(at: Point, rows: Vec<MenuRow>) -> Self {
+        crate::server_plugins::menu_opened();
         Self {
             at,
             rows,
@@ -358,6 +359,9 @@ pub enum MenuAct {
     /// A row of Questify's menus, the Quests button's and a quest card's,
     /// by its `key` (`questify::menu_act`).
     Quest,
+    /// A row of the message and server plug-ins', by its `key`
+    /// (`server_plugins::menu_act`).
+    ServerPlugin,
 }
 
 #[derive(Clone)]
@@ -449,6 +453,9 @@ pub enum Event {
     /// The open submenu's row under the pointer, or chosen.
     SubLight(usize),
     SubChoose(usize),
+    /// Context Menu Select Fix: the right button let go over a row, by its
+    /// place, in the submenu or not.
+    RightUp(usize, bool),
     Close,
     /// A button of a message's hover bar: what it does, to which message,
     /// and where what it opens goes.
@@ -470,6 +477,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::SubChoose(index) => choose_sub(app, index),
+        Event::RightUp(index, sub) => {
+            if !crate::server_plugins::right_release_chooses(&app.layout.prefs) {
+                return Task::none();
+            }
+            if sub {
+                choose_sub(app, index)
+            } else {
+                choose(app, index)
+            }
+        }
         Event::Choose(index) => {
             // Shift and a click on Delete message deletes without asking,
             // as the hover bar's Delete under Shift does.
@@ -1204,6 +1221,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             Task::batch([focus, crate::mod_tools::voice_all(app, which, &row.key)])
         }
         MenuAct::BotCommand => crate::mod_tools::write_command(app, &row.key),
+        MenuAct::ServerPlugin => crate::server_plugins::menu_act(app, &row.key, menu.at, focus),
         MenuAct::TogglePinTab | MenuAct::CloseTab => {
             let index = row.key.parse().unwrap_or(usize::MAX);
             let event = if row.act == MenuAct::CloseTab {
@@ -1701,6 +1719,7 @@ pub fn act(
         | MenuAct::CopyWords
         | MenuAct::VoiceAll(_)
         | MenuAct::BotCommand
+        | MenuAct::ServerPlugin
         | MenuAct::RemoveReactions
         | MenuAct::Remind
         // A section's header, which `choose` unfolds.
@@ -1855,6 +1874,9 @@ impl<'a> View<'a> {
         // Rows line up past a tick's room when one row has a tick, and the
         // menu widens to its widest row.
         let (slot, width) = (menu.slot(), menu.fit(None));
+        // Context Menu Select Fix: letting go of the right button chooses.
+        let release =
+            crate::settings::server_plugins::Plugin::ContextMenuSelectFix.on(&self.cx.layout.prefs);
         // The child of the rows' column the open submenu lines up with.
         let mut children = usize::from(!menu.reactions.is_empty() && menu.item.is_some());
         let mut sub_child = None;
@@ -1866,12 +1888,15 @@ impl<'a> View<'a> {
             let lit =
                 (menu.lit == Some(index) && menu.sub_lit.is_none()) || menu.sub == Some(index);
             let light = Light::Lit(lit && !entry.disabled);
-            let item = mouse_area(self.cx.look.context_item(
+            let mut item = mouse_area(self.cx.look.context_item(
                 self.menu_entry(entry, slot),
                 light,
                 Message::Menu(Event::Choose(index)),
             ))
             .on_enter(Message::Menu(Event::Light(index)));
+            if release {
+                item = item.on_right_release(Message::Menu(Event::RightUp(index, false)));
+            }
             // An unfolded section's rows sit in under its header.
             rows = rows.push(if entry.inside {
                 Element::from(container(item).padding(Padding::ZERO.left(INDENT)))
@@ -1964,14 +1989,18 @@ impl<'a> View<'a> {
                 rows = rows.push(crate::controls::menu_separator(theme));
             }
             let light = Light::Lit(menu.sub_lit == Some(index) && !entry.disabled);
-            rows = rows.push(
-                mouse_area(self.cx.look.context_item(
-                    self.menu_entry(entry, slot),
-                    light,
-                    Message::Menu(Event::SubChoose(index)),
-                ))
-                .on_enter(Message::Menu(Event::SubLight(index))),
-            );
+            let mut item = mouse_area(self.cx.look.context_item(
+                self.menu_entry(entry, slot),
+                light,
+                Message::Menu(Event::SubChoose(index)),
+            ))
+            .on_enter(Message::Menu(Event::SubLight(index)));
+            if crate::settings::server_plugins::Plugin::ContextMenuSelectFix
+                .on(&self.cx.layout.prefs)
+            {
+                item = item.on_right_release(Message::Menu(Event::RightUp(index, true)));
+            }
+            rows = rows.push(item);
         }
         // A submenu taller than the window scrolls, as the menu does.
         container(

@@ -333,6 +333,8 @@ fn join_a_server_shows_the_invites_server_and_a_link_opens_it() {
                 voice: false,
                 members: Some(42),
                 online: Some(7),
+                expires: None,
+                inviter: None,
             }),
             ..Default::default()
         });

@@ -8118,3 +8118,42 @@ Discord's passkey request isn't readable.	La richiesta di passkey di Discord non
 Discord's passkey request has no challenge.	La richiesta di passkey di Discord non ha una sfida.
 Discord didn't start the passkey sign-in.	Discord non ha avviato l'accesso con passkey.
 The passkey prompt stopped.	La richiesta della passkey si è interrotta.
+Auto Jump to Message	Salto automatico al messaggio
+A new message BACKCORD tells you of (a DM, a mention, a channel set to notify) opens its conversation by itself.	Un nuovo messaggio di cui BACKCORD ti avvisa (un DM, una menzione, un canale impostato per notificare) apre da solo la sua conversazione.
+Dead Members	Membri usciti
+A red LEFT by the name on messages of people BACKCORD saw leave the server, or that Discord says are no longer in it.	Una scritta rossa USCITO accanto al nome nei messaggi di chi BACKCORD ha visto lasciare il server, o che secondo Discord non ne fa più parte.
+Reaction Tracker	Tracciatore di reazioni
+Counts who reacts to your messages and with which emoji, while BACKCORD runs; someone's menu shows theirs under Their Reactions.	Conta chi reagisce ai tuoi messaggi e con quale emoji, finché BACKCORD è aperto; il menu di una persona mostra le sue in Le sue reazioni.
+Show Badges in Chat	Badge in chat
+The author's Discord badges (HypeSquad, Early Supporter, Active Developer and the rest) beside their name on messages.	I badge Discord dell'autore (HypeSquad, Early Supporter, Sviluppatore attivo e gli altri) accanto al suo nome nei messaggi.
+timeAlog	timeAlog
+Auto Delete and Timed Messages first edit each message to a dot, then delete it, so loggers keep the dot rather than what you wrote.	Eliminazione automatica e Messaggi a tempo prima modificano ogni messaggio in un punto, poi lo eliminano, così i logger conservano il punto invece di ciò che hai scritto.
+Save User GIFs	Salva le GIF di un utente
+Adds Save Their GIFs to people's menus: every GIF they sent in the open channel goes to your favourite GIFs.	Aggiunge Salva le sue GIF al menu delle persone: ogni GIF che ha inviato nel canale aperto va tra le tue GIF preferite.
+Better Invites	Inviti migliori
+An invite's card also says who made it and when it expires.	La scheda di un invito dice anche chi l'ha creato e quando scade.
+Boost Counts	Conteggio dei potenziamenti
+Adds Boosters to a server's menu: how many boosts it has, and the boosters BACKCORD knows of with since when they boost.	Aggiunge Booster al menu di un server: quanti potenziamenti ha, e i booster che BACKCORD conosce con la data da cui potenziano.
+Mutual Server Members	Membri in comune tra server
+Adds Members in Common With to a server's menu: pick another server to list the members both share, as far as BACKCORD has met them.	Aggiunge Membri in comune con al menu di un server: scegli un altro server per elencare i membri che hanno entrambi, per quanto BACKCORD li abbia incontrati.
+Server Pruner	Sfoltisci server
+Bulk Actions' list of servers to leave shows each one's members, channels, unread channels and mentions, and whether it's muted.	L'elenco dei server da lasciare di Azioni di massa mostra per ognuno membri, canali, canali non letti e menzioni, e se è silenziato.
+Context Menu Select Fix	Correzione selezione menu contestuale
+Letting go of the right mouse button over a menu's row chooses it, as a left click would.	Rilasciare il tasto destro del mouse su una voce di un menu la sceglie, come farebbe un clic sinistro.
+LEFT	USCITO
+No longer a member of this server	Non è più membro di questo server
+Save Their GIFs	Salva le sue GIF
+{} in this channel	{} in questo canale
+Their Reactions	Le sue reazioni
+{} to your messages	{} ai tuoi messaggi
+Boosters	Booster
+Members in Common With	Membri in comune con
+{} boosts · {} boosters known	{} potenziamenti · {} booster noti
+Boosting since {}	Potenzia dal {}
+{} members in common	{} membri in comune
+{} unread	{} non letti
+{} mentions	{} menzioni
+muted	silenziato
+By {}	Di {}
+Never expires	Non scade mai
+Expires in {}	Scade tra {}
