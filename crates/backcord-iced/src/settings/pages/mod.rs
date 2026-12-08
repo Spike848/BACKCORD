@@ -38,6 +38,7 @@ pub use extras::{
 mod compose_plus;
 mod composing;
 pub use compose_plus::apply as apply_compose_plus;
+pub mod sendguard_settings;
 #[cfg(test)]
 pub use composing::Setting as ComposingSetting;
 pub use composing::{Drafts as ComposingDrafts, apply as apply_composing, scheduled_list};
@@ -276,6 +277,9 @@ pub enum Pref {
     Composing(composing::Setting),
     /// The composer plug-ins from Testcord's list (`compose_plus.rs`).
     ComposePlus(compose_plus::Setting),
+    /// Secret Guard, Undo Send and Confirm Mass Mentions
+    /// (`sendguard_settings.rs`).
+    Sendguard(sendguard_settings::Setting),
     /// Quick Delete, Send Timestamps and Game Activity Toggle
     /// (`quick_tools.rs`).
     QuickTools(quick_tools::Setting),
@@ -1321,6 +1325,7 @@ impl Settings {
             }
             Pref::Composing(setting) => composing::change(&mut self.composing, setting, cx),
             Pref::ComposePlus(setting) => compose_plus::change(setting, cx),
+            Pref::Sendguard(setting) => sendguard_settings::change(setting, cx),
             Pref::QuickTools(setting) => quick_tools::change(setting, cx),
             Pref::ProfilePlugins(setting) => profile_plugins::change(setting, cx),
             Pref::PeoplePlus(setting) => people_plus::change(setting, cx),

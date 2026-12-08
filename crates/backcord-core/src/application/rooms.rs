@@ -1241,6 +1241,8 @@ impl Application {
             // As in Discord's client, a failed control's line goes with
             // the channel.
             self.state.interaction_failed = None;
+            // Undo Send: what it holds goes before the room does.
+            effects.extend(self.sendguard_flush());
         }
         effects.extend(self.show_room(id, chat));
         effects.extend(self.ask_activity());

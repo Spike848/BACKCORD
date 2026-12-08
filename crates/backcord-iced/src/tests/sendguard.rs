@@ -1,0 +1,305 @@
+//! Secret Guard, Undo Send and Confirm Mass Mentions (`sendguard.rs`).
+
+use backcord_core::backcord_discord::ready::permission;
+use iced::{
+    keyboard::{self, key},
+    widget::Id,
+};
+
+use super::{interact, preview, shows};
+use crate::{
+    app::{App, Message},
+    composer::COMPOSER,
+    sendguard::Event,
+};
+
+/// A token shaped as Discord's, made up.
+const TOKEN: &str = "MTIzNDU2Nzg5MDEyMzQ1Njc4.GaBcDe.abcdefghijklmnopqrstuvwxyz0123456789AB";
+
+/// `written` typed in the composer, and Enter.
+fn enter(app: &mut App, written: &str) {
+    interact(app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ui.typewrite(written);
+        ui.tap_key(keyboard::Key::Named(key::Named::Enter));
+    });
+}
+
+fn sent(app: &App, body: &str) -> bool {
+    app.client
+        .state()
+        .messages
+        .iter()
+        .any(|message| message.body == body)
+}
+
+/// What Undo Send holds: on in the Discord tests, where nothing answers a
+/// message sent, it tells one that passed the questions from one stopped.
+fn held(app: &App) -> Vec<&str> {
+    app.client
+        .app
+        .sendguard_held()
+        .iter()
+        .map(|held| held.text.as_str())
+        .collect()
+}
+
+/// #general of the Discord server "Test", where Alice holds `extra`, with
+/// Undo Send on.
+fn in_general(extra: u64) -> (App, tempfile::TempDir) {
+    use backcord_core::{
+        application::{Action, Navigation},
+        chat::Event,
+    };
+    let (mut app, folder) = super::server::discord_server(extra, |_, _| {});
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:11".into()));
+    app.client.apply(Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: Vec::new(),
+    });
+    let _ = app.sync();
+    app.layout.prefs.undo_send = Some(true);
+    (app, folder)
+}
+
+#[test]
+fn secret_guard_asks_before_a_token_goes() {
+    let (mut app, _folder) = preview();
+    // Off, it goes as ever.
+    enter(&mut app, "plain words");
+    assert!(sent(&app, "plain words"));
+    app.layout.prefs.secret_guard = Some(true);
+    let written = format!("here {TOKEN}");
+    enter(&mut app, &written);
+    assert!(shows(&app, "This message may contain a secret"));
+    assert!(shows(&app, "• Discord token: MTIz•••89AB"), "masked");
+    assert!(!sent(&app, &written), "held back");
+    // Edit: back in the composer, as written.
+    interact(&mut app, |ui| {
+        ui.click("Edit").expect("Edit");
+    });
+    assert!(app.sendguard.ask.is_none());
+    assert_eq!(app.client.state().draft(), written);
+    // Enter over the question doesn't send a secret; Send Anyway does.
+    let _ = app.update(Message::Write(crate::composer::Event::Field(
+        crate::composer::Writing::Draft,
+        crate::field::Event::Send,
+    )));
+    assert!(app.sendguard.ask.is_some());
+    let _ = app.update(Message::Key(
+        keyboard::Key::Named(key::Named::Enter),
+        keyboard::Modifiers::default(),
+    ));
+    assert!(!sent(&app, &written), "Enter isn't yes");
+    interact(&mut app, |ui| {
+        ui.click("Send Anyway").expect("Send Anyway");
+    });
+    assert!(app.sendguard.ask.is_none());
+    assert!(sent(&app, &written));
+    // Words without a secret pass unasked.
+    enter(&mut app, "nothing to see");
+    assert!(sent(&app, "nothing to see"));
+}
+
+#[test]
+fn secret_guard_set_to_block_only_goes_back() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.secret_guard = Some(true);
+    app.layout.prefs.secret_guard_blocks = Some(true);
+    enter(&mut app, "card 4111 1111 1111 1111");
+    assert!(shows(&app, "Not sent: it may contain a secret"));
+    assert!(shows(&app, "• Card number: 4111 •••• 1111"));
+    assert!(!shows(&app, "Send Anyway"));
+    let _ = app.update(Message::Key(
+        keyboard::Key::Named(key::Named::Escape),
+        keyboard::Modifiers::default(),
+    ));
+    assert!(app.sendguard.ask.is_none(), "Escape closes it");
+    assert_eq!(app.client.state().draft(), "card 4111 1111 1111 1111");
+    // A kind turned off isn't looked for.
+    app.layout.prefs.secret_guard_cards = Some(false);
+    let _ = app.update(Message::Write(crate::composer::Event::Field(
+        crate::composer::Writing::Draft,
+        crate::field::Event::Send,
+    )));
+    assert!(sent(&app, "card 4111 1111 1111 1111"));
+}
+
+#[test]
+fn secret_guard_asks_about_an_edit_too() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.secret_guard = Some(true);
+    let own = app
+        .client
+        .state()
+        .messages
+        .iter()
+        .find(|message| message.own)
+        .expect("a message of one's own")
+        .item
+        .clone();
+    let _ = crate::edit::begin_edit(&mut app, own.clone());
+    let edited = "password: hunter2!";
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Edit,
+        edited.into(),
+        edited.len(),
+    );
+    let _ = crate::edit::save_edit(&mut app);
+    assert!(shows(&app, "This edit may contain a secret"));
+    assert!(app.client.state().edit().is_some(), "still being edited");
+    let _ = app.update(Message::Sendguard(Event::Proceed));
+    assert!(app.client.state().edit().is_none(), "saved");
+    let body = |app: &App| {
+        app.client
+            .state()
+            .messages
+            .iter()
+            .find(|message| message.item == own)
+            .map(|message| message.body.clone())
+    };
+    assert_eq!(body(&app).as_deref(), Some(edited));
+}
+
+#[test]
+fn undo_send_holds_a_message_under_its_bar() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.undo_send = Some(true);
+    enter(&mut app, "wait for it");
+    assert!(shows(&app, "Sending in 5…"), "the bar counts down");
+    assert!(shows(&app, "Undo") && shows(&app, "Send Now"));
+    assert!(!sent(&app, "wait for it"), "not yet");
+    assert_eq!(app.client.state().draft(), "", "the composer is free");
+    assert_eq!(app.composer.draft.text(), "");
+    // Undo: back in the composer.
+    interact(&mut app, |ui| {
+        ui.click("Undo").expect("Undo");
+    });
+    assert!(!shows(&app, "Sending in 5…"));
+    assert_eq!(app.client.state().draft(), "wait for it");
+    assert_eq!(app.composer.draft.text(), "wait for it");
+    assert!(!sent(&app, "wait for it"));
+    // Held again, Send Now sends it.
+    let _ = app.update(Message::Write(crate::composer::Event::Field(
+        crate::composer::Writing::Draft,
+        crate::field::Event::Send,
+    )));
+    assert!(!sent(&app, "wait for it"));
+    // A beat before its time changes nothing.
+    let _ = app.update(Message::Sendguard(Event::Tick));
+    assert!(!sent(&app, "wait for it"));
+    interact(&mut app, |ui| {
+        ui.click("Send Now").expect("Send Now");
+    });
+    assert!(sent(&app, "wait for it"));
+    assert!(app.client.app.sendguard_held().is_empty());
+    assert!(!shows(&app, "Send Now"), "the bar goes");
+}
+
+#[test]
+fn undo_send_lets_go_when_the_time_comes_and_after_secret_guard() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.undo_send = Some(true);
+    app.layout.prefs.undo_send_secs = Some(1);
+    app.layout.prefs.secret_guard = Some(true);
+    // Guarded first, then held.
+    enter(&mut app, "pwd=Tr0ub4dor");
+    assert!(app.sendguard.ask.is_some());
+    assert!(app.client.app.sendguard_held().is_empty());
+    let _ = app.update(Message::Sendguard(Event::Proceed));
+    assert_eq!(app.client.app.sendguard_held().len(), 1, "then held");
+    assert!(!sent(&app, "pwd=Tr0ub4dor"));
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    let _ = app.update(Message::Sendguard(Event::Tick));
+    assert!(sent(&app, "pwd=Tr0ub4dor"), "its time came");
+}
+
+#[test]
+fn mentioning_everyone_asks_where_it_would_notify() {
+    let (mut app, _folder) = in_general(permission::MENTION_EVERYONE);
+    app.layout.prefs.confirm_mentions = Some(true);
+    enter(&mut app, "hello @everyone");
+    assert!(shows(&app, "Mention everyone?"));
+    assert!(shows(&app, "This message mentions @everyone."));
+    assert!(held(&app).is_empty(), "nothing went on");
+    // Edit, and it's still written.
+    interact(&mut app, |ui| {
+        ui.click("Edit").expect("Edit");
+    });
+    assert_eq!(app.client.state().draft(), "hello @everyone");
+    // Asked again, Enter says yes.
+    let _ = app.update(Message::Write(crate::composer::Event::Field(
+        crate::composer::Writing::Draft,
+        crate::field::Event::Send,
+    )));
+    assert!(app.sendguard.ask.is_some());
+    let _ = app.update(Message::Key(
+        keyboard::Key::Named(key::Named::Enter),
+        keyboard::Modifiers::default(),
+    ));
+    assert!(app.sendguard.ask.is_none());
+    assert_eq!(held(&app), ["hello @everyone"], "it goes on");
+}
+
+#[test]
+fn mentioning_everyone_without_the_permission_asks_only_if_set_to() {
+    let (mut app, _folder) = in_general(0);
+    app.layout.prefs.confirm_mentions = Some(true);
+    enter(&mut app, "hello @here");
+    assert!(app.sendguard.ask.is_none(), "it would notify nobody");
+    assert_eq!(held(&app), ["hello @here"], "it went on");
+    let (mut app, _folder) = in_general(0);
+    app.layout.prefs.confirm_mentions = Some(true);
+    app.layout.prefs.confirm_mentions_always = Some(true);
+    enter(&mut app, "hello @here");
+    assert!(shows(&app, "Mention everyone?"));
+    assert!(shows(
+        &app,
+        "You may not mention everyone in this channel: it would notify nobody."
+    ));
+}
+
+#[test]
+fn their_settings_open_from_the_gear_and_are_kept() {
+    use crate::settings::{
+        Event as Settings, Extra, Pref, Section,
+        sendguard_settings::{Setting, Switch},
+    };
+    let (mut app, folder) = preview();
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(Message::Settings(Settings::Open(Section::Extras)));
+    for card in ["Secret Guard", "Undo Send", "Confirm Mass Mentions"] {
+        assert!(shows(&app, card), "{card}'s card");
+    }
+    let set = |app: &mut App, setting| {
+        let _ = app.update(Message::Settings(Settings::Pref(Pref::Sendguard(setting))));
+    };
+    set(&mut app, Setting::Flip(Switch::UndoSend, true));
+    let _ = app.update(Message::Settings(Settings::Extra(Some(Extra::UndoSend))));
+    assert!(shows(&app, "HOLD EACH MESSAGE FOR"));
+    assert!(!shows(&app, "Seconds"), "no field until Custom");
+    set(&mut app, Setting::Secs(2));
+    assert_eq!(app.layout.prefs.undo_send_secs, Some(10));
+    set(&mut app, Setting::Secs(3));
+    set(&mut app, Setting::CustomSecs("7s".into()));
+    assert_eq!(app.layout.prefs.undo_send_secs, Some(7));
+    let _ = app.update(Message::Settings(Settings::Extra(Some(Extra::SecretGuard))));
+    assert!(shows(&app, "LOOK FOR") && shows(&app, "Card numbers"));
+    set(&mut app, Setting::Kind(3, false));
+    assert_eq!(app.layout.prefs.secret_guard_cards, Some(false));
+    let _ = app.update(Message::Settings(Settings::Extra(Some(
+        Extra::ConfirmMentions,
+    ))));
+    assert!(shows(&app, "Ask everywhere"));
+    crate::layout::flush(folder.path());
+    let kept = crate::layout::Layout::read(folder.path());
+    assert_eq!(kept.prefs.undo_send, Some(true), "kept in layout.json");
+    assert_eq!(kept.prefs.undo_send_secs, Some(7));
+    assert_eq!(kept.prefs.undo_send_custom, Some(true));
+    assert_eq!(kept.prefs.secret_guard_cards, Some(false));
+}

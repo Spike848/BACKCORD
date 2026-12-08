@@ -840,6 +840,10 @@ impl App {
     /// looks at it.
     pub fn quit(&mut self) -> Task<Message> {
         self.shell.tray = None;
+        // Undo Send: what it holds goes first, and has a moment to leave.
+        if let Some(leaving) = crate::sendguard::quit(self) {
+            return leaving;
+        }
         iced::exit()
     }
 

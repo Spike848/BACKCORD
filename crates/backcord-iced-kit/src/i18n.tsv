@@ -8581,3 +8581,53 @@ This build of BACKCORD doesn't include Loquendo.	Questa build di BACKCORD non in
 Loquendo speaks on Windows only.	Loquendo parla solo su Windows.
 Toggle Speak with Loquendo	Apri/chiudi Parla con Loquendo
 Open or close the panel where Loquendo says what you type, into the call through your microphone.	Apre o chiude il pannello dove Loquendo dice ciò che scrivi, nella chiamata attraverso il tuo microfono.
+Secret Guard	Guardia dei segreti
+Before a message or an edit goes, looks in it for tokens, API keys, private keys, card numbers and passwords, and asks whether to send it anyway.	Prima che un messaggio o una modifica parta, vi cerca token, chiavi API, chiavi private, numeri di carta e password, e chiede se inviarlo comunque.
+Undo Send	Annulla invio
+Holds each message you send for a few seconds, with Undo over the composer to take it back, with its reply and files, before it goes.	Trattiene ogni messaggio che invii per qualche secondo, con Annulla sopra la casella di scrittura per riprenderlo, con la sua risposta e i suoi file, prima che parta.
+Confirm Mass Mentions	Conferma menzioni di massa
+Asks before sending a message that mentions @everyone or @here, saying how many people it would notify when that's known.	Chiede conferma prima di inviare un messaggio che menziona @everyone o @here, dicendo quante persone avviserebbe quando si sa.
+Discord tokens	Token Discord
+API keys and access tokens	Chiavi API e token di accesso
+Private keys	Chiavi private
+Card numbers	Numeri di carta
+Passwords	Password
+LOOK FOR	COSA CERCARE
+On, a message that seems to carry a secret isn't sent and stays in the composer; off, it asks whether to send it anyway.	Attivo, un messaggio che sembra contenere un segreto non viene inviato e resta nella casella di scrittura; spento, chiede se inviarlo comunque.
+YOUR PATTERNS	I TUOI SCHEMI
+Regular expressions, separated by ;; ({} can't be read and is skipped).	Espressioni regolari, separate da ;; ({} non si riesce a leggere e viene saltata).
+Regular expressions, separated by ;; and looked for as well.	Espressioni regolari, separate da ;; e cercate anche loro.
+HOLD EACH MESSAGE FOR	TRATTIENI OGNI MESSAGGIO PER
+3 seconds	3 secondi
+Seconds	Secondi
+A held message goes at once when you open another channel or quit BACKCORD. Commands, edits and scheduled messages aren't held.	Un messaggio trattenuto parte subito quando apri un altro canale o chiudi BACKCORD. Comandi, modifiche e messaggi programmati non vengono trattenuti.
+Ask everywhere	Chiedi ovunque
+On, it asks even in channels where your @everyone and @here notify nobody; off, only where you may mention everyone.	Attivo, chiede anche nei canali dove i tuoi @everyone e @here non avvisano nessuno; spento, solo dove puoi menzionare tutti.
+Ask for roles too	Chiedi anche per i ruoli
+Asks before a message that mentions a role, too. How many members a role has isn't known here.	Chiede conferma anche prima di un messaggio che menziona un ruolo. Quanti membri ha un ruolo qui non si sa.
+Sending in {}…	Invio tra {}…
+Undo	Annulla
+Send Now	Invia ora
+Not sent: it may contain a secret	Non inviato: potrebbe contenere un segreto
+This edit may contain a secret	Questa modifica potrebbe contenere un segreto
+This message may contain a secret	Questo messaggio potrebbe contenere un segreto
+Secret Guard found:	Guardia dei segreti ha trovato:
+Private key	Chiave privata
+Discord MFA token	Token MFA di Discord
+Discord webhook	Webhook di Discord
+AWS access key	Chiave di accesso AWS
+GitHub token	Token GitHub
+GitLab token	Token GitLab
+Slack token	Token Slack
+Stripe key	Chiave Stripe
+Google API key	Chiave API di Google
+JSON Web Token	JSON Web Token
+Card number	Numero di carta
+Your pattern	Un tuo schema
+Secret Guard is set to block it: take the secret out, or change that in Plugins.	Guardia dei segreti è impostata per bloccarlo: togli il segreto, oppure cambia l'impostazione in Plugin.
+This message mentions {}.	Questo messaggio menziona {}.
+You may not mention everyone in this channel: it would notify nobody.	In questo canale non puoi menzionare tutti: non avviserebbe nessuno.
+About {} people would be notified.	Verrebbero avvisate circa {} persone.
+Everyone online here would be notified.	Verrebbero avvisati tutti quelli online qui.
+Mention everyone?	Menzionare tutti?
+Send Anyway	Invia comunque

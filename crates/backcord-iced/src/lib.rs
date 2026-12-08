@@ -90,6 +90,7 @@ mod modify_attachment;
 mod pip;
 mod risky_tick;
 mod secret_chat;
+mod sendguard;
 mod status_cycler;
 mod status_plugins;
 mod text_tools;

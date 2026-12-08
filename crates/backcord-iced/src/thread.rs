@@ -574,6 +574,15 @@ pub fn aside_rows_in_view(app: &App) -> std::ops::Range<usize> {
 }
 
 fn send_aside(app: &mut App) -> Task<Message> {
+    send_aside_gated(app, crate::sendguard::Passed::default())
+}
+
+/// The thread's draft sent, past Secret Guard's and Confirm Mass Mentions'
+/// questions unless `passed` says they were answered (`sendguard.rs`).
+pub(crate) fn send_aside_gated(app: &mut App, passed: crate::sendguard::Passed) -> Task<Message> {
+    if let Some(asks) = crate::sendguard::gate(app, crate::sendguard::Target::Aside, passed) {
+        return asks;
+    }
     app.client
         .dispatch(Action::SetAsideDraft(app.drafts.aside.text()));
     app.client.dispatch(Action::SendAside);

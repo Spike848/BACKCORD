@@ -430,6 +430,9 @@ impl App {
         if let Some(dialog) = crate::dialogs::too_long_view(self.composer.too_long, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::TooLong), dialog));
         }
+        if let Some(dialog) = crate::sendguard::view(&self.sendguard, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::Sendguard), dialog));
+        }
         // Over the whole window: a card's video playing hides under it.
         if let Some(drop) = crate::uploads::drop_view(self.ctx()) {
             layers = layers.push(crate::web_video::cover(drop));

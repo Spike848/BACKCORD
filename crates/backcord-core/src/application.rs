@@ -71,7 +71,9 @@ mod questify;
 mod questify_auto;
 mod quests;
 mod scheduled;
+mod sendguard_hold;
 pub use scheduled::{SCHEDULE_DELAYS, ScheduleAction, ScheduleDialog, Scheduled, ScheduledMessage};
+pub use sendguard_hold::{HeldSend, MassMentions, SendguardAct};
 mod shop;
 pub mod steal;
 mod view_as;
@@ -2258,6 +2260,9 @@ pub enum Action {
     /// [`Action::Send`] held back until then by Send Queue: written during
     /// a slowmode, it goes when the slowmode ends.
     SendHeld(std::time::SystemTime),
+    /// Undo Send, in Plugins: a message held, taken back or let go
+    /// (`application/sendguard_hold.rs`).
+    Sendguard(SendguardAct),
     Reply(String),
     /// Open this message of this account's for editing in place.
     Edit(String),
@@ -3699,6 +3704,8 @@ pub struct Application {
     searched: HashSet<String>,
     /// Message Burst: where and when this account last sent a message.
     burst_from: Option<(String, std::time::Instant)>,
+    /// Undo Send: the messages it holds.
+    sendguard: sendguard_hold::Sendguard,
     /// A conversation to open once it's listed, such as a DM just started.
     pending_open: Option<String>,
     /// What Relationship Notifier compares each snapshot with.
@@ -5049,6 +5056,7 @@ impl Application {
                 self.send_hold = None;
                 effects
             }
+            Action::Sendguard(act) => self.sendguard_act(act),
             Action::Reply(item) => self.reply(item),
             Action::Edit(item) => self.begin_edit(item),
             Action::SetEditText(text) => self.set_edit_text(text),
@@ -7370,6 +7378,10 @@ impl Application {
                 } else if self.state.selected.as_ref() == Some(&room) {
                     return self.history_loaded(direction, history);
                 }
+            }
+            // Undo Send's, which left the composer when it was held.
+            Event::SendResult { room, result, .. } if self.sendguard.awaits(&room) => {
+                return self.sendguard_result(&room, result.err().map(Into::into));
             }
             // A part of a long message sent, with more to come.
             Event::SendResult { result: Ok(()), .. } if self.sent_parts > 1 => {

@@ -373,13 +373,14 @@ mod reporting;
 #[cfg(feature = "discord")]
 mod security;
 #[cfg(feature = "discord")]
+mod sendguard;
+#[cfg(feature = "discord")]
 mod server_settings;
 #[cfg(feature = "discord")]
 mod servers;
 mod session;
 #[cfg(feature = "discord")]
 mod shop;
-#[cfg(feature = "discord")]
 mod slash_commands;
 #[cfg(feature = "discord")]
 mod stage;

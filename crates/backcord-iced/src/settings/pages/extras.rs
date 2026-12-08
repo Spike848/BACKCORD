@@ -57,6 +57,11 @@ pub enum Extra {
     Signature,
     WordGuard,
     MessageBurst,
+    /// Secret Guard, Undo Send and Confirm Mass Mentions
+    /// (`sendguard_settings.rs`).
+    SecretGuard,
+    UndoSend,
+    ConfirmMentions,
     /// Send Timestamps' key (`quick_tools.rs`).
     SendTimestamps,
     /// Custom plug-ins' console.
@@ -719,6 +724,7 @@ impl PluginGroup {
             Pref::QuickTools(Quick::GameActivityToggle(..)) => PluginGroup::Activity,
             Pref::Composing(..)
             | Pref::ComposePlus(..)
+            | Pref::Sendguard(..)
             | Pref::QuickTools(..)
             | Pref::SplitLongMessages(..)
             | Pref::SendQueue(..)
@@ -1318,6 +1324,13 @@ impl<'a> Page<'a> {
         )
         .chain(
             super::compose_plus::cards(prefs)
+                .into_iter()
+                .map(|(name, description, on, flip, settings)| {
+                    self.plugin(name, description, on, flip, settings)
+                }),
+        )
+        .chain(
+            super::sendguard_settings::cards(prefs)
                 .into_iter()
                 .map(|(name, description, on, flip, settings)| {
                     self.plugin(name, description, on, flip, settings)
@@ -3474,6 +3487,9 @@ impl<'a> Page<'a> {
             Extra::SendTimestamps => super::quick_tools::dialog(self.cx),
             Extra::CustomCommands | Extra::Signature | Extra::WordGuard | Extra::MessageBurst => {
                 super::compose_plus::dialog(self.cx, extra)
+            }
+            Extra::SecretGuard | Extra::UndoSend | Extra::ConfirmMentions => {
+                super::sendguard_settings::dialog(self.cx, extra)
             }
             Extra::TimedMessages => {
                 let chosen = timed_after(prefs);
