@@ -282,6 +282,10 @@ pub struct Prefs {
     /// their settings as written, by key.
     pub risky_on: BTreeMap<String, bool>,
     pub risky_text: BTreeMap<String, String>,
+    /// The tools and windows of Testcord's list (`settings/pages/tool_plugins.rs`):
+    /// on, and their settings as written, by key.
+    pub tools_on: BTreeMap<String, bool>,
+    pub tools_text: BTreeMap<String, String>,
     /// GIF Collections: on, and the collections, each a name and its
     /// favourite GIFs' pages.
     pub gif_collections_on: Option<bool>,

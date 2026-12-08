@@ -1227,6 +1227,8 @@ impl Application {
     /// Selects a room; with `chat`, a voice channel shows its chat rather
     /// than its call.
     fn select_showing(&mut self, id: String, chat: bool) -> Vec<Effect> {
+        // Recent DM Switcher's order.
+        crate::tool_track::visited(&id);
         // A thread beside the channel goes when another room shows.
         let changes = self.state.selected.as_ref() != Some(&id)
             && self

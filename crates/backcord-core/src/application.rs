@@ -4647,6 +4647,7 @@ impl Application {
         opening.came += 1;
         let ms = opening.asked.elapsed().as_millis() as u64;
         let came = opening.came;
+        crate::tool_track::fetched(room, ms, came);
         tracing::debug!(
             room,
             ms,

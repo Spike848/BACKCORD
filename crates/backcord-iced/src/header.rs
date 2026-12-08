@@ -276,6 +276,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     } else {
         name
     });
+    // Message Fetch Timer: how long the messages took to come.
+    if let Some(took) = crate::settings::tool_plugins::fetch_label(ctx) {
+        head = head.push(text(took).size(12).color(theme.muted));
+    }
     if let Some((_, topic)) = &header.topic {
         // A click shows it in full under the line, as Discord does;
         // its links open from there.

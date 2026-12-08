@@ -1016,6 +1016,8 @@ impl Session<'_> {
         // Custom plug-ins hear each event as it came.
         crate::plugin_feed::set_me(&self.tracker.me);
         crate::plugin_feed::push(event.name(), data);
+        // Surveillance and Message Statistics hear it too.
+        crate::live_watch::note(event.name(), data, &self.tracker.me);
         if *event == Event::UserUpdate {
             self.shared.lists.user_changed(&self.tracker, data);
             let _ = self.shared.live.send(Live::Names);

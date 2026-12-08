@@ -73,6 +73,7 @@ mod notifications;
 mod notify_plugins;
 mod risky_mass;
 pub mod risky_plugins;
+pub mod tool_plugins;
 pub(crate) mod ui_tweaks;
 #[cfg(test)]
 pub use notify_plugins::Setting as NotifySetting;
@@ -134,6 +135,8 @@ pub enum Pref {
     Risky(risky_plugins::Setting),
     /// The look plug-ins (`look_plugins.rs`).
     Look(look_plugins::Setting),
+    /// A tool's switch or setting (`tool_plugins.rs`).
+    Tools(tool_plugins::Setting),
     GameMode(bool),
     /// Leave a call when alone, by its place in [`LEAVE_ALONE`].
     LeaveAlone(usize),
@@ -715,6 +718,7 @@ impl Settings {
             Pref::Tweak(setting) => tweaks::set(setting, cx),
             Pref::Risky(setting) => risky_plugins::set(setting, cx),
             Pref::Look(setting) => look_plugins::set(setting, cx),
+            Pref::Tools(setting) => tool_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
                 cx.keep("game_mode", on);
