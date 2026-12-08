@@ -235,9 +235,24 @@ impl Popup {
 /// them opens or closes.
 #[derive(Default)]
 pub struct Opening {
-    open: u64,
-    leaving: u64,
+    open: Mask,
+    leaving: Mask,
     moving: Vec<Moving>,
+}
+
+/// [`Opening`]'s mask of popups, a bit each ([`Popup::bit`]): wide enough
+/// for every layer and the full profile, which the assertion below holds
+/// to as layers are added.
+type Mask = u128;
+
+const _: () = assert!(
+    LAYERS.len() < Mask::BITS as usize,
+    "Opening's mask is too narrow for LAYERS"
+);
+
+/// `bit`'s place in a [`Mask`].
+fn mask(bit: u32) -> Mask {
+    Mask::checked_shl(1, bit).expect("every popup's bit fits in the mask")
 }
 
 /// A popup opening or closing: its bit, when it was first drawn so (empty
@@ -476,10 +491,10 @@ impl App {
     /// drawn going starts closing, and the rest forget theirs. Nothing
     /// changes while the same popups stay open and the same go.
     pub(super) fn follow_popups(&mut self) {
-        let mut open = 0u64;
+        let mut open: Mask = 0;
         for (at, layer) in LAYERS.iter().enumerate() {
             if layer.moves() && self.is_open(*layer) {
-                open |= 1 << at;
+                open |= mask(at as u32);
             }
         }
         if self
@@ -488,7 +503,7 @@ impl App {
             .as_ref()
             .is_some_and(|shown| shown.look.view.large)
         {
-            open |= 1 << Popup::FullProfile.bit();
+            open |= mask(Popup::FullProfile.bit());
         }
         let leaving = self.popups_leaving();
         let opening = &mut self.opening;
@@ -496,7 +511,7 @@ impl App {
             return;
         }
         opening.moving.retain_mut(|moving| {
-            let bit = 1 << moving.bit;
+            let bit = mask(moving.bit);
             if open & bit != 0 || moving.closing {
                 return open & bit != 0 || leaving & bit != 0;
             }
@@ -509,8 +524,8 @@ impl App {
             true
         });
         let now = Instant::now();
-        for bit in 0..u64::BITS {
-            if open & !opening.open & (1 << bit) == 0 {
+        for bit in 0..Mask::BITS {
+            if open & !opening.open & mask(bit) == 0 {
                 continue;
             }
             // One opened again as it closes grows on from there.
@@ -533,13 +548,13 @@ impl App {
 
     /// The popups closed and still drawn going, by their bits: the
     /// screens the window keeps closed ([`crate::slot::Closes::LEAVES`]).
-    fn popups_leaving(&self) -> u64 {
-        let mut leaving = 0;
+    fn popups_leaving(&self) -> Mask {
+        let mut leaving: Mask = 0;
         if self.win.settings.leaving().is_some() {
-            leaving |= 1 << Popup::Layer(Layer::Settings).bit();
+            leaving |= mask(Popup::Layer(Layer::Settings).bit());
         }
         if self.win.tag_card.leaving().is_some() {
-            leaving |= 1 << Popup::Layer(Layer::TagCard).bit();
+            leaving |= mask(Popup::Layer(Layer::TagCard).bit());
         }
         leaving
     }
@@ -945,5 +960,23 @@ mod tests {
         for (at, layer) in LAYERS.iter().enumerate() {
             assert!(!LAYERS[at + 1..].contains(layer), "{layer:?} twice");
         }
+    }
+
+    #[test]
+    fn every_popup_has_its_own_bit_in_the_mask() {
+        let popups = LAYERS
+            .iter()
+            .map(|layer| Popup::Layer(*layer))
+            .chain([Popup::FullProfile]);
+        let mut seen: Mask = 0;
+        for popup in popups {
+            let bit = popup.bit();
+            assert!(bit < Mask::BITS, "{popup:?}'s bit {bit} is past the mask");
+            let its = mask(bit);
+            assert_eq!(its.count_ones(), 1, "{popup:?}");
+            assert_eq!(seen & its, 0, "{popup:?} shares bit {bit}");
+            seen |= its;
+        }
+        assert_eq!(seen.count_ones() as usize, LAYERS.len() + 1);
     }
 }
