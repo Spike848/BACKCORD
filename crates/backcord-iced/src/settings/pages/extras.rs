@@ -453,7 +453,6 @@ const PLATFORM_NAMES: [&str; 10] = [
     "VR Headset",
     "Web",
 ];
-const DEPTHS: [&str; 3] = ["Low level", "Medium level", "High level"];
 
 /// How long after sending Auto Delete deletes: each choice's label and
 /// milliseconds, in the two rows its dialog shows them in.
@@ -545,17 +544,12 @@ const FAKE_NITRO_SIZES: [&str; 6] = ["32", "48", "64", "96", "128", "160"];
 /// Hands Discord's side the platform Emulate Platforms says this account
 /// is on, which its next identify sends.
 pub fn emulate_platform(prefs: &crate::layout::Prefs) {
-    use backcord_core::discord::{Emulated, EmulationDepth};
+    use backcord_core::discord::Emulated;
     let platform = prefs
         .emulated_platform
         .and_then(|index| index.checked_sub(1))
         .and_then(|index| Emulated::ALL.get(index).copied());
-    let depth = match prefs.emulation_depth.unwrap_or(0) {
-        0 => EmulationDepth::Low,
-        1 => EmulationDepth::Medium,
-        _ => EmulationDepth::High,
-    };
-    backcord_core::discord::set_emulation(platform, depth);
+    backcord_core::discord::set_emulation(platform);
 }
 
 /// Relationship Notifier's removals, in the order its dialog lists them and
@@ -2768,21 +2762,10 @@ impl<'a> Page<'a> {
                         pref(Pref::EmulatedPlatform(indices[at]))
                     }));
                 }
-                options.push(form::heading(theme, tr("EMULATION LEVEL")));
-                options.push(form::note(
-                    theme,
-                    tr("Low: device and locale. Medium: also the version and release channel. High: also the user agent and client build."),
-                ));
-                options.push(choices(
-                    theme,
-                    &DEPTHS.map(tr),
-                    prefs.emulation_depth.unwrap_or(0),
-                    |index| pref(Pref::EmulationDepth(index)),
-                ));
                 (
                     tr("Emulate Platforms"),
                     tr(
-                        "Shows the platforms people are online on beside their names, coloured by their status, and chooses the platform Discord sees you on.",
+                        "Shows the platforms people are online on beside their names, coloured by their status, and chooses the platform Discord sees you on: only the system and client names your connection sends change, as Testcord's do.",
                     ),
                     options,
                 )

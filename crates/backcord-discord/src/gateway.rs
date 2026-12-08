@@ -286,6 +286,17 @@ async fn open(url: &str) -> Result<Socket> {
     Ok(socket)
 }
 
+/// Whether a session whose connection was `lost` may resume: not one
+/// Discord ended, nor one identified as another platform than Emulate
+/// Platforms now says, which identifies afresh instead.
+fn resumable(lost: &anyhow::Error, emulated: Option<client::Emulated>) -> bool {
+    lost.downcast_ref::<Invalidated>().is_none()
+        && !lost
+            .downcast_ref::<Closed>()
+            .is_some_and(Closed::ends_session)
+        && emulated == client::emulated()
+}
+
 impl Gateway {
     /// Connects and identifies with `presence`, see
     /// [`crate::settings::presence`], and `client_state`, what BACKCORD
@@ -352,6 +363,7 @@ impl Gateway {
             presences: Limiter::new(PRESENCE_LIMIT, presence_window()),
             presence: None,
             resumes: 0,
+            emulated: client::emulated(),
             wire: 0,
             json: 0,
         };
@@ -365,7 +377,7 @@ impl Gateway {
         let identify = json!({
             "token": token,
             "capabilities": CAPABILITIES,
-            "properties": client::identify_properties(),
+            "properties": client::identify_properties_as(connection.emulated),
             "presence": presence,
             "compress": false,
             "client_state": client_state,
@@ -695,6 +707,10 @@ struct Connection {
     presence: Option<Value>,
     /// Resumes tried since Discord last confirmed one.
     resumes: u32,
+    /// The platform Emulate Platforms had the identify say: Discord ties
+    /// the session to it, so once another is chosen the session doesn't
+    /// resume, and the next connection identifies afresh.
+    emulated: Option<client::Emulated>,
     /// What this connection received, in bytes as sent, and how long its
     /// last payload was as JSON: what the startup line says of READY.
     wire: u64,
@@ -913,10 +929,7 @@ impl Connection {
     /// `lost`; Discord then replays what was missed, ending with RESUMED.
     /// Passes on `lost` when the session can't resume.
     async fn resume(&mut self, lost: anyhow::Error) -> Result<()> {
-        let resumable = lost.downcast_ref::<Invalidated>().is_none()
-            && !lost
-                .downcast_ref::<Closed>()
-                .is_some_and(Closed::ends_session);
+        let resumable = resumable(&lost, self.emulated);
         let (Some(session_id), Some(resume_url), true) =
             (self.session_id.clone(), self.resume_url.clone(), resumable)
         else {
@@ -1211,6 +1224,7 @@ mod tests {
             presences: Limiter::new(PRESENCE_LIMIT, presence_window()),
             presence: None,
             resumes: 0,
+            emulated: None,
             wire: 0,
             json: 0,
         };
@@ -1339,6 +1353,23 @@ mod tests {
         // Later commands say why.
         let error = gateway.subscribe("guild", None).await.unwrap_err();
         assert!(error.to_string().contains("stopped"), "{error:#}");
+    }
+
+    #[test]
+    fn another_emulated_platform_identifies_again_instead_of_resuming() {
+        let lost = anyhow!("the connection dropped");
+        let now = client::emulated();
+        assert!(resumable(&lost, now));
+        let other = if now == Some(client::Emulated::Android) {
+            Some(client::Emulated::Ios)
+        } else {
+            Some(client::Emulated::Android)
+        };
+        assert!(
+            !resumable(&lost, other),
+            "the session said another platform"
+        );
+        assert!(!resumable(&Invalidated.into(), now));
     }
 
     #[test]

@@ -369,8 +369,9 @@ fn desktop_properties() -> Value {
     properties
 }
 
-/// What only the desktop app's properties have, which another platform's
+/// What only the desktop app's properties have, which the web client's
 /// leave out.
+#[cfg(test)]
 const DESKTOP_ONLY: [&str; 7] = [
     "client_version",
     "os_arch",
@@ -411,21 +412,9 @@ impl Emulated {
     ];
 }
 
-/// How much of a platform's description Emulate Platforms sends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Depth {
-    /// Its system, client and device, and locale.
-    Low,
-    /// And its client's version and release channel.
-    Medium,
-    /// And its user agent and build numbers.
-    High,
-}
-
 /// The platform emulated, one past its index in [`Emulated::ALL`]; 0 for
 /// none.
 static EMULATED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-static DEPTH: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Fake mute and fake deafen: what this account's voice state says to
 /// others over what it is, the call sending and playing as it does.
@@ -470,8 +459,8 @@ pub fn shown_voice(mute: bool, deaf: bool) -> (bool, bool) {
 }
 
 /// Emulate Platforms: the platform the next identify says, or none for
-/// BACKCORD's own description, and how much of it.
-pub fn set_emulation(platform: Option<Emulated>, depth: Depth) {
+/// BACKCORD's own description.
+pub fn set_emulation(platform: Option<Emulated>) {
     let index = platform.map_or(0, |platform| {
         Emulated::ALL
             .iter()
@@ -480,210 +469,40 @@ pub fn set_emulation(platform: Option<Emulated>, depth: Depth) {
             + 1
     });
     EMULATED.store(index as u8, Ordering::Relaxed);
-    DEPTH.store(depth as u8, Ordering::Relaxed);
 }
 
-fn emulation() -> Option<(Emulated, Depth)> {
+/// The platform Emulate Platforms has the next identify say, if any.
+pub fn emulated() -> Option<Emulated> {
     let index = EMULATED.load(Ordering::Relaxed) as usize;
-    let platform = *Emulated::ALL.get(index.checked_sub(1)?)?;
-    let depth = match DEPTH.load(Ordering::Relaxed) {
-        0 => Depth::Low,
-        1 => Depth::Medium,
-        _ => Depth::High,
-    };
-    Some((platform, depth))
+    Emulated::ALL.get(index.checked_sub(1)?).copied()
 }
 
-/// What a platform's own client says of itself, as docs.discord.food shows
-/// each: its system, client and device; its client's version, release
-/// channel and system version; its user agent, architecture and native
-/// build.
-struct Described {
-    os: &'static str,
-    browser: &'static str,
-    device: &'static str,
-    client_version: Option<&'static str>,
-    browser_version: &'static str,
-    release_channel: &'static str,
-    os_version: &'static str,
-    user_agent: &'static str,
-    arch: Option<&'static str>,
-    client_build_number: Option<u64>,
-    native_build_number: Option<u64>,
-    design_id: Option<u64>,
-}
-
-fn described(platform: Emulated) -> Described {
-    const DESKTOP: Described = Described {
-        os: "Windows",
-        browser: "Discord Client",
-        device: "",
-        client_version: Some("1.0.9219"),
-        browser_version: "37.6.0",
-        release_channel: "stable",
-        os_version: "10.0.26100",
-        user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9219 Chrome/138.0.7204.251 Electron/37.6.0 Safari/537.36",
-        arch: Some("x64"),
-        client_build_number: None,
-        native_build_number: Some(72186),
-        design_id: None,
-    };
-    const CONSOLE: Described = Described {
-        os: "Xbox",
-        browser: "Discord Embedded",
-        device: "",
-        client_version: None,
-        browser_version: "0.0.8",
-        release_channel: "unknown",
-        os_version: "",
-        user_agent: "Discord Embedded/0.0.8",
-        arch: None,
-        client_build_number: Some(4440),
-        native_build_number: None,
-        design_id: Some(0),
-    };
+/// The system and client a platform's own client names itself with, as
+/// Testcord's PlatformEmulator says each.
+fn named(platform: Emulated) -> (&'static str, &'static str) {
     match platform {
-        Emulated::Windows => DESKTOP,
-        Emulated::Linux => Described {
-            os: "Linux",
-            client_version: Some("0.0.112"),
-            os_version: "6.14.0",
-            user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) discord/0.0.112 Chrome/138.0.7204.251 Electron/37.6.0 Safari/537.36",
-            native_build_number: None,
-            ..DESKTOP
-        },
-        Emulated::MacOs => Described {
-            os: "Mac OS X",
-            client_version: Some("0.0.366"),
-            os_version: "24.6.0",
-            user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) discord/0.0.366 Chrome/138.0.7204.251 Electron/37.6.0 Safari/537.36",
-            arch: Some("arm64"),
-            native_build_number: None,
-            ..DESKTOP
-        },
-        Emulated::Android => Described {
-            os: "Android",
-            browser: "Discord Android",
-            device: "Pixel 8",
-            client_version: Some("297.18 - rn"),
-            browser_version: "",
-            release_channel: "googleRelease",
-            os_version: "35",
-            user_agent: "",
-            arch: None,
-            client_build_number: Some(297018),
-            native_build_number: None,
-            design_id: Some(2),
-        },
-        Emulated::Ios => Described {
-            os: "iOS",
-            browser: "Discord iOS",
-            device: "iPhone16,2",
-            client_version: Some("297.0"),
-            browser_version: "",
-            release_channel: "stable",
-            os_version: "18.6.2",
-            user_agent: "",
-            arch: None,
-            client_build_number: Some(85871),
-            native_build_number: None,
-            design_id: Some(2),
-        },
-        Emulated::Xbox => CONSOLE,
-        Emulated::PlayStation => Described {
-            os: "Playstation",
-            ..CONSOLE
-        },
-        Emulated::Vr => Described {
-            os: "Android",
-            browser: "Discord VR",
-            device: "Quest 3",
-            client_version: Some("297.18 - rn"),
-            browser_version: "",
-            release_channel: "googleRelease",
-            os_version: "34",
-            user_agent: "",
-            arch: Some("arm64"),
-            client_build_number: Some(297018),
-            native_build_number: None,
-            design_id: Some(2),
-        },
-        Emulated::Web => Described {
-            os: if cfg!(windows) { "Windows" } else { "Linux" },
-            browser: "Chrome",
-            device: "",
-            client_version: None,
-            browser_version: "140.0.0.0",
-            release_channel: "stable",
-            os_version: if cfg!(windows) { "10" } else { "" },
-            user_agent: if cfg!(windows) {
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
-            } else {
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
-            },
-            arch: None,
-            client_build_number: None,
-            native_build_number: None,
-            design_id: None,
-        },
+        Emulated::Windows => ("Windows", "Discord Client"),
+        Emulated::Linux => ("Linux", "Discord Client"),
+        Emulated::MacOs => ("Mac OS X", "Discord Client"),
+        Emulated::Android => ("Android", "Discord Android"),
+        Emulated::Ios => ("iOS", "Discord iOS"),
+        Emulated::Xbox => ("Xbox", "Discord Embedded"),
+        Emulated::PlayStation => ("PlayStation", "Discord Embedded"),
+        Emulated::Vr => ("VR", "Discord VR"),
+        Emulated::Web => ("Web", "Discord Web"),
     }
 }
 
-/// `properties` as Emulate Platforms has them say `platform`, to
-/// `depth`: the rest stays BACKCORD's own.
-fn emulate(properties: &mut Value, platform: Emulated, depth: Depth) {
-    let shown = described(platform);
-    let Some(properties) = properties.as_object_mut() else {
-        return;
-    };
-    // Another desktop keeps the desktop app's own fields; any other
-    // platform says none of them but what it has itself.
-    if !matches!(
-        platform,
-        Emulated::Windows | Emulated::Linux | Emulated::MacOs
-    ) {
-        for key in DESKTOP_ONLY {
-            properties.remove(key);
-        }
-        properties.insert("device".to_owned(), "".into());
-    }
-    let mut put = |key: &str, value: Value| {
-        properties.insert(key.to_owned(), value);
-    };
-    put("os", shown.os.into());
-    put("browser", shown.browser.into());
-    put("device", shown.device.into());
-    put("system_locale", LOCALE.into());
-    if depth >= Depth::Medium {
-        put("release_channel", shown.release_channel.into());
-        put("os_version", shown.os_version.into());
-        put("browser_version", shown.browser_version.into());
-        if let Some(version) = shown.client_version {
-            put("client_version", version.into());
-        }
-        if let Some(design) = shown.design_id {
-            put("design_id", design.into());
-        }
-    }
-    if depth >= Depth::High {
-        put("browser_user_agent", shown.user_agent.into());
-        if let Some(arch) = shown.arch {
-            put("os_arch", arch.into());
-            put("app_arch", arch.into());
-        }
-        if let Some(build) = shown.client_build_number {
-            put("client_build_number", build.into());
-        }
-        if let Some(native) = shown.native_build_number {
-            put("native_build_number", native.into());
-        }
-    }
-    // Windows is what BACKCORD already says, at its current version.
-    if platform == Emulated::Windows {
-        put("client_version", desktop_version().into());
-        if depth >= Depth::High {
-            put("browser_user_agent", desktop_user_agent().into());
-        }
+/// `properties` as Emulate Platforms has them say `platform`: only `os`
+/// and `browser` change, as Testcord's do. Everything else, the user agent,
+/// versions, build numbers, device and locale, stays the desktop app's,
+/// since Discord invalidates a login whose description doesn't hold
+/// together.
+fn emulate(properties: &mut Value, platform: Emulated) {
+    let (os, browser) = named(platform);
+    if let Some(properties) = properties.as_object_mut() {
+        properties.insert("os".to_owned(), os.into());
+        properties.insert("browser".to_owned(), browser.into());
     }
 }
 
@@ -691,9 +510,14 @@ fn emulate(properties: &mut Value, platform: Emulated, depth: Depth) {
 /// Emulate Platforms has them say another platform. HTTP requests keep
 /// BACKCORD's own, which match the user agent they're sent with.
 pub fn identify_properties() -> Value {
+    identify_properties_as(emulated())
+}
+
+/// [`identify_properties`] saying `platform`, or BACKCORD's own for none.
+pub fn identify_properties_as(platform: Option<Emulated>) -> Value {
     let mut sent = properties();
-    if let Some((platform, depth)) = emulation() {
-        emulate(&mut sent, platform, depth);
+    if let Some(platform) = platform {
+        emulate(&mut sent, platform);
     }
     sent
 }
@@ -720,33 +544,36 @@ mod tests {
     }
 
     #[test]
-    fn emulating_a_platform_says_more_of_it_at_each_depth() {
-        let mut low = desktop_properties();
-        emulate(&mut low, Emulated::Android, Depth::Low);
-        assert_eq!(low["os"], "Android");
-        assert_eq!(low["browser"], "Discord Android");
-        assert_eq!(low["device"], "Pixel 8");
-        assert_eq!(low["release_channel"], "stable", "still BACKCORD's");
-        let mut medium = desktop_properties();
-        emulate(&mut medium, Emulated::Android, Depth::Medium);
-        assert_eq!(medium["release_channel"], "googleRelease");
-        assert_eq!(medium["client_version"], "297.18 - rn");
-        // Another test may learn a newer version meanwhile.
-        assert!(
-            medium["browser_user_agent"]
-                .as_str()
-                .is_some_and(|agent| agent.contains(") discord/")),
-            "still BACKCORD's"
-        );
-        let mut high = desktop_properties();
-        emulate(&mut high, Emulated::Xbox, Depth::High);
-        assert_eq!(high["os"], "Xbox");
-        assert_eq!(high["browser"], "Discord Embedded");
-        assert_eq!(high["browser_user_agent"], "Discord Embedded/0.0.8");
-        assert_eq!(high["client_build_number"], 4440);
-        assert!(high.get("client_version").is_none(), "no desktop fields");
+    fn emulating_a_platform_changes_only_its_system_and_client() {
+        let desktop = desktop_properties();
+        let expected = [
+            (Emulated::Windows, "Windows", "Discord Client"),
+            (Emulated::Linux, "Linux", "Discord Client"),
+            (Emulated::MacOs, "Mac OS X", "Discord Client"),
+            (Emulated::Android, "Android", "Discord Android"),
+            (Emulated::Ios, "iOS", "Discord iOS"),
+            (Emulated::Xbox, "Xbox", "Discord Embedded"),
+            (Emulated::PlayStation, "PlayStation", "Discord Embedded"),
+            (Emulated::Vr, "VR", "Discord VR"),
+            (Emulated::Web, "Web", "Discord Web"),
+        ];
+        assert_eq!(expected.len(), Emulated::ALL.len());
+        for (platform, os, browser) in expected {
+            let mut sent = desktop.clone();
+            emulate(&mut sent, platform);
+            assert_eq!(sent["os"], os, "{platform:?}");
+            assert_eq!(sent["browser"], browser, "{platform:?}");
+            let mut rest = sent.clone();
+            rest["os"] = desktop["os"].clone();
+            rest["browser"] = desktop["browser"].clone();
+            assert_eq!(
+                rest, desktop,
+                "{platform:?} keeps the rest the desktop app's"
+            );
+        }
         // None is BACKCORD's own: the desktop app.
-        set_emulation(None, Depth::High);
+        set_emulation(None);
+        assert_eq!(emulated(), None);
         assert_eq!(identify_properties()["browser"], "Discord Client");
     }
 
@@ -771,7 +598,7 @@ mod tests {
 
     #[test]
     fn the_header_and_the_identify_say_the_same() {
-        set_emulation(None, Depth::High);
+        set_emulation(None);
         let decoded = STANDARD.decode(super_properties()).unwrap();
         let header: Value = serde_json::from_slice(&decoded).unwrap();
         assert_eq!(header, identify_properties());

@@ -313,7 +313,6 @@ pub enum Pref {
     MessageLog(crate::message_log::Setting),
     PlatformIndicators(bool),
     EmulatedPlatform(usize),
-    EmulationDepth(usize),
     AntiDisconnect(bool),
     RejoinVoice(bool),
     FollowVoice(bool),
@@ -1389,11 +1388,6 @@ impl Settings {
                 prefs.emulated_platform = Some(index);
                 crate::settings::emulate_platform(prefs);
                 cx.keep("emulated_platform", index);
-            }
-            Pref::EmulationDepth(index) => {
-                prefs.emulation_depth = Some(index);
-                crate::settings::emulate_platform(prefs);
-                cx.keep("emulation_depth", index);
             }
             Pref::AntiDisconnect(on) => {
                 prefs.anti_disconnect = Some(on);

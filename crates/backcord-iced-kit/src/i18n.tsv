@@ -4991,7 +4991,7 @@ First Caps	Iniziali maiuscole
 Text formatting	Formattazione del testo
 Pick an emoji for your bio.	Scegli una emoji per la tua bio.
 Emulate Platforms	Emula piattaforme
-Shows the platforms people are online on beside their names, coloured by their status, and chooses the platform Discord sees you on.	Mostra accanto ai nomi le piattaforme da cui le persone sono online, colorate secondo il loro stato, e sceglie la piattaforma su cui Discord ti vede.
+Shows the platforms people are online on beside their names, coloured by their status, and chooses the platform Discord sees you on: only the system and client names your connection sends change, as Testcord's do.	Mostra accanto ai nomi le piattaforme da cui le persone sono online, colorate secondo il loro stato, e sceglie la piattaforma su cui Discord ti vede: cambiano solo i nomi di sistema e client che la connessione invia, come in Testcord.
 Anti-Disconnect	Anti-disconnessione
 Joins the voice channel you were disconnected from again at once, while it's still there and you may join it.	Rientra subito nel canale vocale da cui sei stato disconnesso, se esiste ancora e hai il permesso di entrarci.
 Adds Follow to people's menus: you join each voice channel they go to, in servers you share with them, until you turn it off.	Aggiunge Segui al menu delle persone: entri in ogni canale vocale in cui vanno, nei server che avete in comune, finché non lo disattivi.
