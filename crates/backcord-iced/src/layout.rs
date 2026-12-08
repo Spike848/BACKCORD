@@ -724,6 +724,9 @@ pub struct Prefs {
     pub pinned_servers: Vec<String>,
     /// Plugins' sections folded shut, by [`crate::settings::PluginGroup`] key.
     pub folded_plugin_groups: Vec<String>,
+    /// Settings' sections folded shut: the column's groups (`nav/` and the
+    /// group) and the pages' sections (the page and the heading).
+    pub folded_settings: Vec<String>,
     /// Unread Count Badge: on, and counting in muted servers too.
     pub unread_count_badge: Option<bool>,
     pub unread_count_muted: Option<bool>,

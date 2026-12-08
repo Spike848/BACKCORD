@@ -3243,3 +3243,65 @@ fn every_plugin_card_is_in_a_section() {
         .collect();
     assert!(missing.is_empty(), "no section for {missing:?}");
 }
+
+/// Settings' sections fold: a page's under its heading, up to the next
+/// heading, and the column's groups under their names. What's folded is
+/// kept in layout.json, and a search shows every section open.
+#[test]
+fn settings_sections_fold_kept_and_open_in_a_search() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Messages);
+    assert!(shows(&app, "Show seconds"));
+    interact(&mut app, |ui| {
+        ui.click("CLOCK").expect("the heading");
+    });
+    assert_eq!(app.layout.prefs.folded_settings, ["messages/CLOCK"]);
+    assert!(!shows(&app, "Show seconds"), "folded shut");
+    assert!(
+        shows(&app, "DATE FORMAT"),
+        "the next heading's section stays"
+    );
+    assert!(shows(&app, "SHOW SPOILER CONTENT"), "the next group stays");
+    assert_eq!(
+        stored(&folder)["folded_settings"],
+        serde_json::json!(["messages/CLOCK"])
+    );
+    let kept = crate::layout::Layout::read(folder.path());
+    assert_eq!(
+        kept.prefs.folded_settings,
+        ["messages/CLOCK"],
+        "after a restart"
+    );
+
+    // A search opens it while it's on.
+    let _ = app.update(Message::Settings(Event::Search("mess".into())));
+    assert!(shows(&app, "Show seconds"), "open during the search");
+    let _ = app.update(Message::Settings(Event::Search(String::new())));
+    assert!(!shows(&app, "Show seconds"), "folded again after it");
+
+    // The column's groups fold under their names.
+    assert!(shows(&app, "Gift Inventory"));
+    interact(&mut app, |ui| {
+        ui.click("Billing Settings").expect("the group's name");
+    });
+    assert!(!shows(&app, "Gift Inventory"), "the group folded");
+    assert!(
+        app.layout
+            .prefs
+            .folded_settings
+            .contains(&crate::settings::nav_key("Billing Settings"))
+    );
+    let _ = app.update(Message::Settings(Event::Search("gift".into())));
+    assert!(shows(&app, "Gift Inventory"), "found by the search");
+    let _ = app.update(Message::Settings(Event::Search(String::new())));
+
+    // Both unfold again with a click.
+    interact(&mut app, |ui| {
+        ui.click("Billing Settings").expect("the group's name");
+    });
+    interact(&mut app, |ui| {
+        ui.click("CLOCK").expect("the heading");
+    });
+    assert!(app.layout.prefs.folded_settings.is_empty());
+    assert!(shows(&app, "Gift Inventory") && shows(&app, "Show seconds"));
+}
