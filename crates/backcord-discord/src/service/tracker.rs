@@ -738,6 +738,7 @@ impl Tracker {
                     return false;
                 };
                 self.write_names().forget_member(guild, user);
+                crate::chat_marks::saw_leave(guild, user);
                 false
             }
             Event::GuildRoleCreate | Event::GuildRoleUpdate | Event::GuildRoleDelete => {
@@ -1304,6 +1305,12 @@ impl Tracker {
                 };
                 for member in data["members"].as_array().into_iter().flatten() {
                     self.learn_member(guild, member);
+                }
+                // Dead Members: those asked for who aren't members.
+                for user in data["not_found"].as_array().into_iter().flatten() {
+                    if let Some(user) = user.as_str() {
+                        crate::chat_marks::saw_leave(guild, user);
+                    }
                 }
                 true
             }

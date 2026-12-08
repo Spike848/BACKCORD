@@ -536,6 +536,14 @@ fn place_menu(
             id,
         ));
     }
+    // Boost Counts and Mutual Server Members.
+    if server && !header {
+        rows.extend(crate::server_plugins::server_rows(
+            &app.layout.prefs,
+            &app.client.app,
+            id,
+        ));
+    }
     if rows.is_empty() {
         return Task::none();
     }

@@ -2255,6 +2255,7 @@ impl Names {
         if let Some(username) = user["username"].as_str() {
             self.usernames.insert(id, username.to_owned());
         }
+        crate::chat_marks::saw_user(user);
         crate::name_history::saw(id, ready::display_name(user), user["username"].as_str());
         // Partial user objects leave both out.
         if user.get("system").is_some() || user.get("public_flags").is_some() {
@@ -2320,6 +2321,12 @@ impl Names {
             .and_then(id);
         let known = user.is_some_and(|user| self.seen.contains_key(&user));
         self.learn_user(&member["user"]);
+        if let Some(user) = member["user_id"]
+            .as_str()
+            .or_else(|| member["user"]["id"].as_str())
+        {
+            crate::chat_marks::saw_member(guild, user);
+        }
         let (Some(user), Some(guild)) = (user, id(guild)) else {
             return;
         };
@@ -2414,6 +2421,32 @@ impl Names {
     /// if they do as far as BACKCORD knows.
     pub fn boosting_since(&self, guild: &str, user: &str) -> Option<u64> {
         self.boosts.get(&member_key(guild, user)?).copied()
+    }
+
+    /// Boost Counts: the members known to boost `guild`, by user id, with
+    /// since when, in Unix milliseconds.
+    pub fn boosters(&self, guild: &str) -> Vec<(String, u64)> {
+        let Some(guild) = id(guild) else {
+            return Vec::new();
+        };
+        self.boosts
+            .iter()
+            .filter(|((server, _), _)| *server == guild)
+            .map(|((_, user), since)| (user.to_string(), *since))
+            .collect()
+    }
+
+    /// Mutual Server Members: the members of `guild` BACKCORD knows of, by
+    /// user id.
+    pub fn known_members(&self, guild: &str) -> Vec<String> {
+        let Some(guild) = id(guild) else {
+            return Vec::new();
+        };
+        self.members
+            .iter()
+            .filter(|(server, _)| *server == guild)
+            .map(|(_, user)| user.to_string())
+            .collect()
     }
 
     /// When a member joined their server, in Unix milliseconds, if Discord

@@ -31,6 +31,10 @@ pub struct JoinDialog {
 /// The card under a message for an invite it links to, by the invite's
 /// code in [`AppState::invite_cards`], as Discord shows one.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a few invites show at once, so the found one's size doesn't matter"
+)]
 pub enum InviteCard {
     /// Asked of Discord, which hasn't answered yet.
     Loading,

@@ -1146,6 +1146,19 @@ pub struct Prefs {
     /// The release whose banner over the conversation was dismissed.
     pub dismissed_update: Option<String>,
     pub announced_update: Option<String>,
+    /// The message and server plug-ins (`settings/pages/server_plugins.rs`).
+    pub auto_jump_to_message: Option<bool>,
+    pub dead_members: Option<bool>,
+    pub reaction_tracker: Option<bool>,
+    pub show_badges_in_chat: Option<bool>,
+    pub time_a_log: Option<bool>,
+    pub save_user_gifs: Option<bool>,
+    pub better_invites: Option<bool>,
+    pub boost_counts: Option<bool>,
+    pub mutual_server_members: Option<bool>,
+    pub server_pruner: Option<bool>,
+    pub context_menu_select_fix: Option<bool>,
+    pub who_reacted: Option<bool>,
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.

@@ -50,6 +50,9 @@ pub struct Shown {
     /// User Messages Pronouns and Message Listening Cover.
     pub pronouns: bool,
     pub covers: bool,
+    /// Show Badges in Chat and Dead Members.
+    pub badges: bool,
+    pub departed: bool,
 }
 
 impl Shown {
@@ -71,6 +74,8 @@ impl Shown {
             flags: prefs.user_flags.unwrap_or(false),
             pronouns: crate::settings::people_plus::Switch::Pronouns.on(prefs),
             covers: crate::settings::people_plus::Switch::ListeningCover.on(prefs),
+            badges: prefs.show_badges_in_chat.unwrap_or(false),
+            departed: prefs.dead_members.unwrap_or(false),
         }
     }
 
@@ -83,6 +88,8 @@ impl Shown {
             || self.flags
             || self.pronouns
             || self.covers
+            || self.badges
+            || self.departed
     }
 
     /// Whether Staff Tags marks `staff`.
@@ -114,6 +121,10 @@ pub struct AuthorTags {
     /// Message Listening Cover: the cover of what they listen to, and the
     /// song.
     pub cover: Option<(String, String)>,
+    /// Show Badges in Chat: their badges, each its icon's hash and name.
+    pub badges: Vec<(&'static str, &'static str)>,
+    /// Dead Members: they're no longer in the server.
+    pub left: bool,
 }
 
 /// How this account stands with someone, as Relationship Indicators marks.
@@ -198,7 +209,11 @@ pub fn author_tags(
     } else {
         AuthorFacts::default()
     };
+    let (left, badges) =
+        crate::server_plugins::author_marks(shown.departed, shown.badges, place, user);
     let tags = AuthorTags {
+        badges,
+        left,
         names: shown
             .names
             .and_then(|format| other_names(format, &message.author, &facts)),
@@ -412,6 +427,8 @@ mod tests {
             flags: false,
             pronouns: false,
             covers: false,
+            badges: false,
+            departed: false,
         };
         assert_eq!(
             author_tags(&app, general, &Shown::default(), &said("1", "Al")),

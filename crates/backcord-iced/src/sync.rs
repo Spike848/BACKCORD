@@ -543,6 +543,8 @@ impl App {
         tasks.push(self.server_settings_sync());
         tasks.push(self.server_dialogs.sync(self.client.state()));
         tasks.push(self.channel_settings_sync());
+        // Who Reacted: the faces of the reactions in view.
+        crate::server_plugins::want_faces(self);
         tasks.push(self.ask());
         tasks.push(self.sign_in.sync(self.client.state(), self.client.root()));
         // The sign-in screen offers the accounts used here before.
@@ -1208,6 +1210,18 @@ impl App {
                 .map(move |index| (&aside.messages[index], aside.looks.get(index)))
         });
         for (message, look) in main.chain(aside) {
+            // Show Badges in Chat's badges by the author's name.
+            for (hash, _) in look
+                .and_then(|look| look.author.as_deref())
+                .into_iter()
+                .flat_map(|tags| &tags.badges)
+            {
+                want(Some(crate::server_plugins::badge_url(hash).as_str()));
+            }
+            // Who Reacted's faces in its reaction chips.
+            for url in crate::server_plugins::face_pictures(state, message) {
+                want(Some(url));
+            }
             if let Some(reply) = &message.reply {
                 want(reply.avatar.as_deref());
                 for emoji in &reply.emoji {

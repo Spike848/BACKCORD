@@ -1040,6 +1040,8 @@ impl App {
         let reading = focused
             && !matches!(alert.notice, Some(OwnNotice::Spot | OwnNotice::Watched))
             && self.client.state().selected.as_ref() == Some(&alert.room);
+        // Auto Jump to Message: what's told of opens.
+        crate::server_plugins::auto_jump(self, &alert, reading);
         // Focus Mode holds back what Do Not Disturb does, but a call rings.
         // Quiet Hours hold back a message's sound, and with Hide
         // notifications too, the notification.

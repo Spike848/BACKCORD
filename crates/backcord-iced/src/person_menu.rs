@@ -208,6 +208,8 @@ pub fn open_person_menu(
         &app.client.app,
         user,
     ));
+    // Save User GIFs and Reaction Tracker.
+    rows.extend(crate::server_plugins::person_rows(app, user));
     if rows.is_empty() {
         return Task::none();
     }

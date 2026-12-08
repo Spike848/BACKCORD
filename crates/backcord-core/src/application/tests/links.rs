@@ -63,6 +63,8 @@ fn invite_to(code: &str, guild: &str, channel: &str) -> chat::InvitePreview {
         voice: false,
         members: Some(42),
         online: Some(7),
+        expires: None,
+        inviter: None,
     }
 }
 

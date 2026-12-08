@@ -84,6 +84,10 @@ pub struct Preview {
     /// Discord counts them.
     pub members: Option<u64>,
     pub online: Option<u64>,
+    /// Better Invites: when it runs out, in Unix milliseconds, for one
+    /// that does, and the name of who made it, when Discord says.
+    pub expires: Option<u64>,
+    pub inviter: Option<String>,
 }
 
 impl Preview {
@@ -106,6 +110,10 @@ impl Preview {
             channel_type: channel["type"].as_u64().unwrap_or_default(),
             members: invite["approximate_member_count"].as_u64(),
             online: invite["approximate_presence_count"].as_u64(),
+            expires: invite["expires_at"]
+                .as_str()
+                .and_then(crate::message::iso_ms),
+            inviter: ready::display_name(&invite["inviter"]).map(str::to_owned),
         })
     }
 

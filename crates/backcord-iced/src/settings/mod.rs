@@ -72,6 +72,7 @@ pub use pages::{
 pub use pages::{
     apply_compose_plus, apply_composing, apply_profile_plugins, apply_quick_tools, scheduled_list,
 };
+pub use pages::{apply_server_plugins, server_plugins};
 pub use pages::{ignored_activities, music_presence};
 pub mod voice;
 

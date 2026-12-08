@@ -823,3 +823,58 @@ fn the_preview_tells_no_backend_which_messages_show() {
     // the connection stopped.
     assert!(effects.is_empty());
 }
+
+#[test]
+fn who_reacted_asks_each_reactions_faces_once_per_count() {
+    use crate::chat::Reactor;
+    let mut app = connected();
+    let mut reacted = message("e:$bob", false);
+    let reaction = |key: &str, count| Reaction {
+        key: key.into(),
+        count,
+        ..Default::default()
+    };
+    reacted.reactions = vec![reaction("👍", 2), reaction("🎉", 5)];
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![reacted.clone()]),
+    });
+    let want =
+        |app: &mut Application| app.dispatch(Action::WantReactionFaces(vec!["e:$bob".into()]));
+    let asked = want(&mut app);
+    assert_eq!(asked.len(), 2, "each reaction once");
+    assert!(asked.iter().all(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Reactors { after: None, limit, .. }) if *limit == FACE_PEOPLE
+    )));
+    assert!(app.state.faces_asked("e:$bob"));
+    assert!(want(&mut app).is_empty(), "not again while the counts stay");
+    app.apply(Event::Reactors {
+        room: "dm".into(),
+        item: "e:$bob".into(),
+        key: "🎉".into(),
+        after: None,
+        limit: FACE_PEOPLE,
+        result: Ok(vec![Reactor {
+            id: "a".into(),
+            name: "A".into(),
+            ..Default::default()
+        }]),
+    });
+    assert_eq!(
+        app.state
+            .reaction_faces("e:$bob", "🎉")
+            .map(<[Reactor]>::len),
+        Some(1)
+    );
+    assert!(app.state.reaction_tip().is_none(), "no tooltip came of it");
+    // A reaction added asks again, and what came shows meanwhile.
+    reacted.reactions = vec![reaction("👍", 2), reaction("🎉", 6)];
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![reacted]),
+    });
+    assert!(!app.state.faces_asked("e:$bob"));
+    assert_eq!(want(&mut app).len(), 1);
+    assert!(app.state.reaction_faces("e:$bob", "🎉").is_some());
+}

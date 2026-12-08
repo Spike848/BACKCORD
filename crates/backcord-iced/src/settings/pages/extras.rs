@@ -790,7 +790,8 @@ impl PluginGroup {
             | Pref::MuteAllServers(..)
             | Pref::UnreadCountBadge(..)
             | Pref::FastDeleteChannels(..)
-            | Pref::MessagePeek(..) => PluginGroup::Servers,
+            | Pref::MessagePeek(..)
+            | Pref::ServerPlugins(..) => PluginGroup::Servers,
             Pref::AntiDisconnect(..)
             | Pref::RejoinVoice(..)
             | Pref::FollowVoice(..)
@@ -1330,6 +1331,13 @@ impl<'a> Page<'a> {
         )
         .chain(
             super::people_plus::cards(prefs)
+                .into_iter()
+                .map(|(name, description, on, flip, settings)| {
+                    self.plugin(name, description, on, flip, settings)
+                }),
+        )
+        .chain(
+            super::server_plugins::cards(prefs)
                 .into_iter()
                 .map(|(name, description, on, flip, settings)| {
                     self.plugin(name, description, on, flip, settings)
@@ -4555,9 +4563,14 @@ impl<'a> Page<'a> {
                                 button(
                                     row![
                                         look.checkbox(ticked, false),
-                                        text(name.clone())
-                                            .size(14)
-                                            .color(theme.text)
+                                        // Server Pruner: its figures under its name.
+                                        column![text(name.clone()).size(14).color(theme.text)]
+                                            .push(
+                                                crate::server_plugins::server_figures(self.cx, id)
+                                                    .map(|figures| {
+                                                        text(figures).size(12).color(theme.muted)
+                                                    })
+                                            )
                                             .width(Length::Fill)
                                     ]
                                     .spacing(10)

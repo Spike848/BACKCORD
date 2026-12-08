@@ -6,7 +6,7 @@
 
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,20 @@ use crate::api::Api;
 
 /// How old a message gets before it goes, in ms; 0 while off.
 static AFTER: AtomicU64 = AtomicU64::new(0);
+/// timeAlog: each message's text is changed to [`BLANKED`] a moment
+/// before it's deleted, so a logger that keeps deleted messages keeps
+/// that rather than what it said.
+static EDIT_FIRST: AtomicBool = AtomicBool::new(false);
+/// What timeAlog changes a message to before it goes.
+pub(crate) const BLANKED: &str = ".";
+/// How long after that edit the message is deleted, so loggers see it.
+const EDIT_LEAD_MS: u64 = 1_500;
+
+/// timeAlog: Auto Delete's and Timed Messages' messages are edited to a
+/// dot before they're deleted, or not.
+pub fn set_edit_before_delete(on: bool) {
+    EDIT_FIRST.store(on, Ordering::Relaxed);
+}
 static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
 /// Wakes the deleter: a message came, or the setting changed.
 static WAKE: Notify = Notify::const_new();
@@ -193,6 +207,17 @@ pub(super) async fn run(api: Arc<Api>) {
     loop {
         let due = take_due(&mut queue().waiting, super::now_ms());
         for mut waiting in due {
+            if EDIT_FIRST.load(Ordering::Relaxed) && waiting.tries == 0 {
+                // A message that can't be edited still goes.
+                if let Err(error) = api
+                    .edit(&waiting.channel, &waiting.message, BLANKED, None)
+                    .await
+                {
+                    tracing::debug!(%error, "timeAlog: could not edit a message before deleting it");
+                } else {
+                    tokio::time::sleep(std::time::Duration::from_millis(EDIT_LEAD_MS)).await;
+                }
+            }
             if let Err(error) = api.delete(&waiting.channel, &waiting.message).await {
                 waiting.tries += 1;
                 if waiting.tries < TRIES && (AFTER.load(Ordering::Relaxed) != 0 || waiting.timed) {

@@ -151,6 +151,7 @@ mod search;
 mod search_filters;
 mod search_popout;
 mod server_dialogs;
+mod server_plugins;
 mod server_settings;
 mod settings;
 use backcord_iced_kit::sheet;

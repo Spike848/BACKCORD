@@ -3771,6 +3771,10 @@ pub struct InvitePreview {
     /// Discord counts them.
     pub members: Option<u64>,
     pub online: Option<u64>,
+    /// Better Invites: when it runs out, in Unix milliseconds, for one
+    /// that does, and the name of who made it, when Discord says.
+    pub expires: Option<u64>,
+    pub inviter: Option<String>,
 }
 
 /// What the card of a Discord server's emoji shows of it beyond the name and
