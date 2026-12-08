@@ -270,6 +270,22 @@ pub(crate) fn exit_for(exit: Exit) {
 /// Which build this is, set once as the window opens.
 static BUILD: OnceLock<settings::Build> = OnceLock::new();
 
+/// Appearance's Corner roundness, which every drawing reads. A test that
+/// sets it holds it until it ends (`tests::hold_shapes`), so the others
+/// neither draw at its roundness nor set theirs under it.
+pub(crate) fn set_corners(percent: u32) {
+    #[cfg(test)]
+    tests::hold_shapes();
+    backcord_iced_kit::renderer::set_corners(percent);
+}
+
+/// Appearance's Roundness of avatars and icons, held as [`set_corners`].
+pub(crate) fn set_rounds(percent: u32) {
+    #[cfg(test)]
+    tests::hold_shapes();
+    backcord_iced_kit::renderer::set_rounds(percent);
+}
+
 pub(crate) fn build() -> settings::Build {
     BUILD.get().cloned().unwrap_or_default()
 }

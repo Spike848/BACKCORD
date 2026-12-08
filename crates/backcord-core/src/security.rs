@@ -2,16 +2,16 @@
 //! window as its preferences say: atomics, read where they act, each off
 //! until the window turns it on.
 
+use crate::shared::Shared;
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Invisible Characters: zero-width and direction characters, which can
 /// mark a text to tell who copied it, go from what this account sends.
-static STRIP_INVISIBLE: AtomicBool = AtomicBool::new(false);
+static STRIP_INVISIBLE: Shared<bool> = Shared::<bool>::new(false);
 
 /// Suspicious Files: an attachment whose name says it runs, hides what it
 /// is behind a second extension or hidden characters, says so on its card.
-static FILE_WARNINGS: AtomicBool = AtomicBool::new(false);
+static FILE_WARNINGS: Shared<bool> = Shared::<bool>::new(false);
 
 #[cfg(test)]
 thread_local! {
@@ -27,11 +27,11 @@ thread_local! {
 }
 
 /// Link Scams: messages with links to domains listed as scams say so.
-static SCAM_LINKS: AtomicBool = AtomicBool::new(false);
+static SCAM_LINKS: Shared<bool> = Shared::<bool>::new(false);
 
 /// Turns Link Scams on or off; on, its list starts loading, once.
 pub fn set_scam_links(on: bool) {
-    SCAM_LINKS.store(on, Ordering::Relaxed);
+    SCAM_LINKS.store(on);
     #[cfg(feature = "discord")]
     if on {
         backcord_discord::scam_links::start();
@@ -39,7 +39,7 @@ pub fn set_scam_links(on: bool) {
 }
 
 pub fn scam_links() -> bool {
-    SCAM_LINKS.load(Ordering::Relaxed)
+    SCAM_LINKS.load()
 }
 
 /// What messages rendered with Link Scams show: nothing while it's off,
@@ -55,17 +55,17 @@ pub fn scam_version() -> u32 {
 
 /// Encrypted Messages: chats with a password read their encrypted
 /// messages, and send theirs encrypted where asked.
-static ENCRYPTED: AtomicBool = AtomicBool::new(false);
+static ENCRYPTED: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_encrypted_messages(on: bool) {
-    ENCRYPTED.store(on, Ordering::Relaxed);
+    ENCRYPTED.store(on);
 }
 
 pub fn encrypted_messages() -> bool {
     #[cfg(test)]
     return TEST_ENCRYPTED.with(std::cell::Cell::get);
     #[cfg(not(test))]
-    ENCRYPTED.load(Ordering::Relaxed)
+    ENCRYPTED.load()
 }
 
 /// Turns this test's Encrypted Messages on or off.
@@ -166,17 +166,17 @@ pub fn opened_message(
 
 /// OpSec Autocorrect: what's sent is written the same tidy way
 /// (`crate::opsec`).
-static OPSEC: AtomicBool = AtomicBool::new(false);
+static OPSEC: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_opsec(on: bool) {
-    OPSEC.store(on, Ordering::Relaxed);
+    OPSEC.store(on);
 }
 
 pub fn opsec() -> bool {
     #[cfg(test)]
     return TEST_OPSEC.with(std::cell::Cell::get);
     #[cfg(not(test))]
-    OPSEC.load(Ordering::Relaxed)
+    OPSEC.load()
 }
 
 /// Turns this test's OpSec Autocorrect on or off.
@@ -187,17 +187,17 @@ pub fn test_opsec(on: bool) {
 
 /// Clean Delete: one's own messages are edited to a dot before they're
 /// deleted, so what logs deleted messages, in other clients, keeps a dot.
-static CLEAN_DELETE: AtomicBool = AtomicBool::new(true);
+static CLEAN_DELETE: Shared<bool> = Shared::<bool>::new(true);
 
 pub fn set_clean_delete(on: bool) {
-    CLEAN_DELETE.store(on, Ordering::Relaxed);
+    CLEAN_DELETE.store(on);
 }
 
 pub fn clean_delete() -> bool {
     #[cfg(test)]
     return TEST_CLEAN_DELETE.with(std::cell::Cell::get);
     #[cfg(not(test))]
-    CLEAN_DELETE.load(Ordering::Relaxed)
+    CLEAN_DELETE.load()
 }
 
 /// Turns this test's Clean Delete on or off.
@@ -208,14 +208,14 @@ pub fn test_clean_delete(on: bool) {
 
 /// Encrypted Archives: Modify Attachment offers to pack a waiting file in a
 /// ZIP encrypted with AES-256.
-static ENCRYPTED_ARCHIVES: AtomicBool = AtomicBool::new(false);
+static ENCRYPTED_ARCHIVES: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_encrypted_archives(on: bool) {
-    ENCRYPTED_ARCHIVES.store(on, Ordering::Relaxed);
+    ENCRYPTED_ARCHIVES.store(on);
 }
 
 pub fn encrypted_archives() -> bool {
-    ENCRYPTED_ARCHIVES.load(Ordering::Relaxed)
+    ENCRYPTED_ARCHIVES.load()
 }
 
 /// Files smaller than this are compressed in their archive; larger ones are
@@ -265,17 +265,17 @@ pub fn encrypted_zip(
 
 /// Private Bookmarks: Bookmark Message keeps the message on this computer,
 /// encrypted, instead of on Discord.
-static PRIVATE_BOOKMARKS: AtomicBool = AtomicBool::new(false);
+static PRIVATE_BOOKMARKS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_private_bookmarks(on: bool) {
-    PRIVATE_BOOKMARKS.store(on, Ordering::Relaxed);
+    PRIVATE_BOOKMARKS.store(on);
 }
 
 pub fn private_bookmarks() -> bool {
     #[cfg(test)]
     return TEST_PRIVATE_BOOKMARKS.with(std::cell::Cell::get);
     #[cfg(not(test))]
-    PRIVATE_BOOKMARKS.load(Ordering::Relaxed)
+    PRIVATE_BOOKMARKS.load()
 }
 
 /// Turns this test's Private Bookmarks on or off.
@@ -308,11 +308,11 @@ pub fn lock_matches(password: &str, kept: &str) -> bool {
 }
 
 pub fn set_file_warnings(on: bool) {
-    FILE_WARNINGS.store(on, Ordering::Relaxed);
+    FILE_WARNINGS.store(on);
 }
 
 pub fn file_warnings() -> bool {
-    FILE_WARNINGS.load(Ordering::Relaxed)
+    FILE_WARNINGS.load()
 }
 
 /// Why Suspicious Files warns of an attachment, by its name alone: its
@@ -412,14 +412,14 @@ pub fn file_warning(name: &str) -> Option<FileWarning> {
 }
 
 pub fn set_strip_invisible(on: bool) {
-    STRIP_INVISIBLE.store(on, Ordering::Relaxed);
+    STRIP_INVISIBLE.store(on);
 }
 
 pub fn strip_invisible() -> bool {
     #[cfg(test)]
     return TEST_STRIP_INVISIBLE.with(std::cell::Cell::get);
     #[cfg(not(test))]
-    STRIP_INVISIBLE.load(Ordering::Relaxed)
+    STRIP_INVISIBLE.load()
 }
 
 /// Turns this test's Invisible Characters on or off.
@@ -482,25 +482,25 @@ pub fn without_invisible(text: &str) -> Cow<'_, str> {
 }
 
 /// Image Metadata: images sent lose their EXIF, XMP, IPTC and comments.
-static STRIP_METADATA: AtomicBool = AtomicBool::new(false);
+static STRIP_METADATA: Shared<bool> = Shared::<bool>::new(false);
 
 /// Anonymous File Names: files sent go with a random name.
-static ANON_NAMES: AtomicBool = AtomicBool::new(false);
+static ANON_NAMES: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_strip_metadata(on: bool) {
-    STRIP_METADATA.store(on, Ordering::Relaxed);
+    STRIP_METADATA.store(on);
 }
 
 pub fn strip_metadata() -> bool {
-    STRIP_METADATA.load(Ordering::Relaxed)
+    STRIP_METADATA.load()
 }
 
 pub fn set_anonymous_names(on: bool) {
-    ANON_NAMES.store(on, Ordering::Relaxed);
+    ANON_NAMES.store(on);
 }
 
 pub fn anonymous_names() -> bool {
-    ANON_NAMES.load(Ordering::Relaxed)
+    ANON_NAMES.load()
 }
 
 /// A file about to be sent as these features have it: its name, and its

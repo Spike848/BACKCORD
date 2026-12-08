@@ -84,6 +84,6 @@ png = "0.18"
 # The headless simulator for the UI tests; see docs/client/tests.md.
 iced_test = "=0.14.0"
 # The tests read the labels in English.
-backcord-iced-kit = { path = "../backcord-iced-kit", features = ["english"] }
+backcord-iced-kit = { path = "../backcord-iced-kit", features = ["english", "test-fixtures"] }
 backcord-core = { path = "../backcord-core", default-features = false, features = ["discord", "test-fixtures"] }
 tempfile.workspace = true

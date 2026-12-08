@@ -17,6 +17,8 @@ doctest = false
 # The labels as written, untranslated: for the window's tests, which read
 # them in English.
 english = []
+# Tests side by side: a thread's own settings (see shared.rs).
+test-fixtures = []
 
 [dependencies]
 tokio.workspace = true

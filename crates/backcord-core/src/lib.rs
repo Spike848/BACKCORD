@@ -101,6 +101,7 @@ pub mod opsec;
 pub mod picture;
 pub mod picture_scale;
 pub mod security;
+pub mod shared;
 pub mod tweaks;
 pub mod video_download;
 pub mod wellbeing;

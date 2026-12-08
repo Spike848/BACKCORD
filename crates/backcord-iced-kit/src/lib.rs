@@ -22,6 +22,7 @@ pub mod piece;
 pub mod popover;
 pub mod renderer;
 pub mod reorder;
+pub mod shared;
 pub mod sheet;
 pub mod style;
 pub mod theme;

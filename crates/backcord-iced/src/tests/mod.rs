@@ -99,6 +99,37 @@ impl CornersLock {
     }
 }
 
+thread_local! {
+    /// [`CORNERS_LOCK`] as a test that set the shapes in Appearance holds
+    /// it, until the test's thread ends.
+    static SHAPES_HELD: std::cell::RefCell<Option<ShapesHeld>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// [`CORNERS_LOCK`] held for the shapes: let go, they're back as they
+/// first were for the tests after.
+struct ShapesHeld(#[allow(dead_code, reason = "held")] CornersHeld);
+
+impl Drop for ShapesHeld {
+    fn drop(&mut self) {
+        backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
+        backcord_iced_kit::renderer::set_rounds(100);
+    }
+}
+
+/// Holds [`CORNERS_LOCK`] for the rest of this test, unless it holds it
+/// already: Appearance's corners or roundness are about to change, which
+/// every drawing reads.
+pub(crate) fn hold_shapes() {
+    if HOLDS_CORNERS.get() {
+        return;
+    }
+    let held = CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    SHAPES_HELD.with(|slot| *slot.borrow_mut() = Some(ShapesHeld(held)));
+}
+
 /// The window's fonts, once per test run.
 pub(crate) fn install_fonts() {
     static FONTS: Once = Once::new();

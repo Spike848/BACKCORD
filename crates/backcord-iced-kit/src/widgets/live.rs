@@ -3,10 +3,7 @@
 //! while they show. Neither sends a message, so iced builds and lays out
 //! nothing anew for them; tiny-skia repaints only what changed.
 
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+use std::time::Duration;
 
 use iced::{
     Color, Element, Font, Length, Pixels, Rectangle, Size, Theme,
@@ -24,20 +21,20 @@ use super::Renderer;
 use crate::fonts::REGULAR;
 
 /// Game Mode is on: a game runs and BACKCORD isn't in front.
-static GAME_MODE: AtomicBool = AtomicBool::new(false);
+static GAME_MODE: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
 /// The shortest wait between the timed redraws while Game Mode is on.
 const GAME_FRAME: Duration = Duration::from_millis(250);
 
 /// Turns Game Mode's slower redraws on or off.
 pub fn set_game_mode(on: bool) {
-    GAME_MODE.store(on, Ordering::Relaxed);
+    GAME_MODE.store(on);
 }
 
 /// How long what redraws on a timer waits for its next frame: `every`, or
 /// no less than [`GAME_FRAME`] while Game Mode is on, so meters, clocks
 /// and glows ask for a few frames a second rather than dozens.
 pub fn paced(every: Duration) -> Duration {
-    if GAME_MODE.load(Ordering::Relaxed) {
+    if GAME_MODE.load() {
         every.max(GAME_FRAME)
     } else {
         every

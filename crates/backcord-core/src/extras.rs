@@ -2,29 +2,29 @@
 //! Settings' Extra Features say: atomics, read where they act. Each starts
 //! off; the window turns on those its preferences keep on.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering};
+use crate::shared::Shared;
 
 use crate::relationship_alerts::Kinds;
 
-static MESSAGE_LOGGER: AtomicBool = AtomicBool::new(false);
+static MESSAGE_LOGGER: Shared<bool> = Shared::<bool>::new(false);
 /// Split Long Messages: a message over Discord's limit goes as several.
-static SPLIT_LONG: AtomicBool = AtomicBool::new(false);
+static SPLIT_LONG: Shared<bool> = Shared::<bool>::new(false);
 /// Send Queue: a Discord message Discord asks to hold back waits and goes
 /// again by itself.
-static SEND_QUEUE: AtomicBool = AtomicBool::new(false);
+static SEND_QUEUE: Shared<bool> = Shared::<bool>::new(false);
 /// Message Logger keeps this account's own messages too.
-static LOG_OWN: AtomicBool = AtomicBool::new(false);
+static LOG_OWN: Shared<bool> = Shared::<bool>::new(false);
 /// This account's Discord user id, as the channels last said.
 static ME: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
 
 /// Relationship Notifier's removals told of, as [`Kinds::bits`].
-static RELATIONSHIP_ALERTS: AtomicU8 = AtomicU8::new(0);
+static RELATIONSHIP_ALERTS: Shared<u8> = Shared::<u8>::new(0);
 
 /// Fake Nitro and its settings, as [`FakeNitro`] has them.
-static FAKE_NITRO: AtomicBool = AtomicBool::new(false);
-static FAKE_NITRO_SIZE: AtomicU16 = AtomicU16::new(crate::fake_nitro::DEFAULT_SIZE);
-static FAKE_NITRO_MASKED: AtomicBool = AtomicBool::new(true);
-static FAKE_NITRO_RECEIVED: AtomicBool = AtomicBool::new(true);
+static FAKE_NITRO: Shared<bool> = Shared::<bool>::new(false);
+static FAKE_NITRO_SIZE: Shared<u16> = Shared::<u16>::new(crate::fake_nitro::DEFAULT_SIZE);
+static FAKE_NITRO_MASKED: Shared<bool> = Shared::<bool>::new(true);
+static FAKE_NITRO_RECEIVED: Shared<bool> = Shared::<bool>::new(true);
 
 #[cfg(test)]
 thread_local! {
@@ -58,29 +58,29 @@ pub use backcord_discord::auto_bump::channel_id as auto_bump_channel_id;
 
 /// Questify's "Disable all Quest features": Discord's quests aren't read
 /// as it connects. See [`crate::application::Questify`].
-static QUESTS_OFF: AtomicBool = AtomicBool::new(false);
+static QUESTS_OFF: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_quests_off(off: bool) {
-    QUESTS_OFF.store(off, Ordering::Relaxed);
+    QUESTS_OFF.store(off);
 }
 
 pub fn quests_off() -> bool {
-    !cfg!(test) && QUESTS_OFF.load(Ordering::Relaxed)
+    !cfg!(test) && QUESTS_OFF.load()
 }
 
 /// Anti Group Call: a Discord group DM's call doesn't ring this account
 /// (see [`crate::application::Action::AntiGroupCall`], which sets this).
-static ANTI_GROUP_CALL: AtomicBool = AtomicBool::new(false);
+static ANTI_GROUP_CALL: Shared<bool> = Shared::<bool>::new(false);
 
 /// Typing Friends: the Friends list says who's typing in your DM with them.
-static TYPING_FRIENDS: AtomicBool = AtomicBool::new(false);
+static TYPING_FRIENDS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_typing_friends(on: bool) {
-    TYPING_FRIENDS.store(on, Ordering::Relaxed);
+    TYPING_FRIENDS.store(on);
 }
 
 pub fn typing_friends() -> bool {
-    TYPING_FRIENDS.load(Ordering::Relaxed)
+    TYPING_FRIENDS.load()
 }
 
 /// Custom Stream Preview: the picture Discord shows of this account's
@@ -125,36 +125,36 @@ pub fn custom_stream_preview() -> Option<String> {
 }
 
 /// Silent Calls: starting a call in a DM or group doesn't ring anyone.
-static SILENT_CALLS: AtomicBool = AtomicBool::new(false);
+static SILENT_CALLS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_silent_calls(on: bool) {
-    SILENT_CALLS.store(on, Ordering::Relaxed);
+    SILENT_CALLS.store(on);
 }
 
 pub fn silent_calls() -> bool {
-    SILENT_CALLS.load(Ordering::Relaxed)
+    SILENT_CALLS.load()
 }
 
 /// Copy Anything: people's menus copy their name, username and status.
-static COPY_ANYTHING: AtomicBool = AtomicBool::new(false);
+static COPY_ANYTHING: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_copy_anything(on: bool) {
-    COPY_ANYTHING.store(on, Ordering::Relaxed);
+    COPY_ANYTHING.store(on);
 }
 
 pub fn copy_anything() -> bool {
-    COPY_ANYTHING.load(Ordering::Relaxed)
+    COPY_ANYTHING.load()
 }
 
 /// Voice Watch: voice changes in every server, logged.
-static VOICE_WATCH: AtomicBool = AtomicBool::new(false);
+static VOICE_WATCH: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_voice_watch(on: bool) {
-    VOICE_WATCH.store(on, Ordering::Relaxed);
+    VOICE_WATCH.store(on);
 }
 
 pub fn voice_watch() -> bool {
-    VOICE_WATCH.load(Ordering::Relaxed)
+    VOICE_WATCH.load()
 }
 
 /// Block Keywords: messages saying one of these words are left out of the
@@ -235,94 +235,94 @@ pub fn blocks_any() -> bool {
 }
 
 /// Embedded URLs: links to posts go to the sites that embed them.
-static EMBEDDED_URLS: AtomicBool = AtomicBool::new(false);
+static EMBEDDED_URLS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_embedded_urls(on: bool) {
-    EMBEDDED_URLS.store(on, Ordering::Relaxed);
+    EMBEDDED_URLS.store(on);
 }
 
 pub fn embedded_urls() -> bool {
-    EMBEDDED_URLS.load(Ordering::Relaxed)
+    EMBEDDED_URLS.load()
 }
 
 /// Favorite Media: any picture or video can join the favourite GIFs.
-static FAVORITE_MEDIA: AtomicBool = AtomicBool::new(false);
+static FAVORITE_MEDIA: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_favorite_media(on: bool) {
-    FAVORITE_MEDIA.store(on, Ordering::Relaxed);
+    FAVORITE_MEDIA.store(on);
 }
 
 pub fn favorite_media() -> bool {
-    FAVORITE_MEDIA.load(Ordering::Relaxed)
+    FAVORITE_MEDIA.load()
 }
 
 /// No Onboarding (Testcord 490): a server just joined skips its onboarding
 /// questions, answering what it requires with its first choices.
-static NO_ONBOARDING: AtomicBool = AtomicBool::new(false);
+static NO_ONBOARDING: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_no_onboarding(on: bool) {
-    NO_ONBOARDING.store(on, Ordering::Relaxed);
+    NO_ONBOARDING.store(on);
 }
 
 pub fn no_onboarding() -> bool {
-    NO_ONBOARDING.load(Ordering::Relaxed)
+    NO_ONBOARDING.load()
 }
 
 /// Pause Invites Forever (Testcord 457): Security Actions offers pausing
 /// invites with no end.
-static PAUSE_FOREVER: AtomicBool = AtomicBool::new(false);
+static PAUSE_FOREVER: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_pause_forever(on: bool) {
-    PAUSE_FOREVER.store(on, Ordering::Relaxed);
+    PAUSE_FOREVER.store(on);
 }
 
 pub fn pause_forever() -> bool {
-    PAUSE_FOREVER.load(Ordering::Relaxed)
+    PAUSE_FOREVER.load()
 }
 
 /// Open in App: Spotify and Steam links open in their apps.
-static OPEN_IN_APP: AtomicBool = AtomicBool::new(false);
+static OPEN_IN_APP: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_open_in_app(on: bool) {
-    OPEN_IN_APP.store(on, Ordering::Relaxed);
+    OPEN_IN_APP.store(on);
 }
 
 pub fn open_in_app() -> bool {
-    OPEN_IN_APP.load(Ordering::Relaxed)
+    OPEN_IN_APP.load()
 }
 
 /// Fast PFP: a picture's menu sets it as the avatar or banner.
-static FAST_PFP: AtomicBool = AtomicBool::new(false);
+static FAST_PFP: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_fast_pfp(on: bool) {
-    FAST_PFP.store(on, Ordering::Relaxed);
+    FAST_PFP.store(on);
 }
 
 pub fn fast_pfp() -> bool {
-    FAST_PFP.load(Ordering::Relaxed)
+    FAST_PFP.load()
 }
 
 /// New Channel Alerts: a notification when a server gets a channel.
-static NEW_CHANNEL_ALERTS: AtomicBool = AtomicBool::new(false);
+static NEW_CHANNEL_ALERTS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_new_channel_alerts(on: bool) {
-    NEW_CHANNEL_ALERTS.store(on, Ordering::Relaxed);
+    NEW_CHANNEL_ALERTS.store(on);
 }
 
 pub fn new_channel_alerts() -> bool {
-    NEW_CHANNEL_ALERTS.load(Ordering::Relaxed)
+    NEW_CHANNEL_ALERTS.load()
 }
 
 /// Hidden Flags: profiles list the account flags Discord's client
 /// doesn't show.
-static HIDDEN_FLAGS: AtomicBool = AtomicBool::new(false);
+static HIDDEN_FLAGS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_hidden_flags(on: bool) {
-    HIDDEN_FLAGS.store(on, Ordering::Relaxed);
+    HIDDEN_FLAGS.store(on);
 }
 
 pub fn hidden_flags() -> bool {
-    HIDDEN_FLAGS.load(Ordering::Relaxed)
+    HIDDEN_FLAGS.load()
 }
 
 /// The names of the account flags in `flags`, those Discord documents
@@ -373,85 +373,85 @@ pub fn account_flags(flags: u64) -> Vec<&'static str> {
 }
 
 /// Always Expand Profiles: a profile opens full rather than as a card.
-static ALWAYS_EXPAND_PROFILES: AtomicBool = AtomicBool::new(false);
+static ALWAYS_EXPAND_PROFILES: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_always_expand_profiles(on: bool) {
-    ALWAYS_EXPAND_PROFILES.store(on, Ordering::Relaxed);
+    ALWAYS_EXPAND_PROFILES.store(on);
 }
 
 pub fn always_expand_profiles() -> bool {
-    ALWAYS_EXPAND_PROFILES.load(Ordering::Relaxed)
+    ALWAYS_EXPAND_PROFILES.load()
 }
 
 /// User Notes and User Flags: people's menus offer a note and a label
 /// only this account sees, here.
-static USER_NOTES: AtomicBool = AtomicBool::new(false);
-static USER_FLAGS: AtomicBool = AtomicBool::new(false);
+static USER_NOTES: Shared<bool> = Shared::<bool>::new(false);
+static USER_FLAGS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_user_notes(on: bool) {
-    USER_NOTES.store(on, Ordering::Relaxed);
+    USER_NOTES.store(on);
 }
 
 pub fn user_notes() -> bool {
-    USER_NOTES.load(Ordering::Relaxed)
+    USER_NOTES.load()
 }
 
 pub fn set_user_flags(on: bool) {
-    USER_FLAGS.store(on, Ordering::Relaxed);
+    USER_FLAGS.store(on);
 }
 
 pub fn user_flags() -> bool {
-    USER_FLAGS.load(Ordering::Relaxed)
+    USER_FLAGS.load()
 }
 
 /// Local Nicknames: people's menus offer a name only this account sees.
-static LOCAL_NICKNAMES: AtomicBool = AtomicBool::new(false);
+static LOCAL_NICKNAMES: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_local_nicknames(on: bool) {
-    LOCAL_NICKNAMES.store(on, Ordering::Relaxed);
+    LOCAL_NICKNAMES.store(on);
 }
 
 pub fn local_nicknames() -> bool {
-    LOCAL_NICKNAMES.load(Ordering::Relaxed)
+    LOCAL_NICKNAMES.load()
 }
 
 /// Soundboard Everywhere: every server's sounds in any call; those
 /// Discord wouldn't play for this account go through the microphone.
-static SOUNDBOARD_EVERYWHERE: AtomicBool = AtomicBool::new(false);
+static SOUNDBOARD_EVERYWHERE: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_soundboard_everywhere(on: bool) {
-    SOUNDBOARD_EVERYWHERE.store(on, Ordering::Relaxed);
+    SOUNDBOARD_EVERYWHERE.store(on);
 }
 
 pub fn soundboard_everywhere() -> bool {
-    SOUNDBOARD_EVERYWHERE.load(Ordering::Relaxed)
+    SOUNDBOARD_EVERYWHERE.load()
 }
 
 /// Free Voice Activity: a channel that denies Use Voice Activity doesn't
 /// force push to talk; Discord's client alone holds to that permission.
-static FREE_VOICE_ACTIVITY: AtomicBool = AtomicBool::new(false);
+static FREE_VOICE_ACTIVITY: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_free_voice_activity(on: bool) {
-    FREE_VOICE_ACTIVITY.store(on, Ordering::Relaxed);
+    FREE_VOICE_ACTIVITY.store(on);
 }
 
 pub fn free_voice_activity() -> bool {
-    FREE_VOICE_ACTIVITY.load(Ordering::Relaxed)
+    FREE_VOICE_ACTIVITY.load()
 }
 
 /// Screen Share Alert: a notification when someone in the call starts
 /// sharing their screen.
-static SCREEN_SHARE_ALERT: AtomicBool = AtomicBool::new(false);
+static SCREEN_SHARE_ALERT: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_screen_share_alert(on: bool) {
-    SCREEN_SHARE_ALERT.store(on, Ordering::Relaxed);
+    SCREEN_SHARE_ALERT.store(on);
 }
 
 pub fn screen_share_alert() -> bool {
     #[cfg(test)]
     return TEST_SCREEN_SHARE_ALERT.with(std::cell::Cell::get);
     #[cfg(not(test))]
-    SCREEN_SHARE_ALERT.load(Ordering::Relaxed)
+    SCREEN_SHARE_ALERT.load()
 }
 
 /// Turns this test's Screen Share Alert on or off.
@@ -493,17 +493,17 @@ pub fn ignores_call(channel: &str, person: Option<&str>) -> bool {
 
 /// Camera Sounds: a sound when someone else in the call turns their
 /// camera on or off.
-static CAMERA_SOUNDS: AtomicBool = AtomicBool::new(false);
+static CAMERA_SOUNDS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_camera_sounds(on: bool) {
-    CAMERA_SOUNDS.store(on, Ordering::Relaxed);
+    CAMERA_SOUNDS.store(on);
 }
 
 pub fn camera_sounds() -> bool {
     #[cfg(test)]
     return TEST_CAMERA_SOUNDS.with(std::cell::Cell::get);
     #[cfg(not(test))]
-    CAMERA_SOUNDS.load(Ordering::Relaxed)
+    CAMERA_SOUNDS.load()
 }
 
 /// Turns this test's Camera Sounds on or off.
@@ -518,11 +518,11 @@ thread_local! {
 }
 
 pub fn set_anti_group_call(on: bool) {
-    ANTI_GROUP_CALL.store(on, Ordering::Relaxed);
+    ANTI_GROUP_CALL.store(on);
 }
 
 pub fn anti_group_call() -> bool {
-    !cfg!(test) && ANTI_GROUP_CALL.load(Ordering::Relaxed)
+    !cfg!(test) && ANTI_GROUP_CALL.load()
 }
 
 /// Custom Activity: the Rich Presence this account shows as it chooses, or
@@ -559,14 +559,14 @@ pub use backcord_discord::service::{NewServerSettings, set_new_server_settings};
 /// Split Long Messages: a message over Discord's limit is sent as several
 /// ([`crate::split`]) instead of refused.
 pub fn set_split_long(on: bool) {
-    SPLIT_LONG.store(on, Ordering::Relaxed);
+    SPLIT_LONG.store(on);
 }
 
 pub fn split_long() -> bool {
     #[cfg(test)]
     return TEST_SPLIT_LONG.with(std::cell::Cell::get);
     #[cfg(not(test))]
-    SPLIT_LONG.load(Ordering::Relaxed)
+    SPLIT_LONG.load()
 }
 
 /// Turns this test's Split Long Messages on or off.
@@ -580,61 +580,61 @@ pub fn test_split_long(on: bool) {
 /// again by itself, in order, instead of failing; see
 /// `crate::discord_text::open_channel`. Read when a message starts to go.
 pub fn set_send_queue(on: bool) {
-    SEND_QUEUE.store(on, Ordering::Relaxed);
+    SEND_QUEUE.store(on);
 }
 
 pub fn send_queue() -> bool {
-    SEND_QUEUE.load(Ordering::Relaxed)
+    SEND_QUEUE.load()
 }
 
-static ORIGINAL_IMAGES: AtomicBool = AtomicBool::new(false);
-static ZIP_PREVIEW: AtomicBool = AtomicBool::new(false);
-static SPLIT_FILES: AtomicBool = AtomicBool::new(false);
-static PDF_PREVIEW: AtomicBool = AtomicBool::new(false);
-static LINK_CHECK: AtomicBool = AtomicBool::new(false);
-static PICTURE_IN_PICTURE: AtomicBool = AtomicBool::new(false);
+static ORIGINAL_IMAGES: Shared<bool> = Shared::<bool>::new(false);
+static ZIP_PREVIEW: Shared<bool> = Shared::<bool>::new(false);
+static SPLIT_FILES: Shared<bool> = Shared::<bool>::new(false);
+static PDF_PREVIEW: Shared<bool> = Shared::<bool>::new(false);
+static LINK_CHECK: Shared<bool> = Shared::<bool>::new(false);
+static PICTURE_IN_PICTURE: Shared<bool> = Shared::<bool>::new(false);
 
 /// Picture in Picture: a message's video can play in a window of its own
 /// above other apps.
 pub fn set_picture_in_picture(on: bool) {
-    PICTURE_IN_PICTURE.store(on, Ordering::Relaxed);
+    PICTURE_IN_PICTURE.store(on);
 }
 
 pub fn picture_in_picture() -> bool {
-    PICTURE_IN_PICTURE.load(Ordering::Relaxed)
+    PICTURE_IN_PICTURE.load()
 }
 
 /// Link Check: a message's menu follows its links to show where they go.
 pub fn set_link_check(on: bool) {
-    LINK_CHECK.store(on, Ordering::Relaxed);
+    LINK_CHECK.store(on);
 }
 
 pub fn link_check() -> bool {
-    LINK_CHECK.load(Ordering::Relaxed)
+    LINK_CHECK.load()
 }
 
-static OFFICE_PREVIEW: AtomicBool = AtomicBool::new(false);
+static OFFICE_PREVIEW: Shared<bool> = Shared::<bool>::new(false);
 
 /// Office Preview: a Word, Excel, PowerPoint or OpenDocument file's card
 /// shows its words.
 pub fn set_office_preview(on: bool) {
-    OFFICE_PREVIEW.store(on, Ordering::Relaxed);
+    OFFICE_PREVIEW.store(on);
 }
 
 pub fn office_preview() -> bool {
-    OFFICE_PREVIEW.load(Ordering::Relaxed)
+    OFFICE_PREVIEW.load()
 }
 
-static FIX_FILE_EXTENSIONS: AtomicBool = AtomicBool::new(false);
+static FIX_FILE_EXTENSIONS: Shared<bool> = Shared::<bool>::new(false);
 
 /// Fix File Extensions: files sent with an extension Discord doesn't show
 /// go named with the one it does for the same format.
 pub fn set_fix_file_extensions(on: bool) {
-    FIX_FILE_EXTENSIONS.store(on, Ordering::Relaxed);
+    FIX_FILE_EXTENSIONS.store(on);
 }
 
 pub fn fix_file_extensions() -> bool {
-    FIX_FILE_EXTENSIONS.load(Ordering::Relaxed)
+    FIX_FILE_EXTENSIONS.load()
 }
 
 /// `name` with its extension changed to the one Discord previews for the
@@ -659,11 +659,11 @@ pub fn fixed_extension(name: &str) -> Option<String> {
 
 /// PDF Preview: a PDF's card shows its first pages.
 pub fn set_pdf_preview(on: bool) {
-    PDF_PREVIEW.store(on, Ordering::Relaxed);
+    PDF_PREVIEW.store(on);
 }
 
 pub fn pdf_preview() -> bool {
-    PDF_PREVIEW.load(Ordering::Relaxed)
+    PDF_PREVIEW.load()
 }
 static AUTO_ZIP: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 
@@ -706,58 +706,58 @@ pub fn auto_zips(name: &str) -> bool {
 /// Split Large Files: a file larger than the room takes is cut in parts
 /// that each fit, sent together.
 pub fn set_split_files(on: bool) {
-    SPLIT_FILES.store(on, Ordering::Relaxed);
+    SPLIT_FILES.store(on);
 }
 
 pub fn split_files() -> bool {
-    SPLIT_FILES.load(Ordering::Relaxed)
+    SPLIT_FILES.load()
 }
 
 /// ZIP Preview: a ZIP's card lists what's in it, as a text file's shows
 /// its start.
 pub fn set_zip_preview(on: bool) {
-    ZIP_PREVIEW.store(on, Ordering::Relaxed);
+    ZIP_PREVIEW.store(on);
 }
 
 pub fn zip_preview() -> bool {
-    ZIP_PREVIEW.load(Ordering::Relaxed)
+    ZIP_PREVIEW.load()
 }
-static REVERSE_IMAGE_SEARCH: AtomicBool = AtomicBool::new(false);
-static SAVE_ALL_ATTACHMENTS: AtomicBool = AtomicBool::new(false);
+static REVERSE_IMAGE_SEARCH: Shared<bool> = Shared::<bool>::new(false);
+static SAVE_ALL_ATTACHMENTS: Shared<bool> = Shared::<bool>::new(false);
 
 /// Original Images: the viewer fetches a picture as it was sent, not the
 /// smaller copy Discord's proxy makes.
 pub fn set_original_images(on: bool) {
-    ORIGINAL_IMAGES.store(on, Ordering::Relaxed);
+    ORIGINAL_IMAGES.store(on);
 }
 
 pub fn original_images() -> bool {
-    ORIGINAL_IMAGES.load(Ordering::Relaxed)
+    ORIGINAL_IMAGES.load()
 }
 
 /// Reverse Image Search: a picture's menu searches it on the web.
 pub fn set_reverse_image_search(on: bool) {
-    REVERSE_IMAGE_SEARCH.store(on, Ordering::Relaxed);
+    REVERSE_IMAGE_SEARCH.store(on);
 }
 
 pub fn reverse_image_search() -> bool {
-    REVERSE_IMAGE_SEARCH.load(Ordering::Relaxed)
+    REVERSE_IMAGE_SEARCH.load()
 }
 
 /// Save All Attachments: a message with several files saves them all in a
 /// folder, from its menu.
 pub fn set_save_all_attachments(on: bool) {
-    SAVE_ALL_ATTACHMENTS.store(on, Ordering::Relaxed);
+    SAVE_ALL_ATTACHMENTS.store(on);
 }
 
 pub fn save_all_attachments() -> bool {
-    SAVE_ALL_ATTACHMENTS.load(Ordering::Relaxed)
+    SAVE_ALL_ATTACHMENTS.load()
 }
 
 /// Message Logger: deleted messages stay in a loaded channel, marked, and
 /// edited ones keep what they said before.
 pub fn set_message_logger(on: bool) {
-    MESSAGE_LOGGER.store(on, Ordering::Relaxed);
+    MESSAGE_LOGGER.store(on);
 }
 
 pub fn message_logger() -> bool {
@@ -765,17 +765,17 @@ pub fn message_logger() -> bool {
     if let Some(on) = TEST_LOGGER.with(std::cell::Cell::get) {
         return on;
     }
-    MESSAGE_LOGGER.load(Ordering::Relaxed)
+    MESSAGE_LOGGER.load()
 }
 
 /// Message Logger keeps this account's own deleted and edited messages too.
 pub fn set_log_own(on: bool) {
-    LOG_OWN.store(on, Ordering::Relaxed);
+    LOG_OWN.store(on);
 }
 
 pub fn log_own() -> bool {
     // Tests never log their own.
-    !cfg!(test) && LOG_OWN.load(Ordering::Relaxed)
+    !cfg!(test) && LOG_OWN.load()
 }
 
 /// Notes this account's user id, for telling its own messages.
@@ -803,7 +803,7 @@ pub fn logs(author: &str) -> bool {
 /// Relationship Notifier: which removals of friends, friend requests, group
 /// DMs and servers are told of; none while it's off.
 pub fn set_relationship_alerts(kinds: Kinds) {
-    RELATIONSHIP_ALERTS.store(kinds.bits(), Ordering::Relaxed);
+    RELATIONSHIP_ALERTS.store(kinds.bits());
 }
 
 pub fn relationship_alerts() -> Kinds {
@@ -812,7 +812,7 @@ pub fn relationship_alerts() -> Kinds {
 
 #[cfg(not(test))]
 fn relationship_bits() -> u8 {
-    RELATIONSHIP_ALERTS.load(Ordering::Relaxed)
+    RELATIONSHIP_ALERTS.load()
 }
 
 #[cfg(test)]
@@ -863,19 +863,19 @@ impl Default for FakeNitro {
 }
 
 pub fn set_fake_nitro(settings: FakeNitro) {
-    FAKE_NITRO_SIZE.store(settings.size, Ordering::Relaxed);
-    FAKE_NITRO_MASKED.store(settings.masked, Ordering::Relaxed);
-    FAKE_NITRO_RECEIVED.store(settings.received, Ordering::Relaxed);
-    FAKE_NITRO.store(settings.on, Ordering::Relaxed);
+    FAKE_NITRO_SIZE.store(settings.size);
+    FAKE_NITRO_MASKED.store(settings.masked);
+    FAKE_NITRO_RECEIVED.store(settings.received);
+    FAKE_NITRO.store(settings.on);
 }
 
 #[cfg(not(test))]
 pub fn fake_nitro() -> FakeNitro {
     FakeNitro {
-        on: FAKE_NITRO.load(Ordering::Relaxed),
-        size: FAKE_NITRO_SIZE.load(Ordering::Relaxed),
-        masked: FAKE_NITRO_MASKED.load(Ordering::Relaxed),
-        received: FAKE_NITRO_RECEIVED.load(Ordering::Relaxed),
+        on: FAKE_NITRO.load(),
+        size: FAKE_NITRO_SIZE.load(),
+        masked: FAKE_NITRO_MASKED.load(),
+        received: FAKE_NITRO_RECEIVED.load(),
     }
 }
 
@@ -892,115 +892,115 @@ pub(crate) fn test_fake_nitro(settings: FakeNitro) {
 
 /// Message Preview: the composer's text shows above it as it'll look sent;
 /// on unless turned off in Messages.
-static MESSAGE_PREVIEW: AtomicBool = AtomicBool::new(true);
+static MESSAGE_PREVIEW: Shared<bool> = Shared::<bool>::new(true);
 
 pub fn set_message_preview(on: bool) {
-    MESSAGE_PREVIEW.store(on, Ordering::Relaxed);
+    MESSAGE_PREVIEW.store(on);
 }
 
 pub fn message_preview() -> bool {
-    MESSAGE_PREVIEW.load(Ordering::Relaxed)
+    MESSAGE_PREVIEW.load()
 }
 
 /// Voice Narrator: Windows' voice says who joins and leaves your call.
-static VOICE_NARRATOR: AtomicBool = AtomicBool::new(false);
+static VOICE_NARRATOR: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_voice_narrator(on: bool) {
-    VOICE_NARRATOR.store(on, Ordering::Relaxed);
+    VOICE_NARRATOR.store(on);
 }
 
 pub fn voice_narrator() -> bool {
-    VOICE_NARRATOR.load(Ordering::Relaxed)
+    VOICE_NARRATOR.load()
 }
 
 /// Voice Stats: how long this account spends in each voice channel, a day.
-static VOICE_STATS: AtomicBool = AtomicBool::new(false);
+static VOICE_STATS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_voice_stats(on: bool) {
-    VOICE_STATS.store(on, Ordering::Relaxed);
+    VOICE_STATS.store(on);
 }
 
 pub fn voice_stats() -> bool {
-    VOICE_STATS.load(Ordering::Relaxed)
+    VOICE_STATS.load()
 }
 
 /// Role Colors Everywhere: members' mentions take the colour of their role.
-static ROLE_COLORS_EVERYWHERE: AtomicBool = AtomicBool::new(false);
+static ROLE_COLORS_EVERYWHERE: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_role_colors_everywhere(on: bool) {
-    ROLE_COLORS_EVERYWHERE.store(on, Ordering::Relaxed);
+    ROLE_COLORS_EVERYWHERE.store(on);
 }
 
 pub fn role_colors_everywhere() -> bool {
-    ROLE_COLORS_EVERYWHERE.load(Ordering::Relaxed)
+    ROLE_COLORS_EVERYWHERE.load()
 }
 
 /// Account Windows: Switch Accounts opens a saved account in a window of its own.
-static ACCOUNT_WINDOWS: AtomicBool = AtomicBool::new(false);
+static ACCOUNT_WINDOWS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_account_windows(on: bool) {
-    ACCOUNT_WINDOWS.store(on, Ordering::Relaxed);
+    ACCOUNT_WINDOWS.store(on);
 }
 
 pub fn account_windows() -> bool {
-    ACCOUNT_WINDOWS.load(Ordering::Relaxed)
+    ACCOUNT_WINDOWS.load()
 }
 
 /// Reveal Links: a masked link shows the site it really goes to.
-static REVEAL_LINKS: AtomicBool = AtomicBool::new(false);
+static REVEAL_LINKS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_reveal_links(on: bool) {
-    REVEAL_LINKS.store(on, Ordering::Relaxed);
+    REVEAL_LINKS.store(on);
 }
 
 pub fn reveal_links() -> bool {
-    REVEAL_LINKS.load(Ordering::Relaxed)
+    REVEAL_LINKS.load()
 }
 
 /// Long Messages as Files: a draft past Discord's limit goes as message.txt.
-static LONG_AS_FILE: AtomicBool = AtomicBool::new(false);
+static LONG_AS_FILE: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_long_as_file(on: bool) {
-    LONG_AS_FILE.store(on, Ordering::Relaxed);
+    LONG_AS_FILE.store(on);
 }
 
 pub fn long_as_file() -> bool {
-    LONG_AS_FILE.load(Ordering::Relaxed)
+    LONG_AS_FILE.load()
 }
 
 /// Stream Peek: hovering someone streaming in a voice channel shows their stream's preview.
-static STREAM_PEEK: AtomicBool = AtomicBool::new(false);
+static STREAM_PEEK: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_stream_peek(on: bool) {
-    STREAM_PEEK.store(on, Ordering::Relaxed);
+    STREAM_PEEK.store(on);
 }
 
 pub fn stream_peek() -> bool {
-    STREAM_PEEK.load(Ordering::Relaxed)
+    STREAM_PEEK.load()
 }
 
 /// Quote as Image: a message's menu makes a picture of it.
-static QUOTE_IMAGE: AtomicBool = AtomicBool::new(false);
+static QUOTE_IMAGE: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_quote_image(on: bool) {
-    QUOTE_IMAGE.store(on, Ordering::Relaxed);
+    QUOTE_IMAGE.store(on);
 }
 
 pub fn quote_image() -> bool {
-    QUOTE_IMAGE.load(Ordering::Relaxed)
+    QUOTE_IMAGE.load()
 }
 
 /// Timed Messages: how long after sending a timed message goes, in ms; 0
 /// while the plug-in is off.
-static TIMED_AFTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static TIMED_AFTER: Shared<u64> = Shared::<u64>::new(0);
 
 pub fn set_timed_messages(after_ms: u64) {
-    TIMED_AFTER.store(after_ms, Ordering::Relaxed);
+    TIMED_AFTER.store(after_ms);
 }
 
 /// Timed Messages' time, while it's on.
 pub fn timed_messages() -> Option<u64> {
-    Some(TIMED_AFTER.load(Ordering::Relaxed)).filter(|after| *after > 0)
+    Some(TIMED_AFTER.load()).filter(|after| *after > 0)
 }
 
 /// Timed Messages: the next message this account sends in Discord's
@@ -1099,25 +1099,25 @@ pub fn user_ids(written: &str) -> Vec<String> {
 
 /// Quick Reply: Ctrl+Up and Ctrl+Down pick the message to reply to, and
 /// with Shift one of this account's to edit.
-static QUICK_REPLY: AtomicBool = AtomicBool::new(false);
+static QUICK_REPLY: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_quick_reply(on: bool) {
-    QUICK_REPLY.store(on, Ordering::Relaxed);
+    QUICK_REPLY.store(on);
 }
 
 pub fn quick_reply() -> bool {
-    QUICK_REPLY.load(Ordering::Relaxed)
+    QUICK_REPLY.load()
 }
 
 /// Unindent: code blocks lose the indent all their lines share.
-static UNINDENT: AtomicBool = AtomicBool::new(false);
+static UNINDENT: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_unindent(on: bool) {
-    UNINDENT.store(on, Ordering::Relaxed);
+    UNINDENT.store(on);
 }
 
 pub fn unindent() -> bool {
-    UNINDENT.load(Ordering::Relaxed)
+    UNINDENT.load()
 }
 
 /// `text` without the leading whitespace all its non-blank lines share,
@@ -1148,30 +1148,26 @@ pub fn unindented(text: &str) -> std::borrow::Cow<'_, str> {
 
 /// More Jumbo Emoji: a message of nothing but emoji shows them large up to
 /// this many rather than Discord's 30.
-static MORE_JUMBO: AtomicBool = AtomicBool::new(false);
+static MORE_JUMBO: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_more_jumbo(on: bool) {
-    MORE_JUMBO.store(on, Ordering::Relaxed);
+    MORE_JUMBO.store(on);
 }
 
 /// The most emoji a message of nothing but emoji shows large.
 pub fn jumbo_limit() -> usize {
-    if MORE_JUMBO.load(Ordering::Relaxed) {
-        200
-    } else {
-        30
-    }
+    if MORE_JUMBO.load() { 200 } else { 30 }
 }
 
 /// Message Colors: a swatch after each `#rrggbb` colour in messages.
-static MESSAGE_COLORS: AtomicBool = AtomicBool::new(false);
+static MESSAGE_COLORS: Shared<bool> = Shared::<bool>::new(false);
 
 pub fn set_message_colors(on: bool) {
-    MESSAGE_COLORS.store(on, Ordering::Relaxed);
+    MESSAGE_COLORS.store(on);
 }
 
 pub fn message_colors() -> bool {
-    MESSAGE_COLORS.load(Ordering::Relaxed)
+    MESSAGE_COLORS.load()
 }
 
 /// The `#rgb` and `#rrggbb` colours written in `text`, each where it ends

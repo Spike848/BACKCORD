@@ -417,14 +417,14 @@ impl Settings {
         if let Some(value) = number("corners") {
             let percent = value.min(200) as u8;
             prefs.corners = Some(percent);
-            backcord_iced_kit::renderer::set_corners(u32::from(percent));
+            crate::set_corners(u32::from(percent));
             cx.keep("corners", percent);
         }
         let prefs = &mut cx.layout.prefs;
         if let Some(value) = number("round") {
             let percent = value.min(100) as u8;
             prefs.round = Some(percent);
-            backcord_iced_kit::renderer::set_rounds(u32::from(percent));
+            crate::set_rounds(u32::from(percent));
             cx.keep("round", percent);
         }
         crate::backdrop::look_import(cx.client.root(), &look)
@@ -876,13 +876,13 @@ fn reset_look(cx: &mut Cx<'_>, look: palette::Look) {
     let prefs = &mut cx.layout.prefs;
     if let Some(percent) = look.corners {
         prefs.corners = Some(percent);
-        backcord_iced_kit::renderer::set_corners(u32::from(percent));
+        crate::set_corners(u32::from(percent));
         cx.keep("corners", percent);
     }
     let prefs = &mut cx.layout.prefs;
     if let Some(percent) = look.round {
         prefs.round = Some(percent);
-        backcord_iced_kit::renderer::set_rounds(u32::from(percent));
+        crate::set_rounds(u32::from(percent));
         cx.keep("round", percent);
     }
 }
@@ -892,8 +892,8 @@ fn reset_shapes(cx: &mut Cx<'_>) {
     let prefs = &mut cx.layout.prefs;
     prefs.corners = None;
     prefs.round = None;
-    backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
-    backcord_iced_kit::renderer::set_rounds(100);
+    crate::set_corners(u32::from(crate::layout::CORNERS));
+    crate::set_rounds(100);
     for key in ["corners", "round"] {
         cx.keep(key, serde_json::Value::Null);
     }

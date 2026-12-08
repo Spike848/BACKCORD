@@ -976,7 +976,7 @@ impl Settings {
             Pref::Corners(value, done) => {
                 let percent = value.min(200) as u8;
                 prefs.corners = Some(percent);
-                backcord_iced_kit::renderer::set_corners(u32::from(percent));
+                crate::set_corners(u32::from(percent));
                 if done {
                     cx.keep("corners", percent);
                 }
@@ -984,7 +984,7 @@ impl Settings {
             Pref::Round(value, done) => {
                 let percent = value.min(100) as u8;
                 prefs.round = Some(percent);
-                backcord_iced_kit::renderer::set_rounds(u32::from(percent));
+                crate::set_rounds(u32::from(percent));
                 if done {
                     cx.keep("round", percent);
                 }

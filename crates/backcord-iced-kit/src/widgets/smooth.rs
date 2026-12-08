@@ -48,18 +48,18 @@ thread_local! {
 
 /// The window's pixels to each of the view's, for a touchpad's moves:
 /// iced hands them on in the window's pixels.
-static PIXEL_SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+static PIXEL_SCALE: crate::shared::Shared<u32> = crate::shared::Shared::<u32>::new(0x3f80_0000);
 
 /// Says how many of the window's pixels make one of the view's (the
 /// display's scale times the zoom).
 pub fn set_pixel_scale(scale: f32) {
     if scale.is_finite() && scale > 0.0 {
-        PIXEL_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+        PIXEL_SCALE.store(scale.to_bits());
     }
 }
 
 fn pixel_scale() -> f32 {
-    f32::from_bits(PIXEL_SCALE.load(Ordering::Relaxed))
+    f32::from_bits(PIXEL_SCALE.load())
 }
 
 /// A list that scrolls: iced's scrollable, whose wheel moves it over a

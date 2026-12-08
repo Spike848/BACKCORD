@@ -325,9 +325,11 @@ impl App {
         // default, and a window opened beside one drawing at its own (as
         // the tests open them) leaves it be.
         if let Some(corners) = layout.prefs.corners {
-            backcord_iced_kit::renderer::set_corners(u32::from(corners));
+            crate::set_corners(u32::from(corners));
         }
-        backcord_iced_kit::renderer::set_rounds(u32::from(layout.prefs.round.unwrap_or(100)));
+        if let Some(round) = layout.prefs.round {
+            crate::set_rounds(u32::from(round));
+        }
         backcord_iced_kit::widgets::motion::set_phoenix(
             layout.prefs.phoenix_animations.unwrap_or(true),
         );

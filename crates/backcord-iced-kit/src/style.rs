@@ -111,41 +111,36 @@ pub fn corners([top_left, top_right, bottom_right, bottom_left]: [f32; 4]) -> bo
 
 /// How strong the soft neon glow around speaking rings and tiles is, 0
 /// for none to 100, as Appearance's "Neon ring intensity" sets it.
-static GLOW: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(DEFAULT_GLOW);
+static GLOW: crate::shared::Shared<u8> = crate::shared::Shared::<u8>::new(DEFAULT_GLOW);
 /// The glow until Appearance changes it.
 pub const DEFAULT_GLOW: u8 = 50;
 
 pub fn set_glow(percent: u8) {
-    GLOW.store(percent.min(100), std::sync::atomic::Ordering::Relaxed);
+    GLOW.store(percent.min(100));
 }
 
 pub fn glow() -> u8 {
-    GLOW.load(std::sync::atomic::Ordering::Relaxed)
+    GLOW.load()
 }
 
 /// The theme's shade over the window under what opens over it (its `dim`,
 /// `#rrggbbaa`), set as a theme shows, for the layers that dim it without
 /// the theme at hand.
-static SHADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x0000_00b3);
+static SHADE: crate::shared::Shared<u32> = crate::shared::Shared::<u32>::new(0x0000_00b3);
 /// The alpha a dim is measured against: a card's, the theme's `dim` as
 /// BACKCORD's themes have it.
 const SHADE_ALPHA: f32 = 0xb3 as f32 / 255.0;
 
 pub fn set_shade(color: Color) {
     let [r, g, b, a] = color.into_rgba8();
-    SHADE.store(
-        u32::from_be_bytes([r, g, b, a]),
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    SHADE.store(u32::from_be_bytes([r, g, b, a]));
 }
 
 /// The shade a layer dims the window with, for a dim measured as `dim`'s
 /// alpha (a card's 0.7, a dialog's 0.6): the theme's colour, as much
 /// lighter or darker than its own as `dim` is than a card's.
 pub fn shade(dim: f32) -> Color {
-    let [r, g, b, a] = SHADE
-        .load(std::sync::atomic::Ordering::Relaxed)
-        .to_be_bytes();
+    let [r, g, b, a] = SHADE.load().to_be_bytes();
     shade_of(Color::from_rgba8(r, g, b, f32::from(a) / 255.0), dim)
 }
 
