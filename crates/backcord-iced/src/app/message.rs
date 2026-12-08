@@ -217,6 +217,8 @@ pub enum Message {
     /// Stream Proof's button (`stream_proof.rs`).
     StreamProof(crate::stream_proof::Event),
     Notes(crate::floating_notes::Event),
+    /// The fun plug-ins (`fun.rs`).
+    Fun(crate::fun::Event),
     Gallery(crate::gallery::Event),
     /// The thread beside the channel, or the New Thread form (`thread.rs`).
     Thread(crate::thread::Event),

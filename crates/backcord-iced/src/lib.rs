@@ -106,6 +106,8 @@ mod loading_tips;
 use backcord_iced_kit::look;
 mod bot_modal;
 mod floating_notes;
+mod fun;
+mod mod_tools;
 mod gallery;
 mod looks;
 mod markdown;

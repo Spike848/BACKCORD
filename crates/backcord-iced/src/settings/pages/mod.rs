@@ -357,6 +357,25 @@ pub enum Pref {
     UrlPatterns(String),
     EmojiWhitelist(String),
     FloatingNotes(bool),
+    FunCommands(bool),
+    SentFromMyUname(bool),
+    KeyboardSounds(bool),
+    Moyai(bool),
+    SoundTriggers(bool),
+    Animalese(bool),
+    Husk(bool),
+    Snowfall(bool),
+    CursorBuddy(bool),
+    Ghosted(bool),
+    SoundTriggerWords(String),
+    HuskEmoji(String),
+    PunishmentCommands(bool),
+    BetterBanReasons(bool),
+    FastDeleteChannels(bool),
+    VoiceChatUtilities(bool),
+    StaffScanner(bool),
+    PunishPrefix(String),
+    BanReasons(String),
     /// Client Side Block: on, and its ids as written.
     ClientBlock(bool),
     ClientBlocked(String),
@@ -1853,6 +1872,85 @@ impl Settings {
             Pref::FloatingNotes(on) => {
                 prefs.floating_notes = Some(on);
                 cx.keep("floating_notes", on);
+            }
+            Pref::FunCommands(on) => {
+                prefs.fun_commands = Some(on);
+                cx.keep("fun_commands", on);
+            }
+            Pref::SentFromMyUname(on) => {
+                prefs.sent_from = Some(on);
+                cx.keep("sent_from", on);
+            }
+            Pref::KeyboardSounds(on) => {
+                prefs.keyboard_sounds = Some(on);
+                cx.keep("keyboard_sounds", on);
+            }
+            Pref::Moyai(on) => {
+                prefs.moyai = Some(on);
+                cx.keep("moyai", on);
+            }
+            Pref::SoundTriggers(on) => {
+                prefs.sound_triggers = Some(on);
+                cx.keep("sound_triggers", on);
+            }
+            Pref::Animalese(on) => {
+                prefs.animalese = Some(on);
+                cx.keep("animalese", on);
+            }
+            Pref::Husk(on) => {
+                prefs.husk = Some(on);
+                cx.keep("husk", on);
+            }
+            Pref::Snowfall(on) => {
+                prefs.snowfall = Some(on);
+                cx.keep("snowfall", on);
+            }
+            Pref::CursorBuddy(on) => {
+                prefs.cursor_buddy = Some(on);
+                cx.keep("cursor_buddy", on);
+            }
+            Pref::Ghosted(on) => {
+                prefs.ghosted = Some(on);
+                apply_av(prefs);
+                cx.request(Request::Changed(Shown::Lists));
+                cx.keep("ghosted", on);
+            }
+            Pref::SoundTriggerWords(words) => {
+                prefs.sound_trigger_words = Some(words.clone());
+                cx.keep("sound_trigger_words", words);
+            }
+            Pref::HuskEmoji(emoji) => {
+                prefs.husk_emoji = Some(emoji.clone());
+                cx.keep("husk_emoji", emoji);
+            }
+            Pref::PunishmentCommands(on) => {
+                prefs.punishment_commands = Some(on);
+                cx.keep("punishment_commands", on);
+            }
+            Pref::BetterBanReasons(on) => {
+                prefs.better_ban_reasons = Some(on);
+                cx.keep("better_ban_reasons", on);
+            }
+            Pref::FastDeleteChannels(on) => {
+                prefs.fast_delete_channels = Some(on);
+                cx.keep("fast_delete_channels", on);
+            }
+            Pref::VoiceChatUtilities(on) => {
+                prefs.voice_chat_utilities = Some(on);
+                cx.keep("voice_chat_utilities", on);
+            }
+            Pref::StaffScanner(on) => {
+                prefs.staff_scanner = Some(on);
+                cx.request(Request::Changed(Shown::Lists));
+                cx.keep("staff_scanner", on);
+            }
+            Pref::PunishPrefix(prefix) => {
+                prefs.punish_prefix = Some(prefix.clone());
+                cx.keep("punish_prefix", prefix);
+            }
+            Pref::BanReasons(reasons) => {
+                prefs.ban_reasons = Some(reasons.clone());
+                cx.keep("ban_reasons", reasons);
             }
             Pref::AutoTranslate(on) => {
                 prefs.auto_translate = Some(on);

@@ -892,8 +892,30 @@ impl<'a> View<'a> {
                 .gap(6),
             );
         }
+        // Its tooltip says how long is left, as Discord's moderator view does.
         if look.timed_out {
-            name_line = name_line.push(self.cx.look.glyph(Icon::Clock, 14, theme.danger));
+            let clock: iced::Element<'_, crate::app::Message> =
+                self.cx.look.glyph(Icon::Clock, 14, theme.danger).into();
+            let left = look
+                .timed_out_until
+                .map(|until| until.saturating_sub(backcord_core::clock::now_ms()) / 1000)
+                .filter(|left| *left > 0);
+            name_line = name_line.push(match left {
+                Some(left) => tooltip(
+                    clock,
+                    controls::tip(
+                        theme,
+                        backcord_iced_kit::i18n::t(format!(
+                            "Timed out for {}",
+                            crate::server_settings::people::time_left(left)
+                        )),
+                    ),
+                    tooltip::Position::Top,
+                )
+                .gap(6)
+                .into(),
+                None => clock,
+            });
         }
         // User Voice Show: a speaker for someone in voice, which goes there.
         if let Some((room, channel, server)) = self.s.voices.get(&look.id) {

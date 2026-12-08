@@ -231,6 +231,10 @@ pub struct App {
     pub stream_proof: crate::stream_proof::StreamProof,
     /// Floating Notes' notepad.
     pub notes: crate::floating_notes::Notes,
+    /// The fun plug-ins' own (`fun.rs`).
+    pub fun: crate::fun::Fun,
+    /// Staff Scanner's watch (`mod_tools.rs`).
+    pub scanner: crate::mod_tools::Scanner,
     /// Channel Gallery: open over the window.
     pub gallery_open: bool,
     /// Record My Mic: the microphone being recorded, until stopped.
@@ -515,6 +519,8 @@ impl App {
             text_tool: None,
             stream_proof: Default::default(),
             notes: Default::default(),
+            fun: Default::default(),
+            scanner: Default::default(),
             gallery_open: false,
             mic_recording: None,
             icons_ahead: Default::default(),
@@ -753,6 +759,7 @@ impl App {
             Message::QuickTools(event) => crate::quick_tools::update(self, event),
             Message::StreamProof(event) => self.stream_proof_event(event),
             Message::Notes(event) => self.notes_event(event),
+            Message::Fun(event) => crate::fun::update(self, event),
             Message::Gallery(event) => self.gallery_event(event),
             Message::Thread(event) => crate::thread::update(self, event),
             Message::Popover(event) => crate::header_popovers::popover_event(self, event),

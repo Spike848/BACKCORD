@@ -423,7 +423,7 @@ fn place_menu(
         crate::settings::listed_person(&app.layout.prefs, people, &id)
     };
     let mut group = None;
-    let rows: Vec<MenuRow> = choices
+    let mut rows: Vec<MenuRow> = choices
         .into_iter()
         .filter(|choice| developer || *choice != MenuChoice::CopyId)
         .map(|choice| {
@@ -525,6 +525,10 @@ fn place_menu(
             row
         })
         .collect();
+    // Voice Chat Utilities: everyone in a voice channel at once.
+    if voice && !header {
+        rows.extend(crate::mod_tools::voice_rows(&app.layout.prefs, &app.client.app, id));
+    }
     if rows.is_empty() {
         return Task::none();
     }

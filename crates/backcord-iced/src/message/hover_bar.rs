@@ -137,6 +137,17 @@ pub fn hover_bar<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Option<Element<'
     }
     if message.can_react && super::reaction_chips::reacts(ctx, index) == chat::Reacts::Any {
         if !shift {
+            // Husk: its one emoji first.
+            if let Some(key) = crate::fun::husk_emoji(&ctx.layout.prefs) {
+                buttons = buttons.push(crate::suggest::emoji_button(
+                    ctx,
+                    &key,
+                    20,
+                    BAR_BUTTON,
+                    (None, theme.wash(0.1)),
+                    Message::Menu(crate::menus::Event::React(item.clone(), key.clone())),
+                ));
+            }
             let quick_reactions = if ctx.layout.prefs.quick_reactions_on.unwrap_or(false) {
                 quick_reactions + quick_reactions
             } else {

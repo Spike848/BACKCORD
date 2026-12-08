@@ -90,6 +90,8 @@ pub struct Room {
     /// Channel Badges: its kind's badges, in English for the window to
     /// translate; empty with the plug-in off.
     pub kinds: Vec<&'static str>,
+    /// Ghosted: a DM whose latest message is the other person's.
+    pub ghost: bool,
 }
 
 /// What the plugins add to the rows, as their settings say.
@@ -108,6 +110,8 @@ pub struct Extras {
     pub clean_names: bool,
     pub cleaner_groups: bool,
     pub no_pending: bool,
+    /// Ghosted.
+    pub ghosted: bool,
 }
 
 impl Extras {
@@ -122,6 +126,7 @@ impl Extras {
             clean_names: Tweak::CleanChannelNames.on(prefs),
             cleaner_groups: Tweak::CleanerChannelGroups.on(prefs),
             no_pending: Tweak::NoPendingCount.on(prefs),
+            ghosted: prefs.ghosted.unwrap_or(false),
         }
     }
 
@@ -943,6 +948,13 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
         } else {
             Vec::new()
         },
+        ghost: extras.ghosted
+            && room.direct
+            && !room.request
+            && room
+                .preview
+                .as_deref()
+                .is_some_and(|preview| !preview.own && !preview.text.is_empty()),
     }
 }
 

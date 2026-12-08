@@ -105,7 +105,9 @@ impl App {
         // over it are see-through for it.
         let backdrop =
             crate::backdrop::view(self).unwrap_or_else(|| iced::widget::Space::new().into());
+        // Snowfall and Cursor Buddy over the window, taking no clicks.
         let under = stack![backdrop, base]
+            .extend(crate::fun::overlays(self))
             .width(Length::Fill)
             .height(Length::Fill);
         self.solid_look.set(true);

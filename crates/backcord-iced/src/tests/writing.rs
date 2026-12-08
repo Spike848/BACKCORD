@@ -1251,6 +1251,40 @@ fn a_named_command_asks_before_clearing_the_composer() {
     assert_eq!(app.composer.draft.text(), "/ping");
 }
 
+/// Fun Commands rewrite a message before it goes, and Sent From My Uname
+/// signs it.
+#[test]
+fn fun_commands_rewrite_and_sign() {
+    let (mut app, _folder) = in_general(0);
+    let send = |app: &mut crate::app::App, text: &str| -> Vec<String> {
+        crate::composer::replace_text(
+            app,
+            crate::composer::Writing::Draft,
+            text.into(),
+            text.chars().count(),
+        );
+        app.client.sent.clear();
+        let _ = app.update(Message::Write(crate::composer::Event::Field(
+            crate::composer::Writing::Draft,
+            crate::field::Event::Send,
+        )));
+        app.client
+            .sent
+            .iter()
+            .filter_map(|command| match command {
+                backcord_core::chat::Command::Send { body, .. } => Some(body.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    app.layout.prefs.fun_commands = Some(true);
+    assert_eq!(send(&mut app, "/reverse abc"), ["cba"]);
+    app.layout.prefs.sent_from = Some(true);
+    let signed = send(&mut app, "/clap a b");
+    assert_eq!(signed.len(), 1, "{signed:?}");
+    assert!(signed[0].starts_with("a 👏 b\n-# Sent from"), "{signed:?}");
+}
+
 /// `/roll-dice` sends an ordinary message saying what came up, in
 /// Discord's words.
 #[test]
