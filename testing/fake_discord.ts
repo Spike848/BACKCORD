@@ -4820,7 +4820,8 @@ function shop(req: Request, method: string, path: string, url: URL): Promise<Res
 // the last beat, two minutes at most, as Discord does, only from a client
 // whose User-Agent says Electron (401 otherwise) and only for its game's
 // application (BACKCORD's, which say Firefox, get the 401); /video-progress takes how far the video was watched, never
-// past its target; /claim-reward claims a completed one's reward;
+// past its target; /claim-reward claims a completed one's reward, once (a
+// second claim gets Discord's 403 with code 260010);
 // GET /quests/{id}/reward-code gives its code once claimed;
 // /dismissible-content/{n}/dismiss hides it. Each change dispatches
 // QUESTS_USER_STATUS_UPDATE. GET /quests/@me/claimed lists the claimed.
@@ -4957,7 +4958,9 @@ function questRoutes(req: Request, method: string, path: string): Promise<Respon
       questsHeard.claims.push({ quest: quest.id, ...sent });
       if (!quest.user_status.completed_at) return json({ message: "Quest not completed", code: 50035 }, 400);
       if (typeof sent.platform !== "number") return json({ message: "Invalid Form Body", code: 50035 }, 400);
-      quest.user_status.claimed_at ??= now;
+      // Claimed once only, as Discord refuses a second claim.
+      if (quest.user_status.claimed_at) return json({ message: "User has already claimed a reward for the given quest", code: 260010 }, 403);
+      quest.user_status.claimed_at = now;
       dispatch("QUESTS_USER_STATUS_UPDATE", { user_status: quest.user_status });
       return json({ claimed_at: quest.user_status.claimed_at, items: [], entitlement_expiration_metadata: {}, errors: [] });
     }

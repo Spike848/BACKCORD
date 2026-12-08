@@ -119,6 +119,11 @@ pub struct QuestsPage {
     pub auto_enroll: super::questify::AutoEnroll,
     /// Questify's auto-complete.
     pub auto: super::questify_auto::AutoComplete,
+    /// This account's Orbs, as Discord last said.
+    pub orbs: Option<u64>,
+    /// The quests Discord says were claimed though its list may not:
+    /// Claimed Quests' and those whose claim it refused as already made.
+    pub known_claimed: HashMap<String, u64>,
 }
 
 impl QuestsPage {
@@ -171,6 +176,26 @@ impl QuestsPage {
             .quests
             .iter()
             .find(|quest| quest.id == id)
+    }
+
+    /// Marks the quests Discord says were claimed as claimed in the list,
+    /// so no Claim Reward shows for them however the list was read.
+    fn mark_claimed(&mut self) {
+        if let Some(claimed) = &self.claimed.value {
+            for found in claimed {
+                self.known_claimed
+                    .entry(found.id.clone())
+                    .or_insert_with(|| found.claimed_ms.unwrap_or_else(crate::clock::now_ms));
+            }
+        }
+        let Some(list) = &mut self.list.value else {
+            return;
+        };
+        for quest in &mut list.quests {
+            if let Some(at) = self.known_claimed.get(&quest.id) {
+                quest.mark_claimed(*at);
+            }
+        }
     }
 
     fn quest_mut(&mut self, id: &str) -> Option<&mut crate::quests::Quest> {
@@ -288,9 +313,17 @@ impl Application {
                     page.list.value.get_or_insert_with(QuestList::default);
                     return vec![];
                 }
+                let mut effects = Vec::new();
                 if page.list.start() {
-                    return ask(QuestAsk::Load);
+                    effects.extend(ask(QuestAsk::Load));
                 }
+                // Claimed Quests too, so a reward Discord has as claimed
+                // shows no Claim Reward; and the Orbs, in the header.
+                if page.claimed.start() {
+                    effects.extend(ask(QuestAsk::Claimed));
+                }
+                effects.extend(ask(QuestAsk::Orbs));
+                return effects;
             }
             QuestInput::Questify(questify) => {
                 return self.questify_set(questify.map(|questify| *questify));
@@ -337,7 +370,8 @@ impl Application {
                 page.platforms.insert(quest, platform);
             }
             QuestInput::Claim(quest) => {
-                let Some(found) = page.quest(&quest).filter(|found| found.completed()) else {
+                let now = crate::clock::now_ms();
+                let Some(found) = page.quest(&quest).filter(|found| found.claimable(now)) else {
                     return vec![];
                 };
                 let platform = page
@@ -548,6 +582,7 @@ impl Application {
                 // The heartbeats' own reading, as Discord connects, fills
                 // the page too.
                 page.list.finish(result);
+                page.mark_claimed();
                 if let Some(list) = &page.list.value {
                     page.busy.retain(|quest, busy| {
                         matches!(busy, QuestBusy::Claiming | QuestBusy::Captcha(_))
@@ -558,13 +593,17 @@ impl Application {
                     return self.questify_listed(before);
                 }
             }
-            QuestAnswer::Claimed(result) => page.claimed.finish(result),
+            QuestAnswer::Claimed(result) => {
+                page.claimed.finish(result);
+                page.mark_claimed();
+            }
             QuestAnswer::Status { quest, status } => {
                 let mut was_completed = true;
                 if let Some(found) = page.quest_mut(&quest) {
                     was_completed = found.completed();
                     found.status = Some(status);
                 }
+                page.mark_claimed();
                 return self.questify_status(&quest, was_completed);
             }
             QuestAnswer::Enrolled { quest, result } => {
@@ -606,6 +645,15 @@ impl Application {
                             .quest(&quest)
                             .and_then(|found| found.reward())
                             .is_some_and(|reward| reward.kind == RewardKind::Code);
+                        let orbs = page.quest(&quest).is_some_and(|found| {
+                            found
+                                .rewards
+                                .iter()
+                                .any(|reward| reward.kind == RewardKind::Orbs)
+                        });
+                        page.known_claimed
+                            .insert(quest.clone(), crate::clock::now_ms());
+                        page.mark_claimed();
                         page.rewarded = Some(quest.clone());
                         // Claimed Quests and the list, as Discord has them now.
                         page.claimed = Loaded::default();
@@ -614,6 +662,9 @@ impl Application {
                         if code {
                             effects.extend(ask(QuestAsk::Code(quest)));
                         }
+                        if orbs {
+                            effects.extend(ask(QuestAsk::Orbs));
+                        }
                         return effects;
                     }
                     Err(error) => {
@@ -621,6 +672,22 @@ impl Application {
                     }
                 }
             }
+            QuestAnswer::AlreadyClaimed { quest } => {
+                // Claimed already (on another device, or Discord's list
+                // was behind): no error, it goes to Claimed Quests.
+                page.busy.remove(&quest);
+                page.errors.remove(&quest);
+                page.known_claimed.insert(quest, crate::clock::now_ms());
+                page.mark_claimed();
+                page.claimed = Loaded::default();
+                if page.claimed.start() {
+                    return ask(QuestAsk::Claimed);
+                }
+            }
+            QuestAnswer::Orbs(result) => match result {
+                Ok(orbs) => page.orbs = Some(orbs),
+                Err(error) => tracing::warn!(error, "the Orbs balance wasn't read"),
+            },
             QuestAnswer::Code { quest, result } => match result {
                 Ok(code) => {
                     page.codes.insert(quest, code);

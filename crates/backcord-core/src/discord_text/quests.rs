@@ -25,6 +25,8 @@ use crate::quests::{Quest, QuestAnswer, QuestAsk, QuestList, QuestStatus, Reward
 const BEAT_EVERY: Duration = Duration::from_secs(60);
 /// How often what runs is looked at again.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
+/// Discord's code for a claim of a reward this account already claimed.
+const ALREADY_CLAIMED: u64 = 260_010;
 
 /// The quests' heartbeats while the account is connected.
 #[derive(Default)]
@@ -121,21 +123,33 @@ impl Quests {
                             url: url.to_owned(),
                         });
                     };
-                    let result = discord
-                        .claim_quest_reward(&quest, platform, page)
-                        .await
-                        .map_err(words)
-                        .and_then(|answer| {
-                            // Discord may claim and still say why an
-                            // entitlement didn't come.
-                            let errors = crate::quests::claim_errors(&answer);
-                            if errors.is_empty() || answer["claimed_at"].is_string() {
-                                Ok(())
-                            } else {
-                                Err(errors.join(" "))
-                            }
-                        });
+                    let claimed = discord.claim_quest_reward(&quest, platform, page).await;
+                    // Discord's "User has already claimed a reward for the
+                    // given quest": the reward is this account's already.
+                    if let Err(error) = &claimed
+                        && backcord_discord::api::code(error) == Some(ALREADY_CLAIMED)
+                    {
+                        say(QuestAnswer::AlreadyClaimed { quest });
+                        return;
+                    }
+                    let result = claimed.map_err(words).and_then(|answer| {
+                        // Discord may claim and still say why an
+                        // entitlement didn't come.
+                        let errors = crate::quests::claim_errors(&answer);
+                        if errors.is_empty() || answer["claimed_at"].is_string() {
+                            Ok(())
+                        } else {
+                            Err(errors.join(" "))
+                        }
+                    });
                     say(QuestAnswer::Rewarded { quest, result });
+                }
+                QuestAsk::Orbs => {
+                    let result = discord
+                        .orbs_balance()
+                        .await
+                        .map_err(|error| format!("Couldn't read your Orbs: {error:#}"));
+                    say(QuestAnswer::Orbs(result));
                 }
                 QuestAsk::Code(quest) => {
                     let result = discord
@@ -280,6 +294,7 @@ pub(super) fn refused(
             QuestAnswer::VideoFailed { quest, error: why }
         }
         QuestAsk::Excluded(_) => QuestAnswer::Excluded(Vec::new()),
+        QuestAsk::Orbs => QuestAnswer::Orbs(Err(why)),
         QuestAsk::AutoVideoProgress { quest, .. } => QuestAnswer::VideoFailed { quest, error: why },
         QuestAsk::AutoHeartbeat { .. } => return None,
     };

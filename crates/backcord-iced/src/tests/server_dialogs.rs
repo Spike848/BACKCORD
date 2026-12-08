@@ -836,6 +836,62 @@ fn the_quests_page_lists_quests_and_accepts_one() {
     assert!(!app.client.state().quests.open);
 }
 
+/// The Quests page's header shows this account's Orbs; a completed quest
+/// past the time to claim it shows no Claim Reward but "Quest expired",
+/// and Discord's "already claimed" (260010) takes Claim Reward away with
+/// no error.
+#[test]
+fn the_quests_page_shows_the_orbs_and_no_claim_for_a_claimed_or_expired_reward() {
+    use backcord_core::quests::{QuestAnswer, QuestList};
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    let _ = app.update(Message::Rail(crate::rail::Event::Quests));
+    let quest = |id: &str, name: &str, claim_by: &str| {
+        serde_json::json!({
+            "id": id,
+            "config": {
+                "starts_at": "2026-01-01T00:00:00+00:00",
+                "expires_at": "2999-01-01T00:00:00+00:00",
+                "messages": {"quest_name": name, "game_title": "Space Game"},
+                "task_config_v2": {"join_operator": "or", "tasks": {
+                    "WATCH_VIDEO": {"type": "WATCH_VIDEO", "target": 30}
+                }},
+                "rewards_config": {"rewards": [{"type": 3,
+                    "messages": {"name": "Space Helmet", "name_with_article": "a Space Helmet"}}],
+                    "rewards_expire_at": claim_by, "platforms": [0]}
+            },
+            "user_status": {"quest_id": id, "enrolled_at": "2026-01-02T00:00:00+00:00",
+                "completed_at": "2026-01-03T00:00:00+00:00", "claimed_at": null,
+                "progress": {"WATCH_VIDEO": {"value": 30}}}
+        })
+    };
+    let list = QuestList::parse(&serde_json::json!({"quests": [
+        quest("1", "Too late", "2026-01-10T00:00:00+00:00"),
+    ]}));
+    app.client.apply(Event::Quests(QuestAnswer::List(Ok(list))));
+    app.client.apply(Event::Quests(QuestAnswer::Orbs(Ok(1500))));
+    let _ = app.sync();
+    assert!(shows(&app, "1500 Orbs"));
+    assert!(shows(&app, "Too late"));
+    assert!(shows(&app, "Quest expired"));
+    assert!(!shows(&app, "Claim Reward"));
+
+    let list = QuestList::parse(&serde_json::json!({"quests": [
+        quest("2", "Claimed elsewhere", "2999-01-01T00:00:00+00:00"),
+    ]}));
+    app.client.apply(Event::Quests(QuestAnswer::List(Ok(list))));
+    let _ = app.sync();
+    interact(&mut app, |ui| {
+        ui.click("Claim Reward").expect("Claim Reward");
+    });
+    app.client.apply(Event::Quests(QuestAnswer::AlreadyClaimed {
+        quest: "2".into(),
+    }));
+    let _ = app.sync();
+    assert!(!shows(&app, "Claim Reward"));
+    assert!(!shows(&app, "Claimed elsewhere"), "off to Claimed Quests");
+    assert!(app.client.state().quests.errors.is_empty());
+}
+
 /// Questify, off unless turned on: the rail's Quests button counts the
 /// unclaimed quests, a card's menu ignores one (kept on this device, and no
 /// longer counted), the Questify sort groups the quests, and its Display
