@@ -86,11 +86,23 @@ pub enum Extra {
     UrlHighlighter,
     AutoTranslate,
     WhitelistedEmojis,
+    StickerBlocker,
+    TriggerWarning,
+    GifTransfer,
 }
 
 /// Whitelisted Emojis' card and dialog text.
 const WHITELIST_ABOUT: &str =
     "Emoji in messages show as their :name: in plain text, but those on your list.";
+
+/// GIF Transfer's card and dialog text.
+const GIF_TRANSFER_ABOUT: &str = "Saves your favourite GIFs to a file, and adds those of a file to them: to keep a copy without Discord's limits, or to move them to another account. A list of links, one a line, can be added too.";
+
+/// Sticker Blocker's card and dialog text.
+const STICKER_BLOCKER_ABOUT: &str = "Hides the stickers you choose, here only: Block Sticker is in a message's menu, and a hidden one shows as a line. They're listed in its settings to take them out.";
+
+/// Trigger Warning's card and dialog text.
+const TRIGGER_WARNING_ABOUT: &str = "Covers pictures, videos and link previews as spoilers when their file name or link holds one of the words you choose: a click shows them.";
 
 /// Client Side Block's card and dialog text.
 const CLIENT_BLOCK_ABOUT: &str = "Hides the people you choose here only, without blocking them on Discord: their messages leave every chat and they leave the member list. They aren't told.";
@@ -134,6 +146,9 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     }
     backcord_core::extras::set_open_in_app(prefs.open_in_app.unwrap_or(false));
     backcord_core::extras::set_favorite_media(prefs.favorite_media.unwrap_or(false));
+    backcord_core::extras::set_office_preview(prefs.office_preview.unwrap_or(false));
+    backcord_core::extras::set_fix_file_extensions(prefs.fix_file_extensions.unwrap_or(false));
+    crate::media::set_no_mosaic(prefs.no_mosaic.unwrap_or(false));
     backcord_core::extras::set_embedded_urls(prefs.embedded_urls.unwrap_or(false));
     backcord_core::extras::set_block_keywords(
         prefs.block_keywords.unwrap_or(false),
@@ -682,6 +697,11 @@ impl PluginGroup {
             | Pref::BlurNsfw(..)
             | Pref::OpenInApp(..)
             | Pref::FavoriteMedia(..)
+            | Pref::ImageFilename(..)
+            | Pref::NoMosaic(..)
+            | Pref::HideMedia(..)
+            | Pref::StickerBlocker(..)
+            | Pref::TriggerWarning(..)
             | Pref::CollapsibleUi(..)
             | Pref::BlockKeywords(..)
             | Pref::NewUserIndicator(..)
@@ -743,6 +763,11 @@ impl PluginGroup {
             | Pref::SaveAllAttachments(..)
             | Pref::ZipPreview(..)
             | Pref::PdfPreview(..)
+            | Pref::OfficePreview(..)
+            | Pref::FixFileExtensions(..)
+            | Pref::CopyFileContents(..)
+            | Pref::VoiceDownload(..)
+            | Pref::GifTransfer(..)
             | Pref::AutoZip(..)
             | Pref::SplitFiles(..)
             | Pref::FileHosts(..)
@@ -890,6 +915,16 @@ impl<'a> Page<'a> {
         let open_in_app = prefs.open_in_app.unwrap_or(false);
         let gif_collections_on = prefs.gif_collections_on.unwrap_or(false);
         let favorite_media = prefs.favorite_media.unwrap_or(false);
+        let office_preview = prefs.office_preview.unwrap_or(false);
+        let fix_file_extensions = prefs.fix_file_extensions.unwrap_or(false);
+        let copy_file_contents = prefs.copy_file_contents.unwrap_or(false);
+        let voice_download = prefs.voice_download.unwrap_or(false);
+        let image_filename = prefs.image_filename.unwrap_or(false);
+        let no_mosaic = prefs.no_mosaic.unwrap_or(false);
+        let gif_transfer = prefs.gif_transfer.unwrap_or(false);
+        let hide_media = prefs.hide_media.unwrap_or(false);
+        let sticker_blocker = prefs.sticker_blocker.unwrap_or(false);
+        let trigger_warning = prefs.trigger_warning.unwrap_or(false);
         let modes_on = prefs.modes_on.unwrap_or(false);
         let profile_sets = prefs.profile_sets.unwrap_or(false);
         let status_presets_on = prefs.status_presets_on.unwrap_or(false);
@@ -1598,6 +1633,76 @@ impl<'a> Page<'a> {
                 gif_collections_on,
                 Pref::GifCollections(!gif_collections_on),
                 None,
+            ),
+            self.plugin(
+                tr("GIF Transfer"),
+                tr(GIF_TRANSFER_ABOUT),
+                gif_transfer,
+                Pref::GifTransfer(!gif_transfer),
+                Some(Extra::GifTransfer),
+            ),
+            self.plugin(
+                tr("Office Preview"),
+                tr("Word, Excel, PowerPoint and OpenDocument files get the arrow text files have: their card shows the words inside (paragraphs, cells, slides), read on this computer without running anything. Up to 16 MB."),
+                office_preview,
+                Pref::OfficePreview(!office_preview),
+                None,
+            ),
+            self.plugin(
+                tr("Copy File Contents"),
+                tr("A text file's preview gets a Copy button that puts what it shows on the clipboard."),
+                copy_file_contents,
+                Pref::CopyFileContents(!copy_file_contents),
+                None,
+            ),
+            self.plugin(
+                tr("Voice Download"),
+                tr("Voice messages get a Save button beside their speed, to keep the recording as a file."),
+                voice_download,
+                Pref::VoiceDownload(!voice_download),
+                None,
+            ),
+            self.plugin(
+                tr("Fix File Extensions"),
+                tr("Files you send with an extension Discord doesn't preview go named with the usual one for the same format: .jfif as .jpg, .apng as .png, .m4v as .mp4, .oga as .ogg."),
+                fix_file_extensions,
+                Pref::FixFileExtensions(!fix_file_extensions),
+                None,
+            ),
+            self.plugin(
+                tr("Image Filename"),
+                tr("Shows a picture's or video's file name when the pointer rests on it; a GIF from Tenor, Giphy or Klipy shows the name in its link instead of just GIF."),
+                image_filename,
+                Pref::ImageFilename(!image_filename),
+                None,
+            ),
+            self.plugin(
+                tr("No Mosaic"),
+                tr("A message's pictures show one under the other, each whole at its own size, instead of cut into Discord's mosaic."),
+                no_mosaic,
+                Pref::NoMosaic(!no_mosaic),
+                None,
+            ),
+            self.plugin(
+                tr("Hide Media"),
+                tr("Adds Hide Media to a message's menu: its pictures, videos, files, stickers and link previews fold away, here only, until Show Media brings them back."),
+                hide_media,
+                Pref::HideMedia(!hide_media),
+                None,
+            ),
+            self.plugin(
+                tr("Sticker Blocker"),
+                tr(STICKER_BLOCKER_ABOUT),
+                sticker_blocker,
+                Pref::StickerBlocker(!sticker_blocker),
+                Some(Extra::StickerBlocker),
+            ),
+            self.plugin(
+                tr("Trigger Warning"),
+                tr(TRIGGER_WARNING_ABOUT),
+                trigger_warning,
+                Pref::TriggerWarning(!trigger_warning),
+                Some(Extra::TriggerWarning),
             ),
             self.plugin(
                 tr("Open in App"),
@@ -3208,6 +3313,64 @@ impl<'a> Page<'a> {
                     ),
                 ],
             ),
+            Extra::StickerBlocker => (
+                tr("Sticker Blocker"),
+                tr(STICKER_BLOCKER_ABOUT),
+                vec![
+                    form::heading(theme, tr("STICKERS")),
+                    form::field(
+                        theme,
+                        "blocked-stickers",
+                        tr("Sticker IDs or names"),
+                        prefs.blocked_stickers.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::BlockedStickers(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr("Sticker IDs or names separated by commas; Block Sticker in a message's menu adds its stickers here."),
+                    ),
+                ],
+            ),
+            Extra::TriggerWarning => (
+                tr("Trigger Warning"),
+                tr(TRIGGER_WARNING_ABOUT),
+                vec![
+                    form::heading(theme, tr("WORDS")),
+                    form::field(
+                        theme,
+                        "trigger-words",
+                        tr("spider, gore"),
+                        prefs.trigger_words.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(|typed| pref(Pref::TriggerWords(typed)))
+                    .into(),
+                    form::note(
+                        theme,
+                        tr("Words separated by commas; case doesn't matter. They're looked for in file names and links."),
+                    ),
+                ],
+            ),
+            Extra::GifTransfer => (
+                tr("GIF Transfer"),
+                tr(GIF_TRANSFER_ABOUT),
+                vec![form::buttons([
+                    action(
+                        theme,
+                        tr("Export Favorites…"),
+                        Kind::Plain,
+                        Some(Message::Settings(Event::ExportGifs)),
+                    )
+                    .into(),
+                    action(
+                        theme,
+                        tr("Import Favorites…"),
+                        Kind::Plain,
+                        Some(Message::Settings(Event::ImportGifs)),
+                    )
+                    .into(),
+                ])],
+            ),
             Extra::BlockKeywords => (
                 tr("Block Keywords"),
                 tr(BLOCK_KEYWORDS_ABOUT),
@@ -3249,23 +3412,50 @@ impl<'a> Page<'a> {
                 )
             }
             Extra::FileHost => {
-                use backcord_core::backcord_discord::file_hosts::HOSTS;
-                let names = HOSTS.map(|(name, _, _)| name);
+                use backcord_core::backcord_discord::file_hosts::{
+                    CUSTOM_FIELD, CUSTOM_LINK, HOSTS,
+                };
+                let names: Vec<&str> = HOSTS
+                    .iter()
+                    .map(|(name, _, _)| *name)
+                    .chain([tr("Your own host")])
+                    .collect();
+                let mut options = vec![
+                    form::heading(theme, tr("HOST")),
+                    choices_within(
+                        theme,
+                        &names,
+                        crate::file_hosts::host(prefs),
+                        480.0,
+                        |at| pref(Pref::FileHost(at)),
+                    ),
+                ];
+                if crate::file_hosts::host(prefs) == HOSTS.len() {
+                    let fields: [(&str, &str, &'a str, &'a Option<String>); 4] = [
+                        ("UPLOAD ADDRESS", "file-host-url", "https://zipline.example.com/api/upload", &prefs.file_host_url),
+                        ("AUTHORIZATION", "file-host-token", "Your token", &prefs.file_host_token),
+                        ("FILE FIELD", "file-host-field", CUSTOM_FIELD, &prefs.file_host_field),
+                        ("LINK IN THE ANSWER", "file-host-link", CUSTOM_LINK, &prefs.file_host_link),
+                    ];
+                    for (at, (heading, id, placeholder, value)) in fields.into_iter().enumerate() {
+                        options.push(form::heading(theme, tr(heading)));
+                        options.push(
+                            form::field(theme, id, placeholder, value.as_deref().unwrap_or_default())
+                                .on_input(move |typed| pref(Pref::FileHostCustom(at, typed)))
+                                .into(),
+                        );
+                    }
+                    options.push(form::note(
+                        theme,
+                        tr("For Zipline, Nest or any host that takes a file in a form, as ShareX's custom uploaders do. The link is read from the JSON answer at the dotted path given (files.0.url for Zipline); left empty, the whole answer is the link. The token is kept on this computer."),
+                    ));
+                }
                 (
                     tr("External Upload"),
                     tr(
                         "The + in the composer offers Upload to the host you choose: the file goes there and its link goes in your message. Catbox keeps files up to 200 MB; Litterbox takes up to 1 GB and deletes them after the time chosen. No account needed; anyone with the link can download it.",
                     ),
-                    vec![
-                        form::heading(theme, tr("HOST")),
-                        choices_within(
-                            theme,
-                            &names,
-                            crate::file_hosts::host(prefs),
-                            480.0,
-                            |at| pref(Pref::FileHost(at)),
-                        ),
-                    ],
+                    options,
                 )
             }
             Extra::StatusCycler => {

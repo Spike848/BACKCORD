@@ -307,6 +307,10 @@ pub enum MenuAct {
     HideMessage,
     /// Last Active: the newest loaded message of its author jumped to.
     LastActive,
+    /// Hide Media: the message's media folded away, or shown again.
+    HideMedia,
+    /// Sticker Blocker: the message's stickers hidden from now on.
+    BlockSticker,
     /// Link Check: where the message's links go.
     CheckLinks,
     /// A link in the message's text, its address in the row's `key`:
@@ -825,6 +829,34 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             Icon::Image,
         ));
     }
+    if !state.preview
+        && app.layout.prefs.hide_media.unwrap_or(false)
+        && (!message.attachments.is_empty() || !message.embeds.is_empty())
+    {
+        let label = if app.layout.prefs.hidden_media.contains(&message.item) {
+            "Show Media"
+        } else {
+            "Hide Media"
+        };
+        rows.push(row(
+            MenuAct::HideMedia,
+            backcord_iced_kit::i18n::tr(label),
+            Icon::Image,
+        ));
+    }
+    if !state.preview
+        && app.layout.prefs.sticker_blocker.unwrap_or(false)
+        && message
+            .attachments
+            .iter()
+            .any(|attachment| attachment.placement == backcord_core::chat::Placement::Sticker)
+    {
+        rows.push(row(
+            MenuAct::BlockSticker,
+            backcord_iced_kit::i18n::tr("Block Sticker"),
+            Icon::Image,
+        ));
+    }
     if !state.preview && crate::link_check::offered(&message.body) {
         rows.push(row(
             MenuAct::CheckLinks,
@@ -1219,6 +1251,59 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
     }
 }
 
+/// Hide Media: the message `item`'s media hidden, or shown again, kept
+/// in `layout.json` (the latest 2000 messages hidden).
+pub fn toggle_hidden_media(app: &mut App, item: &str) {
+    let hidden = &mut app.layout.prefs.hidden_media;
+    if let Some(at) = hidden.iter().position(|kept| kept == item) {
+        hidden.remove(at);
+    } else {
+        hidden.push(item.to_owned());
+        if hidden.len() > 2000 {
+            hidden.remove(0);
+        }
+    }
+    crate::layout::store(app.client.root(), "hidden_media", hidden.clone());
+    app.requests
+        .push(crate::ctx::Request::Changed(crate::ctx::Pref::Rows));
+    app.dirty = true;
+}
+
+/// Sticker Blocker: the stickers of the message `item` added to those it
+/// hides, by id (else by name).
+pub fn block_stickers(app: &mut App, item: &str) {
+    let Some(message) = app.client.state().message(item) else {
+        return;
+    };
+    let list = app.layout.prefs.blocked_stickers.clone().unwrap_or_default();
+    let mut entries: Vec<String> = list
+        .split([',', ';', '\n'])
+        .map(|entry| entry.trim().to_owned())
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    for attachment in &message.attachments {
+        if attachment.placement != backcord_core::chat::Placement::Sticker
+            || crate::message::attachments::sticker_blocked(&list, attachment)
+        {
+            continue;
+        }
+        let entry = attachment
+            .url
+            .as_deref()
+            .and_then(crate::message::attachments::sticker_id)
+            .map_or_else(|| attachment.name.trim().to_owned(), str::to_owned);
+        if !entry.is_empty() && !entries.contains(&entry) {
+            entries.push(entry);
+        }
+    }
+    let list = entries.join(", ");
+    crate::layout::store(app.client.root(), "blocked_stickers", list.clone());
+    app.layout.prefs.blocked_stickers = Some(list);
+    app.requests
+        .push(crate::ctx::Request::Changed(crate::ctx::Pref::Rows));
+    app.dirty = true;
+}
+
 /// The web address a link in a message's text leads to: a masked link's,
 /// behind the question asked before leaving. A mention or one of BACKCORD's
 /// own links has none.
@@ -1445,6 +1530,14 @@ pub fn act(
                 .to_owned(),
             ));
             Task::batch([app.sync(), focus])
+        }
+        MenuAct::HideMedia => {
+            toggle_hidden_media(app, &item);
+            focus
+        }
+        MenuAct::BlockSticker => {
+            block_stickers(app, &item);
+            focus
         }
         MenuAct::SaveAllAttachments => Task::batch([
             focus,

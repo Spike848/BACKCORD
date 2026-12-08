@@ -198,6 +198,25 @@ fn cells<'a>(
         {
             shot = iced::widget::hover(shot, favorite_star(ctx, message, at, &gif));
         }
+        // Image Filename: the file's name, or a GIF's from its link, while
+        // the pointer rests on it.
+        if !covered && ctx.layout.prefs.image_filename.unwrap_or(false) {
+            let label = attachment
+                .gif
+                .as_ref()
+                .and_then(|gif| gif_title(&gif.url))
+                .unwrap_or_else(|| attachment.name.clone());
+            if !label.trim().is_empty() {
+                let (ground, ink) = (ctx.look.theme.raised, ctx.look.theme.text);
+                let tip = container(text(label).size(13).color(ink))
+                    .padding([4, 8])
+                    .max_width(360)
+                    .style(move |_| rounded(ground, 6));
+                shot = iced::widget::tooltip(shot, tip, iced::widget::tooltip::Position::Bottom)
+                    .gap(4)
+                    .into();
+            }
+        }
         cells = cells.push(placed(shot, cell.x, cell.y));
     }
     cells.into()
@@ -289,6 +308,69 @@ fn favorite_star<'a>(
         .into()
 }
 
+/// A GIF's name as its link on Tenor, Giphy or Klipy says it, words
+/// apart: `tenor.com/view/bowing-thank-you-gif-123` is "bowing thank
+/// you"; none when the link names nothing.
+pub(crate) fn gif_title(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let last = path.trim_end_matches('/').rsplit('/').next()?;
+    if last.contains("://") || last.contains('.') && !last.contains('-') {
+        return None;
+    }
+    let stem = last.rsplit_once('.').map_or(last, |(stem, _)| stem);
+    let mut words: Vec<&str> = stem.split(['-', '_']).filter(|word| !word.is_empty()).collect();
+    // Tenor's "-gif-1234" and Giphy's id close the name.
+    while let Some(word) = words.last() {
+        let id = word.chars().all(|c| c.is_ascii_digit())
+            || word.eq_ignore_ascii_case("gif")
+            || (word.len() >= 10
+                && word.chars().all(|c| c.is_ascii_alphanumeric())
+                && word.chars().any(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
+        if !id {
+            break;
+        }
+        words.pop();
+    }
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// Whether one of Trigger Warning's words, as written in Settings, is in a
+/// file's `name` or its link.
+pub(crate) fn trigger_matches(list: &str, name: &str, url: Option<&str>) -> bool {
+    let (name, url) = (name.to_lowercase(), url.unwrap_or_default().to_lowercase());
+    list.split([',', ';', '\n'])
+        .map(|word| word.trim().to_lowercase())
+        .filter(|word| !word.is_empty())
+        .any(|word| name.contains(&word) || url.contains(&word))
+}
+
+/// Whether Trigger Warning covers a message's attachment `at`.
+fn triggered(ctx: crate::ctx::Ctx<'_>, attachment: &Attachment) -> bool {
+    let prefs = &ctx.layout.prefs;
+    prefs.trigger_warning.unwrap_or(false)
+        && prefs
+            .trigger_words
+            .as_deref()
+            .is_some_and(|list| trigger_matches(list, &attachment.name, attachment.url.as_deref()))
+}
+
+/// Sticker Blocker: whether it hides a sticker, by its id (from its
+/// picture's link) or its name, as the list in Settings has them.
+pub(crate) fn sticker_blocked(list: &str, attachment: &Attachment) -> bool {
+    let id = attachment.url.as_deref().and_then(sticker_id);
+    list.split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| Some(entry) == id || entry.eq_ignore_ascii_case(attachment.name.trim()))
+}
+
+/// A sticker's id, from its picture's link (`…/stickers/ID.png`).
+pub(crate) fn sticker_id(url: &str) -> Option<&str> {
+    let after = url.split("/stickers/").nth(1)?;
+    let id = after.split(['.', '?', '/']).next()?;
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).then_some(id)
+}
+
 /// Whether a message's attachment `at` is a spoiler not yet uncovered.
 pub fn covered(ctx: crate::ctx::Ctx<'_>, message: &ChatMessage, at: usize) -> bool {
     // Blur NSFW: in an age-restricted channel every picture is covered too.
@@ -298,7 +380,9 @@ pub fn covered(ctx: crate::ctx::Ctx<'_>, message: &ChatMessage, at: usize) -> bo
             .selected
             .as_deref()
             .is_some_and(|room| ctx.app.channel_nsfw(room));
-    ((message.attachments[at].spoiler && !ctx.spoilers_shown()) || nsfw)
+    ((message.attachments[at].spoiler && !ctx.spoilers_shown())
+        || nsfw
+        || triggered(ctx, &message.attachments[at]))
         && !ctx
             .lanes
             .timeline
@@ -374,6 +458,24 @@ pub(super) fn stickers<'a>(
         .filter(|(_, attachment)| attachment.placement == Placement::Sticker)
     {
         any = true;
+        if ctx.layout.prefs.sticker_blocker.unwrap_or(false)
+            && ctx
+                .layout
+                .prefs
+                .blocked_stickers
+                .as_deref()
+                .is_some_and(|list| sticker_blocked(list, attachment))
+        {
+            stickers = stickers.push(
+                text(backcord_iced_kit::i18n::t(format!(
+                    "Blocked sticker: {}",
+                    attachment.name
+                )))
+                .size(12)
+                .color(ctx.look.theme.muted),
+            );
+            continue;
+        }
         let size = Size::new(STICKER, STICKER);
         let shown = match attachment.preview.as_ref() {
             Some(picture) => ctx.shot(Shot::new(Some(picture), size).fit(Fit::Contain).bare()),
@@ -611,6 +713,22 @@ fn file_preview<'a>(
             .color(theme.muted),
         );
     }
+    // Copy File Contents: what the preview holds, to the clipboard.
+    if ctx.layout.prefs.copy_file_contents.unwrap_or(false) {
+        body = body.push(
+            container(
+                ctx.look
+                    .icon_button(
+                        Icon::Copy,
+                        backcord_iced_kit::i18n::tr("Copy"),
+                        Message::Timeline(crate::timeline::Event::CopyCode(text_shown.to_owned())),
+                    )
+                    .size(28.0, 18),
+            )
+            .width(Length::Fill)
+            .align_x(Alignment::End),
+        );
+    }
     let sunken = theme.sunken;
     container(body.spacing(4))
         .width(Length::Fill)
@@ -644,6 +762,28 @@ pub(crate) fn file_icon(name: &str) -> Icon {
 #[cfg(test)]
 mod file_icon_tests {
     use super::*;
+
+    #[test]
+    fn media_plugins_read_names_links_and_lists() {
+        assert_eq!(
+            gif_title("https://tenor.com/view/bowing-thank-you-gif-1234567").as_deref(),
+            Some("bowing thank you")
+        );
+        assert_eq!(gif_title("https://klipy.com/gifs/happy-cat").as_deref(), Some("happy cat"));
+        assert_eq!(
+            gif_title("https://giphy.com/gifs/dance-party-3o7TKSjRrfIPjeiVyM").as_deref(),
+            Some("dance party")
+        );
+        assert_eq!(gif_title("https://media.tenor.com/AAAAC/x.gif"), None);
+        assert!(trigger_matches("spider, gore", "Big_SPIDER.png", None));
+        assert!(trigger_matches("gore", "a.png", Some("https://x.example/gore/1.png")));
+        assert!(!trigger_matches(" , ", "spider.png", None));
+        assert_eq!(
+            sticker_id("https://media.discordapp.net/stickers/749054660769218631.png?size=160"),
+            Some("749054660769218631")
+        );
+        assert_eq!(sticker_id("https://example.com/a.png"), None);
+    }
 
     #[test]
     fn a_files_page_says_its_kind() {

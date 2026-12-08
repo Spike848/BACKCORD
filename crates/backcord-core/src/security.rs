@@ -519,6 +519,13 @@ pub fn outgoing_file(name: &str, data: Vec<u8>) -> (String, Vec<u8>) {
     } else {
         (name.to_owned(), data)
     };
+    let name = match crate::extras::fix_file_extensions()
+        .then(|| crate::extras::fixed_extension(&name))
+        .flatten()
+    {
+        Some(fixed) => fixed,
+        None => name,
+    };
     let name = if anonymous_names() {
         anonymous_name(&name)
     } else {

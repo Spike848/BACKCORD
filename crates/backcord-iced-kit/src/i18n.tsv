@@ -7724,3 +7724,51 @@ Words, separated by commas	Parole, separate da virgole
 Block the message	Blocca il messaggio
 On, a message with one of the words isn't sent and stays in the composer; off, the words are starred out.	Attivo, un messaggio con una delle parole non viene inviato e resta nella barra; disattivo, le parole vengono coperte da asterischi.
 JOIN MESSAGES SENT WITHIN	UNISCI I MESSAGGI INVIATI ENTRO
+GIF Transfer	Trasferimento GIF
+Office Preview	Anteprima Office
+Word, Excel, PowerPoint and OpenDocument files get the arrow text files have: their card shows the words inside (paragraphs, cells, slides), read on this computer without running anything. Up to 16 MB.	I file Word, Excel, PowerPoint e OpenDocument ricevono la freccia dei file di testo: la loro scheda mostra il testo contenuto (paragrafi, celle, diapositive), letto su questo computer senza eseguire nulla. Fino a 16 MB.
+Copy File Contents	Copia contenuto file
+A text file's preview gets a Copy button that puts what it shows on the clipboard.	L'anteprima di un file di testo riceve un pulsante Copia che mette negli appunti ciò che mostra.
+Voice Download	Download messaggi vocali
+Voice messages get a Save button beside their speed, to keep the recording as a file.	I messaggi vocali ricevono un pulsante Salva accanto alla velocità, per tenere la registrazione come file.
+Fix File Extensions	Correggi estensioni file
+Files you send with an extension Discord doesn't preview go named with the usual one for the same format: .jfif as .jpg, .apng as .png, .m4v as .mp4, .oga as .ogg.	I file che invii con un'estensione di cui Discord non mostra l'anteprima partono col nome dell'estensione solita per lo stesso formato: .jfif come .jpg, .apng come .png, .m4v come .mp4, .oga come .ogg.
+Image Filename	Nome file immagini
+Shows a picture's or video's file name when the pointer rests on it; a GIF from Tenor, Giphy or Klipy shows the name in its link instead of just GIF.	Mostra il nome file di un'immagine o di un video quando il puntatore ci si ferma sopra; una GIF di Tenor, Giphy o Klipy mostra il nome nel suo link invece di solo GIF.
+No Mosaic	Niente mosaico
+A message's pictures show one under the other, each whole at its own size, instead of cut into Discord's mosaic.	Le immagini di un messaggio si vedono una sotto l'altra, intere e alla loro dimensione, invece che ritagliate nel mosaico di Discord.
+Hide Media	Nascondi media
+Show Media	Mostra media
+Adds Hide Media to a message's menu: its pictures, videos, files, stickers and link previews fold away, here only, until Show Media brings them back.	Aggiunge Nascondi media al menu di un messaggio: immagini, video, file, sticker e anteprime dei link spariscono, solo qui, finché Mostra media non li riporta.
+Media hidden: click to show	Media nascosti: clicca per mostrarli
+Sticker Blocker	Blocca sticker
+Block Sticker	Blocca sticker
+Trigger Warning	Avviso contenuti
+Saves your favourite GIFs to a file, and adds those of a file to them: to keep a copy without Discord's limits, or to move them to another account. A list of links, one a line, can be added too.	Salva le tue GIF preferite in un file e aggiunge ai preferiti quelle di un file: per tenerne una copia senza i limiti di Discord o per spostarle su un altro account. Si può aggiungere anche un elenco di link, uno per riga.
+Hides the stickers you choose, here only: Block Sticker is in a message's menu, and a hidden one shows as a line. They're listed in its settings to take them out.	Nasconde gli sticker che scegli, solo qui: Blocca sticker è nel menu di un messaggio, e uno nascosto appare come una riga. Sono elencati nelle sue impostazioni per toglierli.
+Covers pictures, videos and link previews as spoilers when their file name or link holds one of the words you choose: a click shows them.	Copre come spoiler immagini, video e anteprime dei link quando il nome del file o il link contiene una delle parole che scegli: un clic li mostra.
+STICKERS	STICKER
+Sticker IDs or names	ID o nomi degli sticker
+Sticker IDs or names separated by commas; Block Sticker in a message's menu adds its stickers here.	ID o nomi degli sticker separati da virgole; Blocca sticker nel menu di un messaggio aggiunge qui i suoi sticker.
+spider, gore	ragno, gore
+Words separated by commas; case doesn't matter. They're looked for in file names and links.	Parole separate da virgole; maiuscole e minuscole non contano. Vengono cercate nei nomi dei file e nei link.
+Export Favorites…	Esporta preferiti…
+Import Favorites…	Importa preferiti…
+Export Favorites	Esporta preferiti
+Import Favorites	Importa preferiti
+Your favourite GIFs are still loading: try again in a moment.	Le tue GIF preferite stanno ancora caricando: riprova tra un momento.
+Favourite GIFs saved.	GIF preferite salvate.
+Favourite GIFs added.	GIF preferite aggiunte.
+No GIFs found in that file.	Nessuna GIF trovata in quel file.
+Couldn't read the file: {}	Impossibile leggere il file: {}
+The file is too large.	Il file è troppo grande.
+Blocked sticker: {}	Sticker bloccato: {}
+Your own host	Il tuo host
+your own host	il tuo host
+UPLOAD ADDRESS	INDIRIZZO DI CARICAMENTO
+AUTHORIZATION	AUTORIZZAZIONE
+FILE FIELD	CAMPO DEL FILE
+LINK IN THE ANSWER	LINK NELLA RISPOSTA
+For Zipline, Nest or any host that takes a file in a form, as ShareX's custom uploaders do. The link is read from the JSON answer at the dotted path given (files.0.url for Zipline); left empty, the whole answer is the link. The token is kept on this computer.	Per Zipline, Nest o qualsiasi host che riceve un file in un modulo, come i caricatori personalizzati di ShareX. Il link si legge dalla risposta JSON al percorso puntato indicato (files.0.url per Zipline); se vuoto, l'intera risposta è il link. Il token resta su questo computer.
+The host's upload address must start with https://.	L'indirizzo di caricamento dell'host deve iniziare con https://.
+The file is larger than 2 GB.	Il file supera i 2 GB.

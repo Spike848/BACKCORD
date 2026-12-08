@@ -282,6 +282,23 @@ pub struct Prefs {
     /// favourite GIFs' pages.
     pub gif_collections_on: Option<bool>,
     pub gif_collections: Vec<(String, Vec<String>)>,
+    /// Media and files plug-ins of the Testcord list (166-196).
+    pub office_preview: Option<bool>,
+    pub fix_file_extensions: Option<bool>,
+    pub copy_file_contents: Option<bool>,
+    pub voice_download: Option<bool>,
+    pub image_filename: Option<bool>,
+    pub no_mosaic: Option<bool>,
+    pub gif_transfer: Option<bool>,
+    /// Hide Media: on, and the messages whose media it hides, by item.
+    pub hide_media: Option<bool>,
+    pub hidden_media: Vec<String>,
+    /// Sticker Blocker: on, and the stickers it hides, by id as written.
+    pub sticker_blocker: Option<bool>,
+    pub blocked_stickers: Option<String>,
+    /// Trigger Warning: on, and its words as written.
+    pub trigger_warning: Option<bool>,
+    pub trigger_words: Option<String>,
     /// Modes: on, and the modes kept.
     pub modes_on: Option<bool>,
     pub modes: Vec<Mode>,
@@ -858,6 +875,12 @@ pub struct Prefs {
     pub auto_zip_types: Option<String>,
     pub file_hosts: Option<bool>,
     pub file_host: Option<usize>,
+    /// External Upload's own host (`file_hosts::CustomHost`): its upload
+    /// address, Authorization, file field and link path.
+    pub file_host_url: Option<String>,
+    pub file_host_token: Option<String>,
+    pub file_host_field: Option<String>,
+    pub file_host_link: Option<String>,
     /// Message Logger keeps one's own messages too.
     pub message_logger_own: Option<bool>,
     /// Message Logger's log: kept after a restart, deleted messages' files

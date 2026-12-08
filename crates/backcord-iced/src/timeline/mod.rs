@@ -381,6 +381,9 @@ pub enum Event {
     /// The X over a message's embeds, by its item: asked first, unless
     /// Shift is held.
     RemoveEmbeds(String),
+    /// Hide Media's line under a message whose media it hides, by its
+    /// item: they show again.
+    ToggleMedia(String),
     /// A text file's card's Expand or Collapse, by its message's item and
     /// its place among the attachments.
     PreviewFile(String, usize),
@@ -479,6 +482,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             None => Task::none(),
         },
         Event::CopyCode(code) => iced::clipboard::write(code),
+        Event::ToggleMedia(item) => {
+            crate::menus::toggle_hidden_media(app, &item);
+            Task::none()
+        }
         Event::PreviewFile(item, index) => {
             app.client.dispatch(Action::PreviewFile { item, index });
             app.sync()

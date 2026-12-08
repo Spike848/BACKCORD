@@ -8,6 +8,66 @@
 use super::*;
 use crate::chat::{FavoriteGif, Gif, GifCategory};
 
+/// GIF Transfer's file of the favourite GIFs: a JSON list of each one's
+/// page, picture and size, which [`read_favorite_gifs_file`] reads back,
+/// in this account or another.
+pub fn favorite_gifs_file(favorites: &[FavoriteGif]) -> String {
+    let mut ordered: Vec<&FavoriteGif> = favorites.iter().collect();
+    ordered.sort_by_key(|favorite| favorite.order);
+    let list: Vec<serde_json::Value> = ordered
+        .iter()
+        .map(|favorite| {
+            serde_json::json!({
+                "url": favorite.url,
+                "src": favorite.src,
+                "width": favorite.width,
+                "height": favorite.height,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&list).unwrap_or_default()
+}
+
+/// The GIFs in a file [`favorite_gifs_file`] wrote, or in a list of links,
+/// one a line (each its own page and picture); web links only.
+pub fn read_favorite_gifs_file(text: &str) -> Vec<Gif> {
+    let web = |link: &str| link.starts_with("https://") || link.starts_with("http://");
+    if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(text.trim()) {
+        return list
+            .iter()
+            .filter_map(|item| {
+                let field = |name: &str| item.get(name).and_then(|value| value.as_str());
+                let url = field("url")?;
+                let src = field("src").unwrap_or(url);
+                let size = |name: &str| {
+                    item.get(name)
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|side| u32::try_from(side).ok())
+                        .unwrap_or(0)
+                };
+                (web(url) && web(src)).then(|| Gif {
+                    url: url.to_owned(),
+                    src: src.to_owned(),
+                    gif_src: src.to_owned(),
+                    width: size("width"),
+                    height: size("height"),
+                    ..Gif::default()
+                })
+            })
+            .collect();
+    }
+    text.lines()
+        .map(str::trim)
+        .filter(|line| web(line) && !line.contains(char::is_whitespace))
+        .map(|line| Gif {
+            url: line.to_owned(),
+            src: line.to_owned(),
+            gif_src: line.to_owned(),
+            ..Gif::default()
+        })
+        .collect()
+}
+
 /// What the picker shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GifView {
@@ -420,6 +480,42 @@ impl Application {
         self.star_gif(gif)
     }
 
+    /// GIF Transfer: adds the GIFs not among the favourites yet, keeping
+    /// them all on Discord in one change; before Discord's have come, once
+    /// they do.
+    pub(super) fn import_favorite_gifs(&mut self, gifs: Vec<Gif>) -> Vec<Effect> {
+        let gifs: Vec<Gif> = gifs
+            .into_iter()
+            .filter(|gif| !gif.url.is_empty() && !gif.src.is_empty())
+            .collect();
+        if gifs.is_empty() {
+            return vec![];
+        }
+        let mut changed = false;
+        if let Some(favorites) = &mut self.state.favorite_gifs {
+            for gif in &gifs {
+                changed |= star(favorites, gif, true);
+            }
+        }
+        if changed {
+            self.state.favorite_gifs_changed += 1;
+        }
+        if !self.state.gifs.favorites_fresh {
+            self.state
+                .gifs
+                .starred
+                .extend(gifs.into_iter().map(|gif| (gif, true)));
+            return self.load_favorite_gifs();
+        }
+        if !changed {
+            return vec![];
+        }
+        let favorites = self.state.favorite_gifs.clone().unwrap_or_default();
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::SetFavoriteGifs(favorites),
+        ))]
+    }
+
     /// Adds a GIF to the favourites or takes it out, keeping them all on
     /// Discord; before Discord's have come, once they do.
     fn star_gif(&mut self, gif: Gif) -> Vec<Effect> {
@@ -575,5 +671,40 @@ fn star(favorites: &mut Vec<FavoriteGif>, gif: &Gif, add: bool) -> bool {
             true
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+
+    #[test]
+    fn gif_transfer_writes_the_favourites_and_reads_them_back() {
+        let favorites = vec![
+            FavoriteGif {
+                url: "https://tenor.com/b".into(),
+                src: "https://media.tenor.com/b.gif".into(),
+                video: false,
+                width: 10,
+                height: 20,
+                order: 2,
+            },
+            FavoriteGif {
+                url: "https://tenor.com/a".into(),
+                src: "https://media.tenor.com/a.gif".into(),
+                video: false,
+                width: 1,
+                height: 2,
+                order: 1,
+            },
+        ];
+        let read = read_favorite_gifs_file(&favorite_gifs_file(&favorites));
+        assert_eq!(read.len(), 2);
+        assert_eq!(read[0].url, "https://tenor.com/a");
+        assert_eq!(read[1].src, "https://media.tenor.com/b.gif");
+        assert_eq!((read[1].width, read[1].height), (10, 20));
+        let lines = read_favorite_gifs_file("https://x.example/a.gif\nnot a link\n\nfile:///c");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].src, "https://x.example/a.gif");
     }
 }

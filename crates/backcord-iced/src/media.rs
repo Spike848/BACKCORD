@@ -101,6 +101,9 @@ impl Gallery {
             .enumerate()
             .filter(|(_, attachment)| attachment.placement == placement && pictured(attachment))
             .collect();
+        if no_mosaic() && pictures.len() > 1 {
+            return Self::stacked(&pictures, room);
+        }
         let (cells, size) = match pictures.as_slice() {
             [] => (Vec::new(), Size::ZERO),
             [(index, attachment)] => {
@@ -123,6 +126,27 @@ impl Gallery {
             gallery.scaled(scale)
         } else {
             gallery
+        }
+    }
+
+    /// No Mosaic: the pictures one under the other, each at its own size,
+    /// scaled down alone to be at most `room` wide.
+    fn stacked(pictures: &[(usize, &Attachment)], room: f32) -> Self {
+        let mut cells = Vec::with_capacity(pictures.len());
+        let (mut y, mut width) = (0.0f32, 0.0f32);
+        for (index, attachment) in pictures {
+            let mut size = coming_size(attachment);
+            if room > 0.0 && size.width > room {
+                let scale = room / size.width;
+                size = Size::new(room.floor(), (size.height * scale).floor().max(1.0));
+            }
+            cells.push((*index, Rectangle::new(iced::Point::new(0.0, y), size)));
+            y += size.height + TILE_GAP;
+            width = width.max(size.width);
+        }
+        Self {
+            cells,
+            size: Size::new(width, (y - TILE_GAP).max(0.0)),
         }
     }
 
@@ -149,6 +173,17 @@ impl Gallery {
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
     }
+}
+
+/// No Mosaic: several pictures show one under the other, each whole.
+static NO_MOSAIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_no_mosaic(on: bool) {
+    NO_MOSAIC.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn no_mosaic() -> bool {
+    !cfg!(test) && NO_MOSAIC.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Where each of `count` pictures (two or more) goes, in order, as
@@ -384,6 +419,36 @@ impl<'a> crate::ctx::Ctx<'a> {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No Mosaic: each picture whole under the one before, the wide one
+    /// scaled to the room alone.
+    #[test]
+    fn no_mosaic_stacks_pictures_at_their_own_size() {
+        let sized = |width, height| Attachment {
+            name: "a.png".into(),
+            size: None,
+            image: true,
+            dimensions: Some((width, height)),
+            preview: None,
+            preview_failed: false,
+            placement: Placement::Message,
+            spoiler: false,
+            video: false,
+            gif: None,
+            url: None,
+            description: None,
+        };
+        let (small, wide) = (sized(100, 50), sized(4000, 1000));
+        let room = 400.0;
+        let gallery = Gallery::stacked(&[(0, &small), (2, &wide)], room);
+        let small_size = coming_size(&small);
+        assert_eq!(gallery.cells[0], (0, Rectangle::with_size(small_size)));
+        let (index, cell) = gallery.cells[1];
+        assert_eq!(index, 2);
+        assert_eq!(cell.y, small_size.height + TILE_GAP);
+        assert!(cell.width <= room);
+        assert_eq!(gallery.size.height, cell.y + cell.height);
+    }
 
     /// Discord's rows for each count, every box inside the mosaic's
     /// 550 px and none over another.

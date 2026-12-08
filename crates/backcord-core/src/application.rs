@@ -132,7 +132,9 @@ pub use forum::{
     FORUM_TAG_NAME, FORUM_TAGS, ForumInfo, ForumPost, ForumPosts, ForumSort, ForumTagsEditor,
     ForumTagsInput, ForumView, ForumViewChange,
 };
-pub use gifs::{AskedPicture, GifPicker, GifPicture, GifView};
+pub use gifs::{
+    AskedPicture, GifPicker, GifPicture, GifView, favorite_gifs_file, read_favorite_gifs_file,
+};
 pub use gift::GiftDialog;
 pub use interactions::{InteractionModal, Interactions, ModalField, SelectChoice, SelectMenu};
 pub use inventory::{BoostNotice, BoostQuestion, Inventory, InventoryInput};
@@ -2628,6 +2630,9 @@ pub enum Action {
     /// Load the favourite GIFs, if they haven't, as a star is about to be
     /// used.
     LoadFavoriteGifs,
+    /// GIF Transfer: these GIFs, from a file, added to the favourites
+    /// that don't have them yet, all in one change on Discord.
+    ImportFavoriteGifs(Vec<chat::Gif>),
     /// Open the sticker picker, or close it.
     OpenStickers,
     CloseStickers,
@@ -5336,6 +5341,7 @@ impl Application {
             Action::FavoriteGif(url) => self.favorite_gif(url),
             Action::FavoriteMessageGif { item, index } => self.favorite_message_gif(item, index),
             Action::LoadFavoriteGifs => self.load_favorite_gifs(),
+            Action::ImportFavoriteGifs(gifs) => self.import_favorite_gifs(gifs),
             Action::ShowReactions { item, key } => self.show_reactions(item, key),
             Action::CloseReactions => self.close_reactions(),
             Action::ShowReactors(key) => self.show_reactors(key),

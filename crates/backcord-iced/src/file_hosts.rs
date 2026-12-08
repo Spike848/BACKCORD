@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use backcord_core::backcord_discord::file_hosts::{HOSTS, upload};
+use backcord_core::backcord_discord::file_hosts::{CustomHost, HOSTS, upload, upload_custom};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::Task;
 
@@ -22,14 +22,45 @@ fn message(event: Event) -> Message {
     Message::FileHost(event)
 }
 
-/// The host chosen in Settings, by its place in `HOSTS`.
+/// The host chosen in Settings, by its place in `HOSTS`; one past them
+/// is the user's own host ([`custom`]).
 pub fn host(prefs: &crate::layout::Prefs) -> usize {
-    prefs.file_host.unwrap_or(0).min(HOSTS.len() - 1)
+    prefs.file_host.unwrap_or(0).min(HOSTS.len())
+}
+
+/// The user's own host, as Settings has it.
+pub fn custom(prefs: &crate::layout::Prefs) -> CustomHost {
+    let text = |value: &Option<String>| value.clone().unwrap_or_default();
+    CustomHost {
+        url: text(&prefs.file_host_url),
+        token: text(&prefs.file_host_token),
+        field: text(&prefs.file_host_field),
+        link: prefs
+            .file_host_link
+            .clone()
+            .unwrap_or_else(|| backcord_core::backcord_discord::file_hosts::CUSTOM_LINK.to_owned()),
+    }
+}
+
+/// The chosen host's name: its own, or the own host's domain.
+pub fn host_name(prefs: &crate::layout::Prefs) -> String {
+    match HOSTS.get(host(prefs)) {
+        Some((name, _, _)) => (*name).to_owned(),
+        None => {
+            let url = prefs.file_host_url.as_deref().unwrap_or_default();
+            let domain = url
+                .split("://")
+                .nth(1)
+                .and_then(|rest| rest.split('/').next())
+                .filter(|domain| !domain.is_empty());
+            domain.map_or_else(|| tr("your own host").to_owned(), str::to_owned)
+        }
+    }
 }
 
 /// What the + says, with the host's name.
 pub fn label(prefs: &crate::layout::Prefs) -> String {
-    t(format!("Upload to {}", HOSTS[host(prefs)].0))
+    t(format!("Upload to {}", host_name(prefs)))
 }
 
 fn say(app: &mut App, notice: String) {
@@ -65,13 +96,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let host = host(&app.layout.prefs);
+            let own = (host == HOSTS.len()).then(|| custom(&app.layout.prefs));
             app.file_host_uploading = Some(name.clone());
-            say(app, t(format!("Uploading {name} to {}…", HOSTS[host].0)));
+            say(
+                app,
+                t(format!("Uploading {name} to {}…", host_name(&app.layout.prefs))),
+            );
             Task::batch([
                 app.sync(),
-                Task::perform(async move { upload(host, &path).await }, move |result| {
-                    message(Event::Done(name, result))
-                }),
+                Task::perform(
+                    async move {
+                        match own {
+                            Some(own) => upload_custom(&own, &path).await,
+                            None => upload(host, &path).await,
+                        }
+                    },
+                    move |result| message(Event::Done(name, result)),
+                ),
             ])
         }
         Event::Done(name, result) => {
