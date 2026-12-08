@@ -35,6 +35,8 @@ pub struct State {
     frozen: Vec<ChatMember>,
     /// Metadata Scanner's dialog, while it's open.
     pub scan: Option<Scan>,
+    /// The other look plug-ins' (`look_more.rs`).
+    pub more: crate::look_more::State,
 }
 
 /// Metadata Scanner's dialog: each file's name and, once read, what it
@@ -58,6 +60,8 @@ pub enum Event {
     /// Custom Folder Icons: a picture asked for a folder, and the one picked.
     PickFolderIcon(String),
     FolderIcon(String, Option<PathBuf>),
+    /// The other look plug-ins' (`look_more.rs`).
+    More(crate::look_more::Event),
 }
 
 fn message(event: Event) -> Message {
@@ -67,8 +71,8 @@ fn message(event: Event) -> Message {
 /// Follows what changed in the core or the settings: Spotify's cover for
 /// Living Accent, the family chosen for Font Loader.
 pub fn sync(app: &mut App) -> Task<Message> {
+    let mut tasks = vec![crate::look_more::sync(app)];
     let prefs = &app.layout.prefs;
-    let mut tasks = Vec::new();
     let cover = is_on(prefs, Look::LivingAccent)
         .then(|| app.client.state().spotify.as_ref())
         .flatten()
@@ -139,6 +143,7 @@ pub fn tinted(mut theme: crate::theme::Theme, colour: u32) -> crate::theme::Them
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
+        Event::More(event) => crate::look_more::update(app, event),
         Event::Accent(url, colour) => {
             if app.look.cover.as_deref() == Some(url.as_str())
                 && is_on(&app.layout.prefs, Look::LivingAccent)
@@ -361,10 +366,19 @@ pub fn freeze(
     if state.frozen_room.as_deref() != room {
         state.frozen_room = room.map(str::to_owned);
         state.frozen = members.to_vec();
-        return Some(state.frozen.clone());
+    } else {
+        state.frozen = frozen(&state.frozen, members);
     }
-    state.frozen = frozen(&state.frozen, members);
-    Some(state.frozen.clone())
+    let mut shown = state.frozen.clone();
+    // Its option: everyone who has a presence shows as online.
+    if look_plugins::flag(prefs, look_plugins::ALL_ONLINE) {
+        for member in &mut shown {
+            if member.presence.is_some() {
+                member.presence = Some(backcord_core::chat::Presence::Online);
+            }
+        }
+    }
+    Some(shown)
 }
 
 /// A group heading's name, without its count: "Online" of "Online — 12".

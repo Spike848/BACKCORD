@@ -1087,10 +1087,13 @@ impl<'a> Page<'a> {
                         false,
                         AccountField::Name,
                     ),
-                    note(tr(
-                        "Never scan a login QR code from another user, and only approve logins you started.",
-                    )),
-                ],
+                ]
+                .into_iter()
+                .chain(crate::look_more::qr_buttons(self.cx))
+                .chain([note(tr(
+                    "Never scan a login QR code from another user, and only approve logins you started.",
+                ))])
+                .collect(),
                 tr("Continue"),
             ),
             (AccountDialog::Review, _) => {

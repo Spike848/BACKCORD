@@ -47,7 +47,6 @@ pub use pages::PrivacyEvent;
 pub use pages::QuestifyChange;
 #[cfg(test)]
 pub use pages::QuickSetting;
-#[cfg(test)]
 pub use pages::SecurityEvent;
 /// What the tests change Translate Messages with.
 #[cfg(test)]

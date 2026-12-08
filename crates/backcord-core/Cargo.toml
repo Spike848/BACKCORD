@@ -43,6 +43,12 @@ emojis = "0.9"
 futures-util.workspace = true
 # Decode received images with bounded dimensions before the UI sees them.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# Invisible Chat: StegCloak's ciphers, as Vencord's reads them.
+aes = "0.8"
+ctr = "0.9"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
 # Discord's large badge pictures are SVGs; the window's kit builds it too.
 resvg = { version = "0.49", default-features = false }
 # An animated GIF's frame timings, read without decoding its pictures; the

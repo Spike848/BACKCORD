@@ -55,6 +55,9 @@ serde.workspace = true
 serde_json.workspace = true
 # The code Discord's phone app scans to link an account.
 qrcode = { version = "0.14", default-features = false }
+# Login With QR: reads a login QR code from a picture or the clipboard.
+rqrr = "0.10"
+arboard = { version = "3.6", default-features = false, features = ["image-data", "wayland-data-control"] }
 # Discord's captcha page, where xdg-open isn't there.
 webbrowser = "1"
 # The file dialog files to attach are chosen in, through the desktop's

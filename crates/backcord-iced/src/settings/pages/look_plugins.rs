@@ -1,7 +1,7 @@
 //! The look plug-ins of the Testcord list: Custom Folder Icons, Font
-//! Loader, Freeze Presence, Living Accent, Metadata Scanner and Panel
-//! Layout. Each is off
-//! unless turned on. Kept in `layout.json` as `look_on` and
+//! Loader, Freeze Presence, Living Accent, Metadata Scanner, Panel Layout,
+//! Smooth Messages, Typing Settings, Invisible Chat, Login With QR and
+//! Password Protect. Each is off unless turned on. Kept in `layout.json` as `look_on` and
 //! `look_text`, by key; what they do is the window's (`crate::look_plugins`).
 
 use backcord_iced_kit::i18n::{t, tr};
@@ -22,6 +22,11 @@ pub enum Look {
     LivingAccent,
     MetadataScanner,
     PanelLayout,
+    SmoothMessages,
+    TypingSettings,
+    InvisibleChat,
+    LoginWithQr,
+    PasswordProtect,
 }
 
 /// Font Loader's family as typed, and the one loaded with its button.
@@ -31,13 +36,18 @@ pub const FONT_CHOSEN: &str = "font_applied";
 pub const FOLDER_ICON: &str = "folder_icon:";
 
 impl Look {
-    pub const ALL: [Look; 6] = [
+    pub const ALL: [Look; 11] = [
         Look::CustomFolderIcons,
         Look::FontLoader,
         Look::FreezePresence,
         Look::LivingAccent,
         Look::MetadataScanner,
         Look::PanelLayout,
+        Look::SmoothMessages,
+        Look::TypingSettings,
+        Look::InvisibleChat,
+        Look::LoginWithQr,
+        Look::PasswordProtect,
     ];
 
     /// Its key in `look_on`.
@@ -49,6 +59,11 @@ impl Look {
             Look::LivingAccent => "living_accent",
             Look::MetadataScanner => "metadata_scanner",
             Look::PanelLayout => "panel_layout",
+            Look::SmoothMessages => "smooth_messages",
+            Look::TypingSettings => "typing_settings",
+            Look::InvisibleChat => "invisible_chat",
+            Look::LoginWithQr => "login_with_qr",
+            Look::PasswordProtect => "password_protect",
         }
     }
 
@@ -60,6 +75,11 @@ impl Look {
             Look::LivingAccent => "Living Accent",
             Look::MetadataScanner => "Metadata Scanner",
             Look::PanelLayout => "Panel Layout",
+            Look::SmoothMessages => "Smooth Messages",
+            Look::TypingSettings => "Typing Settings",
+            Look::InvisibleChat => "Invisible Chat",
+            Look::LoginWithQr => "Login With QR",
+            Look::PasswordProtect => "Password Protect",
         }
     }
 
@@ -78,7 +98,22 @@ impl Look {
                 "While Spotify plays on your account, the window's accent takes the colour of the song's cover; the theme's comes back when it stops."
             }
             Look::PanelLayout => {
-                "Chooses the buttons of your account panel, at the foot of the lists: Mute and Deafen shown or hidden, and Settings last or first."
+                "Chooses the buttons of your account and call panels, at the foot of the lists: Mute, Deafen, Camera, Share Screen, Activities and Soundboard shown or hidden, and Settings last or first."
+            }
+            Look::SmoothMessages => {
+                "A new message at the end of the chat comes in with a glow of the accent that fades."
+            }
+            Look::TypingSettings => {
+                "The composer's caret as you like it: its colour, a still one that doesn't blink, a thicker one, and one that glides to where it goes."
+            }
+            Look::InvisibleChat => {
+                "Hides a secret message in an ordinary one with invisible characters, encrypted with a password, as Vencord's Invisible Chat (StegCloak): the lock by the composer hides one, and messages hiding one show Decrypt."
+            }
+            Look::LoginWithQr => {
+                "The Approve a Login dialog reads a login QR code from a picture or a screenshot copied to the clipboard, as well as from its pasted link."
+            }
+            Look::PasswordProtect => {
+                "Servers, channels and DMs you choose ask for your App Lock password each time they're opened."
             }
             Look::MetadataScanner => {
                 "Adds Scan Metadata to the menu of messages with pictures: what each file says of itself, such as the camera, the program, the dates and where it was taken (GPS)."
@@ -92,7 +127,11 @@ impl Look {
             Look::FreezePresence => PluginGroup::People,
             Look::LivingAccent => PluginGroup::Activity,
             Look::MetadataScanner => PluginGroup::Media,
-            Look::FontLoader | Look::PanelLayout => PluginGroup::Tools,
+            Look::SmoothMessages => PluginGroup::Reading,
+            Look::TypingSettings | Look::InvisibleChat => PluginGroup::Writing,
+            Look::FontLoader | Look::PanelLayout | Look::LoginWithQr | Look::PasswordProtect => {
+                PluginGroup::Tools
+            }
         }
     }
 }
@@ -128,11 +167,61 @@ pub fn font(prefs: &Prefs) -> Option<&str> {
 
 /// Panel Layout's choices: each key in `look_text` (set while chosen)
 /// and its switch's label.
-pub const PANEL_CHOICES: [(&str, &str); 3] = [
+pub const PANEL_CHOICES: [(&str, &str); 7] = [
     ("panel_hide_mic", "Hide Mute"),
     ("panel_hide_ear", "Hide Deafen"),
     ("panel_settings_first", "Settings first"),
+    ("panel_hide_camera", "Hide Camera"),
+    ("panel_hide_share", "Hide Share Screen"),
+    ("panel_hide_activities", "Hide Activities"),
+    ("panel_hide_soundboard", "Hide Soundboard"),
 ];
+
+/// Whether `key`, one of a plug-in's switches kept in `look_text`, is on.
+pub fn flag(prefs: &Prefs, key: &str) -> bool {
+    !text(prefs, key).is_empty()
+}
+
+/// Whether Panel Layout hides the call panel's button `key`
+/// (`panel_hide_camera` and the rest of [`PANEL_CHOICES`]).
+pub fn panel_hides(prefs: &Prefs, key: &str) -> bool {
+    is_on(prefs, Look::PanelLayout) && flag(prefs, key)
+}
+
+/// Freeze Presence's option: everyone in the list shows as online.
+pub const ALL_ONLINE: &str = "freeze_all_online";
+/// Typing Settings' options: the caret's colour (#rrggbb), still, smooth
+/// and thick.
+pub const CARET_COLOUR: &str = "caret_colour";
+pub const CARET_CHOICES: [(&str, &str); 3] = [
+    ("caret_still", "Don't blink"),
+    ("caret_smooth", "Glide to where it goes"),
+    ("caret_thick", "Thicker caret"),
+];
+/// Invisible Chat's passwords tried on messages, apart by commas.
+pub const INVISIBLE_PASSWORDS: &str = "invisible_passwords";
+/// Password Protect's places: server, channel, DM or user IDs.
+pub const LOCKED_PLACES: &str = "locked_places";
+
+/// The passwords Invisible Chat tries, Vencord's unless chosen.
+pub fn invisible_passwords(prefs: &Prefs) -> &str {
+    match text(prefs, INVISIBLE_PASSWORDS).trim() {
+        "" => "password, Password",
+        chosen => chosen,
+    }
+}
+
+/// The IDs Password Protect locks, while it's on.
+pub fn locked_places(prefs: &Prefs) -> Vec<&str> {
+    if !is_on(prefs, Look::PasswordProtect) {
+        return Vec::new();
+    }
+    text(prefs, LOCKED_PLACES)
+        .split([',', ' ', '\n'])
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect()
+}
 
 /// The account panel's buttons as Panel Layout lays them out: Mute's
 /// shown, Deafen's shown, Settings first. As BACKCORD has them while
@@ -141,7 +230,8 @@ pub fn panel(prefs: &Prefs) -> (bool, bool, bool) {
     if !is_on(prefs, Look::PanelLayout) {
         return (true, true, false);
     }
-    let [mic, ear, first] = PANEL_CHOICES.map(|(key, _)| !text(prefs, key).is_empty());
+    let [mic, ear, first] =
+        ["panel_hide_mic", "panel_hide_ear", "panel_settings_first"].map(|key| flag(prefs, key));
     (!mic, !ear, first)
 }
 
@@ -183,7 +273,13 @@ impl<'a> Page<'a> {
                 let on = is_on(prefs, *look);
                 let settings = matches!(
                     look,
-                    Look::FontLoader | Look::CustomFolderIcons | Look::PanelLayout
+                    Look::FontLoader
+                        | Look::CustomFolderIcons
+                        | Look::PanelLayout
+                        | Look::FreezePresence
+                        | Look::TypingSettings
+                        | Look::InvisibleChat
+                        | Look::PasswordProtect
                 )
                 .then_some(Extra::Look(*look));
                 self.plugin(
@@ -206,6 +302,15 @@ impl<'a> Page<'a> {
         let prefs = &self.cx.layout.prefs;
         let set_text =
             |key: &str, text: String| pref(Pref::Look(Setting::Text(key.to_owned(), text)));
+        let switch_row = |key: &'static str, label: &'static str| -> Element<'a, Message> {
+            let chosen = flag(prefs, key);
+            let next = if chosen {
+                String::new()
+            } else {
+                "1".to_owned()
+            };
+            crate::form::switch(tr(label), chosen, Some(set_text(key, next))).view(self.cx.look)
+        };
         let mut options = Vec::new();
         match look {
             Look::FontLoader => {
@@ -310,7 +415,74 @@ impl<'a> Page<'a> {
                     );
                 }
             }
-            Look::FreezePresence | Look::LivingAccent | Look::MetadataScanner => {}
+            Look::FreezePresence => {
+                options.push(switch_row(ALL_ONLINE, "Show everyone as online"));
+            }
+            Look::TypingSettings => {
+                options.push(form::heading(theme, tr("CARET COLOUR")));
+                options.push(
+                    form::field(theme, CARET_COLOUR, "#5865f2", text(prefs, CARET_COLOUR))
+                        .on_input(move |typed| set_text(CARET_COLOUR, typed))
+                        .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("As #rrggbb; empty, the text's colour. It's the composer's caret."),
+                ));
+                for (key, label) in CARET_CHOICES {
+                    options.push(switch_row(key, label));
+                }
+                options.push(form::note(
+                    theme,
+                    tr("Letters that animate as they're typed can't be done: the composer draws its text as a whole."),
+                ));
+            }
+            Look::InvisibleChat => {
+                options.push(form::heading(theme, tr("PASSWORDS TO TRY")));
+                options.push(
+                    form::field(
+                        theme,
+                        INVISIBLE_PASSWORDS,
+                        "password, Password",
+                        text(prefs, INVISIBLE_PASSWORDS),
+                    )
+                    .on_input(move |typed| set_text(INVISIBLE_PASSWORDS, typed))
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("Apart by commas: Decrypt tries each before asking. Empty, Vencord's: password and Password."),
+                ));
+            }
+            Look::PasswordProtect => {
+                options.push(form::heading(theme, tr("LOCKED PLACES")));
+                options.push(
+                    form::field(
+                        theme,
+                        LOCKED_PLACES,
+                        "123456789012345678, 987654321098765432",
+                        text(prefs, LOCKED_PLACES),
+                    )
+                    .on_input(move |typed| set_text(LOCKED_PLACES, typed))
+                    .into(),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("IDs of servers, channels, DMs or the people of DMs, apart by commas. Copy ID is in their menus with Developer Mode on."),
+                ));
+                options.push(form::note(
+                    theme,
+                    if prefs.app_lock_password_hash.is_some() {
+                        tr("They open with your App Lock password, and lock again when you leave them.")
+                    } else {
+                        tr("Set a password in Settings → Security → App Lock first: until then nothing is locked.")
+                    },
+                ));
+            }
+            Look::LivingAccent
+            | Look::MetadataScanner
+            | Look::SmoothMessages
+            | Look::LoginWithQr => {}
         }
         (tr(look.name()), tr(look.about()), options)
     }

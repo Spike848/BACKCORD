@@ -60,6 +60,7 @@ pub enum Layer {
     /// Link Check's report on a message's links.
     LinkCheck,
     MetadataScan,
+    InvisibleChat,
     /// View Raw's, Decode Base64's or Unit Converter's dialog.
     TextTool,
     /// Encrypted Messages' password for a chat.
@@ -119,7 +120,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 64] = [
+const LAYERS: [Layer; 65] = [
     Layer::CustomReminder,
     Layer::ScheduleMessage,
     Layer::Inbox,
@@ -143,6 +144,7 @@ const LAYERS: [Layer; 64] = [
     Layer::ModifyAttachment,
     Layer::LinkCheck,
     Layer::MetadataScan,
+    Layer::InvisibleChat,
     Layer::TextTool,
     Layer::SecretChat,
     Layer::SearchFilters,
@@ -262,6 +264,7 @@ impl Layer {
                 | Layer::ModifyAttachment
                 | Layer::LinkCheck
                 | Layer::MetadataScan
+                | Layer::InvisibleChat
                 | Layer::TextTool
                 | Layer::SecretChat
                 | Layer::SearchFilters
@@ -374,6 +377,7 @@ impl Layer {
                 | Layer::ModifyAttachment
                 | Layer::LinkCheck
                 | Layer::MetadataScan
+                | Layer::InvisibleChat
                 | Layer::TextTool
                 | Layer::SecretChat
                 | Layer::LinkDialog
@@ -415,6 +419,7 @@ impl App {
             Layer::ModifyAttachment => self.modify_attachment.is_some(),
             Layer::LinkCheck => self.link_check.is_some(),
             Layer::MetadataScan => self.look.scan.is_some(),
+            Layer::InvisibleChat => crate::look_more::dialog_open(&self.look.more),
             Layer::TextTool => self.text_tool.is_some(),
             Layer::SecretChat => self.secret_chat.is_some(),
             Layer::StatusEditor => state.status_editor.is_some(),
@@ -783,6 +788,10 @@ impl App {
                 crate::look_plugins::update(self, crate::look_plugins::Event::CloseScan)
             }
             Layer::TextTool => crate::text_tools::update(self, crate::text_tools::Event::Close),
+            Layer::InvisibleChat => crate::look_plugins::update(
+                self,
+                crate::look_plugins::Event::More(crate::look_more::Event::Close),
+            ),
             Layer::SecretChat => crate::secret_chat::update(self, crate::secret_chat::Event::Close),
             Layer::FolderColour => {
                 self.folder_colour = None;

@@ -229,6 +229,8 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
     // The tint starts under the gap that sets a group apart from the one
     // above it, as Discord's does.
     let gap = if !head && look.first { GROUP_GAP } else { 0.0 };
+    // Smooth Messages: a new message comes in with a glow that fades.
+    let ground = crate::look_more::arriving(&message.item, theme.accent).or(ground);
     let tinted = container(crate::message::message_content(ctx, index, look))
         .width(Length::Fill)
         .padding(Padding {

@@ -64,6 +64,8 @@ pub mod fake_nitro;
 pub mod frames;
 pub mod fun_sounds;
 pub mod fun_text;
+#[cfg(feature = "discord")]
+pub mod invisible_chat;
 pub mod keybinds;
 pub mod layout_file;
 pub mod links;

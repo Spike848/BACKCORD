@@ -304,7 +304,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             };
             ctx.look.lively(icon, 20, ink)
         };
-        if voice.can_film {
+        // Panel Layout: the call panel's buttons it hides.
+        let hides = |key| crate::settings::look_plugins::panel_hides(&ctx.layout.prefs, key);
+        if voice.can_film && !hides("panel_hide_camera") {
             let on = voice.camera_phase != voice::CameraPhase::Off;
             let label = if video_full && !on {
                 full_words
@@ -343,7 +345,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 ready.then_some(Message::Call(Event::StopSharing)),
                 flame(Tone::Danger, 2),
             )));
-        } else if can_share {
+        } else if can_share && !hides("panel_hide_share") {
             buttons = buttons.push(ctx.spot(controls::dock_button(
                 face(Icon::ScreenShare, false),
                 if video_full {
@@ -359,7 +361,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         }
         // Discord's Activities, started in the call's channel. The
         // received quality's limit is in the call's own controls.
-        if activities_offered {
+        if activities_offered && !hides("panel_hide_activities") {
             let open = ctx.call.popup == Some(Popup::Activities);
             buttons = buttons.push(ctx.spot(controls::dock_button(
                 face(Icon::Gamepad, open),
@@ -370,7 +372,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 flame(tone(open), 3),
             )));
         }
-        if voice.soundboard.is_some() {
+        if voice.soundboard.is_some() && !hides("panel_hide_soundboard") {
             buttons = buttons.push(ctx.spot(controls::dock_button(
                 face(Icon::Soundboard, false),
                 backcord_iced_kit::i18n::tr("Open Soundboard"),

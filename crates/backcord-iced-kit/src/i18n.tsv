@@ -8170,3 +8170,50 @@ BUTTONS	PULSANTI
 Hide Mute	Nascondi Silenzia
 Hide Deafen	Nascondi Disattiva audio
 Settings first	Impostazioni per primo
+Hidden message: Decrypt	Messaggio nascosto: Decifra
+This place is locked	Questo posto è bloccato
+Read QR from Picture	Leggi QR da immagine
+Read QR from Clipboard	Leggi QR dagli appunti
+Hide a Message	Nascondi un messaggio
+SECRET MESSAGE	MESSAGGIO SEGRETO
+What only they read	Ciò che leggono solo loro
+COVER MESSAGE	MESSAGGIO DI COPERTURA
+Two words at least	Almeno due parole
+No cover: only the invisible characters	Senza copertura: solo i caratteri invisibili
+It goes in the composer for you to send. Vencord's and Equicord's Invisible Chat read it with the same password.	Va nel compositore, pronto da inviare. Invisible Chat di Vencord ed Equicord lo leggono con la stessa password.
+Put in Composer	Metti nel compositore
+Hidden Message	Messaggio nascosto
+Trying the passwords…	Provo le password…
+None of the saved passwords opens it: write its password.	Nessuna delle password salvate lo apre: scrivi la sua password.
+Decrypt	Decifra
+CARET COLOUR	COLORE DEL CURSORE
+As #rrggbb; empty, the text's colour. It's the composer's caret.	Come #rrggbb; vuoto, il colore del testo. È il cursore del compositore.
+Letters that animate as they're typed can't be done: the composer draws its text as a whole.	Lettere animate mentre si scrive non sono possibili: il compositore disegna il testo tutto insieme.
+PASSWORDS TO TRY	PASSWORD DA PROVARE
+Apart by commas: Decrypt tries each before asking. Empty, Vencord's: password and Password.	Separate da virgole: Decifra le prova tutte prima di chiedere. Vuoto, quelle di Vencord: password e Password.
+LOCKED PLACES	POSTI BLOCCATI
+IDs of servers, channels, DMs or the people of DMs, apart by commas. Copy ID is in their menus with Developer Mode on.	ID di server, canali, DM o delle persone dei DM, separati da virgole. Copia ID è nei loro menu con la Modalità sviluppatore attiva.
+They open with your App Lock password, and lock again when you leave them.	Si aprono con la password di Blocco app e si bloccano di nuovo quando li lasci.
+Set a password in Settings → Security → App Lock first: until then nothing is locked.	Prima imposta una password in Impostazioni → Sicurezza → Blocco app: fino ad allora nulla è bloccato.
+No Discord login QR code was found in the picture.	Nell'immagine non c'è un codice QR di accesso Discord.
+The clipboard can't be read.	Gli appunti non si possono leggere.
+There's no picture in the clipboard.	Negli appunti non c'è un'immagine.
+Hide Camera	Nascondi Fotocamera
+Hide Share Screen	Nascondi Condividi schermo
+Hide Activities	Nascondi Attività
+Hide Soundboard	Nascondi Soundboard
+Don't blink	Non lampeggiare
+Glide to where it goes	Scivola dove va
+Thicker caret	Cursore più spesso
+Smooth Messages	Smooth Messages
+Typing Settings	Typing Settings
+Invisible Chat	Invisible Chat
+Login With QR	Login With QR
+Password Protect	Password Protect
+Chooses the buttons of your account and call panels, at the foot of the lists: Mute, Deafen, Camera, Share Screen, Activities and Soundboard shown or hidden, and Settings last or first.	Sceglie i pulsanti dei pannelli account e chiamata, in fondo alle liste: Silenzia, Disattiva audio, Fotocamera, Condividi schermo, Attività e Soundboard mostrati o nascosti, e Impostazioni ultimo o primo.
+A new message at the end of the chat comes in with a glow of the accent that fades.	Un nuovo messaggio in fondo alla chat arriva con un bagliore del colore d'accento che svanisce.
+The composer's caret as you like it: its colour, a still one that doesn't blink, a thicker one, and one that glides to where it goes.	Il cursore del compositore come ti piace: il suo colore, fermo senza lampeggiare, più spesso, e che scivola dove va.
+Hides a secret message in an ordinary one with invisible characters, encrypted with a password, as Vencord's Invisible Chat (StegCloak): the lock by the composer hides one, and messages hiding one show Decrypt.	Nasconde un messaggio segreto in uno normale con caratteri invisibili, cifrato con una password, come Invisible Chat di Vencord (StegCloak): il lucchetto accanto al compositore ne nasconde uno, e i messaggi che ne nascondono uno mostrano Decifra.
+The Approve a Login dialog reads a login QR code from a picture or a screenshot copied to the clipboard, as well as from its pasted link.	La finestra Approva un accesso legge un codice QR di accesso da un'immagine o da uno screenshot copiato negli appunti, oltre che dal link incollato.
+Servers, channels and DMs you choose ask for your App Lock password each time they're opened.	Server, canali e DM che scegli chiedono la password di Blocco app ogni volta che si aprono.
+Show everyone as online	Mostra tutti online
