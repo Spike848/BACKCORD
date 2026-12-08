@@ -249,7 +249,10 @@ fn custom_commands_word_guard_and_signature_change_what_goes() {
         ..Default::default()
     });
     app.dispatch(Action::SetDraft("darn".into()));
-    assert!(app.dispatch(Action::Send).is_empty(), "Word Guard blocks it");
+    assert!(
+        app.dispatch(Action::Send).is_empty(),
+        "Word Guard blocks it"
+    );
     assert!(app.state.notice.is_some());
     plus(Default::default());
 }

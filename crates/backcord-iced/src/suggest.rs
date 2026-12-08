@@ -32,6 +32,33 @@ use crate::{
     widgets::Pic,
 };
 
+/// Favorite Emoji First, in Plugins: `found`, the account's favourite
+/// emoji first and in their order, the rest after as they were, as many as
+/// a `:name` suggests.
+fn favorites_lead(
+    mut found: Vec<Found>,
+    favorites: &[String],
+    sets: &[backcord_core::chat::EmojiSet],
+) -> Vec<Found> {
+    let by_id: std::collections::HashMap<&str, &backcord_core::chat::CustomEmoji> = sets
+        .iter()
+        .flat_map(|set| &set.emoji)
+        .map(|emoji| (emoji.id.as_str(), emoji))
+        .collect();
+    let keys: Vec<String> = emoji::discord_keys(favorites, &by_id)
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    // Stable, so each side keeps its order.
+    found.sort_by_key(|one| {
+        keys.iter()
+            .position(|key| *key == one.key)
+            .unwrap_or(usize::MAX)
+    });
+    found.truncate(EMOJI_SUGGESTIONS);
+    found
+}
+
 /// The most emoji a `:name` suggests, and stickers under them.
 const EMOJI_SUGGESTIONS: usize = 10;
 const STICKER_SUGGESTIONS: usize = 4;
@@ -256,9 +283,23 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
             _ => Vec::new(),
         };
         if let Some((_, name)) = &word {
-            let sets = app.client.app.usable_emoji();
-            suggest.emoji =
-                emoji::suggestions(name, &sets, crate::picker::drawn, EMOJI_SUGGESTIONS);
+            let favorites_first = app.layout.prefs.favorite_emoji_first.unwrap_or(false);
+            let unicode_only = app.layout.prefs.no_server_emoji.unwrap_or(false);
+            // No Server Emojis, in Plugins: Unicode's alone.
+            let sets = if unicode_only {
+                Vec::new()
+            } else {
+                app.client.app.usable_emoji()
+            };
+            suggest.emoji = if favorites_first {
+                favorites_lead(
+                    emoji::suggestions(name, &sets, crate::picker::drawn, EMOJI_SUGGESTIONS * 8),
+                    &app.client.state().discord_emojis.favorites,
+                    &sets,
+                )
+            } else {
+                emoji::suggestions(name, &sets, crate::picker::drawn, EMOJI_SUGGESTIONS)
+            };
             suggest.emoji_pictures = suggest
                 .emoji
                 .iter()

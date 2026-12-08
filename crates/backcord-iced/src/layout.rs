@@ -743,6 +743,30 @@ pub struct Prefs {
     /// Block Keywords: on, and its words as written, separated by commas.
     pub block_keywords: Option<bool>,
     pub blocked_words: Option<String>,
+    /// The composer plug-ins (`settings/pages/compose_plus.rs`): each
+    /// switch, and the settings of those with some.
+    pub custom_commands_on: Option<bool>,
+    pub custom_commands: Option<String>,
+    pub more_commands: Option<bool>,
+    pub auto_vaporwave: Option<bool>,
+    pub signature_on: Option<bool>,
+    pub signature: Option<String>,
+    pub word_guard: Option<bool>,
+    pub word_guard_words: Option<String>,
+    pub word_guard_blocks: Option<bool>,
+    pub plus_reacts: Option<bool>,
+    pub sed_edit: Option<bool>,
+    pub message_burst: Option<bool>,
+    pub message_burst_secs: Option<u64>,
+    pub repeat_message: Option<bool>,
+    pub compose_mode: Option<bool>,
+    pub gif_paste: Option<bool>,
+    pub gif_favorites_first: Option<bool>,
+    pub better_upload: Option<bool>,
+    pub chat_buttons: Option<bool>,
+    pub keep_picker_open: Option<bool>,
+    pub favorite_emoji_first: Option<bool>,
+    pub no_server_emoji: Option<bool>,
     /// New User Indicator.
     pub new_user_indicator: Option<bool>,
     /// Mute All Servers.

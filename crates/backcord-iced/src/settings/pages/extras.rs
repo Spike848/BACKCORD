@@ -53,6 +53,10 @@ pub enum Extra {
     SilentToggle,
     TextReplace,
     ScheduledMessages,
+    CustomCommands,
+    Signature,
+    WordGuard,
+    MessageBurst,
     /// Send Timestamps' key (`quick_tools.rs`).
     SendTimestamps,
     /// Custom plug-ins' console.
@@ -637,6 +641,7 @@ impl PluginGroup {
         Some(match flip {
             Pref::QuickTools(Quick::GameActivityToggle(..)) => PluginGroup::Activity,
             Pref::Composing(..)
+            | Pref::ComposePlus(..)
             | Pref::QuickTools(..)
             | Pref::SplitLongMessages(..)
             | Pref::SendQueue(..)
@@ -1136,6 +1141,13 @@ impl<'a> Page<'a> {
         .into_iter()
         .chain(
             super::composing::cards(prefs)
+                .map(|(name, description, on, flip, settings)| {
+                    self.plugin(name, description, on, flip, settings)
+                }),
+        )
+        .chain(
+            super::compose_plus::cards(prefs)
+                .into_iter()
                 .map(|(name, description, on, flip, settings)| {
                     self.plugin(name, description, on, flip, settings)
                 }),
@@ -2773,6 +2785,9 @@ impl<'a> Page<'a> {
                 super::composing::dialog(self.cx, &self.s.composing, extra)
             }
             Extra::SendTimestamps => super::quick_tools::dialog(self.cx),
+            Extra::CustomCommands | Extra::Signature | Extra::WordGuard | Extra::MessageBurst => {
+                super::compose_plus::dialog(self.cx, extra)
+            }
             Extra::TimedMessages => {
                 let chosen = timed_after(prefs);
                 let row = |from: usize| {

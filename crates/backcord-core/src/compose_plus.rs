@@ -1,11 +1,9 @@
 //! Composer plug-ins from Testcord's list, in Plugins › Writing and sending:
 //! Custom Commands, More Commands, Auto Vaporwave, Signature, Word Guard,
-//! Plus Reacts, Sed Edit, Message Burst and the window's composer
-//! switches (always shown counter, Compose Mode, GIF Paste, GIFs on
-//! Favorites, Better Upload Button, Chat Buttons, Keep Picker Open and the
-//! emoji suggestions' order). Each is off until the window hands its
-//! settings here ([`set`]); all of them act only on what this account
-//! writes and sends itself, never on their own.
+//! Plus Reacts, Sed Edit, Message Burst and Better GIF Picker; the window
+//! reads its own composer switches from its preferences. Each is off until
+//! the window hands its settings here ([`set`]); all of them act only on
+//! what this account writes and sends itself, never on their own.
 
 /// The plug-ins' settings, as the window keeps them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,24 +26,8 @@ pub struct Config {
     pub sed: bool,
     /// Message Burst: seconds within which a message joins your last; 0 is off.
     pub burst_secs: u64,
-    /// Character Counter: the counter shows for any text.
-    pub always_counter: bool,
-    /// Compose Mode: Enter breaks the line, Ctrl+Enter sends.
-    pub compose_mode: bool,
-    /// GIF Paste: a GIF picked goes in the composer (Shift sends it).
-    pub gif_insert: bool,
     /// Better GIF Picker: the GIF picker opens on the favourites.
     pub gif_favorites: bool,
-    /// Better Upload Button: the + opens the files, its menu on a right click.
-    pub better_upload: bool,
-    /// Chat Buttons: Custom Commands as buttons over the composer.
-    pub chat_buttons: bool,
-    /// Keep Picker Open: the emoji picker stays open after a reaction.
-    pub keep_picker: bool,
-    /// Favorite Emoji First: favourites lead the `:name` suggestions.
-    pub favorite_emoji_first: bool,
-    /// No Server Emojis: `:name` suggests Unicode emoji only.
-    pub no_server_emoji: bool,
 }
 
 #[cfg(not(test))]
@@ -62,7 +44,9 @@ pub fn set(config: Config) {
     TEST_CONFIG.with(|kept| *kept.borrow_mut() = config);
     #[cfg(not(test))]
     {
-        *CONFIG.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(config);
+        *CONFIG
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(config);
     }
 }
 
@@ -72,7 +56,9 @@ pub fn with<R>(read: impl FnOnce(&Config) -> R) -> R {
     return TEST_CONFIG.with(|kept| read(&kept.borrow()));
     #[cfg(not(test))]
     {
-        let kept = CONFIG.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let kept = CONFIG
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         match kept.as_ref() {
             Some(config) => read(config),
             None => read(&Config::default()),
@@ -80,12 +66,13 @@ pub fn with<R>(read: impl FnOnce(&Config) -> R) -> R {
     }
 }
 
-/// Custom Commands as written in Settings: a line each, `name = text`
+/// Custom Commands as written in Settings: each `name = text`, after a
+/// `;` or on a line of its own
 /// (or `name: text`), the name without its `/`; `{text}` in the text
 /// takes what follows the command. Lines without a name are left out.
 pub fn parse_commands(written: &str) -> Vec<(String, String)> {
     written
-        .lines()
+        .split(['\n', ';'])
         .filter_map(|line| {
             let at = line.find(['=', ':'])?;
             let name = line[..at].trim().trim_start_matches('/').to_lowercase();
@@ -140,7 +127,10 @@ pub fn command(text: &str) -> Option<String> {
 pub const MORE_COMMANDS: [(&str, &str); 8] = [
     ("google", "/google words: a Google search link for them"),
     ("ddg", "/ddg words: a DuckDuckGo search link for them"),
-    ("spaceout", "/spaceout text: s p a c e s between the letters"),
+    (
+        "spaceout",
+        "/spaceout text: s p a c e s between the letters",
+    ),
     ("starify", "/starify text: wrapped in sparkles"),
     ("reverse", "/reverse text: written backwards"),
     ("mock", "/mock text: aLtErNaTiNg cAsE"),
@@ -382,9 +372,13 @@ impl Sed {
             return None;
         }
         Some(if self.global {
-            self.pattern.replace_all(text, self.replace.as_str()).into_owned()
+            self.pattern
+                .replace_all(text, self.replace.as_str())
+                .into_owned()
         } else {
-            self.pattern.replace(text, self.replace.as_str()).into_owned()
+            self.pattern
+                .replace(text, self.replace.as_str())
+                .into_owned()
         })
     }
 }
@@ -396,11 +390,16 @@ mod tests {
     #[test]
     fn custom_commands_expand_and_more_commands_need_their_switch() {
         set(Config {
-            commands: parse_commands("hi = Hello there!\n/sig: -- {text} --\nbroken line\n= nothing"),
+            commands: parse_commands(
+                "hi = Hello there!\n/sig: -- {text} --\nbroken line\n= nothing",
+            ),
             ..Config::default()
         });
         assert_eq!(command("/hi").as_deref(), Some("Hello there!"));
-        assert_eq!(command("/HI friend").as_deref(), Some("Hello there! friend"));
+        assert_eq!(
+            command("/HI friend").as_deref(),
+            Some("Hello there! friend")
+        );
         assert_eq!(command("/sig me").as_deref(), Some("-- me --"));
         assert_eq!(command("/google cats"), None, "More Commands is off");
         assert_eq!(command("hi"), None);

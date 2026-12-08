@@ -33,7 +33,9 @@ pub use extras::{
     auto_delete, auto_voice_status, custom_activity, emulate_platform, fake_nitro,
     relationship_notifier, timed_messages,
 };
+mod compose_plus;
 mod composing;
+pub use compose_plus::apply as apply_compose_plus;
 #[cfg(test)]
 pub use composing::Setting as ComposingSetting;
 pub use composing::{Drafts as ComposingDrafts, apply as apply_composing, scheduled_list};
@@ -246,6 +248,8 @@ pub enum Pref {
     TimedAfter(usize),
     /// The plug-ins for writing and messages (`composing.rs`).
     Composing(composing::Setting),
+    /// The composer plug-ins from Testcord's list (`compose_plus.rs`).
+    ComposePlus(compose_plus::Setting),
     /// Quick Delete, Send Timestamps and Game Activity Toggle
     /// (`quick_tools.rs`).
     QuickTools(quick_tools::Setting),
@@ -1210,6 +1214,7 @@ impl Settings {
                 cx.keep("quote_image", on);
             }
             Pref::Composing(setting) => composing::change(&mut self.composing, setting, cx),
+            Pref::ComposePlus(setting) => compose_plus::change(setting, cx),
             Pref::QuickTools(setting) => quick_tools::change(setting, cx),
             Pref::TimedMessages(on) => {
                 prefs.timed_messages = Some(on);

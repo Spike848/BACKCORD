@@ -61,7 +61,7 @@ pub use pages::{
     app_pictures, auto_bump, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
     emulate_platform, fake_nitro, language, network, relationship_notifier,
 };
-pub use pages::{apply_composing, apply_quick_tools, scheduled_list};
+pub use pages::{apply_compose_plus, apply_composing, apply_quick_tools, scheduled_list};
 pub use pages::{ignored_activities, music_presence};
 pub mod voice;
 

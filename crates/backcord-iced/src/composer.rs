@@ -129,6 +129,46 @@ pub fn refresh_preview(app: &mut App) {
     app.composer.preview = Some((draft.clone(), body));
 }
 
+/// Chat Buttons, in Plugins: a button for each Custom Command over the
+/// composer, which sends its text.
+fn chat_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    let prefs = &ctx.layout.prefs;
+    let names: Vec<String> = if prefs.chat_buttons.unwrap_or(false) {
+        backcord_core::compose_plus::parse_commands(
+            prefs.custom_commands.as_deref().unwrap_or_default(),
+        )
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+    } else {
+        Vec::new()
+    };
+    if names.is_empty() {
+        return None;
+    }
+    let theme = ctx.look.theme;
+    let ground = theme.sidebar;
+    let buttons = names.into_iter().map(|name| {
+        button(text(format!("/{name}")).size(13).color(theme.text))
+            .padding(Padding {
+                top: 4.0,
+                right: 10.0,
+                bottom: 4.0,
+                left: 10.0,
+            })
+            .on_press(Message::Write(Event::ChatButton(name)))
+            .style(lit_style(Some(ground), theme.wash(0.12), 6.0))
+            .into()
+    });
+    Some(
+        iced::widget::row(buttons)
+            .spacing(6)
+            .wrap()
+            .vertical_spacing(6)
+            .into(),
+    )
+}
+
 /// Message Preview's box over the composer: the draft as it'll look sent.
 fn preview_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let (laid, body) = ctx.composer.preview.as_ref()?;
@@ -213,6 +253,10 @@ pub enum Event {
     Answer(bool),
     /// The +.
     Plus,
+    /// Better Upload Button: the +'s menu, at a right click.
+    PlusMenu,
+    /// Chat Buttons: a Custom Command's button, by its name.
+    ChatButton(String),
     /// The edit's hint: cancel or save; its emoji button.
     CancelEdit,
     SaveEdit,
@@ -417,7 +461,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::ChangeThread { room, choice });
             app.sync()
         }
-        Event::Plus => plus(app),
+        Event::Plus => {
+            // Better Upload Button, in Plugins: the files at once.
+            if app.layout.prefs.better_upload.unwrap_or(false) && composer_look(app.ctx()).attach {
+                return crate::uploads::attach(app);
+            }
+            plus(app)
+        }
+        Event::PlusMenu => plus(app),
+        Event::ChatButton(name) => {
+            if let Some(room) = app.client.state().selected.clone() {
+                app.client.dispatch(Action::ReplyFromNotification {
+                    room,
+                    text: format!("/{name}"),
+                });
+            }
+            app.sync()
+        }
         Event::CancelEdit => {
             app.client.dispatch(Action::CancelEdit);
             Task::batch([app.sync(), operation::focus(COMPOSER)])
@@ -1337,6 +1397,11 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         {
             compose = compose.push(notice);
         }
+        if look.enabled
+            && let Some(buttons) = chat_buttons(ctx)
+        {
+            compose = compose.push(buttons);
+        }
         compose = compose.push(if let Some(person) = &look.blocked {
             blocked_bar(ctx, person)
         } else if look.locked {
@@ -1606,7 +1671,9 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     .emoji(field_emoji(ctx, &ctx.composer.draft))
     .pastes()
     .tabs(commanding)
-    .suggesting(crate::suggest::suggesting(ctx, Writing::Draft));
+    .suggesting(crate::suggest::suggesting(ctx, Writing::Draft))
+    // Compose Mode, in Plugins: Enter breaks the line, Ctrl+Enter sends.
+    .compose_mode(ctx.layout.prefs.compose_mode.unwrap_or(false));
     // Always in a column after the same kind of widget, so the field
     // keeps its state (the keys) as the pills come and go.
     let pills = crate::commands::command_pills(ctx);
@@ -1638,6 +1705,15 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         theme.secondary,
         (look.attach || look.plus).then_some(Message::Write(Event::Plus)),
     );
+    // Better Upload Button, in Plugins: a right click opens the menu.
+    let plus: Element<'_, Message> = if ctx.layout.prefs.better_upload.unwrap_or(false) && look.plus
+    {
+        iced::widget::mouse_area(plus)
+            .on_right_press(Message::Write(Event::PlusMenu))
+            .into()
+    } else {
+        plus
+    };
     let opens = |tab: Tab| {
         look.enabled
             .then_some(Message::OpenPicker(Target::Composer, tab))

@@ -620,8 +620,7 @@ impl Application {
                 guarded.as_str()
             }
             crate::compose_plus::Guard::Blocked(_) => {
-                self.state.notice =
-                    Some("Not sent: it has a word Word Guard blocks.".into());
+                self.state.notice = Some("Not sent: it has a word Word Guard blocks.".into());
                 return vec![];
             }
         };
@@ -790,7 +789,13 @@ impl Application {
     /// what they do, or `None` when neither is on or it isn't theirs.
     fn compose_plus_act(&mut self, room: &str, text: &str) -> Option<Vec<Effect>> {
         let (plus, sed) = crate::compose_plus::with(|config| (config.plus_reacts, config.sed));
-        if self.state.selected.as_deref() != Some(room) || self.state.staged.get(room).is_some_and(|staged| !staged.is_empty()) {
+        if self.state.selected.as_deref() != Some(room)
+            || self
+                .state
+                .staged
+                .get(room)
+                .is_some_and(|staged| !staged.is_empty())
+        {
             return None;
         }
         if plus && let Some((up, emoji)) = crate::compose_plus::plus_react(text) {
@@ -868,12 +873,21 @@ impl Application {
             || !recent
             || self.state.preview
             || self.state.selected.as_deref() != Some(room)
-            || self.state.staged.get(room).is_some_and(|staged| !staged.is_empty())
+            || self
+                .state
+                .staged
+                .get(room)
+                .is_some_and(|staged| !staged.is_empty())
             || Network::of(room) != Network::Discord
         {
             return None;
         }
-        let last = self.state.messages.iter().rev().find(|message| !message.deleted)?;
+        let last = self
+            .state
+            .messages
+            .iter()
+            .rev()
+            .find(|message| !message.deleted)?;
         if !last.own || !last.can_edit {
             return None;
         }

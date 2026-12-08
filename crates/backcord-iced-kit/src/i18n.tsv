@@ -7572,3 +7572,49 @@ Gallery	Galleria
 No pictures or videos in the messages loaded. Scroll the chat up to load older ones.	Nessuna immagine o video nei messaggi caricati. Scorri la chat verso l'alto per caricare quelli più vecchi.
 Opening the account in another window...	Apro l'account in un'altra finestra...
 Could not open another window:	Impossibile aprire un'altra finestra:
+Not sent: it has a word Word Guard blocks.	Non inviato: contiene una parola bloccata da Word Guard.
+Plus Reacts: no such emoji or message.	Plus Reacts: emoji o messaggio inesistente.
+Sed Edit: you have no message here to edit.	Sed Edit: qui non hai messaggi da modificare.
+Sed Edit: nothing matched in your last message.	Sed Edit: nessuna corrispondenza nel tuo ultimo messaggio.
+Custom Commands	Comandi personalizzati
+Your own commands: /name followed by Enter sends the text you saved for it; {text} in it takes what you write after the command.	Comandi tuoi: /nome seguito da Invio manda il testo che hai salvato; {text} nel testo viene sostituito da ciò che scrivi dopo il comando.
+More Commands	Altri comandi
+Adds /google, /ddg, /spaceout, /starify, /reverse, /mock, /vaporwave and /lenny: written in the composer, Enter sends what they make of your text.	Aggiunge /google, /ddg, /spaceout, /starify, /reverse, /mock, /vaporwave e /lenny: scritti nella barra, Invio manda ciò che ricavano dal tuo testo.
+Auto Vaporwave	Auto Vaporwave
+Every message you send goes in ｆｕｌｌ－ｗｉｄｔｈ letters; links, mentions and emoji stay as they are.	Ogni messaggio che invii va in lettere ａ　ｌａｒｇｈｅｚｚａ　ｐｉｅｎａ; link, menzioni ed emoji restano come sono.
+Signature	Firma
+Adds a line of your choice under every message you send.	Aggiunge una riga a tua scelta sotto ogni messaggio che invii.
+Word Guard	Word Guard
+Watches what you send for the words you choose: stars them out, or doesn't send the message at all, so a word you'd regret never goes.	Controlla ciò che invii cercando le parole che scegli: le copre con asterischi, oppure non invia proprio il messaggio, così una parola di cui ti pentiresti non parte mai.
+Plus Reacts	Plus Reacts
+Write +:emoji: (or + and an emoji) and press Enter to react to the last message instead of sending; each extra + reacts to one message higher up.	Scrivi +:emoji: (o + e un'emoji) e premi Invio per reagire all'ultimo messaggio invece di inviare; ogni + in più reagisce a un messaggio più su.
+Sed Edit	Sed Edit
+Write s/old/new/ and press Enter to edit your last message: old is a regular expression, g at the end changes every match and i ignores case.	Scrivi s/vecchio/nuovo/ e premi Invio per modificare il tuo ultimo messaggio: vecchio è un'espressione regolare, g in fondo cambia ogni corrispondenza e i ignora maiuscole e minuscole.
+Message Burst	Message Burst
+A message you send shortly after your last one, while it's still the newest, is added under it by editing it, instead of going on its own.	Un messaggio inviato poco dopo il tuo ultimo, finché è ancora il più recente, viene aggiunto sotto di esso modificandolo, invece di partire da solo.
+Repeat Message	Ripeti messaggio
+Adds Repeat Message and Repeat as Reply to a message's menu: its text is sent again in the same chat.	Aggiunge Ripeti messaggio e Ripeti come risposta al menu di un messaggio: il suo testo viene inviato di nuovo nella stessa chat.
+Repeat as Reply	Ripeti come risposta
+Compose Mode	Modalità scrittura
+Enter starts a new line in the composer and Ctrl+Enter sends, for writing long messages.	Invio va a capo nella barra e Ctrl+Invio invia, per scrivere messaggi lunghi.
+GIF Paste	GIF Paste
+A GIF picked goes into the composer as a link, to send with your text, instead of being sent at once; Shift and a click sends it.	Una GIF scelta va nella barra come link, da inviare col tuo testo, invece di partire subito; Maiusc e clic la invia.
+Better GIF Picker	Selettore GIF migliore
+The GIF picker opens on your favourite GIFs.	Il selettore GIF si apre sulle tue GIF preferite.
+Better Upload Button	Pulsante caricamento migliore
+A click on the composer's + opens the file dialog at once; its menu opens with a right click.	Un clic sul + della barra apre subito la scelta dei file; il suo menu si apre col tasto destro.
+Chat Buttons	Pulsanti chat
+Your Custom Commands as buttons over the composer: a click sends the command's text.	I tuoi Comandi personalizzati come pulsanti sopra la barra: un clic invia il testo del comando.
+Keep Picker Open	Selettore sempre aperto
+The emoji picker stays open after you react with it, to add more reactions; Escape or a click outside closes it.	Il selettore emoji resta aperto dopo una reazione, per aggiungerne altre; Esc o un clic fuori lo chiude.
+Favorite Emoji First	Emoji preferite per prime
+Your favourite emoji come first among the emoji suggested as you write :name.	Le tue emoji preferite vengono per prime tra quelle suggerite mentre scrivi :nome.
+No Server Emojis	Niente emoji dei server
+The emoji suggested as you write :name are Unicode's only, without the servers' custom emoji.	Le emoji suggerite mentre scrivi :nome sono solo quelle Unicode, senza le emoji personalizzate dei server.
+Each command is a name, = and its text, separated by semicolons. \n in a text starts a new line. Chat Buttons shows them as buttons too.	Ogni comando è un nome, = e il suo testo, separati da punto e virgola. \n in un testo va a capo. Pulsanti chat li mostra anche come pulsanti.
+SIGNATURE	FIRMA
+Markdown works: -# makes it small. \n starts a new line.	Il Markdown funziona: -# la rimpicciolisce. \n va a capo.
+Words, separated by commas	Parole, separate da virgole
+Block the message	Blocca il messaggio
+On, a message with one of the words isn't sent and stays in the composer; off, the words are starred out.	Attivo, un messaggio con una delle parole non viene inviato e resta nella barra; disattivo, le parole vengono coperte da asterischi.
+JOIN MESSAGES SENT WITHIN	UNISCI I MESSAGGI INVIATI ENTRO
