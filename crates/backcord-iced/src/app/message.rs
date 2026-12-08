@@ -212,6 +212,10 @@ pub enum Message {
     StreamProof(crate::stream_proof::Event),
     Notes(crate::floating_notes::Event),
     Gallery(crate::gallery::Event),
+    /// A risky plug-in's job, and what it says when it ends
+    /// (`settings/pages/risky_plugins.rs`).
+    RiskyJob(crate::settings::RiskyJob),
+    RiskyNotice(String),
     /// The thread beside the channel, or the New Thread form (`thread.rs`).
     Thread(crate::thread::Event),
     Popover(crate::header_popovers::Event),

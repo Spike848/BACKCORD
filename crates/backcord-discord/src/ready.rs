@@ -2473,7 +2473,7 @@ pub fn display_name(user: &Value) -> Option<&str> {
 }
 
 /// Discord's CDN, or the test server.
-pub(crate) fn cdn() -> &'static str {
+pub fn cdn() -> &'static str {
     client::test_server().unwrap_or("https://cdn.discordapp.com")
 }
 

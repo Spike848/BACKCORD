@@ -4269,6 +4269,12 @@ impl Api {
         self.json(self.request(Method::GET, &path)).await
     }
 
+    /// A server's channels and categories, as channel objects.
+    pub async fn guild_channels(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/channels");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// Makes a channel or category in a server from `body`, a channel
     /// object's fields; the new channel object. Discord sends CHANNEL_CREATE.
     pub async fn create_channel(&self, guild: &str, body: &Value) -> Result<Value> {

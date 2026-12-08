@@ -34,10 +34,13 @@ pub enum Risky {
     PauseForever,
     ProfileThemes,
     NoOnboarding,
+    ImportTokens,
+    Identity,
+    ServerCopier,
 }
 
 impl Risky {
-    pub const ALL: [Risky; 14] = [
+    pub const ALL: [Risky; 17] = [
         Risky::AutoReact,
         Risky::AutoReply,
         Risky::DmAway,
@@ -52,6 +55,9 @@ impl Risky {
         Risky::PauseForever,
         Risky::ProfileThemes,
         Risky::NoOnboarding,
+        Risky::ImportTokens,
+        Risky::Identity,
+        Risky::ServerCopier,
     ];
 
     /// Its key in `risky_on`.
@@ -71,6 +77,9 @@ impl Risky {
             Risky::PauseForever => "pause_forever",
             Risky::ProfileThemes => "fake_profile_themes",
             Risky::NoOnboarding => "no_onboarding",
+            Risky::ImportTokens => "import_tokens",
+            Risky::Identity => "identity",
+            Risky::ServerCopier => "server_copier",
         }
     }
 
@@ -90,6 +99,9 @@ impl Risky {
             Risky::PauseForever => "Pause Invites Forever",
             Risky::ProfileThemes => "Fake Profile Themes",
             Risky::NoOnboarding => "No Onboarding",
+            Risky::ImportTokens => "Import Tokens",
+            Risky::Identity => "Identity",
+            Risky::ServerCopier => "Server Copier",
         }
     }
 
@@ -110,6 +122,9 @@ impl Risky {
             Risky::PauseForever => "Adds Forever to the pauses of Security Actions (Invites in server settings): invites stay off until you enable them, through the server's old INVITES_DISABLED feature, which Discord no longer offers.",
             Risky::ProfileThemes => "Profile themes without Nitro: the two colours you choose go in your bio as invisible 3y3 code, and profiles with such a code show its theme here. Only those with this plug-in (here or in Vencord-like clients) see yours.",
             Risky::NoOnboarding => "A server you join that only asks its onboarding questions doesn't stop you: the questions it requires get their first choice, sent at once. Change them later with Channels & Roles in the server's menu. Ban risk: it automates your account.",
+            Risky::ImportTokens => "Paste several Discord tokens at once: each that Discord accepts becomes a saved account in Switch Accounts, to sign in with a click. Tokens stay in the system's credential store, never in BACKCORD's settings. Ban risk: it automates your account.",
+            Risky::Identity => "A button in its settings gives your profile a made-up persona with one click: a random display name, bio and pronouns. Ban risk: it automates your account.",
+            Risky::ServerCopier => "Adds Copy Server to a server's menu: a new server of yours with its categories, channels, roles, permissions, icon and up to 50 emoji, one request every 3 seconds. Ban risk: it automates your account.",
         }
     }
 
@@ -164,7 +179,13 @@ impl Risky {
                 ("fake_theme_primary", "#5865f2", "The primary colour, as #rrggbb."),
                 ("fake_theme_accent", "#eb459e", "The accent colour, as #rrggbb."),
             ],
-            Risky::GodMode | Risky::FreeWill | Risky::PauseForever | Risky::NoOnboarding => &[],
+            Risky::GodMode
+            | Risky::FreeWill
+            | Risky::PauseForever
+            | Risky::NoOnboarding
+            | Risky::ImportTokens
+            | Risky::Identity
+            | Risky::ServerCopier => &[],
         }
     }
 
@@ -176,11 +197,13 @@ impl Risky {
             | Risky::GodMode
             | Risky::FreeWill
             | Risky::PauseForever
-            | Risky::NoOnboarding => {
+            | Risky::NoOnboarding
+            | Risky::ServerCopier => {
                 PluginGroup::Servers
             }
             Risky::VoiceBan | Risky::RejoinGuard => PluginGroup::Voice,
-            Risky::ClanSwitcher | Risky::ProfileThemes => PluginGroup::Profile,
+            Risky::ClanSwitcher | Risky::ProfileThemes | Risky::Identity => PluginGroup::Profile,
+            Risky::ImportTokens => PluginGroup::Tools,
         }
     }
 }
@@ -207,6 +230,66 @@ pub fn theme_code(prefs: &Prefs) -> Option<String> {
     )))
 }
 
+/// Import Tokens' field, kept only in memory.
+const TOKENS_DRAFT: &str = "import_tokens_draft";
+
+/// A risky plug-in's one-off job.
+#[derive(Clone, Debug)]
+pub enum Job {
+    ImportTokens,
+    Identity,
+    /// Server Copier, of a server by its id.
+    CopyServer(String),
+}
+
+/// Starts a job; a notice says how it went.
+pub fn run_job(app: &mut crate::app::App, job: Job) -> iced::Task<Message> {
+    let notice = |result: Result<String, String>| {
+        Message::RiskyNotice(backcord_iced_kit::i18n::t(
+            result.unwrap_or_else(|error| error),
+        ))
+    };
+    let (started, work): (&str, _) = match job {
+        Job::ImportTokens => {
+            if !is_on(&app.layout.prefs, Risky::ImportTokens) {
+                return iced::Task::none();
+            }
+            let tokens = app
+                .layout
+                .prefs
+                .risky_text
+                .remove(TOKENS_DRAFT)
+                .unwrap_or_default();
+            (
+                "Importing the tokens...",
+                iced::Task::perform(backcord_core::risky_tools::import_tokens(tokens), notice),
+            )
+        }
+        Job::Identity => {
+            if !is_on(&app.layout.prefs, Risky::Identity) {
+                return iced::Task::none();
+            }
+            (
+                "Making up a persona...",
+                iced::Task::perform(backcord_core::risky_tools::random_identity(), notice),
+            )
+        }
+        Job::CopyServer(guild) => {
+            if !is_on(&app.layout.prefs, Risky::ServerCopier) {
+                return iced::Task::none();
+            }
+            (
+                "Copying the server: it takes a while...",
+                iced::Task::perform(backcord_core::risky_tools::copy_server(guild), notice),
+            )
+        }
+    };
+    iced::Task::batch([
+        iced::Task::done(Message::RiskyNotice(tr(started).to_owned())),
+        work,
+    ])
+}
+
 /// A risky plug-in's setting changed.
 #[derive(Clone, Debug)]
 pub enum Setting {
@@ -223,7 +306,10 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         }
         Setting::Text(key, text) => {
             prefs.risky_text.insert(key.to_owned(), text);
-            cx.keep("risky_text", &cx.layout.prefs.risky_text);
+            // Tokens being pasted never go to disk.
+            let mut kept = cx.layout.prefs.risky_text.clone();
+            kept.remove(TOKENS_DRAFT);
+            cx.keep("risky_text", kept);
         }
     }
     apply(&cx.layout.prefs);
@@ -294,7 +380,9 @@ impl<'a> Page<'a> {
             .iter()
             .map(|risky| {
                 let on = is_on(prefs, *risky);
-                let settings = (!risky.fields().is_empty()).then_some(Extra::Risky(*risky));
+                let settings = (!risky.fields().is_empty()
+                    || matches!(risky, Risky::ImportTokens | Risky::Identity))
+                .then_some(Extra::Risky(*risky));
                 self.plugin(
                     tr(risky.name()),
                     tr(risky.about()),
@@ -321,6 +409,44 @@ impl<'a> Page<'a> {
                     .into(),
             );
             options.push(form::note(theme, tr(note)));
+        }
+        if risky == Risky::ImportTokens {
+            let draft = text(prefs, TOKENS_DRAFT);
+            options.push(
+                form::field(theme, TOKENS_DRAFT, tr("Tokens, one a line or apart by spaces"), draft)
+                    .secure(true)
+                    .on_input(|typed| pref(Pref::Risky(Setting::Text(TOKENS_DRAFT, typed))))
+                    .into(),
+            );
+            options.push(
+                action(
+                    theme,
+                    tr("Import"),
+                    Kind::Primary,
+                    (is_on(prefs, risky) && !draft.trim().is_empty())
+                        .then_some(Message::RiskyJob(Job::ImportTokens)),
+                )
+                .into(),
+            );
+            options.push(form::note(
+                theme,
+                tr("Up to 20 at once, one every 3 seconds. The plug-in must be on."),
+            ));
+        }
+        if risky == Risky::Identity {
+            options.push(
+                action(
+                    theme,
+                    tr("Make Up a Persona Now"),
+                    Kind::Primary,
+                    is_on(prefs, risky).then_some(Message::RiskyJob(Job::Identity)),
+                )
+                .into(),
+            );
+            options.push(form::note(
+                theme,
+                tr("Your display name, bio and pronouns change at once; the plug-in must be on."),
+            ));
         }
         if risky == Risky::ProfileThemes {
             let code = theme_code(prefs);
